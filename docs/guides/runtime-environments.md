@@ -25,8 +25,22 @@ definition when submitting a run. With the CLI, put the contents of `environment
 file and pass `--environment FILE` alongside your profile. `--no-environment` sends an explicit empty
 definition (`{}`), which bypasses defaults on hosts that provide them. Omitting both flags leaves
 selection to the host. Direct Docker uses the base environment when none is supplied.
-[Stack](stacks.md) manifests also accept a top-level `environment`; the definition applies to each
-run in that stack, while omission allows the host to resolve each repository's default.
+
+[Stack](stacks.md) manifests accept an optional top-level `environment`
+shared by runs without their own override. Each run may also declare
+an `environment` inside its entry in `runs`.
+
+A run-level definition fully replaces the shared definition; fields
+are not merged. Omitting the run-level field inherits the shared
+environment. Specifying `"environment": {}` selects the empty Base
+environment instead. When neither level specifies an environment,
+the host selects its default.
+
+The CLI collects declared connection requirements from each run's
+effective environment. Secret values must remain in the existing
+connection mechanism rather than in public environment definitions.
+Hosted environments do not support `teardown`.
+
 
 Hosts may provide saved environments and choose repository defaults before accepting a run.
 zeroshot executes the resolved definition and preserves it for queued and resumed attempts; it

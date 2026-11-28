@@ -36,16 +36,35 @@ class StackRun:
 
     input: JsonValue
     needs: tuple[str, ...] = ()
+    environment: Mapping[str, JsonValue] | None = None
+
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "input", deepcopy(self.input))
 
+        if self.environment is not None:
+            object.__setattr__(
+                self,
+                "environment",
+                deepcopy(dict(self.environment)),
+            )
+
     def to_dict(self) -> dict[str, JsonValue]:
         """Return this run's exact manifest representation."""
-        value: dict[str, JsonValue] = {"input": deepcopy(self.input)}
+        value: dict[str, JsonValue] = {
+            "input": deepcopy(self.input)
+        }
+
         if self.needs:
             value["needs"] = list(self.needs)
+
+        if self.environment is not None:
+            value["environment"] = deepcopy(
+                dict(self.environment)
+            )
+
         return value
+
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -78,22 +97,50 @@ class StackRequest:
     expires_at: str
     runs: Mapping[str, StackRun]
     submission_key: str | None = None
+    environment: Mapping[str, JsonValue] | None = None
+
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "runs", MappingProxyType(dict(self.runs)))
+        object.__setattr__(
+            self,
+            "runs",
+            MappingProxyType(dict(self.runs)),
+        )
+
+        if self.environment is not None:
+            object.__setattr__(
+                self,
+                "environment",
+                deepcopy(dict(self.environment)),
+            )
 
     def to_dict(self) -> dict[str, JsonValue]:
         """Return the strict public stack manifest consumed by Zeroshot."""
-        runs: dict[str, JsonValue] = {name: run.to_dict() for name, run in self.runs.items()}
-        return {
+        runs: dict[str, JsonValue] = {
+            name: run.to_dict()
+            for name, run in self.runs.items()
+        }
+
+        value: dict[str, JsonValue] = {
             "schema": _STACK_SCHEMA,
             "title": self.title,
-            "source": {"repository": self.repository, "branch": self.branch},
+            "source": {
+                "repository": self.repository,
+                "branch": self.branch,
+            },
             "profile": self.profile,
             "delivery": self.delivery,
             "expiresAt": self.expires_at,
             "runs": runs,
         }
+
+        if self.environment is not None:
+            value["environment"] = deepcopy(
+                dict(self.environment)
+            )
+
+        return value
+
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

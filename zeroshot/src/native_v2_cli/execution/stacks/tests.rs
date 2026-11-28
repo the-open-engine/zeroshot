@@ -21,6 +21,7 @@ fn test_run(input: i64, needs: &[&str]) -> StackManifestRun {
     StackManifestRun {
         input: json!({ "value": input }),
         needs: needs.iter().map(|value| (*value).to_owned()).collect(),
+        environment: None,
     }
 }
 
@@ -465,21 +466,241 @@ fn stack_manifest_environment_preserves_variants() {
 fn stack_manifest_rejects_invalid_environment() {
     let mut manifest = test_manifest_json();
 
-    // A string is not a valid environment definition.
+    // Verify the baseline manifest is valid.
+    assert!(
+        serde_json::from_value::<StackManifest>(manifest.clone()).is_ok(),
+        "baseline manifest should be valid"
+    );
+
+    // Invalid stack-level environment type.
     manifest["environment"] = json!("invalid");
 
-    assert!(
-        serde_json::from_value::<StackManifest>(manifest.clone()).is_err(),
-        "invalid environment definition should be rejected"
-    );
+    assert!(serde_json::from_value::<StackManifest>(manifest.clone()).is_err());
 
-    // Environment definitions belong at the stack level,
-    // not inside individual runs.
+    // Remove the stack-level environment.
     manifest.as_object_mut().unwrap().remove("environment");
-    manifest["runs"]["build"]["environment"] = json!({});
+
+    // Invalid per-run environment type.
+    manifest["runs"]["build"]["environment"] = json!("invalid");
+
+    assert!(serde_json::from_value::<StackManifest>(manifest.clone()).is_err());
+
+    // Unknown fields inside a per-run environment are rejected.
+    manifest["runs"]["build"]["environment"] = json!({
+        "unknownEnvironmentField": true
+    });
+
+    assert!(serde_json::from_value::<StackManifest>(manifest).is_err());
+}
+
+#[test]
+fn stack_manifest_accepts_per_run_environment() {
+    let mut manifest = test_manifest_json();
+
+    // Define an environment for this run.
+    manifest["runs"]["build"]["environment"] = json!({
+        "variables": {
+            "CI": "true"
+        }
+    });
+
+    let parsed: StackManifest =
+        serde_json::from_value(manifest).expect("valid per-run environment should be accepted");
+
+    let environment = parsed.runs["build"]
+        .environment
+        .as_ref()
+        .expect("run environment should be preserved");
+
+    let value = serde_json::to_value(environment).assert_value();
+
+    assert_eq!(value["variables"]["CI"], json!("true"));
+}
+
+#[test]
+fn compiled_stack_runs_preserve_environment_overrides() {
+    let inherited = test_run(1, &[]);
+
+    let mut empty = test_run(2, &[]);
+    empty.environment = Some(serde_json::from_value(json!({})).assert_value());
+
+    let mut custom = test_run(3, &[]);
+    custom.environment = Some(
+        serde_json::from_value(json!({
+            "variables": {
+                "CI": "true"
+            }
+        }))
+        .assert_value(),
+    );
+
+    let runs = compile_runs(
+        &RunTitle::new("Release").assert_value(),
+        BTreeMap::from([
+            ("inherited".to_owned(), inherited),
+            ("base".to_owned(), empty),
+            ("custom".to_owned(), custom),
+        ]),
+    )
+    .assert_value();
+
+    let inherited_run = runs
+        .iter()
+        .find(|run| run.name.as_str() == "inherited")
+        .expect("inherited run must exist");
+
+    assert!(inherited_run.environment.is_none());
+
+    let base_run = runs
+        .iter()
+        .find(|run| run.name.as_str() == "base")
+        .expect("base run must exist");
+
+    let base_environment = base_run
+        .environment
+        .as_ref()
+        .expect("empty override must be preserved");
+
+    assert_eq!(
+        serde_json::to_value(base_environment).assert_value(),
+        json!({})
+    );
+
+    let custom_run = runs
+        .iter()
+        .find(|run| run.name.as_str() == "custom")
+        .expect("custom run must exist");
+
+    let custom_environment = custom_run
+        .environment
+        .as_ref()
+        .expect("custom override must be preserved");
+
+    let value = serde_json::to_value(custom_environment).assert_value();
+
+    assert_eq!(value["variables"]["CI"], json!("true"));
+}
+
+#[test]
+fn prepared_stack_rejects_per_run_environment_teardown() {
+    let directory = tempfile::tempdir().assert_value();
+
+    // Create a stack with two runs.
+    let mut manifest = current_manifest(
+        "merge",
+        json!({
+            "build": {
+                "input": {}
+            },
+            "deploy": {
+                "input": {},
+                "needs": ["build"],
+                "environment": {
+                    "teardown": "echo cleanup"
+                }
+            }
+        }),
+    );
+
+    // The shared environment is valid.
+    manifest["environment"] = json!({
+        "variables": {
+            "SHARED": "true"
+        }
+    });
+
+    let path = write_manifest(directory.path(), &manifest);
+
+    // The manifest should parse successfully.
+    let validated = load_manifest(&path).assert_value();
+
+    // Hosted submission must reject teardown in a run override.
+    let error = prepared_request(
+        IdempotencyKey::new("stack").assert_value(),
+        validated,
+        &plain_profile(),
+        &|_| None,
+    )
+    .err()
+    .expect("per-run teardown must be rejected");
 
     assert!(
-        serde_json::from_value::<StackManifest>(manifest).is_err(),
-        "per-run environment should be rejected"
+        matches!(&error, NativeV2CliError::InvalidRun(_)),
+        "expected InvalidRun, got: {error}"
     );
+
+    assert!(
+        error.to_string().contains("teardown"),
+        "expected teardown validation error, got: {error}"
+    );
+}
+
+#[test]
+fn prepared_stack_collects_effective_environment_credentials() {
+    // Test both cases:
+    // 1. Every run overrides the shared environment.
+    // 2. One run inherits the shared environment.
+    for (include_inherited, expected) in [
+        (false, vec!["CUSTOM_TOKEN"]),
+        (true, vec!["CUSTOM_TOKEN", "SHARED_TOKEN"]),
+    ] {
+        let directory = tempfile::tempdir().assert_value();
+
+        let mut manifest = current_manifest(
+            "merge",
+            json!({
+                "base": {
+                    "input": {},
+                    "environment": {}
+                },
+                "custom": {
+                    "input": {},
+                    "environment": {
+                        "connections": {
+                            "registry": ["CUSTOM_TOKEN"]
+                        }
+                    }
+                }
+            }),
+        );
+
+        // Shared environment credentials.
+        manifest["environment"] = json!({
+            "connections": {
+                "registry": ["SHARED_TOKEN"]
+            }
+        });
+
+        if include_inherited {
+            manifest["runs"]["inherited"] = json!({
+                "input": {}
+            });
+        }
+
+        let path = write_manifest(directory.path(), &manifest);
+        let validated = load_manifest(&path).assert_value();
+
+        // Record which credential names the CLI requests.
+        let requested = std::cell::RefCell::new(Vec::<String>::new());
+
+        let prepared = prepared_request(
+            IdempotencyKey::new("stack").assert_value(),
+            validated,
+            &plain_profile(),
+            &|name| {
+                requested.borrow_mut().push(name.to_owned());
+                Some(OsString::from("test-credential"))
+            },
+        )
+        .assert_value();
+
+        let mut actual = requested.into_inner();
+        actual.sort();
+
+        assert_eq!(actual, expected);
+
+        // Both credentials belong to the same registry connection.
+        // When requested, they are collected without duplicate keys.
+        assert_eq!(prepared.connections.len(), 1);
+    }
 }

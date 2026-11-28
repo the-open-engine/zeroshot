@@ -120,6 +120,7 @@ how it lands:
 In both modes, agent bindings must not declare `GH_TOKEN`; only the Git delivery binding may.
 
 ```python
+
 from datetime import UTC, datetime, timedelta
 
 from zeroshot import Client, HostedTarget, StackRequest, StackRun
@@ -133,12 +134,21 @@ async def run_stack() -> None:
         profile="org:software-change",
         delivery="merge",
         expires_at=(datetime.now(UTC) + timedelta(days=1)).isoformat(),
+        environment={"variables": {"CI": "true"}},
         runs={
-            "backend": StackRun(input={"task": "Update the API."}),
-            "frontend": StackRun(input={"task": "Update the client."}),
+            "backend": StackRun(
+                input={"task": "Update the API."},
+            ),
+            "frontend": StackRun(
+                input={"task": "Update the client."},
+                environment={},
+            ),
             "integrate": StackRun(
                 input={"task": "Verify the combined changes and run the release tests."},
                 needs=("backend", "frontend"),
+                environment={
+                    "variables": {"RELEASE_CHECK": "true"},
+                },
             ),
         },
         submission_key="checkout-release-1",
@@ -150,7 +160,17 @@ async def run_stack() -> None:
 
     if not status.succeeded:
         raise RuntimeError(f"stack ended as {status.state}")
-```
+
+The `backend` run inherits the shared environment containing `CI`.
+The `frontend` run explicitly selects the empty Base environment using
+`environment={}`. The `integrate` run uses its own environment containing
+`RELEASE_CHECK`, completely replacing the shared definition rather than
+merging with it.
+
+If neither the stack nor an individual run specifies an environment,
+the hosted target selects its default. Credentials must be provided
+through target connections, not embedded in environment definitions.
+
 
 With a pull-request delivery profile and `delivery="stacked_pull_requests"`, the same runs become
 the chain `backend`, `frontend`, `integrate`: three pull requests, each targeting the branch of the
