@@ -34,6 +34,8 @@ mod management_tests;
 mod outcome_tests;
 #[path = "tests/parser.rs"]
 mod parser_tests;
+#[path = "tests/resume_runtime.rs"]
+mod resume_runtime_tests;
 #[path = "tests/review.rs"]
 mod review_tests;
 
@@ -100,6 +102,21 @@ fn notifying_detach() -> (EdgeDetachSignal, NotifyingOutput) {
             bytes: Vec::new(),
         },
     )
+}
+
+fn memory_log_call(target: Option<&str>, run_id: &str) -> Call {
+    Call::Logs {
+        target: target.map(str::to_owned),
+        run_id: run_id.to_owned(),
+        from_cursor: None,
+        execution: None,
+    }
+}
+
+fn assert_completed_watch_calls(calls: &[Call], expected: &[Option<&str>]) {
+    let (logs, watches) = calls.split_last().assert_value();
+    assert_eq!(logs, &memory_log_call(Some("prod"), "run-public"));
+    assert_cursor_calls(watches, CursorCallKind::Watch, expected);
 }
 
 fn assert_cursor_calls(calls: &[Call], kind: CursorCallKind, expected: &[Option<&str>]) {
@@ -422,10 +439,12 @@ async fn wave5_cli_contract_default_backend_bounds_recovery_and_redacts_requests
             .is_err()
     );
     let resume = RunResumeParams {
+        runtime: None,
         git_credentials: None,
         commit_identity: None,
         commit_co_author: None,
 
+        part_id: run_id.clone(),
         run_id: run_id.clone(),
         successor_run_id: RunId::new("run-successor"),
         from: None,
@@ -439,6 +458,7 @@ async fn wave5_cli_contract_default_backend_bounds_recovery_and_redacts_requests
             .run_discard_workspace(
                 None,
                 RunDiscardWorkspaceParams {
+                    part_id: None,
                     run_id: run_id.clone()
                 }
             )
@@ -447,6 +467,7 @@ async fn wave5_cli_contract_default_backend_bounds_recovery_and_redacts_requests
     );
 
     let request = PreparedRunRequest {
+        context_sources: Vec::new(),
         git_credentials: None,
 
         cwd: None,
@@ -455,6 +476,7 @@ async fn wave5_cli_contract_default_backend_bounds_recovery_and_redacts_requests
 
         run_id,
         intent: TargetRunIntent {
+            workspace: None,
             environment: None,
             title: RunTitle::new("Redacted request").assert_value(),
             graph,
@@ -551,7 +573,7 @@ fn source() -> Value {
 
 fn status(run_id: &str, phase: &str) -> CliRunStatusResult {
     serde_json::from_value(json!({
-        "runId":run_id,
+        "partId":run_id,"currentPartId":run_id,"runId":run_id,
         "title":"Repair checkout",
         "source":source(),
         "size":"medium",
@@ -663,6 +685,7 @@ async fn run_follows_by_default_and_forwards_per_run_intent_unchanged() {
                 run_id: "run-public".to_owned(),
                 from_cursor: None,
             },
+            memory_log_call(Some("prod"), "run-public"),
         ]
     );
     let lines = String::from_utf8(output).assert_value();
@@ -826,11 +849,7 @@ async fn watch_reconnects_after_transport_failure_from_the_last_emitted_cursor()
     let backend = FakeBackend::with_reconnecting_watch();
     let (outcome, output) = execute_durable_command("watch", &backend).await;
     assert_eq!(outcome, CliOutcome::Finished);
-    assert_cursor_calls(
-        &backend.calls(),
-        CursorCallKind::Watch,
-        &[None, Some("v2:1")],
-    );
+    assert_completed_watch_calls(&backend.calls(), &[None, Some("v2:1")]);
     assert_cursor_once(&output, "v2:1");
     assert_cursor_once(&output, "v2:2");
 }
@@ -868,11 +887,13 @@ async fn restarted_client_reconnects_with_public_run_id_only() {
                 run_id: "run-public".to_owned(),
                 from_cursor: None,
             },
+            memory_log_call(Some("prod"), "run-public"),
             Call::Watch {
                 target: Some("prod".to_owned()),
                 run_id: "run-public".to_owned(),
                 from_cursor: None,
             },
+            memory_log_call(Some("prod"), "run-public"),
         ]
     );
 }
@@ -942,5 +963,23 @@ async fn logs_attach_and_force_use_the_run_scoped_methods() {
                 run_id: "run-1".to_owned(),
             },
         ]
+    );
+}
+
+#[tokio::test]
+async fn status_json_retains_pinned_context_sources_beside_source() {
+    let pin = openengine_cluster_testkit::native_v2_source_fixture();
+    let backend = FakeBackend::default().with_context_sources(vec![pin.clone()]);
+    let command =
+        parse_native_v2_args(args(&["status", "run-8", "--target", "prod"])).assert_value();
+    let mut output = Vec::new();
+    execute_native_v2_cli(command, &backend, &mut NeverDetach, &mut output)
+        .await
+        .assert_value();
+    let value: Value = serde_json::from_slice(&output).assert_value();
+    assert_eq!(value["source"], source());
+    assert_eq!(
+        value["contextSources"],
+        serde_json::to_value(vec![pin]).assert_value()
     );
 }

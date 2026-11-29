@@ -10,7 +10,7 @@ use openengine_cluster_testkit::assertions::{AssertError, AssertValue};
 use serde_json::json;
 
 use super::*;
-use super::super::local_contract_tests::{contract_submission, create_contract_run};
+use super::super::local_contract_tests::{contract_status, contract_submission, create_contract_run};
 use crate::native_v2_candidate::test_support::{TestDirectory, full_graph, success_node};
 
 fn run_id(value: &str) -> RunId {
@@ -36,6 +36,7 @@ fn prepared_request(run_id: RunId) -> PreparedRunRequest {
     }))
     .assert_value();
     PreparedRunRequest {
+        context_sources: Vec::new(),
         git_credentials: None,
 
         cwd: None,
@@ -135,12 +136,7 @@ async fn exercise_named_run_rejections(backend: &LocalCliBackend) {
     );
     assert_named_target_rejected(
         backend
-            .run_status(
-                Some("prod"),
-                RunStatusParams {
-                    run_id: run_id.clone(),
-                },
-            )
+            .run_status(Some("prod"), RunStatusParams::new(run_id.clone()))
             .await,
     );
     assert_named_target_rejected(
@@ -148,6 +144,7 @@ async fn exercise_named_run_rejections(backend: &LocalCliBackend) {
             .run_watch(
                 Some("prod"),
                 RunWatchParams {
+                    part_id: None,
                     run_id: run_id.clone(),
                     from_cursor: None,
                 },
@@ -159,6 +156,7 @@ async fn exercise_named_run_rejections(backend: &LocalCliBackend) {
             .run_logs(
                 Some("prod"),
                 RunLogsParams {
+                    part_id: None,
                     run_id: run_id.clone(),
                     from_cursor: None,
                     execution: None,
@@ -171,6 +169,7 @@ async fn exercise_named_run_rejections(backend: &LocalCliBackend) {
             .run_attach(
                 Some("prod"),
                 RunAttachParams {
+                    part_id: None,
                     run_id: run_id.clone(),
                     execution: ExecutionRef::new("execution").assert_value(),
                 },
@@ -179,12 +178,7 @@ async fn exercise_named_run_rejections(backend: &LocalCliBackend) {
     );
     assert_named_target_rejected(
         backend
-            .run_force(
-                Some("prod"),
-                RunForceParams {
-                    run_id: run_id.clone(),
-                },
-            )
+            .run_force(Some("prod"), RunForceParams::new(run_id.clone()))
             .await,
     );
     assert_named_target_rejected(
@@ -192,6 +186,7 @@ async fn exercise_named_run_rejections(backend: &LocalCliBackend) {
             .run_checkpoints(
                 Some("prod"),
                 RunCheckpointsParams {
+                    part_id: None,
                     run_id: run_id.clone(),
                     after: None,
                     limit: None,
@@ -204,10 +199,12 @@ async fn exercise_named_run_rejections(backend: &LocalCliBackend) {
             .run_resume(
                 Some("prod"),
                 RunResumeParams {
+                    runtime: None,
                     git_credentials: None,
                     commit_identity: None,
                     commit_co_author: None,
 
+                    part_id: run_id.clone(),
                     run_id: run_id.clone(),
                     successor_run_id: successor,
                     from: None,
@@ -221,7 +218,13 @@ async fn exercise_named_run_rejections(backend: &LocalCliBackend) {
     );
     assert_named_target_rejected(
         backend
-            .run_discard_workspace(Some("prod"), RunDiscardWorkspaceParams { run_id })
+            .run_discard_workspace(
+                Some("prod"),
+                RunDiscardWorkspaceParams {
+                    part_id: None,
+                    run_id,
+                },
+            )
             .await,
     );
 }
@@ -236,12 +239,7 @@ async fn exercise_absent_local_run_failures(backend: &LocalCliBackend) {
     );
     assert!(matches!(
         backend
-            .run_status(
-                None,
-                RunStatusParams {
-                    run_id: run_id.clone(),
-                },
-            )
+            .run_status(None, RunStatusParams::new(run_id.clone()),)
             .await,
         Err(NativeV2CliError::RunNotFound { .. })
     ));
@@ -250,6 +248,7 @@ async fn exercise_absent_local_run_failures(backend: &LocalCliBackend) {
             .run_watch(
                 None,
                 RunWatchParams {
+                    part_id: None,
                     run_id: run_id.clone(),
                     from_cursor: None,
                 },
@@ -262,6 +261,7 @@ async fn exercise_absent_local_run_failures(backend: &LocalCliBackend) {
             .run_logs(
                 None,
                 RunLogsParams {
+                    part_id: None,
                     run_id: run_id.clone(),
                     from_cursor: None,
                     execution: None,
@@ -275,6 +275,7 @@ async fn exercise_absent_local_run_failures(backend: &LocalCliBackend) {
             .run_attach(
                 None,
                 RunAttachParams {
+                    part_id: None,
                     run_id: run_id.clone(),
                     execution: ExecutionRef::new("execution").assert_value(),
                 },
@@ -284,12 +285,7 @@ async fn exercise_absent_local_run_failures(backend: &LocalCliBackend) {
     );
     assert!(
         backend
-            .run_force(
-                None,
-                RunForceParams {
-                    run_id: run_id.clone(),
-                },
-            )
+            .run_force(None, RunForceParams::new(run_id.clone()),)
             .await
             .is_err()
     );
@@ -298,6 +294,7 @@ async fn exercise_absent_local_run_failures(backend: &LocalCliBackend) {
             .run_checkpoints(
                 None,
                 RunCheckpointsParams {
+                    part_id: None,
                     run_id: run_id.clone(),
                     after: None,
                     limit: None,
@@ -311,6 +308,8 @@ async fn exercise_absent_local_run_failures(backend: &LocalCliBackend) {
             .run_resume(
                 None,
                 RunResumeParams {
+                    part_id: run_id.clone(),
+                    runtime: None,
                     git_credentials: None,
                     commit_identity: None,
                     commit_co_author: None,
@@ -391,12 +390,12 @@ async fn local_backend_contract_delegates_storage_and_rejects_remote_routes() {
             .run_discard_workspace(
                 None,
                 RunDiscardWorkspaceParams {
+                    part_id: None,
                     run_id: run_id("0199f33f-3b44-7d21-9000-000000000001"),
                 },
             )
             .await,
-        Err(NativeV2CliError::Local(message))
-            if message.contains("user-owned")
+        Err(NativeV2CliError::RunNotFound { .. })
     ));
     assert!(
         backend
@@ -430,10 +429,12 @@ async fn local_resume_rejects_an_unusable_state_root_before_observing_the_run() 
     let error = backend
         .resume_local(
             RunResumeParams {
+                runtime: None,
                 git_credentials: None,
                 commit_identity: None,
                 commit_co_author: None,
 
+                part_id: run_id("0199f33f-3b44-7d21-9000-000000000042").clone(),
                 run_id: run_id("0199f33f-3b44-7d21-9000-000000000042"),
                 successor_run_id: run_id("0199f33f-3b44-7d21-9000-000000000043"),
                 from: None,
@@ -467,6 +468,8 @@ async fn local_resume_rejects_a_commit_identity_or_co_author_before_touching_loc
         let error = backend
             .resume_local(
                 RunResumeParams {
+                    runtime: None,
+                    part_id: run_id("0199f33f-3b44-7d21-9000-000000000044").clone(),
                     run_id: run_id("0199f33f-3b44-7d21-9000-000000000044"),
                     successor_run_id: run_id("0199f33f-3b44-7d21-9000-000000000045"),
                     from: None,
@@ -534,6 +537,7 @@ async fn local_resume_reconciles_a_failed_successor_start_for_retry() {
                 resumed_from: None,
                 delivery_run_id: Some(original.clone()),
                 successor_run_id: None,
+                workspace_checkpoints_discarded: false,
                 pending_restore: None,
             },
         )
@@ -542,10 +546,12 @@ async fn local_resume_reconciles_a_failed_successor_start_for_retry() {
     let error = backend
         .resume_local(
             RunResumeParams {
+                runtime: None,
                 git_credentials: None,
                 commit_identity: None,
                 commit_co_author: None,
 
+                part_id: original.clone(),
                 run_id: original.clone(),
                 successor_run_id: successor.clone(),
                 from: None,
@@ -559,8 +565,13 @@ async fn local_resume_reconciles_a_failed_successor_start_for_retry() {
         .assert_error();
 
     assert!(matches!(error, NativeV2CliError::Local(_)));
+    let status = backend
+        .status_local(RunStatusParams::new(original.clone()))
+        .await
+        .assert_value();
     let restored = backend
-        .claimable_recovery_document(&original, true)
+        .claimable_recovery_document(&status, true)
+        .await
         .assert_value();
     assert_eq!(
         restored.delivery_run_id,
@@ -569,16 +580,25 @@ async fn local_resume_reconciles_a_failed_successor_start_for_retry() {
     );
 }
 
-#[test]
-fn local_resume_claimability_fails_closed_before_controller_effects() {
+#[tokio::test]
+async fn local_resume_claimability_fails_closed_before_controller_effects() {
     let root = tempfile::tempdir().assert_value();
-    let backend = local_backend(root.path());
+    let backend = local_backend(&root.path().join("state"));
     let original_run_id = run_id("0199f33f-3b44-7d21-9000-000000000052");
+    let status = contract_status(
+        &contract_submission("claimability"),
+        original_run_id.clone(),
+        true,
+    );
     let unavailable = backend
-        .claimable_recovery_document(&original_run_id, false)
+        .claimable_recovery_document(&status, false)
+        .await
         .assert_error()
         .to_string();
-    assert!(unavailable.contains("does not have a recoverable workspace"));
+    assert!(
+        unavailable.contains("recovery record") && unavailable.contains("is missing"),
+        "{unavailable}"
+    );
 
     backend.create_run_storage(&original_run_id).assert_value();
     let workspace = root.path().join("workspace");
@@ -594,13 +614,15 @@ fn local_resume_claimability_fails_closed_before_controller_effects() {
         resumed_from: None,
         delivery_run_id: Some(original_run_id.clone()),
         successor_run_id: Some(run_id("0199f33f-3b44-7d21-9000-000000000053")),
+        workspace_checkpoints_discarded: false,
         pending_restore: None,
     };
     backend
         .write_recovery_document(&original_run_id, &recovery)
         .assert_value();
     let claimed = backend
-        .claimable_recovery_document(&original_run_id, true)
+        .claimable_recovery_document(&status, true)
+        .await
         .assert_error()
         .to_string();
     assert!(claimed.contains("already claimed"));
@@ -610,9 +632,80 @@ fn local_resume_claimability_fails_closed_before_controller_effects() {
         .write_recovery_document(&original_run_id, &recovery)
         .assert_value();
     let available = backend
-        .claimable_recovery_document(&original_run_id, true)
+        .claimable_recovery_document(&status, true)
+        .await
         .assert_value();
     assert_eq!(available.delivery_run_id, Some(original_run_id));
+
+    let before = std::fs::read(backend.recovery_path(&status.run_id).assert_value()).assert_value();
+    for (state, reason) in [
+        (json!({"phase":"admitted"}), "has not started"),
+        (
+            json!({"phase":"running","activeExecutions":[]}),
+            "still running",
+        ),
+        (
+            json!({"phase":"stopping","activeExecutions":[]}),
+            "still stopping",
+        ),
+        (
+            json!({"phase":"finished","terminalResult":{"status":"succeeded","output":null}}),
+            "succeeded",
+        ),
+        (
+            json!({"phase":"suspended","reason":"wait","node":"approval","createdAt":1000,
+            "wait":{"dueAt":openengine_cluster_protocol::MAX_SAFE_GENERATION}}),
+            "wait is due at",
+        ),
+    ] {
+        let mut ineligible = status.clone();
+        ineligible.status = serde_json::from_value(state).assert_value();
+        let projection = backend.workspace_recovery(&ineligible).await.assert_value();
+        assert!(!projection.recoverable);
+        let message = backend
+            .claimable_recovery_document(&ineligible, false)
+            .await
+            .assert_error()
+            .to_string();
+        assert!(message.contains(reason), "{message}");
+        assert_eq!(
+            backend.workspace_recovery(&ineligible).await.assert_value(),
+            projection
+        );
+    }
+    std::fs::remove_dir(&recovery.workspace).assert_value();
+    std::fs::write(&recovery.workspace, b"a file replaced the folder").assert_value();
+    let message = backend
+        .claimable_recovery_document(&status, false)
+        .await
+        .assert_error()
+        .to_string();
+    assert!(
+        message.contains("is not a folder")
+            && message.contains(&*recovery.workspace.to_string_lossy()),
+        "{message}"
+    );
+    assert_eq!(
+        std::fs::read(backend.recovery_path(&status.run_id).assert_value()).assert_value(),
+        before
+    );
+    std::fs::remove_file(&recovery.workspace).assert_value();
+    for (enabled, discarded) in [(false, false), (true, true)] {
+        recovery.submission.runtime.workspace_checkpoints = enabled;
+        recovery.workspace_checkpoints_discarded = discarded;
+        backend
+            .write_recovery_document(&status.run_id, &recovery)
+            .assert_value();
+        let message = backend
+            .claimable_recovery_document(&status, false)
+            .await
+            .assert_error()
+            .to_string();
+        assert!(
+            message.contains("no longer exists") && !message.contains("--from-checkpoint"),
+            "{message}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -692,6 +785,8 @@ async fn legacy_git_delivery_resume_without_branch_ownership_refuses_before_any_
             let error = backend
                 .resume_local(
                     RunResumeParams {
+                        runtime: None,
+                        part_id: original.clone(),
                         run_id: original.clone(),
                         successor_run_id: successor.clone(),
                         from,

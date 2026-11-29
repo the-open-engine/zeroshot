@@ -1,5 +1,29 @@
 use super::*;
 
+#[tokio::test(start_paused = true)]
+async fn preparation_deadline_expiring_during_submission_never_creates_or_allocates_a_run() {
+    let harness = harness(Behavior::Complete).await;
+    let request = request(Value::Null);
+    let environment = exact_test_environment(&request).assert_value();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
+    let turn = harness.controller.submission_turn.lock().await;
+    let submission =
+        harness
+            .controller
+            .submit_with_exact_environment_until(request, environment, deadline);
+    tokio::pin!(submission);
+    assert!(futures_util::poll!(&mut submission).is_pending());
+    tokio::time::advance(Duration::from_secs(2)).await;
+    drop(turn);
+    assert!(matches!(
+        submission.await,
+        Err(NativeV2PlatformError::PreparationTimeout)
+    ));
+    assert!(harness.ledger.list().await.assert_value().is_empty());
+    assert_eq!(harness.allocator.allocation_count(), 0);
+    assert_eq!(harness.driver.starts.load(Ordering::SeqCst), 0);
+}
+
 async fn assert_active_submission_conflicts(
     controller: &NativeV2PlatformController,
     ledger: &FakeRunLedger,
@@ -83,17 +107,13 @@ async fn distinct_nonterminal_runs_are_both_admitted() {
     );
 
     controller
-        .force(RunForceParams {
-            run_id: first.run_id.clone(),
-        })
+        .force(RunForceParams::new(first.run_id.clone()))
         .await
         .assert_value_with("first force stop");
     terminal(&controller, &first.run_id).await;
 
     controller
-        .force(RunForceParams {
-            run_id: second.run_id.clone(),
-        })
+        .force(RunForceParams::new(second.run_id.clone()))
         .await
         .assert_value_with("second force stop");
     terminal(&controller, &second.run_id).await;
@@ -117,9 +137,7 @@ async fn exact_retry_dedupes_and_changed_retry_conflicts() {
     .await;
     harness
         .controller
-        .force(RunForceParams {
-            run_id: first.run_id.clone(),
-        })
+        .force(RunForceParams::new(first.run_id.clone()))
         .await
         .assert_value_with("cleanup");
 }
@@ -161,9 +179,7 @@ async fn exact_source_revision_participates_in_retry_identity() {
     wait_for_allocations(harness.allocator.as_ref(), 1).await;
     harness
         .controller
-        .force(RunForceParams {
-            run_id: first.run_id,
-        })
+        .force(RunForceParams::new(first.run_id))
         .await
         .assert_value_with("cleanup");
 }
@@ -206,9 +222,7 @@ async fn detached_submitter_does_not_cancel_preparation_or_allow_duplicate_alloc
     );
     allocator.release();
     controller
-        .force(RunForceParams {
-            run_id: receipt.run_id,
-        })
+        .force(RunForceParams::new(receipt.run_id))
         .await
         .assert_value();
 }
@@ -240,9 +254,7 @@ async fn force_destroys_live_capsule_before_one_terminal_result() {
     let (harness, receipt) = started_harness(Behavior::Hang).await;
     harness
         .controller
-        .force(RunForceParams {
-            run_id: receipt.run_id.clone(),
-        })
+        .force(RunForceParams::new(receipt.run_id.clone()))
         .await
         .assert_value_with("force");
     assert_failed_cleanup(

@@ -3,14 +3,26 @@
 #[path = "native_v2_cli_portable/fixture.rs"]
 mod fixture;
 
+#[path = "native_v2_cli_portable/checkpoint_opt_out_tests.rs"]
+mod checkpoint_opt_out_tests;
+#[path = "native_v2_cli_portable/discard_workspace_tests.rs"]
+mod discard_workspace_tests;
 #[path = "native_v2_cli_portable/inspection.rs"]
 mod inspection;
 #[cfg(windows)]
 #[path = "native_v2_cli_portable/restic_resume_tests.rs"]
 mod restic_resume_tests;
+#[cfg(windows)]
+#[path = "native_v2_cli_portable/resume_refusal_tests.rs"]
+mod resume_refusal_tests;
+#[path = "native_v2_cli_portable/startup.rs"]
+mod startup;
 #[cfg(unix)]
 #[path = "native_v2_cli_portable/submission_scan_tests.rs"]
 mod submission_scan_tests;
+#[cfg(windows)]
+#[path = "native_v2_cli_portable/windows_contained.rs"]
+mod windows_contained;
 use fixture::{Fixture, success};
 
 #[test]
@@ -64,6 +76,9 @@ fn connection_store_errors_name_file_and_location_without_secret_values() {
     assert_eq!(std::fs::read_to_string(path).unwrap(), encoded);
     assert!(!fixture.workspace.join("mutation.txt").exists());
 }
+
+#[path = "native_v2_cli_portable/tool_activity_tests.rs"]
+mod tool_activity_tests;
 
 #[cfg(unix)]
 #[path = "native_v2_cli_portable/unix_controller_tests.rs"]
@@ -178,32 +193,42 @@ fn detached_controller_does_not_retain_unrelated_inheritable_handles() {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
 
-    let fixture = Fixture::new();
-    let path = fixture.root.path("caller-owned-handle");
-    let file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .share_mode(0)
-        .open(&path)
-        .unwrap();
-    assert_ne!(
-        unsafe {
-            SetHandleInformation(
-                file.as_raw_handle(),
-                HANDLE_FLAG_INHERIT,
-                HANDLE_FLAG_INHERIT,
-            )
-        },
-        0
-    );
-    let (id, _) = fixture.start_blocked();
-    drop(file);
-    let removed = std::fs::remove_file(path);
-    success(&fixture.command(&["force-stop", &id]).output().unwrap());
-    assert!(
-        removed.is_ok(),
-        "controller inherited a caller-owned handle: {removed:?}"
-    );
+    for policy in ["detached", "contained"] {
+        let fixture = Fixture::new();
+        let path = fixture.root.path("caller-owned-handle");
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap();
+        assert_ne!(
+            unsafe {
+                SetHandleInformation(
+                    file.as_raw_handle(),
+                    HANDLE_FLAG_INHERIT,
+                    HANDLE_FLAG_INHERIT,
+                )
+            },
+            0
+        );
+        let submitted = fixture
+            .run_command("block", true)
+            .args(["--controller", policy])
+            .output()
+            .unwrap();
+        success(&submitted);
+        let receipt: serde_json::Value = serde_json::from_slice(&submitted.stdout).unwrap();
+        let id = receipt["runId"].as_str().unwrap();
+        fixture.await_child();
+        drop(file);
+        let removed = std::fs::remove_file(path);
+        success(&fixture.command(&["force-stop", id]).output().unwrap());
+        assert!(
+            removed.is_ok(),
+            "controller inherited a caller-owned handle: {removed:?}"
+        );
+    }
 }
 
 #[cfg(windows)]
@@ -262,7 +287,17 @@ fn controller_death_closes_its_job_and_replays_runtime_loss() {
 fn process_exists(pid: u32) -> bool {
     #[cfg(unix)]
     {
-        unsafe { libc::kill(pid as i32, 0) == 0 }
+        let signalable = unsafe { libc::kill(pid as i32, 0) == 0 };
+        // A surrounding subreaper can retain a departed controller as a zombie. Match the
+        // production availability probe: it no longer runs or owns a lease.
+        #[cfg(target_os = "linux")]
+        if std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+            stat.rsplit_once(") ")
+                .is_some_and(|(_, fields)| fields.starts_with('Z'))
+        }) {
+            return false;
+        }
+        signalable
     }
     #[cfg(windows)]
     {
@@ -280,4 +315,84 @@ fn process_exists(pid: u32) -> bool {
         }
         pending
     }
+}
+
+fn write_large_task(fixture: &Fixture, size: usize) -> usize {
+    let mut graph: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(fixture.root.path("graph.json")).unwrap()).unwrap();
+    let task = serde_json::json!({"kind":"record","fields":{"task":{"type":{"kind":"string"},"required":true}}});
+    graph["initialInput"] = task.clone();
+    graph["root"]["state"] = task.clone();
+    graph["root"]["children"][0]["input"] = task.clone();
+    graph["root"]["children"][0]["inputBindings"] = serde_json::json!([
+        {"target":["task"],"value":{"source":"state","path":["task"]}}
+    ]);
+    graph["root"]["children"][1]["state"] = task;
+    let input = serde_json::json!({"task":"x".repeat(size)});
+    fixture.write("graph.json", &graph);
+    fixture.write("input.json", &input);
+    serde_json::to_vec(&input).unwrap().len()
+}
+
+#[test]
+fn oversized_submissions_report_sizes_before_creating_a_run() {
+    for size in [3_000_000, 9_700_000] {
+        let fixture = Fixture::new();
+        let input_bytes = write_large_task(&fixture, size);
+        let output = fixture
+            .run_command("finish", true)
+            .env("ZEROSHOT_ERROR_FORMAT", "json")
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        let error: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["kind"], "invalid_request");
+        assert_eq!(error["code"], "submission.too_large");
+        let message = error["message"].as_str().unwrap();
+        for detail in [
+            "submission",
+            "input",
+            "2 MiB",
+            "2097152",
+            &input_bytes.to_string(),
+        ] {
+            assert!(message.contains(detail), "{message}");
+        }
+        let runs = fixture.root.path("state/runs");
+        assert!(!runs.exists() || std::fs::read_dir(runs).unwrap().next().is_none());
+    }
+}
+
+#[test]
+fn oversized_node_input_is_visible_in_foreground_status_and_logs() {
+    let fixture = Fixture::new();
+    let input_bytes = write_large_task(&fixture, 1_400_000);
+    let output = fixture.run("finish", false);
+    assert!(!output.status.success());
+    let receipt: serde_json::Value =
+        serde_json::from_slice(output.stdout.split(|byte| *byte == b'\n').next().unwrap()).unwrap();
+    let id = receipt["runId"].as_str().unwrap();
+    let status = fixture.json(&["status", id]);
+    assert_eq!(
+        status["status"]["terminalResult"]["reason"],
+        "runtime_failed"
+    );
+    let logs = fixture.command(&["logs", id]).output().unwrap();
+    success(&logs);
+    let foreground = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    for text in [
+        foreground,
+        status.to_string(),
+        String::from_utf8(logs.stdout).unwrap(),
+    ] {
+        for detail in ["worker", "1 MiB", "1048576", &input_bytes.to_string()] {
+            assert!(text.contains(detail), "missing {detail}: {text}");
+        }
+    }
+    assert!(!fixture.workspace.join("mutation.txt").exists());
 }

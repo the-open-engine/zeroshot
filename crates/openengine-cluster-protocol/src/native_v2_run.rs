@@ -26,6 +26,7 @@ pub const RUN_VECTORS_METHOD: &str = "run/vectors";
 pub const RUN_VECTOR_METHOD: &str = "run/vector";
 pub const RUN_FORCE_METHOD: &str = "run/force";
 pub const RUN_CHECKPOINTS_METHOD: &str = "run/checkpoints";
+pub const RUN_RESUME_REQUIREMENTS_METHOD: &str = "run/resume_requirements";
 pub const RUN_RESUME_METHOD: &str = "run/resume";
 pub const RUN_DISCARD_WORKSPACE_METHOD: &str = "run/discard_workspace";
 
@@ -460,6 +461,8 @@ impl ResolvedSource {
 
 mod source;
 pub use source::*;
+mod file_inputs;
+pub use file_inputs::*;
 
 #[derive(
     Clone, Copy, Debug, Deserialize, Eq, Hash, JsonSchema, Ord, PartialEq, PartialOrd, Serialize,
@@ -706,3 +709,13 @@ pub use vectors::*;
 
 mod requests;
 pub use requests::*;
+
+mod resume_runtime;
+pub use resume_runtime::{
+    RunResumeRuntime, UniformRuntimePlan, RunResumeRequirementsParams, RunResumeRequirementsResult,
+};
+
+mod workspace;
+pub use workspace::{
+    RunWorkspacesDiscovery, RunWorkspace, WorkspacePlacement, RUN_WORKSPACES_KIND, seed_name,
+};

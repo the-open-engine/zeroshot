@@ -1,6 +1,6 @@
 //! Minimal local durable adapter for the native-v2 run ledger port.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use tokio::sync::Mutex;
@@ -11,7 +11,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, 
 
 use super::{
     AppendResult, CreateRun, CreateRunOutcome, LedgerClock, RunEvent, RunLedger, RunLedgerError,
-    RunSummary, SnapshotAndTail, StoredRun, StoredRunEvent, apply_event, batch_recorded_at,
+    RunSummary, SnapshotAndTail, StoredRun, StoredRunEvent, apply_stored_event, batch_recorded_at,
     cursor_for, cursor_sequence, prepare_event, system_clock, validate_create, MAX_REPLAY_BYTES,
     MAX_REPLAY_EVENTS,
 };
@@ -61,6 +61,7 @@ mod steering;
 // and must be removed only after SQLite has closed its handles (including on Windows).
 struct LedgerConnection {
     connection: Connection,
+    path: Option<PathBuf>,
     _snapshot: Option<tempfile::TempDir>,
 }
 
@@ -75,14 +76,26 @@ pub struct SqliteRunLedger {
 
 impl SqliteRunLedger {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, RunLedgerError> {
-        let connection = Connection::open(path).map_err(sqlite_error)?;
-        Self::from_connection(connection)
+        let path = path.as_ref();
+        let connection = Connection::open(path).map_err(|error| {
+            storage_context(sqlite_error(error), None, || available_space(Some(path)))
+        })?;
+        let path = match connection.path() {
+            Some("") => None,
+            Some(path) => Some(PathBuf::from(path)),
+            None => std::path::absolute(path).ok(),
+        };
+        Self::from_connection(connection, path)
     }
 
     /// Opens retained history without creating a database, changing schema, or admitting writes.
     pub fn open_read_only(path: impl AsRef<Path>) -> Result<Self, RunLedgerError> {
         let connection = readonly::open(path.as_ref())?;
-        let recorded_at = has_recorded_at_column(&connection.connection)?;
+        let recorded_at = has_recorded_at_column(&connection.connection).map_err(|error| {
+            storage_context(error, Some(&connection.connection), || {
+                available_space(connection.path.as_deref())
+            })
+        })?;
         Ok(Self {
             connection: Arc::new(Mutex::new(connection)),
             clock: system_clock(),
@@ -92,15 +105,26 @@ impl SqliteRunLedger {
 
     pub fn open_in_memory() -> Result<Self, RunLedgerError> {
         let connection = Connection::open_in_memory().map_err(sqlite_error)?;
-        Self::from_connection(connection)
+        Self::from_connection(connection, None)
     }
 
-    fn from_connection(mut connection: Connection) -> Result<Self, RunLedgerError> {
-        connection.execute_batch(SCHEMA).map_err(sqlite_error)?;
-        add_recorded_at_column(&mut connection)?;
+    fn from_connection(
+        mut connection: Connection,
+        path: Option<PathBuf>,
+    ) -> Result<Self, RunLedgerError> {
+        let initialized = (|| {
+            connection.execute_batch(SCHEMA).map_err(sqlite_error)?;
+            add_recorded_at_column(&mut connection)
+        })();
+        initialized.map_err(|error| {
+            storage_context(error, Some(&connection), || {
+                available_space(path.as_deref())
+            })
+        })?;
         Ok(Self {
             connection: Arc::new(Mutex::new(LedgerConnection {
                 connection,
+                path,
                 _snapshot: None,
             })),
             clock: system_clock(),
@@ -152,9 +176,15 @@ impl SqliteRunLedger {
         // Wait asynchronously before reserving a blocking thread. The closure owns the guard,
         // so cancelling its caller cannot admit another operation before this one finishes.
         let mut connection = self.connection.clone().lock_owned().await;
-        tokio::task::spawn_blocking(move || operation(&mut connection.connection))
-            .await
-            .map_err(|_| RunLedgerError::Storage)?
+        tokio::task::spawn_blocking(move || {
+            operation(&mut connection.connection).map_err(|error| {
+                storage_context(error, Some(&connection.connection), || {
+                    available_space(connection.path.as_deref())
+                })
+            })
+        })
+        .await
+        .map_err(|_| RunLedgerError::Storage)?
     }
 
     async fn with_transaction<T, F>(&self, operation: F) -> Result<T, RunLedgerError>
@@ -166,7 +196,9 @@ impl SqliteRunLedger {
             let transaction = connection
                 .transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(sqlite_error)?;
-            let result = operation(&transaction)?;
+            // Preserve the native cause before rollback can replace SQLite's error state.
+            let result =
+                operation(&transaction).map_err(|error| system_error(error, &transaction))?;
             transaction.commit().map_err(sqlite_error)?;
             Ok(result)
         })
@@ -346,18 +378,6 @@ fn snapshot_page(
         return Err(RunLedgerError::CursorAhead);
     }
     let after = i64::try_from(after).map_err(|_| RunLedgerError::CursorAhead)?;
-    Ok(SnapshotAndTail {
-        snapshot: stored.snapshot,
-        events: read_page(connection, recorded_at, run_id, after)?,
-    })
-}
-
-fn read_page(
-    connection: &Connection,
-    recorded_at: bool,
-    run_id: &RunId,
-    after: i64,
-) -> Result<Vec<StoredRunEvent>, RunLedgerError> {
     // Read-only opens never migrate, so retained pre-column ledgers read every time as unknown.
     let query = if recorded_at {
         "SELECT sequence, event_json, recorded_at_ms FROM v2_run_events
@@ -366,6 +386,18 @@ fn read_page(
         "SELECT sequence, event_json, NULL FROM v2_run_events
               WHERE run_id = ?1 AND sequence > ?2 ORDER BY sequence LIMIT ?3"
     };
+    Ok(SnapshotAndTail {
+        snapshot: stored.snapshot,
+        events: read_page(connection, query, run_id, after)?,
+    })
+}
+
+fn read_page(
+    connection: &Connection,
+    query: &str,
+    run_id: &RunId,
+    after: i64,
+) -> Result<Vec<StoredRunEvent>, RunLedgerError> {
     let mut statement = connection.prepare(query).map_err(sqlite_error)?;
     let mut rows = statement
         .query(params![run_id.as_str(), after, MAX_REPLAY_EVENTS as i64])
@@ -430,10 +462,11 @@ fn add_recorded_at_column(connection: &mut Connection) -> Result<(), RunLedgerEr
     let transaction = connection
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(sqlite_error)?;
-    if !has_recorded_at_column(&transaction)? {
+    // Rollback changes SQLite's current error state; retain native evidence first.
+    if !has_recorded_at_column(&transaction).map_err(|error| system_error(error, &transaction))? {
         transaction
             .execute_batch("ALTER TABLE v2_run_events ADD COLUMN recorded_at_ms INTEGER")
-            .map_err(sqlite_error)?;
+            .map_err(|error| system_error(sqlite_error(error), &transaction))?;
     }
     transaction.commit().map_err(sqlite_error)
 }
@@ -511,12 +544,12 @@ impl PendingAppend<'_, '_> {
     fn one_event(&mut self, event: RunEvent) -> Result<StoredRunEvent, RunLedgerError> {
         let event = prepare_event(&self.stored.snapshot, event);
         self.sequence = next_sequence(self.sequence)?;
-        apply_event(&mut self.stored.snapshot, &event, self.sequence)?;
         let stored = StoredRunEvent {
             cursor: cursor_for(self.sequence),
             recorded_at: Some(self.recorded_at),
             event,
         };
+        apply_stored_event(&mut self.stored.snapshot, &stored)?;
         insert_event(self.transaction, self.run_id, self.sequence, &stored)?;
         Ok(stored)
     }
@@ -639,7 +672,7 @@ fn load_by_id(
         )
         .optional()
         .map_err(sqlite_error)?;
-    row.map(|(cursor, json)| decode_stored(run_id, cursor, &json))
+    row.map(|(cursor, json)| decode_stored(connection, run_id, cursor, &json))
         .transpose()
 }
 
@@ -664,18 +697,19 @@ fn load_by_submission(
         .optional()
         .map_err(sqlite_error)?;
     row.map(|(run_id, digest, cursor, json)| {
-        let stored = decode_stored(&RunId::new(run_id.clone()), cursor, &json)?;
+        let stored = decode_stored(connection, &RunId::new(run_id.clone()), cursor, &json)?;
         Ok((run_id, digest, stored))
     })
     .transpose()
 }
 
 fn decode_stored(
+    connection: &Connection,
     expected_run_id: &RunId,
     cursor: i64,
     json: &str,
 ) -> Result<StoredRun, RunLedgerError> {
-    let stored: StoredRun = openengine_cluster_protocol::bounded_json_from_str(json)
+    let mut stored: StoredRun = openengine_cluster_protocol::bounded_json_from_str(json)
         .map_err(|_| RunLedgerError::Corrupt)?;
     validate_stored_size(&stored)?;
     let cursor = u64::try_from(cursor).map_err(|_| RunLedgerError::Corrupt)?;
@@ -684,7 +718,45 @@ fn decode_stored(
     {
         return Err(RunLedgerError::Corrupt);
     }
+    restore_active_start_times(connection, &mut stored.snapshot)?;
+    restore_terminal_time(connection, &mut stored.snapshot)?;
     Ok(stored)
+}
+
+/// Older snapshots retain start cursors but not times. Read only those exact indexed rows,
+/// without scanning history or rewriting retained state, including on read-only connections.
+fn restore_active_start_times(
+    connection: &Connection,
+    snapshot: &mut super::RunSnapshot,
+) -> Result<(), RunLedgerError> {
+    if !snapshot
+        .active_executions()
+        .any(|node| node.started_recorded_at.is_none())
+        || !has_recorded_at_column(connection)?
+    {
+        return Ok(());
+    }
+    let mut statement = connection
+        .prepare_cached(
+            "SELECT recorded_at_ms FROM v2_run_events WHERE run_id = ?1 AND sequence = ?2",
+        )
+        .map_err(sqlite_error)?;
+    for node in snapshot.executions.values_mut().filter(|node| {
+        matches!(node.state, super::NodeState::Active) && node.started_recorded_at.is_none()
+    }) {
+        let sequence = i64::try_from(cursor_sequence(&node.started_at)?)
+            .map_err(|_| RunLedgerError::Corrupt)?;
+        node.started_recorded_at = statement
+            .query_row(params![snapshot.run_id.as_str(), sequence], |row| {
+                row.get::<_, Option<i64>>(0)
+            })
+            .optional()
+            .map_err(sqlite_error)?
+            .flatten()
+            .map(decode_recorded_at)
+            .transpose()?;
+    }
+    Ok(())
 }
 
 fn validate_stored_size(stored: &StoredRun) -> Result<(), RunLedgerError> {
@@ -696,9 +768,61 @@ fn validate_stored_size(stored: &StoredRun) -> Result<(), RunLedgerError> {
 
 fn sqlite_error(error: rusqlite::Error) -> RunLedgerError {
     match error {
-        rusqlite::Error::SqliteFailure(code, _) => RunLedgerError::SqliteStorage(code),
+        rusqlite::Error::SqliteFailure(code, _) => RunLedgerError::SqliteStorage(code.into()),
         _ => RunLedgerError::Storage,
     }
+}
+
+fn system_error(mut error: RunLedgerError, connection: &Connection) -> RunLedgerError {
+    if let RunLedgerError::SqliteStorage(failure) = &mut error
+        && failure.system_error.is_none()
+        // NOMEM leaves the previous native error intact; Windows detects ISDIR through
+        // successful file attributes, so neither establishes a new failed OS operation.
+        && !matches!(failure.code.extended_code,
+            rusqlite::ffi::SQLITE_IOERR_NOMEM | rusqlite::ffi::SQLITE_CANTOPEN_ISDIR)
+        && matches!(
+            failure.code.code,
+            rusqlite::ffi::ErrorCode::CannotOpen | rusqlite::ffi::ErrorCode::SystemIoFailure
+        )
+    {
+        // SAFETY: the caller exclusively owns this live connection. Read only SQLite's
+        // machine error state; never its potentially caller-controlled error message.
+        unsafe {
+            if rusqlite::ffi::sqlite3_extended_errcode(connection.handle())
+                == failure.code.extended_code
+            {
+                let code = rusqlite::ffi::sqlite3_system_errno(connection.handle());
+                failure.system_error = (code != 0).then_some(code);
+            }
+        }
+    }
+    error
+}
+
+fn storage_context(
+    error: RunLedgerError,
+    connection: Option<&Connection>,
+    measure_space: impl FnOnce() -> Option<u64>,
+) -> RunLedgerError {
+    let mut error = match connection {
+        Some(connection) => system_error(error, connection),
+        None => error,
+    };
+    if let RunLedgerError::SqliteStorage(failure) = &mut error {
+        failure.available_bytes = measure_space();
+    }
+    error
+}
+
+fn available_space(path: Option<&Path>) -> Option<u64> {
+    let path = std::path::absolute(path?).ok()?;
+    // A failed open may not have created the database. Use its immediate parent,
+    // never an ancestor on a potentially different volume.
+    let volume = match std::fs::symlink_metadata(&path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => path.parent()?,
+        _ => &path,
+    };
+    fs2::available_space(volume).ok()
 }
 
 #[cfg(test)]
@@ -716,3 +840,31 @@ mod vector_tests;
 #[cfg(all(test, feature = "ui"))]
 #[path = "sqlite/listing_tests.rs"]
 mod listing_tests;
+
+/// Terminal is the final event. Recover its existing indexed time for pre-retention snapshots
+/// without replaying history, mutating retained data or inventing an age for untimed ledgers.
+fn restore_terminal_time(
+    connection: &Connection,
+    snapshot: &mut super::RunSnapshot,
+) -> Result<(), RunLedgerError> {
+    if snapshot.terminal.is_none()
+        || snapshot.terminal_recorded_at.is_some()
+        || !has_recorded_at_column(connection)?
+    {
+        return Ok(());
+    }
+    let sequence =
+        i64::try_from(cursor_sequence(&snapshot.cursor)?).map_err(|_| RunLedgerError::Corrupt)?;
+    snapshot.terminal_recorded_at = connection
+        .query_row(
+            "SELECT recorded_at_ms FROM v2_run_events WHERE run_id = ?1 AND sequence = ?2",
+            params![snapshot.run_id.as_str(), sequence],
+            |row| row.get::<_, Option<i64>>(0),
+        )
+        .optional()
+        .map_err(sqlite_error)?
+        .flatten()
+        .map(decode_recorded_at)
+        .transpose()?;
+    Ok(())
+}

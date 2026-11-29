@@ -9,6 +9,10 @@ Zeroshot executes an explicit graph of software agents. Workers make changes; in
 judge the evidence, and the graph decides when to repair or deliver. A successful run means the
 graph reached its declared outcome; it does not always mean a pull request was created or merged.
 
+Steps can also be scripts, people or timed waits.
+[What a graph is made of](https://zeroshot.sh/docs/current/concepts/graphs/)
+lists every building block.
+
 Use the connected server's tool schemas for MCP calls and installed CLI help for CLI commands.
 
 ## Choose access
@@ -55,6 +59,11 @@ Never start a Zeroshot run merely because the skill is available. The user must 
 A worker already executing inside a Zeroshot run should perform its assigned work directly, not start
 another run. A failed Platform run does not authorize silently implementing the task locally.
 
+Before telling the user Zeroshot cannot do something, check
+[What a graph is made of](https://zeroshot.sh/docs/current/concepts/graphs/)
+and the graph and runtime plan references. A search with no hits is not evidence that a feature is
+missing.
+
 ## Platform through MCP
 
 1. Prefer an existing profile. Use `list_profiles` and `get_profile` in the intended user or org
@@ -78,16 +87,16 @@ another run. A failed Platform run does not authorize silently implementing the 
    submitted payload and key. If the response is lost, replay those identical values to recover the
    original run receipt; do not invent a new key or require a client-generated run ID. If replay
    cannot establish acceptance, report the uncertainty and stop rather than submitting new work.
-5. Keep the returned `runId`. Use `get_run`, `wait_for_run` with its status cursor, and
-   `read_run_logs` with its history cursor. Wait accepts at most 30 seconds; timeout or client
-   disconnect leaves the run running. Read bounded history pages until the required output is
-   available, keeping status, history, and checkpoint cursors separate. Report terminal outcome and
-   observed delivery receipts; admission alone is not completion.
-6. `list_run_checkpoints` inspects recovery choices. Call `resume_run` only for requested recovery,
-   with the chosen `from` selector and a fresh explicit UUIDv7 `successorRunId`; retain both for
-   identical retries. Generate the UUID with host tooling or use one supplied by the user; when
-   neither is available, direct the user to Platform recovery. Never reuse the original run ID as
-   its successor. Use `stop_run` or `discard_run_workspace` only when the user intends that action.
+5. Keep the submitted `runId` across requests, resumes and checkpoint retries. Use `get_run`, `wait_for_run` with
+   its status cursor, and `read_run_logs` with its history cursor. Keep each cursor with its
+   stream and part selection. A wait lasts up to 30 seconds. Report a suspension that still needs
+   input and the final outcome or delivery evidence when available.
+6. Inspect `list_run_checkpoints` before a requested recovery. Call `resume_run` with the
+   stable `runId`, the inspected `partId`, the chosen `from` selector, and a fresh UUIDv7 as
+   `successorPartId`. Generate it with host tooling or use one supplied by the user. Keep all
+   four values for identical retries. Follow the original run ID after acceptance. If the selected
+   part became stale, read current status and report it before taking another action. Use
+   `stop_run` or `discard_run_workspace` only when the user intends that action.
 
 The same server exposes typed environment and Memory operations. Before those writes, capture
 `workspace_id` from `get_authoring_catalog` and supply current revisions where required; do not
@@ -202,19 +211,26 @@ one from scratch:
 2. Make the change the user asked for: add a reviewer with one job (security, an end-to-end test
    that boots the app, design), or change the loop's `maxIterations`. Different models or harnesses
    per node need a full `--runtime-config` plan instead of the uniform file. The
-   [review loop guide](https://the-open-engine.github.io/zeroshot/current/guides/review-loop/)
+   [review loop guide](https://zeroshot.sh/docs/current/guides/review-loop/)
    shows the node shapes and a cross-vendor plan.
-3. Validate by replacing `--template software-change` with `--graph graph.json` in the run command
-   above, then run it.
-4. Save it so later requests use it, with `--runtime-config PLAN.json` in place of the uniform file
-   when nodes use different models or harnesses:
+3. For a check a script can decide, use a script verifier that emits signals. It needs a full
+   `--runtime-config` plan that binds the node to `{"kind": "script", "command": [...]}`, even when
+   every agent uses the same model, because the uniform file binds verifiers to agents. Script
+   bindings run locally only. For a decision a person must make, use an ask node. For a delay, use
+   a wait node. The uniform file supplies the request binding for both.
+   [What a graph is made of](https://zeroshot.sh/docs/current/concepts/graphs/) shows where each can go.
+4. Validate by replacing `--template software-change` with `--graph graph.json` in the run command
+   above (and the uniform file with `--runtime-config PLAN.json` when step 3 added a script), then
+   run it.
+5. Save it so later requests use it, with `--runtime-config PLAN.json` in place of the uniform file
+   when nodes use different models or harnesses, or when the graph has a script node:
 
    ```console
    zeroshot profile set NAME --graph graph.json \
      --uniform-runtime-config RUNTIME.json --default
    ```
 
-5. When runs keep failing the same way, or a problem gets past the reviewers, suggest the reviewer
+6. When runs keep failing the same way, or a problem gets past the reviewers, suggest the reviewer
    that would catch it and ask before changing the graph.
 
 ## Prepare the execution environment
@@ -256,7 +272,7 @@ Preparation failures stop before agent execution without spending repair attempt
 failed phase and logs; fix the environment instead of requesting unrelated code repairs. Resume
 reuses the accepted definition, so an edited environment requires a new run. For a pinned Node
 installation and service/Docker conventions, see the
-[environment guide](https://the-open-engine.github.io/zeroshot/current/guides/runtime-environments/).
+[environment guide](https://zeroshot.sh/docs/current/guides/runtime-environments/).
 
 ## Expose a profile over ACP
 
@@ -351,6 +367,11 @@ zeroshot status RUN_ID --target platform
 zeroshot watch RUN_ID --target platform
 zeroshot logs RUN_ID --target platform
 ```
+
+On versions reporting `currentPartId`, the same run ID follows every continuation. Use
+`zeroshot status RUN_ID --part PART_ID` to inspect one part. Preserve the part that issued a
+question and send it with `zeroshot answer RUN_ID --part PART_ID --input ANSWER.json`.
+`zeroshot resume RUN_ID --part PART_ID` likewise targets an observed part.
 
 A foreground run streams events. Ctrl-C detaches observation without stopping the run. Use
 `zeroshot force-stop RUN_ID --target platform` only when the user explicitly intends to stop it.

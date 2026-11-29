@@ -17,6 +17,14 @@ python -m pip install the-open-engine-zeroshot
 ```
 
 Supported platforms are Linux x64/ARM64, macOS Intel/Apple silicon, and Windows x64.
+
+Local Windows callers inside non-breakaway Jobs can use `LocalTarget(controller="contained")`.
+The default is `"detached"`. This launch policy also applies to resume and answer; it does not change
+Linux/macOS launches or named targets. Caller Job policy governs abrupt host closure, so contained
+mode promises neither caller-exit termination nor survival.
+Closing an observing SDK/CLI process alone does not establish controller loss. Use
+`Run.force_stop()` for explicit descendant cleanup; see [local control](observe-and-control.md).
+
 Import the package as `zeroshot`:
 
 ```python
@@ -55,6 +63,11 @@ Use `Preset("software-change", delivery="none")` for local changes without publi
 Per-run `cwd=` paths resolve from that captured folder, or `LocalTarget.workspace` when supplied.
 Local graphs without Git delivery accept plain folders. Push needs committed Git and a remote.
 `run()` submits once and waits; `submit()` returns a durable `Run` handle immediately.
+
+Run input has the same [submission and node-input limits](../getting-started/first-run.md#1-write-the-task)
+as the CLI: 2 MiB for the stored submission and 1 MiB for each node's serialized start record,
+including its input and bookkeeping. A local early size refusal raises `InvalidRequestError` with
+code `submission.too_large`. A node-input overflow fails the admitted run with a size diagnostic.
 
 ## Manage named targets
 
@@ -113,6 +126,12 @@ These options apply only to local execution. Native preflight rejects `worktree=
 
 ## Watch a submitted run
 
+For delivery-free file work, use `RunRequest(workspace=True)` or the same `workspace=True` string
+submission option. Local placement defaults to the selected folder in place; `copy_workspace=True`
+uses a disposable managed copy, and `workspace_seeds=("user:PATH",)` seeds a managed workspace.
+Named targets use managed placement. See [file workflows](file-workflows.md) for the complete
+example, async file operations, filepath answers, result artifacts and explicit disk cleanup.
+
 ```python
 from zeroshot import Client, UniformRuntime
 
@@ -126,11 +145,17 @@ async def observe(runtime: UniformRuntime) -> None:
 ```
 
 A `RunWaitTimeout` carries the still-active run handle, and cancelling the Python task detaches in
-the same way. Neither action stops native work; only `await run.force_stop()` changes run lifetime.
+the same way. The run continues in both cases.
+
+`status.active_executions` entries expose optional `started_at` ledger recording times. Statuses
+yielded by `run.watch()` also expose optional `recorded_at` for the event producing that notification.
+Both use Unix milliseconds, remain `None` when unknown, and are not precise provider measurements.
+Imported history reports its import time rather than its original execution time. Use `cursor` for
+ordering and resumption, and `execution` to distinguish retries and simultaneous mapped executions.
 
 ## Run on a direct target
 
-Local execution uses `LocalTarget`. Docker/direct and hosted targets require a committed Git
+Local execution uses `LocalTarget`. Repository-mode Docker/direct and hosted runs require a committed Git
 source, selected from the client workspace or per-run `repository=`, `branch=`, and `revision=`.
 `repository=` accepts a credential-free HTTPS/SSH Git URL or GitHub `owner/name` shorthand;
 `source_connection=` selects a named connection used only for Git checkout and delivery:
@@ -255,20 +280,43 @@ the same preflight as the CLI.
 
 The [Python API reference](../reference/python.md) documents the public client surface.
 
-`await run.suspend()` returns the current status immediately; `await run.resume()` returns the
-successor's `Run` handle. `run.watch()` ends at suspension. `Run.wait()` and `Client.run()` raise
-`RunSuspendedError`, carrying `run` and `status`, when an attempt suspends. Status and summaries
-expose `suspend_requested`, `reason`, `node`, `created_at` and `due_at`. Read the ordered record
-with `await run.vectors(after=None, limit=50)` (`RunVectorsPage.vectors`, `next_after`) and read a
-complete entry with `await run.vector(id)`. These methods use the client's selected target.
+A logical run keeps its `Run.id` through every answer, resume, and checkpoint retry.
+`await run.status()` reports the current part. To inspect an earlier part, use
+`client.get_run(run.id, part_id=part_id)`. Its status reports the selected `part_id` and the
+latest `current_part_id`. Status events, logs, and vector entries identify their originating part.
+`run.watch()` returns at a suspension. Use `run.watch(follow=True)` to follow the run across handoffs. Reconnect with the last cursor from that
+stream. `Run.wait()` and `Client.run()` raise `RunSuspendedError` with the handle and status when
+the current part suspends. `await run.suspend()` returns the status immediately.
+`await run.resume(part_id=status.part_id)` requires that part to still be current. Its returned
+handle has the same `id` and a new `current_part_id`.
+
+Read the ordered vector record with `await run.vectors(after=None, limit=50)` and a complete
+entry with `await run.vector(id)`. Both use the client's selected target.
+
+`await run.discard_workspace()` returns whether retained data was deleted. For a finished local
+run it frees the recovery lineage's checkpoints, including those of failed runs, while keeping
+the checkout, ledger, logs and delivery recovery state. `await run.resume()` still uses the current
+checkout; checkpoint restore is no longer available. Named targets keep their existing retained
+workspace discard behavior.
 
 ## Answer a human request
 
 `await client.inbox(after=None, limit=50)` returns an `InboxPage` with requests and `next_after`.
-`await run.request()` returns the run's own `InboxRequest`, including text, declared signals/output,
-deadline, state and successor. `await run.answer({"signals": {"decision": "approved"}, "output":
-{"feedback": ""}})` returns the successor `Run`. `RunStatus.request` carries the human request.
-All methods use the client's local or named target arguments; named targets need
+`question = await run.request()` reads the question, its answer contract, deadline, state,
+and `successor_part_id`. Keep `question.part_id` when displaying a question to someone.
+Pass it back with the answer so that a delayed response cannot answer a later question.
+
+```python
+async def approve(run, question):
+    continued = await run.answer(
+        {"signals": {"decision": "approved"}, "output": {"feedback": ""}},
+        part_id=question.part_id,
+    )
+    assert continued.id == run.id
+    return continued
+```
+
+`RunStatus.request` also carries the human request when suspended. Named targets need
 `openengine.request-ask/v1`. Answers follow resume's credential and forwarding rules.
 Invalid, repeated and late answers raise the existing CLI command error with its message. A late
 answer still starts the `timeout` successor. Deadlines default to 7 days and have a 30-day maximum;
@@ -281,8 +329,8 @@ continuing a suspended run. Use `await run.steer(text, mode="once")` to deliver 
 `mode="standing"` delivers per provider conversation and remains the default. `RunStatus.steers` from
 `Run.status()` exposes excerpts, message modes, optional network origin metadata and recorded
 receiving executions; statuses streamed by `Run.watch()` omit them. `omitted_steers` reports the
-bounded listing's omissions. Each agent conversation receives a steer at its next tool call or
-prompt, within the [Claude Code limits](observe-and-control.md#steer-a-run).
+bounded listing's omissions. Delivery occurs at the next eligible tool callback or prompt, using
+the [same rules as CLI steering](observe-and-control.md#steer-a-run).
 `await run.vector(steer.id)` reads its full text, and
 `await run.vectors()` includes `steer` and `steer_receipt` entries. Direction is limited to 262,144
 UTF-8 bytes and is stored as given; do not include secrets. Existing SDK error types report refusals.

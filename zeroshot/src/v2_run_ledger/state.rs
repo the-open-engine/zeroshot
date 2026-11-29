@@ -30,8 +30,21 @@ pub(crate) fn cursor_sequence(cursor: &Cursor) -> Result<u64, RunLedgerError> {
 }
 
 pub(crate) fn validate_create(request: &CreateRun) -> Result<(), RunLedgerError> {
-    bounded_json(&request.admitted, MAX_ADMITTED_RUN_BYTES)
-        .map_err(|_| RunLedgerError::AdmittedRunTooLarge)
+    validate_admitted_run(&request.admitted)
+}
+
+/// The same storage bound applies before a local controller or run directory is created.
+pub(crate) fn validate_admitted_run(
+    admitted: &crate::native_v2_contract::AdmittedRun,
+) -> Result<(), RunLedgerError> {
+    let submission_bytes = json_size(admitted)?;
+    if submission_bytes > MAX_ADMITTED_RUN_BYTES {
+        return Err(RunLedgerError::AdmittedRunTooLarge {
+            submission_bytes,
+            input_bytes: json_size(&admitted.initial_input)?,
+        });
+    }
+    Ok(())
 }
 
 pub(crate) fn validate_event(event: &RunEvent) -> Result<(), RunLedgerError> {
@@ -49,17 +62,32 @@ pub(crate) fn validate_event(event: &RunEvent) -> Result<(), RunLedgerError> {
                     ..
                 },
         }
+        | RunEvent::RequestPrepared { .. }
         | RunEvent::Suspended {
             suspension: openengine_cluster_protocol::RunSuspension::Request { .. },
         } => openengine_cluster_protocol::MAX_REQUEST_RESPONSE_BYTES - 1024,
         _ => MAX_EVENT_BYTES,
     };
-    bounded_json(event, maximum).map_err(|_| RunLedgerError::EventTooLarge)
+    let event_bytes = json_size(event)?;
+    if event_bytes > maximum {
+        return Err(match event {
+            RunEvent::NodeStarted {
+                reference, input, ..
+            } => RunLedgerError::NodeInputTooLarge {
+                node: reference.node.clone(),
+                input_bytes: json_size(input)?,
+                event_bytes,
+            },
+            _ => RunLedgerError::EventTooLarge,
+        });
+    }
+    Ok(())
 }
 
-fn bounded_json(value: &impl Serialize, maximum: usize) -> Result<(), ()> {
-    let bytes = serde_json::to_vec(value).map_err(|_| ())?;
-    (bytes.len() <= maximum).then_some(()).ok_or(())
+fn json_size(value: &impl Serialize) -> Result<usize, RunLedgerError> {
+    serde_json::to_vec(value)
+        .map(|bytes| bytes.len())
+        .map_err(|_| RunLedgerError::Corrupt)
 }
 
 /// Freeze diagnostics with the primary outcome and include them in terminal events.
@@ -92,6 +120,25 @@ pub(crate) fn prepare_event(snapshot: &RunSnapshot, mut event: RunEvent) -> RunE
         }
     }
     event
+}
+
+/// Project envelope timing without changing event validation or reducer semantics.
+pub(crate) fn apply_stored_event(
+    snapshot: &mut RunSnapshot,
+    stored: &super::StoredRunEvent,
+) -> Result<(), RunLedgerError> {
+    apply_event(snapshot, &stored.event, cursor_sequence(&stored.cursor)?)?;
+    if matches!(stored.event, RunEvent::Terminal { .. }) {
+        snapshot.terminal_recorded_at = stored.recorded_at;
+    }
+    if let RunEvent::NodeStarted { reference, .. } = &stored.event {
+        snapshot
+            .executions
+            .get_mut(&reference.execution)
+            .ok_or(RunLedgerError::Corrupt)?
+            .started_recorded_at = stored.recorded_at;
+    }
+    Ok(())
 }
 
 pub(crate) fn apply_event(
@@ -129,6 +176,9 @@ fn apply_event_kind(
     sequence: u64,
 ) -> Result<(), RunLedgerError> {
     match event {
+        RunEvent::RequestPrepared { .. } | RunEvent::FinalArtifactsPublished { .. } => {
+            apply_publication_event(snapshot, event)
+        }
         RunEvent::NodeInstancesReserved { through } => {
             apply_node_instances_reserved(snapshot, *through)
         }
@@ -199,6 +249,7 @@ fn apply_event_kind(
             Ok(())
         }
         RunEvent::Suspended { suspension } => {
+            snapshot.pending_request = None;
             require_running(snapshot)?;
             if snapshot.active_executions().next().is_some() {
                 return Err(RunLedgerError::InvalidEvent(
@@ -229,6 +280,39 @@ fn apply_event_kind(
         }
         RunEvent::ForceStopRequested => apply_force_stop(snapshot),
         RunEvent::Terminal { result } => apply_terminal(snapshot, result),
+    }
+}
+
+fn apply_publication_event(
+    snapshot: &mut RunSnapshot,
+    event: &RunEvent,
+) -> Result<(), RunLedgerError> {
+    require_running(snapshot)?;
+    match event {
+        RunEvent::RequestPrepared { pending } => {
+            if snapshot.pending_request.is_some()
+                || !matches!(
+                    pending.suspension,
+                    openengine_cluster_protocol::RunSuspension::Request { .. }
+                )
+            {
+                return Err(RunLedgerError::InvalidEvent(
+                    "request already prepared or invalid",
+                ));
+            }
+            snapshot.pending_request = Some(pending.clone());
+            Ok(())
+        }
+        RunEvent::FinalArtifactsPublished { artifacts } => {
+            if snapshot.primary_graph.is_some() || !snapshot.artifacts.is_empty() {
+                return Err(RunLedgerError::InvalidEvent(
+                    "final artifacts already published",
+                ));
+            }
+            snapshot.artifacts = artifacts.clone();
+            Ok(())
+        }
+        _ => Err(RunLedgerError::InvalidEvent("invalid publication event")),
     }
 }
 
@@ -328,6 +412,7 @@ fn apply_node_started(
     snapshot.executions.insert(
         reference.execution,
         NodeSnapshot {
+            started_recorded_at: None,
             delivery_state: None,
             reference: reference.clone(),
             occurrence: occurrence.clone(),
@@ -490,6 +575,7 @@ fn diagnostic_execution(
                 ))?;
             node.failure_diagnostic |= kind == FailureDiagnosticKind::Failure;
             Ok(Some(ActiveExecution {
+                started_at: None,
                 execution: node
                     .reference
                     .public_execution()
@@ -515,37 +601,49 @@ fn add_usage(
     snapshot: &mut RunSnapshot,
     usage: Option<&TokenUsageDelta>,
 ) -> Result<(), RunLedgerError> {
-    match (&mut snapshot.token_usage, usage) {
-        (None, Some(usage)) => {
-            snapshot.token_usage = Some(TokenUsage {
-                input_tokens: usage.input_tokens,
-                output_tokens: usage.output_tokens,
-                cache_read_input_tokens: usage.cache_read_input_tokens,
-                cache_creation_input_tokens: usage.cache_creation_input_tokens,
-                complete: true,
-            });
-        }
-        (None, None) => {
-            snapshot.token_usage = Some(TokenUsage {
-                input_tokens: TokenCount::default(),
-                output_tokens: TokenCount::default(),
-                cache_read_input_tokens: None,
-                cache_creation_input_tokens: None,
-                complete: false,
-            });
-        }
-        (Some(total), Some(usage)) => {
-            total.input_tokens = add_tokens(total.input_tokens, usage.input_tokens)?;
-            total.output_tokens = add_tokens(total.output_tokens, usage.output_tokens)?;
-            total.cache_read_input_tokens =
-                add_optional_tokens(total.cache_read_input_tokens, usage.cache_read_input_tokens)?;
-            total.cache_creation_input_tokens = add_optional_tokens(
-                total.cache_creation_input_tokens,
-                usage.cache_creation_input_tokens,
-            )?;
-        }
-        (Some(total), None) => total.complete = false,
+    let part = usage.map(|usage| TokenUsage {
+        input_tokens: usage.input_tokens,
+        output_tokens: usage.output_tokens,
+        cache_read_input_tokens: usage.cache_read_input_tokens,
+        cache_creation_input_tokens: usage.cache_creation_input_tokens,
+        complete: true,
+    });
+    if let Some(part) = &part {
+        return merge_usage(&mut snapshot.token_usage, Some(part));
     }
+    snapshot
+        .token_usage
+        .get_or_insert_with(|| TokenUsage {
+            input_tokens: TokenCount::default(),
+            output_tokens: TokenCount::default(),
+            cache_read_input_tokens: None,
+            cache_creation_input_tokens: None,
+            complete: false,
+        })
+        .complete = false;
+    Ok(())
+}
+
+/// A part without model work contributes zero; an unreported invocation is
+/// already represented by a present, incomplete total.
+pub fn merge_usage(
+    total: &mut Option<TokenUsage>,
+    part: Option<&TokenUsage>,
+) -> Result<(), RunLedgerError> {
+    let Some(part) = part else { return Ok(()) };
+    let Some(total) = total else {
+        *total = Some(part.clone());
+        return Ok(());
+    };
+    total.input_tokens = add_tokens(total.input_tokens, part.input_tokens)?;
+    total.output_tokens = add_tokens(total.output_tokens, part.output_tokens)?;
+    total.cache_read_input_tokens =
+        add_optional_tokens(total.cache_read_input_tokens, part.cache_read_input_tokens)?;
+    total.cache_creation_input_tokens = add_optional_tokens(
+        total.cache_creation_input_tokens,
+        part.cache_creation_input_tokens,
+    )?;
+    total.complete &= part.complete;
     Ok(())
 }
 

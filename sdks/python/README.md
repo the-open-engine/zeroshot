@@ -46,6 +46,13 @@ harness, provider, or model. `run()` submits one durable graph run and waits for
 `submit()` returns a `Run` immediately for status, resumable watch/log streams, waiting, or durable
 force-stop control.
 
+For local Windows hosts that forbid Job breakaway, select `LocalTarget(controller="contained")`.
+The default is `"detached"`. The setting applies to submission, resume and answer. Contained mode
+retains native caller Job policy and runtime-owned descendant cleanup; it promises neither
+termination with the caller nor survival of host closure. Closing an observing CLI alone does not
+establish controller loss. Use `Run.force_stop()` for explicit cleanup. Linux/macOS launch behavior
+is unchanged.
+
 ## Local, direct, and hosted targets
 
 Local runs use the folder captured when the client opens. Set `LocalTarget.workspace` or per-run
@@ -194,11 +201,23 @@ string-submission overrides.
 
 ## Durable observation
 
+`Run.watch(after=..., follow=True)` keeps watching across suspensions.
 `Run.watch(after=...)` and `Run.logs(after=..., execution=...)` resume strictly after opaque native
 cursors. A `wait_timeout` expiry raises `RunWaitTimeout` carrying the still-active `Run`; cancelling
-the Python await also detaches without stopping it. `Run.force_stop()` is the only operation that
-changes run lifetime. Each `LogEvent.timestamp` is the positive, JavaScript-safe Unix epoch
+the Python await also detaches without stopping it. Use `Run.force_stop()` to terminate it. Each `LogEvent.timestamp` is the positive, JavaScript-safe Unix epoch
 millisecond captured at the producer and preserved unchanged by durable replay.
+
+Keep `Run.id` through answers, resumes, and retries. `await run.status()` reports `part_id` and
+`current_part_id`. Select one part with `client.get_run(run.id, part_id=part_id)`. Log and status
+events report the part that produced them. A logical watch follows part changes. Waiting raises
+`RunSuspendedError` when the current part suspends. To answer the exact question you displayed,
+use `question = await run.request()` and `await run.answer(answer, part_id=question.part_id)`.
+The returned handle keeps the logical ID and records the new current part.
+
+`await run.discard_workspace()` uses the client's target and returns whether retained data was
+deleted. For a finished local run it frees the recovery lineage's checkpoints while preserving
+the checkout, ledger, logs and delivery recovery state. `Run.resume()` keeps using the current
+checkout. Named targets discard their retained workspace as before.
 
 ## Environment values
 
@@ -229,3 +248,26 @@ exposes excerpts, message modes, optional network origin metadata and confirmed 
 at its next tool call or prompt. `await run.vector(steer.id)` reads its full text, and
 `await run.vectors()` includes `steer` and `steer_receipt` entries. Direction is limited to 262,144
 UTF-8 bytes and is stored as given; do not include secrets. Existing SDK error types report refusals.
+
+## File workflows
+
+The async client also delegates `stage_file`, `upload_file`, `list_files`, `download_file`,
+`remove_file` and `cleanup` to the packaged CLI, returning its JSON receipts. These operations
+use the client's local, direct or named target and stream bytes outside run JSON. Unsupported
+targets fail with the existing typed native error; cancellation reaps the CLI child.
+
+`RunRequest(workspace=True)` selects file work without a Git source. Local placement defaults to
+in-place; `copy_workspace=True` freezes a managed copy. `workspace_seeds=("user:PATH",)` or
+`workspace_placement="managed"` selects a managed workspace; named targets are always managed.
+File inputs and answers use managed copies independently of workspace placement.
+
+`RunResult.artifacts` contains explicit final publications, including for a null result.
+`(await run.request()).request.artifacts` contains authorized request attachments; ordinary status
+omits them. A managed reference's `address.scope.runId` identifies the producing part for
+`download_file(path, output, run_id=...)`. A local reference denotes a live path on the local
+machine. `cleanup(all=True)` removes the age filter for eligible publications/checkpoints;
+it preserves pending work, library files, live local outputs and ledgers.
+
+See [the complete example](examples/file_workflow.py) and the
+[file workflow guide](https://zeroshot.sh/docs/current/guides/file-workflows/) for target selection,
+current-byte capture, lifetimes and CLI equivalents.

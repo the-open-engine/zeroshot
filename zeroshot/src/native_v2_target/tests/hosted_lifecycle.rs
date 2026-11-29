@@ -13,7 +13,7 @@ use super::hosted_authority::*;
 #[tokio::test]
 async fn hosted_lifecycle_stays_platform_owned_from_queue_through_completion() {
     let root = temp_root();
-    let (backend, dialer, server) = hosted_backend(&root, 32).await;
+    let (backend, dialer, server) = hosted_backend(&root, 23).await;
     let run_id = RunId::new("run-hosted");
 
     assert_queued(&backend, &run_id).await;
@@ -38,12 +38,7 @@ where
         [run] if matches!(run.status, CliRunStatus::Queued(_))
     ));
     let status = backend
-        .run_status(
-            Some("prod"),
-            RunStatusParams {
-                run_id: run_id.clone(),
-            },
-        )
+        .run_status(Some("prod"), RunStatusParams::new(run_id.clone()))
         .await
         .assert_value();
     assert!(matches!(status.status, CliRunStatus::Queued(_)));
@@ -56,8 +51,11 @@ where
     let mut output = Vec::new();
     let outcome = execute_native_v2_cli(
         NativeV2CliCommand::Watch(RunWatchCommand {
+            follow: false,
             run: RunSelector {
+                controller: Default::default(),
                 target: Some("prod".to_owned()),
+                part_id: None,
                 run_id: run_id.clone(),
             },
             after: None,
@@ -83,6 +81,7 @@ where
         .run_logs(
             Some("prod"),
             RunLogsParams {
+                part_id: None,
                 run_id: run_id.clone(),
                 from_cursor: Some(Cursor::new("v2:2")),
                 execution: Some(execution.clone()),
@@ -104,19 +103,14 @@ where
     B: NativeV2CliBackend,
 {
     let forced = backend
-        .run_force(
-            Some("prod"),
-            RunForceParams {
-                run_id: run_id.clone(),
-            },
-        )
+        .run_force(Some("prod"), RunForceParams::new(run_id.clone()))
         .await
         .assert_value();
     assert!(matches!(forced.status, CliRunStatus::Queued(_)));
 }
 
 fn assert_platform_requests(requests: &[CapturedHttpRequest]) {
-    assert_eq!(requests.len(), 32);
+    assert_eq!(requests.len(), 23);
     assert_eq!(
         requests
             .iter()
@@ -132,6 +126,14 @@ fn assert_platform_requests(requests: &[CapturedHttpRequest]) {
     assert!(requests.iter().any(|request| {
         request.path == "/native-v2/runs/run-hosted/watch?from_cursor=cloud%3A1"
     }));
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|request| request.path == "/native-v2/runs/run-hosted/logs?partId=run-hosted")
+            .count(),
+        1,
+        "finished watches read memory logs once through the hosted authority"
+    );
     assert!(requests.iter().any(|request| {
         request.path == "/native-v2/runs/run-hosted/logs?from_cursor=v2%3A2&execution=worker%2F1"
     }));

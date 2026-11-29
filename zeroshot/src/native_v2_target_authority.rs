@@ -31,7 +31,7 @@ pub use operator_diagnostics::{OperatorDiagnosticJsonLines, OperatorDiagnosticOu
 pub(crate) use operator_diagnostics::{
     MAX_OPERATOR_DIAGNOSTIC_TEXT_BYTES, NewOperatorDiagnostic, OperatorDiagnosticStore,
 };
-pub use transport::NativeV2TargetServer;
+pub use transport::{NativeV2TargetServer, TargetFilesMount};
 pub use private_access::TargetBootstrapKey;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -139,6 +139,15 @@ pub trait TargetControllerFactory: Send + Sync {
 
     /// Reports whether controllers can list checkpoints and resume their saved graph boundaries.
     fn supports_workspace_checkpoints(&self) -> bool {
+        false
+    }
+
+    /// Explicit host support for per-run workspace checkpoint opt-out. Defaults to refusal.
+    fn supports_workspace_checkpoint_opt_out(&self) -> bool {
+        false
+    }
+
+    fn supports_run_workspaces(&self) -> bool {
         false
     }
 
@@ -256,6 +265,14 @@ impl NativeV2TargetAuthority {
         self.factory.supports_workspace_checkpoints()
     }
 
+    fn supports_workspace_checkpoint_opt_out(&self) -> bool {
+        self.factory.supports_workspace_checkpoint_opt_out()
+    }
+
+    fn supports_run_workspaces(&self) -> bool {
+        self.factory.supports_run_workspaces()
+    }
+
     fn supports_git_transport(&self) -> bool {
         self.factory.supports_git_transport()
     }
@@ -288,12 +305,27 @@ impl NativeV2TargetAuthority {
         &self,
         request: TargetRunRequest,
     ) -> Result<TargetRunReceipt, TargetAuthorityError> {
+        if !request.submission.runtime.workspace_checkpoints
+            && !self.factory.supports_workspace_checkpoint_opt_out()
+        {
+            return Err(TargetAuthorityError::invalid(
+                "this target does not support disabling workspace checkpoints",
+            ));
+        }
         // The target factory's durable retry preflight, mutable source resolution, and ledger
         // create must be one host turn. Otherwise two identical retries can resolve different
         // branch heads and turn the losing retry into a false submission conflict.
         let _turn = self.submission_turn.lock().await;
         let controller = self.controller().await?;
-        self.factory.submit(&controller, request).await
+        let receipt = self.factory.submit(&controller, request).await?;
+        let family = controller
+            .run_lineage(&receipt.run_id)
+            .await
+            .map_err(|_| TargetAuthorityError::unavailable("run lineage is unavailable"))?;
+        Ok(TargetRunReceipt {
+            run_id: family.root().clone(),
+            current_part_id: family.current().clone(),
+        })
     }
 }
 

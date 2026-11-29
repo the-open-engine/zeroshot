@@ -71,6 +71,14 @@ impl CliCommand {
 
     fn into_execution_command(self) -> Result<NativeV2CliCommand, NativeV2CliError> {
         match self {
+            Self::Cleanup { target, all } => Ok(NativeV2CliCommand::File(
+                crate::native_v2_cli::FileCommand {
+                    target: validated_target(target)?,
+                    request: openengine_cluster_protocol::FileRequest::Cleanup { all },
+                    transfer: crate::native_v2_cli::FileCommandTransfer::None,
+                },
+            )),
+            Self::File { command } => command.into_command(),
             Self::Delegation { command } => command.into_command(),
             Self::Connection { command } => command.into_command(),
             Self::Profile { command } => command.into_command(),
@@ -224,6 +232,7 @@ impl UtilityCommand {
                     });
                 }
                 let run = RunSelectorArgs {
+                    part: args.part,
                     run_id: args.run_id.ok_or_else(|| usage("a run ID is required"))?,
                     target: args.target,
                 }
@@ -287,9 +296,15 @@ impl super::RunSteerArgs {
             ));
         }
         let mode = steer_mode(self.mode.as_deref(), !networks.is_empty());
+        let node = self
+            .node
+            .map(openengine_cluster_protocol::NodeName::new)
+            .transpose()
+            .map_err(|error| NativeV2CliError::Usage(error.to_string()))?;
         Ok(NativeV2CliCommand::Steer {
             run,
             text,
+            node,
             networks,
             mode,
         })
@@ -312,10 +327,21 @@ impl RunResumeArgs {
             .map(CheckpointId::new)
             .transpose()
             .map_err(|error| usage(format!("invalid --from-checkpoint: {error}")))?
-            .map(|checkpoint_id| RunResumeFrom::Checkpoint { checkpoint_id });
+            .map(|checkpoint_id| RunResumeFrom::Checkpoint { checkpoint_id })
+            .or_else(|| self.restart.then_some(RunResumeFrom::Restart {}));
+        let runtime = if self.runtime_config.is_some() || self.uniform_runtime_config.is_some() {
+            Some(run_runtime(
+                self.runtime_config,
+                self.uniform_runtime_config,
+            )?)
+        } else {
+            None
+        };
         Ok(NativeV2CliCommand::Resume(RunResumeCommand {
+            runtime,
             run: self.run.into_selector()?,
             from,
+            api_default: self.api_default,
             discard_workspace_changes: self.discard_workspace_changes,
             forward_github_token: self.forward_gh_token,
         }))
@@ -325,6 +351,7 @@ impl RunResumeArgs {
 impl RunExportWorkspaceArgs {
     fn into_command(self) -> Result<NativeV2CliCommand, NativeV2CliError> {
         let run = RunSelectorArgs {
+            part: None,
             run_id: self.run_id,
             target: Some(self.target),
         }
@@ -490,7 +517,36 @@ impl RunArgs {
             delivery: self.delivery.selection(),
         })?;
         Ok(NativeV2CliCommand::Run(Box::new(RunCommand {
-            target: route.target,
+            controller: self.controller.controller.unwrap_or_default(),
+            target: route.target.clone(),
+            workspace: if self.workspace {
+                use openengine_cluster_protocol::{RunWorkspace, WorkspacePlacement};
+                let placement = match self.workspace_placement.as_deref() {
+                    Some("in-place") => WorkspacePlacement::InPlace,
+                    Some("managed") => WorkspacePlacement::Managed,
+                    _ if route.target.is_some()
+                        || self.copy_workspace
+                        || !self.workspace_seed.is_empty() =>
+                    {
+                        WorkspacePlacement::Managed
+                    }
+                    _ => WorkspacePlacement::InPlace,
+                };
+                let workspace = RunWorkspace {
+                    placement,
+                    local_directory: None,
+                    seeds: self
+                        .workspace_seed
+                        .into_iter()
+                        .map(super::files::workspace_seed)
+                        .collect::<Result<_, _>>()?,
+                    copy_root: self.copy_workspace,
+                };
+                workspace.validate().map_err(usage)?;
+                Some(workspace)
+            } else {
+                None
+            },
             cwd: self.cwd,
             worktree: self.worktree.then_some(
                 self.worktree_base
@@ -760,16 +816,30 @@ fn submission_key(
 impl RunSelectorArgs {
     fn into_selector(self) -> Result<RunSelector, NativeV2CliError> {
         validate_public_id(&self.run_id, "run ID")?;
+        if let Some(part) = &self.part {
+            validate_public_id(part, "part ID")?;
+        }
         Ok(RunSelector {
+            part_id: self.part.map(openengine_cluster_protocol::RunId::new),
+            controller: Default::default(),
             target: validated_target(self.target)?,
             run_id: openengine_cluster_protocol::RunId::new(self.run_id),
         })
     }
 }
 
+impl super::LocalLaunchArgs {
+    fn into_selector(self) -> Result<RunSelector, NativeV2CliError> {
+        let mut run = self.run.into_selector()?;
+        run.controller = self.controller.controller.unwrap_or_default();
+        Ok(run)
+    }
+}
+
 impl RunWatchArgs {
     fn into_command(self) -> Result<NativeV2CliCommand, NativeV2CliError> {
         Ok(NativeV2CliCommand::Watch(RunWatchCommand {
+            follow: self.follow,
             run: self.run.into_selector()?,
             after: self.after.map(Cursor::new),
         }))
@@ -797,10 +867,12 @@ impl AttachArgs {
         let execution = ExecutionRef::new(self.execution)
             .map_err(|error| usage(format!("invalid execution reference: {error}")))?;
         Ok(NativeV2CliCommand::Attach {
-            run: RunSelector {
-                target: validated_target(self.target)?,
-                run_id: openengine_cluster_protocol::RunId::new(self.run_id),
-            },
+            run: RunSelectorArgs {
+                run_id: self.run_id,
+                part: self.part,
+                target: self.target,
+            }
+            .into_selector()?,
             execution,
         })
     }
@@ -908,7 +980,7 @@ fn required_target(target: String) -> Result<String, NativeV2CliError> {
     Ok(target)
 }
 
-fn validated_target(target: Option<String>) -> Result<Option<String>, NativeV2CliError> {
+pub(super) fn validated_target(target: Option<String>) -> Result<Option<String>, NativeV2CliError> {
     if let Some(target) = &target {
         validate_public_id(target, "target name")?;
     }

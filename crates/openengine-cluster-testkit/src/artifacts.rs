@@ -123,6 +123,10 @@ pub struct ImplementedProtocolSchema {
     pub run_vector_response: JsonRpcResponse<openengine_cluster_protocol::RunVectorResult>,
     pub run_checkpoints_request: JsonRpcRequest<RunCheckpointsParams>,
     pub run_checkpoints_response: JsonRpcResponse<RunCheckpointsResult>,
+    pub run_resume_requirements_request:
+        JsonRpcRequest<openengine_cluster_protocol::RunResumeRequirementsParams>,
+    pub run_resume_requirements_response:
+        JsonRpcResponse<openengine_cluster_protocol::RunResumeRequirementsResult>,
     pub run_resume_request: JsonRpcRequest<RunResumeParams>,
     pub run_resume_response: JsonRpcResponse<RunResumeResult>,
     pub run_discard_workspace_request: JsonRpcRequest<RunDiscardWorkspaceParams>,
@@ -143,7 +147,7 @@ pub async fn generate_artifacts() -> Vec<Artifact> {
     let cases = [
         (
             "initialize.ndjson",
-            r#"{"jsonrpc":"2.0","id":"init-1","method":"initialize","params":{"protocolVersion":"openengine.cluster/v1"}}"#,
+            r#"{"jsonrpc":"2.0","id":"init-1","method":"initialize","params":{"protocolVersion":"openengine.cluster/v4"}}"#,
         ),
         (
             "get-empty.ndjson",
@@ -169,6 +173,10 @@ pub async fn generate_artifacts() -> Vec<Artifact> {
     ];
 
     let mut artifacts = vec![
+        json_artifact(
+            format!("{ROOT}/fixtures/graph/positive/file-publication.json"),
+            file_publication_fixture(),
+        ),
         json_artifact(format!("{ROOT}/schema.json"), schema),
         json_artifact(format!("{ROOT}/graph.schema.json"), graph_schema),
         json_artifact(
@@ -193,6 +201,7 @@ pub async fn generate_artifacts() -> Vec<Artifact> {
     artifacts.extend(crate::logs_artifacts::generate_logs_goldens().await);
     artifacts.extend(crate::agent_attach_artifacts::generate_agent_attach_goldens().await);
     artifacts.extend(crate::native_v2_observation_artifacts::artifacts());
+    artifacts.extend(crate::target_files_artifacts::artifacts());
     for (name, request) in cases {
         let response = dispatcher.dispatch(request).await;
         artifacts.push(Artifact {
@@ -358,6 +367,7 @@ fn all_payload_type() -> Value {
             "count": { "type": { "kind": "integer" }, "required": true },
             "ratio": { "type": { "kind": "number" }, "required": false },
             "text": { "type": { "kind": "string" }, "required": true },
+            "filepath": { "type": { "kind": "filepath" }, "required": false },
             "items": { "type": { "kind": "array", "items": { "kind": "string" } }, "required": true },
             "verdict": { "type": { "kind": "enum", "values": ["accepted", "rejected"] }, "required": false }
         }
@@ -518,4 +528,24 @@ fn compiled_fixture(par_order: &[&str], sequence_order: &[&str]) -> Value {
             "attemptsPerNode": { "parallel": 1, "ordered": 1 }
         }
     })
+}
+
+fn file_publication_fixture() -> Value {
+    let state = json!({"kind":"record","fields":{
+        "file":{"required":true,"type":{"kind":"filepath"}},
+        "text":{"required":true,"type":{"kind":"string"}}
+    }});
+    let artifacts = json!({"folder":{"kind":"literal","path":"report"},
+        "file":{"kind":"binding","value":{"source":"state","path":["file"]}}});
+    json!({"profile":"openengine.graph.full/v1","initialInput":state,
+    "policy":{"policy":"policy.native-v2@1","default":"deny"},
+    "root":{"kind":"seq","name":"root","state":state,"promotedStatePaths":[],"children":[
+        {"kind":"verifier","name":"approval","worker":"builtin.request.ask@1",
+            "input":{"kind":"record","fields":{"text":{"required":true,"type":{"kind":"string"}}}},
+            "output":{"kind":"record","fields":{}},"signals":{"decision":["approved","rejected"]},
+            "diagnostic":{"kind":"record","fields":{"message":{"required":true,"type":{"kind":"string"}}}},
+            "inputBindings":[{"target":["text"],"value":{"source":"state","path":["text"]}}],
+            "writeBindings":[],"attempts":1,"artifacts":artifacts},
+        {"kind":"succeed","name":"done","output":{"kind":"null"},"bindings":[],"artifacts":artifacts}
+    ]}})
 }

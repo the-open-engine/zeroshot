@@ -1,20 +1,20 @@
 //! Shared bounds and formatting for forge-owned CI repair evidence.
-pub(super) const MAX_FAILURE_DIAGNOSTIC_CHARS: usize = 8 * 1_024;
+pub(in crate::source_code_provider::adapters) const MAX_FAILURE_DIAGNOSTIC_CHARS: usize = 8 * 1_024;
 pub(super) const MAX_FAILURE_FEEDBACK_CHARS: usize = 64 * 1_024;
 pub(super) const MAX_FAILURE_ITEM_CHARS: usize = 1_024;
-pub(super) const MAX_FAILED_CHECK_LOGS: usize = 8;
-pub(super) const MAX_JOB_LOG_BYTES: usize = 64 * 1_024 * 1_024;
+pub(in crate::source_code_provider::adapters) const MAX_FAILED_CHECK_LOGS: usize = 8;
+pub(in crate::source_code_provider::adapters) const MAX_JOB_LOG_BYTES: usize = 64 * 1_024 * 1_024;
 pub(super) const MAX_JOB_LOG_TAIL_BYTES: usize = 64 * 1_024;
 
 /// Redacted evidence retains its raw failure classification through both budgets.
 #[derive(Clone, Debug)]
-pub(super) struct JobLog {
+pub(in crate::source_code_provider::adapters) struct JobLog {
     pub(super) text: String,
     failure: Option<usize>,
 }
 
 impl JobLog {
-    pub(super) fn unavailable(text: String) -> Self {
+    pub(in crate::source_code_provider::adapters) fn unavailable(text: String) -> Self {
         Self {
             text,
             failure: Some(0),
@@ -22,7 +22,7 @@ impl JobLog {
     }
 }
 
-pub(super) fn job_log_tail(
+pub(in crate::source_code_provider::adapters) fn job_log_tail(
     value: &str,
     end: usize,
     credential: crate::source_code_provider::SourceDeliveryCredential<'_>,
@@ -83,7 +83,11 @@ pub(super) fn diagnostic_secrets(
     secrets
 }
 
-pub(super) fn include_job_logs(diagnostic: &mut String, label: &str, logs: &[(u64, JobLog)]) {
+pub(in crate::source_code_provider::adapters) fn include_job_logs(
+    diagnostic: &mut String,
+    label: &str,
+    logs: &[(u64, JobLog)],
+) {
     if logs.is_empty() {
         return;
     }
@@ -96,7 +100,10 @@ pub(super) fn include_job_logs(diagnostic: &mut String, label: &str, logs: &[(u6
     }
 }
 
-pub(super) fn bounded_text(value: &str, maximum: usize) -> String {
+pub(in crate::source_code_provider::adapters) fn bounded_text(
+    value: &str,
+    maximum: usize,
+) -> String {
     const TRUNCATED: &str = "[diagnostic truncated]";
     if value.chars().count() <= maximum {
         return value.to_owned();
@@ -187,7 +194,21 @@ fn first_failure(value: &str) -> Option<usize> {
     let mut offset = 0;
     let mut fallback = None;
     for line in value.split_inclusive('\n') {
-        let lower = line.to_ascii_lowercase();
+        let mut lower = line.to_ascii_lowercase();
+        if lower.contains("\x1b[") {
+            lower = ansi_visible_chars(&lower).map(|(_, c)| c).collect();
+        }
+        // Only matching ignores styling. Excerpt selection and redaction need
+        // positions in the original UTF-8 log, including every escape sequence.
+        let raw_offset = |failure| {
+            if lower.len() == line.len() {
+                Some(offset + failure)
+            } else {
+                ansi_visible_chars(line)
+                    .nth(lower[..failure].chars().count())
+                    .map(|(index, _)| offset + index)
+            }
+        };
         let failure = [
             "panicked at",
             "panic: ",
@@ -202,7 +223,7 @@ fn first_failure(value: &str) -> Option<usize> {
         .filter_map(|marker| lower.find(marker))
         .min();
         if let Some(failure) = failure {
-            return Some(offset + failure);
+            return raw_offset(failure);
         }
         // Passing negative tests can emit generic errors. Prefer concrete
         // failure evidence anywhere in the log before using their first match.
@@ -211,11 +232,30 @@ fn first_failure(value: &str) -> Option<usize> {
                 .iter()
                 .filter_map(|marker| lower.find(marker))
                 .min()
-                .map(|failure| offset + failure);
+                .and_then(raw_offset);
         }
         offset += line.len();
     }
     fallback
+}
+
+fn ansi_visible_chars(value: &str) -> impl Iterator<Item = (usize, char)> + '_ {
+    let mut chars = value.char_indices().peekable();
+    std::iter::from_fn(move || {
+        while let Some((offset, character)) = chars.next() {
+            if character == '\x1b' && chars.next_if(|(_, c)| *c == '[').is_some() {
+                // CSI parameters/intermediates end at the first final byte.
+                for (_, character) in chars.by_ref() {
+                    if ('@'..='~').contains(&character) {
+                        break;
+                    }
+                }
+            } else {
+                return Some((offset, character));
+            }
+        }
+        None
+    })
 }
 
 fn log_prefix(value: &str, maximum_bytes: usize, maximum_chars: usize) -> &str {
@@ -240,3 +280,6 @@ fn log_suffix(value: &str, maximum_bytes: usize, maximum_chars: usize) -> &str {
         .unwrap_or(value.len());
     &value[start..]
 }
+
+#[cfg(test)]
+pub(super) mod tests;

@@ -46,7 +46,7 @@ if [ "$*" = --version ]; then
   printf '2.1.318 (Claude Code)\n'
   exit 0
 fi
-cat >/dev/null
+head -n 1 >/dev/null
 printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id":"session-1","structured_output":{"response":"done"}}'
 "#,
     );
@@ -69,6 +69,8 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id
             .collect(),
     );
     let admitted = admit(RunSubmission {
+        workspace: None,
+        context_sources: Vec::new(),
         environment: None,
         title: RunTitle::new("Run version logs").assert_value(),
         graph: full_graph(vec![parallel, step, success_node()]),
@@ -133,6 +135,7 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id
     for run in runs {
         let (_, mut logs) = NativeV2Observability::new(ledger.clone())
             .logs(RunLogsParams {
+                part_id: None,
                 run_id: RunId::new(run),
                 from_cursor: None,
                 execution: None,

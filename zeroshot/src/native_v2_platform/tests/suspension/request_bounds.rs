@@ -45,6 +45,7 @@ async fn seed_request(ledger: &FakeRunLedger, event: usize) -> RunId {
         execution: ExecutionId::new(1).assert_value(),
     };
     let request = openengine_cluster_protocol::RunRequest {
+        artifacts: Default::default(),
         id: VectorId::new("q".repeat(64)).assert_value(),
         text: "Approve?".to_owned(),
         signals: serde_json::from_value(json!({"decision":["approved","rejected"]})).assert_value(),
@@ -72,6 +73,7 @@ async fn seed_request(ledger: &FakeRunLedger, event: usize) -> RunId {
                         run_id: run_id.clone(),
                         created_at: UnixTimestampMillis::MIN,
                         content: RunVectorContent::Request {
+                            artifacts: Default::default(),
                             node: node.clone(),
                             text: request.text.clone(),
                             signals: request.signals.clone(),
@@ -139,7 +141,7 @@ async fn successor_event_bounds_are_checked_before_admission() {
                 ..Default::default()
             },
             store: Arc::new(SuspensionStore::default()),
-            successor: StdMutex::new(None),
+            successors: StdMutex::default(),
             preparation_gate: None,
         });
         let controller = NativeV2PlatformController::new_with_delivery_policy(
@@ -201,7 +203,7 @@ async fn successor_event_bounds_are_checked_before_admission() {
                 .snapshot,
             before
         );
-        assert!(allocator.successor.lock().assert_value().is_none());
+        assert!(allocator.successors.lock().assert_value().is_empty());
         assert_eq!(driver.starts.load(Ordering::SeqCst), 0);
 
         // Removing one byte puts the successor event exactly on the accepted ceiling.

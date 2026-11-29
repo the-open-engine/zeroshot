@@ -40,7 +40,7 @@ fn contained_submissions_reject_source_absence_before_materializing_provider_acc
     let mut request = submission(runtime(BTreeSet::new()), &"a".repeat(40), "local-folder");
     request.source = None;
     let original_runtime = request.runtime.clone();
-    let error = prepare_contained_submission(&mut request)
+    let error = prepare_contained_submission(&mut request, false)
         .assert_error_with("contained runs need reproducible Git provenance");
     assert_eq!(error.kind(), TargetAuthorityErrorKind::Invalid);
     assert!(error.message().contains("resolved Git source"));
@@ -181,7 +181,10 @@ fn platform_failures_map_to_stable_target_error_classes() {
             TargetAuthorityErrorKind::Invalid,
         ),
         (
-            NativeV2PlatformError::Ledger(RunLedgerError::AdmittedRunTooLarge),
+            NativeV2PlatformError::Ledger(RunLedgerError::AdmittedRunTooLarge {
+                submission_bytes: 3_001_000,
+                input_bytes: 3_000_011,
+            }),
             TargetAuthorityErrorKind::Invalid,
         ),
         (
@@ -241,14 +244,13 @@ async fn production_storage_and_factory_reject_non_directory_roots_before_contro
 #[test]
 fn capsule_configuration_requires_every_executable_boundary() {
     let root = TestDirectory::new("hosting-invalid-capsule-config");
-    for missing in ["copilot", "codex", "claude", "git", "gh"] {
+    for missing in ["copilot", "codex", "claude", "git"] {
         let mut config = capsule_config(root.path().join(missing));
         match missing {
             "copilot" => config.copilot_executable = PathBuf::new(),
             "codex" => config.codex_executable = PathBuf::new(),
             "claude" => config.claude_executable.clear(),
             "git" => config.git_program = PathBuf::new(),
-            "gh" => config.gh_program = PathBuf::new(),
             _ => unreachable!(),
         }
         assert!(matches!(
@@ -256,6 +258,9 @@ fn capsule_configuration_requires_every_executable_boundary() {
             Err(ProductionHostingError::CapsuleConfiguration)
         ));
     }
+    let mut config = capsule_config(root.path().join("native-forge"));
+    config.gh_program.clear();
+    assert!(capsule_allocator(config).is_ok());
 }
 
 #[test]
@@ -836,7 +841,7 @@ async fn assert_running_claude_home_if_root(
 fn unsupported_contained_targets_refuse_workspace_checkpoint_opt_out() {
     let mut request = submission(runtime(BTreeSet::new()), &"a".repeat(40), "local-folder");
     request.runtime.workspace_checkpoints = false;
-    let error = prepare_contained_submission(&mut request).assert_error();
+    let error = prepare_contained_submission(&mut request, false).assert_error();
     assert_eq!(error.kind(), TargetAuthorityErrorKind::Invalid);
     assert!(
         error
@@ -877,18 +882,28 @@ async fn root_steer_direct_composition_delivers_without_active_memory() {
     let callback = root.child("steer-callback");
     fs::copy(&cli, &callback).assert_value();
     let script = format!(
-        r#"import json, os, pathlib, shlex, subprocess, sys, time
+        r#"import json, os, pathlib, select, shlex, subprocess, sys, time
 if '--version' in sys.argv:
     print('2.1.318 (Claude Code)'); sys.exit(0)
-sys.stdin.read()
+def emit(record): print(json.dumps(record), flush=True)
+def replay(line):
+    record = json.loads(line); record['isReplay'] = True; emit(record)
+# Like the real CLI with stream-json input: the prompt is one line and stdin stays open.
+prompt = sys.stdin.readline()
+emit({{'type':'system','subtype':'init','session_id':'steer-session'}})
+replay(prompt)
 settings = json.loads(sys.argv[sys.argv.index('--settings')+1])
 command = shlex.split(settings['hooks']['PreToolUse'][0]['hooks'][0]['command'])
 command[0] = {cli}
 pathlib.Path('steer-held').touch()
 while not pathlib.Path('steer-release').exists(): time.sleep(.01)
-result = subprocess.run(command, input=json.dumps({{'hook_event_name':'PreToolUse','tool_name':'Read'}}), text=True, capture_output=True, check=True)
-pathlib.Path('steer-context').write_text(result.stdout)
-sys.exit(17)
+subprocess.run(command, input=json.dumps({{'hook_event_name':'PreToolUse','tool_name':'Read'}}), text=True, capture_output=True, check=True)
+# The steer is a user message on stdin; the real CLI replays it once the conversation holds it.
+message = sys.stdin.readline() if select.select([sys.stdin], [], [], 5)[0] else ''
+pathlib.Path('steer-message').write_text(message)
+if message: replay(message)
+emit({{'type':'result','subtype':'success','is_error':False,'session_id':'steer-session','structured_output':{{'response':None}}}})
+sys.stdin.read()
 "#,
         cli = serde_json::to_string(&callback).assert_value()
     );
@@ -954,7 +969,9 @@ sys.exit(17)
     crate::v2_run_ledger::steering::record(
         ledger.as_ref(),
         RunSteerParams {
+            node: None,
             mode: Default::default(),
+            part_id: None,
             run_id: run.clone(),
             text: "Steer the contained agent.".into(),
         },
@@ -966,7 +983,7 @@ sys.exit(17)
         .await
         .assert_value();
     assert!(
-        fs::read_to_string(workspace.join("steer-context"))
+        fs::read_to_string(workspace.join("steer-message"))
             .assert_value()
             .contains("Steer the contained agent.")
     );

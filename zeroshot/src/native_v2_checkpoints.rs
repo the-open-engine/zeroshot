@@ -17,7 +17,7 @@ use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
 use openengine_cluster_protocol::{
@@ -57,6 +57,9 @@ impl CheckpointError {
 /// Delivery receipt retention is independent of workspace capture and graph history.
 #[async_trait]
 pub trait RunCheckpointStore: Send + Sync {
+    /// Attach the owning supervisor's existing run-log sink, when this store captures workspaces.
+    fn set_run_log(&self, _run_id: RunId, _ledger: Arc<dyn crate::v2_run_ledger::RunLedger>) {}
+
     /// Optional private checkpoint payload. Save these files alongside the next workspace
     /// snapshot, outside the exported workspace tree. Older hosts may omit them.
     async fn retain_conversations(
@@ -161,6 +164,16 @@ impl DeliveryCheckpointStore {
 
 #[async_trait]
 impl RunCheckpointStore for DeliveryCheckpointStore {
+    async fn suspend(
+        &self,
+        _history: &[DurableExecution],
+        _vectors: &[openengine_cluster_protocol::RunVector],
+    ) -> Result<(), CheckpointError> {
+        // Local continuation history and vectors are already durable in the run ledger.
+        // Disabling snapshots must not prevent a later request from suspending there.
+        Ok(())
+    }
+
     async fn retain_delivery_state(
         &self,
         state: &crate::native_v2_contract::DeliveryCheckpoint,
@@ -217,6 +230,15 @@ pub enum CheckpointRestoreSelection {
     Latest,
     Continue,
     Checkpoint { checkpoint_id: CheckpointId },
+}
+
+impl CheckpointRestoreSelection {
+    pub(crate) fn checkpoint_id(&self) -> Option<&CheckpointId> {
+        match self {
+            Self::Checkpoint { checkpoint_id } => Some(checkpoint_id),
+            Self::Latest | Self::Continue => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -301,6 +323,8 @@ impl CheckpointSeed {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct StorageConfiguration {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    inputs: Vec<PathBuf>,
     format: u32,
     repository: PathBuf,
     program: restic::ResticProgram,
@@ -324,6 +348,11 @@ struct CaptureState {
 
 /// Deduplicated local and direct-target storage backed by one Restic recovery-lineage repository.
 pub struct ResticCheckpointStore {
+    inputs: Vec<PathBuf>,
+    run_log: OnceLock<(RunId, Arc<dyn crate::v2_run_ledger::RunLedger>)>,
+    redactions: Vec<String>,
+    #[cfg(test)]
+    restic_deadline: Option<Instant>,
     stopping: Option<tokio::sync::watch::Receiver<bool>>,
     directory: PathBuf,
     repository: PathBuf,
@@ -350,6 +379,22 @@ pub(crate) struct ResticCheckpointStoreTestConfig {
     pub(crate) workspace: PathBuf,
     pub(crate) writers: BTreeSet<NodeName>,
     pub(crate) program: restic::ResticProgram,
+}
+
+fn copy_checkpoint_inputs(
+    inputs: &[PathBuf],
+    snapshot_root: &Path,
+    operation: &filesystem::SnapshotOperation,
+) -> std::io::Result<()> {
+    if inputs.is_empty() {
+        return Ok(());
+    }
+    let destination = snapshot_root.join("inputs");
+    crate::execution::platform::private_directory(&destination)?;
+    for (index, root) in inputs.iter().enumerate() {
+        operation.copy(root, &destination.join(index.to_string()))?;
+    }
+    Ok(())
 }
 
 impl ResticCheckpointStore {
@@ -399,6 +444,11 @@ impl ResticCheckpointStore {
             restic::ResticProgram::fake(&repository)
         });
         Ok(Self {
+            inputs: Vec::new(),
+            run_log: OnceLock::new(),
+            redactions: Vec::new(),
+            #[cfg(test)]
+            restic_deadline: None,
             conversations: Mutex::new(None),
             conversation_restore: None,
             stopping: None,
@@ -415,6 +465,10 @@ impl ResticCheckpointStore {
     #[cfg(test)]
     pub(crate) fn with_program(config: ResticCheckpointStoreTestConfig) -> Self {
         Self {
+            inputs: Vec::new(),
+            run_log: OnceLock::new(),
+            redactions: Vec::new(),
+            restic_deadline: None,
             conversations: Mutex::new(None),
             conversation_restore: None,
             stopping: None,
@@ -429,8 +483,20 @@ impl ResticCheckpointStore {
     }
 
     #[must_use]
+    pub fn with_file_inputs(mut self, inputs: Vec<PathBuf>) -> Self {
+        self.inputs = inputs;
+        self
+    }
+
+    #[must_use]
     pub fn with_conversation_restore(mut self, selection: Option<CheckpointRestore>) -> Self {
         self.conversation_restore = selection;
+        self
+    }
+
+    /// The controller's environment may be cleared; credentials stay in its private bootstrap.
+    pub(crate) fn with_redactions(mut self, redactions: Vec<String>) -> Self {
+        self.redactions = redactions;
         self
     }
 
@@ -439,6 +505,12 @@ impl ResticCheckpointStore {
         stopping: Option<tokio::sync::watch::Receiver<bool>>,
     ) -> Self {
         self.stopping = stopping;
+        self
+    }
+
+    #[cfg(all(test, unix))]
+    pub(crate) fn with_restic_deadline(mut self, deadline: Instant) -> Self {
+        self.restic_deadline = Some(deadline);
         self
     }
 
@@ -466,6 +538,7 @@ impl ResticCheckpointStore {
                 return Ok(snapshot.clone());
             }
         }
+        self.log_capture(false).await;
         if !state.initialized {
             self.prepare_storage().await?;
             state.initialized = true;
@@ -474,24 +547,26 @@ impl ResticCheckpointStore {
         let workspace = self.workspace.clone();
         let operation = filesystem::SnapshotOperation::current(self.stopping.clone());
         let conversations = self.conversations.lock().await.clone();
+        let inputs = self.inputs.clone();
         let operation_stop = self.stopping.clone();
         let (stage, snapshot) = tokio::task::spawn_blocking(move || {
             let stages = directory.join("staging");
             crate::execution::platform::private_directory(&stages)?;
             let stage = filesystem::private_stage(&stages, ".capture-")?;
+            // Windows canonicalization gives descendants an extended-length path. Accepted
+            // input names can otherwise exceed MAX_PATH inside this nested snapshot stage.
+            let stage_root = stage.path().canonicalize()?;
             let snapshot = filesystem::capture_with(
                 &workspace,
-                &stage.path().join("snapshots"),
+                &stage_root.join("snapshots"),
                 &(),
                 &operation,
             )?;
+            let snapshot_root = stage_root.join("snapshots").join(snapshot.as_str());
+            copy_checkpoint_inputs(&inputs, &snapshot_root, &operation)?;
             if let Some(conversations) = conversations {
                 // This optional payload must never prevent workspace checkpoint publication.
-                let target = stage
-                    .path()
-                    .join("snapshots")
-                    .join(snapshot.as_str())
-                    .join("conversations");
+                let target = snapshot_root.join("conversations");
                 let request = operation_stop
                     .clone()
                     .unwrap_or_else(|| tokio::sync::watch::channel(false).1);
@@ -522,12 +597,23 @@ impl ResticCheckpointStore {
         state.snapshot = Some(snapshot.clone());
         state.restic_snapshot = Some(restic_snapshot);
         state.last_writer = last_writer;
+        self.log_capture(true).await;
         Ok(snapshot)
+    }
+
+    async fn log_capture(&self, completed: bool) {
+        if let Some((run_id, ledger)) = self.run_log.get()
+            && let Ok(event) = super::logging::checkpoint_capture_log(completed)
+        {
+            // Milestones have no authority over checkpoint publication or cancellation.
+            let _ = ledger.append(run_id, vec![event]).await;
+        }
     }
 
     async fn prepare_storage(&self) -> Result<(), CheckpointError> {
         crate::execution::platform::private_directory(&self.directory)?;
         let expected = StorageConfiguration {
+            inputs: self.inputs.clone(),
             format: STORAGE_FORMAT,
             repository: std::path::absolute(&self.repository)?,
             program: self.program.clone(),
@@ -538,8 +624,15 @@ impl ResticCheckpointStore {
     }
 
     fn restic(&self) -> restic::Repository {
-        restic::Repository::new(self.program.clone(), self.repository.clone())
-            .with_stop_request(self.stopping.clone())
+        let repository = restic::Repository::new(self.program.clone(), self.repository.clone())
+            .with_redactions(self.redactions.clone())
+            .with_stop_request(self.stopping.clone());
+        #[cfg(test)]
+        let repository = match self.restic_deadline {
+            Some(deadline) => repository.with_deadline(deadline),
+            None => repository,
+        };
+        repository
     }
 }
 
@@ -560,6 +653,10 @@ fn publish_storage_configuration(
 
 #[async_trait]
 impl RunCheckpointStore for ResticCheckpointStore {
+    fn set_run_log(&self, run_id: RunId, ledger: Arc<dyn crate::v2_run_ledger::RunLedger>) {
+        let _ = self.run_log.set((run_id, ledger));
+    }
+
     async fn retain_conversations(
         &self,
         files: Option<ConversationFiles>,
@@ -570,7 +667,7 @@ impl RunCheckpointStore for ResticCheckpointStore {
 
     async fn restored_conversations(&self) -> Option<ConversationFiles> {
         let selection = self.conversation_restore.as_ref()?;
-        restore_checkpoint_conversations(selection, self.stopping.clone()).await
+        restore_checkpoint_conversations(selection, self.stopping.clone(), &self.redactions).await
     }
 
     async fn suspend(
@@ -637,6 +734,47 @@ impl RunCheckpointStore for ResticCheckpointStore {
 pub fn discard_lineage(directory: &Path, repository: &Path) -> Result<(), CheckpointError> {
     remove_lineage_catalogs(directory, repository)?;
     remove_if_present(repository)
+}
+
+/// Reject redirected repository roots before local discard changes recovery data.
+pub(crate) fn open_workspace_repository(
+    repository: &Path,
+) -> Result<Option<std::fs::File>, CheckpointError> {
+    match crate::execution::platform::open_directory(repository) {
+        Ok(directory) => Ok(Some(directory)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Local explicit discard keeps delivery receipts needed by a later restart, including
+/// receipts newer than the predecessor's last completed execution.
+pub(crate) fn discard_workspace_lineage(
+    directory: &Path,
+    repository: &Path,
+) -> Result<bool, CheckpointError> {
+    // Validate before removing catalogs too: read_dir follows a symlink/reparse root and
+    // would otherwise delete unrelated entries in its target.
+    let _repository = open_workspace_repository(repository)?;
+    let mut discarded = remove_lineage_catalogs(directory, repository)?;
+    let entries = match std::fs::read_dir(repository) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(discarded),
+        Err(error) => return Err(error.into()),
+    };
+    for entry in entries {
+        let entry = entry?;
+        if entry.file_name() == "delivery-state.json" {
+            continue;
+        }
+        if entry.file_type()?.is_dir() {
+            remove_if_present(&entry.path())?;
+        } else {
+            std::fs::remove_file(entry.path())?;
+        }
+        discarded = true;
+    }
+    Ok(discarded)
 }
 
 pub(crate) fn discard_recorded_lineage(directory: &Path) -> Result<(), CheckpointError> {
@@ -725,11 +863,18 @@ pub struct RestoreAttempt<'a> {
     pub deadline: Instant,
 }
 
+#[derive(Default)]
+pub(crate) struct RestoreOptions<'a> {
+    pub(crate) attempt: Option<RestoreAttempt<'a>>,
+    pub(crate) stopping: Option<tokio::sync::watch::Receiver<bool>>,
+    pub(crate) redactions: &'a [String],
+}
+
 pub async fn restore(
     selection: &CheckpointRestore,
     workspace: &Path,
 ) -> Result<Vec<DurableExecution>, CheckpointError> {
-    restore_with(selection, workspace, None, None).await
+    restore_with(selection, workspace, RestoreOptions::default()).await
 }
 
 /// Restores like [`restore`] within one bounded, owner-named attempt. Repeating the same pinned
@@ -739,20 +884,15 @@ pub async fn restore_attempt(
     workspace: &Path,
     attempt: RestoreAttempt<'_>,
 ) -> Result<Vec<DurableExecution>, CheckpointError> {
-    restore_with(selection, workspace, Some(attempt), None).await
-}
-
-/// The local process can stop extraction without abandoning its confirmed process cleanup.
-///
-/// With a stop request, workspace replacement runs on the blocking pool and outlives a dropped
-/// future. Await this restore to its end before cleaning up or releasing the workspace.
-pub(crate) async fn restore_attempt_until_stopped(
-    selection: &CheckpointRestore,
-    workspace: &Path,
-    attempt: RestoreAttempt<'_>,
-    stopping: Option<tokio::sync::watch::Receiver<bool>>,
-) -> Result<Vec<DurableExecution>, CheckpointError> {
-    restore_with(selection, workspace, Some(attempt), stopping).await
+    restore_with(
+        selection,
+        workspace,
+        RestoreOptions {
+            attempt: Some(attempt),
+            ..Default::default()
+        },
+    )
+    .await
 }
 
 /// Removes the stage an interrupted attempt by `owner` left beside `workspace`, if any.
@@ -775,12 +915,18 @@ fn restore_parent(workspace: &Path) -> Result<&Path, CheckpointError> {
         .ok_or_else(|| catalog::invalid("workspace has no parent directory"))
 }
 
-async fn restore_with(
+/// With a stop request, workspace replacement runs on the blocking pool and outlives a dropped
+/// future. Await this restore to its end before cleaning up or releasing the workspace.
+pub(crate) async fn restore_with(
     selection: &CheckpointRestore,
     workspace: &Path,
-    attempt: Option<RestoreAttempt<'_>>,
-    stopping: Option<tokio::sync::watch::Receiver<bool>>,
+    options: RestoreOptions<'_>,
 ) -> Result<Vec<DurableExecution>, CheckpointError> {
+    let RestoreOptions {
+        attempt,
+        stopping,
+        redactions,
+    } = options;
     let progress = RestoreProgress {
         started: Instant::now(),
         deadline: attempt.map(|attempt| attempt.deadline),
@@ -797,7 +943,8 @@ async fn restore_with(
         .program
         .for_restore()
         .map_err(|error| progress.failed("locating restic", error))?;
-    let repository = restic::Repository::new(program, configuration.repository);
+    let repository = restic::Repository::new(program, configuration.repository)
+        .with_redactions(redactions.to_vec());
     let repository = match progress.deadline {
         Some(deadline) => repository.with_deadline(deadline),
         None => repository,
@@ -836,17 +983,48 @@ async fn restore_with(
             tokio::task::spawn_blocking(move || {
                 // Retain the disposable stage until validation and replacement have both completed.
                 let _stage = stage;
-                filesystem::restore_staged_with(&restored, &workspace, &operation)
+                restore_staged_checkpoint(&restored, &workspace, &configuration.inputs, &operation)
             })
             .await
             .map_err(|_| catalog::invalid("checkpoint replacement task failed"))?
         }
         // Hosted preparation drops this future on force-stop or at its timeout and then cleans up
         // the workspace. Replacement therefore stays inside one poll: no writer outlives the drop.
-        None => filesystem::restore_staged(&restored, workspace),
+        None => restore_staged_checkpoint(
+            &restored,
+            workspace,
+            &configuration.inputs,
+            &filesystem::SnapshotOperation::uncancelled(),
+        ),
     };
     replaced.map_err(|error| progress.failed("replacing the workspace", error))?;
     Ok(seed)
+}
+
+fn restore_staged_checkpoint(
+    restored: &Path,
+    workspace: &Path,
+    inputs: &[PathBuf],
+    operation: &filesystem::SnapshotOperation,
+) -> std::io::Result<()> {
+    let mut stages = Vec::new();
+    for (index, root) in inputs.iter().enumerate() {
+        let parent = root
+            .parent()
+            .ok_or_else(|| std::io::Error::other("input root has no parent"))?;
+        let stage = filesystem::private_stage(parent, ".input-restore-")?;
+        operation.copy(
+            &restored.join("inputs").join(index.to_string()),
+            &stage.path().join("tree"),
+        )?;
+        stages.push((stage, root));
+    }
+    filesystem::restore_staged_with(restored, workspace, operation)?;
+    for (stage, root) in stages {
+        crate::native_v2_files::inputs::remove_input_tree(root)?;
+        std::fs::rename(stage.path().join("tree"), root)?;
+    }
+    Ok(())
 }
 
 struct RestoreProgress {
@@ -880,7 +1058,21 @@ fn remove_if_present(path: &Path) -> Result<(), CheckpointError> {
     }
 }
 
-fn remove_lineage_catalogs(directory: &Path, repository: &Path) -> Result<(), CheckpointError> {
+fn remove_lineage_catalogs(directory: &Path, repository: &Path) -> Result<bool, CheckpointError> {
+    let mut removed = false;
+    for candidate in lineage_catalogs(directory, repository)? {
+        removed |= candidate.try_exists()?;
+        remove_if_present(&candidate)?;
+    }
+    Ok(removed)
+}
+
+/// Catalogs removed together with this repository. Local discard checks ownership of every
+/// listed run before using the same deletion path as force-stop.
+pub(crate) fn lineage_catalogs(
+    directory: &Path,
+    repository: &Path,
+) -> Result<Vec<PathBuf>, CheckpointError> {
     let expected = std::path::absolute(repository)?;
     let mut candidates = vec![directory.to_owned()];
 
@@ -909,6 +1101,7 @@ fn remove_lineage_catalogs(directory: &Path, repository: &Path) -> Result<(), Ch
 
     candidates.sort();
     candidates.dedup();
+    let mut catalogs = Vec::new();
     for candidate in candidates {
         let matches = candidate == directory
             || catalog::read::<StorageConfiguration>(&candidate.join("storage.json"))
@@ -916,10 +1109,10 @@ fn remove_lineage_catalogs(directory: &Path, repository: &Path) -> Result<(), Ch
                 .and_then(|configuration| std::path::absolute(configuration.repository).ok())
                 .is_some_and(|configured| configured == expected);
         if matches {
-            remove_if_present(&candidate)?;
+            catalogs.push(candidate);
         }
     }
-    Ok(())
+    Ok(catalogs)
 }
 
 fn stored_snapshot(
@@ -968,6 +1161,7 @@ fn snapshot_path(directory: &Path, snapshot: &SnapshotId) -> PathBuf {
 async fn restore_conversations(
     selection: &CheckpointRestore,
     stopping: Option<tokio::sync::watch::Receiver<bool>>,
+    redactions: &[String],
 ) -> Result<Option<ConversationFiles>, CheckpointError> {
     let snapshot = match selected_snapshot(selection) {
         // No pointer or catalog entry means no such checkpoint, so no conversation either.
@@ -981,6 +1175,7 @@ async fn restore_conversations(
         configuration.program.for_restore()?,
         configuration.repository,
     )
+    .with_redactions(redactions.to_vec())
     .with_stop_request(stopping);
     let stage = tempfile::Builder::new()
         .prefix("zeroshot-checkpoint-conversations-")
@@ -1027,11 +1222,12 @@ pub(crate) fn successor_conversations(
 pub(crate) async fn restore_checkpoint_conversations(
     selection: &CheckpointRestore,
     stopping: Option<tokio::sync::watch::Receiver<bool>>,
+    redactions: &[String],
 ) -> Option<ConversationFiles> {
     if selection.selection == CheckpointRestoreSelection::Latest {
         return None;
     }
-    restore_conversations(selection, stopping)
+    restore_conversations(selection, stopping, redactions)
         .await
         .unwrap_or_else(|_| Some(ConversationFiles::unrestorable()))
 }

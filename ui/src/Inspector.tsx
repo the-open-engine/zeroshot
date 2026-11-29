@@ -29,6 +29,7 @@ import { effectiveLane } from './runtime-readiness';
 import { usePendingText } from './pending-edits';
 import { NodeDataEditor } from './NodeDataEditor';
 import { OutcomeSettings } from './OutcomeSettings';
+import { PublicationsEditor } from './PublicationsEditor';
 import { analyzeWorkflowOutcomes } from './workflow-outcomes';
 import { editableActivityRole, makeReadOnlyVerifier, makeWritingAgent } from './activity-access';
 export type InspectorProps = {
@@ -46,6 +47,7 @@ export type InspectorProps = {
   close: () => void;
   schema: any;
   workers: WorkerOption[];
+  profileNames?: readonly string[];
   replaceBody: (name: string) => void;
   wrapBody: (name: string) => void;
   selectNode: (name: string) => void;
@@ -202,6 +204,21 @@ export function Inspector(p: InspectorProps) {
                 onChange={(value) => graphChange('maxItems', value)}
               />
             )}
+            {node.kind === 'profile' && (
+              <Field label="Saved profile">
+                <select
+                  value={node.profile}
+                  onChange={(event) => graphChange('profile', event.target.value)}
+                >
+                  {!p.profileNames?.includes(node.profile) && (
+                    <option value={node.profile}>{node.profile}</option>
+                  )}
+                  {p.profileNames?.map((name) => (
+                    <option key={name}>{name}</option>
+                  ))}
+                </select>
+              </Field>
+            )}
             {node.kind === 'fail' && (
               <Field label="Failure reason">
                 <input
@@ -225,6 +242,10 @@ export function Inspector(p: InspectorProps) {
               openJson={p.openJson}
               selectNode={p.selectNode}
             />
+            {(node.kind === 'succeed' ||
+              (node.kind === 'verifier' && node.worker === REQUEST_WORKER)) && (
+              <PublicationsEditor document={doc} node={node} onChange={p.updateNode} />
+            )}
             {p.parent && ['seq', 'par', 'choice'].includes(p.parent.kind) && (
               <div className="order-control">
                 <span>{p.parent.kind === 'seq' ? 'Execution order' : 'Branch order'}</span>

@@ -22,22 +22,18 @@ use crate::native_v2_runner::{
 };
 
 mod authentication;
+mod runtime;
+use runtime::script;
 mod framing;
 mod hosted;
 mod lanes;
+// The backpressure peer uses Linux's F_SETPIPE_SZ to force a small pipe.
+#[cfg(target_os = "linux")]
+mod memory;
 mod steering;
+mod tool_activity;
 
 const INSTRUCTIONS: &str = "Return answer 42 using the required schema.";
-
-fn script() -> String {
-    openengine_cluster_testkit::fixture::python3_script(
-        &std::fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/src/harnesses/adapters/core/copilot/tests/runtime.py"
-        ))
-        .unwrap(),
-    )
-}
 
 fn binding(names: impl Iterator<Item = String>) -> NodeRuntimeBinding {
     binding_for_model(names, "auto")
@@ -84,6 +80,8 @@ async fn admitted_for(
         success_node(),
     ]);
     admit(RunSubmission {
+        workspace: None,
+        context_sources: Vec::new(),
         environment: None,
         title: RunTitle::new("Copilot contract test").assert_value(),
         graph,
@@ -715,10 +713,14 @@ async fn schema_permissions_usage_and_resume_preserve_the_session() {
             DurableNodeEvent::TokenUsage(_) | DurableNodeEvent::DeliveryState(_) => None,
         })
         .collect::<Vec<_>>();
-    assert!(logs.contains(&"Copilot tool: contract-check"));
     assert!(
         logs.iter()
-            .any(|message| message.starts_with("Copilot tool failed: "))
+            .any(|message| message.starts_with("Copilot tool call: contract-check"))
+    );
+    assert!(
+        logs.iter()
+            .any(|message| message.starts_with("Copilot tool completed:")
+                && message.contains("status=error"))
     );
     assert!(
         logs.iter()

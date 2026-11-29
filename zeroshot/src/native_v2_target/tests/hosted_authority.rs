@@ -21,12 +21,16 @@ mod direct;
 pub(super) use direct::{spawn_direct_target_authority, spawn_rejecting_direct_target_authority};
 #[path = "hosted_authority/export.rs"]
 mod export;
+#[path = "hosted_authority/files.rs"]
+mod files;
 #[path = "hosted_authority/lost_submission_reply.rs"]
 mod lost_submission_reply;
 #[path = "hosted_authority/machine.rs"]
 mod machine;
 #[path = "hosted_authority/problem_errors.rs"]
 mod problem_errors;
+#[path = "hosted_authority/profile_imports.rs"]
+mod profile_imports;
 #[path = "hosted_authority/runtime_lanes.rs"]
 mod runtime_lanes;
 #[path = "hosted_authority/stacks.rs"]
@@ -203,7 +207,7 @@ pub(super) fn authority_response(
 fn hosted_run_response(request: &CapturedHttpRequest) -> Option<String> {
     let queued = || {
         json!({
-            "runId": "run-hosted",
+            "runId": "run-hosted", "partId": "run-hosted", "currentPartId": "run-hosted",
             "title": "Hosted queue test",
             "source": source(),
             "size": "medium",
@@ -219,7 +223,7 @@ fn hosted_run_response(request: &CapturedHttpRequest) -> Option<String> {
                 "type": "event",
                 "event": {
                     "subscriptionId": "watch-1",
-                    "runId": "run-hosted",
+                    "runId": "run-hosted", "partId": "run-hosted",
                     "title": "Hosted queue test",
                     "source": source(),
                     "size": "medium",
@@ -236,7 +240,7 @@ fn hosted_run_response(request: &CapturedHttpRequest) -> Option<String> {
                 "type": "event",
                 "event": {
                     "subscriptionId": "watch-2",
-                    "runId": "run-hosted",
+                    "runId": "run-hosted", "partId": "run-hosted",
                     "title": "Hosted queue test",
                     "source": source(),
                     "size": "medium",
@@ -249,6 +253,9 @@ fn hosted_run_response(request: &CapturedHttpRequest) -> Option<String> {
             }),
             json!({"type": "closed", "reason": "done"})
         )),
+        ("GET", "/native-v2/runs/run-hosted/logs?partId=run-hosted") => {
+            Some(format!("{}\n", json!({"type": "closed", "reason": "done"})))
+        }
         ("GET", "/native-v2/runs/run-hosted/logs?from_cursor=v2%3A2&execution=worker%2F1") => {
             Some(format!(
                 "{}\n{}\n",
@@ -256,7 +263,7 @@ fn hosted_run_response(request: &CapturedHttpRequest) -> Option<String> {
                     "type": "event",
                     "event": {
                         "subscriptionId": "logs-1",
-                        "runId": "run-hosted",
+                        "runId": "run-hosted", "partId": "run-hosted",
                         "cursor": "v2:4",
                         "timestamp": 1_725_000_000_123_u64,
                         "execution": "worker/1",
@@ -295,7 +302,7 @@ fn controller_response(
             if request.authorization.as_deref() == Some("Bearer user-machine-key") { "user" } else { "org" }
         }).to_string()),
         ("POST", "/native-v2/run") => {
-            Some(r#"{"runId":"018f5e78-7f95-7c22-8d98-3f15af20c991"}"#.to_owned())
+            Some(r#"{"runId":"018f5e78-7f95-7c22-8d98-3f15af20c991","currentPartId":"018f5e78-7f95-7c22-8d98-3f15af20c991"}"#.to_owned())
         }
         ("POST", "/native-v2/oecp-session") => Some(format!(
             r#"{{"endpoint":"ws://{address}/native-v2/oecp","bearerToken":"oecp-session-token"}}"#
@@ -306,7 +313,7 @@ fn controller_response(
 
 fn hosted_discovery(origin: &str) -> String {
     json!({
-        "kind": "zeroshot.native-v2-target/v2",
+        "kind": "zeroshot.native-v2-target/v5",
         "authentication": "hosted_oauth",
         "runPath": "/native-v2/run",
         "sessionPath": "/native-v2/oecp-session",
@@ -348,7 +355,7 @@ fn hosted_discovery(origin: &str) -> String {
                 }
             },
             "hosted_runs": {
-                "kind": "zeroshot.hosted-runs/v1",
+                "kind": "zeroshot.hosted-runs/v4",
                 "base_url": origin,
                 "route_templates": hosted_run_routes()
             },
@@ -639,3 +646,6 @@ impl TargetCredentialStore for RotatingCredentialStore {
 }
 
 use openengine_cluster_testkit::assertions::{AssertValue};
+
+#[path = "hosted_authority/wire_contract.rs"]
+mod wire_contract;

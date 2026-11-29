@@ -26,6 +26,7 @@ use crate::v2_run_ledger::RunLedger;
 use crate::v2_run_ledger::sqlite::SqliteRunLedger;
 
 use super::engine::PortableRuntime;
+use super::environment_hooks::{EnvironmentHooks, HookCleanup};
 use super::process::PortableControllerServer;
 use super::process::{
     clear_stale_endpoint, require_absolute, validate_existing_ledger_path,
@@ -33,6 +34,7 @@ use super::process::{
 };
 use super::{
     ControllerLease, PortableControllerBootstrap, PortableControllerError, PortableControllerPaths,
+    RuntimePreparation,
 };
 
 const WORKSPACE_MONITOR_INTERVAL: Duration = Duration::from_millis(100);
@@ -108,15 +110,22 @@ impl PortableRunController {
         expected: Option<super::PortableControllerReady>,
     ) -> Result<Self, PortableControllerError> {
         let (lease, ledger) = open_observer_storage(&paths, expected.as_ref())?;
-        if !validate_existing_run(ledger.as_ref(), &run_id).await? {
-            return Err(PortableControllerError::DurableIdentity);
-        }
-        let allocator = Arc::new(SingleRunAllocator::new(
+        let existing = validate_existing_run(ledger.as_ref(), &run_id)
+            .await?
+            .ok_or(PortableControllerError::DurableIdentity)?;
+        let mut allocator = SingleRunAllocator::new(
             run_id.clone(),
             None,
             lease.clone(),
             paths.storage().join("checkpoints"),
-        ));
+        );
+        allocator.managed_workspace = existing
+            .workspace
+            .as_ref()
+            .filter(|workspace| !workspace.is_in_place())
+            .and_then(|workspace| workspace.local_directory.as_ref())
+            .map(PathBuf::from);
+        let allocator = Arc::new(allocator);
         let inner = Arc::new(
             NativeV2PlatformController::new(ledger, allocator)
                 .await?
@@ -142,7 +151,12 @@ impl PortableRunController {
         F: FnOnce(&AdmittedRun) -> Result<PortableRuntime, E>,
         E: std::error::Error + Send + Sync + 'static,
     {
-        Self::start_with_shutdown(bootstrap, async |admitted| runtime_factory(admitted), None).await
+        Self::start_with_shutdown(
+            bootstrap,
+            async |admitted, _| runtime_factory(admitted),
+            None,
+        )
+        .await
     }
 
     pub(super) async fn start_with_shutdown<F, E>(
@@ -151,7 +165,7 @@ impl PortableRunController {
         stopping: Option<watch::Receiver<bool>>,
     ) -> Result<Self, PortableControllerError>
     where
-        F: AsyncFnOnce(&AdmittedRun) -> Result<PortableRuntime, E>,
+        F: AsyncFnOnce(&AdmittedRun, RuntimePreparation) -> Result<PortableRuntime, E>,
         E: std::error::Error + Send + Sync + 'static,
     {
         let preparation_deadline = tokio::time::Instant::now() + bootstrap.preparation_timeout;
@@ -159,31 +173,60 @@ impl PortableRunController {
         prepared.stopping = stopping;
         let prepared_runtime =
             prepare_runtime(&prepared, &bootstrap, runtime_factory, preparation_deadline).await?;
-        let allocator = Arc::new(SingleRunAllocator::new(
+        let mut allocator = SingleRunAllocator::new(
             bootstrap.run_id.clone(),
             prepared_runtime.runtime,
             prepared.lease.clone(),
             prepared.paths.storage().join("checkpoints"),
-        ));
+        );
+        allocator.stopping = prepared.stopping.clone();
+        allocator.workspace_lease = prepared_runtime.workspace_lease.clone();
+        allocator.managed_workspace = prepared
+            .admitted
+            .workspace
+            .as_ref()
+            .filter(|workspace| !workspace.is_in_place())
+            .map(|_| bootstrap.workspace.clone());
+        allocator.hooks = EnvironmentHooks::for_run(
+            &bootstrap,
+            prepared_runtime.workspace_identity.as_ref(),
+            prepared_runtime.workspace_lease.as_ref(),
+        );
+        let allocator = Arc::new(allocator);
         let inner = Arc::new(
             NativeV2PlatformController::new_with_delivery_policy(
-                prepared.ledger,
+                prepared.ledger.clone(),
                 allocator.clone(),
                 bootstrap.delivery_policy,
             )
             .await?
+            .with_local_runtime_failure_report(Arc::new(
+                super::process::LocalRuntimeFailureReport::new(
+                    prepared.paths.clone(),
+                    super::process::startup_redactions(&bootstrap),
+                ),
+            ))
             .with_harness_registry(crate::harnesses::HarnessRegistry::local())
+            .with_checkpointless_requests(bootstrap.predecessor.is_some())
             .with_run_sizes(crate::native_v2_hosting::host_run_sizes()),
         );
+        require_preparing(&prepared, preparation_deadline)?;
         let receipt = inner
-            .submit_with_exact_environment(
+            .submit_with_exact_environment_until(
                 RunSubmitParams {
                     run_id: bootstrap.run_id.clone(),
                     submission: bootstrap.submission,
                 },
                 prepared.environment,
+                preparation_deadline,
             )
-            .await?;
+            .await
+            .map_err(|error| match error {
+                crate::native_v2_platform::NativeV2PlatformError::PreparationTimeout => {
+                    PortableControllerError::PreparationTimeout(None)
+                }
+                error => error.into(),
+            })?;
         if receipt.run_id != bootstrap.run_id {
             return Err(PortableControllerError::DurableIdentity);
         }
@@ -248,9 +291,7 @@ impl PortableRunController {
         loop {
             let status = self
                 .inner
-                .status(RunStatusParams {
-                    run_id: self.run_id.clone(),
-                })
+                .status(RunStatusParams::new(self.run_id.clone()))
                 .await?;
             if matches!(status.status, RunStatus::Suspended { .. }) {
                 self.inner.wait_runtime_settled(&self.run_id).await;
@@ -289,9 +330,9 @@ impl PortableRunController {
         }
         let result = self
             .inner
-            .force(openengine_cluster_protocol::RunForceParams {
-                run_id: self.run_id.clone(),
-            })
+            .force(openengine_cluster_protocol::RunForceParams::new(
+                self.run_id.clone(),
+            ))
             .await;
         // A failed request must not discard an in-flight runtime failure's terminal append.
         self.inner.wait_runtime_settled(&self.run_id).await;
@@ -352,13 +393,16 @@ async fn prepare_controller_start(
     bootstrap: &PortableControllerBootstrap,
 ) -> Result<PreparedControllerStart, PortableControllerError> {
     require_absolute(&bootstrap.workspace)?;
+    crate::native_v2_local::validate_local_environment(bootstrap.submission.environment.as_ref())
+        .map_err(|error| PortableControllerError::RuntimeComposition(Box::new(error)))?;
     let harnesses = crate::harnesses::HarnessRegistry::local();
     let sizes = crate::native_v2_hosting::host_run_sizes();
-    let admission = crate::native_v2_admission::NativeV2AdmissionContext::new(
+    let mut admission = crate::native_v2_admission::NativeV2AdmissionContext::new(
         &harnesses,
         bootstrap.delivery_policy,
     )
     .with_run_sizes(&sizes);
+    admission.checkpointless_requests = bootstrap.predecessor.is_some();
     let admitted = NativeV2Admission
         .admit_with_context(bootstrap.submission.clone(), admission)
         .await?;
@@ -366,7 +410,9 @@ async fn prepare_controller_start(
         .environment
         .for_runtime(&admitted.runtime, admitted.environment.as_ref())?;
     let (paths, lease, ledger) = open_controller_storage(&bootstrap.storage)?;
-    let existing = validate_existing_run(ledger.as_ref(), &bootstrap.run_id).await?;
+    let existing = validate_existing_run(ledger.as_ref(), &bootstrap.run_id)
+        .await?
+        .is_some();
     Ok(PreparedControllerStart {
         stopping: None,
         admitted,
@@ -404,7 +450,7 @@ async fn prepare_runtime<F, E>(
     preparation_deadline: tokio::time::Instant,
 ) -> Result<PreparedRuntime, PortableControllerError>
 where
-    F: AsyncFnOnce(&AdmittedRun) -> Result<PortableRuntime, E>,
+    F: AsyncFnOnce(&AdmittedRun, RuntimePreparation) -> Result<PortableRuntime, E>,
     E: std::error::Error + Send + Sync + 'static,
 {
     if prepared.existing {
@@ -422,53 +468,111 @@ where
     if !workspace_identity.is_current(&bootstrap.workspace) {
         return Err(PortableControllerError::Workspace);
     }
-    require_not_stopping(prepared)?;
+    require_preparing(prepared, preparation_deadline)?;
     let execution_seed =
         restore_execution_seed(bootstrap, preparation_deadline, prepared.stopping.clone()).await?;
-    require_not_stopping(prepared)?;
-    crate::native_v2_local::check_restored_forge_access(bootstrap, prepared.stopping.clone())
-        .await
-        .map_err(|error| PortableControllerError::RuntimeComposition(Box::new(error)))?;
-    require_not_stopping(prepared)?;
-    crate::native_v2_review::prepare_local_checkout(
-        &prepared.admitted,
-        bootstrap,
-        prepared.stopping.clone(),
-    )
-    .await?;
-    require_not_stopping(prepared)?;
-    let mut runtime = runtime_factory(&prepared.admitted)
-        .await
-        .map_err(|error| PortableControllerError::RuntimeComposition(Box::new(error)))?;
-    require_not_stopping(prepared)?;
-    runtime.execution_seed = execution_seed;
-    let source = seed_predecessor_history(bootstrap, &mut runtime).await?;
-    let runtime = configure_workspace_checkpoints(prepared, bootstrap, runtime)?;
-    if let Some(source) = source {
-        use crate::native_v2_supervisor::checkpoints;
-        let own = prepared.paths.storage().join("checkpoints");
-        let conversations = checkpoints::successor_conversations(source, &own)
-            .map_err(|error| PortableControllerError::Io(error.0))?;
-        let restored = checkpoints::restore_checkpoint_conversations(
-            &conversations,
-            prepared.stopping.clone(),
+    require_preparing(prepared, preparation_deadline)?;
+    let (stop, stopping) = watch::channel(false);
+    let mut shutdown = crate::execution::driver::DriverCancellation::new(
+        prepared
+            .stopping
+            .clone()
+            .unwrap_or_else(|| stopping.clone()),
+    );
+    let composition = async {
+        crate::native_v2_local::check_restored_forge_access(bootstrap, Some(stopping.clone()))
+            .await
+            .map_err(|error| PortableControllerError::RuntimeComposition(Box::new(error)))?;
+        require_preparing(prepared, preparation_deadline)?;
+        crate::native_v2_review::prepare_local_checkout(
+            &prepared.admitted,
+            bootstrap,
+            Some(stopping.clone()),
         )
-        .await;
-        runtime
-            .runner
-            .restore_conversations(&runtime.execution_seed, restored)
+        .await?;
+        require_preparing(prepared, preparation_deadline)?;
+        let mut runtime = runtime_factory(
+            &prepared.admitted,
+            RuntimePreparation {
+                deadline: preparation_deadline,
+                stopping: stopping.clone(),
+            },
+        )
+        .await
+        .map_err(|error| PortableControllerError::RuntimeComposition(Box::new(error)))?;
+        require_preparing(prepared, preparation_deadline)?;
+        runtime.execution_seed = execution_seed;
+        let source =
+            seed_predecessor_history(bootstrap, &mut runtime, prepared, preparation_deadline)
+                .await?;
+        if let Some(input_state) = bootstrap.storage.parent().and_then(Path::parent)
+            && let Some(input_files) =
+                crate::native_v2_cli::files::input_files_if_present(input_state)
+                    .map_err(|_| PortableControllerError::Bootstrap)?
+        {
+            input_files
+                .materialize_file_inputs(
+                    &bootstrap.delivery_run_id,
+                    bootstrap.checkpoint.is_none()
+                        && source.as_ref().is_none_or(|restore| {
+                            !matches!(restore.selection, CheckpointRestoreSelection::Continue)
+                        }),
+                )
+                .map_err(PortableControllerError::Io)?;
+        }
+        require_preparing(prepared, preparation_deadline)?;
+        let runtime = configure_workspace_checkpoints(prepared, bootstrap, runtime)?;
+        if let Some(source) = source {
+            use crate::native_v2_supervisor::checkpoints;
+            let own = prepared.paths.storage().join("checkpoints");
+            let conversations = checkpoints::successor_conversations(source, &own)
+                .map_err(|error| PortableControllerError::Io(error.0))?;
+            let restored = checkpoints::restore_checkpoint_conversations(
+                &conversations,
+                Some(stopping.clone()),
+                &super::process::startup_redactions(bootstrap),
+            )
             .await;
+            runtime
+                .runner
+                .restore_conversations(&runtime.execution_seed, restored)
+                .await;
+        }
+        require_preparing(prepared, preparation_deadline)?;
+        Ok(PreparedRuntime {
+            runtime: Some(runtime),
+            workspace_identity: Some(workspace_identity),
+            workspace_lease: Some(workspace_lease),
+        })
+    };
+    tokio::pin!(composition);
+    tokio::select! {
+        biased;
+        result = &mut composition => {
+            // A ready result may win the poll after its timer became due.
+            if tokio::time::Instant::now() >= preparation_deadline {
+                return Err(PortableControllerError::PreparationTimeout(result.err().map(Box::new)));
+            }
+            result
+        }
+        () = tokio::time::sleep_until(preparation_deadline) => {
+            stop.send_replace(true);
+            // Never drop preparation while it owns helpers or a workspace mutation.
+            let cause = composition.await.err().map(Box::new);
+            Err(PortableControllerError::PreparationTimeout(cause))
+        }
+        () = shutdown.cancelled() => {
+            stop.send_replace(true);
+            composition.await
+        }
     }
-    Ok(PreparedRuntime {
-        runtime: Some(runtime),
-        workspace_identity: Some(workspace_identity),
-        workspace_lease: Some(workspace_lease),
-    })
 }
 
 async fn seed_predecessor_history(
     bootstrap: &PortableControllerBootstrap,
     runtime: &mut PortableRuntime,
+    prepared: &PreparedControllerStart,
+    deadline: tokio::time::Instant,
 ) -> Result<Option<CheckpointRestore>, PortableControllerError> {
     let Some(predecessor) = &bootstrap.predecessor else {
         return Ok(None);
@@ -529,9 +633,11 @@ async fn seed_predecessor_history(
     };
     let mut after = None;
     loop {
+        require_preparing(prepared, deadline)?;
         let page = crate::v2_run_ledger::vectors::list_full(
             &source,
             openengine_cluster_protocol::RunVectorsParams {
+                part_id: None,
                 run_id: predecessor.clone(),
                 after,
                 limit: Some(100),
@@ -561,6 +667,11 @@ async fn seed_predecessor_history(
     if let crate::v2_run_ledger::RunEvent::Vector { vector } = crate::v2_run_ledger::vector_event(
         &bootstrap.run_id,
         openengine_cluster_protocol::RunVectorContent::Continuation {
+            checkpoint_id: bootstrap
+                .checkpoint
+                .as_ref()
+                .and_then(|restore| restore.selection.checkpoint_id())
+                .cloned(),
             resumed_from: predecessor.clone(),
         },
     )? {
@@ -581,6 +692,17 @@ fn require_not_stopping(prepared: &PreparedControllerStart) -> Result<(), Portab
     }
 }
 
+fn require_preparing(
+    prepared: &PreparedControllerStart,
+    deadline: tokio::time::Instant,
+) -> Result<(), PortableControllerError> {
+    require_not_stopping(prepared)?;
+    if tokio::time::Instant::now() >= deadline {
+        return Err(PortableControllerError::PreparationTimeout(None));
+    }
+    Ok(())
+}
+
 fn configure_workspace_checkpoints(
     prepared: &PreparedControllerStart,
     bootstrap: &PortableControllerBootstrap,
@@ -591,8 +713,20 @@ fn configure_workspace_checkpoints(
         inner: runtime.cleanup,
         directory: prepared.paths.storage().join("checkpoints"),
         repository: bootstrap.checkpoint_repository.clone(),
+        managed_workspace: prepared
+            .admitted
+            .workspace
+            .as_ref()
+            .filter(|workspace| !workspace.is_in_place())
+            .map(|_| bootstrap.workspace.clone()),
     });
-    if prepared.admitted.runtime.workspace_checkpoints {
+    if prepared.admitted.runtime.workspace_checkpoints
+        && !prepared
+            .admitted
+            .workspace
+            .as_ref()
+            .is_some_and(|workspace| workspace.is_in_place())
+    {
         use crate::native_v2_supervisor::checkpoints::{
             ResticCheckpointStore, ResticCheckpointStoreRequest,
         };
@@ -619,6 +753,21 @@ fn configure_workspace_checkpoints(
                 fallback.as_deref(),
             )
             .map_err(|error| PortableControllerError::Io(error.0))?
+            .with_file_inputs({
+                if let Some(state) = bootstrap.storage.parent().and_then(Path::parent) {
+                    match crate::native_v2_cli::files::input_files_if_present(state)
+                        .map_err(|_| PortableControllerError::Bootstrap)?
+                    {
+                        Some(files) => files
+                            .file_input_roots(&bootstrap.delivery_run_id)
+                            .map_err(PortableControllerError::Io)?,
+                        None => Vec::new(),
+                    }
+                } else {
+                    Vec::new()
+                }
+            })
+            .with_redactions(super::process::startup_redactions(bootstrap))
             .with_stop_request(prepared.stopping.clone()),
         ));
     } else {
@@ -639,25 +788,63 @@ async fn restore_execution_seed(
     deadline: tokio::time::Instant,
     stopping: Option<watch::Receiver<bool>>,
 ) -> Result<Vec<crate::full_v1_reducer::DurableExecution>, PortableControllerError> {
-    use crate::native_v2_supervisor::checkpoints::{RestoreAttempt, restore_attempt_until_stopped};
+    use crate::native_v2_supervisor::checkpoints::{RestoreAttempt, RestoreOptions, restore_with};
     match &bootstrap.checkpoint {
         Some(selection) => {
-            if !bootstrap.submission.runtime.workspace_checkpoints {
-                return Err(PortableControllerError::CheckpointsDisabled);
+            if bootstrap
+                .submission
+                .workspace
+                .as_ref()
+                .is_some_and(|workspace| workspace.is_in_place())
+            {
+                return Err(PortableControllerError::Restore(std::io::Error::other(
+                    "in-place workspaces cannot be restored; resume with the current folder contents",
+                )));
             }
-            restore_attempt_until_stopped(
+            // Selection was authorized against the predecessor's retained checkpoint. The
+            // successor's policy controls future captures, not availability of that snapshot.
+            restore_with(
                 selection,
                 &bootstrap.workspace,
-                RestoreAttempt {
-                    owner: &bootstrap.run_id,
-                    deadline,
+                RestoreOptions {
+                    attempt: Some(RestoreAttempt {
+                        owner: &bootstrap.run_id,
+                        deadline,
+                    }),
+                    stopping,
+                    redactions: &super::process::startup_redactions(bootstrap),
                 },
-                stopping,
             )
             .await
             .map_err(|error| PortableControllerError::Restore(error.0))
         }
-        None => Ok(Vec::new()),
+        None => {
+            if bootstrap.managed_restart {
+                if !bootstrap
+                    .submission
+                    .workspace
+                    .as_ref()
+                    .is_some_and(|workspace| !workspace.is_in_place())
+                {
+                    return Err(PortableControllerError::Bootstrap);
+                }
+                let state = bootstrap
+                    .storage
+                    .parent()
+                    .and_then(Path::parent)
+                    .ok_or(PortableControllerError::Bootstrap)?;
+                let files = crate::native_v2_cli::files::workspace_files(state)
+                    .map_err(|_| PortableControllerError::Bootstrap)?;
+                let origin = bootstrap.delivery_run_id.clone();
+                let workspace = bootstrap.workspace.clone();
+                // Hold both leases until an admitted replacement finishes, even if startup is
+                // cancelled. No background writer may outlive this preparation future.
+                files
+                    .restart(&origin, &workspace)
+                    .map_err(PortableControllerError::Restore)?;
+            }
+            Ok(Vec::new())
+        }
     }
 }
 
@@ -666,6 +853,7 @@ pub(super) struct PortableCheckpointCleanup {
     pub(super) inner: Arc<dyn CapsuleCleanup>,
     pub(super) directory: PathBuf,
     pub(super) repository: PathBuf,
+    pub(super) managed_workspace: Option<PathBuf>,
 }
 
 #[async_trait]
@@ -675,17 +863,22 @@ impl CapsuleCleanup for PortableCheckpointCleanup {
         exit: RunRuntimeExit,
     ) -> Result<CapsuleDestroyed, CapsuleCleanupUnavailable> {
         let destroyed = self.inner.destroy_or_confirm_absent(exit).await?;
+        let explicit_stop = explicit_force_stop(exit, self.stopping.as_ref());
+        if matches!(exit, RunRuntimeExit::Completed) || explicit_stop {
+            if let Some(workspace) = &self.managed_workspace {
+                remove_directory_if_present(workspace).map_err(|_| CapsuleCleanupUnavailable)?;
+            }
+            crate::native_v2_cli::local::release_workspace_inputs(
+                self.directory.parent().ok_or(CapsuleCleanupUnavailable)?,
+            )
+            .map_err(|_| CapsuleCleanupUnavailable)?;
+        }
         // Provider cleanup is authoritative; checkpoint scratch collection is best effort.
         let _ = remove_directory_if_present(&self.directory.join("staging"));
         // Explicitly stopped runs have no durable terminal path that can perform post-terminal GC.
         // Stopping discards the whole lineage: every catalog naming the shared repository goes
         // before the repository, so no predecessor or successor lists deleted snapshots.
-        if matches!(exit, RunRuntimeExit::ForceStopped)
-            && !self
-                .stopping
-                .as_ref()
-                .is_some_and(|stopping| *stopping.borrow())
-        {
+        if explicit_stop {
             crate::native_v2_supervisor::checkpoints::discard_lineage(
                 &self.directory,
                 &self.repository,
@@ -700,10 +893,19 @@ fn remove_directory_if_present(path: &Path) -> io::Result<()> {
     crate::native_v2_supervisor::checkpoints::filesystem::remove_disposable_tree(path)
 }
 
+fn explicit_force_stop(exit: RunRuntimeExit, stopping: Option<&watch::Receiver<bool>>) -> bool {
+    matches!(exit, RunRuntimeExit::ForceStopped)
+        && !stopping.is_some_and(|stopping| *stopping.borrow())
+}
+
 struct SingleRunAllocator {
     checkpoint_directory: PathBuf,
+    managed_workspace: Option<PathBuf>,
+    workspace_lease: Option<Arc<ControllerLease>>,
+    stopping: Option<watch::Receiver<bool>>,
     run_id: RunId,
     runtime: Mutex<Option<PortableRuntime>>,
+    hooks: Option<Arc<EnvironmentHooks>>,
     lease: Arc<ControllerLease>,
     loss_sender: watch::Sender<bool>,
     loss_receiver: watch::Receiver<bool>,
@@ -719,8 +921,12 @@ impl SingleRunAllocator {
         let (loss_sender, loss_receiver) = watch::channel(false);
         Self {
             checkpoint_directory,
+            managed_workspace: None,
+            workspace_lease: None,
+            stopping: None,
             run_id,
             runtime: Mutex::new(runtime),
+            hooks: None,
             lease,
             loss_sender,
             loss_receiver,
@@ -740,6 +946,14 @@ impl SingleRunAllocator {
 
 #[async_trait]
 impl CapsuleAllocator for SingleRunAllocator {
+    fn retains_suspended_ledger(&self) -> bool {
+        true
+    }
+
+    fn supports_environment_teardown(&self) -> bool {
+        true
+    }
+
     fn supports_request_ask(&self) -> bool {
         true
     }
@@ -762,20 +976,31 @@ impl CapsuleAllocator for SingleRunAllocator {
         request: crate::native_v2_platform::CapsuleAllocationRequest<'_>,
     ) -> Result<AllocatedCapsule, CapsuleAllocationUnavailable> {
         self.require_run(request.run_id)?;
+        if let Some(hooks) = &self.hooks {
+            hooks.prepare(&request, self.loss_receiver.clone()).await?;
+        }
         let runtime = self
             .runtime
             .lock()
             .await
             .take()
             .ok_or(CapsuleAllocationUnavailable::Runtime)?;
+        let cleanup = match &self.hooks {
+            Some(hooks) => Arc::new(HookCleanup {
+                hooks: hooks.clone(),
+                inner: runtime.cleanup,
+            }),
+            None => runtime.cleanup,
+        };
         Ok(AllocatedCapsule {
+            file_publisher: runtime.file_publisher,
             node_instance_floor: runtime.node_instance_floor,
             checkpoints: runtime.checkpoints,
             execution_seed: runtime.execution_seed,
             vector_seed: runtime.vector_seed,
             runner: runtime.runner,
             loss: self.loss_receiver.clone(),
-            cleanup: runtime.cleanup,
+            cleanup,
         })
     }
 
@@ -797,9 +1022,39 @@ impl CapsuleAllocator for SingleRunAllocator {
         if run_id != &self.run_id {
             return Err(CapsuleCleanupUnavailable);
         }
+        if let Some(hooks) = &self.hooks {
+            hooks.cleanup().await?;
+        }
         if let Some(runtime) = self.runtime.lock().await.take() {
             runtime.cleanup.destroy_or_confirm_absent(exit).await?;
-        } else if matches!(exit, RunRuntimeExit::ForceStopped) {
+        } else if explicit_force_stop(exit, self.stopping.as_ref()) {
+            if let Some(workspace) = &self.managed_workspace {
+                // A reconstructed controller must exclude another folder owner too.
+                let _lease = if self.workspace_lease.is_none() && workspace.exists() {
+                    let state = self
+                        .checkpoint_directory
+                        .parent()
+                        .and_then(Path::parent)
+                        .and_then(Path::parent)
+                        .ok_or(CapsuleCleanupUnavailable)?;
+                    let path =
+                        crate::native_v2_cli::local::local_workspace_lease_path(state, workspace)
+                            .map_err(|_| CapsuleCleanupUnavailable)?;
+                    Some(
+                        ControllerLease::acquire_workspace(&path, workspace)
+                            .map_err(|_| CapsuleCleanupUnavailable)?,
+                    )
+                } else {
+                    None
+                };
+                remove_directory_if_present(workspace).map_err(|_| CapsuleCleanupUnavailable)?;
+            }
+            crate::native_v2_cli::local::release_workspace_inputs(
+                self.checkpoint_directory
+                    .parent()
+                    .ok_or(CapsuleCleanupUnavailable)?,
+            )
+            .map_err(|_| CapsuleCleanupUnavailable)?;
             crate::native_v2_supervisor::checkpoints::discard_recorded_lineage(
                 &self.checkpoint_directory,
             )
@@ -870,12 +1125,12 @@ fn workspace_is_lost(
 async fn validate_existing_run(
     ledger: &dyn RunLedger,
     run_id: &RunId,
-) -> Result<bool, PortableControllerError> {
+) -> Result<Option<crate::v2_run_ledger::RunSummary>, PortableControllerError> {
     let runs = ledger.list().await?;
     if runs.len() > 1 || runs.first().is_some_and(|run| &run.run_id != run_id) {
         return Err(PortableControllerError::DurableIdentity);
     }
-    Ok(!runs.is_empty())
+    Ok(runs.into_iter().next())
 }
 
 #[derive(Clone, Debug)]

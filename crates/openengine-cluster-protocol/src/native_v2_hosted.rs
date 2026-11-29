@@ -63,10 +63,16 @@ impl From<RunStatus> for HostedRunStatus {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct HostedRunStatusResult {
     pub run_id: RunId,
+    pub part_id: RunId,
+    pub current_part_id: RunId,
     pub title: RunTitle,
     #[serde(default)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<ResolvedSource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<crate::RunWorkspace>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub context_sources: Vec<ResolvedSource>,
     pub size: RunSize,
     pub at_cursor: Cursor,
     pub status: HostedRunStatus,
@@ -78,37 +84,32 @@ pub struct HostedRunStatusResult {
     pub steering: crate::RunSteeringStatus,
 }
 
-impl From<RunStatusResult> for HostedRunStatusResult {
-    fn from(result: RunStatusResult) -> Self {
-        Self {
-            run_id: result.run_id,
-            title: result.title,
-            source: result.source,
-            size: result.size,
-            at_cursor: result.at_cursor,
-            status: result.status.into(),
-            controller: result.controller,
-            workspace_recovery: result.workspace_recovery,
-            steering: result.steering,
+macro_rules! hosted_status_from {
+    ($result:ty) => {
+        impl From<$result> for HostedRunStatusResult {
+            fn from(result: $result) -> Self {
+                Self {
+                    run_id: result.run_id,
+                    part_id: result.part_id,
+                    current_part_id: result.current_part_id,
+                    title: result.title,
+                    source: result.source,
+                    workspace: result.workspace,
+                    context_sources: result.context_sources,
+                    size: result.size,
+                    at_cursor: result.at_cursor,
+                    status: result.status.into(),
+                    controller: result.controller,
+                    workspace_recovery: result.workspace_recovery,
+                    steering: result.steering,
+                }
+            }
         }
-    }
+    };
 }
 
-impl From<RunForceResult> for HostedRunStatusResult {
-    fn from(result: RunForceResult) -> Self {
-        Self {
-            run_id: result.run_id,
-            title: result.title,
-            source: result.source,
-            size: result.size,
-            at_cursor: result.at_cursor,
-            status: result.status.into(),
-            controller: result.controller,
-            workspace_recovery: result.workspace_recovery,
-            steering: result.steering,
-        }
-    }
-}
+hosted_status_from!(RunStatusResult);
+hosted_status_from!(RunForceResult);
 
 /// Force returns the same run projection as status.
 pub type HostedRunForceResult = HostedRunStatusResult;
@@ -130,12 +131,20 @@ impl From<RunListResult> for HostedRunListResult {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct HostedRunWatchEventNotification {
+    /// Same ledger recording time as the target notification; omitted when unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recorded_at: Option<crate::UnixTimestampMillis>,
     pub subscription_id: SubscriptionId,
     pub run_id: RunId,
+    pub part_id: RunId,
     pub title: RunTitle,
     #[serde(default)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<ResolvedSource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<crate::RunWorkspace>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub context_sources: Vec<ResolvedSource>,
     pub size: RunSize,
     pub cursor: Cursor,
     pub status: HostedRunStatus,
@@ -144,10 +153,14 @@ pub struct HostedRunWatchEventNotification {
 impl From<RunWatchEventNotification> for HostedRunWatchEventNotification {
     fn from(event: RunWatchEventNotification) -> Self {
         Self {
+            recorded_at: event.recorded_at,
             subscription_id: event.subscription_id,
             run_id: event.run_id,
+            part_id: event.part_id,
             title: event.title,
             source: event.source,
+            workspace: event.workspace,
+            context_sources: event.context_sources,
             size: event.size,
             cursor: event.cursor,
             status: event.status.into(),

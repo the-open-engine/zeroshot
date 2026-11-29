@@ -11,6 +11,7 @@ from zeroshot.errors import ProtocolError
 def log_event(*, timestamp: object = 1_725_000_000_123) -> dict[str, object]:
     return {
         "runId": "run-1",
+        "partId": "part-2",
         "cursor": "v2:3",
         "timestamp": timestamp,
         "record": {"level": "info", "target": "agent", "message": "done"},
@@ -96,11 +97,52 @@ def test_stack_projection_rejects_omitted_nullable_fields(field: str) -> None:
 def local_status() -> dict[str, object]:
     return {
         "runId": "folder-run",
+        "partId": "part-1",
+        "currentPartId": "part-1",
         "title": "Ordinary folder",
         "size": "small",
         "atCursor": "v2:0",
         "status": {"phase": "admitted"},
     }
+
+
+def test_queued_status_and_inventory_keep_the_current_part() -> None:
+    value = local_status()
+    value.update(partId="part-2", currentPartId="part-2", status={"phase": "queued"})
+
+    status = _status(value)
+
+    assert status.phase == "queued"
+    assert status.active_executions == ()
+    assert status.result is None
+    assert _summary(status).phase == "queued"
+    assert _summary(status).current_part_id == "part-2"
+
+
+@pytest.mark.parametrize("timestamp", [None, 1, 1_725_000_000_123, 9_007_199_254_740_991])
+def test_status_and_watch_preserve_optional_recording_times(timestamp: int | None) -> None:
+    value = local_status()
+    execution = {"execution": "opaque:1", "node": "worker", "mapIndices": [2]}
+    if timestamp is not None:
+        execution["startedAt"] = timestamp
+        value["recordedAt"] = timestamp
+    value["status"] = {"phase": "running", "activeExecutions": [execution]}
+    status = _status(value)
+    assert status.active_executions[0].started_at == timestamp
+    assert status.recorded_at == timestamp
+    assert status.active_executions[0].map_indices == (2,)
+
+
+@pytest.mark.parametrize("field", ["startedAt", "recordedAt"])
+@pytest.mark.parametrize("timestamp", [True, 1.0, "1", 0, -1, 9_007_199_254_740_992])
+def test_observation_rejects_invalid_recording_times(field: str, timestamp: object) -> None:
+    value = local_status()
+    execution = {"execution": "opaque:1", "node": "worker"}
+    target = execution if field == "startedAt" else value
+    target[field] = timestamp
+    value["status"] = {"phase": "running", "activeExecutions": [execution]}
+    with pytest.raises(ProtocolError, match=field):
+        _status(value)
 
 
 @pytest.mark.parametrize("phase", ["running", "stopping"])
@@ -211,6 +253,7 @@ def test_failed_status_retains_immutable_structured_evidence_without_inventing_a
             {
                 "message": "GitHub API request failed: HTTP 404 — base branch not found",
                 "execution": {"execution": "opaque:execution:1", "node": "deliver"},
+                "partId": "part-2",
                 "cursor": "v2:3",
             }
         ],
@@ -474,3 +517,17 @@ def test_steer_rejects_nonobject_network_metadata(network: object) -> None:
     value["network"] = network
     with pytest.raises(ProtocolError, match=r"steer\.network"):
         _steer(value)
+
+
+@pytest.mark.parametrize("missing", ["partId", "currentPartId"])
+def test_status_requires_part_identity_and_watch_requires_only_its_event_part(missing: str) -> None:
+    value = local_status()
+    del value[missing]
+    with pytest.raises(ProtocolError, match=missing):
+        _status(value)
+    if missing == "currentPartId":
+        event = _status(value, watch=True)
+        assert event.part_id == "part-1" and event.current_part_id is None
+    else:
+        with pytest.raises(ProtocolError, match="partId"):
+            _status(value, watch=True)

@@ -43,6 +43,7 @@ const EXPECTED_METHODS: &[&str] = &[
     "inbox/show",
     "run/vector",
     "run/checkpoints",
+    "run/resume_requirements",
     "run/resume",
     "run/discard_workspace",
 ];
@@ -77,6 +78,7 @@ const EXPECTED_UNARY: &[&str] = &[
     "inbox/show",
     "run/vector",
     "run/checkpoints",
+    "run/resume_requirements",
     "run/resume",
     "run/discard_workspace",
 ];
@@ -249,8 +251,14 @@ async fn default_backend_fails_closed_for_every_supported_unary_extension() {
         ("run/status", json!({"runId": "run-1"})),
         ("run/force", json!({"runId": "run-1"})),
         (
+            "run/resume_requirements",
+            json!({"runId":"run-1","runtime":{"kind":"uniform","runtime":{
+                "harness":"codex","provider":"openai","model":"fixture-model"
+            }}}),
+        ),
+        (
             "run/resume",
-            json!({"runId": "run-1", "successorRunId": "run-2"}),
+            json!({"runId": "run-1", "partId":"run-1", "successorPartId": "run-2"}),
         ),
         ("run/discard_workspace", json!({"runId": "run-1"})),
     ];

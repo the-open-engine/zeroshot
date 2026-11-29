@@ -22,6 +22,14 @@ section { margin-block: 2.5rem; }
 <p class="generated">Generated from the typed Clap command model and its Rust doc comments. Regenerate with <code>cargo run -p zeroshot --example generate_cli_docs -- --write</code>.</p>
 <nav aria-label="Command index"><h2>Commands</h2><ul>
 <li><a href="#zeroshot"><code>zeroshot</code></a></li>
+<li><a href="#zeroshot-cleanup"><code>zeroshot cleanup</code></a></li>
+<li><a href="#zeroshot-file"><code>zeroshot file</code></a></li>
+<li><a href="#zeroshot-file-stage"><code>zeroshot file stage</code></a></li>
+<li><a href="#zeroshot-file-list"><code>zeroshot file list</code></a></li>
+<li><a href="#zeroshot-file-upload"><code>zeroshot file upload</code></a></li>
+<li><a href="#zeroshot-file-download"><code>zeroshot file download</code></a></li>
+<li><a href="#zeroshot-file-remove"><code>zeroshot file remove</code></a></li>
+<li><a href="#zeroshot-file-help"><code>zeroshot file help</code></a></li>
 <li><a href="#zeroshot-memory"><code>zeroshot memory</code></a></li>
 <li><a href="#zeroshot-memory-init"><code>zeroshot memory init</code></a></li>
 <li><a href="#zeroshot-memory-help"><code>zeroshot memory help</code></a></li>
@@ -102,6 +110,8 @@ Single-result commands write JSON. Foreground `run`, `watch`, `logs`, and `attac
 Usage: zeroshot [COMMAND]
 
 Commands:
+  cleanup            Explicitly remove managed publications and discardable checkpoint lineages retained for at least 60 days. Logs, ledgers, library files and live local outputs are kept
+  file               Manage files and named directory trees on the selected target. Bytes stream outside graph JSON
   memory             Initialize local Active Memory through the canonical skill
   acp                Serve one local Zeroshot profile as an experimental ACP agent over stdio
   ui                 Serve the local profile editor and live or recorded run history
@@ -127,7 +137,7 @@ Commands:
   resume             Start a successor from a failed or suspended run&#39;s retained workspace
   checkpoints        List one page of a run&#39;s saved workspace checkpoints as JSON
   export-workspace   Download a retained workspace or selected checkpoint as a tar archive
-  discard-workspace  Permanently delete an abandoned retained target workspace
+  discard-workspace  Delete a retained target workspace or a finished local run&#39;s checkpoints
   version            Print the Zeroshot version
   help               Print this message or the help of the given subcommand(s)
 
@@ -137,6 +147,178 @@ Options:
 
   -h, --help
           Print help (see a summary with &#39;-h&#39;)</code></pre></section>
+<section id="zeroshot-cleanup"><h3><code>zeroshot cleanup</code></h3>
+<pre><code>Explicitly remove managed publications and discardable checkpoint lineages retained for at least 60 days. Logs, ledgers, library files and live local outputs are kept
+
+Usage: zeroshot cleanup [OPTIONS]
+
+Options:
+      --target &lt;TARGET&gt;
+
+
+      --all
+          Remove every eligible publication and checkpoint lineage regardless of age
+
+  -h, --help
+          Print help</code></pre></section>
+<section id="zeroshot-file"><h3><code>zeroshot file</code></h3>
+<pre><code>Manage files and named directory trees on the selected target. Bytes stream outside graph JSON
+
+Usage: zeroshot file &lt;COMMAND&gt;
+
+Commands:
+  stage     Stage a private file or folder; use the returned object as a filepath input or answer
+  list      List named paths, or list the members of one file/tree when PATH is supplied
+  upload    Upload a file or directory and atomically replace the complete named path
+  download  Download a file or complete directory to a new local destination
+  remove    Remove one whole reusable path. Run publications are read-only
+  help      Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help</code></pre></section>
+<section id="zeroshot-file-stage"><h4><code>zeroshot file stage</code></h4>
+<pre><code>Stage a private file or folder; use the returned object as a filepath input or answer
+
+Usage: zeroshot file stage [OPTIONS] &lt;SOURCE&gt;
+
+Arguments:
+  &lt;SOURCE&gt;
+
+
+Options:
+      --target &lt;TARGET&gt;
+
+
+      --operation &lt;OPERATION&gt;
+          Retry the same private upload after a lost response
+
+      --run-id &lt;RUN_ID&gt;
+
+
+  -h, --help
+          Print help</code></pre></section>
+<section id="zeroshot-file-list"><h4><code>zeroshot file list</code></h4>
+<pre><code>List named paths, or list the members of one file/tree when PATH is supplied
+
+Usage: zeroshot file list [OPTIONS] [PATH]
+
+Arguments:
+  [PATH]
+
+
+Options:
+      --target &lt;TARGET&gt;
+          Select this target&#39;s store. Omission selects local target state
+
+      --scope &lt;SCOPE&gt;
+          User or organization library scope
+
+          [possible values: user, org]
+
+      --run &lt;RUN_ID&gt;
+          Read host-managed publications for this run
+
+      --member &lt;MEMBER&gt;
+          Directory or file within the selected tree. Requires PATH
+
+  -h, --help
+          Print help</code></pre></section>
+<section id="zeroshot-file-upload"><h4><code>zeroshot file upload</code></h4>
+<pre><code>Upload a file or directory and atomically replace the complete named path
+
+Usage: zeroshot file upload [OPTIONS] &lt;SOURCE&gt; &lt;PATH&gt;
+
+Arguments:
+  &lt;SOURCE&gt;
+
+
+  &lt;PATH&gt;
+
+
+Options:
+      --target &lt;TARGET&gt;
+          Select this target&#39;s store. Omission selects local target state
+
+      --scope &lt;SCOPE&gt;
+          User or organization library scope
+
+          [possible values: user, org]
+
+      --run &lt;RUN_ID&gt;
+          Read host-managed publications for this run
+
+      --operation &lt;OPERATION&gt;
+          Stable retry identity. Reusing it with different bytes fails
+
+  -h, --help
+          Print help</code></pre></section>
+<section id="zeroshot-file-download"><h4><code>zeroshot file download</code></h4>
+<pre><code>Download a file or complete directory to a new local destination
+
+Usage: zeroshot file download [OPTIONS] &lt;PATH&gt; &lt;OUTPUT&gt;
+
+Arguments:
+  &lt;PATH&gt;
+
+
+  &lt;OUTPUT&gt;
+
+
+Options:
+      --target &lt;TARGET&gt;
+          Select this target&#39;s store. Omission selects local target state
+
+      --scope &lt;SCOPE&gt;
+          User or organization library scope
+
+          [possible values: user, org]
+
+      --run &lt;RUN_ID&gt;
+          Read host-managed publications for this run
+
+      --member &lt;MEMBER&gt;
+          Select one member or subtree; defaults to the complete named path
+
+          [default: &quot;&quot;]
+
+  -h, --help
+          Print help</code></pre></section>
+<section id="zeroshot-file-remove"><h4><code>zeroshot file remove</code></h4>
+<pre><code>Remove one whole reusable path. Run publications are read-only
+
+Usage: zeroshot file remove [OPTIONS] &lt;PATH&gt;
+
+Arguments:
+  &lt;PATH&gt;
+
+
+Options:
+      --target &lt;TARGET&gt;
+          Select this target&#39;s store. Omission selects local target state
+
+      --scope &lt;SCOPE&gt;
+          User or organization library scope
+
+          [possible values: user, org]
+
+      --run &lt;RUN_ID&gt;
+          Read host-managed publications for this run
+
+  -h, --help
+          Print help</code></pre></section>
+<section id="zeroshot-file-help"><h4><code>zeroshot file help</code></h4>
+<pre><code>Print this message or the help of the given subcommand(s)
+
+Usage: zeroshot file help [COMMAND]
+
+Commands:
+  stage     Stage a private file or folder; use the returned object as a filepath input or answer
+  list      List named paths, or list the members of one file/tree when PATH is supplied
+  upload    Upload a file or directory and atomically replace the complete named path
+  download  Download a file or complete directory to a new local destination
+  remove    Remove one whole reusable path. Run publications are read-only
+  help      Print this message or the help of the given subcommand(s)</code></pre></section>
 <section id="zeroshot-memory"><h3><code>zeroshot memory</code></h3>
 <pre><code>Initialize local Active Memory through the canonical skill
 
@@ -1038,13 +1220,20 @@ Commands:
 <section id="zeroshot-run"><h3><code>zeroshot run</code></h3>
 <pre><code>Submit a graph run locally or to a named target.
 
-Local runs use --cwd or the invoking folder; Git worktrees use their root. Local Git delivery requires an attached, committed branch and an HTTPS/SSH remote. PR/merge also require a supported forge. Named targets require a committed Git source. Local workspaces must not overlap Zeroshot state. Local delivery commits on the checked-out branch and pushes that same branch, including existing unpushed commits. PR/merge targets a different upstream branch, or the remote&#39;s default branch; starting on that target is refused. Start from a feature branch or use --worktree. Explicit --push can publish any branch, including main, without force-pushing. --worktree creates a retained worktree and managed run branch from local HEAD by default. --worktree-base remote fetches the invoking branch&#39;s upstream and requires one to be set. Worktree PR/merge targets the invoking branch&#39;s upstream, or its name without an upstream. Preparation verifies the target before agents start. Worktrees contain committed files only; dependencies and untracked resources are not copied or installed. Resume reuses the same workspace and attached branch without rewinding shared refs. Remove worktrees explicitly.
+Local runs use --cwd or the invoking folder; Git worktrees use their root. Local Git delivery requires an attached, committed branch and an HTTPS/SSH remote. PR/merge also require a supported forge. Named repository runs require a committed Git source. Local workspaces must not overlap Zeroshot state. Local delivery commits on the checked-out branch and pushes that same branch, including existing unpushed commits. PR/merge targets a different upstream branch, or the remote&#39;s default branch; starting on that target is refused. Start from a feature branch or use --worktree. Explicit --push can publish any branch, including main, without force-pushing. --worktree creates a retained worktree and managed run branch from local HEAD by default. --worktree-base remote fetches the invoking branch&#39;s upstream and requires one to be set. Worktree PR/merge targets the invoking branch&#39;s upstream, or its name without an upstream. Preparation verifies the target before agents start. Worktrees contain committed files only; dependencies and untracked resources are not copied or installed. Resume reuses the same workspace and attached branch without rewinding shared refs. Remove worktrees explicitly.
+
+Select --workspace for delivery-free file work without a Git source. Locally it uses the exact invoking folder or --cwd in place, including a Git subfolder. --copy-workspace freezes that folder&#39;s contents into a disposable managed copy. --workspace-placement managed starts empty, or accepts repeated --workspace-seed user:PATH / org:PATH selections from target files (append #MEMBER to select a subtree). Files keep their basename; folders keep their name and descendants. Named targets always use managed placement. Inputs are pinned before acceptance; later library edits do not change the run. Workspace mode rejects delivery, Git source flags, and context repositories. Managed copies reject external Git administration such as linked worktree .git pointers; use in-place placement or select files without Git metadata. Only graph memory applies.
 
 A foreground run follows NDJSON events until completion or suspension. Suspension exits 0. --detach returns after submission. It prints graphResult when the graph ends and keeps waiting through the Active Memory postmortem and finalization; its exit code follows the final terminalResult. Ctrl-C before the submission attempt begins cancels the command; once it begins, Ctrl-C waits for the receipt and then detaches. During observation, Ctrl-C detaches without stopping the run.
 
 Usage: zeroshot run [OPTIONS] --title &lt;TITLE&gt;
 
 Options:
+      --controller &lt;MODE&gt;
+          Local controller launch policy (default: detached). On Windows, contained keeps caller Job policy; host closure promises neither termination nor survival. Use force-stop for explicit cleanup. Linux/macOS retain their usual launch behavior. Independent of --detach observation
+
+          [possible values: detached, contained]
+
       --title &lt;TITLE&gt;
           Human-readable title recorded with the run
 
@@ -1075,7 +1264,9 @@ Options:
           Expand one secret-free agent runtime across every executable graph node
 
       --environment &lt;FILE&gt;
-          Load a JSON environment definition: setup, startup, public variables, and hook connections
+          Load setup, startup, public variables, and hook connections from JSON.
+
+          Local runs on Linux and macOS also accept teardown for orderly cleanup.
 
       --no-environment
           Send an empty environment ({}) to bypass the target&#39;s configured default
@@ -1090,6 +1281,20 @@ Options:
 
       --cwd &lt;FOLDER&gt;
           Working folder (default: invoking folder). File arguments stay relative to the invoking folder
+
+      --workspace
+          Execute without a Git source or delivery
+
+      --workspace-placement &lt;WORKSPACE_PLACEMENT&gt;
+          Workspace placement; defaults to in-place locally and managed on targets
+
+          [possible values: in-place, managed]
+
+      --workspace-seed &lt;SCOPE:PATH&gt;
+          Seed from a target library path, USER:PATH or ORG:PATH (optionally #MEMBER). Repeatable
+
+      --copy-workspace
+          Copy the selected local folder&#39;s contents into a disposable managed workspace
 
       --worktree
           Run in a retained Git worktree on a new managed branch. Local runs only
@@ -1159,7 +1364,6 @@ RUNTIME CONFIGURATION
       {
         &quot;harness&quot;: &quot;codex&quot;,
         &quot;provider&quot;: &quot;openrouter&quot;,
-        &quot;size&quot;: &quot;medium&quot;,
         &quot;nodes&quot;: {
           &quot;worker&quot;: {
             &quot;kind&quot;: &quot;agent&quot;,
@@ -1185,9 +1389,8 @@ RUNTIME CONFIGURATION
     copilot/github uses a user-backed GitHub connection with COPILOT_GITHUB_TOKEN.
     Copilot&#39;s other lanes use native BYOK transports; its Bedrock lane uses AWS&#39;s Responses API. Pi has no permission
     control of its own, so its contained runs rely on the disposable capsule rather than a bypass
-    argument. Model IDs are passed
-    unchanged to the selected harness and
-    provider; Zeroshot does not maintain or validate provider model catalogs.
+    argument. Use the provider&#39;s model ID. The adapter formats native arguments, such as OpenCode&#39;s
+    &lt;provider&gt;/&lt;model&gt; locator. Zeroshot does not maintain or validate provider model catalogs.
 
     Size identifiers are target-owned strings. List offered sizes with `zeroshot target sizes NAME`.
     Omit size to use the target default; the target decides whether a requested size is available.
@@ -1237,8 +1440,8 @@ ENVIRONMENT PREPARATION
     Hook failures stop the run before agents start and use no graph retry attempts.
     Inspect `zeroshot logs RUN_ID --target NAME` for preparation output.
     Omit both flags to allow host defaults; direct Docker defaults to the base environment.
-    --no-environment sends {} to bypass host defaults. Local runs use the invoking machine and
-    reject hooks and hook connections.
+    --no-environment sends {} to bypass host defaults. Linux/macOS local hooks run as the invoking
+    user in the selected workspace. Windows local runs reject hooks and hook connections.
 
     Installation, services, limits, and recovery:
     https://the-open-engine.github.io/zeroshot/current/guides/runtime-environments/
@@ -1283,6 +1486,9 @@ Arguments:
           Public run ID
 
 Options:
+      --part &lt;PART_ID&gt;
+          Select the exact run part for inspection, or the expected current part for a control
+
       --target &lt;NAME&gt;
           Use this named target. If omitted, use the local controller
 
@@ -1298,6 +1504,12 @@ Arguments:
           Public run ID
 
 Options:
+      --follow
+          Keep watching the same run across suspensions and answers
+
+      --part &lt;PART_ID&gt;
+          Select the exact run part for inspection, or the expected current part for a control
+
       --target &lt;NAME&gt;
           Use this named target. If omitted, use the local controller
 
@@ -1323,6 +1535,9 @@ Arguments:
           Public run ID
 
 Options:
+      --part &lt;PART_ID&gt;
+          Select the exact run part for inspection, or the expected current part for a control
+
       --target &lt;NAME&gt;
           Use this named target. If omitted, use the local controller
 
@@ -1356,6 +1571,9 @@ Arguments:
           Execution reference emitted by the run
 
 Options:
+      --part &lt;PART_ID&gt;
+          Select the exact run part for inspection, or the expected current part for a control
+
       --target &lt;NAME&gt;
           Use this named target. If omitted, use the local controller
 
@@ -1371,6 +1589,9 @@ Arguments:
           Public run ID
 
 Options:
+      --part &lt;PART_ID&gt;
+          Select the exact run part for inspection, or the expected current part for a control
+
       --target &lt;NAME&gt;
           Use this named target. If omitted, use the local controller
 
@@ -1388,6 +1609,9 @@ Arguments:
           Public run ID
 
 Options:
+      --part &lt;PART_ID&gt;
+          Select the exact run part for inspection, or the expected current part for a control
+
       --target &lt;NAME&gt;
           Use this named target. If omitted, use the local controller
 
@@ -1406,6 +1630,9 @@ Arguments:
           Direction, as given. Do not put secrets in a steer
 
 Options:
+      --part &lt;PART_ID&gt;
+          Select the exact run part for inspection, or the expected current part for a control
+
       --target &lt;NAME&gt;
           Use this named target. If omitted, use the local controller
 
@@ -1414,6 +1641,9 @@ Options:
 
       --text-stdin
           Read UTF-8 direction from standard input
+
+      --node &lt;NAME&gt;
+          Direct human guidance to this exact agent node name, including future instances
 
       --network &lt;NAME&gt;
           Broadcast to this authorized graph-local network; repeat for several networks
@@ -1437,8 +1667,16 @@ Arguments:
           Public run ID
 
 Options:
+      --part &lt;PART_ID&gt;
+          Select the exact run part for inspection, or the expected current part for a control
+
       --target &lt;NAME&gt;
           Use this named target. If omitted, use the local controller
+
+      --controller &lt;MODE&gt;
+          Local controller launch policy (default: detached). On Windows, contained keeps caller Job policy; host closure promises neither termination nor survival. Use force-stop for explicit cleanup. Linux/macOS retain their usual launch behavior. Independent of --detach observation
+
+          [possible values: detached, contained]
 
       --input &lt;FILE&gt;
           JSON answer file, containing signals and output. No standard-input form
@@ -1488,6 +1726,9 @@ Arguments:
           Public run ID
 
 Options:
+      --part &lt;PART_ID&gt;
+          Select the exact run part for inspection, or the expected current part for a control
+
       --target &lt;NAME&gt;
           Use this named target. If omitted, use the local controller
 
@@ -1517,6 +1758,9 @@ Arguments:
           Public run ID
 
 Options:
+      --part &lt;PART_ID&gt;
+          Select the exact run part for inspection, or the expected current part for a control
+
       --target &lt;NAME&gt;
           Use this named target. If omitted, use the local controller
 
@@ -1541,6 +1785,9 @@ Arguments:
           Opaque vector ID returned by vectors
 
 Options:
+      --part &lt;PART_ID&gt;
+          Select the exact run part for inspection, or the expected current part for a control
+
       --target &lt;NAME&gt;
           Use this named target. If omitted, use the local controller
 
@@ -1557,9 +1804,9 @@ Commands:
 <section id="zeroshot-resume"><h3><code>zeroshot resume</code></h3>
 <pre><code>Start a successor from a failed or suspended run&#39;s retained workspace.
 
-A suspended run continues at its saved boundary without restoring files. A suspended wait continues after its wait node, from the due time onward. Suspended runs accept no checkpoint selection or --discard-workspace-changes. Every successor takes over the vector record. By default, a failed run restarts where it started, on its retained workspace: a submitted run at the root of its graph, a successor at the boundary it began at, so an answered request stays answered. A local run keeps its checkout as it is now, including files and Git state changed after the failure; a named target restarts on the latest snapshot of its retained copy. Use --from-checkpoint to continue from a checkpoint listed by `zeroshot checkpoints`. For a local run this replaces the checkout and requires --discard-workspace-changes. Files and the index return to the checkpoint; attached HEAD and branch tips are kept. After a local history rewrite, first merge the published head into the run branch to preserve published ancestry, or start a new run on a feature branch based on that head. Older local Git-delivery runs without recorded branch ownership cannot resume; preserve their workspace and start a new run from the intended attached branch or with --worktree. The successor resolves its original connection requirements again; make those credentials available.
+A suspended run continues at its saved boundary without restoring files. A suspended wait continues after its wait node, from the due time onward. Suspended runs accept no checkpoint selection or --discard-workspace-changes. Every successor takes over the vector record. By default, a failed run selects its newest entry checkpoint. The selected node can run again, even when it completed before the failure. Local restores require --discard-workspace-changes. Use --from-checkpoint to select a specific entry instead. Use --restart to restart where the failed run started, on its retained workspace: a submitted run at the root of its graph, a successor at the boundary it began at, so an answered request stays answered. A local run keeps its checkout as it is now, including files and Git state changed after the failure; a named target restarts on the latest snapshot of its retained copy. List available entries with `zeroshot checkpoints`. Restoring a local checkpoint replaces the checkout and requires --discard-workspace-changes. Files and the index return to the checkpoint; attached HEAD and branch tips are kept. After a local history rewrite, first merge the published head into the run branch to preserve published ancestry, or start a new run on a feature branch based on that head. Older local Git-delivery runs without recorded branch ownership cannot resume; preserve their workspace and start a new run from the intended attached branch or with --worktree. The successor resolves credentials again for its effective runtime and saved environment; make those credentials available.
 
-Target runs reuse the saved environment definition: setup runs before workspace restore, then startup runs before the graph. Startup must tolerate existing workspace files. Checkpoint continuations and suspended successors restore captured node-instance agent conversations. Missing or unsupported conversations start new with a system log explanation. Restarting a successor restores the conversations it started with; restarting a submitted run, and execution-scoped agents, start new ones. Token usage starts at zero. Services and Docker state are not restored.
+Target runs reuse the saved environment definition: setup runs before workspace restore, then startup runs before the graph. Startup must tolerate existing workspace files. Checkpoint continuations and suspended successors restore captured node-instance agent conversations. Missing or unsupported conversations start new with a system log explanation. Restarting a successor restores the conversations it started with; restarting a submitted run, and execution-scoped agents, start new ones. Token usage starts at zero. Services and Docker state are not restored. In-place workspace runs always keep the original folder&#39;s current contents and cannot restore file snapshots. Managed local runs with checkpoints disabled restart from their original pinned inputs; suspension continues the current managed copy.
 
 Usage: zeroshot resume [OPTIONS] &lt;RUN_ID&gt;
 
@@ -1568,11 +1815,28 @@ Arguments:
           Public run ID
 
 Options:
+      --runtime-config &lt;FILE&gt;
+          Replace the saved runtime with this exact runtime plan
+
+      --uniform-runtime-config &lt;FILE&gt;
+          Apply this runtime configuration to the unchanged graph
+
+      --part &lt;PART_ID&gt;
+          Select the exact run part for inspection, or the expected current part for a control
+
       --target &lt;NAME&gt;
           Use this named target. If omitted, use the local controller
 
+      --controller &lt;MODE&gt;
+          Local controller launch policy (default: detached). On Windows, contained keeps caller Job policy; host closure promises neither termination nor survival. Use force-stop for explicit cleanup. Linux/macOS retain their usual launch behavior. Independent of --detach observation
+
+          [possible values: detached, contained]
+
       --from-checkpoint &lt;ID&gt;
           Restore this checkpoint and continue from its saved graph boundary
+
+      --restart
+          Restart where the failed run began instead of selecting its newest entry checkpoint
 
       --discard-workspace-changes
           Allow a local checkpoint restore to replace the current checkout.
@@ -1598,6 +1862,9 @@ Arguments:
           Public run ID
 
 Options:
+      --part &lt;PART_ID&gt;
+          Select the exact run part for inspection, or the expected current part for a control
+
       --target &lt;NAME&gt;
           Use this named target. If omitted, use the local controller
 
@@ -1633,7 +1900,9 @@ Options:
   -h, --help
           Print help (see a summary with &#39;-h&#39;)</code></pre></section>
 <section id="zeroshot-discard-workspace"><h3><code>zeroshot discard-workspace</code></h3>
-<pre><code>Permanently delete an abandoned retained target workspace
+<pre><code>Delete a retained target workspace or a finished local run&#39;s checkpoints.
+
+Locally, frees space retained by failed runs across their recovery lineage without reading or changing the checkout, ledger or logs. Delivery recovery state is kept. Running runs must be force-stopped first; interrupted restores must be resumed first. Local checkpoints never expire automatically. Resume with --restart keeps the current checkout.
 
 Usage: zeroshot discard-workspace [OPTIONS] &lt;RUN_ID&gt;
 
@@ -1642,11 +1911,14 @@ Arguments:
           Public run ID
 
 Options:
+      --part &lt;PART_ID&gt;
+          Select the exact run part for inspection, or the expected current part for a control
+
       --target &lt;NAME&gt;
           Use this named target. If omitted, use the local controller
 
   -h, --help
-          Print help</code></pre></section>
+          Print help (see a summary with &#39;-h&#39;)</code></pre></section>
 <section id="zeroshot-version"><h3><code>zeroshot version</code></h3>
 <pre><code>Print the Zeroshot version
 
@@ -1661,6 +1933,8 @@ Options:
 Usage: zeroshot help [COMMAND]
 
 Commands:
+  cleanup            Explicitly remove managed publications and discardable checkpoint lineages retained for at least 60 days. Logs, ledgers, library files and live local outputs are kept
+  file               Manage files and named directory trees on the selected target. Bytes stream outside graph JSON
   memory             Initialize local Active Memory through the canonical skill
   acp                Serve one local Zeroshot profile as an experimental ACP agent over stdio
   ui                 Serve the local profile editor and live or recorded run history
@@ -1686,7 +1960,7 @@ Commands:
   resume             Start a successor from a failed or suspended run&#39;s retained workspace
   checkpoints        List one page of a run&#39;s saved workspace checkpoints as JSON
   export-workspace   Download a retained workspace or selected checkpoint as a tar archive
-  discard-workspace  Permanently delete an abandoned retained target workspace
+  discard-workspace  Delete a retained target workspace or a finished local run&#39;s checkpoints
   version            Print the Zeroshot version
   help               Print this message or the help of the given subcommand(s)</code></pre></section>
 </main>

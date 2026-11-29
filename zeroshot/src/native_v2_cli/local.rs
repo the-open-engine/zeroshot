@@ -1,8 +1,9 @@
 //! Auth-free local CLI backend for one-run controller processes.
 
+pub use crate::execution::platform::LocalControllerMode;
+
 use std::path::{Path, PathBuf};
 use std::fs::{File, OpenOptions};
-use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -25,13 +26,15 @@ use tokio::process::Command;
 use tokio::time::{Instant, sleep};
 
 use super::oecp::{ChannelSubscription, spawn_attach, spawn_logs, spawn_watch};
-use super::support::{CommitPaths, cleanup_temporary, nonempty_environment, write_and_commit};
+use super::support::nonempty_environment;
 use super::{
     CliRunForceResult, CliRunListResult, CliRunStatusResult, CliRunWatchEventNotification,
     CliProfileListResult, LocalRunProfileStore, NativeV2CliBackend, NativeV2CliError,
     PreparedRunRequest, TargetAdd, default_local_state_root,
 };
-use crate::execution::platform::{ControllerChild as Child, FileAccess, private_file};
+use crate::execution::platform::ControllerChild as Child;
+#[cfg(test)]
+use crate::execution::platform::{FileAccess, private_file};
 use crate::native_v2_admission::{DeliveryPolicy, NativeV2Admission};
 use crate::native_v2_platform::submission_digest;
 use crate::native_v2_local::{PreparedLocalRun, prepare_local_run};
@@ -55,6 +58,10 @@ use connections::LocalConnectionStore;
 
 #[path = "local/backend.rs"]
 mod backend;
+#[path = "local/lineage.rs"]
+mod lineage;
+#[path = "local/streams.rs"]
+mod streams;
 
 #[path = "local/inspection.rs"]
 mod inspection;
@@ -71,6 +78,7 @@ pub(super) mod native_forge;
 mod recovery_claim;
 #[path = "local/submission.rs"]
 mod submission;
+pub(crate) use submission::release_workspace_inputs;
 use recovery_claim::{RECOVERY_CLAIM_HANDOFF, RECOVERY_CLAIM_WAIT};
 
 /// Private process mode intercepted by the shipped binary before public CLI parsing.
@@ -100,6 +108,9 @@ struct LocalRecoveryDocument {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     delivery_receipt: Option<serde_json::Value>,
     submission: RunSubmission,
+    // Recovery policy must not change the admitted submission's replay identity.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    workspace_checkpoints_discarded: bool,
     workspace: PathBuf,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     local_branch: Option<String>,
@@ -162,17 +173,21 @@ impl Drop for LocalRecoveryClaim {
 
 #[derive(Clone, Debug)]
 pub struct LocalCliBackend {
+    controller_mode: LocalControllerMode,
     state_root: PathBuf,
     executable: PathBuf,
     current_directory: PathBuf,
     git_program: PathBuf,
     ready_timeout: Duration,
     preparation_timeout: Duration,
+    #[cfg(test)]
+    fail_recovery_write: Option<RunId>,
 }
 
 impl LocalCliBackend {
     pub fn production() -> Result<Self, NativeV2CliError> {
         let backend = Self {
+            controller_mode: LocalControllerMode::Detached,
             state_root: default_local_state_root()?,
             executable: std::env::current_exe().map_err(local_io)?,
             current_directory: std::env::current_dir().map_err(local_io)?,
@@ -181,6 +196,8 @@ impl LocalCliBackend {
             preparation_timeout: preparation_timeout(nonempty_environment(
                 PREPARATION_TIMEOUT_ENV,
             ))?,
+            #[cfg(test)]
+            fail_recovery_write: None,
         };
         Ok(backend)
     }
@@ -193,13 +210,23 @@ impl LocalCliBackend {
         git_program: PathBuf,
     ) -> Self {
         Self {
+            controller_mode: LocalControllerMode::Detached,
             state_root,
             executable,
             current_directory,
             git_program,
             ready_timeout: DEFAULT_READY_TIMEOUT,
             preparation_timeout: DEFAULT_PREPARATION_TIMEOUT,
+            #[cfg(test)]
+            fail_recovery_write: None,
         }
+    }
+
+    /// Select the caller's local launch policy for submissions and successor controllers.
+    #[must_use]
+    pub fn with_controller_mode(mut self, mode: LocalControllerMode) -> Self {
+        self.controller_mode = mode;
+        self
     }
 
     #[must_use]
@@ -309,8 +336,27 @@ impl LocalCliBackend {
             .await
             .map_err(NativeV2CliError::InvalidRun)?;
 
+        let workspace_digest = if request.intent.workspace.is_some() {
+            let selected =
+                crate::native_v2_local::selected_local_directory(&request, &self.current_directory);
+            let bytes = serde_json::to_vec(&("workspace-request/v1", &request.intent, selected))
+                .map_err(local_error)?;
+            let digest =
+                Sha256Digest::new(format!("{:x}", Sha256::digest(bytes))).map_err(local_error)?;
+            let _lock = self.acquire_submission_lock().await?;
+            if let Some(run_id) = self
+                .existing_local_request(&request.intent.submission_key, &digest, None)
+                .await?
+            {
+                return Ok(run_id);
+            }
+            Some(digest)
+        } else {
+            None
+        };
         let worktree = request.worktree;
-        let prepared = self.prepare_run(request).await?;
+        let mut prepared = self.prepare_run(request).await?;
+        prepared.request_digest = workspace_digest;
         self.submit_prepared(prepared, worktree).await
     }
 
@@ -377,6 +423,9 @@ impl LocalCliBackend {
         request: &mut PreparedRunRequest,
         environment: &std::collections::BTreeMap<String, String>,
     ) -> Result<(), NativeV2CliError> {
+        if request.intent.workspace.is_some() {
+            return Ok(());
+        }
         let selected = request.cwd.as_deref().unwrap_or(&self.current_directory);
         let selected = if selected.is_absolute() {
             selected.to_owned()
@@ -413,15 +462,6 @@ impl LocalCliBackend {
         Ok(())
     }
 
-    async fn start_prepared_controller(
-        &self,
-        prepared: PreparedLocalRun,
-    ) -> Result<RunId, NativeV2CliError> {
-        self.start_prepared_controller_with_lineage(prepared, None, None)
-            .await
-            .map_err(|failure| failure.error)
-    }
-
     async fn start_prepared_controller_with_lineage(
         &self,
         prepared: PreparedLocalRun,
@@ -434,10 +474,10 @@ impl LocalCliBackend {
         let (resumed_from, request_resolution) = continuation
             .map(|(run, resolution)| (Some(run), resolution))
             .unwrap_or_default();
-        // Checkpoint restoration replaces this workspace under the controller's lease. A relative
-        // executable may exist only in that snapshot, so the controller checks lanes and delivery
-        // when it composes the restored run, before admission, and its startup report names them.
-        if checkpoint.is_none() {
+        // Checkpoint restoration and managed reconstruction replace this workspace under the
+        // controller's lease. Relative executables may exist only in the restored inputs, so the
+        // controller checks lanes and delivery when composing the restored run, before admission.
+        if checkpoint.is_none() && !prepared.managed_restart {
             crate::native_v2_local::check_lane_executables(
                 &prepared.submission.runtime,
                 &prepared.native_environment,
@@ -471,87 +511,112 @@ impl LocalCliBackend {
                     }),
             );
         let storage = self.create_run_storage(&prepared.run_id)?;
-        self.write_recovery_document(
-            &prepared.run_id,
-            &LocalRecoveryDocument {
-                delivery_receipt: delivery_receipt.clone(),
+        let new_submission = resumed_from.is_none();
+        let run_id = prepared.run_id.clone();
+        let result = async {
+            self.write_recovery_document(
+                &prepared.run_id,
+                &LocalRecoveryDocument {
+                    delivery_receipt: delivery_receipt.clone(),
+                    local_branch: prepared.local_branch.clone(),
+                    invoking_workspace: prepared.invoking_workspace.clone(),
+                    request_digest: prepared.request_digest.clone(),
+                    workspace_revision: prepared.workspace_revision.clone(),
+                    submission: prepared.submission.clone(),
+                    workspace_checkpoints_discarded: false,
+                    workspace: prepared.workspace.clone(),
+                    delivery_run_id: Some(prepared.delivery_run_id.clone()),
+                    resumed_from: resumed_from.clone(),
+                    successor_run_id: None,
+                    pending_restore: None,
+                },
+            )?;
+            let workspace_lease = self.workspace_lease(&prepared.workspace)?;
+            let checkpoint_repository = self.checkpoint_repository(&prepared.delivery_run_id)?;
+            let bootstrap_path = storage.join(BOOTSTRAP_FILE);
+            let bootstrap = PortableControllerBootstrap {
+                managed_restart: prepared.managed_restart,
+                request_resolution,
+                predecessor: resumed_from,
+                delivery_receipt,
                 local_branch: prepared.local_branch.clone(),
-                invoking_workspace: prepared.invoking_workspace.clone(),
-                request_digest: prepared.request_digest.clone(),
-                workspace_revision: prepared.workspace_revision.clone(),
-                submission: prepared.submission.clone(),
-                workspace: prepared.workspace.clone(),
-                delivery_run_id: Some(prepared.delivery_run_id.clone()),
-                resumed_from: resumed_from.clone(),
-                successor_run_id: None,
-                pending_restore: None,
-            },
-        )?;
-        let workspace_lease = self.workspace_lease(&prepared.workspace)?;
-        let checkpoint_repository = self.checkpoint_repository(&prepared.delivery_run_id)?;
-        let bootstrap_path = storage.join(BOOTSTRAP_FILE);
-        let bootstrap = PortableControllerBootstrap {
-            request_resolution,
-            predecessor: resumed_from,
-            delivery_receipt,
-            local_branch: prepared.local_branch.clone(),
-            memory_storage: Some(
-                self.state_root
-                    .join("active-memory")
-                    .join("lessons.sqlite3"),
-            ),
-            checkpoint,
-            preparation_timeout: self.preparation_timeout,
-            run_id: prepared.run_id.clone(),
-            delivery_run_id: prepared.delivery_run_id,
-            adopt_existing_delivery,
-            submission: prepared.submission,
-            environment: prepared.environment,
-            native_environment: prepared.native_environment,
-            github_token: prepared.github_token,
-            github_token_file: prepared.github_token_file,
-            delivery_validator: prepared.delivery_validator,
-            git_credentials: prepared.git_credentials,
-            workspace: prepared.workspace,
-            workspace_lease,
-            checkpoint_repository,
-            storage,
-            delivery_policy: DeliveryPolicy::Optional,
-        };
-        write_bootstrap_file(&bootstrap_path, &bootstrap).map_err(local_error)?;
-        let mut child = match self.spawn_controller(&bootstrap_path) {
-            Ok(child) => child,
-            Err(error) => {
-                remove_private_bootstrap(&bootstrap_path);
-                return Err(error.into());
+                memory_storage: Some(
+                    self.state_root
+                        .join("active-memory")
+                        .join("lessons.sqlite3"),
+                ),
+                checkpoint,
+                preparation_timeout: self.preparation_timeout,
+                run_id: prepared.run_id.clone(),
+                delivery_run_id: prepared.delivery_run_id,
+                adopt_existing_delivery,
+                submission: prepared.submission,
+                environment: prepared.environment,
+                native_environment: prepared.native_environment,
+                github_token: prepared.github_token,
+                github_token_file: prepared.github_token_file,
+                delivery_validator: prepared.delivery_validator,
+                git_credentials: prepared.git_credentials,
+                workspace: prepared.workspace,
+                workspace_lease,
+                checkpoint_repository,
+                storage: storage.clone(),
+                delivery_policy: DeliveryPolicy::Optional,
+            };
+            write_bootstrap_file(&bootstrap_path, &bootstrap).map_err(local_error)?;
+            let mut child = match self.spawn_controller(&bootstrap_path) {
+                Ok(child) => child,
+                Err(error) => {
+                    remove_private_bootstrap(&bootstrap_path);
+                    return Err(error.into());
+                }
+            };
+            let started = Instant::now();
+            let wait =
+                wait_for_controller(&mut child, &paths, &prepared.run_id, ready_timeout).await;
+            if matches!(wait, Ok(ControllerWait::Ready)) {
+                return Ok(prepared.run_id);
             }
-        };
-        let started = Instant::now();
-        let wait = wait_for_controller(&mut child, &paths, &prepared.run_id, ready_timeout).await;
-        if matches!(wait, Ok(ControllerWait::Ready)) {
-            return Ok(prepared.run_id);
+            let controller_stopped = matches!(wait, Ok(ControllerWait::Exited(_)))
+                || crate::execution::platform::stop_controller(&mut child)
+                    .await
+                    .is_ok();
+            remove_private_bootstrap(&bootstrap_path);
+            // A stopped controller may still have recorded why it had not become ready.
+            let recorded = take_startup_failure(&paths);
+            let error = match wait {
+                Ok(ControllerWait::Exited(reason)) => {
+                    self.controller_exit_error(reason.or(recorded), started.elapsed())
+                }
+                Ok(ControllerWait::TimedOut) => {
+                    self.preparation_timeout_error(recorded, started.elapsed(), controller_stopped)
+                }
+                Ok(ControllerWait::Ready) => unreachable!("a ready controller returned above"),
+                Err(error) => error,
+            };
+            Err(StartFailure {
+                error,
+                controller_stopped,
+            })
         }
-        let controller_stopped = matches!(wait, Ok(ControllerWait::Exited(_)))
-            || crate::execution::platform::stop_controller(&mut child)
+        .await;
+        if new_submission && let Err(failure) = &result {
+            let handoff = if failure.controller_stopped {
+                Duration::ZERO
+            } else {
+                self.ready_timeout
+            };
+            // Preserve the startup diagnostic above, and retain any live or admitted run.
+            // Cleanup is best effort so it cannot replace the original refusal.
+            if self
+                .successor_claim_is_live_or_admitted(&run_id, &storage, handoff)
                 .await
-                .is_ok();
-        remove_private_bootstrap(&bootstrap_path);
-        // A stopped controller may still have recorded why it had not become ready.
-        let recorded = take_startup_failure(&paths);
-        let error = match wait {
-            Ok(ControllerWait::Exited(reason)) => {
-                self.controller_exit_error(reason.or(recorded), started.elapsed())
+                .is_ok_and(|owned| !owned)
+            {
+                let _ = std::fs::remove_dir_all(&storage);
             }
-            Ok(ControllerWait::TimedOut) => {
-                self.preparation_timeout_error(recorded, started.elapsed(), controller_stopped)
-            }
-            Ok(ControllerWait::Ready) => unreachable!("a ready controller returned above"),
-            Err(error) => error,
-        };
-        Err(StartFailure {
-            error,
-            controller_stopped,
-        })
+        }
+        result
     }
 
     fn controller_exit_error(&self, reason: Option<String>, elapsed: Duration) -> NativeV2CliError {
@@ -602,46 +667,6 @@ impl LocalCliBackend {
                 Err(error) => return Err(local_error(error)),
             }
         }
-    }
-
-    /// The request precedes remote default/base resolution. Replays use its frozen recovery
-    /// fingerprint so a moved remote or dirty retained worktree cannot start another run.
-    async fn existing_local_request(
-        &self,
-        prepared: &PreparedLocalRun,
-        digest: &Sha256Digest,
-    ) -> Result<Option<RunId>, NativeV2CliError> {
-        for run_id in self.local_run_ids()? {
-            if !self.recovery_path(&run_id)?.is_file() {
-                continue;
-            }
-            let recovery = self.read_recovery_document(&run_id)?;
-            if recovery.submission.submission_key != prepared.submission.submission_key {
-                continue;
-            }
-            let Some(saved) = &recovery.request_digest else {
-                continue;
-            };
-            if saved != digest
-                || recovery
-                    .invoking_workspace
-                    .as_ref()
-                    .unwrap_or(&recovery.workspace)
-                    != &prepared.workspace
-            {
-                return Err(NativeV2CliError::SubmissionConflict {
-                    existing_run_id: run_id.as_str().to_owned(),
-                });
-            }
-            let final_digest = submission_digest(&recovery.submission).map_err(local_error)?;
-            if let Some(run_id) = self
-                .matching_submission(run_id, &recovery.submission.submission_key, &final_digest)
-                .await?
-            {
-                return Ok(Some(run_id));
-            }
-        }
-        Ok(None)
     }
 
     async fn existing_submission(
@@ -766,22 +791,6 @@ impl LocalCliBackend {
         create_local_run_storage(&self.state_root, run_id)
     }
 
-    fn spawn_controller(&self, bootstrap: &Path) -> Result<Child, NativeV2CliError> {
-        let mut command = Command::new(&self.executable);
-        command
-            .arg(LOCAL_CONTROLLER_MODE)
-            .arg("--bootstrap")
-            .arg(bootstrap)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        // Harness context crosses the private one-shot bootstrap, not this long-lived process
-        // environment. Keep only the platform values needed to re-exec the controller.
-        command.env_clear();
-        copy_minimal_process_environment(&mut command)?;
-        crate::execution::platform::spawn_controller(&mut command).map_err(local_io)
-    }
-
     async fn list_local(&self) -> Result<RunListResult, NativeV2CliError> {
         use futures_util::stream::{self, StreamExt};
 
@@ -827,11 +836,20 @@ impl LocalCliBackend {
         match result {
             Ok(result) => Ok(Some(result)),
             // A directory without a ledger is no run: a refused or interrupted start leaves one.
+            Err(NativeV2CliError::RunNotFound { .. }) => Ok(None),
             Err(
-                NativeV2CliError::Local(_)
-                | NativeV2CliError::LocalRequestTimeout(_)
-                | NativeV2CliError::RunNotFound { .. },
-            ) => Ok(None),
+                error @ (NativeV2CliError::Local(_) | NativeV2CliError::LocalRequestTimeout(_)),
+            ) => {
+                use std::io::Write;
+                let error = crate::native_v2_runner::bounded_log_text(error.to_string(), 4 * 1024)
+                    .replace(['\n', '\t'], " ");
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "zeroshot: warning: skipping local run {}: {error}",
+                    run_id.as_str()
+                );
+                Ok(None)
+            }
             Err(error) => Err(error),
         }
     }
@@ -843,9 +861,7 @@ impl LocalCliBackend {
     ) -> Result<RunListResult, NativeV2CliError> {
         let mut result = self
             .inspect_status(
-                RunStatusParams {
-                    run_id: run_id.clone(),
-                },
+                RunStatusParams::new(run_id.clone()),
                 deadline.saturating_duration_since(Instant::now()),
             )
             .await?;
@@ -854,10 +870,11 @@ impl LocalCliBackend {
         Ok(RunListResult { runs: vec![result] })
     }
 
-    async fn status_local(
+    pub(crate) async fn status_local(
         &self,
         params: RunStatusParams,
     ) -> Result<RunStatusResult, NativeV2CliError> {
+        self.report_runtime_failure(&params.run_id);
         let retry = params.clone();
         match self.status_once(params).await {
             Ok(mut result) => {
@@ -882,17 +899,32 @@ impl LocalCliBackend {
         Ok(self.run_storage(run_id)?.join(RECOVERY_CLAIM_FILE))
     }
 
-    fn recovery_workspace_is_unclaimed(&self, run_id: &RunId) -> Result<bool, NativeV2CliError> {
+    fn recovery_workspace_claim_refusal(
+        &self,
+        run_id: &RunId,
+    ) -> Result<Option<String>, NativeV2CliError> {
         let path = self.recovery_claim_path(run_id)?;
         match std::fs::symlink_metadata(&path) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
-            _ => Ok(ControllerLease::probe(&path).is_ok_and(|probe| !probe.held)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            _ => {}
         }
+        Ok(match ControllerLease::probe(&path) {
+            Ok(probe) if !probe.held => None,
+            Ok(_) => Some(format!(
+                "its retained workspace is already being resumed (claim {})",
+                path.display()
+            )),
+            Err(error) => Some(format!(
+                "its workspace claim {} could not be checked: {error}",
+                path.display()
+            )),
+        })
     }
 
     /// Releases a successor claim whose controller never admitted the run. `handoff` bounds the
     /// wait for a launcher that may still be starting that controller; it is zero once the
-    /// controller is known to have stopped. A pending restore stays for the next attempt.
+    /// controller is known to have stopped. A pending restore stays for the next attempt unless
+    /// its matching successor was durably admitted, which follows the complete restore.
     async fn reconcile_local_resume_claim(
         &self,
         run_id: &RunId,
@@ -907,6 +939,25 @@ impl LocalCliBackend {
             .successor_claim_is_live_or_admitted(&successor_run_id, &successor_storage, handoff)
             .await?
         {
+            if recovery
+                .pending_restore
+                .as_ref()
+                .is_some_and(|pending| pending.attempt == successor_run_id)
+                && self
+                    .local_successor_was_admitted(
+                        &successor_storage.join("runs.sqlite3"),
+                        &successor_run_id,
+                    )
+                    .await?
+                && self
+                    .read_recovery_document(&successor_run_id)?
+                    .resumed_from
+                    .as_ref()
+                    == Some(run_id)
+            {
+                recovery.pending_restore = None;
+                self.write_recovery_document(run_id, &recovery)?;
+            }
             return Ok(());
         }
         std::fs::remove_dir_all(&successor_storage).map_err(local_io)?;
@@ -962,22 +1013,6 @@ impl LocalCliBackend {
         Ok(None)
     }
 
-    async fn local_successor_was_admitted(
-        &self,
-        ledger_path: &Path,
-        successor_run_id: &RunId,
-    ) -> Result<bool, NativeV2CliError> {
-        if !require_existing_ledger(ledger_path).map_err(local_io)? {
-            return Ok(false);
-        }
-        let ledger = SqliteRunLedger::open_read_only(ledger_path).map_err(local_error)?;
-        Ok(ledger
-            .get(successor_run_id)
-            .await
-            .map_err(local_error)?
-            .is_some())
-    }
-
     fn read_recovery_document(
         &self,
         run_id: &RunId,
@@ -990,37 +1025,11 @@ impl LocalCliBackend {
         run_id: &RunId,
         document: &LocalRecoveryDocument,
     ) -> Result<(), NativeV2CliError> {
+        #[cfg(test)]
+        if self.fail_recovery_write.as_ref() == Some(run_id) {
+            return Err(local_message("injected recovery write failure"));
+        }
         document.write(&self.recovery_path(run_id)?)
-    }
-}
-
-impl LocalRecoveryDocument {
-    fn read(path: &Path) -> Result<Self, NativeV2CliError> {
-        let bytes = std::fs::read(path).map_err(|error| local_path_error(path, error))?;
-        openengine_cluster_protocol::bounded_json_from_slice(&bytes)
-            .map_err(|_| local_message("workspace recovery metadata is invalid"))
-    }
-
-    fn write(&self, path: &Path) -> Result<(), NativeV2CliError> {
-        let parent = path
-            .parent()
-            .ok_or_else(|| local_message("workspace recovery path is invalid"))?;
-        let temporary = parent.join(format!(".workspace-recovery-{}.tmp", uuid::Uuid::now_v7()));
-        let bytes = serde_json::to_vec(self)
-            .map_err(|_| local_message("workspace recovery metadata could not be encoded"))?;
-        let result = (|| {
-            let file = private_file(&temporary, FileAccess::CreateNew).map_err(local_io)?;
-            write_and_commit(
-                file,
-                &bytes,
-                CommitPaths {
-                    temporary: &temporary,
-                    destination: path,
-                    parent,
-                },
-            )
-        })();
-        cleanup_temporary(result, &temporary)
     }
 }
 
@@ -1053,16 +1062,10 @@ impl LocalCliBackend {
             Ok(document) => document,
             Err(_) => return Ok(WorkspaceRecovery::default()),
         };
-        let failed = matches!(
-            status.status,
-            openengine_cluster_protocol::RunStatus::Finished {
-                terminal_result: TerminalResult::Failed { .. },
-                ..
-            }
-        );
-        let loss_observed = status.controller.as_ref().is_some_and(|observation| {
-            observation.state == openengine_cluster_protocol::ControllerState::Lost
-        });
+        let unclaimed = self
+            .recovery_workspace_refusal(status, &document)
+            .await?
+            .is_none();
         let request = matches!(
             &status.status,
             openengine_cluster_protocol::RunStatus::Suspended {
@@ -1070,33 +1073,6 @@ impl LocalCliBackend {
                 ..
             }
         );
-        let suspended = match &status.status {
-            openengine_cluster_protocol::RunStatus::Suspended { suspension, .. } => suspension
-                .due_at()
-                .is_none_or(|due| crate::native_v2_runner::current_timestamp() >= due),
-            _ => false,
-        };
-        let stopped_suspension = if matches!(
-            &status.status,
-            openengine_cluster_protocol::RunStatus::Finished {
-                terminal_result: TerminalResult::Failed { reason, .. }, ..
-            } if reason.as_str() == "force_stopped"
-        ) {
-            let ledger =
-                SqliteRunLedger::open_read_only(self.existing_run_paths(&status.run_id)?.ledger())
-                    .map_err(local_error)?;
-            ledger
-                .get(&status.run_id)
-                .await
-                .map_err(local_error)?
-                .is_some_and(|run| run.snapshot.suspension.is_some())
-        } else {
-            false
-        };
-        let unclaimed = !stopped_suspension
-            && (failed || suspended || loss_observed)
-            && document.workspace.is_dir()
-            && self.recovery_workspace_is_unclaimed(&status.run_id)?;
         // With the recovery claim released, a successor that neither runs nor was admitted is
         // an interrupted launch, such as a crash during its restore. The next resume reconciles
         // it before claiming the workspace, so it does not block recovery.
@@ -1160,18 +1136,9 @@ impl LocalCliBackend {
                 self.force_once(retry).await?;
             }
         };
-        let status = self.status_local(RunStatusParams { run_id }).await?;
-        Ok(RunForceResult {
-            steering: Default::default(),
-            run_id: status.run_id,
-            title: status.title,
-            source: status.source,
-            size: status.size,
-            at_cursor: status.at_cursor,
-            status: status.status,
-            controller: None,
-            workspace_recovery: status.workspace_recovery,
-        })
+        self.status_local(RunStatusParams::new(run_id))
+            .await
+            .map(physical_force_result)
     }
 
     async fn force_once(&self, params: RunForceParams) -> Result<RunForceResult, NativeV2CliError> {
@@ -1189,33 +1156,33 @@ impl LocalCliBackend {
         } else {
             None
         };
+        // The selected part may have handed off while we waited for its workspace.
+        // Only the local host sees that lineage; the controller owns one physical run.
+        if let Some(expected) = &params.part_id {
+            self.select_part(&params.run_id, Some(expected), true)
+                .await?;
+        }
         let recorded = self
-            .read_recorded_status(RunStatusParams {
-                run_id: params.run_id.clone(),
-            })
+            .read_recorded_status(RunStatusParams::new(params.run_id.clone()))
             .await;
-        if let Ok(recorded) = recorded
-            && (matches!(
-                recorded.status,
-                openengine_cluster_protocol::RunStatus::Finished { .. }
-            ) || (matches!(
-                recorded.status,
-                openengine_cluster_protocol::RunStatus::Suspended { .. }
-            ) && self
-                .read_recovery_document(&params.run_id)
-                .is_ok_and(|recovery| recovery.successor_run_id.is_some())))
-        {
-            return Ok(RunForceResult {
-                steering: Default::default(),
-                run_id: recorded.run_id,
-                title: recorded.title,
-                source: recorded.source,
-                size: recorded.size,
-                at_cursor: recorded.at_cursor,
-                status: recorded.status,
-                controller: None,
-                workspace_recovery: recorded.workspace_recovery,
-            });
+        if let Ok(recorded) = recorded {
+            use openengine_cluster_protocol::RunStatus;
+            match &recorded.status {
+                RunStatus::Finished { .. } => return Ok(physical_force_result(recorded)),
+                RunStatus::Suspended { .. }
+                    if self
+                        .read_recovery_document(&params.run_id)
+                        .is_ok_and(|recovery| recovery.successor_run_id.is_some()) =>
+                {
+                    if params.part_id.is_some() {
+                        return Err(backend::invalid_request(
+                            "force-stop cannot proceed while this run has an unconfirmed successor",
+                        ));
+                    }
+                    return Ok(physical_force_result(recorded));
+                }
+                _ => {}
+            }
         }
         let transport = self.connect_run(&params.run_id, true).await?;
         let pid = read_ready(&paths)
@@ -1223,9 +1190,9 @@ impl LocalCliBackend {
             .filter(|ready| ready.run_id == params.run_id)
             .map(|ready| ready.pid.to_string())
             .unwrap_or_else(|| "unavailable".to_owned());
-        controller_request(&params.run_id, "force-stop", async {
+        self.controller_cleanup_request(&params.run_id, "force-stop", async {
             ClusterClient::new(transport.as_ref())
-                .run_force(params.clone())
+                .run_force(RunForceParams::new(params.run_id.clone()))
                 .await
                 .map_err(protocol_error)
         })
@@ -1239,21 +1206,52 @@ impl LocalCliBackend {
     }
 }
 
+fn physical_force_result(status: RunStatusResult) -> RunForceResult {
+    RunForceResult {
+        steering: Default::default(),
+        context_sources: status.context_sources,
+        part_id: status.run_id.clone(),
+        current_part_id: status.run_id.clone(),
+        run_id: status.run_id,
+        title: status.title,
+        source: status.source,
+        workspace: status.workspace,
+        size: status.size,
+        at_cursor: status.at_cursor,
+        status: status.status,
+        controller: None,
+        workspace_recovery: status.workspace_recovery,
+    }
+}
+
 async fn controller_request<T>(
     run_id: &RunId,
     operation: &str,
     request: impl std::future::Future<Output = Result<T, NativeV2CliError>>,
 ) -> Result<T, NativeV2CliError> {
-    tokio::time::timeout(DEFAULT_READY_TIMEOUT, request)
+    request_with_budget(run_id, operation, DEFAULT_READY_TIMEOUT, request).await
+}
+
+async fn request_with_budget<T>(
+    run_id: &RunId,
+    operation: &str,
+    budget: Duration,
+    request: impl std::future::Future<Output = Result<T, NativeV2CliError>>,
+) -> Result<T, NativeV2CliError> {
+    tokio::time::timeout(budget, request)
         .await
-        .map_err(|_| controller_request_timeout(run_id, operation))?
+        .map_err(|_| request_timeout(run_id, operation, budget))?
 }
 
 fn controller_request_timeout(run_id: &RunId, operation: &str) -> NativeV2CliError {
+    request_timeout(run_id, operation, DEFAULT_READY_TIMEOUT)
+}
+
+fn request_timeout(run_id: &RunId, operation: &str, budget: Duration) -> NativeV2CliError {
     NativeV2CliError::LocalRequestTimeout(format!(
         "controller did not answer {operation} for run {} within {} seconds",
         run_id.as_str(),
-        DEFAULT_READY_TIMEOUT.as_secs(),
+        budget.as_secs(),
     ))
 }
 

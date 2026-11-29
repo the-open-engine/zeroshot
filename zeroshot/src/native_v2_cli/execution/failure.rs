@@ -32,6 +32,7 @@ pub struct RunFailure {
     run_id: RunId,
     target: Option<String>,
     errors: VecDeque<BoundedLogMessage>,
+    memory_errors: VecDeque<BoundedLogMessage>,
     omitted: usize,
     complete: bool,
     context: Option<(EnumLabel, Box<FailureContext>)>,
@@ -40,6 +41,7 @@ pub struct RunFailure {
 /// Writes the ordinary watch output while retaining its terminal failure context.
 pub(super) struct FailureOutput<'a, W> {
     output: &'a mut W,
+    pub(super) origin: Option<(RunId, RunId)>,
     pub(super) context: Option<(EnumLabel, Box<FailureContext>)>,
 }
 
@@ -47,6 +49,7 @@ impl<'a, W> FailureOutput<'a, W> {
     pub(super) fn new(output: &'a mut W) -> Self {
         Self {
             output,
+            origin: None,
             context: None,
         }
     }
@@ -62,12 +65,15 @@ impl<'a, W> FailureOutput<'a, W> {
         }) = status
         {
             self.context = Some((reason.clone(), context.clone()));
+        } else {
+            self.context = None;
         }
     }
 }
 
 impl<W: std::io::Write> DurableOutput for FailureOutput<'_, W> {
     fn watch_event(&mut self, event: CliRunWatchEventNotification) -> Result<(), NativeV2CliError> {
+        self.origin = Some((event.run_id.clone(), event.part_id.clone()));
         self.observe(&event.status);
         super::write_json(self.output, &event)
     }
@@ -93,6 +99,7 @@ impl RunFailure {
             complete: !context.1.incomplete,
             context: Some(context),
             errors: VecDeque::new(),
+            memory_errors: VecDeque::new(),
             omitted: 0,
         }
     }
@@ -103,6 +110,7 @@ impl RunFailure {
             run_id,
             target: target.map(str::to_owned),
             errors: VecDeque::new(),
+            memory_errors: VecDeque::new(),
             omitted: 0,
             complete: false,
             context: None,
@@ -112,22 +120,25 @@ impl RunFailure {
     pub(super) async fn read<B, D>(
         backend: &B,
         target: Option<&str>,
-        run_id: RunId,
+        run: openengine_cluster_protocol::RunStatusParams,
         detach: Pin<&mut D>,
     ) -> Self
     where
         B: NativeV2CliBackend,
         D: Future<Output = ()> + ?Sized,
     {
+        let openengine_cluster_protocol::RunStatusParams { run_id, part_id } = run;
         let mut failure = Self {
             run_id: run_id.clone(),
             target: target.map(str::to_owned),
             errors: VecDeque::new(),
+            memory_errors: VecDeque::new(),
             omitted: 0,
             complete: false,
             context: None,
         };
         let follow = DurableFollow {
+            part_id,
             backend,
             target,
             run_id,
@@ -139,6 +150,29 @@ impl RunFailure {
         let read = tokio::time::timeout(ERROR_LOG_DEADLINE, read).await;
         failure.complete = matches!(read, Ok(Ok(CliOutcome::Completed)));
         failure
+    }
+
+    pub(super) fn report_memory(&self, finished: bool) {
+        for error in &self.memory_errors {
+            eprintln!("{}", error.as_str());
+        }
+        if let Some(notice) = self.incomplete_memory_notice(finished) {
+            eprintln!("{notice}");
+        }
+    }
+
+    pub(super) fn incomplete_memory_notice(&self, finished: bool) -> Option<String> {
+        (finished && !self.complete).then(|| {
+            let target = self
+                .target
+                .as_ref()
+                .map(|target| format!(" --target {target}"))
+                .unwrap_or_default();
+            format!(
+                "Active Memory log check incomplete; see zeroshot logs {}{target}",
+                self.run_id.as_str()
+            )
+        })
     }
 }
 
@@ -152,6 +186,16 @@ impl DurableOutput for RunFailure {
 
     fn log_event(&mut self, event: RunLogEventNotification) -> Result<(), NativeV2CliError> {
         if event.record.level == LogLevel::Error {
+            if event.execution.is_none()
+                && (event.record.message.as_str().starts_with("Active Memory ")
+                    || event.record.message.as_str().starts_with("[active_memory_"))
+            {
+                if self.memory_errors.len() == MAX_REPORTED_ERRORS {
+                    self.memory_errors.pop_front();
+                }
+                self.memory_errors.push_back(event.record.message);
+                return Ok(());
+            }
             if self.errors.len() == MAX_REPORTED_ERRORS {
                 self.errors.pop_front();
                 self.omitted += 1;

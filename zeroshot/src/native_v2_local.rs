@@ -94,10 +94,10 @@ pub enum LocalCompositionError {
     ResolvedSource,
     #[error("local run identity could not be assigned")]
     RunIdentity,
-    #[error(
-        "setup and startup require a Docker target; local runs use the invoking machine environment"
-    )]
-    PreparationRequiresTarget,
+    #[error("context repositories require a Docker target")]
+    ContextRequiresTarget,
+    #[error("local environment scripts require Linux or macOS with Bash")]
+    EnvironmentScriptsUnavailable,
     #[error(transparent)]
     SourceDelivery(#[from] crate::native_v2_admission::NativeV2AdmissionError),
     #[error(transparent)]
@@ -133,6 +133,7 @@ pub enum LocalCompositionError {
 
 /// Host-assigned immutable inputs for one local controller process.
 pub struct PreparedLocalRun {
+    pub managed_restart: bool,
     pub run_id: RunId,
     pub delivery_run_id: RunId,
     pub submission: RunSubmission,
@@ -192,7 +193,15 @@ pub fn prepare_local_run(
 ) -> Result<PreparedLocalRun, LocalCompositionError> {
     validate_local_environment(request.intent.environment.as_ref())?;
     let (workspace, source) = prepare_local_source(&request, current_directory, git_program)?;
-    let submission = local_submission(&request.intent, source);
+    let mut submission = local_submission(&request.intent, source);
+    if let Some(config) = &mut submission.workspace {
+        config.local_directory = Some(
+            workspace
+                .to_str()
+                .ok_or(LocalCompositionError::Workspace)?
+                .into(),
+        );
+    }
     let environment = RunEnvironment::exact_for_submission(&submission, request.connections)?;
     let mut native_environment = capture_local_native_environment(current_directory)?;
     let (github_token, github_token_file) = take_github_authority(
@@ -203,6 +212,7 @@ pub fn prepare_local_run(
     )?;
     let delivery_validator = take_delivery_validator(&mut native_environment, &workspace)?;
     Ok(PreparedLocalRun {
+        managed_restart: false,
         local_branch: if request.worktree.is_some()
             || !crate::native_v2_admission::delivery_capabilities(&submission.graph.root).is_empty()
         {
@@ -226,17 +236,43 @@ pub fn prepare_local_run(
     })
 }
 
+pub(crate) fn selected_local_directory(
+    request: &PreparedRunRequest,
+    invoking_directory: &Path,
+) -> PathBuf {
+    let selected = request
+        .cwd
+        .as_deref()
+        .or_else(|| {
+            request
+                .intent
+                .workspace
+                .as_ref()
+                .and_then(|workspace| workspace.local_directory.as_deref())
+                .map(Path::new)
+        })
+        .unwrap_or(invoking_directory);
+    if selected.is_absolute() {
+        selected.to_owned()
+    } else {
+        invoking_directory.join(selected)
+    }
+}
+
 pub(crate) fn prepare_local_source(
     request: &PreparedRunRequest,
     invoking_directory: &Path,
     git_program: &Path,
 ) -> Result<(PathBuf, Option<ResolvedSource>), LocalCompositionError> {
-    let selected = request.cwd.as_deref().unwrap_or(invoking_directory);
-    let selected = if selected.is_absolute() {
-        selected.to_owned()
-    } else {
-        invoking_directory.join(selected)
-    };
+    let selected = selected_local_directory(request, invoking_directory);
+    if request.intent.workspace.is_some() {
+        let workspace =
+            std::fs::canonicalize(&selected).map_err(|_| LocalCompositionError::Workspace)?;
+        if !workspace.is_dir() {
+            return Err(LocalCompositionError::Workspace);
+        }
+        return Ok((workspace, None));
+    }
     let workspace = resolve_workspace(&selected, git_program)?;
     let required =
         !crate::native_v2_admission::delivery_capabilities(&request.intent.graph.root).is_empty();
@@ -264,7 +300,9 @@ pub(crate) fn local_submission(
         initial_input: intent.initial_input.clone(),
         runtime: intent.runtime.clone(),
         environment: intent.environment.clone(),
+        workspace: intent.workspace.clone(),
         source,
+        context_sources: Vec::new(),
         submission_key: intent.submission_key.clone(),
     }
 }
@@ -272,12 +310,17 @@ pub(crate) fn local_submission(
 pub(crate) fn validate_local_environment(
     environment: Option<&openengine_cluster_protocol::RuntimeEnvironment>,
 ) -> Result<(), LocalCompositionError> {
-    if environment.is_some_and(|environment| {
-        environment.setup.is_some()
-            || environment.startup.is_some()
-            || !environment.connections.is_empty()
-    }) {
-        return Err(LocalCompositionError::PreparationRequiresTarget);
+    if let Some(environment) = environment {
+        if !environment.context_repositories.is_empty() {
+            return Err(LocalCompositionError::ContextRequiresTarget);
+        }
+        if !cfg!(any(target_os = "linux", target_os = "macos"))
+            && (environment.setup.is_some()
+                || environment.startup.is_some()
+                || environment.teardown.is_some())
+        {
+            return Err(LocalCompositionError::EnvironmentScriptsUnavailable);
+        }
     }
     Ok(())
 }
@@ -404,11 +447,17 @@ pub fn build_local_process_candidate(
         .ok()
         .and_then(|memory| memory.as_ref())
         .map(|memory| memory.hooks.clone());
+    let failure = prepared.as_ref().err().map(|error| {
+        crate::active_memory::runtime::initialization_diagnostic(request.memory_storage, error)
+    });
     let runner = build_local_candidate_config(request, false, hooks)?;
     Ok(match prepared {
         Ok(Some(memory)) => memory.wrap(admitted, runner),
         Ok(None) => Arc::new(runner),
-        Err(_) => crate::active_memory::runtime::unavailable_memory(Arc::new(runner)),
+        Err(_) => crate::active_memory::runtime::unavailable_memory(
+            Arc::new(runner),
+            failure.expect("failed preparation has a diagnostic"),
+        ),
     })
 }
 
@@ -495,12 +544,7 @@ fn build_local_candidate_config(
             .ok_or(LocalCompositionError::DeliverySourceRequired)?;
         let target = crate::native_v2_delivery::source_target(source, mode)
             .map_err(|_| LocalCompositionError::ResolvedSource)?;
-        let programs = local_delivery_programs(
-            source,
-            &required_capabilities,
-            native_environment,
-            workspace,
-        )?;
+        let git = local_delivery_git(native_environment, workspace)?;
         let config = NativeV2DeliveryConfig {
             local_branch,
             delivery_run_id: delivery_run_id.clone(),
@@ -509,7 +553,7 @@ fn build_local_candidate_config(
             commit_identity: None,
             commit_co_author: None,
             workspace: workspace.to_owned(),
-            git_program: programs.git.clone(),
+            git_program: git.clone(),
             target,
             poll: Default::default(),
         };
@@ -518,8 +562,8 @@ fn build_local_candidate_config(
             SourceDeliveryFactoryRequest {
                 source,
                 workspace,
-                git_program: &programs.git,
-                gh_program: &programs.gh,
+                git_program: &git,
+                gh_program: Path::new("gh"),
                 home_directory: &runtime_home,
                 private_directory: &runtime_home,
                 git_identity: None,
@@ -536,8 +580,6 @@ fn build_local_candidate_config(
         admitted,
         delivery_run_id: &delivery_run_id,
         storage,
-        environment: native_environment,
-        workspace,
         runtime_home: &runtime_home,
     })?;
     let config = NativeV2CandidateConfig {
@@ -547,8 +589,21 @@ fn build_local_candidate_config(
         workspace: workspace.to_owned(),
         delivery,
     };
+    let roots = if let Some(state) = storage.parent().and_then(Path::parent) {
+        match crate::native_v2_cli::files::input_files_if_present(state)
+            .map_err(|_| LocalCompositionError::Storage)?
+        {
+            Some(files) => files
+                .file_input_authority_roots(&delivery_run_id)
+                .map_err(|_| LocalCompositionError::Storage)?,
+            None => Vec::new(),
+        }
+    } else {
+        Vec::new()
+    };
     if owner_scoped {
         build_local_owner_native_v2_candidate(admitted, config, native_environment.clone())
+            .map(|runner| runner.with_file_inputs(roots))
             .map_err(Into::into)
     } else {
         build_local_native_v2_candidate_with_authority(
@@ -563,6 +618,7 @@ fn build_local_candidate_config(
                 local_git_environment: Some(native_environment.clone()),
             },
         )
+        .map(|runner| runner.with_file_inputs(roots))
         .map_err(Into::into)
     }
 }
@@ -650,7 +706,7 @@ pub(crate) async fn check_lane_versions(
     runtime: &RuntimePlan,
     native_environment: &BTreeMap<String, String>,
     working_directory: &Path,
-    stopping: Option<tokio::sync::watch::Receiver<bool>>,
+    preparation: Option<crate::native_v2_portable_controller::RuntimePreparation>,
 ) -> Result<(), LocalCompositionError> {
     check_lane_executables(runtime, native_environment, working_directory)?;
     let registry = crate::harnesses::HarnessRegistry::local();
@@ -676,7 +732,8 @@ pub(crate) async fn check_lane_versions(
                         native: &native,
                         search_path: &search_path,
                         workspace: working_directory,
-                        stopping: stopping.clone(),
+                        stopping: preparation.as_ref().map(|control| control.stopping.clone()),
+                        preparation_deadline: preparation.as_ref().map(|control| control.deadline),
                     },
                 )
                 .await
@@ -686,36 +743,13 @@ pub(crate) async fn check_lane_versions(
     Ok(())
 }
 
-struct LocalDeliveryPrograms {
-    git: PathBuf,
-    gh: PathBuf,
-}
-
-/// Pins delivery's programs to the files the captured search path finds. Delivery clears the
-/// environment of its Git and GitHub CLI processes, so a bare name would search only the system's
-/// default directories.
-fn local_delivery_programs(
-    source: &ResolvedSource,
-    required: &[crate::source_code_provider::SourceCapability],
+/// Pin the executable from the caller's search path before the controller clears its environment.
+fn local_delivery_git(
     native_environment: &BTreeMap<String, String>,
     working_directory: &Path,
-) -> Result<LocalDeliveryPrograms, LocalCompositionError> {
-    let find = |executable| {
-        find_local_executable(executable, native_environment, working_directory)
-            .ok_or(LocalCompositionError::MissingDeliveryExecutable { executable })
-    };
-    // Other providers never start the GitHub CLI.
-    let gh = if crate::source_code_provider::adapters::core::delivery_uses_github_cli(
-        source, required,
-    ) {
-        find("gh")?
-    } else {
-        PathBuf::from("gh")
-    };
-    Ok(LocalDeliveryPrograms {
-        git: find("git")?,
-        gh,
-    })
+) -> Result<PathBuf, LocalCompositionError> {
+    find_local_executable("git", native_environment, working_directory)
+        .ok_or(LocalCompositionError::MissingDeliveryExecutable { executable: "git" })
 }
 
 /// Checks that the programs the submission's delivery runs are on the captured search path.
@@ -724,7 +758,7 @@ pub(crate) fn check_delivery_executables(
     native_environment: &BTreeMap<String, String>,
     working_directory: &Path,
 ) -> Result<(), LocalCompositionError> {
-    if let Some(input) = crate::native_v2_admission::resolve_comment_input_at(
+    crate::native_v2_admission::resolve_comment_input_at(
         &submission.graph.root,
         &submission.initial_input,
         submission
@@ -732,20 +766,11 @@ pub(crate) fn check_delivery_executables(
             .as_ref()
             .and_then(|source| source.remote.as_ref())
             .and_then(|remote| remote.forge.as_ref()),
-    )? {
-        let destination = input.destination;
-        if destination.provider.id().as_str()
-            == crate::source_code_provider::adapters::core::GITHUB_PROVIDER_ID
-            && find_local_executable("gh", native_environment, working_directory).is_none()
-        {
-            return Err(LocalCompositionError::MissingDeliveryExecutable { executable: "gh" });
-        }
-    }
+    )?;
     let required = crate::native_v2_admission::delivery_capabilities(&submission.graph.root);
     match &submission.source {
-        Some(source) if !required.is_empty() => {
-            local_delivery_programs(source, &required, native_environment, working_directory)
-                .map(drop)
+        Some(_) if !required.is_empty() => {
+            local_delivery_git(native_environment, working_directory).map(drop)
         }
         _ => Ok(()),
     }
@@ -786,8 +811,6 @@ struct LocalCommentRequest<'a> {
     admitted: &'a AdmittedRun,
     delivery_run_id: &'a RunId,
     storage: &'a Path,
-    environment: &'a BTreeMap<String, String>,
-    workspace: &'a Path,
     runtime_home: &'a Path,
 }
 
@@ -798,8 +821,6 @@ fn local_comment_delivery(
         admitted,
         delivery_run_id,
         storage,
-        environment,
-        workspace,
         runtime_home,
     } = request;
     use crate::native_v2_comment_delivery::{
@@ -809,17 +830,7 @@ fn local_comment_delivery(
     let Some(input) = crate::native_v2_admission::admitted_comment_input(admitted)? else {
         return Ok(None);
     };
-    let destination = &input.destination;
-    let gh = if destination.provider.id().as_str()
-        == crate::source_code_provider::adapters::core::GITHUB_PROVIDER_ID
-    {
-        find_local_executable("gh", environment, workspace)
-            .ok_or(LocalCompositionError::MissingDeliveryExecutable { executable: "gh" })?
-    } else {
-        PathBuf::from("gh")
-    };
-    let mut config = GhCliAuthorityConfig::hosted(runtime_home.to_owned());
-    config.gh_program = gh;
+    let config = GhCliAuthorityConfig::hosted(runtime_home.to_owned());
     let authority = comment_authority_for(config, &input.destination)
         .map_err(|_| LocalCompositionError::ResolvedSource)?;
     let state = storage

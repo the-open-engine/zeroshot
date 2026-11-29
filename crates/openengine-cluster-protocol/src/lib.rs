@@ -49,8 +49,8 @@ use thiserror::Error;
 
 pub const JSON_RPC_VERSION: &str = "2.0";
 pub const PROTOCOL_NAME: &str = "openengine.cluster";
-/// The only wire protocol version accepted by Cluster Protocol v1 servers.
-pub const PROTOCOL_VERSION: &str = "openengine.cluster/v1";
+/// The single current wire contract accepted at Cluster Protocol initialization.
+pub const PROTOCOL_VERSION: &str = "openengine.cluster/v4";
 pub const BASE_PROFILE: &str = "openengine.cluster/base/v1";
 
 pub const PARSE_ERROR: i64 = -32700;
@@ -194,7 +194,9 @@ fn protocol_version_schema(_generator: &mut SchemaGenerator) -> Schema {
 }
 
 #[derive(Clone, Debug, Error, Eq, PartialEq)]
-#[error("protocol version mismatch: expected {PROTOCOL_VERSION}, received {received}")]
+#[error(
+    "protocol version mismatch: expected {PROTOCOL_VERSION}, received {received}; upgrade the Zeroshot client and server together to a release with the same wire contract"
+)]
 pub struct ProtocolVersionMismatch {
     pub received: String,
 }
@@ -382,3 +384,9 @@ impl JsonSchema for Generation {
 #[derive(Clone, Copy, Debug, Error, Eq, PartialEq)]
 #[error("generation {0} exceeds the JavaScript-safe integer maximum {MAX_SAFE_GENERATION}")]
 pub struct GenerationOutOfRange(pub u64);
+
+pub mod target_files;
+pub use target_files::*;
+
+mod published_files;
+pub use published_files::*;

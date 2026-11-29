@@ -117,6 +117,30 @@ async fn ordinary_postmortem_failure_or_panic_preserves_primary_outcome_and_does
             ));
         }
         assert_eq!(postmortem.calls.load(Ordering::SeqCst), 1);
+        let tail = harness
+            .ledger
+            .snapshot_and_tail(&harness.supervisor.run_id, None)
+            .await
+            .assert_value();
+        let errors: Vec<_> = tail
+            .events
+            .iter()
+            .filter_map(|event| match &event.event {
+                RunEvent::SafeLog {
+                    stream: SafeLogStream::Error,
+                    line,
+                    diagnostic,
+                    ..
+                } => {
+                    assert!(diagnostic.is_none());
+                    Some(line.as_str())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].contains("postmortem skipped or failed:"));
+        assert!(tail.snapshot.failure_context.is_none());
     }
 }
 
@@ -290,13 +314,11 @@ async fn postmortem_skips_rejected_source_credentials_or_model_but_runs_after_cr
             assert!(!result_logs[0].contains("postmortem is running"));
             let mut logs = failure_logs::public_subscription(&harness).await;
             let records = logs.read_available().await.assert_value();
-            assert!(
-                records
-                    .iter()
-                    .any(|record| record.record.message.as_str().contains(&format!(
-                        "postmortem skipped: source node worker ended with {reason}"
-                    )))
-            );
+            assert!(records.iter().any(|record| record.record.level
+                == openengine_cluster_protocol::LogLevel::Error
+                && record.record.message.as_str().contains(&format!(
+                    "postmortem skipped: source node worker ended with {reason}"
+                ))));
         }
     }
 }
@@ -431,9 +453,9 @@ async fn restored_source_rejections_skip_postmortem_after_an_authored_refusal_br
 
 async fn observed_status(harness: &Harness) -> openengine_cluster_protocol::RunStatus {
     crate::native_v2_observability::NativeV2Observability::new(harness.ledger.clone())
-        .status(openengine_cluster_protocol::RunStatusParams {
-            run_id: harness.supervisor.run_id.clone(),
-        })
+        .status(openengine_cluster_protocol::RunStatusParams::new(
+            harness.supervisor.run_id.clone(),
+        ))
         .await
         .assert_value()
         .status
@@ -469,6 +491,7 @@ async fn graph_result_is_visible_and_logged_while_postmortem_waits_then_only_ter
             crate::native_v2_observability::NativeV2Observability::new(harness.ledger.clone());
         let (_, mut watch) = service
             .watch(RunWatchParams {
+                part_id: None,
                 run_id: harness.supervisor.run_id.clone(),
                 from_cursor: None,
             })

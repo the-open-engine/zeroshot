@@ -39,6 +39,9 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
 - For runtime/workflow, shared skill, or remote plugin changes, check MCP impact using
   [plugins/AGENTS.md](plugins/AGENTS.md).
 - The target image is `ghcr.io/the-open-engine/zeroshot-target`.
+- The Helm chart in `charts/zeroshot-target/` deploys a single direct target with persistent storage.
+  Canonical releases package it as `ghcr.io/the-open-engine/charts/zeroshot-target:X.Y.Z` with the
+  matching target image version and publish it after verifying that image.
 - The Python distribution is `the-open-engine-zeroshot`; its import package remains `zeroshot`.
 - Python SDK tags are `zeroshot-python-vZEROSHOT_SDK` and package versions are
   `ZEROSHOT.postSDK`. Canonical releases publish SDK revision `1`; later SDK revisions may release
@@ -103,16 +106,38 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   run's vector record, are not ranked, and go first. Separate per-injection ceilings for memory default
   to 16000 approximate tokens for node graph guidance and 8000 for repository hooks; each accepts
   1..=64000 and converts one token to four UTF-8 bytes, including framing. A steer is delivered whole
-  and does not count against them. Claude Code shows at most 10,000 characters of hook context
-  inline, so a Claude Code tool call adds steers only while its whole context, memory included,
-  stays within 9,000 bytes: a steer that does not fit waits, with every later steer, for the
-  conversation's next prompt. A tool call made by a Claude Code subagent never carries or
-  receipts a steer. There is no cumulative conversation/run budget. ID/revision deduplication persists for each provider conversation,
+  and does not count against them. A steer is the operator's own words and is never placed
+  inside a tool result, which a model may refuse to follow. At a tool call it travels as a user
+  message through the harness's message channel where one exists (`SteerCarrier`): Claude Code's
+  stream-json stdin, Copilot's `session.send` in `immediate` mode, Pi's steering queue and a stored
+  OpenCode session message; Codex and Hermes take it inside hook context. A steer sent as a
+  message is framed in its sender's first person and repeats the request to follow it after the
+  text: the descriptive frame of prompts and hook context reads there as quoted material, which
+  a small model dismisses. A message is receipted
+  when the harness shows it in the conversation (OpenCode: when it is stored), not when a hook
+  returned. A message that is never shown carries no receipt, and its steers are due again in
+  that conversation's next prompt. A message that was shown is part of the conversation: its
+  steers are not delivered to that conversation again, whether or not the model followed them,
+  and the snapshot keeps the receipt. One tool call hands over at most 1 MiB of steers; later ones
+  wait for the next tool call or prompt. A native subagent's tool call never carries or receipts a
+  steer inside hook context; a message reaches the node's own conversation whichever tool call
+  asked. Claude Code's stdin normally closes after a turn's result with no steer outstanding.
+  If sent steers remain unacknowledged after a result, stdin closes after a 60-second grace period
+  so a missing replay acknowledgement cannot keep the turn alive indefinitely. Delivery stays
+  unconfirmed: those steers have no receipts and remain due for a later prompt.
+  A tool-call memory lesson is a session entry on Pi and a stored message on OpenCode, and hook
+  context elsewhere. There is no cumulative conversation/run budget. ID/revision deduplication persists for each provider conversation,
   including compaction; new conversations and conversations continued in a successor receive fresh
-  memory delivery sets. Steers use the same conversation keys; a conversation continued in a successor
+  memory delivery sets. Copilot writes no hook context to its session, so there a tool-call
+  lesson is deduplicated per execution and a later execution is given it again
+  (`HookQuery::context_kept`). Steers use the same conversation keys; a conversation continued in a successor
   keeps only canonical steer receipts referenced by its saved conversation snapshot, after native
   restoration succeeds. Later receipts do not suppress delivery; a fresh fallback receives all
-  standing steers again. The carrier retains incremental vector-record read progress across callback deadlines.
+  standing steers again. A prompt-carried Standing steer is receipted when the prompt is prepared;
+  the snapshot omits that receipt too until the execution ends successfully, and a failed execution
+  leaves the steer due for that conversation's next prompt. A prompt-carried Once steer is
+  receipted only when its execution ends successfully.
+  The carrier retains incremental vector-record read progress across callback deadlines.
   GraphSpec.networks owns default-deny peer communication: members name every participating logical
   agent node and publishers are a subset. All mapped copies participate. Only publishers receive
   network publication context and an execution-scoped broker capability; labels never authorize it.
@@ -132,7 +157,8 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   state/credential tampering, external proxies and macOS session detachment plus orphaning require
   stronger isolation. Never treat labels as authority or silently relax an uncertain provenance check.
   Local `steer --network` uses that capability without controller discovery, stamps its origin at
-  the host and refuses foreign runs or human-broadcast escalation. Repeated destinations and
+  the host and refuses foreign runs or human-broadcast escalation. Its run ID addresses the
+  execution's physical part. A supplied `--part` must match before publication. Repeated destinations and
   overlapping memberships deduplicate delivery. Per-message once mode defaults for networks and
   consumes receipts per recipient node instance across fresh conversations and successors; standing
   tracks provider conversations. Human broadcast retains its standing default and precedence.
@@ -141,12 +167,13 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   independently of selected checkpoint prerequisites; retained instances keep their IDs. Publication
   uses the existing vector record and native carrier, delivering
   to active hooks or future prompts without waking, restarting or scheduling recipients.
-  A Standing steer does not stand after a tool-call delivery on Copilot, whose hook context
-  is not written to its session, or on Pi and OpenCode, whose tool result a model may refuse
-  to follow (`HookQuery::standing`): its receipt remains excluded from conversation snapshots
-  until a subsequent prompt carries it successfully. Standing prompt receipts are provisional
-  from preparation; Once prompt consumption requires successful delivery. Once messages never
-  repeat solely because a carrier does not persist hook context.
+  Peer guidance travels on the same carriers as a steer and in the same hand-over. It keeps its
+  descriptive `<network-steer>` frame inside a user message too: it is another agent's text, not
+  the operator's. No carrier repeats a message the conversation holds, in either mode.
+  Human `steer --node NAME` selects one exact agent name from the admitted runtime plan before
+  publication. The optional `node` stays on the existing vector and its projections; the shared
+  recipient check filters prompt and hook delivery across mapped instances and future visits.
+  Omission retains broadcast serialization and behavior; `--node` and `--network` conflict.
   Status seeks an index of steering events in the same ledger and retains bounded excerpts rather
   than full steer texts; legacy read-only ledgers seek their existing vector index. Ordinary log
   history is never replayed to build steering summaries; ledgers predating vectors have no steers.
@@ -181,6 +208,11 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   for unrelated native hooks or write user trust configuration. Callback receipts acknowledge returned
   context, not model compliance. Missing carrier acknowledgement, failed provider startup or bounded
   transport failure makes maintenance evidence unknown; a steer has no receipt and is offered again.
+  A receipt write runs in a task of its own and is never abandoned at the callback deadline: the
+  callback waits within its bound, while a started append keeps the conversation's reservation
+  until the ledger reports its outcome. A committed write records the receipt; a confirmed failure
+  releases the steer to be offered again. Once is held per node instance, Standing per provider
+  conversation. Snapshots reference a pending receipt, which counts only once committed.
   Native callback installation shares the updater's installed-executable path normalization, so
   Linux controllers keep delivering after an atomic executable replacement.
   Callback frames have absolute I/O deadlines
@@ -203,6 +235,9 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   Source-only historical admissions match repository IDs independently resolved from the current
   checkout/registered remote; historical or folder aliases never prove identity, and remote-bearing
   admissions retain their stronger remote-derived proof.
+  Historical workspace-mode runs retain graph-only memory authority, including outside Git or after
+  managed-folder disposal. They have no repository identity or tasks and grant no current-source
+  authority or fingerprints; repository-mode histories retain checkout identity and source validation.
   The file bridge exports the runtime prompts and reuses its admission validators, never recovers old
   controllers, resolves provider credentials, or writes historical run ledgers. Digest-bound responses,
   source fingerprints, complete coverage, expected revisions and retained tombstones gate publication.
@@ -213,7 +248,49 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   capability, and runner lifecycle contracts are exposed only through their owning modules.
   Capsule allocation reuses the resolved
   `ProductionHostingConfig`; instantiated diagnostic storage remains separate from configuration.
+  Failed memory preparation retains its bounded safe cause on the unavailable postmortem wrapper;
+  supervisor startup logs it independently of the postmortem opt-out. JSON decoding failures report
+  only category and line/column, never stored values or raw parser text. Role failures and confirmed
+  hook/carrier failures use existing error logs with no primary failure diagnostic. Hook errors
+  deduplicate per execution and flush after callback retirement drains bounded in-flight receipt work.
+  Foreground observation and resume
+  reuse bounded log reads to print memory errors without changing the graph result or wire types.
+  A finished run reports an incomplete memory-log check with its full-log command; the bounded
+  read for an ongoing resumed run stays quiet when it has no confirmed memory error.
+  Claude requests native hook events and attributes failures only when they name the owned helper
+  or the executable path frozen at hook installation, including after that executable moves;
+  missing callbacks and unrelated native hook errors do not establish failure.
 
+- Run storage bounds stay ledger-owned: 2 MiB for the serialized admitted definition and 1 MiB
+  for a node start record, including input and bookkeeping. Local submissions apply the same
+  admitted-definition check before creating run storage or a controller. Oversized node starts
+  fail as `runtime_failed` with public byte counts, never as runtime loss or a new terminal reason.
+- `native_v2_admission::profile_expansion::expand_profile_imports` is the canonical typed linker
+  over a caller-owned immutable authorized catalog lookup, shared with the local store. Hosts own
+  snapshot selection, same-scope name resolution, authentication, credential selection and full
+  admission. `extensions.saved_profile_imports` with exact `openengine.saved-profile-imports/v1`
+  opts named saved-profile selectors into host expansion through the existing profile-run route;
+  missing/wrong markers and named inline/local graphs retain refusal. Remote imports cannot be
+  fully checked by `--validate-only`; no client dependency reads or supplied expansions are trusted.
+  The public API and named-client regressions use the existing observation `wire_contract::`
+  selectors; actual local CLI cases run in the portable `startup::` suite on all native CI lanes.
+- Local profile imports resolve from one profile-store snapshot before semantic admission and
+  credential selection. Saved definitions keep references, while admitted and recovery definitions
+  freeze expanded bodies and qualified node identities. The verifier checks child scopes and
+  whole-run bounds, wait and delivery constraints. Imported success becomes continuation at its
+  actual history position after the inner groups apply their existing cancellation semantics.
+  Child terminal payload, state and controls remain scoped, failure propagates, and the same
+  reducer, workspace and execution budgets serve the whole run.
+- Restic failures retain at most 4 KiB of redacted, control-safe stderr in owner-private reports
+  under the checkpoint repository's `diagnostics/`; public errors carry only a relative report
+  location. Report writes run on the blocking pool after process cleanup. The awaiting future owns
+  the private file guard and freezes redactions before deferring writes; cancellation cannot recreate
+  discarded storage or reread deleted credentials. A late stop skips the optional report wait and
+  preserves the original operation/cleanup error. Capture and restore use the
+  host's bootstrap/connection redactions, independently of the cleared controller environment, plus
+  the repository password. Reuse the shared process tail buffer and private shell-value redaction
+  rules. The supervisor attaches its run-log sink to checkpoint stores; log each new capture's start
+  and successful completion. Snapshot reuse adds no capture messages.
 - Protocol Rust types are the source of truth. Generated files under
   `protocol/openengine-cluster/v1/` must be regenerated through the Rust testkit, not hand-edited.
 - The reducer inventories error selectors across all choice, loop and first-join guards once per
@@ -246,8 +323,16 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   One scoped assignment traversal owns flat and nested map proofs, preserving shared item populations
   and applying enclosing retention after candidate qualification. Incoming controls and lifted writes
   retain their conditions. Choice routes and candidate availability are shared immutable proofs.
-  Correlated aggregate verification uses saturated joint counts and one deterministic 8 Mi count-cell
-  proof-work bound; an exhausted proof budget stays exhausted through admission.
+  Control checks are decided by search over decision diagrams (`graph_verifier/assignments/`): a
+  check reads only the selectors its condition and their join, loop and execution rules mention,
+  labels it cannot tell apart share one class, and controls no rule connects add to the work
+  instead of multiplying it. Never list joint outcomes of unrelated nodes or share a work budget
+  between checks: whether one condition is valid must not depend on the rest of the graph. Parts
+  of a map item that no rule ties together are folded into saturated counts separately and meet
+  only in the item count (`count_layers`); tied parts, the items of a map nested in another
+  item, and an item with a part that takes more than 64 item counts to settle are listed jointly
+  (65,536 count states per part). One check may take 1,048,576 search steps, a backstop reported
+  at the condition being decided.
   Joins settle at the earliest actual history prefix proving success or impossibility, and use
   actual settled outcomes and completed candidate facts. Pending candidates remain
   potential contributors; missing foreign facts and unfinished loop outcomes stay unknown.
@@ -266,7 +351,9 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   Closed-window replay never contributes pending work; terminal maps discard their queued siblings.
   Static aggregate proofs check private qualification before exporting retained controls, preserve
   presence and success/failure refinement in every compressed label class, saturate higher counts at
-  authored thresholds, and charge shared-guard expansion before allocation.
+  authored thresholds, and expand each distinct first-join selector once per racer.
+  Implicit aggregate dependencies retain their actual enclosing map scope; controls preceding the
+  outer map stay shared rather than varying per item.
   Aggregate guards can use nested map facts when an enclosing map dominates their scope.
   The reducer has no future-state projection adapters. Its bounded loop-history probes only replay
   actual traversal to find ready work; static write/retention witnesses remain private to admission.
@@ -351,6 +438,15 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   Caller-selected remote backends retain native containment guarantees. Native token deltas remain visible; unreported
   auxiliary or child work marks totals incomplete. Active Memory attaches native model-facing
   notices after tool-result bookkeeping, preserving native transforms and durable messages.
+- The four core harnesses publish native tool calls/completions through
+  `harnesses::adapters::core::tool_activity` into existing durable text logs and node transcripts.
+  Each complete entry, including identity/status framing and truncation markers, is at most 8 KiB
+  with head/tail excerpts. Redact decoded strings before JSON rendering and serialized payloads
+  before truncation; deduplicate native IDs per phase and omit cumulative updates. Pi scopes this
+  deduplication to each assistant-message start; user/tool-result messages retain it. Missing native
+  status stays unknown. These are log-only per-entry bounds, independent of Active Memory and
+  provider response/outcome handling. Claude replayed user records acknowledge prompt delivery;
+  ordinary user records still carry native tool completions.
 - Agent bindings may carry a secret-free `harnessConfig` object (64 KiB encoded), with native
   `args` and/or `options` carriers owned by each adapter. The effective node lane interprets it;
   lane changes retain it without translation. Registration supplies pure reserved-control validation,
@@ -380,8 +476,15 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   `maxTokens` on an agent binding; they are declarations rather than catalog knowledge, are written
   only to the Pi gateway model entry when supplied, and stay absent so the provider keeps its own
   defaults otherwise. Never infer either value from the model identifier.
-- A `script` binding executes an argv program on an existing step without instructions. The local
-  adapter in `native_v2_candidate::script` uses the shared process runner, bounded JSON stdin/stdout,
+- A `script` binding executes an argv program on an existing step or verifier without instructions.
+  Steps return plain typed JSON; verifiers return exactly the object `{output, signals, diagnostic}`, with
+  every declared signal present and its label validated by the existing verifier response contract.
+  Verifier results use the shared log/failure-context bridge with resolved connection redactions.
+  Parser diagnostics redact literal and Rust-debug-escaped connection values before truncation.
+  Successful verifier outcomes count as successful script timing. See the complete signal-routing
+  example in [the runtime plan reference](docs/reference/runtime-plan.md#script).
+  Its portable signal/history regression stays in the `tool_activity` suite selected by macOS CI.
+  The local adapter in `native_v2_candidate::script` uses the shared process runner, bounded JSON stdin/stdout,
   authoritative output validation, connection redaction and confirmed process-tree cleanup. It does
   not invoke a shell or inherit ambient provider keys. Local-only placement is enforced both before
   remote submission and at candidate construction. Keep service lifecycle outside the runtime.
@@ -478,10 +581,15 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   before it is written of the bootstrap's credentials and of every captured shell value except
   short or known-public ones, including certificate trust paths so unreadable files stay named;
   the waiting CLI consumes it and appends it to its startup error.
-  Preparation before readiness, including a checkpoint restore, has one finite deadline: 600 s, or
-  `ZEROSHOT_PREPARATION_TIMEOUT` whole seconds from 1 to 86400. The controller stops a restore
+  Preparation before readiness, including checkpoint restoration, version validation and runtime
+  composition, shares one absolute deadline from controller start: 600 s, or
+  `ZEROSHOT_PREPARATION_TIMEOUT` whole seconds from 1 to 86400. Expiry cancels preparation and
+  confirms helper process-tree cleanup before returning; recheck the deadline before admission,
+  including after successful work that finished late and after submission lookup/validation,
+  immediately before durable run creation. Begun admission writes still settle. The controller stops a restore
   that is still extracting there; workspace replacement, once begun, runs to completion so it is
-  never stopped halfway on purpose. The CLI waits a short stop grace longer, then stops the
+  never stopped halfway on purpose; expired preparation then refuses admission. The CLI waits a
+  short stop grace longer for cleanup only, then stops the
   controller's process group (Unix) or process (Windows) and names the deadline. Handoff waits keep
   their separate short bound.
   A later local submission or resume scavenges orphaned bootstrap files after the bounded controller handoff
@@ -534,6 +642,10 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   detached folders are allowed when the graph has no Git delivery. Workspace and active Zeroshot
   state roots must be disjoint, including symlink aliases and missing state suffixes. Recovery
   reuses the stored workspace; local idempotency cannot return a run from a different folder.
+  Failed fresh local launches remove only their newly created run storage after the existing
+  resume lease/ledger check proves the run is neither live nor admitted. Capture startup diagnostics
+  before best-effort cleanup; preserve admitted runs and older leftovers. Resume keeps its own
+  successor reconciliation.
   New local Git-delivery submissions require a clean index and worktree, including unignored
   untracked files, after idempotent-replay lookup and before controller launch. Use the captured
   native Git environment so admission and staging share ignore rules. Pending merges and moved
@@ -607,19 +719,16 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   claim with the shared submission lock released, then rechecks the retained workspace record
   under that lock before it publishes the successor. Checkpoint resumes defer that single check
   until restoration under the controller's workspace lease, before runtime construction and agents.
-  The deferred check observes the controller's stop request: the GitHub project read runs in the
-  shared stop-aware capture, which ends the `gh` process tree with confirmed cleanup, the GitLab
-  request is dropped, and a stopped check never admits the run.
+  The deferred check observes the controller's stop request. Dropping the read-only forge
+  request ends preflight, and a stopped check never admits the run.
   The source adapter factory shares the ten
   proxy/CA fields in `source_code/adapters/core/network` between that check and delivery, filtering
   the same private caller snapshot used by Git; the controller OS environment remains minimal.
   Capture anchors relative CA paths to the invoking directory once, so worktree creation and resume
   cannot reinterpret them. Empty uppercase proxy/bypass values fall back to populated lowercase values.
   Preflight reuses delivery's `source_target` repository selection; caller source IDs may differ
-  from forge repository IDs. GitLab applies captured HTTP/HTTPS/SOCKS proxies, bypasses and PEM trust paths explicitly without changing the
-  process environment. GitHub forwards only those network fields to its isolated `gh` child;
-  on macOS and Windows `gh` honors the CA paths only when built with Go 1.27 or newer and
-  otherwise uses system certificate trust. Proxy URL credentials are redacted
+  from forge repository IDs. GitHub and GitLab apply captured HTTP/HTTPS/SOCKS proxies, bypasses
+  and PEM trust paths to their clients without changing the process environment. Proxy URL credentials are redacted
   before diagnostic bounds and remain private in Git, forge and final delivery feedback.
   Fresh review delivery reconciles the target and returns changed candidates through review before
   its first publication, including when the local feature branch already exists on the remote.
@@ -640,7 +749,12 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   Maintained implementations live in `source_code/adapters/core`; contributed implementations
   live in `source_code/adapters/contributed`. Git is shared transport; forge adapters supply review,
   checks, and merge behavior through the existing delivery nodes and opaque repository/review IDs.
-  GitHub and GitLab are maintained forges. `SourceForgeIdentity.baseUrl` is a canonical credential-free
+  GitHub and GitLab are maintained forges. Self-hosted Forgejo 16.0.0 or newer is the
+  contributed adapter `source.forgejo`. Internal registry composition passes the selected provider
+  separately from the public registration context. Forgejo builds its delivery authority and
+  HTTP client only when selected, and reads `FORGEJO_TOKEN` from the delivery connection. GitLab
+  and Forgejo share adapter-private `forge_http` and `review_body` helpers.
+  `SourceForgeIdentity.baseUrl` is a canonical credential-free
   HTTPS web base, including an optional installation path prefix. Review/merge identity must match
   the Git remote before credential resolution. GitHub Enterprise Server requires 3.22.2 or newer;
   GitLab requires 19.5.1 or newer. Adapters check versions and refuse older or unknown servers.
@@ -750,7 +864,10 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   different signals and outputs: admission resolves this worker per node, and every other worker
   reference keeps one contract per graph. It always suspends with reason `request`,
   carrying its question, contract, identity and deadline, and permits the same placements and no
-  stack profiles. It requires workspace checkpoints, no instructions and one attempt. Ordinary
+  stack profiles. Fresh submissions require workspace checkpoints; local successors may keep
+  snapshots disabled after explicit discard because their ledger retains request continuation
+  history and vectors. They can suspend and accept later answers without recreating snapshots.
+  It requires no instructions and one attempt. Ordinary
   resume refuses it before credential resolution and reports recovery unavailable. Interrupted
   answer launches still reconcile unadmitted successor claims before accepting another answer. `answer`
   validates its complete verifier result before successor admission and continues on the retained
@@ -773,9 +890,9 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   extra marker fields fail discovery while unknown extension keys remain ignored.
 - `code-review` reuses the `pr-review` input type and review continuation, so `--task-from`,
   comparison preparation and comment publication are unchanged. Triage returns a summary and at most
-  six units (maps allow eight concurrent items). Per-unit maps run two broad, a depth and a design
-  reviewer beside five whole-change hunters (logic, state, contracts, errors, claims); the claims
-  hunter checks linked issue acceptance criteria. Per-unit and remaining-file finalizers merge, try to
+  six units (maps allow eight concurrent items). Per-unit maps run two broad and a design reviewer
+  beside two whole-change hunters (contracts, claims); the claims hunter checks linked issue
+  acceptance criteria. Per-unit and remaining-file finalizers merge, try to
   disprove and rewrite `{file,startLine,endLine,severity,title,body}` findings, and a report agent
   renders one Markdown comment. Every agent is a read-only verifier with two attempts and no deadline.
   One choice per agent or map keeps each guard's control space under the verifier ceiling; any
@@ -783,7 +900,8 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   prompt parser. Inspectors do not install dependencies or start applications, services or browsers.
   The report stays under 12,000 characters and 48,000 UTF-8 bytes to leave room for the publisher header. The supplied runtime splits agents across Claude Code and Codex;
   model choices remain caller-authored. Its supplied local runtime sets `workspaceCheckpoints: false`
-  to skip file snapshots and Restic while preserving durable history and comment receipts. Uniform
+  to skip file snapshots and Restic while preserving durable history and comment receipts, and
+  disables Active Memory recall, collection and postmortem; the catalog keeps the memory opt-out. Uniform
   runtimes can select the same policy; named targets require the field enabled or omitted.
 - Built-in template selection defaults to PR delivery for `software-change`, comment delivery for
   `pr-review`, `code-review` and `issue-review`, and no delivery for the other templates. Explicit supported delivery choices override
@@ -961,7 +1079,9 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   allowlists and upgrade steps. Local runs and checkpoint resumes probe every distinct lane executable
   after workspace restoration and before runtime composition/admission; ACP probes before creating a
   session. Shared version probes use the existing process runner, captured search path and native
-  environment, a 60-second deadline and bounded output, including npm Windows command shims.
+  environment and bounded output, including npm Windows command shims. Local probes use the earlier
+  of the shared controller preparation deadline and their own 60-second limit; ACP retains an
+  independent 60-second limit per probe.
   Controller shutdown cancels in-flight probes and awaits confirmed process-tree cleanup before
   returning the startup failure; a cancelled probe cannot admit even a valid reported version.
   Truncated version output remains available only for classification; omit it from diagnostics so
@@ -989,6 +1109,12 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   loss.
 - SQLite operations acquire the single connection asynchronously before running on a blocking
   thread; cancelling a caller does not release an in-flight database operation's ownership.
+  Ledger failures retain machine SQLite codes and attributable native OS causes, never arbitrary
+  SQLite messages. A failed operation measures available bytes once on its ledger filesystem;
+  unavailable measurements preserve the original cause. Existing runtime-failure context carries
+  this evidence, with space recovery guidance only when exhaustion has supporting evidence.
+  Capture native migration errors before rollback; measure private recovery-image failures on
+  the image's filesystem before cleanup and preserve that measurement through the caller.
   Read-only ledger opens recover hot rollback journals only in a private image copied under
   SQLite's native shared read lock, with no reserved writer. SQLite's VFS supplies both the
   lock and database bytes, preserving native and same-process lock bookkeeping. The image
@@ -1028,6 +1154,16 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   latched primary outcome. No terminal is invented when settlement fails or
   the deadline/OS ends the process. Terminal closure remains detached. Windows keeps Ctrl-C and
   Ctrl-Break guards and adds no close/logoff/shutdown handler; cooperative stop uses force-stop.
+- Public native run operations use the original submission ID as `runId` across accepted
+  resumes, request answers, retries and checkpoint rewinds. `partId` identifies the physical
+  ledger and `currentPartId` the latest accepted handoff. Only reciprocal, committed ownership
+  advances the run. A failed preparation can retain its own diagnostic ledger. Group lists before
+  pagination. Public history cursors identify a part and its local cursor. Ledgers, snapshots,
+  provider execution references, checkpoint ownership and private archive exports remain per part.
+  Continuation vectors keep the selected checkpoint ID on explicit rewinds. Older continuations
+  without that field retain an unknown checkpoint.
+  Aggregate only original work and usage. Imports seed the part's replay. A live logical watch
+  follows suspension, while foreground observation returns control at the current suspension.
 - Failed and suspended local and direct-target runs retain an exclusively claimable workspace for a successor
   attempt. Local recovery metadata lives beside each run ledger while the checkout remains
   user-owned; direct targets retain only the candidate and Git metadata, dispose private runtime
@@ -1041,6 +1177,11 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   and whose controller neither runs nor admitted the run as recoverable, so a crash cannot strand
   the workspace. Local force-stop holds the same per-run recovery claim before reading status or
   successor ownership and through the controller reply, including when the run is still running.
+  Local inspection owns shared resume eligibility checks. Local resume diagnoses failed checks
+  at the control boundary, naming filesystem paths when relevant and retaining
+  `invalid_request` / `request.invalid` diagnostics. Inspection keeps its existing recovery
+  projection; protocol and recovery documents carry no refusal reason.
+  Named targets and Platform retain their existing diagnostics.
   Steers share that claim among themselves while they read status and record on a suspended run;
   resume and force-stop take it alone and wait out steers briefly. Steer and suspend need a live
   controller and never confirm its loss.
@@ -1053,6 +1194,8 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   Live-engine force-stop shares a per-run control turn with resume and checks successor ownership
   before signalling the engine, so a stale suspended engine cannot stop an accepted continuation.
   Unrelated submissions and resume reads for an ineligible live source cannot block cancellation.
+  `native_v2_platform::recovery` owns retained-source eligibility and successor preparation;
+  existing live/claimed-source refusals precede hosted checkpoint-policy refusal.
   Direct-target status for failed and suspended runs exposes the immutable admitted connection requirements so the CLI resolves
   fresh resume values without consulting changed profiles. Recovery lineage also retains the root
   attempt's delivery identity so every successor reuses the same delivery branch and pull request.
@@ -1061,12 +1204,45 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
 - Runtime plans accept `workspaceCheckpoints`, defaulting to true and omitted from the wire at
   that default. Local opt-out leaves the existing executor and durable ledger intact, skips Restic
   construction and snapshot cleanup, and refuses selected checkpoint restoration before credential
-  resolution. Named/contained targets currently refuse opt-out explicitly. Decision bindings are
-  not workspace writers. Executable steps remain conservative potential writers.
+  resolution. Named clients require the exact independent
+  `openengine.workspace-checkpoint-opt-out/v1` marker before access tokens or run/profile bodies.
+  Production hosted opt-out requires both `ProductionHostingConfig.workspace_checkpoint_opt_out`
+  and host-owned `workspace_storage`; defaults and direct targets retain refusal. Trusted admission
+  rejects request/wait paths throughout expanded graphs. Hosted opted-out runs cannot suspend or
+  recover; local continuation/discard behavior stays unchanged. `HostedWorkspaceRequest.workspace_checkpoints`
+  carries the admitted policy to storage, whose history/final output and delivery receipts remain
+  independent of workspace/conversation snapshots. Decision bindings are not workspace writers.
+  Executable steps remain conservative potential writers.
+- Resume accepts optional exact or uniform runtime replacement through `RunResumeParams.runtime`.
+  `UniformRuntimePlan` lives in the protocol; `native_v2_runtime_config` shares expansion with run.
+  Re-admit against the unchanged graph before workspace restoration; model/config changes do not
+  add conversation compatibility rules. Targets advertise the separate fieldless
+  `openengine.resume-runtime/v1` marker. A local predecessor's checkpoint policy authorizes restore;
+  its replacement policy controls future captures. Local admission measures the effective delivery
+  declarations under the same native token policy as preparation; filesystem executable checks
+  retain their existing placement against the current or restored checkout. Direct targets resolve effective declarations,
+  including unchanged source/environment and source-bound delivery defaults, through read-only
+  `run/resume_requirements`. Clients check the
+  response against original authorization plus caller-authored replacement declarations before
+  reading credentials. Canonical forge connection names may reuse only an already authorized token
+  field; source connection keys remain fixed. Query and resume share effective submission and
+  contained runtime preparation, so raw RPC replacements retain target policy and provider defaults.
+  Omission retains saved runtime and authorization behavior; authorization files need no migration.
 - `openengine.workspace-checkpoints/v1` adds `run/checkpoints` and selected checkpoint resume to
-  retained workspace recovery. Default resume of a failed run restarts it where it started on the
-  retained workspace: a submitted run at the graph root, a successor at the boundary it began at;
-  checkpoint resume restores a private input snapshot and settled prerequisite executions. Checkpoint
+  retained workspace recovery. The CLI defaults failed-run resume to the newest entry checkpoint,
+  following every bounded inventory page of the resolved current part and passing its ID through
+  the existing resume API. Keep that part fixed across inventory pages and the guarded resume.
+  Local restoration requires `--discard-workspace-changes`; no entry means an explicit `--restart`
+  is required. `--restart` preserves the API's restart behavior on the retained workspace: a submitted
+  run at the graph root, a successor at the boundary it began at. Python `Run.resume()` uses the
+  private `--api-default` bridge to preserve API omission semantics without a status probe:
+  failed runs restart and suspended runs continue. Native resume owns eligibility and
+  reconciliation, including controller loss and interrupted-ledger recovery. Do not select SDK
+  resume behavior from read-only observation, which can be unavailable or stale.
+  Python makes an explicit local state directory absolute without resolving aliases; native
+  controller endpoint identity follows the CLI's state-directory path spelling.
+  Checkpoint resume restores
+  a private input snapshot and settled prerequisite executions; its selected node can run again. Checkpoint
   continuations, including request and other suspended successors, restore captured `node_instance`
   provider conversations. Each such successor writes `conversation-origin.json` (the source
   checkpoint directory and selection) to its checkpoint directory before preparation can fail. A
@@ -1091,12 +1267,20 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   Suspension keeps request admission open during host storage writes and republishes the
   complete record if a request arrives meanwhile. Final disposal and durable suspension share the
   request admission turn; force-stop remains independent. Storage replaces the full snapshot on
-  republication. Continuation restores no file locally or on a direct target and accepts no discard flag. Checkpoint IDs never become filesystem paths.
+  republication. Platform steering drains accepted appends before reading that publication snapshot
+  and refuses later steers with suspension/retry guidance, including after engine removal.
+  Allocators declare retained-ledger suspension only when their stores publish nothing; those
+  local/direct ledgers keep accepting suspended steers for their successor.
+  Continuation restores no file locally or on a direct target and accepts no discard flag. Checkpoint IDs never become filesystem paths.
   The reducer owns boundaries: an outer parallel or mapped group is one unit across all nested work
   and dispatch waves. The supervisor captures only after all live executions and cleanup have settled;
   read-only boundaries reuse bytes. Local/direct storage normalizes Git into a temporary private
   filesystem stage, commits it to one deduplicated Restic repository per recovery lineage, and then
-  removes the full stage. Small catalogs atomically map logical checkpoint IDs to Restic snapshots.
+  removes the full stage. Capture does not sync each copied workspace file or directory;
+  metadata and catalogs retain their durable writes. Small catalogs atomically map logical
+  checkpoint IDs to Restic snapshots.
+  Restic's `TMPDIR`, `TMP` and `TEMP` use its existing private checkpoint repository root,
+  independently of the controller's ambient temporary directory.
   Restic drains progress and private stderr completely with bounded memory, retaining only the
   latest summary under a per-record size bound. Errors identify the operation and failure stage
   or exit status without private child output; failed backups never replace a published checkpoint.
@@ -1148,9 +1332,9 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   metadata before launch, and clears it once that successor is ready. The local stage is named
   after its attempt, so the next resume removes only that stage. The same selection must still
   resolve to the pinned snapshot; another consented checkpoint selection replaces the record, and a
-  plain resume is refused while it remains. A `Latest` record left by an older plain resume is
-  completed only with consent: `resume RUN_ID --discard-workspace-changes` replays its pinned
-  snapshot. Outside that case the flag requires `--from-checkpoint`. Successful lineages
+  restart without restore consent is refused while it remains. A `Latest` record left by an older plain resume is
+  completed only with consent: `resume RUN_ID --restart --discard-workspace-changes` replays its pinned
+  snapshot. Outside that case the flag requires a selected checkpoint. Successful lineages
   delete their catalogs and repository only after durable terminal success; failed and suspended lineages retain
   both for resume. Disposable checkpoint staging cleanup is best effort after confirmed
   runtime cleanup and before observer ledger access. Copied read-only directories are made writable
@@ -1162,17 +1346,29 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   confirmed runtime cleanup it reuses `discard_lineage` to remove every catalog naming the shared
   repository, predecessor and successor alike, before the repository. A catalog removal failure
   keeps the repository and reports cleanup unavailable. Other lineages are untouched.
+  Local recovery document parsing, atomic writes and effective checkpoint policy live in
+  `native_v2_cli/local/state.rs`.
+  Explicit local `discard-workspace` accepts a finished lineage under the submission lock,
+  holding every member's recovery claim and stopped-controller lease. It refuses active/resuming
+  members, uncontinued suspensions and unfinished restores without reading the checkout. Matching
+  durable successor admission reconciles a restore marker left by an interrupted launcher; a live
+  controller alone never proves restore completion. It removes catalogs and Restic data but keeps
+  `delivery-state.json`, ledgers and logs. Native no-follow
+  directory validation rejects redirected repository roots before cleanup. Recovery records
+  durably disable checkpoints before deleting data, preserving admitted submissions for replay;
+  explicit restart applies that policy to its successor and keeps the current checkout and delivery state.
+  The Python run handle exposes the same routed operation as `discard_workspace() -> bool`.
   Hosted factories advertise checkpoints only when they implement storage and restore. Snapshot
   restore requires exclusive workspace ownership and preserves the checkout root and Git identity.
 - Hosted workspace recovery advertises `resume`, `checkpoints`, and `discard_workspace` in the
-  separate `openengine.hosted-workspace-recovery/v1` outer discovery extension, leaving the strict
-  `zeroshot.hosted-runs/v1` route object unchanged for older clients. POST bodies and results match
+  `openengine.hosted-workspace-recovery/v1` outer discovery extension. POST bodies and results match
   the OECP `Run*Params`/`Run*Result` types. These authenticated Platform routes remain available after
   capsule disposal. Platform resolves the admitted connection references freshly; hosted recovery does
   not depend on local direct-target authorization or read local provider environment values.
-  `ProductionHostingConfig` can accept host-owned `HostedWorkspaceStorage`; the allocator invokes
-  it after source checkout and before provider dispatch, imports settled prerequisites, and
-  preserves supplied delivery lineage. Public clients never supply storage paths or execution seeds.
+  `ProductionHostingConfig` can accept host-owned `HostedWorkspaceStorage`; the allocator's
+  `workspace` module prepares checkpoint storage and invokes host storage after source checkout
+  and before provider dispatch. It imports settled prerequisites and preserves supplied delivery
+  lineage. Public clients never supply storage paths or execution seeds.
   Host-owned request continuations validate once against the owning host's clock before successor
   admission. Acceptance checks both durable result events, reserving the maximum identity and
   timestamp widths until allocation.
@@ -1185,6 +1381,12 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   before the column read as unknown rather than estimated. Imported prerequisites and inherited
   vectors carry their import time in the successor, since checkpoint snapshots keep no original
   timing; vectors retain their own `createdAt`. `SafeLog.timestamp` keeps its producer meaning.
+  Status/watch active executions expose optional `startedAt` from their exact `NodeStarted`
+  envelope; watch notifications expose their producing event's optional `recordedAt`. The shared
+  stored-event fold retains start times beside start cursors. Older SQLite snapshots recover active
+  start times through exact indexed cursor reads without rewriting state; unknown times stay omitted.
+  Status never accumulates finished execution timing. Python exposes these as `started_at` and
+  watch-only `recorded_at`.
 - Durable observation replay reads bounded ledger pages that fit every accepted event, including
   combined request text and contracts, and retains its scan cursor across pages.
   NDJSON and WebSocket run inventories bound each typed status separately from the response
@@ -1206,6 +1408,12 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   Inspection never binds a controller, claims recovery, repairs permissions or rewrites readiness.
   When the recorded read fails, inspection still returns a responding controller's status and
   follows its streams; without that answer the read error stands.
+  Local runtime failures retain their first cause outside the ledger in a best-effort private,
+  redacted 4 KiB note, captured at the engine failure source before cleanup. Later status inspection
+  reads it without mutation and emits supplemental stderr diagnostics even when the ledger read
+  fails; neither public status nor controller authority comes from the note. Local listing warns
+  with the run ID and a bounded, control-safe read error for skipped runs; directories without
+  ledgers remain ignored.
   Recorded reads exit 0; unavailable watch/logs/attach replay through their captured durable head
   and exit 1 naming resume and force-stop. Only those controls confirm original lease ownership
   and process absence before recording runtime_lost. Finished stream exit semantics stay unchanged.
@@ -1387,11 +1595,10 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   for conflict repair never name it. It flows beside `commitIdentity` from source credentials to
   `NativeV2DeliveryConfig`, the shared transport, and workspace Git. Local resume rejects it, and
   requests without it are byte-identical.
-- Delivery clears the environment of its Git and GitHub CLI processes, so local composition pins
-  delivery Git and, when the GitHub adapter is selected, `gh` to the files `find_executable` finds
-  on the captured search path. Local `run`/`resume` reject a missing one as a usage error with the
-  lane executable check; checkpoint resumes resolve them when the controller composes the restored
-  run, before any agent starts. Hosted composition keeps its fixed `/usr/bin` programs.
+- Delivery pins Git from the captured search path before clearing its process environment.
+  Local run and resume check Git before starting agents. Checkpoint resume resolves Git when the
+  controller composes the restored run. GitHub API calls use the native client; native CLI login
+  resolution remains available for missing forge connections. Hosted Git uses its configured binary.
 - Local controllers may use `ZEROSHOT_GITHUB_TOKEN_FILE` for renewable trusted GitHub delivery
   authority. The private file stays outside the checkout and is reopened at delivery entry and after
   authentication rejection. Explicit `GH_TOKEN` wins and invalid explicit values fail closed. The
@@ -1461,7 +1668,7 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   Local workspace inspection, staging, commits, and reconciliation share transport's private caller
   snapshot and native Git configuration; hosted Git retains isolated global/system configuration.
   Forge target integration, head adoption, and conflict commands reuse that configured transport;
-  forge API subprocesses retain their separate isolated environment.
+  forge API requests use the captured private network configuration.
   Workspace Git and forge reconciliation parse private protocol stdout separately from printable
   diagnostics, including when native credentials collide with object IDs or Git-directory paths;
   parsing and failure classification must preserve raw evidence before credential redaction. Final delivery feedback
@@ -1486,32 +1693,56 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   when their tree has no staged difference. Other unfinished Git operations return raw status for
   repair before staging or reconciliation. Delivery does not inspect or filter user-installed tooling.
 - GitHub delivery treats aggregate merge policy and required contexts as authority, waits through
-  merge queues/deferrals, and succeeds only after observing the exact merged result. Merge methods
-  must satisfy repository capabilities, base-ref branch protection, and every active applicable
-  ruleset returned by GitHub. Either branch-protection view can require linear history; neither
+  merge queues/deferrals, and succeeds only after observing the exact merged result. Merge-method
+  and policy-snapshot queries use three read-only attempts for GitHub's recognized generic query
+  execution error or an interrupted response. Wait one then two seconds within one API deadline and
+  restart pagination from page one. All pages share the aggregate response limit. Raw HTTP status
+  and request IDs inform diagnostics even on a broken body. Response-based write outcomes and
+  credential refreshes require a complete reply. Classify protocol evidence before redaction.
+  Exhaustion stays terminal through merge reconciliation, retaining the mutation's diagnostic and
+  submission uncertainty, and cannot restart through delivery polling;
+  ordinary pending CI/queue polling still waits until cancellation by default. Fresh complete policy
+  and the exact reviewed head remain required before enqueue, merge, or dependent head updates.
+  Merge methods must satisfy repository capabilities, base-ref branch protection, and every active
+  applicable ruleset returned by GitHub. Either branch-protection view can require linear history; neither
   overrides a stricter restriction. Direct merge submission reads all rule pages with an independent
   cursor; PR observation and queues do not require direct-method discovery. Incomplete rule reads and
   empty method intersections stop merge submission with policy diagnostics. Merge queues choose their
   own method. Queue admission uses explicit `enqueuePullRequest` with the validated PR node ID and
   exact `expectedHeadOid`; enabling auto-merge alone is not enqueue confirmation. Confirmed
-  admissions retain their added-event identity until confirmed withdrawal. Polling never resubmits a
-  removed entry: matching removal evidence binds the queued commit and complete required checks/job
-  logs, returning CI feedback through the existing repair loop before another admission is requested.
+  admissions retain their added-event identity until confirmed withdrawal. Removed entries normally
+  require repair before readmission: matching removal evidence binds the queued commit and complete
+  required checks/job logs. Without failed-check evidence, return the removal diagnostic as an error,
+  never empty CI feedback. Failed required checks on the removed queue commit retain CI feedback and job logs
+  even for `merge_conflict`. Revalidate their admission and removal identity after asynchronous job-log
+  retrieval so superseded failures stay pending. A confirmed `merge_conflict` removal without failed required checks is the narrow exception: complete,
+  stable queue evidence for the configured repository/base keeps predecessors pending, then fresh
+  exact-head policy permits readmission of a clean PR or authenticated materialization of a base
+  conflict. Explicit cursor paths keep required-check pagination independent from the queue view,
+  which is bounded to 100 entries; incomplete or changing evidence
+  cannot authorize recovery. Missing, stale, superseded or already recovered removal evidence keeps an admission
+  pending, including when the PR reports a base conflict. Three readmissions per reviewed head exhaust this exception independently
+  of ordinary polling. Retain prior submission uncertainty, ignore already recovered removal events,
+  and never release an admission from a same-second ambiguous removal.
   Completed transient submissions retry after fresh exact-head policy checks; retries retain earlier uncertainty so an
   empty snapshot cannot authorize repair. A complete GraphQL `UNPROCESSABLE` rejection rooted exactly
   at a null enqueue mutation adds no uncertainty; partial, nested, truncated, or unconfirmed responses
   remain unknown. Classification uses protocol bytes before credential redaction and never invents
-  an HTTP status. Permanent forge policy failures remain execution errors. Before a merge
+  an HTTP status. A definitive enqueue rejection reporting only queued required checks returns
+  through pending-check polling; fresh exact-head policy validation permits a new submission on
+  the same authority while retaining earlier uncertainty and successful admissions. Permanent
+  forge policy failures remain execution errors. Before a merge
   delivery returns repair, refusal, error, or cancellation, trusted authority confirms withdrawal
   of queued/auto-merge effects or the exact already-merged revision. Failed withdrawal never
   authorizes agent repair. Authorities that schedule deferred merges must override
-  `withdraw_merge_request`; its default is valid only when no autonomous merge effects exist. Merge commands retain contained process cleanup and use the GitHub API error boundary,
-  never Git repair; changed gates cannot mask a permanent rejection. Configured
-  branch-protection and active branch-ruleset contexts remain pending until they appear as required
+  `withdraw_merge_request`; its default is valid only when no autonomous merge effects exist.
+  Direct merge and enqueue own their bounded HTTP submission across local cancellation. Settle
+  either submission before reconciling withdrawal. Changed gates cannot mask a permanent rejection.
+  Configured branch-protection and active branch-ruleset contexts remain pending until they appear as required
   on the exact PR head. Supplement otherwise-ready observations with all pages of GitHub's effective
   branch-rules API, so a newly opened PR cannot look ready before its required workflow registers.
   Only the known HTTP 403 GitHub Free private-repository plan refusal from that endpoint means no
-  additional rules. Recognize its complete standalone slurped response before diagnostic formatting
+  additional rules. Recognize its complete first response with no pagination before diagnostic formatting
   or credential redaction; permission/unknown errors, partial pagination, malformed, oversized and
   timed-out responses retain their existing error handling.
   Ruleset App bindings require matching check-suite App identity. Legacy status contexts satisfy
@@ -1528,23 +1759,24 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   authoritative merged revision. When a required check fails, bounded repair diagnostics include
   supporting failed checks and labelled job excerpts retaining early failure context and the
   final summary within both capture and per-job feedback bounds. Panic, assertion and traceback
-  contexts take priority over generic error/fatal fallback lines. GitHub excludes cleanup after
-  the last error annotation; truncated excerpts explicitly mark omitted output and keep a tail
-  fallback when no failure marker is recognized. Shared GitHub/GitLab log redaction covers forge
+  contexts take priority over generic error/fatal fallback lines. Failure matching ignores ANSI
+  CSI styling while retaining original raw byte offsets for redaction and both excerpt budgets.
+  GitHub excludes cleanup after the last error annotation; truncated excerpts explicitly mark
+  omitted output and keep a tail fallback when no failure marker is recognized. Shared GitHub/GitLab log redaction covers forge
   and separate Git credentials, including encoded authentication and SSH key lines, before excerpt selection.
   The host carries its complete effective feedback-redaction set, including captured native Git
   credentials without node connections, into successful log reads and bounded API failure diagnostics.
   Classify raw failures before redaction and carry their positions with redacted log text through
   capture, control removal and feedback aggregation; never infer failure positions from redacted text.
-  Classify raw GitHub annotations and unsupported log options before redaction; preserve full-secret
+  Classify raw GitHub annotations before redaction; preserve full-secret
   lookahead when excluding cleanup.
   Supporting checks never acquire merge authority, and unavailable or omitted logs are explicit.
-  Job-log reads opt into raw terminal sequences only inside bounded pipe capture, then remove
-  controls before feedback; older GitHub CLI versions retry without the unsupported opt-in flag.
+  Native Actions log capture follows the authenticated log endpoint’s HTTPS redirect with a bounded
+  tokenless request. Keep signed URLs private and strip terminal controls before feedback.
 - GitHub API permission, schema, and policy failures are delivery execution errors, never candidate
   repair. Authentication rejection remains an explicit refusal. Review synchronization retries only
-  explicitly transient failures and bounded visibility races; an ordinary statusless failure or HTTP
-  403 is not presumed transient. Only typed CI/feedback/conflict outcomes, Git command failures, or
+  explicitly transient failures and bounded visibility races. A broken reply during bound PR metadata
+  synchronization retries from an exact PR and head read. A repeated matching title and body skip the edit. Only typed CI/feedback/conflict outcomes, Git command failures, or
   verified repository/workspace reconciliation may request an agent repair.
 - The built-in `software-change` graph has one `worker` inside its ten-round loop for initial
   implementation, review repairs, and Git/CI repairs. Graph-owned `phase.after` identifies the
@@ -1694,6 +1926,18 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   the link is removed with it; an untrusted `/tmp` or any link failure keeps the full path.
 - An optional top-level run `environment` carries public setup/startup scripts, nonsecret variables,
   and explicit hook connection references. Profiles and runtime plans have no environment field.
+  Its optional `contextRepositories` lists at most sixteen same-forge read-only Git repositories;
+  clients pin the ordered list into `contextSources` before target submission using source authority.
+  Admission requires exact list/pin correspondence, including host-selected environments, and excludes
+  the primary source. Allocation fetches full history at the pins outside the workspace under
+  `ZEROSHOT_CONTEXT/<repository path>` before startup, on every allocation/restore. Supervisor-owned
+  checkouts and credential-free exact-path Git trust configuration are readable by hooks/agents but
+  never writable by their identities. A supervisor-owned Linux access ACL on the context root grants
+  only the allocated run UID traversal/read access; the shared run GID grants none. Repository
+  identity validation rejects percent escapes, and node connections cannot override `ZEROSHOT_CONTEXT`.
+  Context files never enter workspace checkpoints or delivery;
+  retained cleanup discards them. Shared private invocation context supplies paths, revisions and
+  experiment-copy guidance without changing authored instructions or hashes. Local runs reject them.
   The CLI accepts `--environment FILE` or `--no-environment`; hosts may resolve an omitted definition
   before acceptance, while an explicit empty object selects the base environment. Core stores no
   saved environment catalog and has no resource discovery or local environment UI. Hosted
@@ -1707,7 +1951,20 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   Startup services retain a separate run-owned process marker and stop at run cleanup. Checkpoints
   retain files, graph state and supported node-instance conversations, but no services or Docker state; users reconstruct
   services idempotently and keep live database state outside file checkpoint guarantees.
-  Local runs reject hooks and use the invoking environment. Direct Docker setup modifies its
+  Runs with context repositories reject `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_PARAMETERS`, and
+  `GIT_CONFIG_COUNT` in run variables and hook/node connections, case-insensitively, before
+  preparation. They would replace or reset the supervisor's exact-path Git trust. Runs without
+  context repositories retain caller-owned Git configuration.
+  Linux/macOS local controllers run setup and startup inside the selected/restored workspace as
+  the invoking user during admitted allocation. A run-owned hook task keeps a successful or
+  failed startup shell's background children under native process custody until cleanup.
+  Preparation cancellation settles the unfinished script before starting optional local-only
+  teardown. Teardown runs once after setup begins, startup begins, or teardown alone is configured;
+  it uses the same hook connection scope and attempt ID. The task remains owned by the allocator
+  across allocation cancellation and graph handoff, and by runtime cleanup after handoff. It
+  confirms native process cleanup before releasing workspace ownership; teardown failure is
+  logged separately from the primary run outcome. Teardown is an orderly cleanup contract.
+  Docker resources on a user's daemon are managed by the scripts. Direct Docker setup modifies its
   operator-owned target container, shared by that target's runs; separate target containers are
   needed for independent OS dependency sets. Platform supplies its own disposable execution placement.
   Image-owned harness wrappers pin their Node interpreter independently of the project PATH.
@@ -1724,10 +1981,24 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   releasing controller ownership. Durable state
   stays in the configured state directory. Windows state uses protected current-user/SYSTEM ACLs, rejects
   reparse points, and pins volume/file identity. Provider and delivery descendants belong to
-  kill-on-close Job Objects before their first instruction. Detached controllers run on a new
+  kill-on-close Job Objects before their first instruction, rejecting incompatible nesting before
+  worker execution. Local controllers run on a new
   windowless console shared by their console descendants, ignore Ctrl-C/Ctrl-Break delivered to it,
-  inherit no caller handles, and resume only after proving they escaped every caller Job;
-  restrictive Job policies reject controller startup. Windows config defaults to
+  inherit no caller handles. Local `run`, `resume`, and `answer`
+  select `--controller detached|contained`; Python exposes `LocalTarget(controller=...)`.
+  Detached remains the default and resumes only after proving escape from every caller Job.
+  Contained omits breakaway and accepts inherited restrictive Jobs without changing their policy.
+  This is an invocation-local launch policy, absent from remote protocols and recovery records;
+  Linux/macOS keep their existing launch behavior. Both modes reuse controller/workspace ownership,
+  bounded handoff and descendant cleanup. Closing an observer never proves controller loss.
+  Caller Job policy governs abrupt host closure: even non-breakaway `LimitFlags=0` does not imply
+  kill-on-close. Contained promises neither caller-exit termination nor host-exit survival; explicit
+  force-stop remains the cleanup path. Windows Job regressions run through the existing independent
+  Windows CI host, with mandatory compiled-test inventory checks. Incompatible-Job fixtures use an
+  enforced process cap and require controller preparation failure before worker writes; caller UI
+  limits alone do not establish incompatible nesting. A detached receipt proves only admission. Abrupt
+  controller-loss cleanup/restart fixtures require Linux's supervisor or Windows Jobs; macOS retains
+  explicit-stop restart coverage without a new owner-death guarantee. Windows config defaults to
   `%LOCALAPPDATA%/zeroshot` and state to its `state` directory. Hosted target isolation remains Linux-only.
 - The experimental local ACP endpoint owns one workspace lease and reusable runner for the outer
   ACP session. Each prompt remains a separate admitted run with its own controller lock, durable
@@ -1740,6 +2011,70 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   Ordinary runs retain run-scoped session keys.
 
 ## CLI and target contracts
+
+- Optional `workspace` on ordinary and saved-profile submissions explicitly selects source-free,
+  delivery-free execution; omission preserves repository behavior. Validate expanded graphs and
+  reject Git source options and context repositories before source access or allocation. Named
+  targets negotiate `openengine.run-workspaces/v1` and accept managed placement only. Local
+  workspace runs default to the exact invoking/selected folder in place, without Git-root expansion;
+  explicit managed copies and file selections use immutable file-store admission pins. The
+  host-owned `WorkspaceFiles` namespace retains the first submission identity and original inputs
+  across lost acknowledgements, library replacement and restart. Its admission lock checks existing
+  submission and run manifests before publishing either identity or any pins; a new submission key
+  cannot claim a recorded run, and a replay never replaces its frozen run manifest.
+  Local root-copy pins retain executable bits in private workspace metadata and restore them on
+  materialization/restart without changing the file-transfer wire format. Success, explicit stop
+  and confirmed pre-admission refusal release seed pins with durable tombstones; failures and
+  suspensions retain them for recovery, while small submission/run identities remain for replay.
+  Every local preparation failure after pinning uses the same cleanup as controller-start refusal;
+  release pins and disposable folders only when neither a live controller nor admission owns them.
+  Unknown ownership retains recovery inputs.
+  The production factory serializes workspace pin preparation through admission/refusal cleanup
+  across its clones, so rejected retries cannot release inputs of an overlapping acceptance.
+  Materialize before startup, keep
+  managed roots disjoint from sources/state, and dispose only managed roots. Workspace identity
+  travels with admitted definitions, status, history and recovery. In-place progress uses durable
+  metadata without snapshotting, resetting or deleting the user's folder; file restore is refused.
+  Failed CLI resumes keep the latest-checkpoint default; in-place runs have no restorable entries
+  and require explicit `--restart`, while suspended continuation still uses the current folder.
+  Checkpoint-free fresh managed local restarts rebuild the original pins only with an empty
+  starting execution seed; successors retaining completed work keep the corresponding live copy.
+  Defer launcher executable preflight for reconstruction, as for checkpoint restore; the controller
+  validates executables after restoring under its workspace lease, before admission.
+  Box resume input-state inspection before constructing the large prepared run, and heap-pin
+  successor startup to keep checkpoint resume within the portable suite's 1 MiB stack budget.
+  Construct and box the selected public CLI command before polling it on the native stack.
+  Workspace mode has graph memory only and creates no repository-memory identity.
+  Workspace folders, input ownership and artifact addresses remain physical-part state; logical
+  status projects the selected part's workspace alongside the canonical run and current-part IDs.
+  Managed root copies and every pinned file selection validate captured bytes, including each
+  destination basename, before admission. Recognize Git administrative layouts by HEAD plus
+  objects/refs or commondir regardless of directory name, including layouts assembled from multiple
+  seeds; collect their markers from immutable pins before validating config and links. Refuse
+  external Git administrative links and Git config
+  worktree/include identifiers conservatively (also in comments/values); never follow includes or
+  require Git to validate file-only inputs. Keyed workspace
+  replay checks the original request fingerprint before requiring a live source folder. Recoverable
+  controller shutdown preserves managed folders; explicit force-stop also disposes retained managed
+  folders after suspension/reconstruction under the folder lease.
+
+- OECP uses `openengine.cluster/v4`. Direct and hosted HTTP discovery use
+  `zeroshot.native-v2-target/v5`, with `zeroshot.hosted-runs/v4` for hosted observation.
+  Run and browser history routes group confirmed successors under the original run ID.
+  The isolated `crates/openengine-cluster-testkit/tests/released-wire-contract` workspace pins
+  actual pre-workspace main `79ccf9e` (including run parts) and v17.1.1 to test bidirectional
+  version refusal before observation and stored continuation readability. The actual-main reader
+  controls retain part IDs while isolating incompatible workspace status/list/watch fields.
+  The protocol's `native_v2_observation` integration suite invokes these controls and the current
+  runtime/HTTP wire tests through the Linux, Windows and macOS CI entry points. Child Cargo
+  commands clear the parent package's Cargo metadata and use independent build directories.
+  Hosted observation and force use the canonical run in every phase. Live attachment and
+  steering mint exact-part sessions after the host resolves membership. Steering retains
+  the observed head guard.
+
+  These protocol-owned identifiers gate incompatible peers before submission or observation.
+  Upgrade clients (including Python wheels), targets and hosted gateways together. Keep the
+  strict timed payload format and existing protocol artifact locations.
 
 - `target list` and `target remove` manage local named-target state, including the built-in
   `platform` listing. Inventory exposes only name, origin and hosted/direct kind. Removal refuses
@@ -1754,6 +2089,11 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   Record cleanup obligations before credential writes and retain them until removal succeeds.
   These commands do not change MCP tools, protocol source types, shared skills or remote plugins.
 - CLI grammar/help comes from the derived Clap `Cli` tree and Rust doc comments.
+- Shared local run preparation checks a runtime copy against `host_run_sizes` for inline and
+  resolved-profile validation/submission. Preserve the authored size for idempotency; profile
+  storage stays portable and named targets retain their own size catalogs. Portable `startup::`
+  regressions cover this preflight contract on Linux, Windows and the curated macOS CI lane.
+  Supported-size diagnostics list complete IDs within the HTTP problem byte limit and count omissions.
 - Hosted suspend and vector POST routes use the separate `hosted_run_controls` discovery extension
   (`openengine.hosted-run-controls/v1`), relative to `hosted_runs.base_url`. Its strict
   `route_templates` contains `suspend`, `vectors` and `vector`; the existing hosted run/recovery
@@ -2013,7 +2353,10 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
 - The native template catalog exposes each complete authored default runtime, a concise description,
   and contained connection requirements derived through the harness registry. Code review preserves
   its supplied mixed Claude/Codex agent plan and native source-neutral delivery; catalog defaults omit
-  target-owned size and enable checkpoints.
+  target-owned size and enable checkpoints. Supporting hosts explicitly select
+  `workspace::catalog_with_checkpoint_policy` to preserve the supplied checkpoint opt-out;
+  existing catalog entry points keep their portable checkpoint defaults. Profile setup preserves
+  the selected policy while materializing provider access.
   `workspace::profile_setup` materializes hosted provider access after caller edits without saving,
   resolving secrets or replacing custom declarations. `setupLanes` exports the same registry's accepted
   provider field sets. Host-selected setup validates and materializes through the same registry as
@@ -2067,6 +2410,15 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   execution pinned while reading. Node timelines use the shared cursor; transcripts remain bounded.
   Initial/live batches stop at 5,000 events or 8 MiB until explicit continuation. Simulated histories
   remain separate from real runs and profile storage; scenarios/evidence live under `ui/qa/`.
+- Runs open in Steps, with a remembered Steps/Graph layout, shared selection and replay cursor.
+  Opening a step preserves following and playback. Steps groups recorded work, attempts and rounds;
+  durations and usage come from recorded evidence and remain unknown when unavailable.
+  Retry rows retain their first attempt's identity and expose each recorded attempt's details;
+  the selected attempt stays shared with Graph. Expanded results retain named signals.
+  Both views use `use-run-projection.ts`: host successor updates and the deadline clock apply at
+  the loaded head, while replay uses the selected prefix and its recorded time. A locally passed
+  deadline is distinct from a recorded answer or expiry. Recorded suspensions hold active work,
+  expose timer due times and stop the run duration at the selected suspended position.
 - Canvas toolbars keep one row and fold by their own width, as ui/DESIGN.md sets out. Folded tools
   go through the shared `MoreMenu` (`ui/src/MoreMenu.tsx`), which owns keyboard movement, focus and
   dismissal; do not add another overflow menu or let a toolbar wrap or scroll.
@@ -2112,16 +2464,24 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
 - New Rust APIs must respect the four-parameter Clippy ceiling; use request structs rather than
   raising or bypassing the limit.
 - Unix tests that create executable fixtures use
-  `openengine_cluster_testkit::fixture::write_executable`; its lock handoff covers writable
-  descriptors inherited by concurrent process spawns.
+  `openengine_cluster_testkit::fixture::write_executable`; its isolated writer is reaped before
+  use so parallel test forks cannot inherit writable executable descriptors.
+- Portable provider fixtures resolve `cat` through the harness's pinned native PATH
+  (`/usr/bin:/bin`); macOS installs it in `/bin`. Preserve safe provider diagnostics and
+  underlying I/O errors when a fixture capture is unavailable.
 - Python test doubles use `openengine_cluster_testkit::fixture::python3_script`, which resolves
   the test PATH's actual interpreter before entering a pinned or cleared child environment.
+- Portable CLI/SDK boundary tests use the repository `.venv` when available, otherwise Python 3
+  on PATH, and import the dependency-free SDK source against the just-built CLI.
 - `.opcore.json` owns the full-source Opcore policy. PR quick checks run checksum-pinned Opcore Fast
   before queue admission. The reusable `.github/workflows/opcore.yml` checks the actual merge candidate
   with Fast and Cargo with warnings denied in merge-group/manual full CI. Both Fast passes skip
   root-README-only changes identified by the shared CI classifier. Cargo uses the complete checkout
   because Opcore's Rust snapshot omits embedded Python assets. The two exact PowerShell exclusions
   reflect unsupported parsing; the Windows native CI lane still runs those scripts.
+- Local pre-commit and pre-push hooks share the CI classifier's root-README-only shortcut.
+  Empty or unavailable push history runs the full tooling suite. Only new branches may use the
+  merge base with `origin/main`; a missing existing remote commit must never use that fallback.
 - Preserve bounded values, explicit overflow, cancellation safety, and exact source provenance at
   every public boundary.
 - Add focused tests beside the owning crate/module.
@@ -2130,10 +2490,29 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
 ## Validation
 
 Run the narrowest relevant checks first, then the complete affected lane.
+GitHub queue pagination exercises the native client against a fake-token loopback endpoint. Local
+delivery and checkpoint recovery exercise the same HTTP client through a loopback HTTPS forge.
 The local CLI integration root includes its shared fixture before adding request scenarios, so
 other integration suites can reuse the fixture without duplicating those scenarios.
-Suspension polling has a separate bounded checkpoint and cleanup budget from individual CLI calls.
+Suspension and terminal-failure polling share a bounded checkpoint and cleanup budget separate from
+individual CLI calls. Terminal polling rejects a different completed outcome immediately and includes
+the last observed status when its settlement deadline expires.
+Local CLI fixture lifecycle commands (run, resume, answer and force-stop) use that longer budget;
+read-only calls keep the short request deadline. Wait for suspended controllers to exit before cleanup.
+Retained-inspection fixtures wait for both controller lease release and process exit before asserting
+lost availability or freezing storage; Linux zombies count as exited, matching the production probe.
+Hosted workspace-allocation regressions that transfer ownership require Linux; portable capability,
+admission and checkpointless-control regressions remain selected by the macOS observation suite.
+Worker-start markers and run-success polling use the lifecycle budget too; marker failures include
+the last run status and reject an unexpectedly settled run. Explicit probe-cancellation bounds stay short.
 Controller request regressions budget each CLI subprocess from its own spawn, including under coverage.
+Mapped peer-network regressions confirm exact durable publications before releasing recipient tools.
+An unknown publication response requires observation, never a retry; lost-reply probes retain every
+delivery, exclusion and receipt assertion without extending production broker deadlines.
+Mapped network fixtures keep peers live while the host admits and confirms each publication;
+an authority probe also confirms the exact durable vector after an uncertain publication reply.
+Late-version preparation probes budget checkpoint restoration before probe startup and publish
+complete PID markers atomically before asserting cleanup.
 
 ```bash
 cargo fmt --all -- --check
@@ -2156,6 +2535,65 @@ python -m pytest
 cd ../..
 python -m mkdocs build --strict
 ```
+
+## Explicit file publication
+
+- The Python SDK delegates file transfer/cleanup to its native CLI and preserves JSON receipts;
+  workspace options stay on run submission. Shared UI `filepath` schemas/publication editors
+  preserve native graph fields. Publication bindings participate in the existing scoped run-input
+  rename/removal traversal. Saved environment `seeds` are host-resolved submission selections,
+  never `runtime.environment`. Embedded `init.files` opts into `openengine.workspace-files/v1`:
+  request attachments use a separate request-authorized metadata reader and file actions carry
+  a nested `selection` through the existing host bridge. Do not infer byte URLs or filesystem
+  authority from metadata. Standalone/status-only viewers do not synthesize request attachment
+  reads. The portable `startup::python_file_workflows::` fixture exercises the public example
+  through the CLI on native CI lanes without a provider account and validates the documented runtime
+  unchanged before substituting deterministic workers. No MCP/skill publication changes.
+
+- `PayloadType::Filepath` validates regular files/folders under the execution workspace or its
+  host-accepted input roots through the
+  shared response correction path. Plain strings have no filesystem effect; ordinary results never
+  publish files. Request verifiers and `succeed` nodes own optional literal/typed-binding `artifacts`.
+  Only executed requests and outer graph success publish; profile success only continues its caller.
+  Keep the local provider-response regression separate from its Linux `root_` contained regression;
+  native and coverage CI select `root_` through their privileged runners. Assert the contained
+  worker identity on initial and correction turns so an unprivileged pass cannot stand in for it.
+- Allocators inject `RunFilePublisher`. Managed capture commits the complete set and stable owner
+  receipt atomically before visibility/runner closure; request intent durably freezes its request ID
+  before capture. Production controller startup reconciles committed request/final receipts before
+  generic runtime-loss settlement, using existing checkpoint authority and no replacement agents
+  or credential resolution. Allocator checkpoint preparation and committed-publication recovery
+  stay together in `native_v2_hosting/allocator/workspace.rs`. Recovery reuses the receipt even
+  after workspace loss. A host can supply `ManagedPublicationStore` in
+  `ProductionHostingConfig.file_store`. Capture and receipt lookup share the authenticated
+  store. Direct targets use the disk adapter. The catalog retains
+  request-vs-final access context for reads and pins. Final references live in result metadata;
+  request attachments are omitted from ordinary status/vector views and retained in the inbox.
+  Managed file receipts retain the producing part’s file address in logical and exact reads. A
+  suspended part’s publications remain protected until its successor is committed and admitted.
+  Final statuses keep the full file receipt. If the serialized response exceeds the existing byte
+  limit, omit the oldest steering summaries, count them in `omittedSteers`, and retain their vectors.
+  Generic history definitions, pages, SSE and run lists use the same suspension redaction;
+  private request-preparation payloads stay hidden while their event cursors remain contiguous.
+  Publication hosts must preflight the complete receipt through the caller's record/response
+  validator before importing bytes or committing names, and on replay. Reuse ledger limits for
+  final, request-vector and suspension envelopes; never substitute an artifact-count quota.
+  Failed managed captures reload the committed catalog under the same lock and reclaim unreferenced
+  objects, preserving pins and receipts even when catalog replacement has an ambiguous sync result.
+- Local in-place `PublishedFile::Local` references retain the recorded working root and relative
+  live path and recheck confinement on open. They never enter managed storage or its cleanup scope.
+  Explicit managed local workspaces use the local file store's managed publisher before cleanup,
+  so request attachments and final artifacts remain available after the disposable root is removed.
+  Resolve against the frozen canonical root without rebasing it during publication or opening;
+  refuse redirected roots and keep the existing no-follow transfer open.
+  `HostFilePublication` remains the private low-level file-host publication API.
+- `zeroshot cleanup` is explicit local/direct-target retention: publication age and the latest
+  terminal checkpoint attempt must reach 60 days unless `--all`. Freeze eligible publication IDs
+  before reading run liveness; deletion is restricted to that frozen set under the catalog lock,
+  so a publication committed during cleanup cannot enter its selection. Pending work stays protected;
+  checkpoint removal reuses discard/resume locks and file pins preserve accepted inputs. Reads,
+  elapsed time and startup never release retained disk data. Libraries, local outputs and ledgers
+  remain outside selection. `terminal_recorded_at` is ledger-owned replay state, not wire metadata.
 
 ## Release convention
 
@@ -2182,13 +2620,21 @@ python -m mkdocs build --strict
   Native changes also require macOS product and test compilation with the UI
   feature, forge network/access and certificate trust regressions, workspace export integration and private publication regressions, focused Unix controller
   socket regression tests, and APFS workspace clone tests that
-  `ZEROSHOT_REQUIRE_APFS_CLONE` keeps from skipping. `.github/ci-path-classifier.js` owns
+  `ZEROSHOT_REQUIRE_APFS_CLONE` keeps from skipping. Put additional curated macOS test commands in
+  `scripts/test-macos.sh`, which CI runs after building the UI and preparing pinned Restic. Script
+  changes select the native lane. `.github/ci-path-classifier.js` owns
   fail-closed path routing and cross-lane
   producer/consumer dependencies. The native lane runs on Linux and Windows, including real local
   CLI subprocess tests. Windows uses
-  `scripts/test-windows.ps1` to run test executables outside Cargo's restrictive Job; the CI-only
-  `.github/scripts/test-windows-host.ps1` also starts outside the hosted runner's Job. Linux also executes
-  hosted process and filesystem boundary tests as root against its built test binary.
+  `scripts/test-windows.ps1` to run test executables outside Cargo's restrictive Job and prints Cargo's
+  rendered compiler diagnostics while collecting executable metadata. Test and doctest compilation
+  use one Cargo job to bound concurrent metadata mappings on hosted Windows. CI first calls that
+  script with `-Ui -BuildOnly`, then starts `.github/scripts/test-windows-host.ps1` outside the
+  hosted runner's Job. The host reuses those artifacts under the same compiler, profile and target
+  settings, without forwarding registry credentials. Its thirty-minute deadline covers test execution
+  and doctests rather than the initial UI test compilation. Local script use still builds and runs
+  the complete selected suite. Linux also executes hosted process and filesystem boundary tests as
+  root against its built test binary.
 - `.github/workflows/coverage.yml` measures the default workspace, UI-feature Rust tests, and hosted
   root boundary tests on native changes, enforces coverage floors, and publishes LCOV to Coveralls.
   External publication is best effort and runs only with an actual LCOV report; measurement, tests
@@ -2199,10 +2645,12 @@ python -m mkdocs build --strict
   filenames keep both process (`%p`) and binary (`%m`) identities to avoid unrelated writers.
   Tests limiting a child's file size direct only that child's `LLVM_PROFILE_FILE` to `/dev/null`
   so the intentional write failure cannot corrupt collected profiles.
+  Environment-cleared portable CLI test fixtures preserve `LLVM_PROFILE_FILE` so submission coverage
+  survives disposal of their temporary workspaces.
   Local CLI fixture repositories exclude `*.profraw` through their shared Git exclude file,
   keeping profiles from environment-cleared instrumented processes out of delivery and status.
-  Conversation fixtures launch outside their explicit `--cwd` workspace so those profiles also
-  stay out of checkpoint contents and storage-growth measurements.
+  Conversation and checkout-preservation fixtures launch outside their explicit `--cwd` workspace
+  so those profiles also stay out of checkpoints, byte comparisons and storage-growth measurements.
   Keep Rust test implementations in `tests/`, `tests.rs`,
   `*_tests.rs`, or `*-tests.rs`; do not embed test bodies in production-named source files, because
   production coverage totals explicitly exclude those test-source paths.
@@ -2211,6 +2659,8 @@ python -m mkdocs build --strict
   canonical tag. Every released commit must retain a Conventional Commit squash title ending in
   `(#PR)` and a nonempty release summary. Generation uses the exact release source, and publication
   persists the Markdown as an immutable release asset for byte-exact recovery.
+  Historical summary recovery and compatibility callouts are bound to exact immutable commit hashes.
+  Callouts appear only when their commit is in the release range, including for minor releases.
 - It publishes native archives/checksums, `ghcr.io/the-open-engine/zeroshot-target`, and
   `@the-open-engine-company/zeroshot`, then invokes Python revision `1`.
 - Python revision `1` always produces its GitHub wheel release. PyPI publication is fail-closed by
@@ -2226,3 +2676,80 @@ python -m mkdocs build --strict
   Publication verifies the live manifest matches the validated docs, product and source identity.
 - There is no automatic semantic release, release-promotion branch, `dev -> main` flow, or second
   runtime release train.
+
+## Target files
+
+- `target_files` in the protocol crate owns target-relative user/org and read-only run addresses,
+  independent `openengine.target-files/v1` discovery, and the framed binary transfer contract.
+  File bytes never travel through OECP or graph/status receipts. Generate its schema with the
+  existing Rust testkit; generate CLI references from Clap.
+- `native_v2_files::TargetFileHost` is additive to `ArtifactRef` and `HostedWorkspaceStorage`.
+  Hosts supply explicit target identity and scope/member authorization. The disk adapter keeps
+  private immutable tree objects and atomically publishes a bounded catalog under an OS file lock.
+  Pins retain whole selections across replacement/deletion. Stable operations distinguish reusable
+  replacements, staged run inputs, request publications and final publications; released pins cannot
+  be revived, and released publication names cannot be reused. Managed publications alone populate the host-written runs namespace. Live local
+  output references are placement-specific result metadata; their bytes stay outside that namespace. Do not resolve missing target paths against a checkout or another target.
+- Local file commands use local state. Direct targets mount the same adapter under their persistent
+  storage root; custom/hosted servers explicitly opt in with `TargetFilesMount`. Older hosts omit
+  the extension. Streaming uses bounded buffers, complete framing/digests, private staging and
+  portable member validation; links, aliases and special files are refused. In-flight transfer
+  leases protect active stages from restart reclamation. Directory capabilities anchor staging,
+  publication and cleanup to opened parents: Unix uses descriptor-relative operations; Windows
+  guards deny ancestor write/delete sharing. Root stages are siblings of their final names;
+  Windows file publication and private-state commits share the simple native rename in the same
+  parent, avoiding a Win32 parent reopen that conflicts with those guards. A live file host must
+  permit UI/profile state creation and replacement without releasing ancestor guards; the Windows
+  compiled-test inventory requires this regression. Release only the stage's own guard before
+  directory publication. Direct-target file-store preparation retains the hosting storage error
+  category. Secure extraction fixtures use canonical temporary parents, including on macOS.
+  Transfer indexes retain original wire offsets even
+  when validated headers are canonicalized. Bound both incoming and normalized metadata/transfer
+  sizes before publication; valid JSON number encodings can expand during normalization. Response
+  bounds include separators and the envelope.
+  A complete mutation already handed to a
+  blocking worker drains to a durable result; retry its operation key after a lost response.
+- Explicit filepath submissions and answers share `native_v2_files::inputs` admission, independent
+  of workspace seeds and placement. Local strings select paths relative to the invoking directory;
+  resolve parent-relative sources only when acquiring a new pin, after link checks, so accepted
+  retries do not depend on the original path still existing.
+  Remote callers use typed authorized target selections or private `file stage` handles. Every
+  accepted file/folder has its own immutable pin, including local sources inside an in-place folder.
+  Key/run manifests bind identity and host-generated private pin nonces before pin changes; retries
+  keep the original paths and bytes. Answer replays require the exact successor and resolved
+  recovery-lineage owner; submission retries may retain the first admitted run ID. Caller-chosen
+  upload identities never alias accepted pins.
+  Upload handles expire separately and release only temporary upload pins, never accepted inputs.
+  Reject upload/internal-pin identity collisions before managed pin reuse or staging, including
+  workspace seeds; refused managed cleanup preserves the independent upload.
+  Release refused uploads even when no accepted-input manifest exists yet. Upload reclamation
+  follows declared filepath fields using the admission schema traversal, including on refusals
+  and replays; ordinary scalar records never grant upload-release authority. Answers use the
+  stored request's output schema, including CLI refusals before resume dispatch, and unavailable
+  request metadata grants no cleanup authority. Named-target preflight refusals use the same schema
+  traversal and the authenticated file route to release only caller-owned temporary uploads; accepted
+  pins remain independently owned.
+- Mutable input trees live outside the checkout under a recovery-lineage location exposed as
+  `ZEROSHOT_INPUTS` to startup and executions. Project/export absolute input locations even when target
+  storage is relative. Apply the host input location after authored preparation variables/connections;
+  keep controller-state identity unchanged. Host-selected roots extend response filepath authority;
+  record canonical response-authority roots through validated host-owned ancestry without opening
+  mutable input roots for reading before startup repairs them. Refuse redirected ancestry without
+  changing controller-state path identity. Arbitrary host paths and redirected roots remain refused.
+  Restic snapshots include these trees
+  separately even in Git mode, and external `HostedWorkspaceStorage` receives `file_inputs` for the
+  same capture/restore contract. Original pins rebuild checkpoint-free restarts. Requests retain the
+  existing checkpoint policy and host-clock, single-successor winner transaction; only the accepted
+  answer is normalized into successor history. Failures/suspension/local checkpoint discard retain
+  inputs; success, final recovery disposal and confirmed admission refusals release only their owners.
+  Input deletion uses validated parent directory capabilities, including on checkpoint replacement;
+  redirected lineage/data ancestors cannot select external files. Confined deletion restores directory
+  read/write/search permissions (Windows read-only attributes) before enumeration through confined
+  no-follow capabilities, including for mode `000` directories; never repair
+  permissions through links or file aliases. Hosted cleanup reclaims every
+  transferred input root for the controller before releasing its writer UID lease. Reconstructed
+  force-stop releases inputs for in-place placements as well as managed workspaces.
+  Answer rollback stays under admission ownership and requires the newly frozen manifest's private
+  claim; validation refusals and manifest replays never acquire authority to release prior inputs.
+  Publication/library retention stays independent. Scalar-only local runs do not create input state.
+- File commands and file inputs add no MCP tool or shared skill change.

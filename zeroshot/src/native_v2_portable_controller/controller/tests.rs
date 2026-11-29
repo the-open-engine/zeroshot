@@ -12,6 +12,8 @@ use super::*;
 
 #[path = "tests/continuation.rs"]
 mod continuation;
+#[path = "tests/file_inputs.rs"]
+mod file_inputs;
 #[path = "tests/settlement.rs"]
 mod settlement;
 
@@ -80,7 +82,7 @@ async fn forcing_a_suspended_observer_discards_its_recorded_checkpoint_lineage()
         .assert_value();
     let forced = controller
         .inner
-        .force(RunForceParams { run_id })
+        .force(RunForceParams::new(run_id))
         .await
         .assert_value();
     assert!(matches!(forced.status, RunStatus::Finished {
@@ -164,12 +166,7 @@ async fn local_force_confirms_cleanup_despite_an_unpersisted_runtime_failure() {
         "git".into(),
     );
     let before = backend
-        .run_status(
-            None,
-            RunStatusParams {
-                run_id: run_id.clone(),
-            },
-        )
+        .run_status(None, RunStatusParams::new(run_id.clone()))
         .await
         .assert_value();
     assert!(
@@ -179,24 +176,14 @@ async fn local_force_confirms_cleanup_despite_an_unpersisted_runtime_failure() {
     );
     assert!(
         backend
-            .run_resume_status(
-                None,
-                RunStatusParams {
-                    run_id: run_id.clone()
-                }
-            )
+            .run_resume_status(None, RunStatusParams::new(run_id.clone()))
             .await
             .is_err(),
         "a live failure projection cannot authorize resume"
     );
     let forced = tokio::time::timeout(
         Duration::from_secs(20),
-        backend.run_force(
-            None,
-            RunForceParams {
-                run_id: run_id.clone(),
-            },
-        ),
+        backend.run_force(None, RunForceParams::new(run_id.clone())),
     )
     .await;
     serving.abort();
@@ -227,7 +214,7 @@ async fn shutdown_before_runtime_composition_never_dispatches_or_admits_a_run() 
             workspace,
             storage.clone(),
         ),
-        async |_| -> Result<PortableRuntime, std::io::Error> {
+        async |_, _| -> Result<PortableRuntime, std::io::Error> {
             panic!("a stopped startup must not compose a runtime")
         },
         Some(stopping),
@@ -239,6 +226,110 @@ async fn shutdown_before_runtime_composition_never_dispatches_or_admits_a_run() 
     assert!(ledger.list().await.assert_value().is_empty());
 }
 use crate::v2_run_ledger::{CreateRun, RunLedger, fake::FakeRunLedger};
+
+#[tokio::test]
+async fn preparation_deadline_rechecks_after_a_successful_blocking_runtime_factory() {
+    let root = tempfile::tempdir().assert_value();
+    let workspace = private_directory(root.path(), "workspace");
+    let storage = root.path().join("state");
+    let mut bootstrap = crate::native_v2_portable_controller::tests::bootstrap(
+        RunId::new("expired-composition"),
+        crate::native_v2_portable_controller::tests::submission("expired-composition"),
+        workspace,
+        storage.clone(),
+    );
+    bootstrap.submission.runtime.workspace_checkpoints = false;
+    bootstrap.preparation_timeout = Duration::from_millis(100);
+    let result = PortableRunController::start(bootstrap, |_| {
+        // A ready future can finish beyond the deadline without yielding to its timer.
+        std::thread::sleep(Duration::from_millis(200));
+        Ok::<_, std::io::Error>(PortableRuntime::new(Arc::new(
+            super::super::tests::NeverDispatched,
+        )))
+    })
+    .await;
+    assert!(matches!(result, Err(ref error) if error.to_string().contains("preparation deadline")));
+    let ledger = SqliteRunLedger::open_read_only(PortableControllerPaths::new(storage).ledger())
+        .assert_value();
+    assert!(ledger.list().await.assert_value().is_empty());
+}
+
+#[tokio::test]
+async fn preparation_deadline_rechecks_at_admission_after_controller_initialization() {
+    let root = tempfile::tempdir().assert_value();
+    let workspace = private_directory(root.path(), "workspace");
+    let storage = root.path().join("state");
+    let mut bootstrap = crate::native_v2_portable_controller::tests::bootstrap(
+        RunId::new("expired-admission"),
+        crate::native_v2_portable_controller::tests::submission("expired-admission"),
+        workspace,
+        storage.clone(),
+    );
+    bootstrap.submission.runtime.workspace_checkpoints = false;
+    bootstrap.preparation_timeout = Duration::from_millis(500);
+    let result = PortableRunController::start(bootstrap, |_| {
+        // Runtime composition finishes promptly, but initialization must wait for a ledger read.
+        let lock = rusqlite::Connection::open(PortableControllerPaths::new(&storage).ledger())
+            .assert_value();
+        lock.execute_batch("BEGIN EXCLUSIVE").assert_value();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(800));
+            drop(lock);
+        });
+        Ok::<_, std::io::Error>(PortableRuntime::new(Arc::new(
+            super::super::tests::NeverDispatched,
+        )))
+    })
+    .await;
+    assert!(matches!(result, Err(ref error) if error.to_string().contains("preparation deadline")));
+    let ledger = SqliteRunLedger::open_read_only(PortableControllerPaths::new(storage).ledger())
+        .assert_value();
+    assert!(ledger.list().await.assert_value().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn preparation_deadline_covers_cumulative_work_and_drains_runtime_composition() {
+    let root = tempfile::tempdir().assert_value();
+    let workspace = private_directory(root.path(), "workspace");
+    let mut bootstrap = crate::native_v2_portable_controller::tests::bootstrap(
+        RunId::new("cumulative-preparation"),
+        crate::native_v2_portable_controller::tests::submission("cumulative-preparation"),
+        workspace,
+        root.path().join("state"),
+    );
+    bootstrap.submission.runtime.workspace_checkpoints = false;
+    let prepared = prepare_controller_start(&bootstrap).await.assert_value();
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(200);
+    tokio::time::advance(Duration::from_millis(120)).await;
+    let completed = std::sync::atomic::AtomicBool::new(false);
+    let result = prepare_runtime(
+        &prepared,
+        &bootstrap,
+        async |_, preparation| {
+            assert_eq!(preparation.deadline, deadline);
+            tokio::time::sleep(Duration::from_millis(60)).await;
+            let mut cancellation =
+                crate::execution::driver::DriverCancellation::new(preparation.stopping);
+            tokio::time::timeout(Duration::from_secs(1), cancellation.cancelled())
+                .await
+                .assert_value();
+            // Cooperative cancellation still owns cleanup; the controller must await it.
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            completed.store(true, std::sync::atomic::Ordering::SeqCst);
+            Ok::<_, std::io::Error>(PortableRuntime::new(Arc::new(
+                super::super::tests::NeverDispatched,
+            )))
+        },
+        deadline,
+    )
+    .await;
+    assert!(
+        completed.load(std::sync::atomic::Ordering::SeqCst),
+        "preparation must drain before releasing ownership"
+    );
+    assert!(matches!(result, Err(ref error) if error.to_string().contains("preparation deadline")));
+    assert!(prepared.ledger.list().await.assert_value().is_empty());
+}
 
 async fn insert_fake_run(ledger: &FakeRunLedger, run: &str, key: &str, digest: char) {
     ledger
@@ -322,7 +413,7 @@ async fn review_git_preparation_requires_the_workspace_lease_before_any_mutation
         let result = prepare_runtime(
             &prepared,
             &bootstrap,
-            async |_| {
+            async |_, _| {
                 Err::<PortableRuntime, _>(std::io::Error::other("stop before graph dispatch"))
             },
             deadline,
@@ -438,6 +529,7 @@ async fn boundary_contract_single_run_allocator_refuses_foreign_runs_and_confirm
 
     let empty = allocator
         .checkpoints(openengine_cluster_protocol::RunCheckpointsParams {
+            part_id: None,
             run_id: run_id.clone(),
             after: None,
             limit: None,
@@ -450,6 +542,7 @@ async fn boundary_contract_single_run_allocator_refuses_foreign_runs_and_confirm
     assert!(
         allocator
             .checkpoints(openengine_cluster_protocol::RunCheckpointsParams {
+                part_id: None,
                 run_id: run_id.clone(),
                 after: Some(
                     openengine_cluster_protocol::CheckpointId::new("unknown-checkpoint")
@@ -502,7 +595,12 @@ async fn boundary_contract_empty_ledger_has_no_existing_run_and_storage_rejects_
  {
     let run_id = RunId::new("run-empty-ledger");
     let ledger = FakeRunLedger::new();
-    assert!(!validate_existing_run(&ledger, &run_id).await.assert_value());
+    assert!(
+        validate_existing_run(&ledger, &run_id)
+            .await
+            .assert_value()
+            .is_none()
+    );
 
     assert!(matches!(
         open_controller_storage(Path::new("relative")),
@@ -579,6 +677,7 @@ async fn assert_exact_backend_delegation(
         controller,
         context,
         RunCheckpointsParams {
+            part_id: None,
             run_id: run_id.clone(),
             after: None,
             limit: None,
@@ -589,20 +688,16 @@ async fn assert_exact_backend_delegation(
     assert_eq!(&checkpoints.run_id, run_id);
     assert!(checkpoints.checkpoints.is_empty());
 
-    let status = ClusterBackend::run_status(
-        controller,
-        context,
-        RunStatusParams {
-            run_id: run_id.clone(),
-        },
-    )
-    .await
-    .assert_value();
+    let status =
+        ClusterBackend::run_status(controller, context, RunStatusParams::new(run_id.clone()))
+            .await
+            .assert_value();
     assert!(matches!(status.status, RunStatus::Finished { .. }));
     let (watch, watch_stream) = ClusterBackend::run_watch(
         controller,
         context,
         RunWatchParams {
+            part_id: None,
             run_id: run_id.clone(),
             from_cursor: None,
         },
@@ -615,6 +710,7 @@ async fn assert_exact_backend_delegation(
         controller,
         context,
         RunLogsParams {
+            part_id: None,
             run_id: run_id.clone(),
             from_cursor: None,
             execution: None,
@@ -630,6 +726,7 @@ async fn assert_exact_backend_delegation(
         controller,
         context,
         RunAttachParams {
+            part_id: None,
             run_id: run_id.clone(),
             execution: missing_execution,
         },
@@ -641,15 +738,10 @@ async fn assert_exact_backend_delegation(
     assert_eq!(attach_error.code, NOT_FOUND);
     assert_eq!(attach_error.message, "execution was not found");
 
-    let forced = ClusterBackend::run_force(
-        controller,
-        context,
-        RunForceParams {
-            run_id: run_id.clone(),
-        },
-    )
-    .await
-    .assert_value();
+    let forced =
+        ClusterBackend::run_force(controller, context, RunForceParams::new(run_id.clone()))
+            .await
+            .assert_value();
     assert_eq!(&forced.run_id, run_id);
     assert!(matches!(forced.status, RunStatus::Finished { .. }));
 }
@@ -665,9 +757,7 @@ async fn portable_backend_delegates_exact_run_operations_and_fences_foreign_ids(
     let Err(error) = ClusterBackend::run_status(
         &controller,
         &context,
-        RunStatusParams {
-            run_id: RunId::new("portable-backend-foreign"),
-        },
+        RunStatusParams::new(RunId::new("portable-backend-foreign")),
     )
     .await
     else {
@@ -735,6 +825,7 @@ async fn coverage_contract_existing_ledger_requires_one_exact_run_identity() {
         validate_existing_run(&ledger, &expected)
             .await
             .assert_value()
+            .is_some()
     );
     assert!(matches!(
         validate_existing_run(&ledger, &RunId::new("foreign-run")).await,
@@ -834,8 +925,9 @@ async fn workspace_checkpoint_store_follows_runtime_policy() {
         let runtime = prepare_runtime(
             &prepared,
             &bootstrap,
-            async |_| {
+            async |_, _| {
                 Ok::<_, std::io::Error>(PortableRuntime {
+                    file_publisher: None,
                     node_instance_floor: Default::default(),
                     vector_seed: Vec::new(),
                     checkpoints: None,

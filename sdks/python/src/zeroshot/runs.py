@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
@@ -32,6 +32,13 @@ class RunRequest:
         branch: Named-target source branch override.
         revision: Named-target exact source commit override.
         submission_key: Stable idempotency key; None generates one before native preflight.
+        workspace: Execute without a Git source or delivery. Omission keeps repository mode.
+        workspace_placement: In-place locally or managed on targets by default. Seeds and
+            copy_workspace select managed placement. In-place uses the exact cwd folder.
+        workspace_seeds: Target library selections, user:PATH or org:PATH with optional #MEMBER.
+            Requires workspace. Native admission freezes the selected current bytes.
+        copy_workspace: Freeze the local cwd contents into a disposable managed workspace.
+            Requires workspace and cannot be used with a target or seeds.
     """
 
     title: str
@@ -46,6 +53,10 @@ class RunRequest:
     branch: str | None = None
     revision: str | None = None
     submission_key: str | None = None
+    workspace: bool = False
+    workspace_placement: Literal["in-place", "managed"] | None = None
+    workspace_seeds: tuple[str, ...] = ()
+    copy_workspace: bool = False
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -56,11 +67,14 @@ class ActiveExecution:
         execution: Opaque selector accepted by log filtering.
         node: Executable graph node name.
         map_indices: Zero-based map path, outermost first; empty outside maps.
+        started_at: Ledger recording time of NodeStarted in Unix milliseconds, or None when
+            unknown. This is not a precise provider start measurement.
     """
 
     execution: str
     node: str
     map_indices: tuple[int, ...] = ()
+    started_at: int | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -121,19 +135,24 @@ class RunResult:
 
     Args:
         run_id: Public durable run identity.
+        part_id: Physical part that owns this projection or event.
         succeeded: Whether the graph completed successfully.
         output: Successful graph-authored output, which may be JSON null.
         delivery_receipt: Native delivery evidence, independent of output; None when unavailable.
         failure: Stable nonempty failure reason when succeeded is false.
         context: Structured safe failure evidence, or None for older run data.
+        artifacts: Named explicit publications, with the unchanged CLI managed or live local
+            references. Managed addresses use their producing part ID for file retrieval.
     """
 
     run_id: str
+    part_id: str
     succeeded: bool
     output: JsonValue = None
     delivery_receipt: JsonValue = None
     failure: str | None = None
     context: FailureContext | None = None
+    artifacts: dict[str, JsonValue] = field(default_factory=dict)
 
     def raise_for_failure(self) -> None:
         """Raise RunFailedError for a failed graph result; otherwise return None."""
@@ -162,11 +181,13 @@ class RunStatus:
 
     Args:
         run_id: Public durable run identity.
+        part_id: Part represented by this status.
+        current_part_id: Current part at lookup time. None for watch events.
         title: Immutable persisted title.
         source: Immutable Git source snapshot, or None when unavailable for a local run.
         size: Opaque size identifier accepted by the target.
         cursor: Opaque durable status cursor.
-        phase: admitted, running, stopping, suspended, or finished.
+        phase: queued, admitted, running, stopping, suspended, or finished.
         active_executions: Every currently active graph execution.
         result: Terminal result only when phase is finished.
         graph_result: Recorded graph result while running or stopping, before finalization ends.
@@ -179,14 +200,20 @@ class RunStatus:
         request: Human request contract when suspended for a request.
         steers: Human and peer messages with recorded receiving executions.
         omitted_steers: Older directions omitted by the bounded status listing.
+        recorded_at: Ledger recording time of the event producing a watch notification, in Unix
+            milliseconds. None for status responses and old events without timing. Imported
+            history carries its import time, not the original execution time. Cursor defines order.
+        workspace: Native placement and selected folder metadata, or None in repository mode.
     """
 
     run_id: str
+    part_id: str
+    current_part_id: str | None = None
     title: str
     source: ResolvedSource | None
     size: str
     cursor: str
-    phase: Literal["admitted", "running", "stopping", "suspended", "finished"]
+    phase: Literal["queued", "admitted", "running", "stopping", "suspended", "finished"]
     active_executions: tuple[ActiveExecution, ...] = ()
     result: RunResult | None = None
     graph_result: RunResult | None = None
@@ -199,6 +226,8 @@ class RunStatus:
     request: HumanRequest | None = None
     steers: tuple[RunSteer, ...] = ()
     omitted_steers: int = 0
+    recorded_at: int | None = None
+    workspace: JsonValue = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -207,11 +236,13 @@ class RunSummary:
 
     Args:
         run_id: Public durable run identity.
+        part_id: Part represented by this status.
+        current_part_id: Current part at lookup time.
         title: Immutable persisted title.
         source: Immutable Git source snapshot, or None when unavailable for a local run.
         size: Opaque size identifier accepted by the target.
         cursor: Opaque durable status cursor.
-        phase: admitted, running, stopping, suspended, or finished.
+        phase: queued, admitted, running, stopping, suspended, or finished.
         force_stop_requested: Whether the current projection reflects a force-stop request.
         graph_result: Recorded graph result while running or stopping, before finalization ends.
         controller: Availability observation, omitted for responding controllers and ended runs.
@@ -221,14 +252,17 @@ class RunSummary:
         created_at: Suspension time in Unix epoch milliseconds.
         due_at: Earliest continuation time for a suspended wait, in epoch milliseconds.
         request: Human request contract when suspended for a request.
+        workspace: Native workspace selection, or None in repository mode.
     """
 
     run_id: str
+    part_id: str
+    current_part_id: str
     title: str
     source: ResolvedSource | None
     size: str
     cursor: str
-    phase: Literal["admitted", "running", "stopping", "suspended", "finished"]
+    phase: Literal["queued", "admitted", "running", "stopping", "suspended", "finished"]
     force_stop_requested: bool
     graph_result: RunResult | None = None
     controller: ControllerObservation | None = None
@@ -238,6 +272,7 @@ class RunSummary:
     created_at: int | None = None
     due_at: int | None = None
     request: HumanRequest | None = None
+    workspace: JsonValue = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -246,6 +281,7 @@ class LogEvent:
 
     Args:
         run_id: Public durable run identity.
+        part_id: Physical part that owns this projection or event.
         cursor: Opaque durable log cursor.
         timestamp: Producer-captured Unix epoch milliseconds, preserved by replay.
         execution: Opaque execution selector, or None for run-wide records.
@@ -256,6 +292,7 @@ class LogEvent:
     """
 
     run_id: str
+    part_id: str
     cursor: str
     timestamp: int
     execution: str | None
@@ -299,14 +336,16 @@ class RunVector:
 
     Args:
         id: Opaque ordered entry identity, preserved by continuation.
-        run_id: Attempt that wrote the entry.
+        run_id: Stable public run identity.
+        part_id: Physical part that owns this projection or event.
         created_at: Entry time in Unix epoch milliseconds.
         kind: Entry kind.
         content: Complete kind-specific JSON fields.
     """
 
-    id: str
     run_id: str
+    part_id: str
+    id: str
     created_at: int
     kind: str
     content: JsonValue
@@ -318,11 +357,13 @@ class RunVectorsPage:
 
     Args:
         run_id: Run whose record was read.
+        part_id: Physical part that owns this projection or event.
         vectors: Ordered bounded summaries; use Run.vector() for complete content.
         next_after: Cursor for the next page, or None at the end.
     """
 
     run_id: str
+    part_id: str
     vectors: tuple[RunVector, ...]
     next_after: str | None
 
@@ -337,6 +378,7 @@ class HumanRequest:
         signals: Declared signals and their allowed labels.
         output: Closed record payload schema.
         expires_at: Exclusive answer deadline in Unix epoch milliseconds.
+        artifacts: Explicit attachments on an authorized inbox read; omitted on status views.
     """
 
     id: str
@@ -344,6 +386,7 @@ class HumanRequest:
     signals: JsonValue
     output: JsonValue
     expires_at: int
+    artifacts: dict[str, JsonValue] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -352,6 +395,7 @@ class InboxEntry:
 
     Args:
         run_id: Run held suspended by this request.
+        part_id: Physical part that owns this projection or event.
         node: Request verifier name.
         created_at: Creation time in Unix epoch milliseconds.
         expires_at: Exclusive answer deadline in Unix epoch milliseconds.
@@ -359,6 +403,7 @@ class InboxEntry:
     """
 
     run_id: str
+    part_id: str
     node: str
     created_at: int
     expires_at: int
@@ -384,16 +429,18 @@ class InboxRequest:
 
     Args:
         run_id: Run that asked the question.
+        part_id: Physical part that owns this projection or event.
         node: Request verifier name.
         created_at: Creation time in Unix epoch milliseconds.
         request: Complete question and answer contract.
         state: Pending, answered, expired, or stopped.
-        successor_run_id: Accepted continuation, if any.
+        successor_part_id: Part created by the accepted continuation, if any.
     """
 
     run_id: str
+    part_id: str
     node: str
     created_at: int
     request: HumanRequest
     state: Literal["pending", "answered", "expired", "stopped"]
-    successor_run_id: str | None
+    successor_part_id: str | None

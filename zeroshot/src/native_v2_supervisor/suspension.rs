@@ -2,6 +2,18 @@ use super::*;
 use openengine_cluster_protocol::{RunSuspension, RunVectorContent, RunWait};
 
 impl NativeV2Supervisor {
+    /// Platform steering uses this fence when suspension publishes a separate host record.
+    pub(crate) async fn steer(
+        &self,
+        params: openengine_cluster_protocol::RunSteerParams,
+    ) -> Result<openengine_cluster_protocol::RunSteerResult, RunLedgerError> {
+        let closed = self.steering_closed.lock().await;
+        if *closed {
+            return Err(RunLedgerError::InvalidEvent(SUSPENSION_STEER_RETRY));
+        }
+        crate::v2_run_ledger::steering::record(self.ledger.as_ref(), params).await
+    }
+
     pub(super) async fn suspend_at(
         &self,
         suspension: RunSuspension,
@@ -37,32 +49,14 @@ impl NativeV2Supervisor {
                 suspension: suspension.clone(),
             },
         ];
-        if let RunSuspension::Request {
-            node,
-            created_at,
-            request,
-        } = &suspension
-        {
-            events.insert(
-                0,
-                RunEvent::Vector {
-                    vector: openengine_cluster_protocol::RunVector {
-                        id: request.id.clone(),
-                        run_id: self.run_id.clone(),
-                        created_at: *created_at,
-                        content: RunVectorContent::Request {
-                            node: node.clone(),
-                            text: request.text.clone(),
-                            signals: request.signals.clone(),
-                            output: request.output.clone(),
-                            expires_at: request.expires_at,
-                        },
-                    },
-                },
-            );
+        if let Some(event) = super::publication::request_vector(&self.run_id, &suspension) {
+            events.insert(0, event);
         }
-        // Keep admission live during host I/O. The first suspend request is the only concurrent
-        // vector append here; republish if it arrived after this snapshot was taken.
+        // Drain admitted platform steers before reading the record, then refuse new ones without
+        // holding their admission turn across host I/O or cleanup. Retained-ledger hosts steer
+        // directly into their durable ledger and do not use this fence.
+        *self.steering_closed.lock().await = true;
+        // Keep suspend-request admission live during host I/O; republish if it changed.
         loop {
             let snapshot = self.snapshot().await?;
             let mut vectors = Vec::new();
@@ -71,6 +65,7 @@ impl NativeV2Supervisor {
                 let page = crate::v2_run_ledger::vectors::list_full(
                     self.ledger.as_ref(),
                     openengine_cluster_protocol::RunVectorsParams {
+                        part_id: None,
                         run_id: self.run_id.clone(),
                         after,
                         limit: Some(100),
@@ -237,6 +232,7 @@ impl NativeV2Supervisor {
         &self,
         program: &RunProgram,
         dispatch: &Dispatch,
+        paths: BTreeMap<openengine_cluster_protocol::FieldName, String>,
     ) -> Result<(), NativeV2SupervisorError> {
         if !self
             .record_dispatches(std::slice::from_ref(dispatch))
@@ -260,6 +256,7 @@ impl NativeV2Supervisor {
             .ok_or(NativeV2SupervisorError::InvalidState)?
             .to_owned();
         let request = openengine_cluster_protocol::RunRequest {
+            artifacts: Default::default(),
             id: openengine_cluster_protocol::VectorId::new(uuid::Uuid::now_v7().to_string())
                 .map_err(|_| NativeV2SupervisorError::InvalidState)?,
             text,
@@ -267,19 +264,49 @@ impl NativeV2Supervisor {
             output: node.output.clone(),
             expires_at,
         };
+        let pending = crate::v2_run_ledger::PendingRequest {
+            suspension: RunSuspension::Request {
+                node: node.name.clone(),
+                created_at,
+                request: Box::new(request),
+            },
+            paths,
+        };
         self.ledger
             .append(
                 &self.run_id,
-                vec![RunEvent::RequestDeferred {
-                    reference: dispatch.reference.clone(),
-                }],
+                vec![
+                    RunEvent::RequestDeferred {
+                        reference: dispatch.reference.clone(),
+                    },
+                    RunEvent::RequestPrepared {
+                        pending: pending.clone(),
+                    },
+                ],
             )
             .await?;
-        self.suspend_at(RunSuspension::Request {
-            node: node.name.clone(),
-            created_at,
-            request: Box::new(request),
-        })
-        .await
+        self.publish_pending_request(pending).await
+    }
+
+    pub(super) async fn publish_pending_request(
+        &self,
+        mut pending: crate::v2_run_ledger::PendingRequest,
+    ) -> Result<(), NativeV2SupervisorError> {
+        let preflight = super::publication::request_preflight(&self.run_id, &pending.suspension);
+        let RunSuspension::Request { request, .. } = &mut pending.suspension else {
+            return Err(NativeV2SupervisorError::InvalidState);
+        };
+        request.artifacts = self
+            .publish_files(
+                crate::native_v2_files::FilePublicationOwner::Request {
+                    run_id: self.run_id.clone(),
+                    request: openengine_cluster_protocol::IdempotencyKey::new(request.id.as_str())
+                        .map_err(|_| NativeV2SupervisorError::InvalidState)?,
+                },
+                pending.paths,
+                preflight,
+            )
+            .await?;
+        self.suspend_at(pending.suspension).await
     }
 }

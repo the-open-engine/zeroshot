@@ -11,11 +11,37 @@ lifetime.
 
 Run [`zeroshot ui`](../getting-started/install.md#open-the-workspace-ui), then select a run in **Runs**.
 The read-only graph uses that run's admitted definition. Select a node for its inputs, outputs,
-decisions, and transcript; with the details panel open, select the empty canvas or the first link
-above a node's name for the run's own details. Use the timeline to replay its history. Active runs
-update live.
-Seeking pauses following; **Go live** returns to the latest event. Scrolling a transcript keeps
+decisions, and transcript; use the timeline under the view to replay its history. Active runs update
+live. Seeking pauses following; **Go live** returns to the latest event. Scrolling a transcript keeps
 the graph live and follows new output only when you reach the bottom.
+
+Switch the run view between **Steps** and **Graph**. Runs open in Steps until you choose the
+graph, and a run you have not opened before starts in the view you chose last. Both show the same
+replay position, and the selection carries over when you switch.
+
+Resuming, answering a question, or retrying from a checkpoint extends the same row and URL.
+Steps shows each attempt in order. Select an earlier attempt and choose **Show in graph** to
+see the graph and runtime at that point. **Go to latest** returns to the current state.
+
+In the graph, selecting a step opens it in the inspector, whose header names the groups that enclose
+it, each a link up the hierarchy; while it is open, selecting the empty canvas or the header's first
+link shows the run's own details. The graph
+opens with only the groups that hold running, waiting or failed steps expanded.
+
+**Steps** lists the work in the order it started. Each step shows its state, its decision and its
+latest output line; steps that ran side by side stay together under the parallel group or map that
+ran them, and each loop round starts with a heading, repeated where the run continued mid-round.
+Selecting a step opens its input, transcript and result in place, with a link to show it in the
+graph; opening steps never pauses the replay or following. The timeline's **Show node** opens that
+node's latest step in the list. The list opens with the run's start, which holds its input and run
+log, and a finished run closes with its result or failure.
+
+Each step shows how long it took, from the ledger's recorded times; work carried over from an
+earlier run shows none, because its recorded time is when it was imported. The status line adds the
+run's duration, unknown when its first events predate recorded times, and the total tokens of the
+work the run did itself, marked as a lower bound when an agent step reported no usage; an open step
+lists its own token usage. A failed step shows in rust and a step that needed another attempt shows
+its attempt count; decision values are shown as recorded and never judged.
 
 For a direct target, open `/ui/` on its configured public origin. Closing either browser view
 leaves the run active.
@@ -35,6 +61,23 @@ zeroshot run \
 ```
 
 Ctrl-C closes the terminal stream and leaves the controller running.
+
+For local Windows launches inside a Job that forbids breakaway, explicitly pass
+`--controller contained` to `run`. The default is `--controller detached`; it still requires
+permission to leave every caller Job. Use the same selection on `resume` or `answer` when launching
+a successor controller. Named targets do not accept this local policy. Linux and macOS keep their
+usual controller launch behavior.
+
+Contained mode keeps the caller's native Job policy, the private controller bootstrap and hidden
+console, and Zeroshot's own descendant Jobs and cleanup checks. Incompatible Job nesting is refused
+before a worker executes. `--detach` only selects whether the CLI observes the run; closing or
+killing that CLI alone does not establish controller loss or allow another writer.
+
+Caller Job policy governs abrupt host closure. A non-breakaway Job, including `LimitFlags=0`,
+does not necessarily terminate children when its last handle closes. Contained mode promises
+neither termination with the caller nor survival of host closure. Use `zeroshot force-stop RUN_ID`
+for explicit descendant cleanup. Resume retains the existing bounded ownership handoff and admits
+only one successor after predecessor ownership releases.
 
 ## Inventory and current status
 
@@ -77,6 +120,17 @@ Local inspection (`status`, `list`, `checkpoints`, `vectors`, `watch`, `logs` an
 retained history without taking recovery ownership or writing to the run directory. Finished and
 suspended runs need no controller and retain their usual exit codes.
 
+Each `status.activeExecutions` entry can include `startedAt`, the ledger recording time of that
+execution's `NodeStarted`. Watch notifications also include optional `recordedAt` for the event
+that produced the notification. Match the opaque `execution` selector across active sets to identify
+starts and settlements, including retries and simultaneous map items. Status remains a summary;
+completed execution timing is available through watch replay and the history API.
+
+These times are Unix milliseconds recorded by the ledger, not precise provider start/stop
+measurements. Events in one append transaction share a time, and `cursor` alone defines ordering
+and reconnection boundaries. Missing times in older ledgers stay omitted. Imported history carries
+its import time, not the time the original work ran. Log `timestamp` retains its producer meaning.
+
 For an unfinished local run whose controller does not answer, `status` and each `list` entry keep
 the recorded status and add an optional entry beside it:
 
@@ -90,6 +144,13 @@ a reused PID, a replaced lease or a permission failure. `observedAt` is the time
 Unix epoch milliseconds, not the time the controller died. The entry is omitted when the controller
 answers and for finished or suspended runs. `checkpoints` also includes it when applicable. These three commands
 exit 0 after a successful read, including when controller availability is lost or unknown.
+
+For a fatal runtime error, a local controller tries to retain its original cause in a private, redacted note
+of at most 4 KiB outside the ledger. Later `status` calls show that note on stderr, even if the
+ledger cannot be read, and leave it unchanged. The ledger still determines the run's status;
+the note cannot establish a terminal result or controller ownership. Storage failures can also
+prevent this best-effort report. `list` returns readable runs and warns on stderr with the ID
+and read error of each run it skips. Directories without a ledger are ignored.
 
 Local controller requests wait at most 10 seconds for an answer. This includes the status checks
 before `resume` and `checkpoints`, and the initial exchanges for `watch`, `logs` and `attach`.
@@ -123,7 +184,7 @@ counters, so the four token counters do not overlap and can be added.
 When `complete` is `false`, the totals retain known usage but at least one invocation's usage is
 missing or unusable. An omitted cache counter means at least one invocation did not report that
 counter; its run total is unknown, not zero. Cache counters can be omitted even when `complete` is
-`true`. Script steps record zero for all four counters and preserve known cache totals.
+`true`. Script nodes record zero for all four counters and preserve known cache totals.
 Previously recorded runs retain their original numbers.
 
 ## Failure evidence and mapped executions
@@ -155,6 +216,14 @@ empty path). Indices supplement execution identity without changing its opaque s
 Successful terminal results keep their existing representation.
 
 ## Resume event and log streams
+
+Codex, Claude, Copilot and Pi record native tool calls and completions in both logs and node
+transcripts by default, including tool identity, available call IDs, arguments, reported status
+and result excerpts. Missing status remains unknown. Known credentials are redacted before each
+entry is shortened. Each complete call entry and each completion entry is limited to 8 KiB,
+including its header and any visible truncation marker; large payloads retain their head and tail.
+Intermediate cumulative updates are omitted. These limits apply only to logs, so storage grows
+with tool count; they do not limit provider inputs, agent-visible results or total run storage.
 
 `watch` follows status events; `logs` follows safe provider and controller log records. Both accept
 an opaque cursor and resume strictly after it:
@@ -239,14 +308,36 @@ output and fail the command. The archive is never extracted and its contents are
 
 ## Restart or resume a failed run
 
-Failed local runs and direct targets retain their workspace. Restart a failed run where it started
-with:
+Failed local runs and direct targets retain their workspace. By default, the CLI selects the newest
+entry checkpoint and shows its ID:
 
 ```console
 zeroshot resume RUN_ID
+# For a local run, consent to replacing the checkout:
+zeroshot resume RUN_ID --discard-workspace-changes
 ```
 
-A run you submitted restarts at the root of its graph. A successor restarts at the point it began
+The checkpoint restores its completed prerequisites. Its selected node can run again, even if that
+node completed before the failure. For example, a three-round review loop that reaches a terminal
+directly after round 3 can still have its last entry checkpoint before review 3. Resuming from that
+entry repeats review 3 while retaining rounds 1 and 2. If there is no entry checkpoint, the CLI
+explains that and shows the explicit restart command.
+
+To restart where the failed run began, use:
+
+```console
+zeroshot resume RUN_ID --restart
+```
+
+Pass `--runtime-config FILE` or `--uniform-runtime-config FILE` to replace the successor's runtime
+settings, including models, effort, harness configuration, connections and harness/provider selection.
+Omitting both keeps the saved runtime. Zeroshot validates the replacement against the unchanged graph
+and execution environment before restoring files or starting agents; the graph, input, source,
+delivery lineage and selected checkpoint's completed prerequisites stay the same. Credentials are
+resolved freshly. Native conversation restoration continues an existing conversation when supported,
+including after a model change, with the existing fresh-session fallback when restoration fails.
+
+With `--restart`, a run you submitted restarts at the root of its graph. A successor restarts at the point it began
 at: after the answer for the successor of an answered request, after the held node for the
 successor of a suspended run, and at the selected node for a checkpoint successor. An answered
 request therefore stays answered, also when several successors fail in a row. To run the whole
@@ -259,12 +350,12 @@ automatically. A clock hint without a date or timezone stays as supplied. Codex'
 usage-limit errors retain their existing crash retries; see the
 [native failure signals](../reference/cluster/graph.md#graph-contract).
 
-A local restart uses your checkout as it is now. You can fix files after a failure and resume:
+A local `--restart` uses your checkout as it is now. You can fix files after a failure and restart:
 commits, staged and unstaged edits, untracked and ignored files, the current branch, and the index
 are kept. Agents then change the checkout as in any run. Named targets restart on the latest
 snapshot of their own retained workspace.
 
-To resume at an earlier node, list its available input checkpoints and select one:
+To select a specific entry instead of the newest one, list the available input checkpoints:
 
 ```console
 zeroshot checkpoints RUN_ID
@@ -278,7 +369,8 @@ attached to its branch at the current tip while files and the index return to th
 Branches, tags, commits, Git configuration, and other worktrees are kept.
 
 For a named target, add `--target NAME` to both commands and omit `--discard-workspace-changes`:
-the target restores its own retained copy, never your checkout. Checkpoint listings are paginated;
+the target restores its own retained copy, never your checkout. Plain resume on a named target
+also selects its newest entry checkpoint. Checkpoint listings are paginated;
 use `--after CHECKPOINT_ID` with the returned `nextAfter` value to fetch the next page.
 
 A selected checkpoint restores the files from immediately before its node and the completed
@@ -286,12 +378,18 @@ prerequisite outputs. The selected node runs again. Parallel and mapped groups h
 for the whole outer group, including nested groups and all mapped batches; individual concurrent
 writers do not have separate snapshots. Read-only boundaries can share the same workspace bytes.
 
-Both modes create a new run ID, keep the original graph, input, source, and delivery lineage, and
-resolve credentials again. A selected checkpoint or the continuation of a suspended run restores each supported
+Both modes keep the original `runId` and start a new part with fresh credentials.
+Status reports the latest part as `currentPartId`. A resume receipt identifies the previous
+part as `resumedFromPartId`. An answered inbox request identifies the next part as `successorPartId`.
+Use `zeroshot status RUN_ID --part PART_ID` to inspect an earlier attempt. Each part uses the original graph, input, source, and
+delivery lineage. A selected checkpoint or the continuation of a suspended run restores each supported
 `node_instance` agent's provider conversation as it was at the checkpoint, even on another machine
 or without restoring workspace files. Restarting such a successor restores the same conversations
 again, without the turns it added before it failed. A restarted run you submitted and every
-`execution`-scoped agent start new conversations. Successor token usage starts at zero.
+`execution`-scoped agent start new conversations. Each part records its own token usage. Run totals include every part that performed work.
+
+The Python SDK’s `Run.resume()` keeps its existing behavior: failed runs restart where they began;
+suspended runs continue at their held boundary.
 
 Checkpoints hold raw provider transcripts and conversation files, up to 1 GiB per conversation.
 They are kept and deleted with their checkpoint, deduplicated across its lineage, and never included
@@ -306,25 +404,44 @@ A local checkpoint resume restores the snapshot before any agent starts. That pr
 up to 10 minutes. For larger workspaces or slower disks, set `ZEROSHOT_PREPARATION_TIMEOUT` to a
 whole number of seconds from 1 to 86400 before `zeroshot resume`. When a restore fails, or its
 extraction reaches that deadline, the error names the step that stopped and its elapsed time.
+Restic operations normally have a 15-minute limit each. During restore, the remaining preparation
+deadline replaces that limit, including when it allows more than 15 minutes; it is shared across
+the preparation work rather than restarted for each operation.
 Replacing the workspace files, once started, is allowed to finish. If it is still running 30 seconds
 after the deadline, the resume is stopped with an error that names the deadline. Either way the run
 stays recoverable.
 
 A restore never changes the checkout before the complete snapshot is extracted. If a crash
-interrupts it while it replaces files, the checkout can stay partially restored. A plain
-`zeroshot resume` is then refused until a restore completes, so no agent runs on a partial
+interrupts it while it replaces files, the checkout can stay partially restored. A local
+resume without restore consent is then refused until a restore completes, so no agent runs on a partial
 checkout. Repeat the interrupted command, or select another checkpoint with
 `--discard-workspace-changes`. That resume removes the interrupted staging copy beside the
 workspace and finishes the restore before any agent runs. Earlier releases also restored the latest
 snapshot on a plain resume; complete such an interrupted restore with
-`zeroshot resume RUN_ID --discard-workspace-changes`, which installs the same snapshot again.
+`zeroshot resume RUN_ID --restart --discard-workspace-changes`, which installs the same pinned
+snapshot again.
 
 Local and Docker targets deduplicate checkpoints in a private Restic repository beside their run
-storage and advertise `openengine.workspace-checkpoints/v1`. They retain that repository only for a
-failed recovery lineage and delete it after a successful run. Force-stopping a local run also
+storage and advertise `openengine.workspace-checkpoints/v1`. Run logs mark the start and completion
+of each new workspace capture; reusing an unchanged snapshot adds no capture messages. Restic
+failures keep the operation and failure stage or exit status in the ordinary error. When available,
+that error points to an owner-private report under `diagnostics/` in the checkpoint repository.
+Reports retain at most 4 KiB of redacted, control-safe stderr, including output received before a
+timeout. Child output stays out of run logs and hosted responses. Local and direct-target owners
+can read the report on the machine holding the repository.
+
+They retain that repository only for a failed recovery lineage and delete it after a successful
+run. Force-stopping a local run also
 deletes the repository, together with the checkpoints listed by every run in its recovery lineage,
 so neither the original run nor its successors list checkpoints that can no longer be restored.
-Other lineages keep theirs. Platform exposes recovery through
+Local checkpoints never expire automatically. To free the space kept by a finished failed local
+run, use `zeroshot discard-workspace RUN_ID`. It deletes checkpoint data and lists for the whole
+recovery lineage while keeping the checkout, run directory, ledger, logs and delivery recovery
+state. A second call reports `discarded: false`. `zeroshot resume RUN_ID --restart` uses the current checkout,
+with workspace checkpoints disabled; checkpoint selection and `--discard-workspace-changes`
+are refused. A running or resuming lineage must be force-stopped first. An uncontinued suspension
+must also be force-stopped, and an interrupted restore must be completed by repeating its resume.
+Other lineages keep theirs. Named-target behavior is unchanged. Platform exposes recovery through
 authenticated hosted run routes, so failed-run checkpoints remain available for 30 days after the
 original capsule is removed. Platform resolves declared connections from their original references.
 Direct-target resume reuses the original source connection authorization and resolves fresh values;
@@ -342,9 +459,10 @@ zeroshot force-stop RUN_ID
 The command asks the controller to stop active work and writes the resulting status as JSON. Read
 status first if another operator may already have stopped the run, or if it may have completed.
 
-If a local controller does not answer within 10 seconds, `force-stop` exits non-zero and names the
-run and the controller PID recorded at readiness. The request stays queued and takes effect if the
-controller answers again. The command does not kill the controller process.
+`force-stop` waits up to 10 seconds for the local controller, or 100 seconds if the run has a
+`teardown` script. On timeout it exits non-zero and names the run and the controller PID recorded at
+readiness. The request stays queued and takes effect if the controller answers again. The command
+does not kill the controller process.
 
 Python follows the same rule. A timeout or task cancellation detaches observation;
 `await run.force_stop()` changes the run lifetime.
@@ -357,17 +475,19 @@ status becomes `suspended`, with `reason`, `node` and `createdAt`. The controlle
 the workspace lock. A graph that finishes first keeps its ordinary result. Running status includes
 `suspendRequested` after the request. Suspension requires workspace checkpoints.
 
-`zeroshot resume RUN_ID` creates a successor (`runId`, `resumedFrom`) beginning at the held-back
-node. It preserves workspace changes made after suspension and restores captured node-instance provider
+`zeroshot resume RUN_ID` returns the same `runId` and a new `currentPartId`. The part begins
+at the held-back node. It preserves workspace changes made after suspension and restores captured node-instance provider
 conversations from the checkpoint. Unsupported or missing conversations start new with a system log.
 A suspended wait can continue only from its reported `wait.dueAt`, and continues after the wait.
 No timer starts successors locally or on a direct target. Selected checkpoint resume and
-`--discard-workspace-changes` are refused for suspended runs. The predecessor stays suspended and
-`workspaceRecovery.successorRunId` links to its sole successor. `force-stop` can finish an unclaimed
+`--discard-workspace-changes` are refused for suspended runs. The old part stays suspended in its own history. Reading the original run ID shows the current
+part. Add `--part PART_ID` to pin a read, resume or answer to the part you observed. A second
+attempt to answer an earlier question then reports that the run has advanced. `force-stop` can finish an unclaimed
 suspended attempt as `force_stopped` and removes its retained checkpoints. A direct target refuses
 `discard-workspace` for a suspended run that has no successor; force-stop it first.
 
-Foreground `run` and `watch` end with exit 0 at suspension. `logs` and read-only status commands
+Foreground `run` and `watch` end with exit 0 at suspension. Use `zeroshot watch RUN_ID --follow`
+to stay attached while someone answers or resumes the run. `logs` and read-only status commands
 continue to work after the controller exits. Add `--target NAME` for the same controls on a direct
 target. Hosts advertise suspension with `openengine.run-suspension/v1`.
 
@@ -397,42 +517,66 @@ Deadlines default to 7 days and accept at most 30 days. A late answer starts the
 route and exits 1 naming its successor. Reads never apply expiry. Add `--target NAME` for a target
 that advertises `openengine.request-ask/v1`. See [Ask a person](ask-a-person.md).
 
+In the browser, a request step shows its question and allowed answers. While the run waits, the
+status line reads **Waiting for a person** with the question, and the step shows the deadline and
+the `answer` command. When the deadline passes, the open view marks it and removes the answer hint;
+expiry is recorded when the run takes its timeout route. Replay uses the selected position's
+recorded time.
+In the live run view, the same URL follows the answer into the next part. Replay keeps the
+selected moment. A second question appears in order after the first answer. Earlier work keeps
+its original logs and usage, and a checkpoint retry marks where the graph started again.
+
 ## Steer a run
 
 ```console
 zeroshot steer RUN_ID "Prioritize the parser regression."
+zeroshot steer RUN_ID --node e2e_tester "Use the E2E service on port 3000."
 zeroshot steer RUN_ID --text-file direction.txt --target NAME
 printf '%s' 'Check the Windows path too.' | zeroshot steer RUN_ID --text-stdin
 ```
 
 Supply exactly one text source. An admitted, running or suspended run accepts direction.
-Steering keeps a suspended run suspended. A run with a successor refuses and names that successor;
-steer the successor instead. Stopping runs and runs past the end of their graph refuse steering.
+Use the original run ID to steer the current part, including after a resume or answer. Steering
+keeps a suspended run suspended. Stopping runs and runs past the end of their graph refuse steering.
 
-With the default standing mode, every agent conversation, including reviewers, receives each steer
+Use `--node NAME` to select the exact name of one agent in the run's admitted runtime plan.
+The node need not have started: every mapped copy and future visit with that name is eligible.
+Unknown names and non-agent nodes are rejected before recording direction. Without `--node`,
+direction goes to every agent. Node targeting uses human steering authorization and cannot be
+combined with `--network`. Both scopes default to `standing`; `--mode once` delivers once per
+matching node instance.
+
+An agent publishing with `--network NAME` uses its execution's exact run part ID as `RUN_ID`.
+If it supplies `--part`, both IDs must match. The execution capability authorizes the publication.
+
+With the default standing mode, every eligible agent conversation, including reviewers, receives each steer
 at its next tool call or in its next prompt, whichever comes first. It cannot revise a tool call
-already issued. On Claude Code, a tool call carries steers only while the returned context, Active
-Memory included, stays within 9,000 bytes, because Claude Code passes at most 10,000 characters
-inline; a larger steer, and any steer recorded after it, waits for that conversation's next prompt,
-where it arrives whole. Claude Code subagent tool calls never receive steers; the node's own
-conversation receives them. On Copilot, Pi and OpenCode, a standing steer shown at a tool call also
-arrives in the next prompt: Copilot applies hook context without keeping it, and Pi and OpenCode
-show it inside a tool result which the model may refuse to follow. Once messages are consumed per
-node instance and do not repeat because of these carrier differences. Direction
-takes precedence over authored instructions as guidance; permissions, output contracts, routing,
-runtime bindings, graph hashes and limits remain unchanged. Delivery works with Active Memory off.
+already issued. At a tool call the steer arrives as a user message of its own on Claude Code,
+Copilot, Pi and OpenCode: the harness hands it to the model after the tool call in progress and
+keeps it in the conversation. Codex receives the steer with native hook context. Hermes appends
+it as a plugin notice to the retained tool message. A steer of any permitted size arrives whole.
+On Claude Code, a message sent while a subagent works reaches the node's own conversation when
+the subagent returns. A message the harness never shows in the conversation is not counted as
+received, and the steer is delivered with that conversation's next prompt instead. A steer that
+reached a conversation is not delivered to it a second time, in either mode. A small model can
+take a large message that arrives while it works for tool output and ignore it; steer again if a
+direction was not followed. Once messages are consumed per node instance. Direction takes
+precedence over authored instructions as guidance; permissions, output contracts, routing, runtime
+bindings, graph hashes and limits remain unchanged. Delivery works with Active Memory off.
 Standing steers last for the rest of the run and its successors. Continued conversations keep receipts;
 new conversations receive the standing direction. A lost acknowledgement can cause repeat delivery.
 
 Text must be nonblank UTF-8, at most 262,144 bytes, with no NUL or control characters except tab,
 newline and carriage return. Text is stored and shown as given: **do not put secrets in a steer**.
 
-Reading steering status requires a client from this release or newer.
 The command prints one JSON receipt. `zeroshot status RUN_ID` lists steers with recording times,
-byte lengths, character-safe excerpts and receiving execution references. A standing prompt receipt
-is recorded at preparation and stays provisional until the turn succeeds; a failed turn offers it
-in the next prompt, including in a successor. A once prompt receipt is recorded after successful
-provider completion. Tool-call receipts are recorded when the carrier acknowledges the context.
+byte lengths, character-safe excerpts and receiving execution references. Receipts, status and
+vector entries include `node` only when direction targets a node. A standing prompt receipt
+is recorded when the turn carrying the steer starts and stays provisional until the turn succeeds; a
+failed turn offers the steer in the next prompt, including in a successor. A once prompt receipt is
+recorded after successful provider completion. A tool-call receipt records the harness showing
+the message, OpenCode storing it, Codex returning hook context, or Hermes confirming the retained
+notice. Receipts track delivery.
 The bounded listing reports omitted directions or older execution references. Read the complete
 record and full text with:
 
@@ -442,9 +586,7 @@ zeroshot vectors show RUN_ID STEER_ID
 ```
 
 The record includes `steer` and `steer_receipt` entries in event order. Add `--target NAME` to these
-commands for a direct target advertising steering and run vectors. Tool-call receipts record
-acknowledged context, while once prompt receipts record successful provider completion. Standing
-prompt receipts may be provisional, as described above. Receipts do not prove model compliance.
+commands for a direct target advertising steering and run vectors.
 
 ### Send a peer message
 
@@ -465,8 +607,7 @@ even after a retry, a fresh provider conversation or a resume.
 
 Network messages default to `--mode once`: each recipient node instance receives one confirmed
 delivery, and that receipt survives fresh provider conversations and successors. Use `--mode standing`
-to keep guidance for the rest of the run and its successors. Fresh conversations receive it again;
-transient tool-call delivery also returns in the next prompt, as described above.
+to keep guidance for the rest of the run and its successors. Fresh conversations receive it again.
 Human steering without `--network` keeps its standing default; `--mode once` selects a one-off
 human direction.
 
@@ -478,7 +619,8 @@ with cleared execution labels or another local run as their destination. A calle
 authorized execution cannot publish a network message. Native execution permissions, including
 OS account access, remain in effect.
 
-Pending messages enter a recipient's next prompt or native tool callback. Sequential recipients
+Pending messages enter a recipient's next prompt or arrive at its next tool call, on the same
+carriers as human steering and never inside a tool result. Sequential recipients
 receive them once they start. A failed record read leaves the message pending for the next delivery
 point. Publication never starts an agent, restarts a recipient
 or wakes a suspended run. Peer messages carry their source as context;

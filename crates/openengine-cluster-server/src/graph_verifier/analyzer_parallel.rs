@@ -1,13 +1,14 @@
 use super::*;
 
 impl<'a> Analyzer<'a> {
+    /// Reported at the condition a check could not decide: a map's saturated counts exceed
+    /// the finite-check ceiling, or the search passed its backstop.
     pub(super) fn assignment_ceiling(&mut self, path: &[DiagnosticPathSegment]) {
         emit_diagnostic!(
             self,
             GraphDiagnosticCode::CeilingExceeded,
             format!(
-                "control analysis exceeds {FULL_V1_MAX_GUARD_ASSIGNMENTS} states or {} count-cell work units",
-                ProofWork::LIMIT
+                "control analysis of this condition exceeds {FULL_V1_MAX_GUARD_ASSIGNMENTS} count states or {FULL_V1_MAX_GUARD_SEARCH_STEPS} search steps"
             ),
             path.to_vec(),
             Vec::new(),
@@ -96,7 +97,7 @@ impl<'a> Analyzer<'a> {
         path: &[DiagnosticPathSegment],
     ) {
         if let Join::First { when } = &group.join {
-            let racers = collect_descendant_names(&group.branches);
+            let racers = collect_visible_descendant_names(&group.branches);
             if !guard_selectors(when)
                 .iter()
                 .any(|selector| racers.contains(&selector.name))
@@ -110,7 +111,7 @@ impl<'a> Analyzer<'a> {
                 );
             }
             let mut available = incoming.available.clone();
-            available.extend(collect_descendant_names(&group.branches));
+            available.extend(racers);
             for (selector, aggregate) in guard_selector_uses(when) {
                 if !aggregate && self.map_depth(&selector.name) > self.map_depth(&group.name) {
                     emit_diagnostic!(

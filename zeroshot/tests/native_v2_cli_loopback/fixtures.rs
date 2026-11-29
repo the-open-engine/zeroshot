@@ -387,6 +387,8 @@ pub(crate) fn live_hosting_config(root: &TempRoot, lane: LiveLane) -> Production
         )
     };
     ProductionHostingConfig {
+        workspace_files: None,
+        file_store: None,
         suspension: None,
         request_ask: false,
         agent_context: None,
@@ -396,6 +398,7 @@ pub(crate) fn live_hosting_config(root: &TempRoot, lane: LiveLane) -> Production
         storage_root: root.path("live-target"),
         operator_diagnostic_output: None,
         workspace_storage: None,
+        workspace_checkpoint_opt_out: false,
         delivery_validation: None,
         copilot_executable: PathBuf::from("/usr/local/bin/copilot"),
         codex_executable,

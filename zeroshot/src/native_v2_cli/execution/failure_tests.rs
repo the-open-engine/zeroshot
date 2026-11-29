@@ -17,7 +17,7 @@ fn foreground_follow_prints_graph_result_and_only_settles_on_the_final_result() 
             let event = |cursor: &str, status: serde_json::Value| {
                 DurableItem::Watch(Box::new(
                     serde_json::from_value(serde_json::json!({
-                        "subscriptionId":"watch-1", "runId":"run-local", "title":"Task",
+                        "subscriptionId":"watch-1", "partId":"run-local","runId":"run-local", "title":"Task",
                         "size":"small", "cursor":cursor, "status":status
                     }))
                     .expect("valid watch event"),
@@ -70,14 +70,24 @@ async fn error_log_read_ends_at_its_deadline_or_ctrl_c() {
         tokio::pin!(detach);
         let started = tokio::time::Instant::now();
 
-        let failure =
-            RunFailure::read(&backend, None, RunId::new("run-local"), detach.as_mut()).await;
+        let failure = RunFailure::read(
+            &backend,
+            Some("cloud"),
+            RunStatusParams::new(RunId::new("run-local")),
+            detach.as_mut(),
+        )
+        .await;
 
         assert_eq!(started.elapsed(), Duration::from_secs(waited));
         assert_eq!(
+            failure.incomplete_memory_notice(true).as_deref(),
+            Some("Active Memory log check incomplete; see zeroshot logs run-local --target cloud")
+        );
+        assert!(failure.incomplete_memory_notice(false).is_none());
+        assert_eq!(
             failure.to_string(),
             "run finished unsuccessfully\nThe run log could not be read completely.\n\
-             Full run log: zeroshot logs run-local"
+             Full run log: zeroshot logs run-local --target cloud"
         );
     }
 }
@@ -121,7 +131,7 @@ fn foreground_failure_uses_structured_evidence_without_attributing_recorded_erro
 fn foreground_watch_keeps_the_terminal_context_and_ordinary_json_output() {
     let event: crate::native_v2_cli::CliRunWatchEventNotification =
         serde_json::from_value(serde_json::json!({
-            "runId": "run-local",
+            "partId":"run-local","runId": "run-local",
             "title": "Delivery failure",
             "size": "small",
             "subscriptionId": "sub-1",
@@ -162,7 +172,7 @@ fn foreground_watch_keeps_the_terminal_context_and_ordinary_json_output() {
 fn error_log(cursor: &str, level: &str, message: &str) -> RunLogEventNotification {
     serde_json::from_value(serde_json::json!({
         "subscriptionId": "sub-logs",
-        "runId": "run-local",
+        "partId":"run-local","runId": "run-local",
         "cursor": cursor,
         "timestamp": 1_700_000_000_000_u64,
         "record": {
@@ -172,6 +182,25 @@ fn error_log(cursor: &str, level: &str, message: &str) -> RunLogEventNotificatio
         }
     }))
     .expect("valid log event")
+}
+
+#[test]
+fn auxiliary_memory_errors_stay_separate_from_similarly_named_primary_errors() {
+    let mut failure = RunFailure::read_for_test(RunId::new("run-local"), None);
+    failure
+        .log_event(error_log(
+            "v2:1",
+            "error",
+            "Active Memory postmortem failed",
+        ))
+        .expect("auxiliary error");
+    let mut primary = error_log("v2:2", "error", "Active Memory worker input is invalid");
+    primary.execution =
+        Some(openengine_cluster_protocol::ExecutionRef::new("opaque").expect("primary execution"));
+    failure.log_event(primary).expect("primary error");
+    let report = failure.to_string();
+    assert!(report.contains("Active Memory worker input is invalid"));
+    assert!(!report.contains("postmortem failed"));
 }
 
 #[test]
@@ -245,4 +274,19 @@ fn foreground_failure_reports_verifier_results_loop_rounds_and_nested_paths_as_r
     assert!(failure.contains("assessor[1][2]: readiness=revise; missing test (log v2:7)"));
     assert!(failure.contains("Loop refinement[1] exhausted after 3 completed iterations"));
     assert!(!failure.contains("Recorded failures:"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn completed_memory_log_reads_do_not_warn() {
+    let backend = FakeBackend::default();
+    let detach = std::future::pending();
+    tokio::pin!(detach);
+    let logs = RunFailure::read(
+        &backend,
+        None,
+        RunStatusParams::new(RunId::new("run-local")),
+        detach.as_mut(),
+    )
+    .await;
+    assert!(logs.incomplete_memory_notice(true).is_none());
 }

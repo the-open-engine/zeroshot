@@ -27,6 +27,16 @@ use super::{TargetAuthorityError, TargetOecpAccess, TargetRecord};
 /// The external contract which hosting must implement before the native-v2 CLI can reach Platform.
 #[async_trait]
 pub trait TargetControlAuthority: Send + Sync {
+    async fn release_staged_uploads(
+        &self,
+        _target: &TargetRecord,
+        _uploads: &[zeroshot_engine::native_v2_files::FilePin],
+    ) -> Result<(), TargetAuthorityError> {
+        Err(TargetAuthorityError::new(
+            "target upload release is unavailable",
+        ))
+    }
+
     fn redact_error(&self, error: TargetAuthorityError) -> TargetAuthorityError {
         error
     }
@@ -106,6 +116,16 @@ pub trait TargetControlAuthority: Send + Sync {
     ) -> Result<(), TargetAuthorityError> {
         Err(TargetAuthorityError::new(
             "target does not advertise openengine.run-suspension/v1",
+        ))
+    }
+
+    async fn validate_resume_runtime(
+        &self,
+        _target: &TargetRecord,
+        _runtime: &openengine_cluster_protocol::RunResumeRuntime,
+    ) -> Result<(), TargetAuthorityError> {
+        Err(TargetAuthorityError::new(
+            "target does not advertise openengine.resume-runtime/v1",
         ))
     }
 
@@ -189,6 +209,15 @@ pub trait TargetControlAuthority: Send + Sync {
     ) -> Result<RunProfileListResult, TargetAuthorityError> {
         profile_unavailable()
     }
+    async fn validate_profile_imports(
+        &self,
+        _target: &TargetRecord,
+    ) -> Result<(), TargetAuthorityError> {
+        Err(TargetAuthorityError::new(
+            "target does not advertise openengine.saved-profile-imports/v1",
+        ))
+    }
+
     async fn profile_show(
         &self,
         _target: &TargetRecord,

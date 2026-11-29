@@ -138,9 +138,13 @@ fn schema_rendering_reflects_the_selected_dialect() {
 #[test]
 fn schema_resolution_correction_carries_the_schema_instead_of_the_contract() {
     let contract = worker_contract();
-    let response =
-        resolve_agent_response_with_schema(&contract, "not json", ProviderSchemaDialect::Standard)
-            .assert_value();
+    let response = resolve_agent_response_with_schema(
+        &contract,
+        "not json",
+        ProviderSchemaDialect::Standard,
+        None,
+    )
+    .assert_value();
     match response {
         AgentResponse::Correction { prompt, .. } => {
             assert!(prompt.contains("Response schema:"));
@@ -157,6 +161,7 @@ fn dialect_resolution_keeps_the_contract_correction_for_native_schema_lanes() {
         &contract,
         "not json",
         ProviderSchemaDialect::OpenAiStrict,
+        None,
     )
     .assert_value();
     match response {
@@ -360,7 +365,7 @@ fn openai_schema_requires_every_field_and_normalizes_optional_nulls() {
             &contract,
             r#"{"response":{"required":true,"optional":null}}"#,
             ProviderSchemaDialect::OpenAiStrict,
-        )
+         None,)
         .assert_value(),
         AgentResponse::Complete(WorkerOutcome::Verified { output, .. })
             if output == json!({"required": true})
@@ -395,7 +400,7 @@ fn openai_normalizes_optional_nulls_recursively() {
             &contract,
             r#"{"response":{"items":[{"note":null},{"note":"kept"}]}}"#,
             ProviderSchemaDialect::OpenAiStrict,
-        )
+         None,)
         .assert_value(),
         AgentResponse::Complete(WorkerOutcome::Verified { output, .. })
             if output == json!({"items": [{}, {"note": "kept"}]})
@@ -435,7 +440,7 @@ fn openai_distinguishes_optional_null_values_from_omission() {
             &contract,
             r#"{"response":{"nothing":null}}"#,
             ProviderSchemaDialect::OpenAiStrict,
-        )
+         None,)
         .assert_value(),
         AgentResponse::Complete(WorkerOutcome::Verified { output, .. })
             if output == json!({"nothing": null})
@@ -450,7 +455,7 @@ fn openai_distinguishes_optional_null_values_from_omission() {
             &contract,
             &omitted,
             ProviderSchemaDialect::OpenAiStrict,
-        )
+         None,)
         .assert_value(),
         AgentResponse::Complete(WorkerOutcome::Verified { output, .. })
             if output == json!({})
@@ -473,6 +478,39 @@ fn provider_envelope_is_unwrapped_before_authoritative_validation() {
         resolve_agent_response(&contract, r#"{"response":{"answer":42},"extra":true}"#)
             .assert_value(),
         AgentResponse::Correction { .. }
+    ));
+}
+
+#[test]
+fn verifier_response_requires_an_object_while_worker_arrays_remain_valid() {
+    let contract = verifier_contract();
+    let envelope: Value = serde_json::from_str(&valid_verifier_envelope()).assert_value();
+    let verifier = envelope["response"].clone();
+    assert!(matches!(
+        contract.parse_agent_value(verifier.clone()).assert_value(),
+        WorkerOutcome::Verifier { .. }
+    ));
+    let positional = json!([
+        verifier["output"],
+        verifier["signals"],
+        verifier["diagnostic"]
+    ]);
+    assert!(contract.parse_agent_value(positional.clone()).is_err());
+    assert!(matches!(
+        resolve_agent_response(&contract, &json!({"response":positional}).to_string())
+            .assert_value(),
+        AgentResponse::Correction { .. }
+    ));
+
+    let worker = NodeResponseContract::Worker {
+        output: PayloadType::Array {
+            items: Box::new(PayloadType::String),
+        },
+    };
+    let array = json!(["plain", "step", "output"]);
+    assert!(matches!(
+        worker.parse_agent_value(array.clone()).assert_value(),
+        WorkerOutcome::Verified { output, .. } if output == array
     ));
 }
 
@@ -586,8 +624,13 @@ fn valid_verifier_envelope() -> String {
 }
 
 fn correction_prompt(contract: &NodeResponseContract, response: &str) -> String {
-    match resolve_agent_response_with_schema(contract, response, ProviderSchemaDialect::Standard)
-        .assert_value()
+    match resolve_agent_response_with_schema(
+        contract,
+        response,
+        ProviderSchemaDialect::Standard,
+        None,
+    )
+    .assert_value()
     {
         AgentResponse::Correction { prompt, .. } => prompt,
         AgentResponse::Complete(_) => panic!("rejected response must request a correction"),
@@ -688,6 +731,7 @@ fn strict_schema_correction_shows_the_strict_shape() {
         &verifier_contract(),
         &response,
         ProviderSchemaDialect::OpenAiStrict,
+        None,
     )
     .assert_value() else {
         panic!("rejected response must request a correction");
@@ -704,6 +748,7 @@ fn contract_correction_keeps_the_standard_shape_for_strict_lanes() {
         &verifier_contract(),
         &response,
         ProviderSchemaDialect::OpenAiStrict,
+        None,
     )
     .assert_value() else {
         panic!("rejected response must request a correction");
@@ -721,7 +766,8 @@ fn skeleton_with_placeholders_is_not_accepted() {
         resolve_agent_response_with_schema(
             &verifier_contract(),
             &skeleton,
-            ProviderSchemaDialect::Standard
+            ProviderSchemaDialect::Standard,
+            None
         )
         .assert_value(),
         AgentResponse::Correction { .. }
@@ -783,6 +829,7 @@ fn correction_guidance_stays_out_of_the_diagnostic() {
         &verifier_contract(),
         &response,
         ProviderSchemaDialect::Standard,
+        None,
     )
     .assert_value() else {
         panic!("rejected response must request a correction");
@@ -874,6 +921,7 @@ fn tool_delivery_preserves_worker_null_and_verifier_contracts() {
                     &contract,
                     invalid,
                     ResponseDelivery::StructuredOutput,
+                    None,
                 )
                 .assert_value()
             else {
@@ -901,6 +949,7 @@ fn tool_delivery_preserves_worker_null_and_verifier_contracts() {
             &contract,
             &envelope,
             ResponseDelivery::StructuredOutput,
+            None,
         )
         .assert_value() else {
             panic!("valid response must complete");
@@ -916,5 +965,85 @@ fn tool_delivery_preserves_worker_null_and_verifier_contracts() {
             render_agent_prompt(&instructions, &input, &contract).assert_value(),
             message
         );
+    }
+}
+
+#[test]
+fn nested_worker_and_verifier_filepaths_validate_without_publishing_plain_strings() {
+    let temp = tempfile::tempdir().unwrap();
+    std::fs::create_dir(temp.path().join("tree")).unwrap();
+    std::fs::write(temp.path().join("tree/file"), "current").unwrap();
+    let output: PayloadType = serde_json::from_value(json!({"kind":"record","fields":{
+        "paths":{"required":true,"type":{"kind":"array","items":{"kind":"filepath"}}},
+        "text":{"required":true,"type":{"kind":"string"}}
+    }}))
+    .unwrap();
+    let worker = NodeResponseContract::Worker {
+        output: output.clone(),
+    };
+    let value = json!({"paths":["tree","tree/file"],"text":"missing"});
+    let outcome = worker.parse_agent_value(value).unwrap();
+    worker
+        .validate_filepaths(&outcome, temp.path().into())
+        .unwrap();
+    let verifier = NodeResponseContract::Verifier {
+        output,
+        signals: Default::default(),
+        diagnostic: PayloadType::Filepath,
+    };
+    let value =
+        json!({"output":{"paths":["tree/file"],"text":"missing"},"signals":{},"diagnostic":"tree"});
+    let outcome = verifier.parse_agent_value(value).unwrap();
+    verifier
+        .validate_filepaths(&outcome, temp.path().into())
+        .unwrap();
+    std::fs::remove_file(temp.path().join("tree/file")).unwrap();
+    let error = verifier
+        .validate_filepaths(&outcome, temp.path().into())
+        .unwrap_err();
+    assert!(error.to_string().contains("paths[0]"));
+}
+
+#[test]
+fn accepted_input_filepaths_are_confined_to_host_owned_roots() {
+    let temp = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+    let workspace = temp.path().join("workspace");
+    let inputs = temp.path().join("inputs");
+    std::fs::create_dir(&workspace).unwrap();
+    std::fs::create_dir(&inputs).unwrap();
+    std::fs::write(inputs.join("data.csv"), "accepted").unwrap();
+    let foreign = temp.path().join("foreign");
+    std::fs::write(&foreign, "outside").unwrap();
+    let contract = NodeResponseContract::Worker {
+        output: PayloadType::Filepath,
+    };
+    let roots = vec![inputs.clone()];
+    let context = FilepathContext {
+        workspace: &workspace,
+        inputs: &roots,
+    };
+    let outcome = contract
+        .parse_agent_value(json!(inputs.join("data.csv")))
+        .unwrap();
+    contract.validate_filepaths(&outcome, context).unwrap();
+    assert!(
+        contract
+            .validate_filepaths(&outcome, workspace.as_path().into())
+            .is_err()
+    );
+    for path in [foreign.clone(), inputs.join("../foreign")] {
+        let outcome = contract.parse_agent_value(json!(path)).unwrap();
+        assert!(contract.validate_filepaths(&outcome, context).is_err());
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&foreign, inputs.join("escape")).unwrap();
+        let outcome = contract
+            .parse_agent_value(json!(inputs.join("escape")))
+            .unwrap();
+        assert!(contract.validate_filepaths(&outcome, context).is_err());
+        std::fs::rename(&inputs, temp.path().join("moved")).unwrap();
+        std::os::unix::fs::symlink(temp.path().join("moved"), &inputs).unwrap();
+        assert!(contract.validate_filepaths(&outcome, context).is_err());
     }
 }

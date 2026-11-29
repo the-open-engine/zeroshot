@@ -16,6 +16,7 @@ from typing import Literal, TypedDict, Unpack, overload
 from ._binary import resolve_binary
 from ._process import NativeProcess, _RunFailed
 from ._projection import (
+    _file_response,
     _inbox,
     _inbox_request,
     _log_event,
@@ -88,6 +89,10 @@ class _Submission:
     branch: str | None
     revision: str | None
     submission_key: str
+    workspace: bool
+    workspace_placement: Literal["in-place", "managed"] | None
+    workspace_seeds: tuple[str, ...]
+    copy_workspace: bool
 
 
 class _SubmitOptions(TypedDict, total=False):
@@ -102,6 +107,10 @@ class _SubmitOptions(TypedDict, total=False):
     branch: str | None
     revision: str | None
     submission_key: str | None
+    workspace: bool
+    workspace_placement: Literal["in-place", "managed"] | None
+    workspace_seeds: tuple[str, ...]
+    copy_workspace: bool
 
 
 class _RunOptions(_SubmitOptions, total=False):
@@ -211,7 +220,8 @@ class Client:
         Args:
             task: Task text for a built-in preset, or a complete RunRequest.
             options: Typed keyword options. title, preset, runtime, cwd, worktree, worktree_base,
-                repository, source_connection, branch, revision, and submission_key apply to
+                repository, source_connection, branch, revision, submission_key, workspace,
+                workspace_placement, workspace_seeds, and copy_workspace apply to
                 string submissions. worktree defaults to False; worktree_base accepts local or
                 remote. See RunRequest for local-only worktree and cleanup semantics.
                 wait_timeout is a non-negative observation deadline in seconds; omit it to wait
@@ -254,7 +264,8 @@ class Client:
             task: Task text for a built-in preset, or a complete RunRequest.
             options: Typed keyword options for string submissions: title, preset, runtime,
                 cwd, worktree, worktree_base, repository, source_connection, branch, revision,
-                and submission_key. worktree defaults to False; worktree_base accepts local or
+                submission_key, workspace, workspace_placement, workspace_seeds, and
+                copy_workspace. worktree defaults to False; worktree_base accepts local or
                 remote. See RunRequest for local-only worktree and cleanup semantics.
 
         Returns:
@@ -334,15 +345,14 @@ class Client:
             async for value in self._native().json_lines(arguments):
                 if isinstance(value.get("runId"), str):
                     receipt = value
-        if not isinstance(receipt, dict) or not isinstance(receipt.get("runId"), str):
-            raise ProtocolError("Zeroshot returned a malformed submission receipt")
-        return Run(self, receipt["runId"])
+        return Run._from_receipt(self, receipt)
 
-    def get_run(self, run_id: str) -> Run:
+    def get_run(self, run_id: str, *, part_id: str | None = None) -> Run:
         """Reconstruct a durable handle without target I/O.
 
         Args:
-            run_id: Opaque public run identity.
+            run_id: Stable public run identity. A saved part ID resolves on status lookup.
+            part_id: Select a single admitted part. Omit to follow the run across continuations.
 
         Returns:
             A handle resolved lazily against this client's target.
@@ -352,7 +362,7 @@ class Client:
         """
         if self._closed:
             raise ClientClosedError("the Zeroshot client is closed")
-        return Run(self, run_id)
+        return Run(self, run_id, part_id=part_id)
 
     async def list_runs(self) -> tuple[RunSummary, ...]:
         """Return summaries for runs retained by this client's target."""
@@ -361,6 +371,162 @@ class Client:
         if not isinstance(value, dict) or not isinstance(value.get("runs"), list):
             raise ProtocolError("Zeroshot returned a malformed run inventory")
         return tuple(_summary(_status(item)) for item in value["runs"])
+
+    async def stage_file(
+        self,
+        source: str | Path,
+        *,
+        operation: str | None = None,
+        run_id: str | None = None,
+    ) -> dict[str, JsonValue]:
+        """Upload a private file or folder for a filepath input or answer.
+
+        Args:
+            source: Local path relative to the captured client workspace, independent of run cwd.
+            operation: Stable upload retry key; omit to generate one in the CLI.
+            run_id: Upload identity from a previous receipt, for an interrupted upload retry.
+
+        Returns:
+            The CLI staged receipt. Put this object directly in a declared filepath field.
+            Admission always copies accepted inputs, including for local in-place runs.
+
+        Raises:
+            InvalidRequestError: If native file validation rejects the request.
+            TargetError: If transfer, target access, or file capability discovery fails.
+            ProtocolError: If the CLI receipt is malformed.
+
+        Cancellation reaps the CLI child. Retry an uncertain upload with the same two identities.
+        """
+        arguments = ["file", "stage"]
+        if operation is not None:
+            arguments.extend(["--operation", operation])
+        if run_id is not None:
+            arguments.extend(["--run-id", run_id])
+        return await self._file_command(
+            [*arguments, *self._route_arguments(), "--", str(source)], "staged"
+        )
+
+    async def upload_file(
+        self,
+        source: str | Path,
+        path: str,
+        *,
+        scope: Literal["user", "org"] = "user",
+        operation: str | None = None,
+    ) -> dict[str, JsonValue]:
+        """Replace a reusable library file or folder with the local source's current bytes.
+
+        Args:
+            source: Local path relative to the captured client workspace.
+            path: Complete target-relative library name.
+            scope: User or organization library.
+            operation: Stable retry key; conflicting reuse is refused by the native store.
+
+        Returns:
+            The unchanged CLI replaced receipt, including its address and operation key.
+        """
+        arguments = ["file", "upload", "--scope", scope, *self._route_arguments()]
+        if operation is not None:
+            arguments.extend(["--operation", operation])
+        return await self._file_command([*arguments, "--", str(source), path], "replaced")
+
+    async def list_files(
+        self,
+        path: str | None = None,
+        *,
+        scope: Literal["user", "org"] | None = None,
+        run_id: str | None = None,
+        member: str | None = None,
+    ) -> dict[str, JsonValue]:
+        """List library/publication names, or the members of one selected file or folder.
+
+        Args:
+            path: Select one complete named tree; omit to list names.
+            scope: Library scope, defaulting to user. Cannot be combined with run_id.
+            run_id: Producing physical part ID for read-only managed publications.
+            member: File or subtree within path. Requires path.
+
+        Returns:
+            The CLI list or members receipt. Missing or cleaned paths raise the native error;
+            live local outputs are outside the managed run namespace.
+        """
+        arguments = ["file", "list", *_file_scope(scope, run_id), *self._route_arguments()]
+        if member is not None:
+            arguments.extend(["--member", member])
+        if path is not None:
+            arguments.extend(["--", path])
+        return await self._file_command(arguments, "list" if path is None else "members")
+
+    async def download_file(
+        self,
+        path: str,
+        output: str | Path,
+        *,
+        scope: Literal["user", "org"] | None = None,
+        run_id: str | None = None,
+        member: str = "",
+    ) -> dict[str, JsonValue]:
+        """Download a selected file or folder to an absent local destination.
+
+        Args:
+            path: Target-relative library or managed publication path.
+            output: New local destination, relative to the captured client workspace.
+            scope: Library scope, defaulting to user. Cannot be combined with run_id.
+            run_id: The publication receipt's address.scope.runId, including after continuation.
+            member: File or subtree within the selected tree; empty selects the whole tree.
+
+        Returns:
+            The CLI output-path receipt, after native framing and digest validation. File bytes
+            stream through the CLI's bounded transfer, never through Python JSON or run status.
+        """
+        return await self._file_command(
+            [
+                "file",
+                "download",
+                *_file_scope(scope, run_id),
+                *self._route_arguments(),
+                "--member",
+                member,
+                "--",
+                path,
+                str(output),
+            ],
+            "download",
+        )
+
+    async def remove_file(
+        self, path: str, *, scope: Literal["user", "org"] = "user"
+    ) -> dict[str, JsonValue]:
+        """Remove one reusable library name and return the CLI removed receipt.
+
+        Args:
+            path: Complete target-relative library name. Run publications are read-only.
+            scope: User or organization library. Accepted input pins remain independently owned.
+
+        Returns:
+            The CLI removed receipt, including whether a name was removed.
+        """
+        return await self._file_command(
+            ["file", "remove", "--scope", scope, *self._route_arguments(), "--", path], "removed"
+        )
+
+    async def cleanup(self, *, all: bool = False) -> dict[str, JsonValue]:
+        """Explicitly reclaim eligible retained data on the selected supporting target.
+
+        Args:
+            all: Remove the 60-day age filter. Pending work remains protected. Libraries, live
+                local outputs, logs and ledgers are outside cleanup's scope.
+
+        Returns:
+            The CLI cleaned receipt with publications and checkpointLineages removed.
+        """
+        return await self._file_command(
+            ["cleanup", *(["--all"] if all else []), *self._route_arguments()], "cleaned"
+        )
+
+    async def _file_command(self, arguments: list[str], kind: str) -> dict[str, JsonValue]:
+        await self._ready()
+        return _file_response(await self._native().json(arguments), kind)
 
     async def list_presets(self) -> tuple[str, ...]:
         """Return built-in preset names read dynamically from the bundled executable."""
@@ -455,6 +621,10 @@ class Client:
             branch=overrides.get("branch"),
             revision=overrides.get("revision"),
             submission_key=(submission_key if submission_key is not None else _submission_key()),
+            workspace=overrides.get("workspace", False),
+            workspace_placement=overrides.get("workspace_placement"),
+            workspace_seeds=overrides.get("workspace_seeds", ()),
+            copy_workspace=overrides.get("copy_workspace", False),
         )
 
     def _submission_arguments(self, submission: _Submission, root: Path) -> list[str]:
@@ -464,6 +634,14 @@ class Client:
         self._append_runtime(arguments, submission.runtime, root)
         if submission.cwd is not None:
             arguments.extend(["--cwd", str(submission.cwd)])
+        if submission.workspace:
+            arguments.append("--workspace")
+        if submission.workspace_placement is not None:
+            arguments.extend(["--workspace-placement", submission.workspace_placement])
+        for seed in submission.workspace_seeds:
+            arguments.extend(["--workspace-seed", seed])
+        if submission.copy_workspace:
+            arguments.append("--copy-workspace")
         if submission.worktree:
             arguments.append("--worktree")
         if submission.worktree_base is not None:
@@ -480,6 +658,7 @@ class Client:
         return [
             *arguments,
             *self._route_arguments(),
+            *self._controller_arguments(),
             *self._forwarding_arguments(),
             "--detach",
         ]
@@ -575,14 +754,14 @@ class Client:
             secrets = tuple(self._provided_environment.values())
         if isinstance(self.target, LocalTarget) and self.target.state_dir is not None:
             environment["ZEROSHOT_STATE_DIR"] = str(
-                Path(self.target.state_dir).expanduser().resolve()
+                Path(self.target.state_dir).expanduser().absolute()
             )
         if (
             not local_registry
             and isinstance(self.target, DirectTarget)
             and self._direct_directory is not None
         ):
-            environment["ZEROSHOT_CONFIG_DIR"] = self._direct_directory.name
+            environment["ZEROSHOT_CONFIG_DIR"] = str(Path(self._direct_directory.name).resolve())
         environment["ZEROSHOT_ERROR_FORMAT"] = "json"
         return environment, secrets
 
@@ -595,6 +774,11 @@ class Client:
 
     def _forwarding_arguments(self) -> list[str]:
         return ["--forward-gh-token"] if self.forward_github_token else []
+
+    def _controller_arguments(self) -> list[str]:
+        if isinstance(self.target, LocalTarget):
+            return ["--controller", self.target.controller]
+        return []
 
     def _require_hosted_target(self) -> HostedTarget:
         self._ensure_open()
@@ -657,27 +841,38 @@ class Client:
             arguments.extend(["--after", after])
         return _inbox(await self._native().json([*arguments, *self._route_arguments()]))
 
-    async def _status(self, run_id: str) -> RunStatus:
+    async def _status(self, run_id: str, part_id: str | None) -> RunStatus:
         await self._ready()
-        value = await self._native().json(["status", run_id, *self._route_arguments()])
+        value = await self._native().json(
+            ["status", run_id, *_part_arguments(part_id), *self._route_arguments()]
+        )
         return _status(value)
 
-    async def _watch(self, run_id: str, after: str | None) -> AsyncGenerator[RunStatus, None]:
+    async def _matches_run(self, selected: str, reported: object, part_id: str | None) -> bool:
+        if selected == reported:
+            return True
+        if not isinstance(reported, str):
+            return False
+        # A saved physical ID can resolve to its logical run. Confirm this with the target.
+        return (await self._status(selected, part_id)).run_id == reported
+
+    async def _watch(
+        self, run_id: str, after: str | None, part_id: str | None, *, follow: bool = False
+    ) -> AsyncGenerator[RunStatus, None]:
         await self._ready()
-        arguments = ["watch", run_id]
+        arguments = ["watch", run_id, *_part_arguments(part_id)]
+        if follow:
+            arguments.append("--follow")
         if after is not None:
             arguments.extend(["--after", after])
         stream = self._native().json_lines([*arguments, *self._route_arguments()])
         try:
             async with aclosing(stream) as values:
                 async for value in values:
-                    status = _status(value)
-                    yield status
-                    if status.phase == "suspended":
-                        return
+                    yield _status(value, watch=True)
         except _RunFailed as error:
             # Failed results stay opt-in exceptions through RunResult.raise_for_failure().
-            if error.run_id != run_id:
+            if not await self._matches_run(run_id, error.run_id, part_id):
                 raise ProtocolError("Zeroshot reported failure for a different run") from error
 
     async def _logs(
@@ -685,9 +880,10 @@ class Client:
         run_id: str,
         after: str | None,
         execution: str | None,
+        part_id: str | None,
     ) -> AsyncGenerator[LogEvent, None]:
         await self._ready()
-        arguments = ["logs", run_id]
+        arguments = ["logs", run_id, *_part_arguments(part_id)]
         if after is not None:
             arguments.extend(["--after", after])
         if execution is not None:
@@ -697,10 +893,26 @@ class Client:
             async for value in values:
                 yield _log_event(value)
 
-    async def _force_stop(self, run_id: str) -> RunStatus:
+    async def _force_stop(self, run_id: str, part_id: str | None) -> RunStatus:
         await self._ready()
-        value = await self._native().json(["force-stop", run_id, *self._route_arguments()])
+        value = await self._native().json(
+            ["force-stop", run_id, *_part_arguments(part_id), *self._route_arguments()]
+        )
         return _status(value)
+
+    async def _discard_workspace(self, run_id: str, part_id: str | None) -> bool:
+        await self._ready()
+        value = await self._native().json(
+            ["discard-workspace", run_id, *_part_arguments(part_id), *self._route_arguments()]
+        )
+        if not isinstance(value, dict) or not await self._matches_run(
+            run_id, value.get("runId"), part_id
+        ):
+            raise ProtocolError("discard-workspace returned an invalid discarded result")
+        discarded = value.get("discarded")
+        if not isinstance(discarded, bool):
+            raise ProtocolError("discard-workspace returned an invalid discarded result")
+        return discarded
 
 
 class Stack:
@@ -783,11 +995,44 @@ class Stack:
 class Run:
     """Durable public run handle bound to one Client target."""
 
-    __slots__ = ("_client", "_id")
+    __slots__ = ("_client", "_id", "_observed_part_id", "_part_id")
 
-    def __init__(self, client: Client, run_id: str) -> None:
+    def __init__(self, client: Client, run_id: str, *, part_id: str | None = None) -> None:
         self._client = client
         self._id = run_id
+        self._part_id = part_id
+        self._observed_part_id: str | None = None
+
+    @classmethod
+    def _from_receipt(cls, client: Client, value: object) -> Run:
+        if (
+            not isinstance(value, dict)
+            or not isinstance(value.get("runId"), str)
+            or not isinstance(value.get("currentPartId"), str)
+        ):
+            raise ProtocolError("Zeroshot emitted a malformed run receipt")
+        run = cls(client, value["runId"])
+        run._observed_part_id = value["currentPartId"]
+        return run
+
+    @property
+    def part_id(self) -> str | None:
+        """Return the selected historical part, or None when following the logical run."""
+        return self._part_id
+
+    @property
+    def current_part_id(self) -> str | None:
+        """Return the most recently observed head, or None before the first lookup."""
+        return self._observed_part_id
+
+    def _expected_part(self, part_id: str | None) -> str | None:
+        if part_id is not None:
+            if self.part_id is not None and self.part_id != part_id:
+                raise ValueError("part_id conflicts with the selected part")
+            return part_id
+        if self.part_id is not None:
+            return self.part_id
+        return self._observed_part_id
 
     @property
     def id(self) -> str:
@@ -805,20 +1050,32 @@ class Run:
             TargetError: If the selected target is unavailable.
             ProtocolError: If native output is malformed.
         """
-        return await self._client._status(self.id)
+        status = await self._client._status(self.id, self.part_id)
+        self._id = status.run_id
+        self._observed_part_id = status.current_part_id
+        return status
 
-    def watch(self, *, after: str | None = None) -> AsyncIterator[RunStatus]:
-        """Open a durable status stream strictly after an optional cursor.
+    async def watch(
+        self, *, after: str | None = None, follow: bool = False
+    ) -> AsyncGenerator[RunStatus, None]:
+        """Watch run status until an actionable suspension or terminal result.
 
         Args:
             after: Last consumed opaque status cursor. None replays retained history.
+            follow: Keep watching through suspensions and accepted continuations.
 
         Returns:
             An async iterator of immutable status snapshots.
 
         Cancelling or closing the iterator detaches observation and does not stop the run.
         """
-        return self._client._watch(self.id, after)
+        stream = self._client._watch(self.id, after, self.part_id, follow=follow)
+        async with aclosing(stream) as statuses:
+            async for status in statuses:
+                if self.part_id is None and status.phase in {"suspended", "finished"}:
+                    # Guard the next action with the actionable state shown to the caller.
+                    self._observed_part_id = status.part_id
+                yield status
 
     def logs(
         self,
@@ -837,7 +1094,7 @@ class Run:
 
         Cancelling or closing the iterator detaches observation and does not stop the run.
         """
-        return self._client._logs(self.id, after, execution)
+        return self._client._logs(self.id, after, execution, self.part_id)
 
     async def wait(self, *, wait_timeout: float | None = None) -> RunResult:
         """Wait for the durable terminal result without controlling run lifetime.
@@ -861,25 +1118,31 @@ class Run:
         if wait_timeout is not None and wait_timeout < 0:
             raise ValueError("wait_timeout must be non-negative")
 
+        def outcome(status: RunStatus) -> RunResult | None:
+            if status.phase == "suspended":
+                raise RunSuspendedError(self, status)
+            return status.result
+
         async def observe() -> RunResult:
             current = await self.status()
-            if current.phase == "suspended":
-                raise RunSuspendedError(self, current)
-            if current.result is not None:
-                return current.result
-            stream = self._client._watch(self.id, current.cursor)
-            async with aclosing(stream) as statuses:
-                async for status in statuses:
-                    if status.phase == "suspended":
-                        raise RunSuspendedError(self, status)
-                    if status.result is not None:
-                        return status.result
-            current = await self.status()
-            if current.phase == "suspended":
-                raise RunSuspendedError(self, current)
-            if current.result is not None:
-                return current.result
-            raise ProtocolError("Zeroshot watch closed before a terminal result")
+            if result := outcome(current):
+                return result
+            while True:
+                stream = self._client._watch(self.id, current.cursor, self.part_id)
+                async with aclosing(stream) as statuses:
+                    async for event in statuses:
+                        if event.phase not in {"suspended", "finished"}:
+                            continue
+                        # The part may have advanced while its boundary event was in flight.
+                        latest = await self.status()
+                        if result := outcome(event if event.part_id == latest.part_id else latest):
+                            return result
+                latest = await self.status()
+                if result := outcome(latest):
+                    return result
+                if latest.part_id == current.part_id:
+                    raise ProtocolError("Zeroshot watch closed before a terminal result")
+                current = latest
 
         if wait_timeout is None:
             return await observe()
@@ -897,50 +1160,73 @@ class Run:
         """
         await self._client._ready()
         value = await self._client._native().json(
-            ["suspend", self.id, *self._client._route_arguments()]
+            ["suspend", self.id, *_part_arguments(self.part_id), *self._client._route_arguments()]
         )
-        return _status(value)
+        status = _status(value)
+        self._observed_part_id = status.current_part_id
+        return status
 
-    async def resume(self) -> Run:
-        """Continue this attempt in a successor with fresh native sessions.
+    async def resume(self, *, runtime: _Runtime | None = None, part_id: str | None = None) -> Run:
+        """Continue a suspension or restart a failed attempt, optionally replacing its runtime.
+
+        Args:
+            part_id: Resume only if this part is still current. Defaults to the observed part.
+            runtime: Complete replacement runtime. None retains the saved configuration.
+                Native conversations use the harness's restoration and fresh-session fallback.
 
         Returns:
-            The successor run handle.
+            A handle with the same logical ID and the newly admitted current part.
         """
         await self._client._ready()
-        value = await self._client._native().json(
-            [
-                "resume",
-                self.id,
-                *self._client._route_arguments(),
-                *self._client._forwarding_arguments(),
-            ]
-        )
-        if not isinstance(value, dict) or not isinstance(value.get("runId"), str):
-            raise ProtocolError("Zeroshot emitted malformed resume result")
-        return Run(self._client, value["runId"])
+        arguments = [
+            "resume",
+            self.id,
+            *_part_arguments(self._expected_part(part_id)),
+            *self._client._route_arguments(),
+            *self._client._controller_arguments(),
+            *self._client._forwarding_arguments(),
+            "--api-default",
+        ]
+        with tempfile.TemporaryDirectory(prefix="zeroshot-resume-") as directory:
+            if runtime is not None:
+                self._client._append_runtime(arguments, runtime, Path(directory))
+            value = await self._client._native().json(arguments)
+        return Run._from_receipt(self._client, value)
 
     async def request(self) -> InboxRequest:
-        """Read the request this run made, including its state and successor.
+        """Read the selected part's own request, including its state and successor part.
 
         Returns:
             The complete inbox request. Inherited requests are excluded.
         """
         await self._client._ready()
-        return _inbox_request(
+        request = _inbox_request(
             await self._client._native().json(
-                ["inbox", "show", self.id, *self._client._route_arguments()]
+                [
+                    "inbox",
+                    "show",
+                    self.id,
+                    *_part_arguments(self.part_id),
+                    *self._client._route_arguments(),
+                ]
             )
         )
 
-    async def answer(self, answer: JsonValue) -> Run:
+        self._id = request.run_id
+        if self.part_id is None:
+            self._observed_part_id = request.part_id
+        return request
+
+    async def answer(self, answer: JsonValue, *, part_id: str | None = None) -> Run:
         """Answer this run's request and start one successor on the retained workspace.
 
         Args:
+            part_id: Answer only the request owned by this part. Defaults to the observed part.
             answer: Complete verifier result with signals and output matching the request.
 
         Returns:
-            The successor run handle. Invalid, repeated and late answers raise the CLI error.
+            A handle with the same logical ID and the newly admitted current part.
+            Invalid, repeated and late answers raise the CLI error.
         """
         await self._client._ready()
         with tempfile.TemporaryDirectory(prefix="zeroshot-python-answer-") as directory:
@@ -949,15 +1235,15 @@ class Run:
                 [
                     "answer",
                     self.id,
+                    *_part_arguments(self._expected_part(part_id)),
                     "--input",
                     str(path),
                     *self._client._route_arguments(),
+                    *self._client._controller_arguments(),
                     *self._client._forwarding_arguments(),
                 ]
             )
-        if not isinstance(value, dict) or not isinstance(value.get("runId"), str):
-            raise ProtocolError("Zeroshot emitted malformed answer result")
-        return Run(self._client, value["runId"])
+        return Run._from_receipt(self._client, value)
 
     async def steer(self, text: str, *, mode: Literal["once", "standing"] = "standing") -> RunSteer:
         """Record direction without continuing a suspended run.
@@ -985,6 +1271,7 @@ class Run:
                 [
                     "steer",
                     self.id,
+                    *_part_arguments(self.part_id),
                     "--text-file",
                     str(path),
                     "--mode",
@@ -992,7 +1279,9 @@ class Run:
                     *self._client._route_arguments(),
                 ]
             )
-        if not isinstance(value, dict) or value.get("runId") != self.id:
+        if not isinstance(value, dict) or not await self._client._matches_run(
+            self.id, value.get("runId"), self.part_id
+        ):
             raise ProtocolError("Zeroshot emitted malformed steer result")
         return _steer(value.get("steer"))
 
@@ -1012,7 +1301,7 @@ class Run:
         if type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError("limit must be from 1 through 100")
         await self._client._ready()
-        arguments = ["vectors", self.id, "--limit", str(limit)]
+        arguments = ["vectors", self.id, *_part_arguments(self.part_id), "--limit", str(limit)]
         if after is not None:
             arguments.extend(["--after", after])
         return _vectors(
@@ -1031,7 +1320,14 @@ class Run:
         await self._client._ready()
         return _vector(
             await self._client._native().json(
-                ["vectors", "show", self.id, id, *self._client._route_arguments()]
+                [
+                    "vectors",
+                    "show",
+                    self.id,
+                    id,
+                    *_part_arguments(self.part_id),
+                    *self._client._route_arguments(),
+                ]
             )
         )
 
@@ -1039,19 +1335,50 @@ class Run:
         """Force-stop this run and wait for its durable terminal result.
 
         Returns:
-            The existing terminal result, or a failed result whose reason is force_stopped.
+            The terminal result. A stop before graph completion normally reports force_stopped.
+            Stopping during the postmortem preserves the recorded graph result.
 
         Raises:
-            RunSuspendedError: If the run is suspended and already has a successor, which a
-                force-stop leaves unchanged.
+            InvalidRequestError: If a selected part has been superseded.
             RunNotFoundError: If the target no longer retains this run.
             TargetError: If mutation or observation fails.
             ProtocolError: If native output is malformed.
         """
-        status = await self._client._force_stop(self.id)
+        status = await self._client._force_stop(self.id, self.part_id)
         if status.result is not None:
             return status.result
         return await self.wait()
+
+    async def discard_workspace(self) -> bool:
+        """Delete this run's retained workspace or local recovery-lineage checkpoints.
+
+        Local runs keep their checkout, ledger, logs and delivery recovery state. Running or
+        resuming lineage members refuse deletion; an uncontinued suspension must be
+        force-stopped first, and an interrupted restore must be completed. Restarting a local
+        failed run through resume() still uses the current checkout.
+
+        Returns:
+            Whether retained workspace or checkpoint data was deleted.
+
+        Raises:
+            InvalidRequestError: If the workspace cannot be discarded in its current state.
+            RunNotFoundError: If the target no longer retains this run.
+            TargetError: If the operation fails.
+            ProtocolError: If native output is malformed.
+        """
+        return await self._client._discard_workspace(self.id, self.part_id)
+
+
+def _part_arguments(part_id: str | None) -> list[str]:
+    return ["--part", part_id] if part_id is not None else []
+
+
+def _file_scope(scope: str | None, run_id: str | None) -> list[str]:
+    if scope is not None and run_id is not None:
+        raise InvalidRequestError("scope and run_id cannot be combined")
+    if run_id is not None:
+        return ["--run", run_id]
+    return ["--scope", scope] if scope is not None else []
 
 
 def _submission_key() -> str:
@@ -1080,6 +1407,10 @@ def _exact_submission(request: RunRequest, overrides: _SubmitOptions) -> _Submis
             overrides.get("branch"),
             overrides.get("revision"),
             overrides.get("submission_key"),
+            overrides.get("workspace"),
+            overrides.get("workspace_placement"),
+            overrides.get("workspace_seeds"),
+            overrides.get("copy_workspace"),
         )
     ):
         raise TypeError("RunRequest cannot be combined with string-submission overrides")
@@ -1095,6 +1426,10 @@ def _exact_submission(request: RunRequest, overrides: _SubmitOptions) -> _Submis
         source_connection=request.source_connection,
         branch=request.branch,
         revision=request.revision,
+        workspace=request.workspace,
+        workspace_placement=request.workspace_placement,
+        workspace_seeds=request.workspace_seeds,
+        copy_workspace=request.copy_workspace,
         submission_key=(
             request.submission_key if request.submission_key is not None else _submission_key()
         ),

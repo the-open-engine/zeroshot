@@ -18,7 +18,7 @@ async fn verifier_evidence_redacts_the_same_declared_and_ambient_auth_marker_bef
         workspace.write("response.json", &format!("{response}\n"));
         write_claude_script(
             &workspace,
-            "set -eu\ncat >/dev/null\nexec /bin/cat response.json\n",
+            "set -eu\nhead -n 1 >/dev/null\nexec /bin/cat response.json\n",
         );
         let binding = agent_binding(
             "claude-fable-5",
@@ -37,6 +37,8 @@ async fn verifier_evidence_redacts_the_same_declared_and_ambient_auth_marker_bef
         source_graph["root"]["children"][1] =
             json!({"kind":"fail","name":"halt","reason":"needs_followup"});
         let admitted = admit(RunSubmission {
+            workspace: None,
+            context_sources: Vec::new(),
             environment: None,
             title: RunTitle::new("Verifier credential regression").assert_value(),
             graph: serde_json::from_value(source_graph).assert_value(),
@@ -142,6 +144,7 @@ async fn verifier_evidence_redacts_the_same_declared_and_ambient_auth_marker_bef
         );
         let (_, mut logs) = NativeV2Observability::new(ledger)
             .logs(RunLogsParams {
+                part_id: None,
                 run_id,
                 from_cursor: None,
                 execution: None,

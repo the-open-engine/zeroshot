@@ -91,8 +91,12 @@ async fn steer_live_controller_keeps_delivering_after_atomic_executable_replacem
         serde_json::from_slice(&fs::read(&fixture.runtime).assert_value()).assert_value();
     runtime["workspaceCheckpoints"] = json!(false);
     write_json(&fixture.runtime, &runtime);
-    // Replace only this fixture's installation, leaving the shared candidate untouched.
-    fixture.executable = fixture.root.path("installed-zeroshot");
+    // Hosted TMPDIR can be a symlink. Exercise a linked installation in every run.
+    let installation = fixture.root.path("installation");
+    fs::create_dir(&installation).assert_value();
+    let link = fixture.root.path("installation-link");
+    std::os::unix::fs::symlink(&installation, &link).assert_value();
+    fixture.executable = link.join("installed-zeroshot");
     fs::copy(env!("CARGO_BIN_EXE_zeroshot"), &fixture.executable).assert_value();
     let run = fixture.submit_detached("steer-replace").await;
     steer_held(&fixture).await;
@@ -107,9 +111,12 @@ async fn steer_live_controller_keeps_delivering_after_atomic_executable_replacem
 
     let staged = fixture.root.path("replacement-zeroshot");
     fs::copy(env!("CARGO_BIN_EXE_zeroshot"), &staged).assert_value();
-    fs::rename(staged, &fixture.executable).assert_value();
-    let mut deleted = fixture.executable.as_os_str().to_owned();
+    // Linux reports the resolved installation path through /proc.
+    let mut deleted = fs::canonicalize(&fixture.executable)
+        .assert_value()
+        .into_os_string();
     deleted.push(" (deleted)");
+    fs::rename(staged, &fixture.executable).assert_value();
     assert_eq!(
         fs::read_link(format!("/proc/{controller}/exe")).assert_value(),
         PathBuf::from(deleted)
@@ -135,6 +142,47 @@ async fn steer_live_controller_keeps_delivering_after_atomic_executable_replacem
         .assert_value();
     // The verifier's tool call, the continued worker's prompt and the new verifier's prompt.
     assert_eq!(steer["receivedExecutions"], 3);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn steer_node_filters_live_hooks_and_future_prompts_and_keeps_target_metadata() {
+    let fixture = steer_fixture();
+    let run = fixture.submit_detached("steer").await;
+    steer_held(&fixture).await;
+    for node in ["unknown", "Worker", "round", "done"] {
+        let output = fixture.output(&["steer", &run, "--node", node, "denied"], "steer").await;
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("agent"));
+    }
+    assert_eq!(fixture.json(&["vectors", &run], "steer").await["vectors"], json!([]));
+    for (node, text) in [("worker", "worker-only"), ("check", "check-only")] {
+        let receipt = fixture.json(&["steer", &run, "--node", node, text], "steer").await;
+        assert_eq!(receipt["steer"]["node"], node);
+        assert_eq!(receipt["steer"]["mode"], "standing");
+        let full = fixture.json(&["vectors", "show", &run,
+            receipt["steer"]["id"].as_str().assert_value()], "steer").await;
+        assert_eq!(full["node"], node);
+        assert_eq!(full["text"], text);
+    }
+    steer_release(&fixture);
+    fixture.wait_succeeded(&run, "steer").await;
+    let hook = steer_read(&fixture, "steer-tool-worker-1-1-0");
+    assert!(hook.contains("worker-only"));
+    assert!(!hook.contains("check-only"));
+    for iteration in [1, 2] {
+        let prompt = steer_read(&fixture, &format!("steer-prompt-check-{iteration}-1"));
+        assert!(prompt.contains("check-only"));
+        assert!(!prompt.contains("worker-only"));
+        assert!(!steer_read(&fixture, &format!("steer-prompt-worker-{iteration}-1")).contains("check-only"));
+        assert!(!steer_read(&fixture, &format!("steer-tool-check-{iteration}-1-0")).contains("worker-only"));
+    }
+    let status = fixture.json(&["status", &run], "steer").await;
+    let vectors = fixture.json(&["vectors", &run], "steer").await;
+    for (index, node, count) in [(0, "worker", 1), (1, "check", 2)] {
+        assert_eq!(status["steers"][index]["node"], node);
+        assert_eq!(status["steers"][index]["receivedExecutions"], count);
+        assert_eq!(vectors["vectors"][index]["node"], node);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -208,13 +256,19 @@ async fn steer_suspended_successor_keeps_receipts_for_continued_conversations() 
     steer_release(&fixture);
     fixture.wait_suspended(&run).await;
     wait_for_exit(fixture.ready_pid(&run)).await;
-    let b = fixture.json(&["steer", &run, "steer-B"], "steer").await;
+    for node in ["unknown", "round", "done"] {
+        let output = fixture.output(&["steer", &run, "--node", node, "denied"], "steer").await;
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("agent"));
+    }
+    let b = fixture.json(&["steer", &run, "--node", "check", "steer-B"], "steer").await;
+    assert_eq!(b["steer"]["node"], "check");
     assert_eq!(b["steer"]["receivedExecutions"], 0);
     let status = fixture.json(&["status", &run], "steer").await;
     assert_eq!(status["status"]["phase"], "suspended");
-    assert!(status["workspaceRecovery"]["successorRunId"].is_null());
+    assert_eq!(status["currentPartId"], run);
     let next = fixture.json(&["resume", &run], "steer").await;
-    let next = next["runId"].as_str().assert_value();
+    let next = next["currentPartId"].as_str().assert_value();
     fixture.wait_succeeded(next, "steer").await;
     wait_for_exit(fixture.ready_pid(next)).await;
     let check = steer_read(&fixture, "steer-prompt-check-1-1");
@@ -223,21 +277,22 @@ async fn steer_suspended_successor_keeps_receipts_for_continued_conversations() 
     assert!(check.find("steer-A") < check.find("steer-B"));
     let worker = steer_read(&fixture, "steer-prompt-worker-2-1");
     assert!(!worker.contains("steer-A"));
-    assert_eq!(worker.matches("steer-B").count(), 1);
+    assert_eq!(worker.matches("steer-B").count(), 0);
     let launch: Vec<String> =
         serde_json::from_str(&steer_read(&fixture, "steer-launch-worker-2-1")).assert_value();
     assert!(launch.iter().any(|arg| arg == "resume"));
-    let vectors = fixture.json(&["vectors", next], "steer").await;
+    let vectors = fixture.json(&["vectors", &run, "--part", next], "steer").await;
     let entries = vectors["vectors"].as_array().assert_value();
     assert!(entries.iter().any(|v| v["kind"] == "steer_receipt"
-        && v["runId"] == run
+        && v["runId"] == run && v["partId"] == run
         && v["steerId"] == a["steer"]["id"]));
     assert!(entries.iter().any(|v| v["kind"] == "steer_receipt"
-        && v["runId"] == next
+        && v["runId"] == run && v["partId"] == next
         && v["steerId"] == b["steer"]["id"]));
-    let refusal = fixture.output(&["steer", &run, "too late"], "steer").await;
+    let refusal = fixture.output(&["steer", &run, "--part", &run, "too late"], "steer").await;
     assert_eq!(refusal.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&refusal.stderr).contains(next));
+    let error = String::from_utf8_lossy(&refusal.stderr);
+    assert!(error.contains("current") && error.contains(next), "{error}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -264,13 +319,13 @@ async fn steer_restoration_io_fallback_receives_standing_direction_in_fresh_conv
     let home = fixture.harness_environment.get("CODEX_HOME").assert_value();
     fs::write(Path::new(home).join("sessions"), "restore blocker").assert_value();
     let next = fixture.json(&["resume", &run], "steer").await;
-    let next = next["runId"].as_str().assert_value();
+    let next = next["currentPartId"].as_str().assert_value();
     fixture.wait_succeeded(next, "steer").await;
     wait_for_exit(fixture.ready_pid(next)).await;
     let launch: Vec<String> =
         serde_json::from_str(&steer_read(&fixture, "steer-launch-worker-2-1")).assert_value();
     assert!(!launch.iter().any(|arg| arg == "resume"));
-    let logs = fixture.output(&["logs", next], "steer").await;
+    let logs = fixture.output(&["logs", &run, "--part", next], "steer").await;
     assert!(
         String::from_utf8_lossy(&logs.stdout)
             .contains("starts a new conversation: provider conversation storage is unavailable")
@@ -375,7 +430,7 @@ async fn steer_request_answer_continues_conversation_with_only_new_direction() {
             "steer",
         )
         .await;
-    let next = response["runId"].as_str().assert_value();
+    let next = response["currentPartId"].as_str().assert_value();
     fixture.wait_suspended(next).await;
     wait_for_exit(fixture.ready_pid(next)).await;
     let prompt = steer_read(&fixture, "steer-prompt-worker-2-1");
@@ -400,6 +455,12 @@ async fn steer_selected_older_checkpoint_inherits_only_receipts_in_saved_convers
     write_json(&fixture.graph, &graph);
     let run = fixture.submit_detached("steer-old").await;
     steer_held(&fixture).await;
+    for node in ["unknown", "Worker", "round", "done"] {
+        let output = fixture.output(&["steer", &run, "--node", node, "denied"], "steer-old").await;
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("agent"));
+    }
+    assert_eq!(fixture.json(&["vectors", &run], "steer-old").await["vectors"], json!([]));
     fixture
         .json(&["steer", &run, "direction-before-snapshot"], "steer-old")
         .await;
@@ -412,6 +473,10 @@ async fn steer_selected_older_checkpoint_inherits_only_receipts_in_saved_convers
     fixture
         .json(&["steer", &run, "direction-after-snapshot"], "steer-old")
         .await;
+    let targeted = fixture
+        .json(&["steer", &run, "--node", "worker", "node-only-guidance"], "steer-old")
+        .await;
+    assert_eq!(targeted["steer"]["node"], "worker");
     fs::write(fixture.repository.join("steer-release-2"), "go").assert_value();
     wait_for_exit(fixture.ready_pid(&run)).await;
     let status = fixture.json(&["status", &run], "steer-old").await;
@@ -422,6 +487,10 @@ async fn steer_selected_older_checkpoint_inherits_only_receipts_in_saved_convers
     assert!(steer_read(&fixture, "steer-tool-worker-2-1-0").contains("direction-after-snapshot"));
     // The worker's tool call, and both attempts of the verifier whose prompt carried it.
     assert_eq!(status["steers"][1]["receivedExecutions"], 3);
+    assert_eq!(status["steers"][2]["node"], "worker");
+    assert_eq!(status["steers"][2]["receivedExecutions"], 1);
+    assert!(steer_read(&fixture, "steer-tool-worker-2-1-0").contains("node-only-guidance"));
+    assert!(!steer_read(&fixture, "steer-prompt-check-2-1").contains("node-only-guidance"));
     let checkpoints = fixture.json(&["checkpoints", &run], "steer").await;
     let checkpoint = checkpoints["checkpoints"]
         .as_array()
@@ -444,11 +513,14 @@ async fn steer_selected_older_checkpoint_inherits_only_receipts_in_saved_convers
             "steer",
         )
         .await;
-    let next = next["runId"].as_str().assert_value();
+    let next = next["currentPartId"].as_str().assert_value();
     fixture.wait_succeeded(next, "steer").await;
     let prompt = steer_read(&fixture, "steer-prompt-worker-2-1");
     assert!(!prompt.contains("direction-before-snapshot"));
     assert_eq!(prompt.matches("direction-after-snapshot").count(), 1);
+    assert_eq!(prompt.matches("node-only-guidance").count(), 1);
+    assert!(!steer_read(&fixture, "steer-prompt-check-2-1").contains("node-only-guidance"));
+    assert!(!steer_read(&fixture, "steer-tool-check-2-1-0").contains("node-only-guidance"));
     let args: Vec<String> =
         serde_json::from_str(&steer_read(&fixture, "steer-launch-worker-2-1")).assert_value();
     assert!(args.iter().any(|arg| arg == "resume"));
@@ -457,7 +529,7 @@ async fn steer_selected_older_checkpoint_inherits_only_receipts_in_saved_convers
             !steer_read(&fixture, &format!("steer-tool-worker-2-1-{call}")).contains("<steer>")
         );
     }
-    let vectors = fixture.json(&["vectors", next], "steer").await;
+    let vectors = fixture.json(&["vectors", &run, "--part", next], "steer").await;
     let after = status["steers"][1]["id"].as_str().assert_value();
     assert_eq!(
         vectors["vectors"]
@@ -469,4 +541,8 @@ async fn steer_selected_older_checkpoint_inherits_only_receipts_in_saved_convers
         // The three inherited from the failed run, then the restored worker and its verifier.
         5
     );
+    let entries = vectors["vectors"].as_array().assert_value();
+    assert!(entries.iter().any(|v| v["id"] == targeted["steer"]["id"] && v["node"] == "worker"));
+    assert_eq!(entries.iter().filter(|v| v["kind"] == "steer_receipt"
+        && v["steerId"] == targeted["steer"]["id"]).count(), 2);
 }

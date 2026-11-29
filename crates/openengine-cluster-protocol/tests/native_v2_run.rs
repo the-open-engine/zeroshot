@@ -7,6 +7,9 @@ mod json_insert;
 #[path = "support/json_read.rs"]
 mod json_read;
 
+#[path = "native_v2_run/steering_nodes.rs"]
+mod steering_nodes;
+
 use assert_value::AssertValue;
 use openengine_cluster_protocol::{
     ClaudeProvider, CodexProvider, NodeName, ResolvedSource, RunId, RunListParams, RunListResult,
@@ -229,15 +232,20 @@ fn submit_and_list_results_expose_only_public_run_identity_and_status() {
     let run_id = RunId::new("run-1");
     assert_eq!(
         serde_json::to_value(RunSubmitResult {
+            current_part_id: run_id.clone(),
             run_id: run_id.clone()
         })
         .assert_value(),
-        json!({ "runId": "run-1" })
+        json!({ "runId": "run-1", "currentPartId":"run-1" })
     );
 
     let result = RunListResult {
         runs: vec![RunStatusResult {
+            workspace: None,
+            part_id: run_id.clone(),
+            current_part_id: run_id.clone(),
             steering: Default::default(),
+            context_sources: Vec::new(),
             run_id,
             title: RunTitle::new("Protocol contract").assert_value(),
             source: Some(openengine_cluster_testkit::native_v2_source_fixture()),
@@ -262,7 +270,8 @@ fn submit_and_list_results_expose_only_public_run_identity_and_status() {
 fn resume_debug_exposes_connection_names_but_redacts_credentials() {
     let resume: RunResumeParams = serde_json::from_value(json!({
         "runId": "run-1",
-        "successorRunId": "run-2",
+        "partId":"run-1",
+        "successorPartId": "run-2",
         "connections": {
             "provider": {"API_KEY": "connection-secret"}
         },
@@ -346,6 +355,7 @@ fn hundred_worst_case_vector_summaries_fit_hosted_response_bound() {
         },
     };
     let result = RunVectorsResult {
+        part_id: RunId::new("r".repeat(64)),
         run_id: RunId::new("r".repeat(64)),
         vectors: vec![vector.into(); 100],
         next_after: Some(VectorId::new("v".repeat(64)).assert_value()),
@@ -404,6 +414,7 @@ fn hundred_maximum_inbox_rows_fit_the_hosted_response_limit() {
         InboxEntry, InboxListResult, NodeName, RequestState, UnixTimestampMillis,
     };
     let row = InboxEntry {
+        part_id: RunId::new("r".repeat(64)),
         run_id: RunId::new("r".repeat(64)),
         node: NodeName::new("n".repeat(128)).assert_value(),
         created_at: UnixTimestampMillis::new(openengine_cluster_protocol::MAX_SAFE_GENERATION)
@@ -422,4 +433,21 @@ fn hundred_maximum_inbox_rows_fit_the_hosted_response_limit() {
         serde_json::from_slice::<InboxListResult>(&bytes).assert_value(),
         page
     );
+}
+
+#[test]
+fn empty_context_lists_preserve_existing_requests_and_environments() {
+    let expected = submission();
+    let mut value = expected.clone();
+    value["contextSources"] = json!([]);
+    let decoded: openengine_cluster_protocol::RunSubmission =
+        serde_json::from_value(value).assert_value();
+    assert!(decoded.context_sources.is_empty());
+    assert_eq!(serde_json::to_value(decoded).assert_value(), expected);
+    for value in [json!({}), json!({"contextRepositories":[]})] {
+        let environment: openengine_cluster_protocol::RuntimeEnvironment =
+            serde_json::from_value(value).assert_value();
+        assert!(environment.context_repositories.is_empty());
+        assert_eq!(serde_json::to_value(environment).assert_value(), json!({}));
+    }
 }

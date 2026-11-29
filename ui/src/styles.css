@@ -767,6 +767,11 @@ h2 {
   padding-left: 12px;
   border-left: 1px solid var(--hairline);
 }
+/* The divider separates host controls from Add activity; leading the toolbar, they need none. */
+.canvas-host-actions:first-child {
+  padding-left: 0;
+  border-left: 0;
+}
 .flow {
   flex: 1;
   min-height: 0;
@@ -1488,4 +1493,19 @@ h2 {
   max-width: 65%;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.published-files {
+  margin-block: 1rem;
+}
+.published-file {
+  border-top: 1px solid var(--hairline);
+  padding-block: 0.75rem;
+}
+.published-file p {
+  margin-block: 0.25rem;
+  overflow-wrap: anywhere;
+}
+.published-file button {
+  margin-inline-end: 0.5rem;
+  margin-block-start: 0.5rem;
 }

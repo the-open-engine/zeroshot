@@ -11,6 +11,9 @@ use openengine_cluster_protocol::{
 };
 use serde_json::{json, Value};
 
+#[path = "tests/workspaces.rs"]
+mod workspaces;
+
 fn null_verifier(name: &str, worker: &str) -> Value {
     let mut node = null_executable("verifier", name, worker);
     let fields = node.as_object_mut().assert_value_with("verifier fixture");
@@ -129,6 +132,8 @@ fn resolved_source() -> ResolvedSource {
 
 fn submission(graph: GraphSpec, nodes: BTreeMap<NodeName, NodeRuntimeBinding>) -> RunSubmission {
     RunSubmission {
+        workspace: None,
+        context_sources: Vec::new(),
         environment: None,
         title: RunTitle::new("Admission test").assert_value(),
         graph,
@@ -365,6 +370,8 @@ async fn rejects_inconsistent_worker_reuse() {
 async fn admits_bedrock_for_both_harnesses_and_preserves_provider_owned_models() {
     let graph = graph(vec![null_step("work", "agent.work@1"), succeed("done")]);
     let codex_runtime = RunSubmission {
+        workspace: None,
+        context_sources: Vec::new(),
         environment: None,
         title: RunTitle::new("Opaque Codex model").assert_value(),
         graph: graph.clone(),
@@ -512,6 +519,7 @@ mod concurrency;
 
 fn submission_intent(request: &RunSubmission) -> RunSubmissionIntent {
     RunSubmissionIntent {
+        workspace: None,
         environment: request.environment.clone(),
         title: request.title.clone(),
         graph: request.graph.clone(),
@@ -683,29 +691,50 @@ async fn host_selected_harness_registry_controls_profiles_intents_and_run_admiss
 mod source_access;
 
 #[tokio::test]
-async fn scripts_require_a_step_without_instructions() {
+async fn scripts_accept_steps_and_verifiers_without_instructions() {
     let script: NodeRuntimeBinding =
         serde_json::from_value(json!({"kind":"script", "command":["python3"]})).assert_value();
-    let mut plain = null_step("work", "app.work@1");
-    plain.as_object_mut().assert_value().remove("instructions");
-    NativeV2Admission
-        .admit(submission(
-            graph(vec![plain, succeed("done")]),
+    for mut node in [
+        null_step("work", "app.work@1"),
+        null_verifier("work", "app.work@1"),
+    ] {
+        node.as_object_mut().assert_value().remove("instructions");
+        let request = submission(
+            graph(vec![node, succeed("done")]),
             BTreeMap::from([(named("work"), script.clone())]),
-        ))
-        .await
-        .assert_value();
+        );
+        NativeV2Admission
+            .validate_profile(&request.graph, &request.runtime, DeliveryPolicy::Optional)
+            .await
+            .assert_value();
+        NativeV2Admission
+            .validate_intent(&submission_intent(&request), DeliveryPolicy::Optional)
+            .await
+            .assert_value();
+        NativeV2Admission.admit(request).await.assert_value();
+    }
+}
+
+#[tokio::test]
+async fn scripts_reject_instructions_on_steps_and_verifiers() {
+    let script: NodeRuntimeBinding =
+        serde_json::from_value(json!({"kind":"script", "command":["python3"]})).assert_value();
     for node in [
         null_step("work", "app.work@1"),
         null_verifier("work", "app.work@1"),
     ] {
+        let request = submission(
+            graph(vec![node, succeed("done")]),
+            BTreeMap::from([(named("work"), script.clone())]),
+        );
         assert!(matches!(
             NativeV2Admission
-                .admit(submission(
-                    graph(vec![node, succeed("done")]),
-                    BTreeMap::from([(named("work"), script.clone())])
-                ))
+                .validate_profile(&request.graph, &request.runtime, DeliveryPolicy::Optional)
                 .await,
+            Err(NativeV2AdmissionError::InvalidRuntimeBinding { .. })
+        ));
+        assert!(matches!(
+            NativeV2Admission.admit(request).await,
             Err(NativeV2AdmissionError::InvalidRuntimeBinding { .. })
         ));
     }
@@ -723,5 +752,7 @@ mod input_loop_limits;
 #[path = "tests/requests.rs"]
 mod requests;
 
+#[path = "tests/context.rs"]
+mod context;
 #[path = "tests/networks.rs"]
 mod networks_tests;

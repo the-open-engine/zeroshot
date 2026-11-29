@@ -30,6 +30,8 @@ use openengine_cluster_protocol::MAX_DECLARED_ENVIRONMENT_NAMES;
 
 pub(crate) const MAX_AGENT_VERIFIER_ATTEMPTS: u64 = 2;
 
+pub mod profile_expansion;
+
 mod sizes;
 pub use sizes::resolve_runtime_size;
 
@@ -144,6 +146,11 @@ pub struct NativeV2AdmissionContext<'a> {
     pub source: Option<&'a crate::source_code_provider::SourceCodeProviderRegistry>,
     pub delivery_policy: DeliveryPolicy,
     pub run_sizes: Option<&'a openengine_cluster_protocol::TargetRunSizesDiscovery>,
+    /// Host-owned continuation history permits requests after workspace snapshots are disabled.
+    pub checkpointless_requests: bool,
+    /// None preserves local policy. Hosted admission requires explicit opt-out support and
+    /// refuses checkpoint-dependent graph paths even when the host supports opt-out.
+    pub hosted_workspace_checkpoint_opt_out: Option<bool>,
 }
 
 impl<'a> NativeV2AdmissionContext<'a> {
@@ -157,6 +164,8 @@ impl<'a> NativeV2AdmissionContext<'a> {
             source: None,
             delivery_policy,
             run_sizes: None,
+            checkpointless_requests: false,
+            hosted_workspace_checkpoint_opt_out: None,
         }
     }
 
@@ -314,6 +323,13 @@ impl NativeV2Admission {
                 "the target must resolve a concrete run size before admission".to_owned(),
             ));
         }
+        if submission.workspace.is_some()
+            && (submission.source.is_some() || !submission.context_sources.is_empty())
+        {
+            return Err(NativeV2AdmissionError::InvalidEnvironment(
+                "workspace mode rejects repository source and context repositories".into(),
+            ));
+        }
         let RunSubmission {
             title,
             graph,
@@ -321,6 +337,8 @@ impl NativeV2Admission {
             runtime,
             environment,
             source,
+            context_sources,
+            workspace,
             submission_key,
         } = submission;
         let prepared = prepare_submission(
@@ -330,11 +348,18 @@ impl NativeV2Admission {
                 initial_input,
                 runtime,
                 environment,
+                workspace: workspace.clone(),
                 branch: None,
                 submission_key,
             },
             context,
         )?;
+        openengine_cluster_protocol::validate_context_sources(
+            prepared.environment.as_ref(),
+            &context_sources,
+            source.as_ref(),
+        )
+        .map_err(|error| NativeV2AdmissionError::InvalidEnvironment(error.to_string()))?;
         validate_source_delivery_with_registry(source.as_ref(), &prepared.graph, context.source)?;
         comment::resolve_comment_input_at(
             &prepared.graph.root,
@@ -353,6 +378,8 @@ impl NativeV2Admission {
             runtime: prepared.runtime,
             environment: prepared.environment,
             source,
+            context_sources,
+            workspace,
         })
     }
 
@@ -459,9 +486,16 @@ fn prepare_submission(
         initial_input,
         mut runtime,
         environment,
-        branch: _,
+        branch,
+        workspace,
         submission_key: _,
     } = intent;
+    validate_workspace_mode(workspace.as_ref(), &graph, environment.as_ref())?;
+    if workspace.is_some() && branch.is_some() {
+        return Err(NativeV2AdmissionError::InvalidEnvironment(
+            "workspace mode rejects a Git branch".into(),
+        ));
+    }
     validate_run_environment(&runtime, environment.as_ref())?;
     validate_graph_input(&graph, &initial_input)?;
     loop_limits::bind_input_limits(&mut graph.root, &initial_input)?;
@@ -485,6 +519,17 @@ fn prepare_submission(
     })
 }
 
+pub(crate) fn validate_target_environment(
+    environment: Option<&openengine_cluster_protocol::RuntimeEnvironment>,
+) -> Result<(), NativeV2AdmissionError> {
+    if environment.is_some_and(|environment| environment.teardown.is_some()) {
+        return Err(NativeV2AdmissionError::InvalidEnvironment(
+            "environment teardown is only supported for local runs".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn validate_run_environment(
     runtime: &RuntimePlan,
     environment: Option<&openengine_cluster_protocol::RuntimeEnvironment>,
@@ -492,6 +537,14 @@ pub(crate) fn validate_run_environment(
     if let Some(environment) = environment {
         environment
             .validate()
+            .map_err(|error| NativeV2AdmissionError::InvalidEnvironment(error.to_string()))?;
+        environment
+            .validate_context_git_environment(
+                runtime
+                    .nodes()
+                    .values()
+                    .flat_map(|binding| binding.declared_connections().environment_names()),
+            )
             .map_err(|error| NativeV2AdmissionError::InvalidEnvironment(error.to_string()))?;
     }
     validation::validate_declared_environment(runtime, environment)
@@ -692,3 +745,28 @@ fn runtime_role(binding: &NodeRuntimeBinding) -> RuntimeRole {
 }
 
 mod wait;
+
+/// Workspace mode is checked after profile expansion and before any source or allocation work.
+pub fn validate_workspace_mode(
+    workspace: Option<&openengine_cluster_protocol::RunWorkspace>,
+    graph: &GraphSpec,
+    environment: Option<&openengine_cluster_protocol::RuntimeEnvironment>,
+) -> Result<(), NativeV2AdmissionError> {
+    let Some(workspace) = workspace else {
+        return Ok(());
+    };
+    workspace
+        .validate()
+        .map_err(|error| NativeV2AdmissionError::InvalidEnvironment(error.into()))?;
+    if !delivery_capabilities(&graph.root).is_empty() || comment_node(&graph.root).is_some() {
+        return Err(NativeV2AdmissionError::InvalidEnvironment(
+            "workspace mode does not support delivery".into(),
+        ));
+    }
+    if environment.is_some_and(|environment| !environment.context_repositories.is_empty()) {
+        return Err(NativeV2AdmissionError::InvalidEnvironment(
+            "workspace mode rejects contextRepositories".into(),
+        ));
+    }
+    Ok(())
+}

@@ -17,6 +17,12 @@ pub struct HostedWorkspaceRequest<'a> {
     pub run_id: &'a RunId,
     pub workspace: &'a Path,
     pub checkpoint_directory: &'a Path,
+    /// Run-owned mutable input roots outside the checkout. Capture and restore these alongside
+    /// workspace bytes, including Git mode; they never belong to Git staging or publication.
+    pub file_inputs: &'a [std::path::PathBuf],
+    /// Admitted per-run policy. False skips workspace and conversation snapshots, never durable
+    /// run history, final output, comment publications or delivery receipts.
+    pub workspace_checkpoints: bool,
     pub writers: BTreeSet<NodeName>,
 }
 
@@ -48,6 +54,9 @@ pub struct HostedWorkspace {
 /// The host resolves its own authenticated restore selection; callers never supply filesystem
 /// paths or execution history. Restore must preserve the workspace root, finish before returning,
 /// and leave no unowned background process writing into the workspace on cancellation.
+/// Hosts enabling checkpoint opt-out must inspect `HostedWorkspaceRequest::workspace_checkpoints`
+/// and return a metadata-only checkpoint store when false. Such runs cannot suspend or recover;
+/// history and final output storage must remain independent of workspace snapshot storage.
 #[async_trait]
 pub trait HostedWorkspaceStorage: Send + Sync {
     /// Retain acknowledged predecessor receipts before the runtime claims its successor.
@@ -58,6 +67,9 @@ pub trait HostedWorkspaceStorage: Send + Sync {
         state: &crate::native_v2_contract::DeliveryCheckpoint,
     ) -> Result<(), CheckpointError>;
 
+    /// The same run may be prepared again during controller-startup replay of a committed
+    /// file publication. Return its existing checkpoint authority without scheduling agents;
+    /// the controller supplies the frozen ledger history and vectors to `suspend`.
     async fn prepare(
         &self,
         request: HostedWorkspaceRequest<'_>,

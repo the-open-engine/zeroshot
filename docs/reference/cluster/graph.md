@@ -38,8 +38,15 @@ object declares peer communication permissions; omission or `{}` grants none.
 | `par`      | Declared state, non-empty branches, promoted paths, and a tagged join                                                                                      |
 | `loop`     | Declared state, body, optional structured `until`, positive default `maxIterations`, optional `maxIterationsInput`, promoted paths; syntactically do-while |
 | `map`      | Declared state, body, structured array selector `over`, positive concurrent-item limit `maxItems`, promoted paths                                          |
+| `profile`  | Name of a saved run profile in the caller's catalog to expand at submission                                                                                |
 | `succeed`  | Declared output type and structured state-to-output bindings                                                                                               |
-| `fail`     | Finite-enum reason; `unhandled` is reserved for runtime handling of unchecked worker errors                                                                |
+| `fail`     | One reason label. Runtime labels such as `unhandled` are reserved.                                                                                         |
+
+Waiting and asking are verifiers with host-run workers, not separate kinds:
+`builtin.request.wait@1` pauses until a time or for a duration
+([Wait until a time](../../guides/wait.md)), and `builtin.request.ask@1` suspends for a person's
+answer ([Ask a person](../../guides/ask-a-person.md)). Both are refused below `par` or `map`. For
+every building block in one place, see [What a graph is made of](../../concepts/graphs.md).
 
 Parallel joins are `all`, `any`, `quorum { count }`, or `first { when }`. The closed worker error
 channel is `timeout`, `crash`, `malformed`, and `refusal`. Choice reachability/exhaustiveness, loop
@@ -145,6 +152,30 @@ automatic resumption. After usage becomes available,
 [resume the failed run](../../guides/observe-and-control.md#restart-or-resume-a-failed-run) using its
 retained workspace or an available checkpoint.
 
+## Profile imports
+
+Place a node such as `{"kind":"profile","name":"review","profile":"code-review"}` in a local
+profile or inline graph submitted with `zeroshot run`. You can also add the reference in the
+local profile editor. The named profile must already be saved in the local profile store.
+Each submission reads the current definitions of all referenced profiles from one store snapshot.
+The admitted graph and recovery data retain the resolved bodies, so a subsequent edit takes
+effect on the next submission. Imports may nest and may appear inside ordinary groups.
+Admission rejects missing profiles, dependency cycles and expansions that exceed graph bounds.
+All imported profiles must use the parent graph policy. ACP requires profiles without saved-name
+imports. A named hosted target may accept imported **remote saved profiles** when it advertises
+[host-owned saved-profile expansion](../target-runtime.md#saved-profile-imports). Named-target
+inline graphs and local saved profiles with imports remain unsupported.
+
+The imported profile receives its declared input fields from the enclosing state and can
+materialize its usual root defaults. Its own state and graph controls remain scoped to its body.
+It uses the same workspace and run limits as its caller, and its leaves keep their own runtime
+bindings. The run's initial input still supplies input-driven loop limits throughout the expansion.
+
+A `succeed` in the imported body ends that body and then continues in the caller. Existing
+early-exit and cancellation rules apply within the body. Its output payload is the result for
+standalone execution. A `fail` still propagates, and the outer graph authors the run's terminal.
+Resolved graph views include the imported `body` and its `initialInput` schema.
+
 ## Peer networks
 
 `GraphSpec.networks` maps network names to `members` and `publishers` sets. Names use the same
@@ -221,7 +252,7 @@ runtime authority. A policy binding contains one versioned policy reference and 
 ## Closed payload algebra and subtyping
 
 `PayloadType` is tagged by `kind` and is closed over `null`, `boolean`, `integer`, `number`,
-`string`, structural `record`, homogeneous `array`, and finite `enum`. A record maps field names to
+`string`, `filepath`, structural `record`, homogeneous `array`, and finite `enum`. A record maps field names to
 `{ type, required }`. Enum labels are non-empty, unique, sorted, and finite. The algebra contains no
 unions, references, definitions, tuples, custom schema keywords, regex constraints, or arbitrary
 JSON Schema.
@@ -242,6 +273,30 @@ subtype. An optional field of `T` may be absent from `S`; if present, its value 
 target value. A required source field may satisfy an optional target field. An optional source field
 never satisfies a required target field. Extra source fields are allowed. The relation is recursive,
 deterministic, side-effect free, and never delegates to general JSON Schema evaluation.
+
+A `filepath` is a nonempty string naming an existing regular file or folder inside the execution
+workspace or its host-accepted run input location. Submission and request-answer filepath fields
+also accept authorized target selections or private upload handles; admission replaces them with
+run-owned paths. See [file inputs](../target-files.md#run-inputs-and-file-answers).
+Worker and verifier responses validate these paths, including nested fields, through
+the ordinary response correction flow. It has no MIME constraint and is distinct from `string`;
+an ordinary string never triggers filesystem access. Validation alone publishes nothing.
+
+Request verifiers (`builtin.request.ask@1`) and `succeed` nodes accept an optional `artifacts` map:
+
+```json
+{
+  "folder": { "kind": "literal", "path": "report" },
+  "file": { "kind": "binding", "value": { "source": "state", "path": ["reportPath"] } }
+}
+```
+
+Bindings must select `filepath` fields. Literal paths are relative to the working root or absolute
+paths confined to it. At an executed request or outer graph success, the host rechecks every
+selected path before exposing the complete set. A profile's internal success continues its caller
+without publishing. Unselected branches and ordinary node results expose no files. Artifact
+declarations participate in graph identity and saved-profile expansion. See
+[target files](../target-files.md) for capture, access and retention.
 
 ## Production full-graph verification
 
@@ -293,17 +348,18 @@ optional descendants.
 
 The full-graph profile has fixed ceilings:
 
-| Bound                         | Maximum |
-| ----------------------------- | ------: |
-| Graph nodes                   |   4,096 |
-| Graph depth                   |      64 |
-| Guard nodes                   |   4,096 |
-| Assignments per finite check  |  65,536 |
-| Concurrent map items          |  65,536 |
-| Attempts per executable node  |     100 |
-| One-run executable node count |  65,536 |
-| Total loop-body entries       |  65,536 |
-| Run execution concurrency     |  65,536 |
+| Bound                         |   Maximum |
+| ----------------------------- | --------: |
+| Graph nodes                   |     4,096 |
+| Graph depth                   |        64 |
+| Guard nodes                   |     4,096 |
+| Count states per map check    |    65,536 |
+| Search steps per check        | 1,048,576 |
+| Concurrent map items          |    65,536 |
+| Attempts per executable node  |       100 |
+| One-run executable node count |    65,536 |
+| Total loop-body entries       |    65,536 |
+| Run execution concurrency     |    65,536 |
 
 Completed-item replay retains scoped runtime facts and promoted values rather than full caller
 state per item. Probe results are released before decision replay; collections still require every
@@ -327,10 +383,25 @@ Aggregate checks preserve each item's joint outcomes and conditional presence. S
 bodies can complete without executable visits, so analysis assumes no cardinality bound from
 concurrency or leaf-work ceilings. The verifier clips
 joint label counts at the largest queried threshold, so common `k_of_map(..., 1)` checks reach a
-fixed set of states independent of input length. One verification admits at most 65,536 assignment
-states and 8,388,608 count-cell operations. Each assignment transition charges its copied selector
-and count cells before allocation. Excess analysis reports `ceiling_exceeded` at the relevant
-node/guard; there is no user budget or timeout setting.
+fixed set of states independent of input length.
+
+The verifier decides each condition by search, not by listing every combination of how the nodes
+it depends on can end. A check reads only the controls that its condition and their join, loop and
+map rules mention. Labels a check cannot tell apart count as one, and controls no rule connects add
+to the work instead of multiplying it, so another reviewer or signal costs its own size.
+
+Inside one map, the parts of an item that no rule ties together are folded into saturated counts
+separately and meet only in the number of items, so a guard that reads several independent
+reviewers of one map also costs the sum of their sizes. What a rule does tie together is still
+listed jointly, for example the branches of an `any`, `quorum` or `first` join, and so are the
+items of a map nested in another map's item. A part whose states depend on the exact number of
+items for more than 64 items is folded with the rest of its item. Each part may have at most
+65,536 distinct count states.
+
+One check may take 1,048,576 search steps, a backstop far above authored graphs that checks do
+not share. A join lists every set of branches it can complete with, and writing those sets out
+counts toward its steps. A check that passes either bound reports `ceiling_exceeded` at the
+choice, join or guard it was deciding; there is no user budget or timeout setting.
 
 Graph-bearing JSON decoding first checks a fixed 512-container envelope for structural arrays,
 payload nesting and transport wrappers. The graph verifier separately checks authored depth 64.
@@ -354,7 +425,7 @@ within 1,024 bytes: the count is left out when it does not fit, and `.../` repla
 segments that do not fit:
 
 ```text
-graph verification rejected the graph at root/`run`/children[1]/`check`/branches: control analysis exceeds 65536 states or 8388608 count-cell work units (and 1 more diagnostic)
+graph verification rejected the graph at root/`run`/children[1]/`check`/branches: control analysis of this condition exceeds 65536 count states or 1048576 search steps (and 1 more diagnostic)
 ```
 
 `StructuralBounds` carries a termination witness, a positive executable-visit upper limit,
@@ -377,8 +448,9 @@ material are deliberately unrepresentable.
 
 ## Canonical compiled IR and identity
 
-`CompiledGraphIr` contains the profile, initial input type, policy binding, root, and proven
-structural bounds. Canonical bytes are compact UTF-8 JSON after these transformations:
+`CompiledGraphIr` contains the profile, initial input type, policy binding, root, proven
+structural bounds, and any peer networks. Canonical bytes are compact UTF-8 JSON after these
+transformations:
 
 - object/map keys, record fields, bindings, signal names, enum labels, policy/set-like collections,
   promoted paths, and other semantically unordered collections are sorted; binding and `k_of_n`
@@ -387,14 +459,14 @@ structural bounds. Canonical bytes are compact UTF-8 JSON after these transforma
 - parallel branches are sorted by stable node name;
 - sequence child order, choice branch order, loop/map body structure, and every semantic order are
   preserved;
-- optional/default fields are serialized explicitly;
+- optional/default fields are serialized explicitly, with an empty network map omitted;
 - floats and non-finite values are absent from and rejected by the closed IR algebra.
 
 `GraphIdentity` is lowercase hexadecimal SHA-256 over exactly those canonical bytes. Equivalent IR
 built with different map, set, guard, binding-order, or parallel insertion order has the same
 identity. Changing semantic sequence order, authored instructions, a payload type, bound, worker
-reference, policy reference, binding content or multiplicity, or `k_of_n` selector multiplicity
-changes the identity.
+reference, policy reference, binding content or multiplicity, `k_of_n` selector multiplicity, or
+peer network membership or publishing permissions changes the identity.
 
 ## Generated conformance vectors
 

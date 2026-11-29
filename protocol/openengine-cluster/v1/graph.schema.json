@@ -24,6 +24,45 @@
       ],
       "type": "object"
     },
+    "ArtifactPath": {
+      "description": "An explicitly published workspace path. Bindings require the distinct filepath type.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "literal",
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "binding",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/DataSelector"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "ArtifactProducer": {
       "additionalProperties": false,
       "properties": {
@@ -406,6 +445,16 @@
         {
           "additionalProperties": false,
           "properties": {
+            "artifacts": {
+              "additionalProperties": false,
+              "description": "Files exposed only by builtin.request.ask@1. Ordinary verifiers cannot publish.",
+              "patternProperties": {
+                "^[A-Za-z_][A-Za-z0-9_.-]*$": {
+                  "$ref": "#/$defs/ArtifactPath"
+                }
+              },
+              "type": "object"
+            },
             "attempts": {
               "maximum": 9007199254740991,
               "minimum": 1,
@@ -775,7 +824,65 @@
         },
         {
           "additionalProperties": false,
+          "description": "A saved profile reference. The submitter fills the body and input schema when linking.",
           "properties": {
+            "body": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/GraphNode"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "initialInput": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PayloadType"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "kind": {
+              "const": "profile",
+              "type": "string"
+            },
+            "name": {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$",
+              "type": "string"
+            },
+            "profile": {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "name",
+            "profile"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "artifacts": {
+              "additionalProperties": false,
+              "description": "Files exposed only when this success terminates the outer graph.",
+              "patternProperties": {
+                "^[A-Za-z_][A-Za-z0-9_.-]*$": {
+                  "$ref": "#/$defs/ArtifactPath"
+                }
+              },
+              "type": "object"
+            },
             "bindings": {
               "items": {
                 "$ref": "#/$defs/InputBinding"
@@ -820,7 +927,7 @@
             "reason": {
               "maxLength": 128,
               "minLength": 1,
-              "pattern": "^(?!(?:unhandled|runtime_failed|runtime_lost|environment_setup_failed|environment_startup_failed|environment_preparation_timeout)$)[A-Za-z_][A-Za-z0-9_.-]*$",
+              "pattern": "^(?!(?:unhandled|runtime_failed|runtime_lost|environment_setup_failed|environment_startup_failed|environment_preparation_timeout|context_checkout_unavailable)$)[A-Za-z_][A-Za-z0-9_.-]*$",
               "type": "string"
             }
           },
@@ -1250,6 +1357,19 @@
           "properties": {
             "kind": {
               "const": "string",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "filepath",
               "type": "string"
             }
           },

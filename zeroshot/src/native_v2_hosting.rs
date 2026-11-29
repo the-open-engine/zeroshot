@@ -26,15 +26,18 @@ pub use workspaces::{
 pub use delivery_validation::{HostedDeliveryValidationFactory, HostedDeliveryValidationRequest};
 
 #[cfg(test)]
+mod input_size_tests;
+#[cfg(test)]
 mod tests;
 
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use openengine_cluster_protocol::{
-    RunSize, RunSizeDescriptor, RunSubmitParams, RuntimePlan, TargetRunSizesDiscovery,
+    RunId, RunSize, RunSizeDescriptor, RunSubmission, RunSubmitParams, RuntimePlan,
+    TargetRunSizesDiscovery,
 };
 use thiserror::Error;
 
@@ -79,7 +82,7 @@ pub(crate) fn materialize_contained_provider_access_with_registry(
     materialize_provider_access_with_registry(runtime, ProviderAccessPlacement::Contained, registry)
 }
 
-/// Composes the production target around exact sourceful run requests.
+/// Composes repository and explicitly source-free workspace runs through ordinary allocation.
 pub async fn build_production_target_authority(
     config: ProductionHostingConfig,
 ) -> Result<NativeV2TargetAuthority, ProductionHostingError> {
@@ -99,6 +102,11 @@ pub async fn build_production_target_authority(
 /// Host-owned non-secret capabilities used to compose one installed target.
 #[derive(Clone)]
 pub struct ProductionHostingConfig {
+    /// Authenticated store for both managed breakpoint capture and post-restart receipt lookup.
+    pub file_store: Option<(
+        Arc<dyn crate::native_v2_files::publication::ManagedPublicationStore>,
+        openengine_cluster_server::identity::ConnectionIdentity,
+    )>,
     /// User-facing size choices. Private capsules retain sizes already admitted by their host.
     pub run_sizes: Option<TargetRunSizesDiscovery>,
     /// Optional host facts sampled for each agent execution, including resumed attempts.
@@ -110,6 +118,12 @@ pub struct ProductionHostingConfig {
     /// Private diagnostics collection; the host owns the receiver and durable storage.
     pub operator_diagnostic_output: Option<OperatorDiagnosticOutput>,
     pub workspace_storage: Option<Arc<dyn HostedWorkspaceStorage>>,
+    /// Authenticated file store used to freeze managed workspace inputs before acknowledgement.
+    pub workspace_files: Option<crate::native_v2_files::WorkspaceFiles>,
+    /// Allow per-run workspace checkpoint opt-out with host-owned storage. Defaults to false.
+    /// The storage callback must honor `HostedWorkspaceRequest::workspace_checkpoints` while
+    /// retaining durable histories and delivery state independently of workspace snapshots.
+    pub workspace_checkpoint_opt_out: bool,
     /// Enables wait, suspension and vectors together for host-owned storage. The store must
     /// publish suspended history and vectors before returning its checkpoint acknowledgement.
     pub suspension: Option<crate::native_v2_wait::WaitPolicy>,
@@ -132,6 +146,21 @@ pub struct ProductionHostingConfig {
     pub process_pool: HostedProcessPool,
 }
 
+impl ProductionHostingConfig {
+    pub(crate) fn file_publisher(
+        &self,
+        workspace: &Path,
+    ) -> Option<Arc<dyn crate::native_v2_files::publication::RunFilePublisher>> {
+        self.file_store.as_ref().map(|(store, identity)| {
+            Arc::new(crate::native_v2_files::publication::ManagedFilePublisher {
+                workspace: workspace.to_owned(),
+                store: store.clone(),
+                identity: identity.clone(),
+            }) as Arc<dyn crate::native_v2_files::publication::RunFilePublisher>
+        })
+    }
+}
+
 impl fmt::Debug for ProductionHostingConfig {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
@@ -150,6 +179,8 @@ impl fmt::Debug for ProductionHostingConfig {
 pub struct ProductionTargetControllerFactory {
     config: Arc<ProductionHostingConfig>,
     operator_diagnostics: Arc<OperatorDiagnosticStore>,
+    // Keep freezing and confirmed refusal cleanup atomic with respect to same-key retries.
+    workspace_admission: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl ProductionTargetControllerFactory {
@@ -161,6 +192,7 @@ impl ProductionTargetControllerFactory {
         Self {
             config: Arc::new(config),
             operator_diagnostics,
+            workspace_admission: Arc::new(tokio::sync::Mutex::new(())),
         }
     }
 
@@ -186,7 +218,8 @@ impl ProductionTargetControllerFactory {
         )
         .await
         .map_err(|_| ProductionHostingError::Controller)?
-        .with_operator_diagnostics(self.operator_diagnostics.clone());
+        .with_operator_diagnostics(self.operator_diagnostics.clone())
+        .with_hosted_workspace_checkpoint_opt_out(self.supports_workspace_checkpoint_opt_out());
         if let Some(catalog) = &self.config.run_sizes {
             controller = controller.with_run_sizes(catalog.clone());
         }
@@ -262,6 +295,14 @@ impl TargetControllerFactory for ProductionTargetControllerFactory {
         true
     }
 
+    fn supports_workspace_checkpoint_opt_out(&self) -> bool {
+        self.config.workspace_checkpoint_opt_out && self.config.workspace_storage.is_some()
+    }
+
+    fn supports_run_workspaces(&self) -> bool {
+        true
+    }
+
     fn supports_git_transport(&self) -> bool {
         true
     }
@@ -277,6 +318,106 @@ impl TargetControllerFactory for ProductionTargetControllerFactory {
         controller: &NativeV2PlatformController,
         request: TargetRunRequest,
     ) -> Result<TargetRunReceipt, TargetAuthorityError> {
+        let uploads = request.submission.initial_input.clone();
+        let schema = request.submission.graph.initial_input.clone();
+        let result = self.submit_prepared_with_files(controller, request).await;
+        if let Some(files) = &self.config.workspace_files {
+            let _ = files.release_staged_inputs(&schema, &uploads);
+        }
+        result
+    }
+}
+
+impl ProductionTargetControllerFactory {
+    fn prepare_submission_files(
+        &self,
+        request: &mut TargetRunRequest,
+    ) -> Result<(), TargetAuthorityError> {
+        if request.submission.workspace.is_some()
+            && (request.github_token.is_some()
+                || request.git_credentials.is_some()
+                || request.commit_identity.is_some()
+                || request.commit_co_author.is_some()
+                || request
+                    .connection_resolver
+                    .as_ref()
+                    .is_some_and(|resolver| resolver.source_connection.is_some()))
+        {
+            return Err(TargetAuthorityError::invalid(
+                "workspace mode rejects Git source credentials and commit identities",
+            ));
+        }
+        prepare_contained_submission(
+            &mut request.submission,
+            self.supports_workspace_checkpoint_opt_out(),
+        )?;
+        Ok(())
+    }
+
+    fn project_submission_files(
+        &self,
+        run_id: &RunId,
+        submission: &mut RunSubmission,
+    ) -> Result<serde_json::Value, TargetAuthorityError> {
+        let original_input = submission.initial_input.clone();
+        if let Some(files) = &self.config.workspace_files {
+            submission.initial_input = files
+                .project_input_value(&crate::native_v2_files::inputs::InputAdmission {
+                    run_id,
+                    owner: run_id,
+                    key: &submission.submission_key,
+                    schema: &submission.graph.initial_input,
+                    value: &original_input,
+                    local_root: None,
+                })
+                .map_err(|error| TargetAuthorityError::invalid(error.to_string()))?;
+        } else {
+            crate::native_v2_files::inputs::visit(
+                &submission.graph.initial_input,
+                &mut submission.initial_input,
+                "",
+                &mut |_, _| Err("this host has no authenticated input file store".to_owned()),
+            )
+            .map_err(TargetAuthorityError::invalid)?;
+        }
+        Ok(original_input)
+    }
+
+    fn freeze_submission_files(
+        &self,
+        run_id: RunId,
+        submission: &mut RunSubmission,
+        original_input: &serde_json::Value,
+    ) -> Result<RunId, TargetAuthorityError> {
+        let accepted = if let Some(files) = &self.config.workspace_files {
+            let frozen = files
+                .freeze_file_inputs(crate::native_v2_files::inputs::InputAdmission {
+                    run_id: &run_id,
+                    owner: &run_id,
+                    key: &submission.submission_key,
+                    schema: &submission.graph.initial_input,
+                    value: original_input,
+                    local_root: None,
+                })
+                .map_err(|error| TargetAuthorityError::invalid(error.to_string()))?;
+            files
+                .release_staged_inputs(&submission.graph.initial_input, original_input)
+                .map_err(|_| TargetAuthorityError::unavailable("upload release failed"))?;
+            submission.initial_input = frozen.value;
+            frozen.run_id
+        } else {
+            run_id
+        };
+        Ok(accepted)
+    }
+
+    async fn submit_prepared_with_files(
+        &self,
+        controller: &NativeV2PlatformController,
+        request: TargetRunRequest,
+    ) -> Result<TargetRunReceipt, TargetAuthorityError> {
+        let mut request = request;
+        self.prepare_submission_files(&mut request)?;
         let TargetRunRequest {
             run_id,
             mut submission,
@@ -287,7 +428,13 @@ impl TargetControllerFactory for ProductionTargetControllerFactory {
             commit_identity,
             commit_co_author,
         } = request;
-        prepare_contained_submission(&mut submission)?;
+        let workspace_files = self.config.workspace_files.as_ref();
+        let _workspace_admission = if workspace_files.is_some() {
+            Some(self.workspace_admission.lock().await)
+        } else {
+            None
+        };
+        let original_input = self.project_submission_files(&run_id, &mut submission)?;
         let digest = submission_digest(&submission)
             .map_err(|error| TargetAuthorityError::invalid(error.to_string()))?;
         if let Some(receipt) = controller
@@ -296,20 +443,87 @@ impl TargetControllerFactory for ProductionTargetControllerFactory {
             .map_err(project_platform_error)?
         {
             return Ok(TargetRunReceipt {
+                current_part_id: receipt.run_id.clone(),
                 run_id: receipt.run_id,
             });
         }
-        let environment = match connection_resolver {
-            Some(wire) => {
-                let resolution = build_connection_resolver(run_id.clone(), wire)?;
-                RunEnvironment::with_resolver_for_submission(&submission, connections, resolution)
+        controller
+            .require_unused_run_id(&run_id)
+            .await
+            .map_err(project_platform_error)?;
+        let run_id = self.freeze_submission_files(run_id, &mut submission, &original_input)?;
+        let run_id = if let Some(workspace) = &submission.workspace {
+            if let Some(files) = &self.config.workspace_files {
+                let files = files.clone();
+                let workspace = workspace.clone();
+                let key = submission.submission_key.clone();
+                let seed_run = run_id.clone();
+                let frozen = tokio::task::spawn_blocking(move || {
+                    files.freeze(crate::native_v2_files::FreezeWorkspace {
+                        run_id: &seed_run,
+                        submission_key: &key,
+                        workspace: &workspace,
+                        local_root: None,
+                    })
+                })
+                .await
+                .map_err(|_| {
+                    TargetAuthorityError::unavailable("workspace input preparation failed")
+                })?
+                .map_err(|error| TargetAuthorityError::invalid(error.to_string()));
+                match frozen {
+                    Ok(id) => id,
+                    Err(error) => {
+                        if let Some(files) = workspace_files {
+                            let _ = files.release_file_input_part(&run_id);
+                        }
+                        return Err(error);
+                    }
+                }
+            } else if workspace.seeds.is_empty() {
+                run_id
+            } else {
+                return Err(TargetAuthorityError::invalid(
+                    "this host has no authenticated workspace file store",
+                ));
             }
-            None => RunEnvironment::exact_for_submission(&submission, connections),
-        }
-        .map_err(|error| TargetAuthorityError::invalid(error.to_string()))?;
+        } else {
+            run_id
+        };
+        let environment = (|| {
+            match connection_resolver {
+                Some(wire) => {
+                    let resolution = build_connection_resolver(run_id.clone(), wire)?;
+                    RunEnvironment::with_resolver_for_submission(
+                        &submission,
+                        connections,
+                        resolution,
+                    )
+                }
+                None => RunEnvironment::exact_for_submission(&submission, connections),
+            }
+            .map_err(|error| TargetAuthorityError::invalid(error.to_string()))
+        })();
+        let environment = match environment {
+            Ok(environment) => environment,
+            Err(error) => {
+                if let Some(files) = workspace_files {
+                    files.release_file_inputs(&run_id).map_err(|_| {
+                        TargetAuthorityError::unavailable("file input release failed")
+                    })?;
+                    files.release(&run_id).map_err(|_| {
+                        TargetAuthorityError::unavailable("workspace input release failed")
+                    })?;
+                }
+                return Err(error);
+            }
+        };
         let receipt = controller
             .submit_with_exact_environment_and_source_credentials(
-                RunSubmitParams { run_id, submission },
+                RunSubmitParams {
+                    run_id: run_id.clone(),
+                    submission,
+                },
                 environment,
                 crate::native_v2_platform::RunSourceCredentials {
                     github_token,
@@ -318,9 +532,32 @@ impl TargetControllerFactory for ProductionTargetControllerFactory {
                     commit_co_author,
                 },
             )
-            .await
-            .map_err(project_platform_error)?;
+            .await;
+        // These refusals precede durable acceptance. Ambiguous storage/runtime failures retain
+        // pins so that lost-ack replay and accepted-run recovery never depend on mutable inputs.
+        if let Err(
+            crate::native_v2_platform::NativeV2PlatformError::Admission(_)
+            | crate::native_v2_platform::NativeV2PlatformError::Environment(_)
+            | crate::native_v2_platform::NativeV2PlatformError::PreparationTimeout
+            | crate::native_v2_platform::NativeV2PlatformError::InvalidRequest(_)
+            | crate::native_v2_platform::NativeV2PlatformError::Ledger(
+                crate::v2_run_ledger::RunLedgerError::RunIdConflict
+                | crate::v2_run_ledger::RunLedgerError::SubmissionConflict { .. }
+                | crate::v2_run_ledger::RunLedgerError::AdmittedRunTooLarge { .. },
+            ),
+        ) = &receipt
+            && let Some(files) = workspace_files
+        {
+            files
+                .release(&run_id)
+                .map_err(|_| TargetAuthorityError::unavailable("workspace input release failed"))?;
+            files
+                .release_file_inputs(&run_id)
+                .map_err(|_| TargetAuthorityError::unavailable("file input release failed"))?;
+        }
+        let receipt = receipt.map_err(project_platform_error)?;
         Ok(TargetRunReceipt {
+            current_part_id: receipt.run_id.clone(),
             run_id: receipt.run_id,
         })
     }
@@ -328,23 +565,76 @@ impl TargetControllerFactory for ProductionTargetControllerFactory {
 
 fn prepare_contained_submission(
     submission: &mut openengine_cluster_protocol::RunSubmission,
+    workspace_checkpoint_opt_out: bool,
 ) -> Result<(), TargetAuthorityError> {
-    if !submission.runtime.workspace_checkpoints {
-        return Err(TargetAuthorityError::invalid(
-            "this target does not support disabling workspace checkpoints",
-        ));
+    crate::native_v2_admission::validate_target_environment(submission.environment.as_ref())
+        .map_err(|error| TargetAuthorityError::invalid(error.to_string()))?;
+    validate_contained_runtime(&submission.runtime, workspace_checkpoint_opt_out)?;
+    crate::native_v2_admission::validate_workspace_mode(
+        submission.workspace.as_ref(),
+        &submission.graph,
+        submission.environment.as_ref(),
+    )
+    .map_err(|error| TargetAuthorityError::invalid(error.to_string()))?;
+    if let Some(workspace) = &submission.workspace {
+        if workspace.is_in_place()
+            || workspace.copy_root
+            || workspace.local_directory.is_some()
+            || submission.source.is_some()
+            || !submission.context_sources.is_empty()
+        {
+            return Err(TargetAuthorityError::invalid(
+                "target workspace mode requires managed placement without a Git source or local copyRoot",
+            ));
+        }
     }
-    if submission.source.is_none() {
+    if submission.source.is_none() && submission.workspace.is_none() {
         return Err(TargetAuthorityError::invalid(
             "contained runs require a resolved Git source",
         ));
     }
-    crate::harnesses::HarnessRegistry::core()
-        .validate_runtime(&submission.runtime)
-        .map_err(|error| TargetAuthorityError::invalid(error.to_string()))?;
     crate::native_v2_admission::materialize_delivery_access(submission)
         .map_err(|error| TargetAuthorityError::invalid(error.to_string()))?;
     materialize_contained_provider_access(&mut submission.runtime)
+        .map_err(|error| TargetAuthorityError::invalid(error.to_string()))
+}
+
+fn validate_contained_runtime(
+    runtime: &RuntimePlan,
+    workspace_checkpoint_opt_out: bool,
+) -> Result<(), TargetAuthorityError> {
+    if !runtime.workspace_checkpoints && !workspace_checkpoint_opt_out {
+        return Err(TargetAuthorityError::invalid(
+            "this target does not support disabling workspace checkpoints",
+        ));
+    }
+    if runtime.nodes().values().any(|binding| {
+        matches!(
+            binding,
+            openengine_cluster_protocol::NodeRuntimeBinding::Script { .. }
+        )
+    }) {
+        return Err(TargetAuthorityError::invalid(
+            "script bindings currently require local execution",
+        ));
+    }
+    crate::harnesses::HarnessRegistry::core()
+        .validate_runtime(runtime)
+        .map_err(|error| TargetAuthorityError::invalid(error.to_string()))
+}
+
+pub(crate) fn prepare_contained_resume_runtime(
+    runtime: &mut openengine_cluster_protocol::RunResumeRuntime,
+    workspace_checkpoint_opt_out: bool,
+) -> Result<(), TargetAuthorityError> {
+    let plan = match runtime {
+        openengine_cluster_protocol::RunResumeRuntime::Exact { runtime } => runtime.clone(),
+        openengine_cluster_protocol::RunResumeRuntime::Uniform { runtime } => {
+            runtime.clone().into_runtime_plan(Default::default())
+        }
+    };
+    validate_contained_runtime(&plan, workspace_checkpoint_opt_out)?;
+    crate::native_v2_runtime_config::materialize_access(runtime, ProviderAccessPlacement::Contained)
         .map_err(|error| TargetAuthorityError::invalid(error.to_string()))
 }
 
@@ -354,7 +644,7 @@ fn project_platform_error(error: NativeV2PlatformError) -> TargetAuthorityError 
         NativeV2PlatformError::Admission(_)
         | NativeV2PlatformError::Environment(_)
         | NativeV2PlatformError::SubmissionIdentity
-        | NativeV2PlatformError::Ledger(RunLedgerError::AdmittedRunTooLarge) => {
+        | NativeV2PlatformError::Ledger(RunLedgerError::AdmittedRunTooLarge { .. }) => {
             TargetAuthorityError::invalid(message)
         }
         NativeV2PlatformError::Ledger(
@@ -471,12 +761,15 @@ fn set_traversable_directory(_path: &std::path::Path) -> Result<(), std::io::Err
 impl Default for ProductionHostingConfig {
     fn default() -> Self {
         Self {
+            file_store: None,
             run_sizes: None,
             agent_context: None,
             memory_storage: None,
             memory_backend: None,
             operator_diagnostic_output: None,
             workspace_storage: None,
+            workspace_files: None,
+            workspace_checkpoint_opt_out: false,
             suspension: None,
             request_ask: false,
             delivery_validation: None,

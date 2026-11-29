@@ -21,15 +21,45 @@ impl LocalCliBackend {
         &self,
         id: &RunId,
     ) -> Result<(PortableControllerPaths, File), NativeV2CliError> {
-        let paths = self.existing_run_paths(id)?;
-        let directory =
-            crate::execution::platform::open_directory(paths.storage()).map_err(local_io)?;
-        if !require_existing_ledger(&paths.ledger()).map_err(local_io)? {
-            return Err(NativeV2CliError::RunNotFound {
-                run_id: id.as_str().to_owned(),
-            });
-        }
+        let (paths, directory) = self.recorded_directory(id)?;
+        require_run_ledger(&paths, id)?;
         Ok((paths, directory))
+    }
+
+    pub(super) fn recorded_directory(
+        &self,
+        id: &RunId,
+    ) -> Result<(PortableControllerPaths, File), NativeV2CliError> {
+        let paths = PortableControllerPaths::new(self.run_storage(id)?);
+        let directory =
+            crate::execution::platform::open_directory(paths.storage()).map_err(|error| {
+                if error.kind() == std::io::ErrorKind::NotFound {
+                    NativeV2CliError::RunNotFound {
+                        run_id: id.as_str().to_owned(),
+                    }
+                } else {
+                    local_io(error)
+                }
+            })?;
+        Ok((paths, directory))
+    }
+
+    pub(super) fn report_runtime_failure(&self, id: &RunId) {
+        // Validate and retain the same directory boundary as ledger inspection, but do not
+        // require a readable ledger to report why the controller failed.
+        let Ok((paths, _directory)) = self.recorded_directory(id) else {
+            return;
+        };
+        if let Some(report) =
+            crate::native_v2_portable_controller::process::read_runtime_failure(&paths)
+        {
+            use std::io::Write;
+            let _ = writeln!(
+                std::io::stderr(),
+                "zeroshot: run {} controller failure: {report}",
+                id.as_str()
+            );
+        }
     }
 
     // Control fast paths require a durable terminal, not a live runtime-failure projection.
@@ -37,7 +67,7 @@ impl LocalCliBackend {
         &self,
         params: RunStatusParams,
     ) -> Result<RunStatusResult, NativeV2CliError> {
-        let (paths, _directory) = self.recorded_storage(&params.run_id)?;
+        let (paths, _directory) = self.recorded_directory(&params.run_id)?;
         Ok(read_ledger(&paths, &params.run_id).await?.1)
     }
 
@@ -47,7 +77,7 @@ impl LocalCliBackend {
         timeout: Duration,
     ) -> Result<Inspection, NativeV2CliError> {
         let deadline = Instant::now() + timeout;
-        let (paths, _directory) = self.recorded_storage(id)?;
+        let (paths, _directory) = self.recorded_directory(id)?;
         let (observation, mut status) = match read_ledger(&paths, id).await {
             Ok(recorded) => recorded,
             // A controller that still answers reports what its ledger cannot, such as a runtime
@@ -91,9 +121,7 @@ impl LocalCliBackend {
                 } => {
                     // The controller may have committed its terminal while the probe was in
                     // flight. Durable completion wins over an availability observation.
-                    if let Ok(current) = observation
-                        .status(RunStatusParams { run_id: id.clone() })
-                        .await
+                    if let Ok(current) = observation.status(RunStatusParams::new(id.clone())).await
                     {
                         status = current;
                     }
@@ -137,6 +165,7 @@ impl LocalCliBackend {
             }
             Inspection::Recorded(observation, status) => (observation, status),
         };
+        let family = params.part_id.is_none().then(|| self.clone());
         let (_, mut replay) = observation.watch(params).await.map_err(local_error)?;
         Ok(ChannelSubscription::recorded(move |sender| async move {
             let result = async {
@@ -153,7 +182,7 @@ impl LocalCliBackend {
                         return Ok(());
                     }
                 }
-                finish_recorded(&sender, &status).await
+                finish_recorded(&sender, &status, family.as_ref()).await
             }
             .await;
             if let Err(error) = result {
@@ -180,6 +209,7 @@ impl LocalCliBackend {
             }
             Inspection::Recorded(observation, status) => (observation, status),
         };
+        let family = params.part_id.is_none().then(|| self.clone());
         let (_, mut replay) = observation.logs(params).await.map_err(local_error)?;
         Ok(ChannelSubscription::recorded(move |sender| async move {
             let result = async {
@@ -196,7 +226,7 @@ impl LocalCliBackend {
                         return Ok(());
                     }
                 }
-                finish_recorded(&sender, &status).await
+                finish_recorded(&sender, &status, family.as_ref()).await
             }
             .await;
             if let Err(error) = result {
@@ -217,7 +247,7 @@ impl LocalCliBackend {
                 return controller_request(
                     &params.run_id.clone(),
                     "attach",
-                    spawn_attach(transport, params).established(),
+                    spawn_attach(transport, params, None).established(),
                 )
                 .await;
             }
@@ -231,6 +261,7 @@ impl LocalCliBackend {
         }
         let (_, mut replay) = observation
             .logs(RunLogsParams {
+                part_id: None,
                 run_id: params.run_id.clone(),
                 from_cursor: None,
                 execution: Some(params.execution.clone()),
@@ -246,6 +277,7 @@ impl LocalCliBackend {
                 {
                     let event = RunAttachEventNotification {
                         subscription_id: log.subscription_id,
+                        part_id: params.run_id.clone(),
                         run_id: params.run_id.clone(),
                         execution: params.execution.clone(),
                         event: openengine_cluster_protocol::AgentAttachEvent::Output {
@@ -263,7 +295,7 @@ impl LocalCliBackend {
                         return Ok(());
                     }
                 }
-                finish_recorded(&sender, &status).await
+                finish_recorded(&sender, &status, None).await
             }
             .await;
             if let Err(error) = result {
@@ -272,10 +304,108 @@ impl LocalCliBackend {
         }))
     }
 
+    /// Shared eligibility checks keep inspection's boolean and resume's diagnostic in agreement.
+    pub(super) async fn recovery_workspace_refusal(
+        &self,
+        status: &RunStatusResult,
+        document: &LocalRecoveryDocument,
+    ) -> Result<Option<String>, NativeV2CliError> {
+        let failed = matches!(
+            status.status,
+            openengine_cluster_protocol::RunStatus::Finished {
+                terminal_result: TerminalResult::Failed { .. },
+                ..
+            }
+        );
+        let loss_observed = status.controller.as_ref().is_some_and(|observation| {
+            observation.state == openengine_cluster_protocol::ControllerState::Lost
+        });
+        let suspended = match &status.status {
+            openengine_cluster_protocol::RunStatus::Suspended { suspension, .. } => suspension
+                .due_at()
+                .is_none_or(|due| crate::native_v2_runner::current_timestamp() >= due),
+            _ => false,
+        };
+        let stopped_suspension = if matches!(
+            &status.status,
+            openengine_cluster_protocol::RunStatus::Finished {
+                terminal_result: TerminalResult::Failed { reason, .. }, ..
+            } if reason.as_str() == "force_stopped"
+        ) {
+            let ledger =
+                SqliteRunLedger::open_read_only(self.existing_run_paths(&status.run_id)?.ledger())
+                    .map_err(local_error)?;
+            ledger
+                .get(&status.run_id)
+                .await
+                .map_err(local_error)?
+                .is_some_and(|run| run.snapshot.suspension.is_some())
+        } else {
+            false
+        };
+        if stopped_suspension {
+            return Ok(Some("its suspension was force-stopped".to_owned()));
+        }
+        if !(failed || suspended || loss_observed) {
+            use openengine_cluster_protocol::RunStatus;
+            return Ok(Some(match &status.status {
+                RunStatus::Admitted {} => "it has not started".to_owned(),
+                RunStatus::Running { .. } => "it is still running".to_owned(),
+                RunStatus::Stopping { .. } => "it is still stopping".to_owned(),
+                RunStatus::Finished { .. } => "it succeeded".to_owned(),
+                RunStatus::Suspended { suspension, .. } => match suspension.due_at() {
+                    Some(due) => format!("its wait is due at {}", due.get()),
+                    None => "it is not ready to continue".to_owned(),
+                },
+            }));
+        }
+        let workspace = document.workspace.display();
+        match std::fs::metadata(&document.workspace) {
+            Ok(metadata) if metadata.is_dir() => {}
+            Ok(_) => {
+                return Ok(Some(format!(
+                    "its workspace path {workspace} is not a folder"
+                )));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                let hint = if document
+                    .submission
+                    .workspace
+                    .as_ref()
+                    .is_some_and(|workspace| workspace.is_in_place())
+                {
+                    "; make the original folder available at that path, then resume with its current contents; in-place runs never snapshot or restore the folder".to_owned()
+                } else if matches!(status.status, RunStatus::Suspended { .. }) {
+                    "; restore the original workspace at that path before resuming; \
+                     suspended runs do not support checkpoint restoration"
+                        .to_owned()
+                } else if document.workspace_checkpoints_enabled() {
+                    format!(
+                        "; to restore a checkpoint, \
+                     create a new empty folder at that path, then run `zeroshot resume {} \
+                     --from-checkpoint CHECKPOINT_ID --discard-workspace-changes`",
+                        status.run_id.as_str()
+                    )
+                } else {
+                    String::new()
+                };
+                return Ok(Some(format!(
+                    "its workspace folder {workspace} no longer exists{hint}"
+                )));
+            }
+            Err(error) => {
+                return Ok(Some(format!(
+                    "its workspace folder {workspace} could not be accessed: {error}"
+                )));
+            }
+        }
+        self.recovery_workspace_claim_refusal(&status.run_id)
+    }
+
     /// Explicit controls may recover a confirmed dead controller. Inspection never calls this.
     pub(super) async fn confirm_loss_for_resume(&self, id: &RunId) -> Result<(), NativeV2CliError> {
         let status = self
-            .read_recorded_status(RunStatusParams { run_id: id.clone() })
+            .read_recorded_status(RunStatusParams::new(id.clone()))
             .await;
         if status.is_ok_and(|status| {
             matches!(
@@ -295,16 +425,30 @@ impl LocalCliBackend {
             return Ok(());
         }
         let paths = self.existing_run_paths(id)?;
-        if matches!(check_controller_with_timeout(&paths, id, DEFAULT_READY_TIMEOUT).await,
-            ControllerAvailability::Unavailable { observation: observed, .. }
-                if observed.state == openengine_cluster_protocol::ControllerState::Lost)
-        {
-            // Recovery acquires and verifies the existing lease before any ledger write.
-            let controller = PortableRunController::confirm_loss(paths, id.clone())
-                .await
-                .map_err(local_error)?;
-            drop(controller);
-            return Ok(());
+        match check_controller_with_timeout(&paths, id, DEFAULT_READY_TIMEOUT).await {
+            ControllerAvailability::Responding(_, status) => {
+                let reason = match status.status {
+                    RunStatus::Admitted {} => "it has not started",
+                    RunStatus::Running { .. } => "it is still running",
+                    RunStatus::Stopping { .. } => "it is still stopping",
+                    _ => "its controller has not durably settled",
+                };
+                return Err(NativeV2CliError::Usage(format!(
+                    "run cannot be resumed: {reason}"
+                )));
+            }
+            ControllerAvailability::Unavailable {
+                observation: observed,
+                ..
+            } if observed.state == openengine_cluster_protocol::ControllerState::Lost => {
+                // Recovery acquires and verifies the existing lease before any ledger write.
+                let controller = PortableRunController::confirm_loss(paths, id.clone())
+                    .await
+                    .map_err(local_error)?;
+                drop(controller);
+                return Ok(());
+            }
+            _ => {}
         }
         Err(local_message(format!(
             "controller availability is unknown; run {} is still owned or unreachable",
@@ -313,15 +457,26 @@ impl LocalCliBackend {
     }
 }
 
+fn require_run_ledger(paths: &PortableControllerPaths, id: &RunId) -> Result<(), NativeV2CliError> {
+    if require_existing_ledger(&paths.ledger()).map_err(local_io)? {
+        Ok(())
+    } else {
+        Err(NativeV2CliError::RunNotFound {
+            run_id: id.as_str().to_owned(),
+        })
+    }
+}
+
 /// Opens the retained ledger without a controller, a schema change or a write.
 async fn read_ledger(
     paths: &PortableControllerPaths,
     id: &RunId,
 ) -> Result<(NativeV2Observability, RunStatusResult), NativeV2CliError> {
+    require_run_ledger(paths, id)?;
     let ledger = Arc::new(SqliteRunLedger::open_read_only(paths.ledger()).map_err(local_error)?);
     let observation = NativeV2Observability::new(ledger);
     let status = observation
-        .status(RunStatusParams { run_id: id.clone() })
+        .status(RunStatusParams::new(id.clone()))
         .await
         .map_err(local_error)?;
     Ok((observation, status))
@@ -330,12 +485,22 @@ async fn read_ledger(
 async fn finish_recorded<E>(
     sender: &tokio::sync::mpsc::Sender<Result<CliSubscriptionItem<E>, NativeV2CliError>>,
     status: &RunStatusResult,
+    family: Option<&LocalCliBackend>,
 ) -> Result<(), NativeV2CliError> {
     if !matches!(
         status.status,
         RunStatus::Finished { .. } | RunStatus::Suspended { .. }
     ) {
-        return Err(controller_unavailable(status));
+        // A lost controller can leave a nonterminal last record. After an
+        // accepted handoff that record is the end of this physical ledger.
+        match family {
+            Some(backend)
+                if backend
+                    .next_stream_part(&status.run_id, false)
+                    .await?
+                    .is_some() => {}
+            _ => return Err(controller_unavailable(status)),
+        }
     }
     let _ = sender
         .send(Ok(CliSubscriptionItem::Closed {

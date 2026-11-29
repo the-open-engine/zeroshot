@@ -1,11 +1,58 @@
 use super::*;
+
+#[path = "backend/file_inputs.rs"]
+mod file_inputs;
+use crate::native_v2_cli::RunSelector;
+use crate::native_v2_contract::RuntimePlan;
+use std::collections::BTreeMap;
+use std::process::Stdio;
 use crate::native_v2_supervisor::checkpoints::{
     CheckpointRestore, CheckpointRestoreSelection, remove_restore_stage,
 };
 use crate::v2_run_ledger::RunLedgerError;
 use openengine_cluster_protocol::{NOT_FOUND, RunResumeFrom};
 
-/// Chooses the snapshot a local successor restores, if any. Plain resume keeps the user-owned
+impl LocalCliBackend {
+    pub(super) fn spawn_controller(&self, bootstrap: &Path) -> Result<Child, NativeV2CliError> {
+        let mut command = Command::new(&self.executable);
+        command
+            .arg(LOCAL_CONTROLLER_MODE)
+            .arg("--bootstrap")
+            .arg(bootstrap)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        // Harness context crosses the private one-shot bootstrap, not this long-lived process
+        // environment. Keep only the platform values needed to re-exec the controller.
+        command.env_clear();
+        copy_minimal_process_environment(&mut command)?;
+        crate::execution::platform::spawn_controller(&mut command, self.controller_mode)
+            .map_err(local_io)
+    }
+
+    pub(super) async fn controller_cleanup_request<T>(
+        &self,
+        run_id: &RunId,
+        operation: &str,
+        request: impl std::future::Future<Output = Result<T, NativeV2CliError>>,
+    ) -> Result<T, NativeV2CliError> {
+        let has_teardown = self.read_recovery_document(run_id).is_ok_and(|recovery| {
+            crate::native_v2_portable_controller::has_local_teardown(
+                recovery.submission.environment.as_ref(),
+            )
+        });
+        let budget = if has_teardown {
+            DEFAULT_READY_TIMEOUT
+                + crate::native_v2_portable_controller::TEARDOWN_TIMEOUT
+                + CONTROLLER_STOP_GRACE
+        } else {
+            DEFAULT_READY_TIMEOUT
+        };
+        request_with_budget(run_id, operation, budget, request).await
+    }
+}
+
+/// Chooses the snapshot a local successor restores, if any. API restart keeps the user-owned
 /// checkout as it is. Replacing it needs `--discard-workspace-changes`: to roll back to a selected
 /// checkpoint, or to complete an interrupted restore of the latest snapshot, which earlier plain
 /// resumes recorded. While an interrupted restore remains, a resume that would not complete a
@@ -16,12 +63,25 @@ fn local_restore_selection(
     recovery: &LocalRecoveryDocument,
     discard_workspace_changes: bool,
 ) -> Result<Option<CheckpointRestoreSelection>, NativeV2CliError> {
+    if recovery
+        .submission
+        .workspace
+        .as_ref()
+        .is_some_and(|workspace| workspace.is_in_place())
+        && (discard_workspace_changes || matches!(from, Some(RunResumeFrom::Checkpoint { .. })))
+    {
+        return Err(NativeV2CliError::Usage("in-place workspaces cannot restore snapshots; use --restart to keep the current folder contents after a failed run".into()));
+    }
+    if !recovery.workspace_checkpoints_enabled()
+        && (discard_workspace_changes || matches!(from, Some(RunResumeFrom::Checkpoint { .. })))
+    {
+        return Err(NativeV2CliError::Usage(
+            "run has no checkpoints (workspaceCheckpoints is false); use --restart to keep \
+             the current checkout"
+                .to_owned(),
+        ));
+    }
     if let Some(RunResumeFrom::Checkpoint { checkpoint_id }) = from {
-        if !recovery.submission.runtime.workspace_checkpoints {
-            return Err(local_message(
-                "workspace checkpoint restore is unavailable because workspaceCheckpoints is false",
-            ));
-        }
         let selection = CheckpointRestoreSelection::Checkpoint {
             checkpoint_id: checkpoint_id.clone(),
         };
@@ -50,7 +110,7 @@ fn local_restore_selection(
             restore_command(run_id, &pending.selection)
         ))),
         None if discard_workspace_changes => Err(NativeV2CliError::Usage(
-            "--discard-workspace-changes requires --from-checkpoint; a plain resume keeps the \
+            "--discard-workspace-changes requires --from-checkpoint; --restart keeps the \
              current checkout"
                 .to_owned(),
         )),
@@ -60,7 +120,8 @@ fn local_restore_selection(
 
 fn restore_command(run_id: &RunId, selection: &CheckpointRestoreSelection) -> String {
     let selection = match selection {
-        CheckpointRestoreSelection::Latest | CheckpointRestoreSelection::Continue => String::new(),
+        CheckpointRestoreSelection::Latest => " --restart".to_owned(),
+        CheckpointRestoreSelection::Continue => String::new(),
         CheckpointRestoreSelection::Checkpoint { checkpoint_id } => {
             format!(" --from-checkpoint {}", checkpoint_id.as_str())
         }
@@ -71,12 +132,209 @@ fn restore_command(run_id: &RunId, selection: &CheckpointRestoreSelection) -> St
     )
 }
 
+async fn admit_resume_runtime(
+    recovery: &LocalRecoveryDocument,
+    runtime: &openengine_cluster_protocol::RunResumeRuntime,
+    native_environment: &BTreeMap<String, String>,
+    github_token: bool,
+) -> Result<RuntimePlan, NativeV2CliError> {
+    let mut submission = recovery.submission.clone();
+    submission.runtime =
+        crate::native_v2_runtime_config::resolve(runtime.clone(), &submission.graph);
+    native_forge::materialize_local_access(
+        &mut submission,
+        native_forge::NativeContext {
+            environment: native_environment,
+            directory: &recovery.workspace,
+        },
+        github_token,
+    )?;
+    let harnesses = crate::harnesses::HarnessRegistry::local();
+    let sizes = crate::native_v2_hosting::host_run_sizes();
+    let mut admission = crate::native_v2_admission::NativeV2AdmissionContext::new(
+        &harnesses,
+        crate::native_v2_admission::DeliveryPolicy::Optional,
+    )
+    .with_run_sizes(&sizes);
+    admission.checkpointless_requests = true;
+    let admitted = crate::native_v2_admission::NativeV2Admission
+        .admit_with_context(submission, admission)
+        .await
+        .map_err(NativeV2CliError::InvalidRun)?;
+    crate::v2_run_ledger::validate_admitted_run(&admitted)?;
+    // Startup checks filesystem-dependent executables against the workspace actually used:
+    // the current checkout for plain resume, or the restored checkpoint for selected resume.
+    Ok(admitted.runtime)
+}
+
 impl LocalCliBackend {
+    pub async fn protected_file_runs(
+        &self,
+    ) -> Result<std::collections::BTreeSet<RunId>, NativeV2CliError> {
+        let mut protected = std::collections::BTreeSet::new();
+        let mut superseded = crate::native_v2_observability::lineage::SupersededParts::default();
+        for run in self.list_local().await?.runs {
+            let retained = match run.status {
+                openengine_cluster_protocol::RunStatus::Finished { .. } => false,
+                openengine_cluster_protocol::RunStatus::Suspended { .. } => {
+                    !superseded
+                        .contains(&run.run_id, self.lineage(&run.run_id))
+                        .await?
+                }
+                _ => true,
+            };
+            if retained {
+                protected.insert(run.run_id);
+            }
+        }
+        Ok(protected)
+    }
+
+    pub async fn cleanup_checkpoints(
+        &self,
+        all: bool,
+        now: openengine_cluster_protocol::UnixTimestampMillis,
+    ) -> Result<usize, NativeV2CliError> {
+        let runs = self.list_local().await?.runs;
+        let cutoff = (!all).then(|| now.get().saturating_sub(60 * 24 * 60 * 60 * 1000));
+        let mut removed = 0;
+        for run in runs {
+            if !matches!(
+                run.status,
+                openengine_cluster_protocol::RunStatus::Finished { .. }
+            ) {
+                continue;
+            }
+            match self
+                .discard_local_checkpoints_before(&run.run_id, cutoff, true)
+                .await
+            {
+                Ok(true) => removed += 1,
+                Ok(false) | Err(NativeV2CliError::Usage(_)) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(removed)
+    }
+
+    async fn discard_local_checkpoints(&self, run_id: &RunId) -> Result<bool, NativeV2CliError> {
+        self.discard_local_checkpoints_before(run_id, None, false)
+            .await
+    }
+
+    async fn discard_local_checkpoints_before(
+        &self,
+        run_id: &RunId,
+        cutoff: Option<u64>,
+        cleanup: bool,
+    ) -> Result<bool, NativeV2CliError> {
+        // Resume publishes under this lock but prepares outside it under a per-run claim.
+        // Hold every lineage member's claim and stopped-controller lease through deletion.
+        let (_paths, _directory) = self.recorded_storage(run_id)?;
+        let source = self.read_recovery_document(run_id)?;
+        let root = self.delivery_run_id(run_id, &source)?;
+        let repository = self.checkpoint_repository(&root)?;
+        let _repository =
+            crate::native_v2_supervisor::checkpoints::open_workspace_repository(&repository)
+                .map_err(local_error)?;
+        let directory = self.paths(&root)?.storage().join("checkpoints");
+        let mut pending = vec![root.clone(), run_id.clone()];
+        pending.extend(self.local_checkpoint_catalog_runs(&directory, &repository)?);
+        let mut lineage = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
+        while let Some(id) = pending.pop() {
+            if !seen.insert(id.as_str().to_owned()) {
+                continue;
+            }
+            let (paths, directory) = self.recorded_storage(&id)?;
+            let refusal = || checkpoint_discard_refusal(&id);
+            let claim = self
+                .claim_recovery_workspace_within(&id, false, RECOVERY_CLAIM_HANDOFF)
+                .await
+                .map_err(|_| refusal())?;
+            self.reconcile_local_resume_claim(&id, Duration::ZERO)
+                .await?;
+            let status = self
+                .read_recorded_status(RunStatusParams::new(id.clone()))
+                .await?;
+            let recovery = self.read_recovery_document(&id)?;
+            if self.delivery_run_id(&id, &recovery)? != root {
+                return Err(local_message(
+                    "checkpoint catalog disagrees with recovery lineage",
+                ));
+            }
+            if !checkpoint_discard_eligible(
+                &status,
+                &recovery,
+                &paths.ledger(),
+                CheckpointDiscardPolicy { cutoff, cleanup },
+            )
+            .await?
+            {
+                return Ok(false);
+            }
+            self.confirm_loss_for_resume(&id).await?;
+            let lease = ControllerLease::acquire(paths.lease()).map_err(|_| refusal())?;
+            pending.extend(recovery.successor_run_id.clone());
+            lineage.push((id, recovery, claim, lease, directory));
+        }
+        // Commit the effective policy for every member before removing any recovery data.
+        // Partial writes leave all checkpoints intact; retries finish these writes even when
+        // an interrupted deletion has already removed the last checkpoint byte.
+        for (id, recovery, _claim, _lease, _directory) in &mut lineage {
+            if recovery.workspace_checkpoints_enabled() {
+                recovery.workspace_checkpoints_discarded = true;
+                self.write_recovery_document(id, recovery)?;
+            }
+        }
+        crate::native_v2_supervisor::checkpoints::discard_workspace_lineage(&directory, &repository)
+            .map_err(local_error)
+    }
+
+    fn local_checkpoint_catalog_runs(
+        &self,
+        directory: &Path,
+        repository: &Path,
+    ) -> Result<Vec<RunId>, NativeV2CliError> {
+        let mut runs = Vec::new();
+        for catalog in
+            crate::native_v2_supervisor::checkpoints::lineage_catalogs(directory, repository)
+                .map_err(local_error)?
+        {
+            let id = catalog
+                .parent()
+                .and_then(Path::file_name)
+                .and_then(|name| name.to_str())
+                .ok_or_else(|| local_message("checkpoint catalog has no owning run"))?;
+            let id = RunId::new(id);
+            if self.paths(&id)?.storage().join("checkpoints") != catalog {
+                return Err(local_message(
+                    "checkpoint catalog is outside local run storage",
+                ));
+            }
+            runs.push(id);
+        }
+        Ok(runs)
+    }
+
     async fn resume_local(
         &self,
         params: openengine_cluster_protocol::RunResumeParams,
         discard_workspace_changes: bool,
     ) -> Result<openengine_cluster_protocol::RunResumeResult, NativeV2CliError> {
+        if let Some(runtime) = &params.runtime {
+            self.validate_resume_runtime(
+                &RunSelector {
+                    target: None,
+                    part_id: None,
+                    run_id: params.run_id.clone(),
+                    controller: self.controller_mode,
+                },
+                runtime,
+                params.github_token.is_some(),
+            )
+            .await?;
+        }
         if params.commit_identity.is_some() || params.commit_co_author.is_some() {
             return Err(local_message(
                 "local runs keep the default delivery commit identity and credit no co-author",
@@ -90,9 +348,7 @@ impl LocalCliBackend {
                 .await?;
             self.confirm_loss_for_resume(&params.run_id).await?;
             let status = self
-                .status_local(RunStatusParams {
-                    run_id: params.run_id.clone(),
-                })
+                .status_local(RunStatusParams::new(params.run_id.clone()))
                 .await?;
             if let Some(successor) = &status.workspace_recovery.successor_run_id {
                 return Err(invalid_request(format!(
@@ -105,9 +361,9 @@ impl LocalCliBackend {
                 params.from.as_ref(),
                 discard_workspace_changes,
             )?;
-            let recovery =
-                self.claimable_recovery_document(
-                    &params.run_id,
+            let recovery = self
+                .claimable_recovery_document(
+                    &status,
                     status.workspace_recovery.recoverable
                         || matches!(
                             (&status.status, &params.from),
@@ -120,16 +376,20 @@ impl LocalCliBackend {
                                 Some(RunResumeFrom::Answer { .. } | RunResumeFrom::Expiry {})
                             )
                         ),
-                )?;
+                )
+                .await?;
             let claim = self
                 .claim_recovery_workspace_within(&params.run_id, false, RECOVERY_CLAIM_HANDOFF)
                 .await?;
-            self.retain_predecessor_delivery(&params.run_id, &recovery)
-                .await?;
+            if params.runtime.is_none() {
+                self.retain_predecessor_delivery(&params.run_id, &recovery)
+                    .await?;
+            }
             (recovery, claim)
         };
-        self.start_local_successor(params, recovery, discard_workspace_changes)
-            .await
+        // Successor startup carries the prepared graph and checkpoint state; keep its large
+        // future out of the native CLI's bounded resume stack.
+        Box::pin(self.start_local_successor(params, recovery, discard_workspace_changes)).await
     }
 
     async fn retain_predecessor_delivery(
@@ -159,17 +419,37 @@ impl LocalCliBackend {
         Ok(())
     }
 
-    fn claimable_recovery_document(
+    fn read_resume_recovery_document(
         &self,
         run_id: &RunId,
+    ) -> Result<LocalRecoveryDocument, NativeV2CliError> {
+        // An unavailable recovery record is an eligibility refusal at this boundary.
+        self.read_recovery_document(run_id)
+            .map_err(|error| match error {
+                NativeV2CliError::Local(message) => NativeV2CliError::Usage(message),
+                error => error,
+            })
+    }
+
+    async fn claimable_recovery_document(
+        &self,
+        status: &RunStatusResult,
         recoverable: bool,
     ) -> Result<LocalRecoveryDocument, NativeV2CliError> {
+        let recovery = self.read_resume_recovery_document(&status.run_id)?;
         if !recoverable {
-            return Err(local_message("run does not have a recoverable workspace"));
+            let reason = self
+                .recovery_workspace_refusal(status, &recovery)
+                .await?
+                .unwrap_or_else(|| "its recovery availability changed; retry resume".to_owned());
+            return Err(NativeV2CliError::Usage(format!(
+                "run cannot be resumed: {reason}"
+            )));
         }
-        let recovery = self.read_recovery_document(run_id)?;
         if recovery.successor_run_id.is_some() {
-            return Err(local_message("retained workspace was already claimed"));
+            return Err(NativeV2CliError::Usage(
+                "retained workspace was already claimed".to_owned(),
+            ));
         }
         Ok(recovery)
     }
@@ -248,39 +528,7 @@ impl LocalCliBackend {
                     .to_owned(),
             ));
         }
-        let request_resolution = if matches!(
-            params.from,
-            Some(RunResumeFrom::Answer { .. } | RunResumeFrom::Expiry {})
-        ) {
-            let (paths, _directory) = self.recorded_storage(&params.run_id)?;
-            let ledger = SqliteRunLedger::open_read_only(paths.ledger()).map_err(local_error)?;
-            let stored = ledger
-                .get(&params.run_id)
-                .await
-                .map_err(local_error)?
-                .ok_or_else(|| invalid_request("run is not suspended"))?;
-            let suspension = stored
-                .snapshot
-                .suspension
-                .as_ref()
-                .filter(|_| stored.snapshot.phase == crate::v2_run_ledger::RunPhase::Suspended)
-                .ok_or_else(|| invalid_request("answer requires a suspended run"))?;
-            let resolution = crate::native_v2_request::resolve(
-                suspension,
-                params.from.as_ref(),
-                crate::native_v2_runner::current_timestamp(),
-            )
-            .map_err(invalid_request)?;
-            crate::native_v2_request::validate_resolution(
-                &stored.snapshot,
-                &params.successor_run_id,
-                &resolution,
-            )
-            .map_err(invalid_request)?;
-            Some(resolution)
-        } else {
-            None
-        };
+        let mut request_resolution = self.resolve_local_request(&params).await?;
         let expired = matches!(
             request_resolution,
             Some(openengine_cluster_protocol::RequestResolution::Expiry {})
@@ -289,6 +537,10 @@ impl LocalCliBackend {
             .checkpoint_selection(&params, &recovery, discard_workspace_changes)?
             .unzip();
         let prepared = self.prepare_successor(&params, &recovery).await?;
+        if params.runtime.is_some() {
+            self.retain_predecessor_delivery(&params.run_id, &recovery)
+                .await?;
+        }
         if checkpoint.is_none() {
             // Remote I/O runs under the recovery claim only, outside the shared submission lock.
             crate::native_v2_local::check_forge_access(&prepared, &self.state_root)
@@ -307,47 +559,62 @@ impl LocalCliBackend {
                 ))
             })?;
         }
-        recovery.successor_run_id = Some(params.successor_run_id.clone());
-        recovery.pending_restore = restore;
-        self.write_recovery_document(&params.run_id, &recovery)?;
-        if let Err(failure) = self
-            .start_prepared_controller_with_lineage(
-                prepared,
-                Some((params.run_id.clone(), request_resolution)),
-                checkpoint,
-            )
-            .await
-        {
-            let handoff = if failure.controller_stopped {
-                Duration::ZERO
-            } else {
-                self.ready_timeout
-            };
-            self.reconcile_local_resume_claim(&params.run_id, handoff)
+        let mut input_claim = None;
+        let result = async {
+            input_claim = self
+                .accept_request_files(&params, &prepared, &mut request_resolution)
                 .await?;
-            if failure.controller_stopped && recovery.pending_restore.is_some() {
-                // Best effort: the recorded pending restore keeps this stage owned until removed.
-                let _ = remove_restore_stage(&recovery.workspace, &params.successor_run_id);
+            recovery.successor_run_id = Some(params.successor_run_id.clone());
+            recovery.pending_restore = restore;
+            self.write_recovery_document(&params.run_id, &recovery)?;
+            if let Err(failure) = self
+                .start_prepared_controller_with_lineage(
+                    prepared,
+                    Some((params.run_id.clone(), request_resolution)),
+                    checkpoint,
+                )
+                .await
+            {
+                let handoff = if failure.controller_stopped {
+                    Duration::ZERO
+                } else {
+                    self.ready_timeout
+                };
+                self.reconcile_local_resume_claim(&params.run_id, handoff)
+                    .await?;
+                if failure.controller_stopped && recovery.pending_restore.is_some() {
+                    // Best effort: the recorded pending restore keeps this stage owned until removed.
+                    let _ = remove_restore_stage(&recovery.workspace, &params.successor_run_id);
+                }
+                return Err(failure.error);
             }
-            return Err(failure.error);
+            if recovery.pending_restore.take().is_some() {
+                // Readiness follows the complete restore and durable admission. If this write fails,
+                // reconciliation can prove completion from that matching successor's admission.
+                let _ = self.write_recovery_document(&params.run_id, &recovery);
+            }
+            let successor = self.read_recovery_document(&params.successor_run_id)?;
+            debug_assert_eq!(successor.resumed_from.as_ref(), Some(&params.run_id));
+            if expired {
+                return Err(invalid_request(format!(
+                    "request expired; successor {}",
+                    params.successor_run_id.as_str()
+                )));
+            }
+            Ok(openengine_cluster_protocol::RunResumeResult {
+                current_part_id: params.successor_run_id.clone(),
+                run_id: params.successor_run_id.clone(),
+                resumed_from: params.run_id.clone(),
+            })
         }
-        if recovery.pending_restore.take().is_some() {
-            // Readiness follows the complete restore and durable admission. If this write fails,
-            // the admitted successor still owns the claim and the record is never replayed.
-            let _ = self.write_recovery_document(&params.run_id, &recovery);
+        .await;
+        if result.is_err()
+            && let Some(claim) = input_claim
+        {
+            self.release_refused_input_claim(&params.successor_run_id, &claim)
+                .await?;
         }
-        let successor = self.read_recovery_document(&params.successor_run_id)?;
-        debug_assert_eq!(successor.resumed_from.as_ref(), Some(&params.run_id));
-        if expired {
-            return Err(invalid_request(format!(
-                "request expired; successor {}",
-                params.successor_run_id.as_str()
-            )));
-        }
-        Ok(openengine_cluster_protocol::RunResumeResult {
-            run_id: params.successor_run_id,
-            resumed_from: params.run_id,
-        })
+        result
     }
     async fn prepare_successor(
         &self,
@@ -359,14 +626,25 @@ impl LocalCliBackend {
         let mut native_environment =
             native_forge::capture_native_environment(&self.current_directory)?;
         let mut submission = recovery.submission.clone();
-        native_forge::materialize_local_access(
-            &mut submission,
-            native_forge::NativeContext {
-                environment: &native_environment,
-                directory: &recovery.workspace,
-            },
-            params.github_token.is_some(),
-        )?;
+        if let Some(runtime) = &params.runtime {
+            submission.runtime = admit_resume_runtime(
+                recovery,
+                runtime,
+                &native_environment,
+                params.github_token.is_some(),
+            )
+            .await?;
+        } else {
+            submission.runtime.workspace_checkpoints = recovery.workspace_checkpoints_enabled();
+            native_forge::materialize_local_access(
+                &mut submission,
+                native_forge::NativeContext {
+                    environment: &native_environment,
+                    directory: &recovery.workspace,
+                },
+                params.github_token.is_some(),
+            )?;
+        }
         let store = LocalConnectionStore::new(self.state_root.clone());
         let mut connections = params.connections.clone();
         native_forge::fill_missing(
@@ -393,6 +671,9 @@ impl LocalCliBackend {
             &recovery.workspace,
         )
         .map_err(local_error)?;
+        // Keep recovery inspection off the native CLI's bounded stack, before constructing
+        // the large prepared run (including its graph, environment and native configuration).
+        let managed_restart = Box::pin(self.managed_restart_required(params, recovery)).await?;
         Ok(PreparedLocalRun {
             local_branch: recovery.local_branch.clone(),
             invoking_workspace: recovery.invoking_workspace.clone(),
@@ -408,6 +689,7 @@ impl LocalCliBackend {
             git_credentials,
             workspace: recovery.workspace.clone(),
             native_environment,
+            managed_restart,
         })
     }
 }
@@ -531,8 +813,12 @@ impl NativeV2CliBackend for LocalCliBackend {
         request: PreparedRunRequest,
     ) -> Result<RunSubmitResult, NativeV2CliError> {
         require_local(target)?;
-        let run_id = self.start_controller(request).await?;
-        Ok(RunSubmitResult { run_id })
+        let submitted = self.start_controller(request).await?;
+        let lineage = self.lineage(&submitted).await?;
+        Ok(RunSubmitResult {
+            run_id: lineage.root().clone(),
+            current_part_id: lineage.current().clone(),
+        })
     }
 
     async fn run_list(
@@ -541,7 +827,7 @@ impl NativeV2CliBackend for LocalCliBackend {
         _params: RunListParams,
     ) -> Result<CliRunListResult, NativeV2CliError> {
         require_local(target)?;
-        self.list_local().await.map(Into::into)
+        self.logical_list().await.map(Into::into)
     }
 
     async fn run_status(
@@ -550,7 +836,7 @@ impl NativeV2CliBackend for LocalCliBackend {
         params: RunStatusParams,
     ) -> Result<CliRunStatusResult, NativeV2CliError> {
         require_local(target)?;
-        self.status_local(params).await.map(Into::into)
+        self.logical_status(params).await.map(Into::into)
     }
 
     async fn run_resume_status(
@@ -559,8 +845,28 @@ impl NativeV2CliBackend for LocalCliBackend {
         params: RunStatusParams,
     ) -> Result<CliRunStatusResult, NativeV2CliError> {
         require_local(target)?;
-        self.confirm_loss_for_resume(&params.run_id).await?;
-        self.status_local(params).await.map(Into::into)
+        let (lineage, part) = self
+            .select_part(&params.run_id, params.part_id.as_ref(), true)
+            .await?;
+        self.confirm_loss_for_resume(&part).await?;
+        let status = self.status_local(RunStatusParams::new(part)).await?;
+        // Preserve successor and request handling in the shared CLI. Only local refusals are
+        // expanded here, before it falls back to the remote backend's generic diagnostic.
+        if !status.workspace_recovery.recoverable
+            && status.workspace_recovery.successor_run_id.is_none()
+            && !matches!(
+                &status.status,
+                openengine_cluster_protocol::RunStatus::Suspended {
+                    suspension: openengine_cluster_protocol::RunSuspension::Request { .. },
+                    ..
+                }
+            )
+        {
+            self.claimable_recovery_document(&status, false).await?;
+        }
+        self.project_status(&lineage, status, params.part_id.is_some())
+            .await
+            .map(Into::into)
     }
 
     async fn run_watch(
@@ -569,7 +875,7 @@ impl NativeV2CliBackend for LocalCliBackend {
         params: RunWatchParams,
     ) -> Result<Self::Watch, NativeV2CliError> {
         require_local(target)?;
-        self.inspect_watch(params).await
+        self.run_stream(params).await
     }
 
     async fn run_logs(
@@ -578,7 +884,7 @@ impl NativeV2CliBackend for LocalCliBackend {
         params: RunLogsParams,
     ) -> Result<Self::Logs, NativeV2CliError> {
         require_local(target)?;
-        self.inspect_logs(params).await
+        self.run_stream(params).await
     }
 
     async fn run_attach(
@@ -587,7 +893,38 @@ impl NativeV2CliBackend for LocalCliBackend {
         params: RunAttachParams,
     ) -> Result<Self::Attach, NativeV2CliError> {
         require_local(target)?;
-        self.inspect_attach(params).await
+        let (lineage, part) = self
+            .select_part(&params.run_id, params.part_id.as_ref(), false)
+            .await?;
+        let mut physical = self
+            .inspect_attach(RunAttachParams {
+                run_id: part,
+                ..params
+            })
+            .await?;
+        Ok(ChannelSubscription::recorded(move |sender| async move {
+            use crate::native_v2_cli::{CliSubscription, CliSubscriptionItem};
+            loop {
+                let event = match physical.next().await {
+                    Ok(Some(CliSubscriptionItem::Event(mut event))) => {
+                        event.run_id = lineage.root().clone();
+                        Ok(CliSubscriptionItem::Event(event))
+                    }
+                    Ok(Some(closed)) => {
+                        let _ = sender.send(Ok(closed)).await;
+                        return;
+                    }
+                    Ok(None) => return,
+                    Err(error) => {
+                        let _ = sender.send(Err(error)).await;
+                        return;
+                    }
+                };
+                if sender.send(event).await.is_err() {
+                    return;
+                }
+            }
+        }))
     }
 
     async fn run_force(
@@ -596,7 +933,18 @@ impl NativeV2CliBackend for LocalCliBackend {
         params: RunForceParams,
     ) -> Result<CliRunForceResult, NativeV2CliError> {
         require_local(target)?;
-        self.force_local(params).await.map(Into::into)
+        let (lineage, part) = self
+            .select_part(&params.run_id, params.part_id.as_ref(), true)
+            .await?;
+        let result = self
+            .force_local(RunForceParams {
+                part_id: Some(part.clone()),
+                run_id: part,
+            })
+            .await?;
+        let mut result = result.into();
+        self.project_control(&lineage, &mut result).await?;
+        Ok(result)
     }
 
     async fn validate_resume_selection(
@@ -617,12 +965,17 @@ impl NativeV2CliBackend for LocalCliBackend {
     async fn run_steer(
         &self,
         target: Option<&str>,
-        params: openengine_cluster_protocol::RunSteerParams,
+        mut params: openengine_cluster_protocol::RunSteerParams,
     ) -> Result<openengine_cluster_protocol::RunSteerResult, NativeV2CliError> {
         crate::execution::process::authority::require_human(std::process::id())
             .map_err(local_error)?;
+        require_local(target)?;
+        let (lineage, part) = self
+            .select_part(&params.run_id, params.part_id.as_ref(), true)
+            .await?;
+        params.run_id = part;
         let run_id = params.run_id.clone();
-        tokio::time::timeout(DEFAULT_READY_TIMEOUT, async {
+        let mut receipt = tokio::time::timeout(DEFAULT_READY_TIMEOUT, async {
             require_local(target)?;
             openengine_cluster_protocol::validate_steer(&params.text)
                 .map_err(NativeV2CliError::Usage)?;
@@ -635,9 +988,7 @@ impl NativeV2CliBackend for LocalCliBackend {
                 None
             };
             let status = self
-                .read_recorded_status(RunStatusParams {
-                    run_id: params.run_id.clone(),
-                })
+                .read_recorded_status(RunStatusParams::new(params.run_id.clone()))
                 .await?;
             // Status reads an interrupted launch as no successor; the next resume removes it.
             if let Some(successor) = self.workspace_recovery(&status).await?.successor_run_id {
@@ -691,15 +1042,21 @@ impl NativeV2CliBackend for LocalCliBackend {
                 "steer timed out; it may have been recorded; check status for {}",
                 run_id.as_str()
             ))
-        })?
+        })??;
+        receipt.run_id = lineage.root().clone();
+        Ok(receipt)
     }
 
     async fn run_suspend(
         &self,
         target: Option<&str>,
-        params: openengine_cluster_protocol::RunSuspendParams,
+        mut params: openengine_cluster_protocol::RunSuspendParams,
     ) -> Result<CliRunStatusResult, NativeV2CliError> {
         require_local(target)?;
+        let (lineage, part) = self
+            .select_part(&params.run_id, params.part_id.as_ref(), true)
+            .await?;
+        params.run_id = part;
         let status = self.status_local(params.clone()).await?;
         if !matches!(
             status.status,
@@ -712,18 +1069,21 @@ impl NativeV2CliBackend for LocalCliBackend {
             });
         }
         let transport = self.connect_run(&params.run_id, false).await?;
-        controller_request(
-            &params.run_id,
-            "suspend (it may still take effect; check status)",
-            async {
-                ClusterClient::new(transport.as_ref())
-                    .run_suspend(params.clone())
-                    .await
-                    .map(Into::into)
-                    .map_err(protocol_error)
-            },
-        )
-        .await
+        let mut receipt: CliRunStatusResult = self
+            .controller_cleanup_request(
+                &params.run_id,
+                "suspend (it may still take effect; check status)",
+                async {
+                    ClusterClient::new(transport.as_ref())
+                        .run_suspend(params.clone())
+                        .await
+                        .map(Into::into)
+                        .map_err(protocol_error)
+                },
+            )
+            .await?;
+        self.project_control(&lineage, &mut receipt).await?;
+        Ok(receipt)
     }
 
     async fn inbox_list(
@@ -744,7 +1104,7 @@ impl NativeV2CliBackend for LocalCliBackend {
             ));
         }
         let mut requests = Vec::new();
-        let mut runs = self.list_local().await?.runs;
+        let mut runs = self.logical_list().await?.runs;
         runs.sort_by(|a, b| a.run_id.as_str().cmp(b.run_id.as_str()));
         let now = crate::native_v2_runner::current_timestamp();
         for status in runs {
@@ -767,9 +1127,10 @@ impl NativeV2CliBackend for LocalCliBackend {
             }
             if let openengine_cluster_protocol::RunStatus::Suspended { suspension, .. } =
                 &status.status
-                && let Some(entry) =
-                    crate::v2_run_ledger::inbox::entry(status.run_id, suspension, now)
+                && let Some(mut entry) =
+                    crate::v2_run_ledger::inbox::entry(status.part_id, suspension, now)
             {
+                entry.run_id = status.run_id;
                 requests.push(entry);
             }
             if requests.len() > params.limit.unwrap_or(50) as usize {
@@ -778,38 +1139,60 @@ impl NativeV2CliBackend for LocalCliBackend {
         }
         crate::v2_run_ledger::inbox::page(requests, params).map_err(vector_error)
     }
+    async fn release_rejected_answer_uploads(
+        &self,
+        run: &RunSelector,
+        output: &serde_json::Value,
+    ) -> Result<(), NativeV2CliError> {
+        self.release_selected_answer_uploads(run, output).await
+    }
+
     async fn inbox_show(
         &self,
         target: Option<&str>,
         params: openengine_cluster_protocol::InboxShowParams,
     ) -> Result<openengine_cluster_protocol::InboxShowResult, NativeV2CliError> {
         require_local(target)?;
-        let (paths, _directory) = self.recorded_storage(&params.run_id)?;
-        let ledger = SqliteRunLedger::open_read_only(paths.ledger()).map_err(local_error)?;
-        let mut request = crate::v2_run_ledger::inbox::show(
-            &ledger,
-            &params.run_id,
-            crate::native_v2_runner::current_timestamp(),
-        )
-        .await
-        .map_err(vector_error)?;
-        let status = self.status_local(params).await?;
-        if let Some(successor) = status.workspace_recovery.successor_run_id {
-            request.successor_run_id = Some(successor.clone());
-            let (paths, _successor_directory) = match self.recorded_storage(&successor) {
-                Ok(storage) => storage,
-                Err(NativeV2CliError::RunNotFound { .. }) => return Ok(request),
-                Err(error) => return Err(error),
-            };
-            // SQLite creates the file before installing its first schema transaction.
-            if std::fs::metadata(paths.ledger()).map_err(local_io)?.len() == 0 {
-                return Ok(request);
+        let (lineage, part) = self
+            .select_part(&params.run_id, params.part_id.as_ref(), false)
+            .await?;
+        let candidates = lineage
+            .parts()
+            .iter()
+            .rev()
+            .filter(|id| params.part_id.is_none() || **id == part);
+        let mut owned = None;
+        for id in candidates {
+            let (paths, _directory) = self.recorded_storage(id)?;
+            let ledger = SqliteRunLedger::open_read_only(paths.ledger()).map_err(local_error)?;
+            match crate::v2_run_ledger::inbox::show(
+                &ledger,
+                id,
+                crate::native_v2_runner::current_timestamp(),
+            )
+            .await
+            {
+                Ok(request) => {
+                    owned = Some(request);
+                    break;
+                }
+                Err(RunLedgerError::VectorNotFound) => continue,
+                Err(error) => return Err(vector_error(error)),
             }
+        }
+        let mut request = owned.ok_or_else(|| vector_error(RunLedgerError::VectorNotFound))?;
+        request.run_id = lineage.root().clone();
+        if let Some(successor) = lineage.successor(&request.part_id) {
+            let (paths, _directory) = self.recorded_storage(successor)?;
             let successor_ledger =
                 SqliteRunLedger::open_read_only(paths.ledger()).map_err(local_error)?;
-            crate::v2_run_ledger::inbox::with_successor(&successor_ledger, request, successor)
-                .await
-                .map_err(vector_error)
+            crate::v2_run_ledger::inbox::with_successor(
+                &successor_ledger,
+                request,
+                successor.clone(),
+            )
+            .await
+            .map_err(vector_error)
         } else {
             Ok(request)
         }
@@ -818,47 +1201,102 @@ impl NativeV2CliBackend for LocalCliBackend {
     async fn run_vectors(
         &self,
         target: Option<&str>,
-        params: openengine_cluster_protocol::RunVectorsParams,
+        mut params: openengine_cluster_protocol::RunVectorsParams,
     ) -> Result<openengine_cluster_protocol::RunVectorsResult, NativeV2CliError> {
         require_local(target)?;
+        let (lineage, part) = self
+            .select_part(&params.run_id, params.part_id.as_ref(), false)
+            .await?;
+        params.run_id = part;
         let (paths, _directory) = self.recorded_storage(&params.run_id)?;
         let ledger = SqliteRunLedger::open_read_only(paths.ledger()).map_err(local_error)?;
-        crate::v2_run_ledger::vectors::list(&ledger, params)
+        let mut result = crate::v2_run_ledger::vectors::list(&ledger, params)
             .await
-            .map_err(vector_error)
+            .map_err(vector_error)?;
+        result.run_id = lineage.root().clone();
+        for vector in &mut result.vectors {
+            vector.run_id = result.run_id.clone();
+        }
+        Ok(result)
     }
 
     async fn run_vector(
         &self,
         target: Option<&str>,
-        params: openengine_cluster_protocol::RunVectorParams,
+        mut params: openengine_cluster_protocol::RunVectorParams,
     ) -> Result<openengine_cluster_protocol::RunVectorResult, NativeV2CliError> {
         require_local(target)?;
+        let (lineage, part) = self
+            .select_part(&params.run_id, params.part_id.as_ref(), false)
+            .await?;
+        params.run_id = part;
         let (paths, _directory) = self.recorded_storage(&params.run_id)?;
         let ledger = SqliteRunLedger::open_read_only(paths.ledger()).map_err(local_error)?;
-        crate::v2_run_ledger::vectors::show(&ledger, params)
+        let vector = crate::v2_run_ledger::vectors::show(&ledger, params)
             .await
-            .map_err(vector_error)
+            .map_err(vector_error)?;
+        let mut result = openengine_cluster_protocol::RunVectorResult::from(vector);
+        result.run_id = lineage.root().clone();
+        Ok(result)
     }
 
     async fn run_checkpoints(
         &self,
         target: Option<&str>,
-        params: openengine_cluster_protocol::RunCheckpointsParams,
+        mut params: openengine_cluster_protocol::RunCheckpointsParams,
     ) -> Result<openengine_cluster_protocol::RunCheckpointsResult, NativeV2CliError> {
         require_local(target)?;
+        let (lineage, part) = self
+            .select_part(&params.run_id, params.part_id.as_ref(), false)
+            .await?;
+        params.run_id = part;
         let status = self
-            .status_local(RunStatusParams {
-                run_id: params.run_id.clone(),
-            })
+            .status_local(RunStatusParams::new(params.run_id.clone()))
             .await?;
         let mut result = crate::native_v2_supervisor::checkpoints::list(
             &self.paths(&params.run_id)?.storage().join("checkpoints"),
             params,
         )
         .map_err(local_error)?;
+        result.run_id = lineage.root().clone();
         result.controller = status.controller;
         Ok(result)
+    }
+
+    async fn validate_resume_runtime(
+        &self,
+        run: &RunSelector,
+        runtime: &openengine_cluster_protocol::RunResumeRuntime,
+        github_token: bool,
+    ) -> Result<(), NativeV2CliError> {
+        require_local(run.target.as_deref())?;
+        let (_, part) = self
+            .select_part(&run.run_id, run.part_id.as_ref(), true)
+            .await?;
+        let (_paths, _directory) = self.recorded_storage(&part)?;
+        let recovery = self.read_resume_recovery_document(&part)?;
+        let environment = native_forge::capture_native_environment(&self.current_directory)?;
+        admit_resume_runtime(&recovery, runtime, &environment, github_token).await?;
+        Ok(())
+    }
+
+    async fn replacement_resume_requirements(
+        &self,
+        run: &RunSelector,
+        runtime: &openengine_cluster_protocol::RunResumeRuntime,
+        github_token: bool,
+    ) -> Result<openengine_cluster_protocol::RunConnectionRequirements, NativeV2CliError> {
+        require_local(run.target.as_deref())?;
+        let recovery = self.read_resume_recovery_document(&run.run_id)?;
+        let environment = native_forge::capture_native_environment(&self.current_directory)?;
+        let mut submission = recovery.submission.clone();
+        submission.runtime =
+            admit_resume_runtime(&recovery, runtime, &environment, github_token).await?;
+        Ok(submission
+            .connection_requirements()
+            .into_iter()
+            .map(|(key, fields)| (key, fields.into_iter().collect()))
+            .collect())
     }
 
     async fn run_resume(
@@ -867,19 +1305,46 @@ impl NativeV2CliBackend for LocalCliBackend {
         params: openengine_cluster_protocol::RunResumeParams,
         discard_workspace_changes: bool,
     ) -> Result<openengine_cluster_protocol::RunResumeResult, NativeV2CliError> {
-        require_local(target)?;
-        self.resume_local(params, discard_workspace_changes).await
+        let result = async {
+            require_local(target)?;
+            let (lineage, part) = self
+                .select_part(&params.run_id, Some(&params.part_id), true)
+                .await?;
+            let mut receipt = self
+                .resume_local(
+                    openengine_cluster_protocol::RunResumeParams {
+                        run_id: part,
+                        ..params.clone()
+                    },
+                    discard_workspace_changes,
+                )
+                .await?;
+            receipt.run_id = lineage.root().clone();
+            Ok(receipt)
+        }
+        .await;
+        if let Some(RunResumeFrom::Answer { output, .. }) = &params.from {
+            let _ = self.release_answer_uploads(&params.part_id, output).await;
+        }
+        result
     }
 
     async fn run_discard_workspace(
         &self,
         target: Option<&str>,
-        _params: openengine_cluster_protocol::RunDiscardWorkspaceParams,
+        params: openengine_cluster_protocol::RunDiscardWorkspaceParams,
     ) -> Result<openengine_cluster_protocol::RunDiscardWorkspaceResult, NativeV2CliError> {
         require_local(target)?;
-        Err(local_message(
-            "local workspaces are user-owned and cannot be discarded by Zeroshot",
-        ))
+        let _submission_lock = self.acquire_submission_lock().await?;
+        let (lineage, part) = self
+            .select_part(&params.run_id, params.part_id.as_ref(), true)
+            .await?;
+        let discarded = self.discard_local_checkpoints(&part).await?;
+        Ok(openengine_cluster_protocol::RunDiscardWorkspaceResult {
+            part_id: part,
+            run_id: lineage.root().clone(),
+            discarded,
+        })
     }
 }
 
@@ -901,6 +1366,10 @@ mod checkpoint_compatibility_tests;
 #[cfg(test)]
 #[path = "backend/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "backend/discard_tests.rs"]
+mod discard_tests;
 
 #[cfg(test)]
 #[path = "backend/request_tests.rs"]
@@ -962,4 +1431,65 @@ fn reject_suspended_selection(
         }
     }
     Ok(())
+}
+
+struct CheckpointDiscardPolicy {
+    cutoff: Option<u64>,
+    cleanup: bool,
+}
+
+fn checkpoint_discard_refusal(id: &RunId) -> NativeV2CliError {
+    NativeV2CliError::Usage(format!(
+        "run {} is still running or being resumed; use force-stop before discarding checkpoints",
+        id.as_str()
+    ))
+}
+
+async fn checkpoint_discard_eligible(
+    status: &RunStatusResult,
+    recovery: &LocalRecoveryDocument,
+    ledger_path: &Path,
+    policy: CheckpointDiscardPolicy,
+) -> Result<bool, NativeV2CliError> {
+    use openengine_cluster_protocol::RunStatus;
+    let CheckpointDiscardPolicy { cutoff, cleanup } = policy;
+    let id = &status.run_id;
+    let terminal = matches!(&status.status, RunStatus::Finished { .. });
+    match &status.status {
+        RunStatus::Finished { .. } => {}
+        RunStatus::Suspended { .. } if recovery.successor_run_id.is_some() => {}
+        RunStatus::Suspended { .. } if cleanup => return Ok(false),
+        RunStatus::Suspended { .. } => {
+            return Err(NativeV2CliError::Usage(
+                "run is suspended; force-stop it before discarding its workspace".to_owned(),
+            ));
+        }
+        _ if cleanup => return Ok(false),
+        _ => return Err(checkpoint_discard_refusal(id)),
+    }
+    if let Some(cutoff) = cutoff.filter(|_| terminal) {
+        let ledger = SqliteRunLedger::open_read_only(ledger_path)?;
+        let stored = ledger
+            .get(id)
+            .await?
+            .ok_or_else(|| local_message("run not found"))?;
+        if stored
+            .snapshot
+            .terminal_recorded_at
+            .is_none_or(|time| time.get() > cutoff)
+        {
+            return Ok(false);
+        }
+    }
+    if cleanup && recovery.pending_restore.is_some() {
+        return Ok(false);
+    }
+    if let Some(pending) = &recovery.pending_restore {
+        return Err(NativeV2CliError::Usage(format!(
+            "run {} has an interrupted checkpoint restore; repeat `{}` before discarding checkpoints",
+            id.as_str(),
+            restore_command(id, &pending.selection)
+        )));
+    }
+    Ok(true)
 }

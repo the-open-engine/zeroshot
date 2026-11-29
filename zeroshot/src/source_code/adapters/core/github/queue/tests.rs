@@ -1,6 +1,13 @@
 use crate::source_code_provider::TestReviewCheckpoint;
 use super::*;
 
+#[path = "http_effect_tests.rs"]
+mod http_effect_tests;
+#[path = "pagination_tests.rs"]
+mod pagination_tests;
+#[path = "recovery_tests.rs"]
+mod recovery_tests;
+
 pub(super) fn enqueue_response() -> Value {
     json!({"data":{"enqueuePullRequest":{"mergeQueueEntry":{
         "id":"QUEUE_17","enqueuedAt":"2026-11-09T01:00:00Z","pullRequest":{
@@ -8,6 +15,14 @@ pub(super) fn enqueue_response() -> Value {
             "baseRefName":"main","headRefName":"zeroshot/v2-run","headRefOid":review().head_revision
         }
     }}}})
+}
+
+pub(super) fn direct_merge_response(merge_revision: &str) -> Value {
+    let mut queued = enqueue_response();
+    let mut pull = queued["data"]["enqueuePullRequest"]["mergeQueueEntry"]["pullRequest"].take();
+    pull["merged"] = json!(true);
+    pull["mergeCommit"] = json!({"oid": merge_revision});
+    json!({"data":{"mergePullRequest":{"pullRequest":pull}}})
 }
 
 fn queued(in_queue: bool, auto: bool) -> Value {
@@ -30,6 +45,13 @@ pub(super) fn queue_authority(
     actions: &[(&str, &str)],
 ) -> GhCliDeliveryAuthority {
     assert!(!states.is_empty());
+    let mut outcome = removed_queue_candidate("2026-11-09T00:00:00Z", "merged", vec![]);
+    outcome["data"]["repository"]["pullRequest"]["timelineItems"]["nodes"] = json!([]);
+    std::fs::write(
+        root.join("queue-outcome.json"),
+        json!([outcome]).to_string(),
+    )
+    .assert_value();
     for (index, state) in states.iter().enumerate() {
         std::fs::write(
             root.join(format!("policy-{index}.json")),
@@ -74,6 +96,7 @@ case "$*" in
     printf '%s' "$((index + 1))" > "$HOME/reads"
     if [ "$index" -gt 0 ] && [ -f "$HOME/require-completion" ]; then [ -f "$HOME/completed" ] || exit 31; fi
     if [ "$index" -gt {last} ]; then index={last}; fi
+    if [ -f "$HOME/policy-$index.stderr" ]; then /bin/cat "$HOME/policy-$index.json"; /bin/cat "$HOME/policy-$index.stderr" >&2; exit 1; fi
     /bin/cat "$HOME/policy-$index.json" ;;
 *) exit 19 ;;
 esac ;;
@@ -92,6 +115,247 @@ fn admission(root: &std::path::Path, action: &str) -> GhCliDeliveryAuthority {
         &[queued(false, false)],
         &[("enqueuePullRequest", action)],
     )
+}
+
+#[tokio::test]
+async fn policy_read_reconciliation_exhaustion_preserves_ambiguous_queue_submission() {
+    let message = "Something went wrong while executing your query on 2026-11-21T18:29:14Z. Please include `2790:35FB30:99F13F9:E90DBDA:6B01E2F9` when reporting this issue.";
+    for token in ["test-token", "exhausted"] {
+        let root = tempfile::tempdir().assert_value();
+        let error_page = json!({"errors":[{"message":message}]});
+        let provider = queue_authority(
+            root.path(),
+            &[
+                queued(false, false),
+                error_page.clone(),
+                error_page.clone(),
+                error_page,
+                queued(false, false),
+            ],
+            &[(
+                "enqueuePullRequest",
+                "printf 'HTTP 503: unavailable %s\\n' \"$GH_TOKEN\" >&2; exit 1",
+            )],
+        );
+        for index in 1..=3 {
+            std::fs::write(
+                root.path().join(format!("policy-{index}.stderr")),
+                format!("gh: {message}\n"),
+            )
+            .assert_value();
+        }
+        let credential = SourceDeliveryCredential::token(token);
+        let error = provider
+            .request_merge(&review(), credential, &TestReviewCheckpoint)
+            .await
+            .assert_error();
+        assert!(error.retries_exhausted());
+        assert_eq!(error.api_status(), None);
+        assert!(!error.retryable_operation());
+        assert!(!error.retryable_review_sync());
+        let diagnostic = error.to_string();
+        assert!(diagnostic.contains("HTTP 503"));
+        assert!(!diagnostic.contains(token));
+        assert!(
+            diagnostic.len() <= crate::source_code_provider::MAX_SOURCE_API_DIAGNOSTIC_BYTES + 32
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("reads")).assert_value(),
+            "4"
+        );
+        let withdrawal = provider
+            .withdraw_merge_request(&review(), credential)
+            .await
+            .assert_error();
+        assert!(
+            withdrawal
+                .to_string()
+                .contains("submission remains unconfirmed")
+        );
+        assert_eq!(enqueue_count(root.path()), 1);
+    }
+}
+
+#[tokio::test]
+async fn queued_check_retries_revalidate_the_reviewed_head_and_current_policy() {
+    let green = queue_check_state("semantic", "COMPLETED");
+    let pending = queue_check_state("semantic", "QUEUED");
+    let mut changed_head = green.clone();
+    changed_head["data"]["repository"]["pullRequest"]["headRefOid"] = json!("d".repeat(40));
+    let mut disabled_queue = green.clone();
+    disabled_queue["data"]["repository"]["pullRequest"]["isMergeQueueEnabled"] = json!(false);
+    disabled_queue["data"]["repository"]["pullRequest"]["baseRef"]["compare"]["behindBy"] =
+        json!(2);
+    for (name, recheck, current, expected) in [
+        (
+            "head-during-rejection",
+            changed_head.clone(),
+            changed_head.clone(),
+            None,
+        ),
+        ("head", pending.clone(), changed_head, None),
+        (
+            "branch-rule",
+            pending.clone(),
+            green.clone(),
+            Some(SourceMergeRequestOutcome::Pending),
+        ),
+        (
+            "queue-disabled",
+            pending.clone(),
+            disabled_queue,
+            Some(SourceMergeRequestOutcome::HeadUpdateRequired),
+        ),
+    ] {
+        let root = tempfile::tempdir().assert_value();
+        let provider = queue_authority(
+            root.path(),
+            &[green.clone(), recheck, current],
+            &[(
+                "enqueuePullRequest",
+                &format!("{}; exit 1", response(&queued_check_rejection("semantic"))),
+            )],
+        );
+        let credential = SourceDeliveryCredential::token("test-token");
+        let initial = provider
+            .request_merge(&review(), credential, &TestReviewCheckpoint)
+            .await;
+        if name == "head-during-rejection" {
+            initial.assert_error();
+        } else {
+            assert_eq!(initial.assert_value(), SourceMergeRequestOutcome::Pending);
+        }
+        if name == "branch-rule" {
+            std::fs::write(
+                root.path().join("branch-rules.json"),
+                json!([[{
+                    "type":"required_status_checks","parameters":{"required_status_checks":[
+                        {"context":"newly-required","integration_id":null}
+                    ]}
+                }]])
+                .to_string(),
+            )
+            .assert_value();
+        }
+        let retried = provider
+            .request_merge(&review(), credential, &TestReviewCheckpoint)
+            .await;
+        if let Some(expected) = expected {
+            assert_eq!(retried.assert_value(), expected, "{name}");
+        } else {
+            retried.assert_error();
+        }
+        assert_eq!(
+            enqueue_count(root.path()),
+            1,
+            "{name} must prevent another enqueue"
+        );
+    }
+}
+
+#[tokio::test]
+async fn permanent_or_mixed_enqueue_refusals_remain_errors_when_checks_are_pending() {
+    let mut policy = rejected_enqueue();
+    policy["errors"][0]["message"] = json!("Policy refused");
+    let mut mixed = queued_check_rejection("semantic");
+    mixed["errors"]
+        .as_array_mut()
+        .assert_value()
+        .push(policy["errors"][0].clone());
+    for rejection in [policy, mixed] {
+        let root = tempfile::tempdir().assert_value();
+        let provider = queue_authority(
+            root.path(),
+            &[
+                queue_check_state("semantic", "COMPLETED"),
+                queue_check_state("semantic", "QUEUED"),
+                queue_check_state("semantic", "COMPLETED"),
+            ],
+            &[(
+                "enqueuePullRequest",
+                &format!("{}; exit 1", response(&rejection)),
+            )],
+        );
+        let error = provider
+            .request_merge(
+                &review(),
+                SourceDeliveryCredential::token("test-token"),
+                &TestReviewCheckpoint,
+            )
+            .await
+            .assert_error();
+        assert!(!error.retryable_operation());
+        assert!(!error.authentication_failed());
+        assert_eq!(error.api_status(), None);
+        assert!(error.to_string().contains("Policy refused"));
+        provider
+            .request_merge(
+                &review(),
+                SourceDeliveryCredential::token("test-token"),
+                &TestReviewCheckpoint,
+            )
+            .await
+            .assert_error();
+        assert_withdrawn(&provider).await;
+        assert_eq!(enqueue_count(root.path()), 1);
+    }
+}
+
+#[tokio::test]
+async fn queued_check_rejections_retain_prior_submission_uncertainty_across_retries() {
+    let root = tempfile::tempdir().assert_value();
+    let action = format!(
+        "if [ ! -f \"$HOME/attempted\" ]; then printf seen > \"$HOME/attempted\"; printf 'HTTP 503: Unavailable\\n' >&2; exit 1; fi; {}; exit 1",
+        response(&queued_check_rejection("semantic"))
+    );
+    let provider = admission(root.path(), &action);
+    let credential = SourceDeliveryCredential::token("test-token");
+    assert!(
+        provider
+            .request_merge(&review(), credential, &TestReviewCheckpoint)
+            .await
+            .assert_error()
+            .retryable_operation()
+    );
+    for count in [2, 3] {
+        assert_eq!(
+            provider
+                .request_merge(&review(), credential, &TestReviewCheckpoint)
+                .await
+                .assert_value(),
+            SourceMergeRequestOutcome::Pending
+        );
+        assert_eq!(enqueue_count(root.path()), count);
+        let error = provider
+            .withdraw_merge_request(&review(), credential)
+            .await
+            .assert_error();
+        assert!(error.to_string().contains("submission remains unconfirmed"));
+    }
+}
+
+#[tokio::test]
+async fn queued_check_text_cannot_mask_authentication_or_permission_failures() {
+    for status in [401, 403] {
+        let root = tempfile::tempdir().assert_value();
+        let action = format!(
+            "{}; printf 'HTTP {status}: Access denied\\n' >&2; exit 1",
+            response(&queued_check_rejection("semantic"))
+        );
+        let provider = admission(root.path(), &action);
+        let error = provider
+            .request_merge(
+                &review(),
+                SourceDeliveryCredential::token("test-token"),
+                &TestReviewCheckpoint,
+            )
+            .await
+            .assert_error();
+        assert_eq!(error.api_status(), Some(status));
+        assert_eq!(error.authentication_failed(), status == 401);
+        assert!(!error.retryable_operation());
+        assert_eq!(enqueue_count(root.path()), 1);
+    }
 }
 
 async fn assert_withdrawn(provider: &GhCliDeliveryAuthority) {
@@ -114,6 +378,152 @@ fn rejected_enqueue() -> Value {
         "errors": [{"type": "UNPROCESSABLE", "path": ["enqueuePullRequest"],
             "message": "A conversation must be resolved before this pull request can be merged."}]
     })
+}
+
+fn queued_check_rejection(name: &str) -> Value {
+    let mut rejected = rejected_enqueue();
+    rejected["errors"][0]["message"] =
+        json!(format!("Required status check \"{name}\" is queued."));
+    rejected
+}
+
+fn queue_check_state(name: &str, status: &str) -> Value {
+    let mut page = queued(false, false);
+    let pull = &mut page["data"]["repository"]["pullRequest"];
+    pull["baseRef"]["refUpdateRule"]["requiredStatusCheckContexts"] = json!([name]);
+    pull["commits"]["nodes"][0]["commit"]["statusCheckRollup"] = json!({"contexts":{
+        "nodes":[check_run(name, status, (status == "COMPLETED").then_some("SUCCESS"), true)],
+        "pageInfo":{"hasNextPage":false,"endCursor":null}
+    }});
+    page
+}
+
+#[tokio::test]
+async fn queued_check_rerun_retries_on_same_authority_after_fresh_passing_checks() {
+    for name in ["semantic", "Build / Linux (🚀)"] {
+        let root = tempfile::tempdir().assert_value();
+        let green = queue_check_state(name, "COMPLETED");
+        let pending = queue_check_state(name, "QUEUED");
+        let mut merged = queued(false, false);
+        set_review_state(&mut merged, "MERGED", true);
+        merged["data"]["repository"]["pullRequest"]["mergeCommit"] = json!({"oid":"c".repeat(40)});
+        let action = format!(
+            "if [ ! -f \"$HOME/attempted\" ]; then printf seen > \"$HOME/attempted\"; {}; exit 1; fi; {}",
+            response(&queued_check_rejection(name)),
+            response(&enqueue_response())
+        );
+        let provider = queue_authority(
+            root.path(),
+            &[
+                green.clone(),
+                green.clone(),
+                pending.clone(),
+                pending.clone(),
+                pending,
+                green.clone(),
+                green,
+                queued(true, false),
+                queued(true, false),
+                merged,
+            ],
+            &[("enqueuePullRequest", &action)],
+        );
+        let credential = SourceDeliveryCredential::token("test-token");
+        assert_eq!(
+            provider
+                .inspect_review(&review(), credential)
+                .await
+                .assert_value()
+                .state,
+            SourceReviewState::Open {
+                checks: SourceChecks::Passed
+            }
+        );
+        assert_eq!(
+            provider
+                .request_merge(&review(), credential, &TestReviewCheckpoint)
+                .await
+                .assert_value(),
+            SourceMergeRequestOutcome::Pending
+        );
+        assert_eq!(enqueue_count(root.path()), 1);
+        assert_eq!(
+            provider
+                .inspect_review(&review(), credential)
+                .await
+                .assert_value()
+                .state,
+            SourceReviewState::Open {
+                checks: SourceChecks::Pending
+            }
+        );
+        assert_eq!(
+            provider
+                .request_merge(&review(), credential, &TestReviewCheckpoint)
+                .await
+                .assert_value(),
+            SourceMergeRequestOutcome::Pending
+        );
+        assert_eq!(
+            enqueue_count(root.path()),
+            1,
+            "pending polls cannot enqueue"
+        );
+        assert_eq!(
+            provider
+                .inspect_review(&review(), credential)
+                .await
+                .assert_value()
+                .state,
+            SourceReviewState::Open {
+                checks: SourceChecks::Passed
+            }
+        );
+        enqueue_accepted(&provider).await;
+        assert_eq!(
+            enqueue_count(root.path()),
+            2,
+            "the settled rejection must be released"
+        );
+        assert_eq!(
+            provider
+                .inspect_review(&review(), credential)
+                .await
+                .assert_value()
+                .state,
+            SourceReviewState::Open {
+                checks: SourceChecks::Pending
+            }
+        );
+        assert_eq!(
+            provider
+                .request_merge(&review(), credential, &TestReviewCheckpoint)
+                .await
+                .assert_value(),
+            SourceMergeRequestOutcome::Pending
+        );
+        assert_eq!(
+            enqueue_count(root.path()),
+            2,
+            "accepted admissions cannot be replayed"
+        );
+        assert_eq!(
+            provider
+                .inspect_review(&review(), credential)
+                .await
+                .assert_value()
+                .state,
+            SourceReviewState::Merged {
+                merge_revision: "c".repeat(40)
+            }
+        );
+        let args = std::fs::read_to_string(root.path().join("mutations")).assert_value();
+        assert_eq!(
+            args.matches(&format!("expectedHeadOid={}", review().head_revision))
+                .count(),
+            2
+        );
+    }
 }
 
 #[tokio::test]
@@ -202,7 +612,14 @@ async fn malformed_queue_receipts_never_become_accepted_requests() {
             .await
             .assert_error();
         assert!(matches!(error, SourceDeliveryError::Api(_)), "{error}");
-        assert!(error.to_string().contains("invalid merge queue"));
+        assert_eq!(error.api_status(), None);
+        assert!(!error.retryable_operation(), "{error}");
+        let diagnostic = error.to_string();
+        assert!(
+            diagnostic.contains("invalid merge queue")
+                || diagnostic.contains("GraphQL mutation failed"),
+            "{diagnostic}"
+        );
     }
 }
 
@@ -213,13 +630,24 @@ async fn queue_auth_policy_and_transport_failures_keep_the_native_error_boundary
         ("HTTP 403: Resource not accessible", Some(403), false),
         ("HTTP 422: Validation Failed", Some(422), false),
         ("HTTP 503: Unavailable", Some(503), true),
-        ("GraphQL: expectedHeadOid does not match", None, false),
+        ("expectedHeadOid does not match", None, false),
     ] {
         let root = tempfile::tempdir().assert_value();
-        let action = format!(
-            "printf '%s\n' {} \"$GH_TOKEN\" >&2; exit 1",
-            shell_literal(message)
-        );
+        let action = if status.is_some() {
+            format!(
+                "printf '%s\n' {} \"$GH_TOKEN\" >&2; exit 1",
+                shell_literal(message)
+            )
+        } else {
+            format!(
+                "{}; exit 1",
+                response(&json!({
+                    "data": {"enqueuePullRequest": null},
+                    "errors": [{"path": ["enqueuePullRequest"], "type":"UNPROCESSABLE",
+                        "message": format!("{message} test-token")}],
+                }))
+            )
+        };
         let provider = admission(root.path(), &action);
         let error = provider
             .request_merge(
@@ -535,7 +963,7 @@ async fn successful_queue_admission_is_not_resubmitted_by_polling_and_rejected_a
     for expected in [
         SourceMergeRequestOutcome::Accepted,
         SourceMergeRequestOutcome::Pending,
-        SourceMergeRequestOutcome::Accepted,
+        SourceMergeRequestOutcome::Pending,
     ] {
         assert_eq!(
             provider
@@ -609,11 +1037,7 @@ async fn changing_auto_merge_across_policy_pages_cannot_authorize_withdrawal() {
 
 #[tokio::test]
 async fn completed_transient_enqueues_retry_without_discarding_withdrawal_uncertainty() {
-    for (message, accepted) in [
-        ("HTTP 503: Unavailable", true),
-        ("error connecting to api.github.com", true),
-        ("error connecting to api.github.com", false),
-    ] {
+    for accepted in [true, false] {
         let root = tempfile::tempdir().assert_value();
         let recovered = if accepted {
             response(&enqueue_response())
@@ -621,8 +1045,7 @@ async fn completed_transient_enqueues_retry_without_discarding_withdrawal_uncert
             "printf 'HTTP 403: Resource not accessible\\n' >&2; exit 1".to_owned()
         };
         let action = format!(
-            "if [ ! -f \"$HOME/attempted\" ]; then printf seen > \"$HOME/attempted\"; printf '%s\\n' {} >&2; exit 1; fi; {recovered}",
-            shell_literal(message)
+            "if [ ! -f \"$HOME/attempted\" ]; then printf seen > \"$HOME/attempted\"; printf 'HTTP 503: Unavailable\\n' >&2; exit 1; fi; {recovered}",
         );
         let states = if accepted {
             vec![
@@ -682,39 +1105,6 @@ async fn completed_transient_enqueues_retry_without_discarding_withdrawal_uncert
         let args = std::fs::read_to_string(root.path().join("mutations")).assert_value();
         assert_eq!(args.matches("expectedHeadOid=").count(), 2);
         assert_eq!(args.contains("dequeuePullRequest"), accepted);
-    }
-}
-
-#[tokio::test]
-async fn malformed_or_truncated_queue_output_is_redacted_and_never_resubmitted() {
-    for (action, diagnostic) in [
-        ("printf 'not-json test-token'", "invalid JSON"),
-        (
-            "/bin/dd if=/dev/zero bs=65536 count=32 2>/dev/null",
-            "byte bound",
-        ),
-    ] {
-        let root = tempfile::tempdir().assert_value();
-        let provider = admission(root.path(), action);
-        for _ in 0..2 {
-            let error = provider
-                .request_merge(
-                    &review(),
-                    SourceDeliveryCredential::token("test-token"),
-                    &TestReviewCheckpoint,
-                )
-                .await
-                .assert_error();
-            assert!(error.to_string().contains(diagnostic), "{error}");
-            assert!(!error.to_string().contains("test-token"));
-            assert!(!error.retryable_operation());
-        }
-        let args = std::fs::read_to_string(root.path().join("mutations")).assert_value();
-        assert_eq!(args.matches("expectedHeadOid=").count(), 1);
-        provider
-            .withdraw_merge_request(&review(), SourceDeliveryCredential::token("test-token"))
-            .await
-            .assert_error();
     }
 }
 
@@ -852,7 +1242,17 @@ async fn removed_queue_candidate_returns_ci_feedback_before_an_explicit_new_admi
     ] {
         assert!(diagnostic.contains(expected), "{diagnostic}");
     }
-    enqueue_accepted(&provider).await;
+    assert_eq!(
+        provider
+            .request_merge(
+                &review(),
+                SourceDeliveryCredential::token("test-token"),
+                &TestReviewCheckpoint
+            )
+            .await
+            .assert_value(),
+        SourceMergeRequestOutcome::Pending
+    );
     assert_eq!(enqueue_count(root.path()), 1);
     assert_withdrawn(&provider).await;
     enqueue_accepted(&provider).await;
@@ -910,8 +1310,17 @@ async fn queue_failure_evidence_is_bound_to_the_current_admission_and_review() {
     ] {
         let root = tempfile::tempdir().assert_value();
         let provider = admission(root.path(), &response(&enqueue_response()));
-        let mut outcome = removed_queue_candidate("2026-11-09T01:30:00Z", "failed_checks", vec![]);
+        let mut outcome = removed_queue_candidate(
+            "2026-11-09T01:30:00Z",
+            "failed_checks",
+            vec![check_run("required", "COMPLETED", Some("FAILURE"), true)],
+        );
         *outcome.pointer_mut(pointer).assert_value() = value;
+        std::fs::write(
+            root.path().join("job-log"),
+            "##[error]required check failed",
+        )
+        .assert_value();
         let observed = inspect_outcome(root.path(), &provider, json!([outcome])).await;
         match expected {
             "rejected" => {

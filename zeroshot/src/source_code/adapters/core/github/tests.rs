@@ -113,6 +113,10 @@ mod merge_tests;
 #[path = "queue/tests.rs"]
 mod queue_tests;
 
+#[cfg(unix)]
+#[path = "policy_read_tests.rs"]
+mod policy_read_tests;
+
 #[path = "policy/rules_tests.rs"]
 mod rules_tests;
 
@@ -150,7 +154,7 @@ fn status_context(context: &str, state: &str, required: bool) -> Value {
     })
 }
 
-pub(super) fn policy_page(
+pub(crate) fn policy_page(
     mergeable: &str,
     merge_state_status: &str,
     contexts: Option<Vec<Value>>,
@@ -373,6 +377,7 @@ fn policy_query_is_repository_generic_and_paginates_required_contexts() {
     assert!(arguments.iter().any(|argument| argument == "owner=acme"));
     assert!(arguments.iter().any(|argument| argument == "name=project"));
     assert!(arguments.iter().any(|argument| argument == "number=17"));
+    assert!(arguments.iter().any(|argument| argument == "branch=main"));
     assert!(
         arguments
             .iter()
@@ -393,10 +398,14 @@ fn policy_query_is_repository_generic_and_paginates_required_contexts() {
     assert!(!query.contains("branchProtectionRule"));
     assert!(!query.contains("rules(first:"));
     assert_eq!(
-        query.matches("pageInfo").count(),
+        query
+            .lines()
+            .filter(|line| line.trim_start().starts_with("pageInfo "))
+            .count(),
         1,
         "gh paginates only check contexts"
     );
+    assert!(query.contains("queuePageInfo: pageInfo"));
     assert!(!query.contains("allowedMergeMethods"));
 }
 
@@ -541,6 +550,92 @@ fn optional_checks_never_block_or_fail_delivery() {
         }
     );
     assert!(snapshot.failed_job_ids.is_empty());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn review_feedback_preserves_actual_colored_rustc_errors() {
+    use super::super::ci_diagnostics::{MAX_FAILURE_FEEDBACK_CHARS, MAX_JOB_LOG_TAIL_BYTES};
+
+    for diagnostic in super::super::ci_diagnostics::tests::rustc_diagnostics() {
+        for (noise, jobs) in [(1_600, 1), (1_600, 2), (8_000, 1), (8_000, 2), (8_000, 8)] {
+            let root = tempfile::tempdir().assert_value();
+            let contexts = (91..91 + jobs)
+                .map(|job| {
+                    let mut check = check_run(
+                        &format!("compiler-{job}"),
+                        "COMPLETED",
+                        Some("FAILURE"),
+                        true,
+                    );
+                    check["databaseId"] = json!(job);
+                    check
+                })
+                .collect();
+            let policy = json!([policy_page(
+                "MERGEABLE",
+                "BLOCKED",
+                Some(contexts),
+                (false, None)
+            )]);
+            std::fs::write(root.path().join("policy"), policy.to_string()).assert_value();
+            let raw = format!(
+                "test-token résumé 界🙂\n{diagnostic}{}##[error]Process completed with exit code 1.\n",
+                "ordinary successful output\n".repeat(noise),
+            );
+            assert_eq!(raw.len() > MAX_JOB_LOG_TAIL_BYTES, noise == 8_000);
+            if noise == 1_600 {
+                assert!(raw.len() * 2 > MAX_FAILURE_FEEDBACK_CHARS);
+            }
+            std::fs::write(root.path().join("log"), format!("{raw}cleanup sentinel\n"))
+                .assert_value();
+            let program = root.path().join("gh");
+            write_executable(
+                &program,
+                r#"#!/bin/sh
+case "$*" in
+  'api graphql '*) exec /bin/cat "$HOME/policy" ;;
+  'api repos/acme/project/actions/jobs/'*) exec /bin/cat "$HOME/log" ;;
+  *) exit 1 ;;
+esac
+"#
+                .to_owned(),
+            );
+            let observed = authority(program, root.path())
+                .inspect_review(&review(), SourceDeliveryCredential::token("test-token"))
+                .await
+                .assert_value();
+            let SourceReviewState::Open {
+                checks: SourceChecks::Failed { diagnostic },
+            } = observed.state
+            else {
+                panic!("expected failed required checks");
+            };
+            assert!(diagnostic.chars().count() <= MAX_FAILURE_FEEDBACK_CHARS);
+            assert_eq!(
+                diagnostic.matches("expected expression, found").count(),
+                jobs as usize
+            );
+            assert_eq!(
+                diagnostic.matches("colored-syntax.rs:2:17").count(),
+                jobs as usize
+            );
+            assert_eq!(
+                diagnostic
+                    .matches("Process completed with exit code 1.")
+                    .count(),
+                jobs as usize
+            );
+            assert!(!diagnostic.contains("test-token"));
+            assert!(!diagnostic.contains("cleanup sentinel"));
+            assert!(!diagnostic.contains('\u{fffd}'));
+            assert!(
+                diagnostic
+                    .chars()
+                    .all(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+            );
+        }
+    }
 }
 
 #[test]
@@ -962,6 +1057,7 @@ fn oversized_failure_summary_marks_omitted_text() {
 #[test]
 fn merge_actions_preserve_terminal_authority_and_queue_ownership() {
     let snapshot = |state, queued| PolicySnapshot {
+        queue_recovery: None,
         pull_request_id: "PR_node_17".to_owned(),
         is_in_merge_queue: false,
         auto_merge_enabled: false,
@@ -1187,8 +1283,11 @@ async fn transient_merge_failure_is_reclassified_from_the_latest_authoritative_p
             .classify_rejected_merge(
                 &review(),
                 SourceDeliveryCredential::token("test-token"),
-                &api::CommandFailure::unknown(
-                    SourceDeliveryError::api(None, "merge transport failed").temporary(),
+                (
+                    merge_policy::MergeMethod::Merge,
+                    &api::MutationFailure::unknown(
+                        SourceDeliveryError::api(None, "merge transport failed").temporary(),
+                    ),
                 ),
             )
             .await;

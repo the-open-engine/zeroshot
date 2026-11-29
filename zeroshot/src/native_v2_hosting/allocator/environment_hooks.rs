@@ -49,6 +49,22 @@ impl ProductionCapsuleAllocator {
                 .to_string_lossy()
                 .into_owned(),
         );
+        if matches!(phase, HookPhase::Startup)
+            && let Some(files) = &self.config.workspace_files
+            && !files
+                .file_input_roots(request.delivery_run_id)
+                .map_err(|_| CapsuleAllocationUnavailable::Runtime)?
+                .is_empty()
+        {
+            values.insert(
+                "ZEROSHOT_INPUTS".into(),
+                files
+                    .input_location(request.delivery_run_id)
+                    .map_err(|_| CapsuleAllocationUnavailable::Runtime)?
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+        }
         values.insert(
             "PATH".to_owned(),
             environment::search_path(&state.run_root, &self.config.executable_search_path),
@@ -62,6 +78,9 @@ impl ProductionCapsuleAllocator {
                 filesystem.workspace.as_path(),
             ),
         };
+        if matches!(phase, HookPhase::Startup) && !request.admitted.context_sources.is_empty() {
+            values.extend(super::context::process_environment(&state.run_root));
+        }
         state
             .environment
             .run(HookRequest {

@@ -25,6 +25,7 @@ impl<'history> Engine<'history> {
             | GraphNode::Par(_)
             | GraphNode::Loop(_)
             | GraphNode::Map(_) => self.eval_group_node(node, context, traversal),
+            GraphNode::Profile(profile) => self.eval_profile(profile, context, traversal),
             GraphNode::Succeed(_) | GraphNode::Fail(_) => {
                 self.eval_terminal_node(node, context, traversal)
             }
@@ -33,15 +34,16 @@ impl<'history> Engine<'history> {
         record_completed(node, context, traversal, &status);
         self.trace_finish(trace, &status, context);
         // Implicit failures have no authored terminal node to expose their enclosing outcome.
-        if matches!(node, GraphNode::Succeed(_) | GraphNode::Fail(_))
-            || matches!(
-                &status,
-                Status::Terminal {
-                    projection: TerminalProjection::Failed { reason, .. },
-                    ..
-                } if reason.as_str() == "unhandled"
-            )
-        {
+        if matches!(
+            node,
+            GraphNode::Profile(_) | GraphNode::Succeed(_) | GraphNode::Fail(_)
+        ) || matches!(
+            &status,
+            Status::Terminal {
+                projection: TerminalProjection::Failed { reason, .. },
+                ..
+            } if reason.as_str() == "unhandled"
+        ) {
             self.trace_terminal(trace, &status)?;
         }
         Ok(status)
@@ -66,18 +68,33 @@ impl<'history> Engine<'history> {
                 context,
                 traversal,
             ),
-            GraphNode::Verifier(verifier) => self.eval_executable(
-                ExecutableSpec {
-                    name: &verifier.name,
-                    worker: &verifier.worker,
-                    input_bindings: &verifier.input_bindings,
-                    write_bindings: &verifier.write_bindings,
-                    attempt_ceiling: verifier.attempts,
-                    verifier: true,
-                },
-                context,
-                traversal,
-            ),
+            GraphNode::Verifier(verifier) => {
+                let status = self.eval_executable(
+                    ExecutableSpec {
+                        name: &verifier.name,
+                        worker: &verifier.worker,
+                        input_bindings: &verifier.input_bindings,
+                        write_bindings: &verifier.write_bindings,
+                        attempt_ceiling: verifier.attempts,
+                        verifier: true,
+                    },
+                    context,
+                    traversal,
+                )?;
+                if verifier.worker.as_str() == crate::native_v2_request::ASK_WORKER_REF
+                    && !verifier.artifacts.is_empty()
+                    && self.decisions.iter().any(|decision| {
+                        matches!(decision,
+                        Decision::Dispatch { occurrence, .. } if occurrence.node == verifier.name)
+                    })
+                {
+                    self.decisions.push(Decision::RequestArtifacts {
+                        node: verifier.name.clone(),
+                        paths: artifact_paths(&verifier.artifacts, context, traversal.item)?,
+                    });
+                }
+                Ok(status)
+            }
             _ => Err(ReducerError::InconsistentHistory),
         }
     }
@@ -98,6 +115,51 @@ impl<'history> Engine<'history> {
         }
     }
 
+    fn eval_profile(
+        &mut self,
+        profile: &openengine_cluster_protocol::ProfileNode,
+        context: &mut Context,
+        traversal: Traversal<'_>,
+    ) -> Result<Status, ReducerError> {
+        let body = profile
+            .body
+            .as_deref()
+            .ok_or(ReducerError::InconsistentHistory)?;
+        let input = profile
+            .initial_input
+            .as_ref()
+            .ok_or(ReducerError::InconsistentHistory)?;
+        let mut state = project_payload(input, &context.state)?;
+        if let Some(state_type) = body.state() {
+            state_type.materialize_missing_fields(&mut state);
+        }
+        let mut local = Context::new(state);
+        let result = self.eval(
+            body,
+            &mut local,
+            Traversal {
+                item: None,
+                ..traversal
+            },
+        )?;
+        context
+            .work
+            .merge(&local.work)
+            .map_err(|_| ReducerError::ProbeLoopLimit)?;
+        match result {
+            Status::Terminal {
+                position,
+                projection: TerminalProjection::Succeeded { .. },
+                ..
+            } => {
+                self.continue_decision(&profile.name, traversal.mode);
+                Ok(Status::Continue { position })
+            }
+            Status::Continue { .. } => Err(ReducerError::InconsistentHistory),
+            other => Ok(other),
+        }
+    }
+
     fn eval_terminal_node(
         &self,
         node: &GraphNode,
@@ -110,9 +172,11 @@ impl<'history> Engine<'history> {
                 Ok(Status::Terminal {
                     position: HistoryPosition::ZERO,
                     projection: TerminalProjection::Succeeded { output },
+                    artifacts: artifact_paths(&terminal.artifacts, context, traversal.item)?,
                 })
             }
             GraphNode::Fail(terminal) => Ok(Status::Terminal {
+                artifacts: BTreeMap::new(),
                 position: HistoryPosition::ZERO,
                 projection: TerminalProjection::Failed {
                     context: None,
@@ -401,6 +465,7 @@ impl<'history> Engine<'history> {
             && !self.error_reads.contains(spec.name)
         {
             return Ok(Status::Terminal {
+                artifacts: BTreeMap::new(),
                 position: *position,
                 projection: TerminalProjection::Failed {
                     reason: EnumLabel::new("unhandled")
@@ -781,4 +846,24 @@ fn group_boundary(node: &GraphNode, traversal: Traversal<'_>) -> Option<Executio
     } else {
         None
     }
+}
+
+fn artifact_paths(
+    declarations: &BTreeMap<FieldName, ArtifactPath>,
+    context: &Context,
+    item: Option<&Value>,
+) -> Result<BTreeMap<FieldName, String>, ReducerError> {
+    declarations
+        .iter()
+        .map(|(name, declaration)| {
+            let path = match declaration {
+                ArtifactPath::Literal { path } => path.clone(),
+                ArtifactPath::Binding { value } => select_data(value, &context.state, item)?
+                    .as_str()
+                    .ok_or(ReducerError::InvalidDurableValue)?
+                    .to_owned(),
+            };
+            Ok((name.clone(), path))
+        })
+        .collect()
 }

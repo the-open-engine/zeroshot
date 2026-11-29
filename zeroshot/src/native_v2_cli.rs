@@ -59,6 +59,8 @@ pub use diagnostic::{ERROR_FORMAT_ENV, JSON_ERROR_FORMAT, NativeV2CliDiagnostic}
 #[path = "native_v2_cli/parser.rs"]
 mod parser;
 
+pub mod files;
+pub use files::{FileCommand, FileCommandTransfer};
 mod delegations;
 mod profiles;
 pub use delegations::{DelegationAction, DelegationCommand, DelegationResult};
@@ -160,6 +162,7 @@ pub enum LocalWorktreeBase {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RunCommand {
+    pub controller: local::LocalControllerMode,
     pub target: Option<String>,
     pub cwd: Option<PathBuf>,
     pub worktree: Option<LocalWorktreeBase>,
@@ -177,6 +180,7 @@ pub struct RunCommand {
     pub submission_key: Option<IdempotencyKey>,
     /// Send the caller's `GH_TOKEN` with a named-target submission.
     pub forward_github_token: bool,
+    pub workspace: Option<openengine_cluster_protocol::RunWorkspace>,
 }
 
 /// Explicit instance selection for a credential-free Git remote.
@@ -252,6 +256,7 @@ pub struct PreparedRunRequest {
     pub worktree: Option<LocalWorktreeBase>,
     pub source_connection: Option<ConnectionKey>,
     pub source: Option<NamedRunSource>,
+    pub context_sources: Vec<ResolvedSource>,
     /// Remote selector retained so the hosted target can resolve the profile atomically.
     pub profile: Option<RunProfileSelector>,
 }
@@ -327,6 +332,8 @@ pub enum RunGraph {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RunSelector {
+    pub part_id: Option<openengine_cluster_protocol::RunId>,
+    pub controller: local::LocalControllerMode,
     pub target: Option<String>,
     pub run_id: openengine_cluster_protocol::RunId,
 }
@@ -340,8 +347,11 @@ pub enum SteerText {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RunResumeCommand {
+    pub runtime: Option<RunRuntime>,
     pub run: RunSelector,
     pub from: Option<RunResumeFrom>,
+    /// Preserve API omission semantics for SDK callers instead of the CLI checkpoint default.
+    pub api_default: bool,
     /// Allow a local resume to replace the user-owned checkout with a checkpoint snapshot.
     pub discard_workspace_changes: bool,
     /// Send the caller's `GH_TOKEN` with a named-target resume.
@@ -375,6 +385,7 @@ pub struct RunCheckpointsCommand {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RunWatchCommand {
+    pub follow: bool,
     pub run: RunSelector,
     pub after: Option<Cursor>,
 }
@@ -388,6 +399,7 @@ pub struct RunLogsCommand {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum NativeV2CliCommand {
+    File(FileCommand),
     Memory(MemoryCommand),
     Help(String),
     Version,
@@ -464,6 +476,7 @@ pub enum NativeV2CliCommand {
     Steer {
         run: RunSelector,
         text: SteerText,
+        node: Option<openengine_cluster_protocol::NodeName>,
         networks: Vec<openengine_cluster_protocol::NodeName>,
         mode: openengine_cluster_protocol::SteeringMode,
     },
@@ -490,6 +503,16 @@ pub enum NativeV2CliCommand {
 }
 
 impl NativeV2CliCommand {
+    /// Launch policy for this invocation only; recovery metadata never changes it.
+    pub fn local_controller_mode(&self) -> local::LocalControllerMode {
+        match self {
+            Self::Run(run) => run.controller,
+            Self::Resume(command) => command.run.controller,
+            Self::Answer { run, .. } => run.controller,
+            _ => local::LocalControllerMode::Detached,
+        }
+    }
+
     fn is_management_operation(&self) -> bool {
         self.is_connection_operation()
             || self.is_profile_operation()
@@ -595,6 +618,8 @@ pub enum NativeV2CliError {
     Target(String),
     #[error("local controller operation failed: {0}")]
     Local(String),
+    #[error(transparent)]
+    Ledger(#[from] crate::v2_run_ledger::RunLedgerError),
     #[error("{0}")]
     LocalRequestTimeout(String),
     #[error("Zeroshot OECP request failed: {0}")]
@@ -796,6 +821,10 @@ pub trait NativeV2CliBackend: Send + Sync {
         self.profile_list(target, request).await.map(Into::into)
     }
 
+    async fn validate_profile_imports(&self, _target: &str) -> Result<(), NativeV2CliError> {
+        Err(NativeV2CliError::Usage("profile imports require a local run or a target advertising openengine.saved-profile-imports/v1".into()))
+    }
+
     async fn profile_show(
         &self,
         _target: Option<&str>,
@@ -916,6 +945,14 @@ pub trait NativeV2CliBackend: Send + Sync {
     ) -> Result<(), NativeV2CliError> {
         Ok(())
     }
+    async fn validate_resume_runtime(
+        &self,
+        _run: &RunSelector,
+        _runtime: &openengine_cluster_protocol::RunResumeRuntime,
+        _github_token: bool,
+    ) -> Result<(), NativeV2CliError> {
+        Ok(())
+    }
     async fn authorize_resume_connection_requirements(
         &self,
         target: Option<&str>,
@@ -928,6 +965,14 @@ pub trait NativeV2CliBackend: Send + Sync {
             ));
         }
         Ok(requirements)
+    }
+    async fn replacement_resume_requirements(
+        &self,
+        _run: &RunSelector,
+        runtime: &openengine_cluster_protocol::RunResumeRuntime,
+        _github_token: bool,
+    ) -> Result<RunConnectionRequirements, NativeV2CliError> {
+        Ok(crate::native_v2_runtime_config::requirements(runtime))
     }
     async fn run_export_workspace(
         &self,
@@ -959,6 +1004,14 @@ pub trait NativeV2CliBackend: Send + Sync {
     }
 
     async fn validate_request_ask(&self, _target: Option<&str>) -> Result<(), NativeV2CliError> {
+        Ok(())
+    }
+    /// Reclaim staged selections when CLI answer preflight refuses before resume dispatch.
+    async fn release_rejected_answer_uploads(
+        &self,
+        _run: &RunSelector,
+        _output: &serde_json::Value,
+    ) -> Result<(), NativeV2CliError> {
         Ok(())
     }
     async fn inbox_list(
@@ -1036,3 +1089,11 @@ impl NativeV2CliError {
 
 mod memory;
 pub use memory::MemoryCommand;
+
+#[doc(hidden)]
+pub fn merge_resume_requirements(
+    base: &RunConnectionRequirements,
+    runtime: &openengine_cluster_protocol::RunResumeRuntime,
+) -> RunConnectionRequirements {
+    crate::native_v2_runtime_config::merge_requirements(base, runtime)
+}

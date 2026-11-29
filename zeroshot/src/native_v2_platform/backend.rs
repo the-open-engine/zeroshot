@@ -1,5 +1,46 @@
 use super::*;
 
+mod lineage;
+use lineage::selected_part;
+
+impl NativeV2PlatformController {
+    pub(super) async fn admit_resume_runtime(
+        &self,
+        saved: &AdmittedRun,
+        runtime: Option<openengine_cluster_protocol::RunResumeRuntime>,
+        submission_key: openengine_cluster_protocol::IdempotencyKey,
+    ) -> Result<AdmittedRun, NativeV2PlatformError> {
+        let mut admitted = saved.clone();
+        if let Some(runtime) = runtime {
+            let submission = crate::native_v2_runtime_config::replacement_submission(
+                &admitted,
+                runtime,
+                submission_key,
+            )?;
+            self.validate_harnesses(&submission.runtime)?;
+            let mut admission = crate::native_v2_admission::NativeV2AdmissionContext::new(
+                &self.harnesses,
+                self.delivery_policy,
+            );
+            admission.checkpointless_requests = self.checkpointless_requests;
+            admission.hosted_workspace_checkpoint_opt_out =
+                self.hosted_workspace_checkpoint_opt_out;
+            if let Some(catalog) = self.run_sizes.as_deref() {
+                admission = admission.with_run_sizes(catalog);
+            }
+            admitted = NativeV2Admission
+                .admit_with_context(submission, admission)
+                .await?;
+            crate::v2_run_ledger::validate_admitted_run(&admitted)?;
+        }
+        if let Some(catalog) = self.run_sizes.as_deref() {
+            crate::native_v2_admission::resolve_runtime_size(&mut admitted.runtime, catalog)?;
+        }
+        self.validate_harnesses(&admitted.runtime)?;
+        Ok(admitted)
+    }
+}
+
 #[async_trait]
 impl ClusterBackend for NativeV2PlatformController {
     async fn initialize(
@@ -33,8 +74,13 @@ impl ClusterBackend for NativeV2PlatformController {
         params: RunSubmitParams,
     ) -> Result<RunSubmitResult, BackendError> {
         let receipt = self.submit(params).await.map_err(platform_backend_error)?;
+        let family = self
+            .run_lineage(&receipt.run_id)
+            .await
+            .map_err(platform_backend_error)?;
         Ok(RunSubmitResult {
-            run_id: receipt.run_id,
+            run_id: family.root().clone(),
+            current_part_id: family.current().clone(),
         })
     }
 
@@ -43,13 +89,11 @@ impl ClusterBackend for NativeV2PlatformController {
         _context: &ConnectionContext,
         _params: RunListParams,
     ) -> Result<RunListResult, BackendError> {
-        let summaries = self.list().await.map_err(platform_backend_error)?;
-        let mut runs = Vec::with_capacity(summaries.len());
-        for summary in summaries {
+        let families = self.run_families().await.map_err(platform_backend_error)?;
+        let mut runs = Vec::with_capacity(families.len());
+        for family in families {
             let mut result = self
-                .status(RunStatusParams {
-                    run_id: summary.run_id,
-                })
+                .projected_status(&family, None)
                 .await
                 .map_err(platform_backend_error)?;
             result.steering = Default::default();
@@ -63,7 +107,13 @@ impl ClusterBackend for NativeV2PlatformController {
         _context: &ConnectionContext,
         params: RunStatusParams,
     ) -> Result<RunStatusResult, BackendError> {
-        self.status(params).await.map_err(platform_backend_error)
+        let family = self
+            .run_lineage(&params.run_id)
+            .await
+            .map_err(platform_backend_error)?;
+        self.projected_status(&family, params.part_id.as_ref())
+            .await
+            .map_err(platform_backend_error)
     }
 
     async fn run_watch(
@@ -89,8 +139,24 @@ impl ClusterBackend for NativeV2PlatformController {
         _context: &ConnectionContext,
         params: RunAttachParams,
     ) -> Result<(RunAttachResult, RunAttachEventStream), BackendError> {
-        let (result, source) = self.attach(params).await.map_err(platform_backend_error)?;
-        Ok((result, RunSubscriptionStream::new(AttachSource(source))))
+        let (family, part) = self
+            .read_target(&params.run_id, params.part_id.as_ref())
+            .await?;
+        let (mut result, source) = self
+            .attach(RunAttachParams {
+                run_id: part,
+                ..params
+            })
+            .await
+            .map_err(platform_backend_error)?;
+        result.run_id = family.root().clone();
+        Ok((
+            result,
+            RunSubscriptionStream::new(AttachSource {
+                source,
+                run_id: family.root().clone(),
+            }),
+        ))
     }
 
     async fn run_force(
@@ -98,7 +164,26 @@ impl ClusterBackend for NativeV2PlatformController {
         _context: &ConnectionContext,
         params: RunForceParams,
     ) -> Result<RunForceResult, BackendError> {
-        self.force(params).await.map_err(platform_backend_error)
+        let (family, run_id) = self
+            .current_target(&params.run_id, params.part_id.as_ref())
+            .await?;
+        let mut result = self
+            .force(RunForceParams {
+                part_id: Some(run_id.clone()),
+                run_id,
+            })
+            .await
+            .map_err(platform_backend_error)?;
+        result.run_id = family.root().clone();
+        result.current_part_id = family.current().clone();
+        family.project_recovery(family.current(), &mut result.workspace_recovery);
+        self.aggregate_status(&family, &mut result.status, &mut result.at_cursor)
+            .await
+            .map_err(platform_backend_error)?;
+        result
+            .fit_published_steering()
+            .map_err(|_| platform_backend_error(RunLedgerError::Corrupt.into()))?;
+        Ok(result)
     }
 
     async fn run_steer(
@@ -106,7 +191,15 @@ impl ClusterBackend for NativeV2PlatformController {
         _context: &ConnectionContext,
         params: openengine_cluster_protocol::RunSteerParams,
     ) -> Result<openengine_cluster_protocol::RunSteerResult, BackendError> {
-        self.steer(params).await.map_err(platform_backend_error)
+        let (family, run_id) = self
+            .current_target(&params.run_id, params.part_id.as_ref())
+            .await?;
+        let mut result = self
+            .steer(openengine_cluster_protocol::RunSteerParams { run_id, ..params })
+            .await
+            .map_err(platform_backend_error)?;
+        result.run_id = family.root().clone();
+        Ok(result)
     }
 
     async fn run_suspend(
@@ -114,7 +207,16 @@ impl ClusterBackend for NativeV2PlatformController {
         _context: &ConnectionContext,
         params: openengine_cluster_protocol::RunSuspendParams,
     ) -> Result<openengine_cluster_protocol::RunSuspendResult, BackendError> {
-        self.suspend(params).await.map_err(platform_backend_error)
+        let (family, run_id) = self
+            .current_target(&params.run_id, params.part_id.as_ref())
+            .await?;
+        let result = self
+            .suspend(RunStatusParams { run_id, ..params })
+            .await
+            .map_err(platform_backend_error)?;
+        self.project_status_result(&family, result, true)
+            .await
+            .map_err(platform_backend_error)
     }
 
     async fn inbox_list(
@@ -131,9 +233,30 @@ impl ClusterBackend for NativeV2PlatformController {
         _context: &ConnectionContext,
         params: openengine_cluster_protocol::InboxShowParams,
     ) -> Result<openengine_cluster_protocol::InboxShowResult, BackendError> {
-        self.inbox_show(params)
+        let family = self
+            .run_lineage(&params.run_id)
             .await
-            .map_err(platform_backend_error)
+            .map_err(platform_backend_error)?;
+        let selected =
+            selected_part(&family, params.part_id.as_ref()).map_err(platform_backend_error)?;
+        for id in family
+            .parts()
+            .iter()
+            .rev()
+            .filter(|id| params.part_id.is_none() || *id == selected)
+        {
+            match self.inbox_part(id, family.successor(id).cloned()).await {
+                Ok(mut request) => {
+                    request.run_id = family.root().clone();
+                    return Ok(request);
+                }
+                Err(NativeV2PlatformError::Ledger(RunLedgerError::VectorNotFound)) => continue,
+                Err(error) => return Err(platform_backend_error(error)),
+            }
+        }
+        Err(platform_backend_error(
+            RunLedgerError::VectorNotFound.into(),
+        ))
     }
 
     async fn run_vectors(
@@ -141,7 +264,18 @@ impl ClusterBackend for NativeV2PlatformController {
         _context: &ConnectionContext,
         params: openengine_cluster_protocol::RunVectorsParams,
     ) -> Result<openengine_cluster_protocol::RunVectorsResult, BackendError> {
-        self.vectors(params).await.map_err(platform_backend_error)
+        let (family, run_id) = self
+            .read_target(&params.run_id, params.part_id.as_ref())
+            .await?;
+        let mut result = self
+            .vectors(openengine_cluster_protocol::RunVectorsParams { run_id, ..params })
+            .await
+            .map_err(platform_backend_error)?;
+        result.run_id = family.root().clone();
+        for vector in &mut result.vectors {
+            vector.run_id = family.root().clone();
+        }
+        Ok(result)
     }
 
     async fn run_vector(
@@ -149,7 +283,15 @@ impl ClusterBackend for NativeV2PlatformController {
         _context: &ConnectionContext,
         params: openengine_cluster_protocol::RunVectorParams,
     ) -> Result<openengine_cluster_protocol::RunVectorResult, BackendError> {
-        self.vector(params).await.map_err(platform_backend_error)
+        let (family, run_id) = self
+            .read_target(&params.run_id, params.part_id.as_ref())
+            .await?;
+        let mut result = self
+            .vector(openengine_cluster_protocol::RunVectorParams { run_id, ..params })
+            .await
+            .map_err(platform_backend_error)?;
+        result.run_id = family.root().clone();
+        Ok(result)
     }
 
     async fn run_checkpoints(
@@ -157,9 +299,41 @@ impl ClusterBackend for NativeV2PlatformController {
         _context: &ConnectionContext,
         params: openengine_cluster_protocol::RunCheckpointsParams,
     ) -> Result<openengine_cluster_protocol::RunCheckpointsResult, BackendError> {
-        self.checkpoints(params)
+        let (family, run_id) = self
+            .read_target(&params.run_id, params.part_id.as_ref())
+            .await?;
+        let mut result = self
+            .checkpoints(openengine_cluster_protocol::RunCheckpointsParams { run_id, ..params })
             .await
-            .map_err(platform_backend_error)
+            .map_err(platform_backend_error)?;
+        result.run_id = family.root().clone();
+        Ok(result)
+    }
+
+    async fn run_resume_requirements(
+        &self,
+        _context: &ConnectionContext,
+        params: openengine_cluster_protocol::RunResumeRequirementsParams,
+    ) -> Result<openengine_cluster_protocol::RunResumeRequirementsResult, BackendError> {
+        let (_, run_id) = self
+            .current_target(&params.run_id, params.part_id.as_ref())
+            .await?;
+        let source = self
+            .recoverable_resume_source(&run_id)
+            .await
+            .map_err(platform_backend_error)?;
+        let submission = crate::native_v2_runtime_config::replacement_submission(
+            &source.admitted,
+            params.runtime,
+            source.submission_key,
+        )
+        .map_err(|error| platform_backend_error(error.into()))?;
+        let connections = submission
+            .connection_requirements()
+            .into_iter()
+            .map(|(key, fields)| (key, fields.into_iter().collect()))
+            .collect();
+        Ok(openengine_cluster_protocol::RunResumeRequirementsResult { connections })
     }
 
     async fn run_resume(
@@ -167,7 +341,26 @@ impl ClusterBackend for NativeV2PlatformController {
         _context: &ConnectionContext,
         params: RunResumeParams,
     ) -> Result<RunResumeResult, BackendError> {
-        self.resume(params).await.map_err(platform_backend_error)
+        let (family, run_id) = match self
+            .current_target(&params.run_id, Some(&params.part_id))
+            .await
+        {
+            Ok(target) => target,
+            Err(error) => {
+                if let Some(openengine_cluster_protocol::RunResumeFrom::Answer { output, .. }) =
+                    &params.from
+                {
+                    self.release_answer_uploads(&params.part_id, output).await;
+                }
+                return Err(error);
+            }
+        };
+        let mut result = self
+            .resume(RunResumeParams { run_id, ..params })
+            .await
+            .map_err(platform_backend_error)?;
+        result.run_id = family.root().clone();
+        Ok(result)
     }
 
     async fn run_discard_workspace(
@@ -175,9 +368,15 @@ impl ClusterBackend for NativeV2PlatformController {
         _context: &ConnectionContext,
         params: RunDiscardWorkspaceParams,
     ) -> Result<RunDiscardWorkspaceResult, BackendError> {
-        self.discard_workspace(params)
+        let (family, run_id) = self
+            .current_target(&params.run_id, params.part_id.as_ref())
+            .await?;
+        let mut result = self
+            .discard_workspace(RunDiscardWorkspaceParams { run_id, ..params })
             .await
-            .map_err(platform_backend_error)
+            .map_err(platform_backend_error)?;
+        result.run_id = family.root().clone();
+        Ok(result)
     }
 }
 
@@ -211,13 +410,19 @@ fn durable_item<E>(result: Result<Option<E>, NativeV2ObservationError>) -> RunSu
     }
 }
 
-struct AttachSource(RunAttachSubscription);
+struct AttachSource {
+    source: RunAttachSubscription,
+    run_id: RunId,
+}
 
 #[async_trait]
 impl RunSubscriptionSource<RunAttachEventNotification> for AttachSource {
     async fn next(&mut self) -> Option<RunSubscriptionItem<RunAttachEventNotification>> {
-        match self.0.recv().await {
-            Ok(event) => Some(RunSubscriptionItem::Event(event)),
+        match self.source.recv().await {
+            Ok(mut event) => {
+                event.run_id = self.run_id.clone();
+                Some(RunSubscriptionItem::Event(event))
+            }
             Err(NativeV2ObservationError::AttachLagged) => Some(RunSubscriptionItem::Closed {
                 reason: SubscriptionCloseReason::SlowConsumer,
             }),
@@ -230,6 +435,18 @@ impl RunSubscriptionSource<RunAttachEventNotification> for AttachSource {
 
 fn platform_backend_error(error: NativeV2PlatformError) -> BackendError {
     match error {
+        NativeV2PlatformError::Ledger(
+            error @ RunLedgerError::AdmittedRunTooLarge {
+                submission_bytes,
+                input_bytes,
+            },
+        ) => BackendError::invalid_params(
+            "submission.too_large",
+            error.to_string(),
+            Some(
+                serde_json::json!({"submissionBytes":submission_bytes,"inputBytes":input_bytes,"limitBytes":crate::v2_run_ledger::MAX_ADMITTED_RUN_BYTES}),
+            ),
+        ),
         NativeV2PlatformError::Admission(error) => {
             BackendError::invalid_params(GRAPH_INVALID, error.to_string(), None)
         }
@@ -237,6 +454,13 @@ fn platform_backend_error(error: NativeV2PlatformError) -> BackendError {
             BackendError::application(
                 "source_checkout_unavailable",
                 "source checkout failed: repository access, branch, or revision is unavailable",
+                None,
+            )
+        }
+        NativeV2PlatformError::Allocation(CapsuleAllocationUnavailable::ContextCheckout) => {
+            BackendError::application(
+                "context_checkout_unavailable",
+                "context repository checkout failed; inspect the operator diagnostic",
                 None,
             )
         }
@@ -256,6 +480,14 @@ fn platform_backend_error(error: NativeV2PlatformError) -> BackendError {
                 Some(serde_json::json!({ "runId": existing_run_id })),
             )
         }
+        NativeV2PlatformError::StalePart(current) => BackendError::application(
+            openengine_cluster_protocol::RUN_CONFLICT,
+            format!(
+                "the current part is {}; refresh the run before acting",
+                current.as_str()
+            ),
+            Some(serde_json::json!({"currentPartId":current})),
+        ),
         NativeV2PlatformError::InvalidRequest(message) => {
             BackendError::application("invalid_request", message, None)
         }

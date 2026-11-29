@@ -21,6 +21,8 @@ fn backend(root: &TestDirectory) -> LocalCliBackend {
 
 fn params() -> RunSteerParams {
     RunSteerParams {
+        node: None,
+        part_id: None,
         run_id: RunId::new("0199f33f-3b44-7d21-9000-000000000071"),
         text: "  Keep\t方向\r\nexactly.  ".into(),
         mode: openengine_cluster_protocol::SteeringMode::Standing,
@@ -74,12 +76,7 @@ async fn steer_local_list_omits_direction_while_status_keeps_bounded_summaries()
                 .assert_value();
         }
         let status = backend
-            .run_status(
-                None,
-                RunStatusParams {
-                    run_id: params.run_id.clone(),
-                },
-            )
+            .run_status(None, RunStatusParams::new(params.run_id.clone()))
             .await
             .assert_value();
         assert_eq!(status.steering.steers.len(), 64);
@@ -128,8 +125,11 @@ async fn steer_suspended_local_command_records_full_text_without_resuming_and_re
     let mut output = Vec::new();
     execute_native_v2_cli(
         NativeV2CliCommand::Steer {
+            node: None,
             run: RunSelector {
+                controller: Default::default(),
                 target: None,
+                part_id: None,
                 run_id: params.run_id.clone(),
             },
             text: SteerText::File(path),
@@ -148,12 +148,7 @@ async fn steer_suspended_local_command_records_full_text_without_resuming_and_re
     assert_eq!(recorded.steer.text_bytes, params.text.len());
     assert_eq!(recorded.steer.received_executions, 0);
     let status = backend
-        .run_status(
-            None,
-            RunStatusParams {
-                run_id: params.run_id.clone(),
-            },
-        )
+        .run_status(None, RunStatusParams::new(params.run_id.clone()))
         .await
         .assert_value();
     assert!(matches!(
@@ -172,6 +167,7 @@ async fn steer_suspended_local_command_records_full_text_without_resuming_and_re
         resumed_from: None,
         delivery_run_id: None,
         successor_run_id: None,
+        workspace_checkpoints_discarded: false,
         pending_restore: None,
     };
     backend
@@ -453,6 +449,7 @@ async fn steer_local_concurrent_steers_share_the_recovery_claim() {
                 resumed_from: None,
                 delivery_run_id: None,
                 successor_run_id: None,
+                workspace_checkpoints_discarded: false,
                 pending_restore: None,
             },
         )
@@ -482,8 +479,9 @@ async fn steer_local_concurrent_steers_share_the_recovery_claim() {
         .assert_value();
     assert!(
         backend
-            .recovery_workspace_is_unclaimed(&params.run_id)
+            .recovery_workspace_claim_refusal(&params.run_id)
             .assert_value()
+            .is_none()
     );
     assert!(
         backend
@@ -527,9 +525,10 @@ async fn steer_local_concurrent_steers_share_the_recovery_claim() {
         .claim_recovery_workspace(&params.run_id)
         .assert_value();
     assert!(
-        !backend
-            .recovery_workspace_is_unclaimed(&params.run_id)
+        backend
+            .recovery_workspace_claim_refusal(&params.run_id)
             .assert_value()
+            .is_some()
     );
     let error = backend.run_steer(None, params.clone()).await.assert_error();
     assert!(
