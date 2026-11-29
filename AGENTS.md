@@ -1801,7 +1801,8 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   required context that never reported counts as not started, because GitHub runs no
   `pull_request` workflow for a conflicting pull request; when nothing starts within the poll
   policy's two-minute start grace, counted from this invocation's first observation, delivery
-  reports `opened` and says no CI started. Reconciling delivery ignores that evidence. The
+  reports `opened` and says no CI started. Reconciling delivery ignores that evidence, and only
+  accepting delivery reads the failed job details and log excerpts behind it. The
   declared contract selects this, never the runtime binding; `pr@1`, push, and merge workers
   cannot declare it, the delivery gate accepts an `opened` receipt only from a node that declared
   it, and stack profiles reject it.
