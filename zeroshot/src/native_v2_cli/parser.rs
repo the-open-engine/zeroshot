@@ -33,6 +33,14 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum CliCommand {
+    /// Explicitly remove managed publications and discardable checkpoint lineages retained for at least 60 days. Logs, ledgers, library files and live local outputs are kept.
+    Cleanup {
+        #[arg(long)]
+        target: Option<String>,
+        /// Remove every eligible publication and checkpoint lineage regardless of age.
+        #[arg(long)]
+        all: bool,
+    },
     /// Manage files and named directory trees on the selected target. Bytes stream outside graph JSON.
     File {
         #[command(subcommand)]
@@ -95,7 +103,7 @@ enum CliCommand {
     ///
     /// Local runs use --cwd or the invoking folder; Git worktrees use their root. Local Git delivery
     /// requires an attached, committed branch and an HTTPS/SSH remote. PR/merge also require a
-    /// supported forge. Named targets require a committed Git source. Local workspaces must not
+    /// supported forge. Named repository runs require a committed Git source. Local workspaces must not
     /// overlap Zeroshot state.
     /// Local delivery commits on the checked-out branch and pushes that same branch, including
     /// existing unpushed commits. PR/merge targets a different upstream branch, or the remote's
@@ -107,6 +115,17 @@ enum CliCommand {
     /// Preparation verifies the target before agents start. Worktrees contain committed files only;
     /// dependencies and untracked resources are not copied or installed. Resume reuses the same
     /// workspace and attached branch without rewinding shared refs. Remove worktrees explicitly.
+    ///
+    /// Select --workspace for delivery-free file work without a Git source. Locally it uses the
+    /// exact invoking folder or --cwd in place, including a Git subfolder. --copy-workspace freezes
+    /// that folder's contents into a disposable managed copy. --workspace-placement managed starts
+    /// empty, or accepts repeated --workspace-seed user:PATH / org:PATH selections from target files
+    /// (append #MEMBER to select a subtree). Files keep their basename; folders keep their name and
+    /// descendants. Named targets always use managed placement. Inputs are pinned before acceptance;
+    /// later library edits do not change the run. Workspace mode rejects delivery, Git source flags,
+    /// and context repositories. Managed copies reject external Git administration such as linked
+    /// worktree .git pointers; use in-place placement or select files without Git metadata.
+    /// Only graph memory applies.
     ///
     /// A foreground run follows NDJSON events until completion or suspension. Suspension exits 0.
     /// --detach returns after submission.
@@ -219,13 +238,16 @@ enum UtilityCommand {
     /// A suspended run continues at its saved boundary without restoring files. A suspended wait
     /// continues after its wait node, from the due time onward. Suspended runs accept no checkpoint
     /// selection or --discard-workspace-changes. Every successor takes over the vector record.
-    /// By default, a failed run restarts where it started, on its retained workspace: a submitted
+    /// By default, a failed run selects its newest entry checkpoint. The selected node can run
+    /// again, even when it completed before the failure. Local restores require
+    /// --discard-workspace-changes. Use --from-checkpoint to select a specific entry instead.
+    /// Use --restart to restart where the failed run started, on its retained workspace: a submitted
     /// run at the root of its graph, a successor at the boundary it began at, so an answered
     /// request stays answered. A local run keeps its
     /// checkout as it is now, including files and Git state changed after the failure; a named
     /// target restarts on the latest snapshot of its retained copy.
-    /// Use --from-checkpoint to continue from a checkpoint listed by `zeroshot checkpoints`. For a
-    /// local run this replaces the checkout and requires --discard-workspace-changes.
+    /// List available entries with `zeroshot checkpoints`. Restoring a local checkpoint replaces
+    /// the checkout and requires --discard-workspace-changes.
     /// Files and the index return to the checkpoint; attached HEAD and branch tips are kept.
     /// After a local history rewrite, first merge the published head into the run branch to
     /// preserve published ancestry, or start a new run on a feature branch based on that head.
@@ -241,6 +263,9 @@ enum UtilityCommand {
     /// Restarting a successor restores the conversations it started with; restarting a submitted
     /// run, and execution-scoped agents, start new ones. Token usage starts at zero.
     /// Services and Docker state are not restored.
+    /// In-place workspace runs always keep the original folder's current contents and cannot
+    /// restore file snapshots. Managed local runs with checkpoints disabled restart from their
+    /// original pinned inputs; suspension continues the current managed copy.
     Resume(RunResumeArgs),
 
     /// List one page of a run's saved workspace checkpoints as JSON.
@@ -265,7 +290,7 @@ enum UtilityCommand {
     /// Locally, frees space retained by failed runs across their recovery lineage without
     /// reading or changing the checkout, ledger or logs. Delivery recovery state is kept.
     /// Running runs must be force-stopped first; interrupted restores must be resumed first.
-    /// Local checkpoints never expire automatically. Plain resume keeps the current checkout.
+    /// Local checkpoints never expire automatically. Resume with --restart keeps the current checkout.
     DiscardWorkspace(RunSelectorArgs),
 
     /// Print the Zeroshot version.
@@ -684,8 +709,8 @@ ENVIRONMENT PREPARATION
     Hook failures stop the run before agents start and use no graph retry attempts.
     Inspect `zeroshot logs RUN_ID --target NAME` for preparation output.
     Omit both flags to allow host defaults; direct Docker defaults to the base environment.
-    --no-environment sends {} to bypass host defaults. Local runs use the invoking machine and
-    reject hooks and hook connections.
+    --no-environment sends {} to bypass host defaults. Linux/macOS local hooks run as the invoking
+    user in the selected workspace. Windows local runs reject hooks and hook connections.
 
     Installation, services, limits, and recovery:
     https://the-open-engine.github.io/zeroshot/current/guides/runtime-environments/
@@ -754,6 +779,22 @@ struct RunArgs {
     /// Working folder (default: invoking folder). File arguments stay relative to the invoking folder.
     #[arg(long, value_name = "FOLDER")]
     cwd: Option<PathBuf>,
+
+    /// Execute without a Git source or delivery.
+    #[arg(long)]
+    workspace: bool,
+
+    /// Workspace placement; defaults to in-place locally and managed on targets.
+    #[arg(long, value_parser = ["in-place", "managed"], requires = "workspace")]
+    workspace_placement: Option<String>,
+
+    /// Seed from a target library path, USER:PATH or ORG:PATH (optionally #MEMBER). Repeatable.
+    #[arg(long, value_name = "SCOPE:PATH", requires = "workspace")]
+    workspace_seed: Vec<String>,
+
+    /// Copy the selected local folder's contents into a disposable managed workspace.
+    #[arg(long, requires = "workspace", conflicts_with = "target")]
+    copy_workspace: bool,
 
     /// Run in a retained Git worktree on a new managed branch. Local runs only.
     #[arg(long, conflicts_with = "target")]
@@ -867,6 +908,9 @@ struct TargetRouteArgs {
 
 #[derive(Debug, Args)]
 struct RunSelectorArgs {
+    /// Select the exact run part for inspection, or the expected current part for a control.
+    #[arg(long, value_name = "PART_ID")]
+    part: Option<String>,
     /// Public run ID.
     #[arg(value_name = "RUN_ID")]
     run_id: String,
@@ -905,8 +949,18 @@ struct RunResumeArgs {
     run: LocalLaunchArgs,
 
     /// Restore this checkpoint and continue from its saved graph boundary.
-    #[arg(long, value_name = "ID")]
+    #[arg(long, value_name = "ID", conflicts_with = "restart")]
     from_checkpoint: Option<String>,
+    /// Restart where the failed run began instead of selecting its newest entry checkpoint.
+    #[arg(long)]
+    restart: bool,
+    /// Preserve native API resume defaults for the bundled SDK.
+    #[arg(
+        long,
+        hide = true,
+        conflicts_with_all = ["from_checkpoint", "restart", "discard_workspace_changes"]
+    )]
+    api_default: bool,
     /// Allow a local checkpoint restore to replace the current checkout.
     ///
     /// The checkpoint replaces tracked, staged, untracked, and ignored files and the index.
@@ -976,6 +1030,9 @@ struct RunSteerArgs {
     subcommand_precedence_over_arg = true
 )]
 struct RunVectorsArgs {
+    /// Select the exact run part for inspection, or the expected current part for a control.
+    #[arg(long, value_name = "PART_ID")]
+    part: Option<String>,
     /// Public run ID.
     #[arg(value_name = "RUN_ID")]
     run_id: Option<String>,
@@ -1024,6 +1081,10 @@ struct RunCheckpointsArgs {
      An unavailable local controller replays recorded events, then names `zeroshot resume RUN_ID`
      and `zeroshot force-stop RUN_ID`. Inspection leaves durable state unchanged."#)]
 struct RunWatchArgs {
+    /// Keep watching the same run across suspensions and answers.
+    #[arg(long)]
+    follow: bool,
+
     #[command(flatten)]
     run: RunSelectorArgs,
 
@@ -1054,6 +1115,9 @@ struct RunLogsArgs {
 
 #[derive(Debug, Args)]
 struct AttachArgs {
+    /// Select the exact run part for inspection, or the expected current part for a control.
+    #[arg(long, value_name = "PART_ID")]
+    part: Option<String>,
     /// Public run ID.
     #[arg(value_name = "RUN_ID")]
     run_id: String,

@@ -29,7 +29,7 @@ from .stacks import StackRunStatus, StackStatus
 from .targets import NamedTarget
 from .values import JsonValue
 
-_Phase: TypeAlias = Literal["admitted", "running", "stopping", "suspended", "finished"]
+_Phase: TypeAlias = Literal["queued", "admitted", "running", "stopping", "suspended", "finished"]
 _Level: TypeAlias = Literal["debug", "info", "error"]
 _MAX_JAVASCRIPT_SAFE_INTEGER = 9_007_199_254_740_991
 
@@ -46,15 +46,17 @@ def _named_target(value: object) -> NamedTarget:
     )
 
 
-def _status(value: object) -> RunStatus:
+def _status(value: object, *, watch: bool = False) -> RunStatus:
     root = _mapping(value, "run status")
+    run_id = _string(root, "runId", "run status")
+    part_id = _string(root, "partId", "run status")
     native_status = _mapping(root.get("status"), "run status.status")
     phase = cast(
         _Phase,
         _enum_string(
             native_status,
             "phase",
-            {"admitted", "running", "stopping", "suspended", "finished"},
+            {"queued", "admitted", "running", "stopping", "suspended", "finished"},
             "run status.status",
         ),
     )
@@ -74,20 +76,25 @@ def _status(value: object) -> RunStatus:
     graph_result = None
     if phase in {"running", "stopping"} and native_status.get("graphResult") is not None:
         graph_result = _terminal_result(
-            _string(root, "runId", "run status"),
+            run_id,
+            part_id,
             native_status["graphResult"],
             None,
         )
     if phase == "finished":
         result = _terminal_result(
-            _string(root, "runId", "run status"),
+            run_id,
+            part_id,
             native_status.get("terminalResult"),
             native_status.get("metadata"),
         )
     return RunStatus(
-        run_id=_string(root, "runId", "run status"),
+        run_id=run_id,
+        part_id=part_id,
+        current_part_id=None if watch else _string(root, "currentPartId", "run status"),
         title=_string(root, "title", "run status"),
         source=_source(root.get("source")),
+        workspace=cast(JsonValue, root.get("workspace")),
         size=_string(root, "size", "run status"),
         cursor=_cursor(root),
         recorded_at=_optional_timestamp(root, "recordedAt", "watch event"),
@@ -103,9 +110,13 @@ def _status(value: object) -> RunStatus:
 
 
 def _summary(status: RunStatus) -> RunSummary:
+    if status.current_part_id is None:
+        raise ProtocolError("Zeroshot omitted currentPartId from run inventory")
     failure = status.result.failure if status.result is not None else None
     return RunSummary(
         run_id=status.run_id,
+        part_id=status.part_id,
+        current_part_id=status.current_part_id,
         title=status.title,
         source=status.source,
         size=status.size,
@@ -120,6 +131,7 @@ def _summary(status: RunStatus) -> RunSummary:
         created_at=status.created_at,
         due_at=status.due_at,
         request=status.request,
+        workspace=status.workspace,
     )
 
 
@@ -144,6 +156,7 @@ def _log_event(value: object) -> LogEvent:
         raise ProtocolError("Zeroshot emitted a non-string log execution selector")
     return LogEvent(
         run_id=_string(root, "runId", "log event"),
+        part_id=_string(root, "partId", "log event"),
         cursor=_string(root, "cursor", "log event"),
         timestamp=_positive_javascript_safe_integer(root, "timestamp", "log event"),
         execution=execution,
@@ -191,10 +204,14 @@ def _remote(value: object) -> ResolvedGitRemote | None:
     )
 
 
-def _terminal_result(run_id: str, value: object, metadata: object = None) -> RunResult:
+def _terminal_result(
+    run_id: str, part_id: str, value: object, metadata: object = None
+) -> RunResult:
     receipt = None
+    artifacts: dict[str, JsonValue] = {}
     if metadata is not None:
         fields = _mapping(metadata, "run status.status.metadata")
+        artifacts = _published_files(fields.get("artifacts", {}))
         if fields.get("deliveryReceipt") is not None:
             receipt = cast(JsonValue, dict(_mapping(fields["deliveryReceipt"], "delivery receipt")))
     terminal = _mapping(value, "run status.status.terminalResult")
@@ -209,16 +226,20 @@ def _terminal_result(run_id: str, value: object, metadata: object = None) -> Run
             raise ProtocolError("Zeroshot omitted terminal success output")
         return RunResult(
             run_id=run_id,
+            part_id=part_id,
             succeeded=True,
             delivery_receipt=receipt,
             output=cast(JsonValue, terminal["output"]),
+            artifacts=artifacts,
         )
     return RunResult(
         run_id=run_id,
+        part_id=part_id,
         succeeded=False,
         delivery_receipt=receipt,
         failure=_string(terminal, "reason", "run status.status.terminalResult"),
         context=_failure_context(terminal.get("context")),
+        artifacts=artifacts,
     )
 
 
@@ -481,6 +502,7 @@ def _vector(value: object) -> RunVector:
     return RunVector(
         id=_string(entry, "id", "vector"),
         run_id=_string(entry, "runId", "vector"),
+        part_id=_string(entry, "partId", "vector"),
         created_at=_positive_javascript_safe_integer(entry, "createdAt", "vector"),
         kind=_string(entry, "kind", "vector"),
         content=cast(JsonValue, dict(entry)),
@@ -491,6 +513,7 @@ def _vectors(value: object) -> RunVectorsPage:
     page = _mapping(value, "vector page")
     return RunVectorsPage(
         run_id=_string(page, "runId", "vector page"),
+        part_id=_string(page, "partId", "vector page"),
         vectors=tuple(_vector(item) for item in _mapping_list(page.get("vectors"), "vectors")),
         next_after=_nullable_string(
             {"nextAfter": page.get("nextAfter")}, "nextAfter", "vector page"
@@ -506,7 +529,55 @@ def _human_request(value: object) -> HumanRequest:
         signals=cast(JsonValue, dict(_mapping(request.get("signals"), "request.signals"))),
         output=cast(JsonValue, dict(_mapping(request.get("output"), "request.output"))),
         expires_at=_positive_javascript_safe_integer(request, "expiresAt", "request"),
+        artifacts=_published_files(request.get("artifacts", {})),
     )
+
+
+def _published_files(value: object) -> dict[str, JsonValue]:
+    files = _mapping(value, "published files")
+    for reference in files.values():
+        entry = _mapping(reference, "published file")
+        kind = _enum_string(entry, "kind", {"local", "managed"}, "published file")
+        if kind == "local":
+            _string(entry, "root", "published file")
+            _string(entry, "path", "published file")
+        else:
+            _string(entry, "target", "published file")
+            address = _mapping(entry.get("address"), "published file.address")
+            _string(address, "path", "published file.address")
+            scope = _mapping(address.get("scope"), "published file.scope")
+            if scope.get("kind") != "run":
+                raise ProtocolError("Zeroshot emitted malformed published file scope")
+            _string(scope, "runId", "published file.scope")
+    return cast(dict[str, JsonValue], dict(files))
+
+
+def _file_response(value: object, kind: str) -> dict[str, JsonValue]:
+    response = _mapping(value, "file response")
+    if kind == "download":
+        _string(response, "output", "file response")
+    else:
+        if response.get("kind") != kind:
+            raise ProtocolError("Zeroshot emitted an unexpected file response kind")
+        if kind == "staged":
+            _string(response, "runId", "file response")
+            _string(response, "operation", "file response")
+        elif kind == "replaced":
+            _mapping(response.get("address"), "file response.address")
+            _string(response, "operation", "file response")
+        elif kind == "list":
+            _mapping_list(response.get("paths"), "file response.paths")
+        elif kind == "members":
+            _mapping(response.get("selection"), "file response.selection")
+            _mapping_list(response.get("entries"), "file response.entries")
+        elif kind == "removed":
+            if type(response.get("removed")) is not bool:
+                raise ProtocolError("Zeroshot emitted malformed file response.removed")
+        elif kind == "cleaned":
+            for name in ("publications", "checkpointLineages"):
+                if type(response.get(name)) is not int or cast(int, response[name]) < 0:
+                    raise ProtocolError("Zeroshot emitted malformed file cleanup counts")
+    return cast(dict[str, JsonValue], dict(response))
 
 
 def _inbox(value: object) -> InboxPage:
@@ -515,6 +586,7 @@ def _inbox(value: object) -> InboxPage:
         requests=tuple(
             InboxEntry(
                 run_id=_string(entry, "runId", "inbox"),
+                part_id=_string(entry, "partId", "inbox"),
                 node=_string(entry, "node", "inbox"),
                 created_at=_positive_javascript_safe_integer(entry, "createdAt", "inbox"),
                 expires_at=_positive_javascript_safe_integer(entry, "expiresAt", "inbox"),
@@ -533,6 +605,7 @@ def _inbox_request(value: object) -> InboxRequest:
     request = _mapping(value, "inbox request")
     return InboxRequest(
         run_id=_string(request, "runId", "inbox request"),
+        part_id=_string(request, "partId", "inbox request"),
         node=_string(request, "node", "inbox request"),
         created_at=_positive_javascript_safe_integer(request, "createdAt", "inbox request"),
         request=_human_request(request.get("request")),
@@ -542,8 +615,8 @@ def _inbox_request(value: object) -> InboxRequest:
                 request, "state", {"pending", "answered", "expired", "stopped"}, "inbox request"
             ),
         ),
-        successor_run_id=_nullable_string(
-            {"successorRunId": request.get("successorRunId")}, "successorRunId", "inbox request"
+        successor_part_id=_nullable_string(
+            {"successorPartId": request.get("successorPartId")}, "successorPartId", "inbox request"
         ),
     )
 

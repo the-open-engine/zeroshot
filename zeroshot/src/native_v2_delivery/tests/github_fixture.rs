@@ -770,6 +770,15 @@ impl SourceDeliveryAuthority for FakeGitHub {
         Ok(observation)
     }
 
+    async fn conflict_failure_details(
+        &self,
+        _: &SourceReviewReceipt,
+        _: SourceDeliveryCredential<'_>,
+    ) -> Result<Option<String>, SourceDeliveryError> {
+        Ok(matches!(self.script, Script::ConflictCiFailed)
+            .then(|| "Required CI checks failed:\n- job 91 log excerpt".to_owned()))
+    }
+
     async fn inspect_review_feedback(
         &self,
         review: &SourceReviewReceipt,
@@ -1265,12 +1274,4 @@ case " $* " in
       esac
     done ;;
 esac
-"#;
-
-pub(super) const GH_MISMATCH_SCRIPT: &str = r#"#!/bin/sh
-/usr/bin/printf '%s%s%s%s\n' \
-  '[{"number":17,"state":"open","merged":false,"merge_commit_sha":null,"base":' \
-  '{"ref":"other","sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","repo":{"full_name":"acme/project"}},' \
-  '"head":{"ref":"zeroshot/v2-test","sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",' \
-  '"repo":{"full_name":"acme/project"}}}]'
 "#;

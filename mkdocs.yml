@@ -50,6 +50,7 @@ nav:
       - Install: getting-started/install.md
       - Run a first task: getting-started/first-run.md
   - Concepts:
+      - What a graph is made of: concepts/graphs.md
       - How execution works: concepts/execution.md
       - Runtimes and connections: concepts/runtimes-and-connections.md
       - Targets: concepts/targets.md
@@ -61,6 +62,8 @@ nav:
       - Active Memory: guides/active-memory.md
       - Build a review loop: guides/review-loop.md
       - Ask a person: guides/ask-a-person.md
+      - Wait until a time: guides/wait.md
+      - Work with files and folders: guides/file-workflows.md
       - Review an issue or PR: guides/review.md
       - Review a PR in depth: guides/code-review.md
       - GitHub and GitLab delivery: guides/forge-delivery.md

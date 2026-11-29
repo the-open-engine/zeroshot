@@ -42,11 +42,13 @@ fn conflicting_pull_request_reports_only_required_checks_that_started() {
         failed.conflict_checks,
         Some(SourceChecks::Failed { .. })
     ));
-    // Repair receives the same job details and log excerpts as a failure on an open review.
-    assert_eq!(failed.failed_job_ids, vec![91]);
+    // Ordinary conflict handling reads no job logs; delivery that accepts the conflict asks for
+    // the same job details and log excerpts as a failure on an open review.
+    assert!(failed.failed_job_ids.is_empty());
+    assert_eq!(failed.conflict_failed_job_ids, vec![91]);
     let mut failed = failed;
     let before = failed.conflict_checks.clone();
-    include_check_logs(
+    include_conflict_check_logs(
         &mut failed,
         &[(
             91,

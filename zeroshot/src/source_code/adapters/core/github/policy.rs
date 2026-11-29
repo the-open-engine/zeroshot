@@ -10,7 +10,7 @@ use super::super::ci_diagnostics::{MAX_FAILURE_DIAGNOSTIC_CHARS, bounded_text, i
 mod checks;
 use checks::{RequiredChecks, classify_required_checks, failure_diagnostic};
 
-const POLICY_QUERY: &str = r#"
+pub(super) const POLICY_QUERY: &str = r#"
 query($owner: String!, $name: String!, $number: Int!, $endCursor: String, $head: String!, $branch: String!) {
   repository(owner: $owner, name: $name) {
     nameWithOwner
@@ -99,6 +99,8 @@ pub(super) struct PolicySnapshot {
     pub(super) observed_required_checks: BTreeSet<(String, Option<u64>)>,
     /// Started required checks on the head of a conflicting pull request.
     pub(super) conflict_checks: Option<SourceChecks>,
+    /// Failed jobs behind `conflict_checks`; their logs are read only on request.
+    pub(super) conflict_failed_job_ids: Vec<u64>,
 }
 
 #[derive(Deserialize)]
@@ -164,6 +166,7 @@ impl PolicySnapshot {
     }
 }
 
+#[cfg(test)]
 pub(super) fn branch_rules_arguments(
     review: &SourceReviewReceipt,
 ) -> Result<Vec<String>, SourceDeliveryError> {
@@ -332,6 +335,7 @@ struct RepositoryPolicyWire {
     pull_request: Option<PullRequestPolicyWire>,
 }
 
+#[cfg(test)]
 pub(super) fn query_arguments(
     review: &SourceReviewReceipt,
 ) -> Result<Vec<String>, SourceDeliveryError> {
@@ -383,7 +387,7 @@ pub(super) fn classify_policy(
     if snapshot.state == SourceReviewState::Conflict {
         let (checks, failed_job_ids) = conflict_checks(&first_pull_request, &contexts);
         snapshot.conflict_checks = Some(checks);
-        snapshot.failed_job_ids = failed_job_ids;
+        snapshot.conflict_failed_job_ids = failed_job_ids;
     }
     snapshot.queue_recovery = queue_recovery;
     Ok(snapshot)
@@ -455,17 +459,22 @@ pub(super) fn queue_check_failures(
 }
 
 pub(super) fn include_check_logs(snapshot: &mut PolicySnapshot, logs: &[(u64, JobLog)]) {
-    let diagnostic = match (&mut snapshot.state, &mut snapshot.conflict_checks) {
-        (
-            SourceReviewState::Open {
-                checks: SourceChecks::Failed { diagnostic },
-            },
-            _,
-        )
-        | (SourceReviewState::Conflict, Some(SourceChecks::Failed { diagnostic })) => diagnostic,
-        _ => return,
+    let SourceReviewState::Open {
+        checks: SourceChecks::Failed { diagnostic },
+    } = &mut snapshot.state
+    else {
+        return;
     };
     include_job_logs(diagnostic, "GitHub Actions", logs);
+}
+
+/// The same enrichment for a conflicting pull request, requested only by delivery that accepts it.
+pub(super) fn include_conflict_check_logs(snapshot: &mut PolicySnapshot, logs: &[(u64, JobLog)]) {
+    if let (SourceReviewState::Conflict, Some(SourceChecks::Failed { diagnostic })) =
+        (&snapshot.state, &mut snapshot.conflict_checks)
+    {
+        include_job_logs(diagnostic, "GitHub Actions", logs);
+    }
 }
 
 fn require_identity<'a>(
@@ -588,6 +597,7 @@ fn classify_snapshot(
             pull_request_ready: false,
             observed_required_checks: BTreeSet::new(),
             conflict_checks: None,
+            conflict_failed_job_ids: Vec::new(),
         };
     }
     let policy_ready = merge_gate_ready(pull_request) || pull_request_ready(pull_request);
@@ -614,6 +624,7 @@ fn classify_snapshot(
             .map(|context| (context.name().to_owned(), context.integration_id()))
             .collect(),
         conflict_checks: None,
+        conflict_failed_job_ids: Vec::new(),
     }
 }
 
@@ -693,6 +704,7 @@ fn terminal_snapshot(
         pull_request_ready: false,
         observed_required_checks: BTreeSet::new(),
         conflict_checks: None,
+        conflict_failed_job_ids: Vec::new(),
     }))
 }
 
@@ -718,6 +730,7 @@ fn merged_snapshot(
             pull_request_ready: false,
             observed_required_checks: BTreeSet::new(),
             conflict_checks: None,
+            conflict_failed_job_ids: Vec::new(),
         })
         .ok_or(SourceDeliveryError::Rejected)
 }
@@ -760,5 +773,6 @@ fn waiting_snapshot() -> PolicySnapshot {
         pull_request_ready: false,
         observed_required_checks: BTreeSet::new(),
         conflict_checks: None,
+        conflict_failed_job_ids: Vec::new(),
     }
 }

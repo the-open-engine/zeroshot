@@ -447,6 +447,7 @@ impl CapsuleAllocator for CandidateAllocator {
         let endpoint = Arc::new(NativeCapsuleNodeEndpoint::new(Arc::new(local)));
         let remote = Arc::new(RemoteCapsuleNodeRunner::new(endpoint));
         Ok(AllocatedCapsule {
+            file_publisher: None,
             node_instance_floor: Default::default(),
             vector_seed: Vec::new(),
             checkpoints: None,
@@ -502,9 +503,7 @@ async fn platform_oecp_candidate_runs_worker_and_trusted_merge_entirely_through_
     let direct_status = ClusterBackend::run_status(
         &*controller,
         &ConnectionContext::default(),
-        RunStatusParams {
-            run_id: submitted.run_id.clone(),
-        },
+        RunStatusParams::new(submitted.run_id.clone()),
     )
     .await
     .assert_value_with("direct OECP status");
@@ -713,6 +712,7 @@ async fn submit_through_cli(
     let mut output = Vec::new();
     let outcome = execute_native_v2_cli_with_context(
         NativeV2CliCommand::Run(Box::new(RunCommand {
+            workspace: None,
             controller: Default::default(),
             cwd: None,
             worktree: None,

@@ -17,6 +17,9 @@ pub struct HostedWorkspaceRequest<'a> {
     pub run_id: &'a RunId,
     pub workspace: &'a Path,
     pub checkpoint_directory: &'a Path,
+    /// Run-owned mutable input roots outside the checkout. Capture and restore these alongside
+    /// workspace bytes, including Git mode; they never belong to Git staging or publication.
+    pub file_inputs: &'a [std::path::PathBuf],
     /// Admitted per-run policy. False skips workspace and conversation snapshots, never durable
     /// run history, final output, comment publications or delivery receipts.
     pub workspace_checkpoints: bool,
@@ -64,6 +67,9 @@ pub trait HostedWorkspaceStorage: Send + Sync {
         state: &crate::native_v2_contract::DeliveryCheckpoint,
     ) -> Result<(), CheckpointError>;
 
+    /// The same run may be prepared again during controller-startup replay of a committed
+    /// file publication. Return its existing checkpoint authority without scheduling agents;
+    /// the controller supplies the frozen ledger history and vectors to `suspend`.
     async fn prepare(
         &self,
         request: HostedWorkspaceRequest<'_>,

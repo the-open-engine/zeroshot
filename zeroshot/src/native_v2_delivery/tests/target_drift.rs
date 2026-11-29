@@ -133,6 +133,8 @@ async fn accepted_conflict_routes_failed_ci_to_repair() {
     let output = assert_delivery_signal(&delivered.outcome, DELIVERY_CI_FAILED_LABEL);
     assert_receipt_match(output, MODE, &repo, false);
     assert_eq!(authority.inspections.load(Ordering::SeqCst), 1);
+    // Only this mode asks the forge for job details and log excerpts.
+    assert!(outcome_diagnostic(&delivered.outcome).contains("job 91 log excerpt"));
 }
 
 #[tokio::test]

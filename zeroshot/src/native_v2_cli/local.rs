@@ -58,6 +58,10 @@ use connections::LocalConnectionStore;
 
 #[path = "local/backend.rs"]
 mod backend;
+#[path = "local/lineage.rs"]
+mod lineage;
+#[path = "local/streams.rs"]
+mod streams;
 
 #[path = "local/inspection.rs"]
 mod inspection;
@@ -74,6 +78,7 @@ pub(super) mod native_forge;
 mod recovery_claim;
 #[path = "local/submission.rs"]
 mod submission;
+pub(crate) use submission::release_workspace_inputs;
 use recovery_claim::{RECOVERY_CLAIM_HANDOFF, RECOVERY_CLAIM_WAIT};
 
 /// Private process mode intercepted by the shipped binary before public CLI parsing.
@@ -331,8 +336,27 @@ impl LocalCliBackend {
             .await
             .map_err(NativeV2CliError::InvalidRun)?;
 
+        let workspace_digest = if request.intent.workspace.is_some() {
+            let selected =
+                crate::native_v2_local::selected_local_directory(&request, &self.current_directory);
+            let bytes = serde_json::to_vec(&("workspace-request/v1", &request.intent, selected))
+                .map_err(local_error)?;
+            let digest =
+                Sha256Digest::new(format!("{:x}", Sha256::digest(bytes))).map_err(local_error)?;
+            let _lock = self.acquire_submission_lock().await?;
+            if let Some(run_id) = self
+                .existing_local_request(&request.intent.submission_key, &digest, None)
+                .await?
+            {
+                return Ok(run_id);
+            }
+            Some(digest)
+        } else {
+            None
+        };
         let worktree = request.worktree;
-        let prepared = self.prepare_run(request).await?;
+        let mut prepared = self.prepare_run(request).await?;
+        prepared.request_digest = workspace_digest;
         self.submit_prepared(prepared, worktree).await
     }
 
@@ -399,6 +423,9 @@ impl LocalCliBackend {
         request: &mut PreparedRunRequest,
         environment: &std::collections::BTreeMap<String, String>,
     ) -> Result<(), NativeV2CliError> {
+        if request.intent.workspace.is_some() {
+            return Ok(());
+        }
         let selected = request.cwd.as_deref().unwrap_or(&self.current_directory);
         let selected = if selected.is_absolute() {
             selected.to_owned()
@@ -435,15 +462,6 @@ impl LocalCliBackend {
         Ok(())
     }
 
-    async fn start_prepared_controller(
-        &self,
-        prepared: PreparedLocalRun,
-    ) -> Result<RunId, NativeV2CliError> {
-        self.start_prepared_controller_with_lineage(prepared, None, None)
-            .await
-            .map_err(|failure| failure.error)
-    }
-
     async fn start_prepared_controller_with_lineage(
         &self,
         prepared: PreparedLocalRun,
@@ -456,10 +474,10 @@ impl LocalCliBackend {
         let (resumed_from, request_resolution) = continuation
             .map(|(run, resolution)| (Some(run), resolution))
             .unwrap_or_default();
-        // Checkpoint restoration replaces this workspace under the controller's lease. A relative
-        // executable may exist only in that snapshot, so the controller checks lanes and delivery
-        // when it composes the restored run, before admission, and its startup report names them.
-        if checkpoint.is_none() {
+        // Checkpoint restoration and managed reconstruction replace this workspace under the
+        // controller's lease. Relative executables may exist only in the restored inputs, so the
+        // controller checks lanes and delivery when composing the restored run, before admission.
+        if checkpoint.is_none() && !prepared.managed_restart {
             crate::native_v2_local::check_lane_executables(
                 &prepared.submission.runtime,
                 &prepared.native_environment,
@@ -517,6 +535,7 @@ impl LocalCliBackend {
             let checkpoint_repository = self.checkpoint_repository(&prepared.delivery_run_id)?;
             let bootstrap_path = storage.join(BOOTSTRAP_FILE);
             let bootstrap = PortableControllerBootstrap {
+                managed_restart: prepared.managed_restart,
                 request_resolution,
                 predecessor: resumed_from,
                 delivery_receipt,
@@ -648,46 +667,6 @@ impl LocalCliBackend {
                 Err(error) => return Err(local_error(error)),
             }
         }
-    }
-
-    /// The request precedes remote default/base resolution. Replays use its frozen recovery
-    /// fingerprint so a moved remote or dirty retained worktree cannot start another run.
-    async fn existing_local_request(
-        &self,
-        prepared: &PreparedLocalRun,
-        digest: &Sha256Digest,
-    ) -> Result<Option<RunId>, NativeV2CliError> {
-        for run_id in self.local_run_ids()? {
-            if !self.recovery_path(&run_id)?.is_file() {
-                continue;
-            }
-            let recovery = self.read_recovery_document(&run_id)?;
-            if recovery.submission.submission_key != prepared.submission.submission_key {
-                continue;
-            }
-            let Some(saved) = &recovery.request_digest else {
-                continue;
-            };
-            if saved != digest
-                || recovery
-                    .invoking_workspace
-                    .as_ref()
-                    .unwrap_or(&recovery.workspace)
-                    != &prepared.workspace
-            {
-                return Err(NativeV2CliError::SubmissionConflict {
-                    existing_run_id: run_id.as_str().to_owned(),
-                });
-            }
-            let final_digest = submission_digest(&recovery.submission).map_err(local_error)?;
-            if let Some(run_id) = self
-                .matching_submission(run_id, &recovery.submission.submission_key, &final_digest)
-                .await?
-            {
-                return Ok(Some(run_id));
-            }
-        }
-        Ok(None)
     }
 
     async fn existing_submission(
@@ -882,9 +861,7 @@ impl LocalCliBackend {
     ) -> Result<RunListResult, NativeV2CliError> {
         let mut result = self
             .inspect_status(
-                RunStatusParams {
-                    run_id: run_id.clone(),
-                },
+                RunStatusParams::new(run_id.clone()),
                 deadline.saturating_duration_since(Instant::now()),
             )
             .await?;
@@ -893,7 +870,7 @@ impl LocalCliBackend {
         Ok(RunListResult { runs: vec![result] })
     }
 
-    async fn status_local(
+    pub(crate) async fn status_local(
         &self,
         params: RunStatusParams,
     ) -> Result<RunStatusResult, NativeV2CliError> {
@@ -1036,22 +1013,6 @@ impl LocalCliBackend {
         Ok(None)
     }
 
-    async fn local_successor_was_admitted(
-        &self,
-        ledger_path: &Path,
-        successor_run_id: &RunId,
-    ) -> Result<bool, NativeV2CliError> {
-        if !require_existing_ledger(ledger_path).map_err(local_io)? {
-            return Ok(false);
-        }
-        let ledger = SqliteRunLedger::open_read_only(ledger_path).map_err(local_error)?;
-        Ok(ledger
-            .get(successor_run_id)
-            .await
-            .map_err(local_error)?
-            .is_some())
-    }
-
     fn read_recovery_document(
         &self,
         run_id: &RunId,
@@ -1175,19 +1136,9 @@ impl LocalCliBackend {
                 self.force_once(retry).await?;
             }
         };
-        let status = self.status_local(RunStatusParams { run_id }).await?;
-        Ok(RunForceResult {
-            steering: Default::default(),
-            context_sources: status.context_sources,
-            run_id: status.run_id,
-            title: status.title,
-            source: status.source,
-            size: status.size,
-            at_cursor: status.at_cursor,
-            status: status.status,
-            controller: None,
-            workspace_recovery: status.workspace_recovery,
-        })
+        self.status_local(RunStatusParams::new(run_id))
+            .await
+            .map(physical_force_result)
     }
 
     async fn force_once(&self, params: RunForceParams) -> Result<RunForceResult, NativeV2CliError> {
@@ -1205,34 +1156,33 @@ impl LocalCliBackend {
         } else {
             None
         };
+        // The selected part may have handed off while we waited for its workspace.
+        // Only the local host sees that lineage; the controller owns one physical run.
+        if let Some(expected) = &params.part_id {
+            self.select_part(&params.run_id, Some(expected), true)
+                .await?;
+        }
         let recorded = self
-            .read_recorded_status(RunStatusParams {
-                run_id: params.run_id.clone(),
-            })
+            .read_recorded_status(RunStatusParams::new(params.run_id.clone()))
             .await;
-        if let Ok(recorded) = recorded
-            && (matches!(
-                recorded.status,
-                openengine_cluster_protocol::RunStatus::Finished { .. }
-            ) || (matches!(
-                recorded.status,
-                openengine_cluster_protocol::RunStatus::Suspended { .. }
-            ) && self
-                .read_recovery_document(&params.run_id)
-                .is_ok_and(|recovery| recovery.successor_run_id.is_some())))
-        {
-            return Ok(RunForceResult {
-                steering: Default::default(),
-                context_sources: recorded.context_sources,
-                run_id: recorded.run_id,
-                title: recorded.title,
-                source: recorded.source,
-                size: recorded.size,
-                at_cursor: recorded.at_cursor,
-                status: recorded.status,
-                controller: None,
-                workspace_recovery: recorded.workspace_recovery,
-            });
+        if let Ok(recorded) = recorded {
+            use openengine_cluster_protocol::RunStatus;
+            match &recorded.status {
+                RunStatus::Finished { .. } => return Ok(physical_force_result(recorded)),
+                RunStatus::Suspended { .. }
+                    if self
+                        .read_recovery_document(&params.run_id)
+                        .is_ok_and(|recovery| recovery.successor_run_id.is_some()) =>
+                {
+                    if params.part_id.is_some() {
+                        return Err(backend::invalid_request(
+                            "force-stop cannot proceed while this run has an unconfirmed successor",
+                        ));
+                    }
+                    return Ok(physical_force_result(recorded));
+                }
+                _ => {}
+            }
         }
         let transport = self.connect_run(&params.run_id, true).await?;
         let pid = read_ready(&paths)
@@ -1242,7 +1192,7 @@ impl LocalCliBackend {
             .unwrap_or_else(|| "unavailable".to_owned());
         self.controller_cleanup_request(&params.run_id, "force-stop", async {
             ClusterClient::new(transport.as_ref())
-                .run_force(params.clone())
+                .run_force(RunForceParams::new(params.run_id.clone()))
                 .await
                 .map_err(protocol_error)
         })
@@ -1253,6 +1203,24 @@ impl LocalCliBackend {
             ),
             error => error,
         })
+    }
+}
+
+fn physical_force_result(status: RunStatusResult) -> RunForceResult {
+    RunForceResult {
+        steering: Default::default(),
+        context_sources: status.context_sources,
+        part_id: status.run_id.clone(),
+        current_part_id: status.run_id.clone(),
+        run_id: status.run_id,
+        title: status.title,
+        source: status.source,
+        workspace: status.workspace,
+        size: status.size,
+        at_cursor: status.at_cursor,
+        status: status.status,
+        controller: None,
+        workspace_recovery: status.workspace_recovery,
     }
 }
 

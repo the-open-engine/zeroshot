@@ -68,8 +68,7 @@ mod token_file;
 mod trusted_validation;
 
 use github_fixture::{
-    FakeGitHub, GH_MISMATCH_SCRIPT, GH_SCRIPT, GIT_SCRIPT, Script, argument_lines,
-    delivery_harness, write_executable,
+    FakeGitHub, GH_SCRIPT, GIT_SCRIPT, Script, argument_lines, delivery_harness, write_executable,
 };
 use routing::assert_ci_failure_routes_an_authored_worker_loop;
 
@@ -1388,6 +1387,7 @@ fn delivery_submission_with_node(
         pull_request_feedback,
     };
     RunSubmission {
+        workspace: None,
         context_sources: Vec::new(),
         environment: None,
         title: RunTitle::new("Delivery test").assert_value(),

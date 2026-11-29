@@ -19,6 +19,10 @@ Switch the run view between **Steps** and **Graph**. Runs open in Steps until yo
 graph, and a run you have not opened before starts in the view you chose last. Both show the same
 replay position, and the selection carries over when you switch.
 
+Resuming, answering a question, or retrying from a checkpoint extends the same row and URL.
+Steps shows each attempt in order. Select an earlier attempt and choose **Show in graph** to
+see the graph and runtime at that point. **Go to latest** returns to the current state.
+
 In the graph, selecting a step opens it in the inspector, whose header names the groups that enclose
 it, each a link up the hierarchy; while it is open, selecting the empty canvas or the header's first
 link shows the run's own details. The graph
@@ -304,11 +308,25 @@ output and fail the command. The archive is never extracted and its contents are
 
 ## Restart or resume a failed run
 
-Failed local runs and direct targets retain their workspace. Restart a failed run where it started
-with:
+Failed local runs and direct targets retain their workspace. By default, the CLI selects the newest
+entry checkpoint and shows its ID:
 
 ```console
 zeroshot resume RUN_ID
+# For a local run, consent to replacing the checkout:
+zeroshot resume RUN_ID --discard-workspace-changes
+```
+
+The checkpoint restores its completed prerequisites. Its selected node can run again, even if that
+node completed before the failure. For example, a three-round review loop that reaches a terminal
+directly after round 3 can still have its last entry checkpoint before review 3. Resuming from that
+entry repeats review 3 while retaining rounds 1 and 2. If there is no entry checkpoint, the CLI
+explains that and shows the explicit restart command.
+
+To restart where the failed run began, use:
+
+```console
+zeroshot resume RUN_ID --restart
 ```
 
 Pass `--runtime-config FILE` or `--uniform-runtime-config FILE` to replace the successor's runtime
@@ -319,7 +337,7 @@ delivery lineage and selected checkpoint's completed prerequisites stay the same
 resolved freshly. Native conversation restoration continues an existing conversation when supported,
 including after a model change, with the existing fresh-session fallback when restoration fails.
 
-A run you submitted restarts at the root of its graph. A successor restarts at the point it began
+With `--restart`, a run you submitted restarts at the root of its graph. A successor restarts at the point it began
 at: after the answer for the successor of an answered request, after the held node for the
 successor of a suspended run, and at the selected node for a checkpoint successor. An answered
 request therefore stays answered, also when several successors fail in a row. To run the whole
@@ -332,12 +350,12 @@ automatically. A clock hint without a date or timezone stays as supplied. Codex'
 usage-limit errors retain their existing crash retries; see the
 [native failure signals](../reference/cluster/graph.md#graph-contract).
 
-A local restart uses your checkout as it is now. You can fix files after a failure and resume:
+A local `--restart` uses your checkout as it is now. You can fix files after a failure and restart:
 commits, staged and unstaged edits, untracked and ignored files, the current branch, and the index
 are kept. Agents then change the checkout as in any run. Named targets restart on the latest
 snapshot of their own retained workspace.
 
-To resume at an earlier node, list its available input checkpoints and select one:
+To select a specific entry instead of the newest one, list the available input checkpoints:
 
 ```console
 zeroshot checkpoints RUN_ID
@@ -351,7 +369,8 @@ attached to its branch at the current tip while files and the index return to th
 Branches, tags, commits, Git configuration, and other worktrees are kept.
 
 For a named target, add `--target NAME` to both commands and omit `--discard-workspace-changes`:
-the target restores its own retained copy, never your checkout. Checkpoint listings are paginated;
+the target restores its own retained copy, never your checkout. Plain resume on a named target
+also selects its newest entry checkpoint. Checkpoint listings are paginated;
 use `--after CHECKPOINT_ID` with the returned `nextAfter` value to fetch the next page.
 
 A selected checkpoint restores the files from immediately before its node and the completed
@@ -359,12 +378,18 @@ prerequisite outputs. The selected node runs again. Parallel and mapped groups h
 for the whole outer group, including nested groups and all mapped batches; individual concurrent
 writers do not have separate snapshots. Read-only boundaries can share the same workspace bytes.
 
-Both modes create a new run ID, keep the original graph, input, source, and delivery lineage, and
-resolve credentials again. A selected checkpoint or the continuation of a suspended run restores each supported
+Both modes keep the original `runId` and start a new part with fresh credentials.
+Status reports the latest part as `currentPartId`. A resume receipt identifies the previous
+part as `resumedFromPartId`. An answered inbox request identifies the next part as `successorPartId`.
+Use `zeroshot status RUN_ID --part PART_ID` to inspect an earlier attempt. Each part uses the original graph, input, source, and
+delivery lineage. A selected checkpoint or the continuation of a suspended run restores each supported
 `node_instance` agent's provider conversation as it was at the checkpoint, even on another machine
 or without restoring workspace files. Restarting such a successor restores the same conversations
 again, without the turns it added before it failed. A restarted run you submitted and every
-`execution`-scoped agent start new conversations. Successor token usage starts at zero.
+`execution`-scoped agent start new conversations. Each part records its own token usage. Run totals include every part that performed work.
+
+The Python SDK’s `Run.resume()` keeps its existing behavior: failed runs restart where they began;
+suspended runs continue at their held boundary.
 
 Checkpoints hold raw provider transcripts and conversation files, up to 1 GiB per conversation.
 They are kept and deleted with their checkpoint, deduplicated across its lineage, and never included
@@ -387,13 +412,14 @@ after the deadline, the resume is stopped with an error that names the deadline.
 stays recoverable.
 
 A restore never changes the checkout before the complete snapshot is extracted. If a crash
-interrupts it while it replaces files, the checkout can stay partially restored. A plain
-`zeroshot resume` is then refused until a restore completes, so no agent runs on a partial
+interrupts it while it replaces files, the checkout can stay partially restored. A local
+resume without restore consent is then refused until a restore completes, so no agent runs on a partial
 checkout. Repeat the interrupted command, or select another checkpoint with
 `--discard-workspace-changes`. That resume removes the interrupted staging copy beside the
 workspace and finishes the restore before any agent runs. Earlier releases also restored the latest
 snapshot on a plain resume; complete such an interrupted restore with
-`zeroshot resume RUN_ID --discard-workspace-changes`, which installs the same snapshot again.
+`zeroshot resume RUN_ID --restart --discard-workspace-changes`, which installs the same pinned
+snapshot again.
 
 Local and Docker targets deduplicate checkpoints in a private Restic repository beside their run
 storage and advertise `openengine.workspace-checkpoints/v1`. Run logs mark the start and completion
@@ -411,7 +437,7 @@ so neither the original run nor its successors list checkpoints that can no long
 Local checkpoints never expire automatically. To free the space kept by a finished failed local
 run, use `zeroshot discard-workspace RUN_ID`. It deletes checkpoint data and lists for the whole
 recovery lineage while keeping the checkout, run directory, ledger, logs and delivery recovery
-state. A second call reports `discarded: false`. Plain resume still uses the current checkout,
+state. A second call reports `discarded: false`. `zeroshot resume RUN_ID --restart` uses the current checkout,
 with workspace checkpoints disabled; checkpoint selection and `--discard-workspace-changes`
 are refused. A running or resuming lineage must be force-stopped first. An uncontinued suspension
 must also be force-stopped, and an interrupted restore must be completed by repeating its resume.
@@ -449,17 +475,19 @@ status becomes `suspended`, with `reason`, `node` and `createdAt`. The controlle
 the workspace lock. A graph that finishes first keeps its ordinary result. Running status includes
 `suspendRequested` after the request. Suspension requires workspace checkpoints.
 
-`zeroshot resume RUN_ID` creates a successor (`runId`, `resumedFrom`) beginning at the held-back
-node. It preserves workspace changes made after suspension and restores captured node-instance provider
+`zeroshot resume RUN_ID` returns the same `runId` and a new `currentPartId`. The part begins
+at the held-back node. It preserves workspace changes made after suspension and restores captured node-instance provider
 conversations from the checkpoint. Unsupported or missing conversations start new with a system log.
 A suspended wait can continue only from its reported `wait.dueAt`, and continues after the wait.
 No timer starts successors locally or on a direct target. Selected checkpoint resume and
-`--discard-workspace-changes` are refused for suspended runs. The predecessor stays suspended and
-`workspaceRecovery.successorRunId` links to its sole successor. `force-stop` can finish an unclaimed
+`--discard-workspace-changes` are refused for suspended runs. The old part stays suspended in its own history. Reading the original run ID shows the current
+part. Add `--part PART_ID` to pin a read, resume or answer to the part you observed. A second
+attempt to answer an earlier question then reports that the run has advanced. `force-stop` can finish an unclaimed
 suspended attempt as `force_stopped` and removes its retained checkpoints. A direct target refuses
 `discard-workspace` for a suspended run that has no successor; force-stop it first.
 
-Foreground `run` and `watch` end with exit 0 at suspension. `logs` and read-only status commands
+Foreground `run` and `watch` end with exit 0 at suspension. Use `zeroshot watch RUN_ID --follow`
+to stay attached while someone answers or resumes the run. `logs` and read-only status commands
 continue to work after the controller exits. Add `--target NAME` for the same controls on a direct
 target. Hosts advertise suspension with `openengine.run-suspension/v1`.
 
@@ -492,14 +520,11 @@ that advertises `openengine.request-ask/v1`. See [Ask a person](ask-a-person.md)
 In the browser, a request step shows its question and allowed answers. While the run waits, the
 status line reads **Waiting for a person** with the question, and the step shows the deadline and
 the `answer` command. When the deadline passes, the open view marks it and removes the answer hint;
-this does not imply that a successor has recorded an expiry. Replay uses the selected position's
-recorded time and shows successor information only at the current end of history.
-Once a successor run took the question over, the step names that run and the
-status line reads **Continued in run** with its ID; a question the run stopped waiting for without
-a successor reads as closed without an answer. Once answered, the chosen answer is marked with how
-long the answer took, from the recorded request and answer times.
-Who answered is not recorded. A successor run lists the work it carried over, marks where it
-continued after each answer, and links back to the run that asked.
+expiry is recorded when the run takes its timeout route. Replay uses the selected position's
+recorded time.
+In the live run view, the same URL follows the answer into the next part. Replay keeps the
+selected moment. A second question appears in order after the first answer. Earlier work keeps
+its original logs and usage, and a checkpoint retry marks where the graph started again.
 
 ## Steer a run
 
@@ -511,8 +536,8 @@ printf '%s' 'Check the Windows path too.' | zeroshot steer RUN_ID --text-stdin
 ```
 
 Supply exactly one text source. An admitted, running or suspended run accepts direction.
-Steering keeps a suspended run suspended. A run with a successor refuses and names that successor;
-steer the successor instead. Stopping runs and runs past the end of their graph refuse steering.
+Use the original run ID to steer the current part, including after a resume or answer. Steering
+keeps a suspended run suspended. Stopping runs and runs past the end of their graph refuse steering.
 
 Use `--node NAME` to select the exact name of one agent in the run's admitted runtime plan.
 The node need not have started: every mapped copy and future visit with that name is eligible.
@@ -520,6 +545,9 @@ Unknown names and non-agent nodes are rejected before recording direction. Witho
 direction goes to every agent. Node targeting uses human steering authorization and cannot be
 combined with `--network`. Both scopes default to `standing`; `--mode once` delivers once per
 matching node instance.
+
+An agent publishing with `--network NAME` uses its execution's exact run part ID as `RUN_ID`.
+If it supplies `--part`, both IDs must match. The execution capability authorizes the publication.
 
 With the default standing mode, every eligible agent conversation, including reviewers, receives each steer
 at its next tool call or in its next prompt, whichever comes first. It cannot revise a tool call

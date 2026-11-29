@@ -12,6 +12,8 @@ use super::*;
 
 #[path = "tests/continuation.rs"]
 mod continuation;
+#[path = "tests/file_inputs.rs"]
+mod file_inputs;
 #[path = "tests/settlement.rs"]
 mod settlement;
 
@@ -80,7 +82,7 @@ async fn forcing_a_suspended_observer_discards_its_recorded_checkpoint_lineage()
         .assert_value();
     let forced = controller
         .inner
-        .force(RunForceParams { run_id })
+        .force(RunForceParams::new(run_id))
         .await
         .assert_value();
     assert!(matches!(forced.status, RunStatus::Finished {
@@ -164,12 +166,7 @@ async fn local_force_confirms_cleanup_despite_an_unpersisted_runtime_failure() {
         "git".into(),
     );
     let before = backend
-        .run_status(
-            None,
-            RunStatusParams {
-                run_id: run_id.clone(),
-            },
-        )
+        .run_status(None, RunStatusParams::new(run_id.clone()))
         .await
         .assert_value();
     assert!(
@@ -179,24 +176,14 @@ async fn local_force_confirms_cleanup_despite_an_unpersisted_runtime_failure() {
     );
     assert!(
         backend
-            .run_resume_status(
-                None,
-                RunStatusParams {
-                    run_id: run_id.clone()
-                }
-            )
+            .run_resume_status(None, RunStatusParams::new(run_id.clone()))
             .await
             .is_err(),
         "a live failure projection cannot authorize resume"
     );
     let forced = tokio::time::timeout(
         Duration::from_secs(20),
-        backend.run_force(
-            None,
-            RunForceParams {
-                run_id: run_id.clone(),
-            },
-        ),
+        backend.run_force(None, RunForceParams::new(run_id.clone())),
     )
     .await;
     serving.abort();
@@ -300,7 +287,7 @@ async fn preparation_deadline_rechecks_at_admission_after_controller_initializat
     assert!(ledger.list().await.assert_value().is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn preparation_deadline_covers_cumulative_work_and_drains_runtime_composition() {
     let root = tempfile::tempdir().assert_value();
     let workspace = private_directory(root.path(), "workspace");
@@ -313,7 +300,7 @@ async fn preparation_deadline_covers_cumulative_work_and_drains_runtime_composit
     bootstrap.submission.runtime.workspace_checkpoints = false;
     let prepared = prepare_controller_start(&bootstrap).await.assert_value();
     let deadline = tokio::time::Instant::now() + Duration::from_millis(200);
-    tokio::time::sleep(Duration::from_millis(120)).await;
+    tokio::time::advance(Duration::from_millis(120)).await;
     let completed = std::sync::atomic::AtomicBool::new(false);
     let result = prepare_runtime(
         &prepared,
@@ -542,6 +529,7 @@ async fn boundary_contract_single_run_allocator_refuses_foreign_runs_and_confirm
 
     let empty = allocator
         .checkpoints(openengine_cluster_protocol::RunCheckpointsParams {
+            part_id: None,
             run_id: run_id.clone(),
             after: None,
             limit: None,
@@ -554,6 +542,7 @@ async fn boundary_contract_single_run_allocator_refuses_foreign_runs_and_confirm
     assert!(
         allocator
             .checkpoints(openengine_cluster_protocol::RunCheckpointsParams {
+                part_id: None,
                 run_id: run_id.clone(),
                 after: Some(
                     openengine_cluster_protocol::CheckpointId::new("unknown-checkpoint")
@@ -606,7 +595,12 @@ async fn boundary_contract_empty_ledger_has_no_existing_run_and_storage_rejects_
  {
     let run_id = RunId::new("run-empty-ledger");
     let ledger = FakeRunLedger::new();
-    assert!(!validate_existing_run(&ledger, &run_id).await.assert_value());
+    assert!(
+        validate_existing_run(&ledger, &run_id)
+            .await
+            .assert_value()
+            .is_none()
+    );
 
     assert!(matches!(
         open_controller_storage(Path::new("relative")),
@@ -683,6 +677,7 @@ async fn assert_exact_backend_delegation(
         controller,
         context,
         RunCheckpointsParams {
+            part_id: None,
             run_id: run_id.clone(),
             after: None,
             limit: None,
@@ -693,20 +688,16 @@ async fn assert_exact_backend_delegation(
     assert_eq!(&checkpoints.run_id, run_id);
     assert!(checkpoints.checkpoints.is_empty());
 
-    let status = ClusterBackend::run_status(
-        controller,
-        context,
-        RunStatusParams {
-            run_id: run_id.clone(),
-        },
-    )
-    .await
-    .assert_value();
+    let status =
+        ClusterBackend::run_status(controller, context, RunStatusParams::new(run_id.clone()))
+            .await
+            .assert_value();
     assert!(matches!(status.status, RunStatus::Finished { .. }));
     let (watch, watch_stream) = ClusterBackend::run_watch(
         controller,
         context,
         RunWatchParams {
+            part_id: None,
             run_id: run_id.clone(),
             from_cursor: None,
         },
@@ -719,6 +710,7 @@ async fn assert_exact_backend_delegation(
         controller,
         context,
         RunLogsParams {
+            part_id: None,
             run_id: run_id.clone(),
             from_cursor: None,
             execution: None,
@@ -734,6 +726,7 @@ async fn assert_exact_backend_delegation(
         controller,
         context,
         RunAttachParams {
+            part_id: None,
             run_id: run_id.clone(),
             execution: missing_execution,
         },
@@ -745,15 +738,10 @@ async fn assert_exact_backend_delegation(
     assert_eq!(attach_error.code, NOT_FOUND);
     assert_eq!(attach_error.message, "execution was not found");
 
-    let forced = ClusterBackend::run_force(
-        controller,
-        context,
-        RunForceParams {
-            run_id: run_id.clone(),
-        },
-    )
-    .await
-    .assert_value();
+    let forced =
+        ClusterBackend::run_force(controller, context, RunForceParams::new(run_id.clone()))
+            .await
+            .assert_value();
     assert_eq!(&forced.run_id, run_id);
     assert!(matches!(forced.status, RunStatus::Finished { .. }));
 }
@@ -769,9 +757,7 @@ async fn portable_backend_delegates_exact_run_operations_and_fences_foreign_ids(
     let Err(error) = ClusterBackend::run_status(
         &controller,
         &context,
-        RunStatusParams {
-            run_id: RunId::new("portable-backend-foreign"),
-        },
+        RunStatusParams::new(RunId::new("portable-backend-foreign")),
     )
     .await
     else {
@@ -839,6 +825,7 @@ async fn coverage_contract_existing_ledger_requires_one_exact_run_identity() {
         validate_existing_run(&ledger, &expected)
             .await
             .assert_value()
+            .is_some()
     );
     assert!(matches!(
         validate_existing_run(&ledger, &RunId::new("foreign-run")).await,
@@ -940,6 +927,7 @@ async fn workspace_checkpoint_store_follows_runtime_policy() {
             &bootstrap,
             async |_, _| {
                 Ok::<_, std::io::Error>(PortableRuntime {
+                    file_publisher: None,
                     node_instance_floor: Default::default(),
                     vector_seed: Vec::new(),
                     checkpoints: None,

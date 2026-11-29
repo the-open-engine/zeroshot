@@ -11,6 +11,8 @@ use openengine_cluster_protocol::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+mod publications;
+
 use super::{
     FileAccess, FileAction, FileAuthorization, FileAuthorizer, FilePin, FilePinRequest,
     FilePublicationOwner, FilePublishRequest, FileReplaceRequest, HostFilePublication, Result,
@@ -31,6 +33,8 @@ struct Catalog {
     trees: BTreeMap<String, Tree>,
     pins: BTreeMap<String, Pin>,
     operations: BTreeMap<String, String>,
+    #[serde(default)]
+    publications: BTreeMap<String, publications::Publication>,
 }
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -38,10 +42,18 @@ struct Tree {
     partition: String,
     address: FileAddress,
     blob: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    owner: Option<FilePublicationOwner>,
 }
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Pin {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    expires_at: Option<openengine_cluster_protocol::UnixTimestampMillis>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    uploader: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    owner: Option<FilePublicationOwner>,
     partition: String,
     source: FileSelection,
     staged: bool,
@@ -185,6 +197,17 @@ impl DiskFileStore {
         Ok(())
     }
 
+    fn authorize_owner(
+        &self,
+        request: FileAuthorization<'_>,
+        owner: Option<&FilePublicationOwner>,
+    ) -> Result<()> {
+        if let Some(owner) = owner {
+            self.authorization.authorize_publication(request, owner)?;
+        }
+        Ok(())
+    }
+
     fn load(&self) -> Result<(File, Catalog)> {
         self.root.validate_private()?;
         let lock = self
@@ -192,6 +215,11 @@ impl DiskFileStore {
             .writable_file(std::ffi::OsStr::new("catalog.lock"))?;
         paths::regular(&lock)?;
         lock.lock_exclusive()?;
+        Ok((lock, self.read_catalog_locked()?))
+    }
+
+    // The caller holds the catalog lock, including when reloading after an ambiguous save.
+    fn read_catalog_locked(&self) -> Result<Catalog> {
         let catalog = match self.root.read_file(std::ffi::OsStr::new("catalog.json")) {
             Ok(file) => {
                 paths::regular(&file)?;
@@ -213,7 +241,7 @@ impl DiskFileStore {
         if catalog.target != self.target {
             return Err(denied());
         }
-        Ok((lock, catalog))
+        Ok(catalog)
     }
 
     fn save(&self, catalog: &Catalog) -> Result<()> {
@@ -308,6 +336,14 @@ impl DiskFileStore {
             .pins
             .get(&self.pin_key(access, pin)?)
             .ok_or_else(denied)?;
+        self.authorize_owner(
+            FileAuthorization {
+                access,
+                selection: &retained.source,
+                action: FileAction::Pin,
+            },
+            retained.owner.as_ref(),
+        )?;
         if retained.blob.is_none() {
             return Err(invalid("file pin has been released"));
         }
@@ -351,6 +387,70 @@ impl DiskFileStore {
     }
 }
 
+impl DiskFileStore {
+    fn stage_with_expiry(
+        &self,
+        access: &FileAccess<'_>,
+        request: (
+            &FilePin,
+            Option<openengine_cluster_protocol::UnixTimestampMillis>,
+        ),
+        input: &mut dyn Read,
+    ) -> Result<FilePin> {
+        let (pin, expires_at) = request;
+        let source = Self::staged_source(pin)?;
+        let partition = self.member_authority(access, &source, FileAction::Pin)?;
+        let (_lock, mut catalog) = self.load()?;
+        let identity = self.pin_key(access, pin)?;
+        if catalog.pins.get(&identity).is_some_and(|previous| {
+            previous.partition != partition
+                || !previous.staged
+                || previous.blob.is_none()
+                || previous.expires_at.is_some() != expires_at.is_some()
+        }) {
+            return Err(invalid("file stage operation conflicts or was released"));
+        }
+        self.reclaim_locked(&catalog)?;
+        let (blob, digest) = self.import(input, &mut |entry| {
+            self.check_entry(
+                FileAuthorization {
+                    access,
+                    action: FileAction::Pin,
+                    selection: &FileSelection {
+                        address: source.address.clone(),
+                        member: root_path(),
+                    },
+                },
+                &partition,
+                entry,
+            )
+        })?;
+        if let Some(previous) = catalog.pins.get(&identity) {
+            if previous.digest != digest {
+                return Err(invalid("file stage operation conflicts or was released"));
+            }
+            return Ok(pin.clone());
+        }
+        catalog.pins.insert(
+            identity,
+            Pin {
+                expires_at,
+                uploader: expires_at
+                    .map(|_| self.operation_key(access, "upload-owner", &()))
+                    .transpose()?,
+                owner: None,
+                partition,
+                source,
+                staged: true,
+                blob: Some(blob),
+                digest,
+            },
+        );
+        self.save(&catalog)?;
+        Ok(pin.clone())
+    }
+}
+
 impl TargetFileHost for DiskFileStore {
     fn list(
         &self,
@@ -383,6 +483,23 @@ impl TargetFileHost for DiskFileStore {
                         .as_str()
                         .starts_with(&format!("{}/", prefix.as_str())))
             {
+                let selection = FileSelection {
+                    address: tree.address.clone(),
+                    member: root_path(),
+                };
+                if self
+                    .authorize_owner(
+                        FileAuthorization {
+                            access,
+                            selection: &selection,
+                            action: FileAction::List,
+                        },
+                        tree.owner.as_ref(),
+                    )
+                    .is_err()
+                {
+                    continue;
+                }
                 if self.selection(access, &tree.address, FileAction::List)? != partition {
                     return Err(denied());
                 }
@@ -406,6 +523,14 @@ impl TargetFileHost for DiskFileStore {
             .ok_or_else(|| {
                 std::io::Error::new(std::io::ErrorKind::NotFound, "file path was not found")
             })?;
+        self.authorize_owner(
+            FileAuthorization {
+                access,
+                selection,
+                action: FileAction::List,
+            },
+            tree.owner.as_ref(),
+        )?;
         transfer::members(
             &mut self.object(&tree.blob)?,
             &selection.member,
@@ -482,6 +607,7 @@ impl TargetFileHost for DiskFileStore {
         catalog.trees.insert(
             key(&(&partition, &request.address))?,
             Tree {
+                owner: None,
                 partition,
                 address: request.address.clone(),
                 blob,
@@ -505,6 +631,14 @@ impl TargetFileHost for DiskFileStore {
             .ok_or_else(|| {
                 std::io::Error::new(std::io::ErrorKind::NotFound, "file path was not found")
             })?;
+        self.authorize_owner(
+            FileAuthorization {
+                access,
+                selection,
+                action: FileAction::Read,
+            },
+            tree.owner.as_ref(),
+        )?;
         transfer::project(
             &mut self.object(&tree.blob)?,
             &selection.member,
@@ -600,10 +734,22 @@ impl TargetFileHost for DiskFileStore {
                 )
             },
         )?;
+        self.authorize_owner(
+            FileAuthorization {
+                access,
+                selection: &request.source,
+                action: FileAction::Pin,
+            },
+            tree.owner.as_ref(),
+        )?;
+        let owner = tree.owner.clone();
         let blob = tree.blob.clone();
         catalog.pins.insert(
             identity,
             Pin {
+                expires_at: None,
+                uploader: None,
+                owner,
                 partition,
                 source: request.source.clone(),
                 staged: false,
@@ -621,48 +767,37 @@ impl TargetFileHost for DiskFileStore {
         pin: &FilePin,
         input: &mut dyn Read,
     ) -> Result<FilePin> {
-        let source = Self::staged_source(pin)?;
-        let partition = self.member_authority(access, &source, FileAction::Pin)?;
-        let (_lock, mut catalog) = self.load()?;
-        let identity = self.pin_key(access, pin)?;
-        if catalog.pins.get(&identity).is_some_and(|previous| {
-            previous.partition != partition || !previous.staged || previous.blob.is_none()
-        }) {
-            return Err(invalid("file stage operation conflicts or was released"));
+        self.stage_with_expiry(access, (pin, None), input)
+    }
+
+    fn stage_upload(
+        &self,
+        access: &FileAccess<'_>,
+        pin: &FilePin,
+        input: &mut dyn Read,
+    ) -> Result<FilePin> {
+        let now = crate::native_v2_runner::current_timestamp();
+        let expires = openengine_cluster_protocol::UnixTimestampMillis::new(
+            now.get().saturating_add(60 * 24 * 60 * 60 * 1000),
+        )
+        .map_err(|_| invalid("upload expiry overflow"))?;
+        self.stage_with_expiry(access, (pin, Some(expires)), input)
+    }
+
+    fn pin_exists(&self, access: &FileAccess<'_>, pin: &FilePin) -> Result<bool> {
+        self.member_authority(access, &Self::staged_source(pin)?, FileAction::Pin)?;
+        let (_lock, catalog) = self.load()?;
+        if !catalog.pins.contains_key(&self.pin_key(access, pin)?) {
+            return Ok(false);
         }
-        self.reclaim_locked(&catalog)?;
-        let (blob, digest) = self.import(input, &mut |entry| {
-            self.check_entry(
-                FileAuthorization {
-                    access,
-                    action: FileAction::Pin,
-                    selection: &FileSelection {
-                        address: source.address.clone(),
-                        member: root_path(),
-                    },
-                },
-                &partition,
-                entry,
-            )
-        })?;
-        if let Some(previous) = catalog.pins.get(&identity) {
-            if previous.digest != digest {
-                return Err(invalid("file stage operation conflicts or was released"));
-            }
-            return Ok(pin.clone());
+        if self
+            .retained_pin(access, pin, &catalog)?
+            .expires_at
+            .is_some()
+        {
+            return Err(invalid("admission pin conflicts with a temporary upload"));
         }
-        catalog.pins.insert(
-            identity,
-            Pin {
-                partition,
-                source,
-                staged: true,
-                blob: Some(blob),
-                digest,
-            },
-        );
-        self.save(&catalog)?;
-        Ok(pin.clone())
+        Ok(true)
     }
 
     fn read_pin(
@@ -743,6 +878,17 @@ impl TargetFileHost for DiskFileStore {
             path: FilePath::new(format!("{prefix}/{}", request.name.as_str())).map_err(invalid)?,
         };
         let partition = self.selection(access, &address, FileAction::Publish)?;
+        self.authorize_owner(
+            FileAuthorization {
+                access,
+                selection: &FileSelection {
+                    address: address.clone(),
+                    member: root_path(),
+                },
+                action: FileAction::Publish,
+            },
+            Some(&request.owner),
+        )?;
         let (_lock, mut catalog) = self.load()?;
         let operation =
             self.operation_key(access, "publish", &(&request.owner, &request.operation))?;
@@ -806,13 +952,36 @@ impl TargetFileHost for DiskFileStore {
         catalog.trees.insert(
             identity,
             Tree {
-                partition,
+                owner: Some(request.owner.clone()),
+                partition: partition.clone(),
                 address: address.clone(),
                 blob,
             },
         );
         catalog.operations.insert(name, fingerprint.clone());
-        catalog.operations.insert(operation, fingerprint);
+        catalog
+            .operations
+            .insert(operation.clone(), fingerprint.clone());
+        catalog.publications.insert(
+            operation,
+            publications::Publication {
+                partition,
+                owner: request.owner.clone(),
+                fingerprint,
+                published_at: crate::native_v2_runner::current_timestamp(),
+                released: false,
+                files: [(
+                    openengine_cluster_protocol::FieldName::new("file")
+                        .map_err(|_| invalid("invalid artifact name"))?,
+                    openengine_cluster_protocol::PublishedFile::Managed {
+                        target: access.target.to_owned(),
+                        address: address.clone(),
+                    },
+                )]
+                .into_iter()
+                .collect(),
+            },
+        );
         self.save(&catalog)?;
         Ok(HostFilePublication::Managed { address })
     }
@@ -825,6 +994,17 @@ impl TargetFileHost for DiskFileStore {
         let (_lock, mut catalog) = self.load()?;
         let identity = key(&(&partition, address))?;
         if let Some(tree) = catalog.trees.get(&identity) {
+            self.authorize_owner(
+                FileAuthorization {
+                    access,
+                    action: FileAction::Publish,
+                    selection: &FileSelection {
+                        address: address.clone(),
+                        member: root_path(),
+                    },
+                },
+                tree.owner.as_ref(),
+            )?;
             transfer::copy_validated(
                 &mut self.object(&tree.blob)?,
                 &mut std::io::sink(),
@@ -854,14 +1034,42 @@ impl TargetFileHost for DiskFileStore {
         Ok(removed)
     }
 
+    fn release_upload(&self, access: &FileAccess<'_>, pin: &FilePin) -> Result<()> {
+        let source = Self::staged_source(pin)?;
+        self.member_authority(access, &source, FileAction::Pin)?;
+        let (_lock, mut catalog) = self.load()?;
+        let uploader = self.operation_key(access, "upload-owner", &())?;
+        if let Some(stored) = catalog.pins.get_mut(&self.pin_key(access, pin)?)
+            && stored.expires_at.is_some()
+            && stored.uploader.as_ref() == Some(&uploader)
+        {
+            stored.blob = None;
+            self.save(&catalog)?;
+            self.reclaim_locked(&catalog)?;
+        }
+        Ok(())
+    }
+
     fn release(&self, access: &FileAccess<'_>, pin: &FilePin) -> Result<()> {
         let source = Self::staged_source(pin)?;
         let partition = self.member_authority(access, &source, FileAction::Pin)?;
         let (_lock, mut catalog) = self.load()?;
+        let identity = self.pin_key(access, pin)?;
+        // Refused managed admission never owns a colliding caller-selected upload.
+        if catalog
+            .pins
+            .get(&identity)
+            .is_some_and(|pin| pin.expires_at.is_some())
+        {
+            return Ok(());
+        }
         catalog
             .pins
-            .entry(self.pin_key(access, pin)?)
+            .entry(identity)
             .or_insert(Pin {
+                expires_at: None,
+                uploader: None,
+                owner: None,
                 partition,
                 source,
                 staged: true,
@@ -872,6 +1080,22 @@ impl TargetFileHost for DiskFileStore {
         self.save(&catalog)?;
         self.reclaim_locked(&catalog)?;
         Ok(())
+    }
+
+    fn select_publications(
+        &self,
+        access: &FileAccess<'_>,
+        now: openengine_cluster_protocol::UnixTimestampMillis,
+        all: bool,
+    ) -> Result<std::collections::BTreeSet<String>> {
+        DiskFileStore::select_publications(self, access, now, all)
+    }
+    fn cleanup_publications(
+        &self,
+        access: &FileAccess<'_>,
+        retention: &super::FileRetention<'_>,
+    ) -> Result<usize> {
+        DiskFileStore::cleanup_publications(self, access, retention)
     }
 
     fn reclaim(&self) -> Result<usize> {

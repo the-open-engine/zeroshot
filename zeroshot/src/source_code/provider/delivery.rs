@@ -385,6 +385,17 @@ pub trait SourceDeliveryAuthority: Send + Sync {
         credential: SourceDeliveryCredential<'_>,
     ) -> Result<SourceReviewObservation, SourceDeliveryError>;
 
+    /// Adds job details and bounded log excerpts to failed required CI on a conflicting review.
+    /// Only delivery that accepts the conflict asks, so ordinary conflict handling never depends
+    /// on these extra forge reads. `None` means the forge has no further detail to add.
+    async fn conflict_failure_details(
+        &self,
+        _review: &SourceReviewReceipt,
+        _credential: SourceDeliveryCredential<'_>,
+    ) -> Result<Option<String>, SourceDeliveryError> {
+        Ok(None)
+    }
+
     /// Reads every actionable review surface behind one stable review/head identity fence.
     /// Return only feedback authorized by the forge on the bound repository.
     /// Authorization is provider-owned and rechecked per inspection, with stable author identity.

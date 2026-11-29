@@ -461,6 +461,8 @@ impl ResolvedSource {
 
 mod source;
 pub use source::*;
+mod file_inputs;
+pub use file_inputs::*;
 
 #[derive(
     Clone, Copy, Debug, Deserialize, Eq, Hash, JsonSchema, Ord, PartialEq, PartialOrd, Serialize,
@@ -711,4 +713,9 @@ pub use requests::*;
 mod resume_runtime;
 pub use resume_runtime::{
     RunResumeRuntime, UniformRuntimePlan, RunResumeRequirementsParams, RunResumeRequirementsResult,
+};
+
+mod workspace;
+pub use workspace::{
+    RunWorkspacesDiscovery, RunWorkspace, WorkspacePlacement, RUN_WORKSPACES_KIND, seed_name,
 };

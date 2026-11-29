@@ -147,6 +147,10 @@ pub trait TargetControllerFactory: Send + Sync {
         false
     }
 
+    fn supports_run_workspaces(&self) -> bool {
+        false
+    }
+
     /// Reports support for generic source metadata and private HTTPS/SSH authority.
     fn supports_git_transport(&self) -> bool {
         false
@@ -265,6 +269,10 @@ impl NativeV2TargetAuthority {
         self.factory.supports_workspace_checkpoint_opt_out()
     }
 
+    fn supports_run_workspaces(&self) -> bool {
+        self.factory.supports_run_workspaces()
+    }
+
     fn supports_git_transport(&self) -> bool {
         self.factory.supports_git_transport()
     }
@@ -309,7 +317,15 @@ impl NativeV2TargetAuthority {
         // branch heads and turn the losing retry into a false submission conflict.
         let _turn = self.submission_turn.lock().await;
         let controller = self.controller().await?;
-        self.factory.submit(&controller, request).await
+        let receipt = self.factory.submit(&controller, request).await?;
+        let family = controller
+            .run_lineage(&receipt.run_id)
+            .await
+            .map_err(|_| TargetAuthorityError::unavailable("run lineage is unavailable"))?;
+        Ok(TargetRunReceipt {
+            run_id: family.root().clone(),
+            current_part_id: family.current().clone(),
+        })
     }
 }
 

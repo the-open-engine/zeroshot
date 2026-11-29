@@ -8,6 +8,7 @@ use thiserror::Error;
 use tokio::net::TcpListener;
 use url::Url;
 use zeroshot_engine::native_v2_cli::TargetServe;
+use zeroshot_engine::native_v2_files::publication::ManagedPublicationStore;
 use zeroshot_engine::native_v2_hosting::{
     ProductionHostingConfig, ProductionHostingError, build_production_target_authority,
 };
@@ -156,7 +157,36 @@ async fn prepare_target(
     ),
     TargetServeError,
 > {
+    let file_store = if config.bootstrap_key_file.is_none() {
+        Some((
+            Arc::new(
+                zeroshot_engine::native_v2_files::DiskFileStore::open(
+                    config.storage.join("files"),
+                    "direct-target".to_owned(),
+                    Arc::new(zeroshot_engine::native_v2_files::SingleAccountFiles {
+                        principal: "direct-target".to_owned(),
+                        tenant: "direct-target".to_owned(),
+                    }),
+                )
+                .map_err(|_| ProductionHostingError::Storage)?,
+            ),
+            direct_identity(),
+        ))
+    } else {
+        None
+    };
+    let workspace_files = file_store.as_ref().map(|(host, identity)| {
+        zeroshot_engine::native_v2_files::WorkspaceFiles {
+            host: host.clone(),
+            target: "direct-target".to_owned(),
+            identity: identity.clone(),
+            directory: config.storage.join("workspace-inputs"),
+        }
+    });
     let hosting = ProductionHostingConfig {
+        file_store: file_store
+            .map(|(store, identity)| (store as Arc<dyn ManagedPublicationStore>, identity)),
+        workspace_files,
         run_sizes: config
             .bootstrap_key_file
             .is_none()

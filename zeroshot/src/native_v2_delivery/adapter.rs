@@ -1131,6 +1131,23 @@ impl NativeV2DeliveryAdapter {
         }
     }
 
+    /// Repair still starts with the forge's own failure summary when its details cannot be read.
+    async fn conflict_failure_diagnostic(
+        &self,
+        drive: &ReviewDrive<'_, '_>,
+        diagnostic: String,
+    ) -> String {
+        match self
+            .authority
+            .conflict_failure_details(&drive.review, drive.credentials.current())
+            .await
+        {
+            Ok(Some(detailed)) => detailed,
+            Ok(None) => diagnostic,
+            Err(error) => format!("{diagnostic}\nCI failure details unavailable: {error}"),
+        }
+    }
+
     /// An accepted conflict keeps required CI as a gate wherever CI started for the head: a
     /// failed check repairs, a running one is awaited without limit, and only a head for which
     /// no required check starts within the grace period completes unverified.
@@ -1144,6 +1161,7 @@ impl NativeV2DeliveryAdapter {
                                 open with its head unchanged";
         match checks {
             Some(SourceChecks::Failed { diagnostic }) => {
+                let diagnostic = self.conflict_failure_diagnostic(drive, diagnostic).await;
                 review_completion(drive, DELIVERY_CI_FAILED_LABEL, &diagnostic, None).await
             }
             Some(SourceChecks::Pending) => {

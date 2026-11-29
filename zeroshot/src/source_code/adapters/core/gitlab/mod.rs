@@ -282,6 +282,18 @@ impl SourceDeliveryAuthority for GitLabDeliveryAuthority {
             })
     }
 
+    async fn conflict_failure_details(
+        &self,
+        receipt: &SourceReviewReceipt,
+        credential: SourceDeliveryCredential<'_>,
+    ) -> Result<Option<String>, SourceDeliveryError> {
+        review::conflict_failure_details(self, receipt, credential)
+            .await
+            .map_err(|error| {
+                api::delivery_context(error, review::merge_request_identity(receipt), credential)
+            })
+    }
+
     async fn inspect_review_feedback(
         &self,
         receipt: &SourceReviewReceipt,

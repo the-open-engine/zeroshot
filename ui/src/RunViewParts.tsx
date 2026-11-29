@@ -3,6 +3,8 @@ import { ChevronRight } from 'lucide-react';
 import type { ControlVisit } from './control-history';
 import type { Document } from './domain';
 import { PersonRequestView } from './PersonRequestView';
+import { PublishedFiles } from './PublishedFiles';
+import type { PublishedFiles as Files } from './file-workflows';
 import { RecordedValue } from './RecordedValue';
 import { RECORDED_PAGE_SIZE } from './recorded-value';
 import { Transcript } from './Transcript';
@@ -15,7 +17,7 @@ import {
   type RunTerminal,
   type RunSummary,
 } from './run-history';
-import { projectOutcome } from './run-story';
+import { projectOutcome, type PendingHandoff } from './run-story';
 import './run-story.css';
 
 /** What the Steps view needs about the run itself, beyond its executions. */
@@ -31,12 +33,14 @@ export type RunContext = {
   /** The ledger's first and latest recorded times at this position, when it kept times. */
   clock: { first?: number; at?: number };
   terminal?: RunTerminal;
+  artifacts?: Files;
   /** A failure the run reported that the loaded history does not reach yet. */
   currentFailure?: Extract<RunTerminal, { status: 'failed' }>;
   /** Unrecorded steps may still run at this position: live, or replaying before the end. */
   open: boolean;
   /** The view follows the latest event, so new output streams into open transcripts. */
   following: boolean;
+  pendingHandoff?: PendingHandoff;
   /** The question is unresolved at this position. */
   waiting: boolean;
   answerable: boolean;
@@ -44,7 +48,7 @@ export type RunContext = {
   suspension?: RunSummary['suspension'];
   /** The run that took over this one, once the replay reaches the end of this run's history. */
   successor?: string;
-  runHref?: (id: string) => string;
+  partHref?: (id: string) => string;
 };
 
 /** The canvas toolbar for the Steps view. Details open in place there, so it has no inspector. */
@@ -58,15 +62,37 @@ export function RunViewToolbar({ toolbarStart }: { toolbarStart: ReactNode }) {
 
 /** Where the run stands at the replay position, then what history recorded so far. */
 export function RunOutcomeBar({ run }: { run: RunContext }) {
-  const { document, invocations, terminal, open, clock, successor, controls, suspension, now } =
-    run;
+  const {
+    document,
+    invocations,
+    terminal,
+    open,
+    clock,
+    successor,
+    controls,
+    suspension,
+    now,
+    pendingHandoff,
+  } = run;
   const outcome = useMemo(
     () =>
       projectOutcome(document, invocations, terminal, open, clock, successor, controls, {
         suspension,
         now,
+        pendingHandoff,
       }),
-    [document, invocations, terminal, open, clock, successor, controls, suspension, now]
+    [
+      document,
+      invocations,
+      terminal,
+      open,
+      clock,
+      successor,
+      controls,
+      suspension,
+      now,
+      pendingHandoff,
+    ]
   );
   // Only the run's state is announced, and only while following it live: replay and its
   // running counts would otherwise re-announce on every step.
@@ -102,12 +128,13 @@ export function RunStartDetail({ run }: { run: RunContext }) {
 }
 
 /** What the run returned, opened at the list's end. */
-export function RunResultDetail({ output }: { output: unknown }) {
+export function RunResultDetail({ output, artifacts }: { output: unknown; artifacts?: Files }) {
   return (
     <div className="step-detail">
       <DetailSection title="Result" hint={fieldNames(output)}>
         <Facts value={output} />
       </DetailSection>
+      <PublishedFiles files={artifacts} />
     </div>
   );
 }
@@ -168,7 +195,7 @@ export function StepDetail({
           request={invocation.request}
           runId={invocation.request.runId ?? run.runId}
           context={run}
-          runHref={run.runHref}
+          partHref={run.partHref}
         />
       ) : (
         hasValue(invocation.input) && (
@@ -369,9 +396,9 @@ export function useOpenSteps(execution: string) {
 /** The next run an answer or resume started, linked at the end of the list. */
 export function SuccessorLink({ run }: { run: RunContext }) {
   if (!run.successor) return null;
-  const label = `Continued in run ${run.successor}`;
-  return run.runHref ? (
-    <a className="run-handoff" href={run.runHref(run.successor)}>
+  const label = `Continued in part ${run.successor}`;
+  return run.partHref ? (
+    <a className="run-handoff" href={run.partHref(run.successor)}>
       {label}
       <ChevronRight size={14} />
     </a>

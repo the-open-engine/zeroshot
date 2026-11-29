@@ -507,6 +507,9 @@ impl NativeV2TargetServer {
         if let Some(catalog) = self.target.runtime_harnesses() {
             document = document.with_runtime_harnesses(catalog);
         }
+        if self.target.supports_run_workspaces() {
+            document = document.with_run_workspaces();
+        }
         if self.target.supports_git_transport() {
             document = document.with_git_transport();
         }
@@ -841,7 +844,9 @@ impl ClusterBackend for TargetOecpBackend {
         {
             return Err(workspace_checkpoints_unavailable());
         }
-        if !is_canonical_uuid_v7(&params.run_id) || !is_canonical_uuid_v7(&params.successor_run_id)
+        if ![&params.run_id, &params.part_id, &params.successor_run_id]
+            .into_iter()
+            .all(is_canonical_uuid_v7)
         {
             return Err(workspace_recovery_invalid_run_id());
         }

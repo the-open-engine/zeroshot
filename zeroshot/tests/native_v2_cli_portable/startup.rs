@@ -1,9 +1,17 @@
 //! Fresh and resumed controller startup preserves admitted run state.
 
+#[path = "file_inputs.rs"]
+mod file_inputs;
+#[path = "python_file_workflows.rs"]
+mod python_file_workflows;
+#[path = "resume_checkpoint_tests.rs"]
+mod resume_checkpoint;
 #[path = "resume_runtime_tests.rs"]
 mod resume_runtime;
 #[path = "resume_runtime_refusal_tests.rs"]
 mod resume_runtime_refusal;
+#[path = "workspaces.rs"]
+mod workspaces;
 
 use std::collections::BTreeSet;
 use std::ffi::OsString;
@@ -306,13 +314,13 @@ fn contained_local_policy_reaches_submission_and_resume() {
         serde_json::from_slice(failed.stdout.split(|b| *b == b'\n').next().unwrap()).unwrap();
     let id = receipt["runId"].as_str().unwrap();
     let resumed = fixture
-        .command(&["resume", id, "--controller", "contained"])
+        .command(&["resume", id, "--restart", "--controller", "contained"])
         .env("FIXTURE_MODE", "finish")
         .output()
         .unwrap();
     success(&resumed);
     let receipt: Value = serde_json::from_slice(&resumed.stdout).unwrap();
-    let successor = receipt["runId"].as_str().unwrap();
+    let successor = receipt["currentPartId"].as_str().unwrap();
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let status = fixture.json(&["status", successor]);
@@ -356,15 +364,15 @@ pub(super) fn assert_terminal_restart(fixture: &Fixture, id: &str, worker: u32, 
     );
     std::fs::remove_file(fixture.workspace.join("mutation.txt")).unwrap();
     let resumed = fixture
-        .command(&["resume", id, "--controller", "contained"])
+        .command(&["resume", id, "--restart", "--controller", "contained"])
         .env("FIXTURE_MODE", "finish")
         .output()
         .unwrap();
     success(&resumed);
     let receipt: Value = serde_json::from_slice(&resumed.stdout).unwrap();
-    let successor = receipt["runId"].as_str().unwrap();
+    let successor = receipt["currentPartId"].as_str().unwrap();
     assert_ne!(successor, id);
-    assert_eq!(receipt["resumedFrom"], id);
+    assert_eq!(receipt["resumedFromPartId"], id);
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let status = fixture.json(&["status", successor]);
@@ -383,7 +391,7 @@ pub(super) fn assert_terminal_restart(fixture: &Fixture, id: &str, worker: u32, 
         "native worker ran"
     );
     assert_eq!(
-        fixture.json(&["status", id])["status"]["terminalResult"],
+        fixture.json(&["status", id, "--part", id])["status"]["terminalResult"],
         terminal["status"]["terminalResult"]
     );
     assert!(
