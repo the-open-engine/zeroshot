@@ -468,7 +468,7 @@ impl ProductionCapsuleAllocator {
             .config
             .workspace_files
             .as_ref()
-            .map(|files| files.file_input_authority_roots(state.input_owner()))
+            .map(|files| files.file_input_authority_roots(&state.delivery_run_id))
             .transpose()
             .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
         let candidate = candidate.with_file_inputs(roots.unwrap_or_default());

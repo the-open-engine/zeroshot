@@ -2734,6 +2734,12 @@ python -m mkdocs build --strict
   keep the original paths and bytes. Answer replays require the exact successor and resolved
   recovery-lineage owner; submission retries may retain the first admitted run ID. Caller-chosen
   upload identities never alias accepted pins.
+  Hosting adapters that retain staged sources can export an owner's active staged input bindings
+  with a private workspace snapshot. Importing them into a fresh capsule preserves each submission
+  key and JSON pointer, acquires independent pins, and reconstructs the same relative mutable paths
+  under its new owner. A non-staged source fails export without disclosing private paths.
+  External workspace storage prepares and releases file inputs for the physical capsule, including
+  live answers. A restored delivery ID identifies its delivery effects independently of file ownership.
   Upload handles expire separately and release only temporary upload pins, never accepted inputs.
   Reject upload/internal-pin identity collisions before managed pin reuse or staging, including
   workspace seeds; refused managed cleanup preserves the independent upload.

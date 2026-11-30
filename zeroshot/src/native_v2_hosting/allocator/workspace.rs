@@ -16,6 +16,16 @@ pub(super) struct WorkspacePreparation<'a> {
 }
 
 impl ProductionCapsuleAllocator {
+    // External storage prepares file bindings for each physical capsule. A locally retained
+    // workspace keeps the original lineage's file authority through every successor.
+    fn file_input_owner<'a>(&self, run_id: &'a RunId, lineage: Option<&'a RunId>) -> &'a RunId {
+        if self.config.workspace_storage.is_some() {
+            run_id
+        } else {
+            lineage.unwrap_or(run_id)
+        }
+    }
+
     pub(super) fn accept_request_files(
         &self,
         request: crate::native_v2_files::inputs::InputAdmission<'_>,
@@ -32,10 +42,12 @@ impl ProductionCapsuleAllocator {
             });
         };
         let recovery = read_recovery(&recovery_path(&self.config.storage_root, request.owner));
-        let owner = recovery
-            .as_ref()
-            .and_then(|document| document.delivery_run_id.as_ref())
-            .unwrap_or(request.owner);
+        let owner = self.file_input_owner(
+            request.owner,
+            recovery
+                .as_ref()
+                .and_then(|doc| doc.delivery_run_id.as_ref()),
+        );
         files
             .freeze_answer_inputs(crate::native_v2_files::inputs::InputAdmission {
                 owner,
@@ -74,14 +86,18 @@ impl ProductionCapsuleAllocator {
             RunRuntimeExit::Completed | RunRuntimeExit::ForceStopped
         ) && let Some(files) = &self.config.workspace_files
         {
+            let owner = self.file_input_owner(run_id, Some(origin));
             files
-                .release(origin)
+                .release(owner)
                 .map_err(|_| CapsuleCleanupUnavailable)?;
             files
-                .release_file_inputs(origin)
+                .release_file_inputs(owner)
                 .map_err(|_| CapsuleCleanupUnavailable)?;
         }
-        if !self.workspace_recovery(run_id).await.recoverable {
+        // Reopening external checkpoint storage after a park still needs this capsule's bindings.
+        if !(exit == RunRuntimeExit::Suspended && self.config.workspace_storage.is_some())
+            && !self.workspace_recovery(run_id).await.recoverable
+        {
             if let Some(files) = &self.config.workspace_files {
                 files
                     .release_file_input_part(run_id)
@@ -112,11 +128,12 @@ impl ProductionCapsuleAllocator {
         .map_err(|_| CapsuleCleanupUnavailable)?;
         remove_run_directory(&root)?;
         if let Some(files) = &self.config.workspace_files {
+            let owner = self.file_input_owner(run_id, Some(delivery_run_id));
             files
-                .release(delivery_run_id)
+                .release(owner)
                 .map_err(|_| CapsuleCleanupUnavailable)?;
             files
-                .release_file_inputs(delivery_run_id)
+                .release_file_inputs(owner)
                 .map_err(|_| CapsuleCleanupUnavailable)?;
         }
         document.recoverable = false;
@@ -303,19 +320,13 @@ impl ProductionCapsuleAllocator {
 }
 
 impl ProductionCapsuleState {
-    pub(super) fn input_owner(&self) -> &RunId {
-        self.restored_delivery_run_id
-            .get()
-            .unwrap_or(&self.delivery_run_id)
-    }
-
     fn materialize_inputs(
         &self,
         files: &crate::native_v2_files::WorkspaceFiles,
         process_pool: HostedProcessPool,
         restart: bool,
     ) -> Result<Vec<PathBuf>, CapsuleAllocationUnavailable> {
-        let owner = self.input_owner();
+        let owner = &self.delivery_run_id;
         let roots = files
             .materialize_file_inputs(owner, restart)
             .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
@@ -410,13 +421,15 @@ impl ProductionCapsuleAllocator {
             .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
         let workspace = CapsuleBuildPaths::new(&self.config.storage_root, run_id).workspace;
         let directory = checkpoint_directory(&self.config.storage_root, run_id);
-        let origin = read_recovery(&recovery_path(&self.config.storage_root, run_id))
-            .and_then(|document| document.delivery_run_id)
-            .unwrap_or_else(|| run_id.clone());
+        let recovery = read_recovery(&recovery_path(&self.config.storage_root, run_id));
+        let lineage = recovery
+            .as_ref()
+            .and_then(|doc| doc.delivery_run_id.as_ref());
+        let owner = self.file_input_owner(run_id, lineage);
         let inputs = match &self.config.workspace_files {
             Some(files) => files
                 .checkpoint_input_roots(
-                    &origin,
+                    owner,
                     crate::native_v2_request::has_live_file_answers(&stored.admitted.graph.root),
                 )
                 .map_err(|_| CapsuleAllocationUnavailable::Runtime)?,
@@ -436,11 +449,7 @@ impl ProductionCapsuleAllocator {
                 .map_err(|_| CapsuleAllocationUnavailable::Runtime)?
                 .checkpoints
         } else {
-            let recovery = read_recovery(&recovery_path(&self.config.storage_root, run_id));
-            let delivery_run_id = recovery
-                .as_ref()
-                .and_then(|document| document.delivery_run_id.as_ref())
-                .unwrap_or(run_id);
+            let delivery_run_id = lineage.unwrap_or(run_id);
             Arc::new(
                 ResticCheckpointStore::new_with_fallback(
                     checkpoints::ResticCheckpointStoreRequest {

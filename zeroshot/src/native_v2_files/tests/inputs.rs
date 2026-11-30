@@ -102,6 +102,142 @@ fn live_answers_add_execution_authority_inside_one_stable_checkpoint_root() {
 }
 
 #[test]
+fn staged_live_answer_restores_the_same_relative_names_on_another_capsule() {
+    let temp = tempdir();
+    let original = files(temp.path());
+    let owner = RunId::new("parked-owner");
+    let request = RunId::new("parked-answer");
+    let key = operation("answer-request-id");
+    let schema = PayloadType::Array {
+        items: Box::new(PayloadType::Filepath),
+    };
+    let source = temp.path().join("artifact");
+    std::fs::write(&source, b"accepted bytes").unwrap();
+    let upload = staged(&original, &source, "retained-upload");
+    let value = json!([upload, upload]);
+    let answer = original
+        .freeze_answer_inputs(InputAdmission {
+            run_id: &request,
+            owner: &owner,
+            key: &key,
+            schema: &schema,
+            value: &value,
+            local_root: None,
+        })
+        .unwrap();
+    original.materialize_file_inputs(&owner, false).unwrap();
+    let bindings = original.staged_input_bindings(&owner).unwrap();
+    let [binding] = bindings.as_slice() else {
+        panic!("missing answer binding")
+    };
+    assert_eq!(binding.sources.keys().collect::<Vec<_>>(), ["/0", "/1"]);
+    assert_eq!(binding.run_id, request);
+    assert_eq!(binding.key, key);
+    let bytes = serde_json::to_vec(binding).unwrap();
+    let recovered = serde_json::from_slice(&bytes).unwrap();
+
+    let destination = WorkspaceFiles {
+        directory: temp.path().join("fresh-capsule"),
+        ..original.clone()
+    };
+    let next = RunId::new("new-owner");
+    let root = destination
+        .restore_staged_input_binding(&next, &recovered)
+        .unwrap();
+    assert_eq!(
+        destination
+            .restore_staged_input_binding(&next, binding)
+            .unwrap(),
+        root
+    );
+    assert!(
+        destination
+            .restore_staged_input_binding(&owner, binding)
+            .is_err()
+    );
+    assert_eq!(destination.file_input_roots(&next).unwrap(), [root]);
+    assert_eq!(destination.staged_input_bindings(&next).unwrap(), bindings);
+    assert!(original.staged_input_bindings(&next).unwrap().is_empty());
+    // Releasing the old capsule's pins and source upload leaves the new capsule independent.
+    original.release_file_inputs(&owner).unwrap();
+    original.release_staged_inputs(&schema, &value).unwrap();
+    assert!(original.staged_input_bindings(&owner).unwrap().is_empty());
+    destination.materialize_file_inputs(&next, false).unwrap();
+    let new_location = destination.input_location(&next).unwrap();
+    let old_location = original.input_location(&owner).unwrap();
+    for path in answer.value.as_array().unwrap() {
+        let suffix = Path::new(path.as_str().unwrap())
+            .strip_prefix(&old_location)
+            .unwrap();
+        assert_eq!(
+            std::fs::read(new_location.join(suffix)).unwrap(),
+            b"accepted bytes"
+        );
+    }
+    assert_ne!(answer.value[0], answer.value[1]);
+}
+
+#[test]
+fn interrupted_staged_import_can_retry_when_its_retained_source_is_available() {
+    let temp = tempdir();
+    let files = files(temp.path());
+    let owner = RunId::new("new-owner");
+    let binding = crate::native_v2_files::inputs::StagedInputBinding {
+        run_id: RunId::new("answer"),
+        key: operation("request-key"),
+        sources: [(
+            "".into(),
+            FilePin {
+                run_id: RunId::new("private-upload"),
+                operation: operation("retained"),
+            },
+        )]
+        .into(),
+    };
+    assert!(
+        files
+            .restore_staged_input_binding(&owner, &binding)
+            .is_err()
+    );
+    assert!(files.staged_input_bindings(&owner).is_err());
+    let source = temp.path().join("durable-source");
+    std::fs::write(&source, b"retained bytes").unwrap();
+    staged(&files, &source, "retained");
+    let root = files
+        .restore_staged_input_binding(&owner, &binding)
+        .unwrap();
+    assert_eq!(files.staged_input_bindings(&owner).unwrap(), [binding]);
+    assert_eq!(
+        files.materialize_file_inputs(&owner, false).unwrap(),
+        [root]
+    );
+}
+
+#[test]
+fn staged_binding_export_rejects_local_inputs_without_disclosing_their_paths() {
+    let temp = tempdir();
+    let files = files(temp.path());
+    let run = RunId::new("run");
+    let local = temp.path().join("private-source-name");
+    std::fs::write(&local, b"private").unwrap();
+    files
+        .freeze_file_inputs(InputAdmission {
+            run_id: &run,
+            owner: &run,
+            key: &operation("local"),
+            schema: &PayloadType::Filepath,
+            value: &json!(local),
+            local_root: Some(temp.path()),
+        })
+        .unwrap();
+    let error = files.staged_input_bindings(&run).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "file input binding contains a non-staged source"
+    );
+}
+
+#[test]
 fn parent_relative_local_inputs_freeze_before_sources_disappear() {
     let root = tempdir();
     let files = files(root.path());

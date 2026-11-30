@@ -40,6 +40,7 @@ pub struct HostedWorkspace {
     /// Validated answer or explicit expiry for the pending execution restored by the host.
     pub request_continuation: Option<HostedRequestContinuation>,
     /// The original delivery identity, when restoring a successor in an existing lineage.
+    /// External storage binds file inputs to the physical capsule in `HostedWorkspaceRequest::run_id`.
     pub delivery_run_id: Option<RunId>,
 }
 
