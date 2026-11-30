@@ -7,6 +7,26 @@ impl NativeV2PlatformController {
         &self,
         params: RunResumeParams,
     ) -> Result<RunResumeResult, NativeV2PlatformError> {
+        if self.allocator.supports_request_ask() && params.run_id == params.part_id {
+            if let Some(receipt) = self.try_live_answer(&params).await? {
+                return Ok(receipt);
+            }
+            if params.is_live_answer() {
+                return Err(NativeV2PlatformError::NeedsContinuation);
+            }
+        }
+        let result = self.resume_successor(&params).await;
+        if !matches!(result, Err(NativeV2PlatformError::StalePart(_))) {
+            self.release_answer_uploads(&params.run_id, params.from.as_ref())
+                .await;
+        }
+        result
+    }
+
+    async fn resume_successor(
+        &self,
+        params: &RunResumeParams,
+    ) -> Result<RunResumeResult, NativeV2PlatformError> {
         let _turn = self.submission_turn.lock().await;
         let mut input_claim = None;
         let result = self
@@ -22,22 +42,58 @@ impl NativeV2PlatformController {
         {
             self.allocator.release_unadmitted_answer(&claim).await;
         }
-        if let Some(openengine_cluster_protocol::RunResumeFrom::Answer { output, .. }) =
-            &params.from
-        {
-            self.release_answer_uploads(&params.run_id, output).await;
-        }
         result
     }
 
-    pub(super) async fn release_answer_uploads(&self, run_id: &RunId, output: &serde_json::Value) {
-        if let Ok(Some(source)) = self.ledger.get(run_id).await
-            && let Some(openengine_cluster_protocol::RunSuspension::Request { request, .. }) =
-                &source.snapshot.suspension
+    /// An inherited question can be answered as soon as the successor is published.
+    /// Wait on the preparation and engine signals without replaying run history.
+    async fn answer_engine(
+        &self,
+        run_id: &RunId,
+        request_id: &openengine_cluster_protocol::VectorId,
+    ) -> Result<Option<Arc<PortableRunEngine>>, NativeV2PlatformError> {
+        let mut slot = self.runtimes.lock().await.get(run_id).cloned();
+        if let Some(RuntimeSlot::Preparing(task)) = slot {
+            let stored = self
+                .ledger
+                .get(run_id)
+                .await?
+                .ok_or(RunLedgerError::RunNotFound)?;
+            if crate::native_v2_request::selected(&stored.snapshot, Some(request_id)).is_err() {
+                return Ok(None);
+            }
+            task.wait().await;
+            slot = self.runtimes.lock().await.get(run_id).cloned();
+        }
+        if let Some(RuntimeSlot::Running(engine)) = slot {
+            engine.wait_started().await;
+            Ok(Some(engine))
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub(super) async fn release_answer_uploads(
+        &self,
+        run_id: &RunId,
+        from: Option<&openengine_cluster_protocol::RunResumeFrom>,
+    ) {
+        if let Some(openengine_cluster_protocol::RunResumeFrom::Answer {
+            output, request_id, ..
+        }) = from
+            && output.as_object().is_some_and(|fields| {
+                fields.values().any(|value| {
+                    value.get("kind").and_then(serde_json::Value::as_str) == Some("staged")
+                })
+            })
+            && let Some(schema) = crate::v2_run_ledger::inbox::answer_schema(
+                self.ledger.as_ref(),
+                run_id,
+                request_id.as_ref(),
+            )
+            .await
         {
-            self.allocator
-                .release_answer_uploads(&request.output, output)
-                .await;
+            self.allocator.release_answer_uploads(&schema, output).await;
         }
     }
 
@@ -68,7 +124,7 @@ impl NativeV2PlatformController {
             from,
             Some(
                 openengine_cluster_protocol::RunResumeFrom::Answer { .. }
-                    | openengine_cluster_protocol::RunResumeFrom::Expiry {}
+                    | openengine_cluster_protocol::RunResumeFrom::Expiry { .. }
             )
         ) && !self.allocator.supports_request_ask()
         {
@@ -85,31 +141,10 @@ impl NativeV2PlatformController {
             self.resolve_file_request(&source, from.as_ref(), &successor_run_id)?;
         let expired = matches!(
             request_resolution,
-            Some(openengine_cluster_protocol::RequestResolution::Expiry {})
+            Some(openengine_cluster_protocol::RequestResolution::Expiry { .. })
         );
-        if let Some(suspension) = &source.snapshot.suspension {
-            // A settled attempt must release its owner before the successor can claim storage.
-            self.wait_runtime_settled(&run_id).await;
-            self.runtimes.lock().await.remove(&run_id);
-            if from.is_some() && request_resolution.is_none() {
-                return Err(NativeV2PlatformError::InvalidRequest(
-                    "suspended runs accept only default resume".to_owned(),
-                ));
-            }
-            if let Some(due) = suspension.due_at()
-                && (self
-                    .allocator
-                    .suspension_policy()
-                    .unwrap_or_default()
-                    .wall_clock)()
-                    < due
-            {
-                return Err(NativeV2PlatformError::InvalidRequest(format!(
-                    "wait is due at {}",
-                    due.get()
-                )));
-            }
-        }
+        self.check_suspended_selection(&source, from.as_ref(), request_resolution.is_some())
+            .await?;
         let (submission_key, submission_digest) =
             retained_submission_identity(&run_id, &successor_run_id)?;
         let admitted = self
@@ -180,6 +215,158 @@ impl NativeV2PlatformController {
         })
     }
 
+    async fn check_suspended_selection(
+        &self,
+        source: &StoredRun,
+        from: Option<&openengine_cluster_protocol::RunResumeFrom>,
+        answered: bool,
+    ) -> Result<(), NativeV2PlatformError> {
+        if let Some(suspension) = &source.snapshot.suspension {
+            // A settled attempt must release its owner before the successor can claim storage.
+            self.wait_runtime_settled(&source.snapshot.run_id).await;
+            self.runtimes.lock().await.remove(&source.snapshot.run_id);
+            if from.is_some() && !answered {
+                return Err(NativeV2PlatformError::InvalidRequest(
+                    "suspended runs accept only default resume".to_owned(),
+                ));
+            }
+            if !answered
+                && let Some(due) = suspension.due_at()
+                && (self
+                    .allocator
+                    .suspension_policy()
+                    .unwrap_or_default()
+                    .wall_clock)()
+                    < due
+            {
+                return Err(NativeV2PlatformError::InvalidRequest(format!(
+                    "wait is due at {}",
+                    due.get()
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn try_live_answer(
+        &self,
+        params: &RunResumeParams,
+    ) -> Result<Option<RunResumeResult>, NativeV2PlatformError> {
+        let Some((selection, id)) = params
+            .from
+            .as_ref()
+            .and_then(|from| from.request_id().map(|id| (from, id)))
+        else {
+            return Ok(None);
+        };
+        let Some(engine) = self.answer_engine(&params.run_id, id).await? else {
+            return Ok(None);
+        };
+        let turn = engine.branch_answer_turn().await;
+        let source = self
+            .ledger
+            .get(&params.run_id)
+            .await?
+            .ok_or(RunLedgerError::RunNotFound)?;
+        if source.snapshot.phase != crate::v2_run_ledger::RunPhase::Running {
+            return Ok(None);
+        }
+        let controller = self.clone();
+        let selection = selection.clone();
+        let invalid_configuration = params.has_successor_configuration();
+        // A client disconnect cannot abandon an in-progress pin or ledger transaction.
+        tokio::spawn(async move {
+            let result = if invalid_configuration {
+                Err(NativeV2PlatformError::InvalidRequest(
+                    "a live answer cannot replace runtime or credentials".into(),
+                ))
+            } else {
+                controller
+                    .settle_live_answer(&engine, &source, &selection)
+                    .await
+            };
+            drop(turn);
+            if !matches!(result, Ok(None)) {
+                controller
+                    .release_answer_uploads(&source.snapshot.run_id, Some(&selection))
+                    .await;
+            }
+            result
+        })
+        .await
+        .map_err(|_| NativeV2PlatformError::InvalidRequest("live answer task interrupted".into()))?
+    }
+
+    async fn settle_live_answer(
+        &self,
+        engine: &PortableRunEngine,
+        source: &StoredRun,
+        selection: &openengine_cluster_protocol::RunResumeFrom,
+    ) -> Result<Option<RunResumeResult>, NativeV2PlatformError> {
+        let run_id = &source.snapshot.run_id;
+        let hold = crate::native_v2_request::selected(&source.snapshot, selection.request_id())
+            .map_err(NativeV2PlatformError::InvalidRequest)?;
+        let mut resolution =
+            crate::native_v2_request::resolve(hold, Some(selection), self.inbox_time()?)
+                .map_err(NativeV2PlatformError::InvalidRequest)?;
+        crate::native_v2_request::validate_resolution(&source.snapshot, run_id, &resolution)
+            .map_err(NativeV2PlatformError::InvalidRequest)?;
+        let has_files = matches!((hold, &resolution),
+            (openengine_cluster_protocol::RunSuspension::Request { request, .. },
+             openengine_cluster_protocol::RequestResolution::Answer { answer, .. })
+             if crate::native_v2_files::inputs::has_file_inputs(&request.output, &answer.output));
+        if has_files {
+            self.commit_live_file_answer(engine, source, &mut resolution)
+                .await?;
+        } else {
+            engine
+                .answer_branch(&source.snapshot, &resolution)
+                .await
+                .map_err(NativeV2PlatformError::InvalidRequest)?;
+        }
+        if matches!(
+            resolution,
+            openengine_cluster_protocol::RequestResolution::Expiry { .. }
+        ) {
+            return Err(NativeV2PlatformError::InvalidRequest(
+                "request expired".into(),
+            ));
+        }
+        Ok(Some(RunResumeResult {
+            run_id: run_id.clone(),
+            current_part_id: run_id.clone(),
+            resumed_from: run_id.clone(),
+        }))
+    }
+
+    async fn commit_live_file_answer(
+        &self,
+        engine: &PortableRunEngine,
+        source: &StoredRun,
+        resolution: &mut openengine_cluster_protocol::RequestResolution,
+    ) -> Result<(), NativeV2PlatformError> {
+        let run_id = &source.snapshot.run_id;
+        // Rejected admissions have permanent tombstones. A retry can freeze new bytes.
+        let admission_id = RunId::new(format!("answer-{}", uuid::Uuid::now_v7()));
+        let claim = self
+            .accept_request_files(source, &admission_id, resolution)
+            .await?;
+        let result = async {
+            crate::native_v2_request::validate_resolution(&source.snapshot, run_id, resolution)?;
+            let roots = self.allocator.materialize_answer_files(run_id).await?;
+            engine.answer_branch(&source.snapshot, resolution).await?;
+            engine.replace_file_inputs(roots);
+            Ok::<_, String>(())
+        }
+        .await;
+        if result.is_err()
+            && let Some(claim) = claim
+        {
+            self.allocator.release_live_answer(run_id, &claim).await;
+        }
+        result.map_err(NativeV2PlatformError::InvalidRequest)
+    }
+
     fn resolve_file_request(
         &self,
         source: &StoredRun,
@@ -194,12 +381,16 @@ impl NativeV2PlatformController {
                 from,
                 Some(
                     openengine_cluster_protocol::RunResumeFrom::Answer { .. }
-                        | openengine_cluster_protocol::RunResumeFrom::Expiry {}
+                        | openengine_cluster_protocol::RunResumeFrom::Expiry { .. }
                 )
             ) {
                 Some(
                     crate::native_v2_request::resolve(
-                        suspension,
+                        crate::native_v2_request::selected(
+                            &source.snapshot,
+                            from.and_then(|f| f.request_id()),
+                        )
+                        .map_err(NativeV2PlatformError::InvalidRequest)?,
                         from,
                         (self
                             .allocator
@@ -220,7 +411,7 @@ impl NativeV2PlatformController {
             from,
             Some(
                 openengine_cluster_protocol::RunResumeFrom::Answer { .. }
-                    | openengine_cluster_protocol::RunResumeFrom::Expiry {}
+                    | openengine_cluster_protocol::RunResumeFrom::Expiry { .. }
             )
         ) {
             return Err(NativeV2PlatformError::InvalidRequest(
@@ -248,9 +439,12 @@ impl NativeV2PlatformController {
     ) -> Result<Option<crate::native_v2_files::inputs::FileInputClaim>, NativeV2PlatformError> {
         let (submission_key, _) =
             retained_submission_identity(&source.snapshot.run_id, successor_run_id)?;
-        if let openengine_cluster_protocol::RequestResolution::Answer { answer } = resolution {
-            let Some(openengine_cluster_protocol::RunSuspension::Request { request, .. }) =
-                &source.snapshot.suspension
+        if let openengine_cluster_protocol::RequestResolution::Answer { answer, request_id } =
+            resolution
+        {
+            let openengine_cluster_protocol::RunSuspension::Request { request, .. } =
+                crate::native_v2_request::selected(&source.snapshot, request_id.as_ref())
+                    .map_err(NativeV2PlatformError::InvalidRequest)?
             else {
                 return Err(NativeV2PlatformError::InvalidRequest(
                     "run has no request".into(),

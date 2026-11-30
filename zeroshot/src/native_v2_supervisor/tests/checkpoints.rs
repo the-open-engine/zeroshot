@@ -605,7 +605,7 @@ async fn delivery_only_boundaries_and_failed_finish_skip_conversation_bytes_and_
         attempt: 1,
     };
     supervisor
-        .checkpoint_boundary(&stored.admitted, Some(&boundary), &boundary_snapshot)
+        .checkpoint_boundary(&stored.admitted, &boundary, &boundary_snapshot)
         .await
         .assert_value();
     assert_eq!(store.delivery_state().await.assert_value(), expected);

@@ -434,12 +434,6 @@ export function projectOutcome(
       : { text: `Run failed · ${humanize(terminal.reason)}`, state: 'failed', facts };
   if (position.pendingHandoff) return { text: position.pendingHandoff, state: 'idle', facts };
   if (handedOff) return { text: `Continued in part ${successor}`, state: 'suspended', facts };
-  if (asking?.request && position.now !== undefined && position.now >= asking.request.expiresAt)
-    return { text: `Request deadline passed · ${asking.request.text}`, state: 'suspended', facts };
-  if (asking?.request)
-    return { text: `Waiting for a person · ${asking.request.text}`, state: 'suspended', facts };
-  if (position.suspension)
-    return { text: suspensionStatus(position.suspension), state: 'suspended', facts };
   if (running.length)
     return {
       text: `Running ${running
@@ -448,6 +442,12 @@ export function projectOutcome(
       state: 'running',
       facts,
     };
+  if (asking?.request && position.now !== undefined && position.now >= asking.request.expiresAt)
+    return { text: `Request deadline passed · ${asking.request.text}`, state: 'suspended', facts };
+  if (asking?.request)
+    return { text: `Waiting for a person · ${asking.request.text}`, state: 'suspended', facts };
+  if (position.suspension)
+    return { text: suspensionStatus(position.suspension), state: 'suspended', facts };
   return open
     ? { text: 'Waiting for the next step', state: 'idle', facts }
     : { text: 'No further history recorded', state: 'idle', facts };

@@ -184,3 +184,42 @@ async fn absent_and_empty_host_context_preserve_existing_prompts() {
         );
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn live_file_inputs_reach_later_primary_and_auxiliary_dispatches_in_one_run() {
+    use std::path::PathBuf;
+    let driver = Arc::new(ContextDriver::default());
+    let make_runner = || {
+        NativeNodeRunner::new(
+            &admitted(),
+            driver.clone(),
+            Arc::new(FakeFactory::default()),
+        )
+        .assert_value()
+    };
+    let initial = vec![PathBuf::from("first-key")];
+    let updated = vec![PathBuf::from("first-key"), PathBuf::from("second-key")];
+    let main = make_runner().with_file_inputs(initial.clone());
+    let other = make_runner();
+    let auxiliary = main.auxiliary_factory().fork(&admitted()).assert_value();
+    let runners: [&dyn NodeRunner; 4] = [&main, auxiliary.as_ref(), &main, &other];
+    for (index, runner) in runners.into_iter().enumerate() {
+        let id = index as u64 + 1;
+        runner
+            .start(request("files", "verify", (id, id)))
+            .await
+            .assert_value()
+            .completion()
+            .await
+            .assert_value();
+        if index == 0 {
+            main.replace_file_inputs(updated.clone());
+        }
+    }
+    let invocations = driver.invocations.lock().assert_value();
+    let actual: Vec<_> = invocations
+        .iter()
+        .map(|invocation| &invocation.file_roots)
+        .collect();
+    assert_eq!(actual, [&initial, &updated, &updated, &Vec::new()]);
+}

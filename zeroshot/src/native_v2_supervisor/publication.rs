@@ -107,6 +107,10 @@ pub(super) fn request_vector(run_id: &RunId, suspension: &RunSuspension) -> Opti
 pub(super) fn request_preflight(
     run_id: &RunId,
     suspension: &RunSuspension,
+    branch: Option<(
+        crate::native_v2_contract::ExecutionId,
+        crate::full_v1_reducer::ExecutionBoundary,
+    )>,
 ) -> PublicationPreflight {
     let run_id = run_id.clone();
     let suspension = suspension.clone();
@@ -133,6 +137,16 @@ pub(super) fn request_preflight(
             successor_run_id: None,
         })?;
         record(&request_vector(&run_id, &suspension).expect("request publication"))?;
+        if let Some((execution, boundary)) = &branch {
+            record(&RunEvent::BranchParked {
+                execution: *execution,
+                checkpoint: Box::new(crate::full_v1_reducer::BranchCheckpoint {
+                    received_files: false,
+                    boundary: boundary.clone(),
+                    suspension: Some(suspension.clone()),
+                }),
+            })?;
+        }
         record(&RunEvent::Suspended { suspension })
     })
 }

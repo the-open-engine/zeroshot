@@ -1095,6 +1095,7 @@ def test_request_inbox_and_answer_keep_client_target_arguments(fake_native: Path
             page = await client.inbox(after="before", limit=2)
             assert page.next_after == "original"
             assert page.requests[0].state == "pending"
+            assert page.requests[0].request_id is None
             run = client.get_run("original")
             pending = await run.request()
             assert pending.request.text == "Approve?"

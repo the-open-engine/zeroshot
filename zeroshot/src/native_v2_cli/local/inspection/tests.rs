@@ -526,6 +526,7 @@ async fn list_skips_a_run_directory_without_a_ledger() {
         .inbox_list(
             None,
             openengine_cluster_protocol::InboxListParams {
+                include_request_ids: true,
                 after: Some(RunId::new("garbage")),
                 limit: None,
             },

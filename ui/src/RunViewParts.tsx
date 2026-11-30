@@ -193,8 +193,8 @@ export function StepDetail({
       {invocation.request ? (
         <PersonRequestView
           request={invocation.request}
-          runId={invocation.request.runId ?? run.runId}
-          context={run}
+          runId={run.runId}
+          context={{ ...run, waiting: run.waiting && invocation.state === 'suspended' }}
           partHref={run.partHref}
         />
       ) : (

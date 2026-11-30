@@ -50,9 +50,10 @@ impl CleanupFixture {
         let run_id = RunId::new("delivery-lease-cleanup");
         let state = Arc::new(ProductionCapsuleState {
             environment: EnvironmentProcesses::default(),
+            file_input_owner: run_id.clone(),
             restored_delivery_run_id: OnceLock::new(),
             conversation_restore: OnceLock::new(),
-            file_inputs: OnceLock::new(),
+            file_inputs: Default::default(),
             endpoint: OnceLock::from(Arc::new(NativeCapsuleNodeEndpoint::new(Arc::new(
                 IdleRunner,
             )))),
@@ -104,7 +105,7 @@ impl CleanupFixture {
         std::fs::write(&file, "private input").assert_value();
         transfer_workspace_ownership(&root, self.identity.uid(), self.identity.gid())
             .assert_value();
-        self.state.file_inputs.set(vec![root]).assert_value();
+        self.state.file_inputs.lock().assert_value().insert(root);
         file
     }
 }

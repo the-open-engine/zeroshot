@@ -598,19 +598,11 @@ where
     async fn release_rejected_answer_uploads(
         &self,
         run: &super::RunSelector,
+        request_id: Option<&openengine_cluster_protocol::VectorId>,
         output: &serde_json::Value,
     ) -> Result<(), NativeV2CliError> {
-        let request = self
-            .inbox_show(
-                run.target.as_deref(),
-                RunStatusParams {
-                    run_id: run.run_id.clone(),
-                    part_id: run.part_id.clone(),
-                },
-            )
-            .await?;
-        let uploads =
-            crate::native_v2_files::inputs::staged_uploads(&request.request.output, output)?;
+        let schema = self.selected_request_schema(run, request_id).await?;
+        let uploads = crate::native_v2_files::inputs::staged_uploads(&schema, output)?;
         if !uploads.is_empty() {
             self.connector
                 .release_staged_uploads(require_named_target(run.target.as_deref())?, &uploads)
@@ -747,7 +739,7 @@ where
             params.from,
             Some(
                 openengine_cluster_protocol::RunResumeFrom::Answer { .. }
-                    | openengine_cluster_protocol::RunResumeFrom::Expiry {}
+                    | openengine_cluster_protocol::RunResumeFrom::Expiry { .. }
             )
         ) {
             self.connector.validate_request_ask(target).await?;
@@ -760,9 +752,6 @@ where
         {
             return Ok(result);
         }
-        self.connector
-            .prepare_workspace_recovery_resume(target, &params)
-            .await?;
         let transport = if matches!(
             params.from.as_ref(),
             Some(openengine_cluster_protocol::RunResumeFrom::Checkpoint { .. })
@@ -775,10 +764,32 @@ where
                 .connect_workspace_recovery(target, params.run_id.clone())
                 .await?
         };
-        ClusterClient::new(transport.as_ref())
+        self.connector
+            .prepare_workspace_recovery_resume(target, &params)
+            .await?;
+        let successor = params.successor_run_id.clone();
+        let proposed = params
+            .from
+            .as_ref()
+            .and_then(|from| from.request_id())
+            .is_some()
+            && successor != params.part_id;
+        let result = ClusterClient::new(transport.as_ref())
             .run_resume(params)
             .await
-            .map_err(protocol_error)
+            .map_err(protocol_error);
+        // The target identified a different current part, so this proposed successor never
+        // received the workspace. Keep authorization when the transport outcome is unknown.
+        if proposed
+            && let Err(error) = &result
+            && error
+                .conflicting_part()
+                .is_some_and(|part| part != successor.as_str())
+        {
+            self.connector
+                .revoke_workspace_recovery(target, &successor)?;
+        }
+        result
     }
 
     async fn run_discard_workspace(

@@ -57,11 +57,11 @@ mod publication_recovery;
 mod recovery;
 use preparation::{PreparationTask, PreparationStart, ResumePreparation};
 pub use contracts::{
-    AllocatedCapsule, RecoveredFilePublication, CapsuleAllocationRequest,
-    CapsuleAllocationUnavailable, CapsuleAllocator, CapsuleCleanup, CapsulePreparation,
-    PreparationProgress, CapsuleCleanupUnavailable, CapsuleDestroyed, PlatformRunReceipt,
-    ControllerClaimUnavailable, ExclusiveControllerClaim, RetainedAllocationRequest,
-    RetainedAllocationUnavailable, RunSourceCredentials,
+    AllocatedCapsule, RecoveredBranchCheckpoints, RecoveredFilePublication,
+    CapsuleAllocationRequest, CapsuleAllocationUnavailable, CapsuleAllocator, CapsuleCleanup,
+    CapsulePreparation, PreparationProgress, CapsuleCleanupUnavailable, CapsuleDestroyed,
+    PlatformRunReceipt, ControllerClaimUnavailable, ExclusiveControllerClaim,
+    RetainedAllocationRequest, RetainedAllocationUnavailable, RunSourceCredentials,
 };
 pub use crate::native_v2_supervisor::RunEnvironment;
 
@@ -76,6 +76,8 @@ pub enum NativeV2PlatformError {
     InvalidRequest(String),
     #[error("the current part is {}. Refresh the run before acting", .0.as_str())]
     StalePart(RunId),
+    #[error("request needs a suspended continuation")]
+    NeedsContinuation,
     #[error(transparent)]
     ControllerClaim(#[from] ControllerClaimUnavailable),
     #[error(transparent)]
@@ -286,7 +288,9 @@ impl NativeV2PlatformController {
                 continue;
             }
             let _claim = self.allocator.claim_controller(&summary.run_id).await?;
-            if !self.recover_file_publication(&stored).await? {
+            if !self.recover_file_publication(&stored).await?
+                && !self.recover_parked_run(&stored).await?
+            {
                 self.finish_lost_runtime(&stored).await?;
             }
         }
@@ -596,6 +600,8 @@ impl NativeV2PlatformController {
         runtime.file_publisher = file_publisher;
         // Steering that sees preparation must finish before an engine can publish suspension.
         let _control = self.lock_run_control(&run_id).await;
+        // A watcher observing RunStarted can immediately address this engine.
+        let mut runtimes = self.runtimes.lock().await;
         let engine = PortableRunEngine::start(PortableRunEngineBootstrap {
             wait_policy: self.allocator.suspension_policy().unwrap_or_default(),
             run_id: run_id.clone(),
@@ -609,10 +615,8 @@ impl NativeV2PlatformController {
             operator_diagnostics: self.operator_diagnostics.clone(),
             local_runtime_failure_report: self.local_runtime_failure_report.clone(),
         });
-        self.runtimes
-            .lock()
-            .await
-            .insert(run_id.clone(), RuntimeSlot::Running(engine.clone()));
+        runtimes.insert(run_id.clone(), RuntimeSlot::Running(engine.clone()));
+        drop(runtimes);
         self.remove_finished_runtime(run_id.clone(), engine);
         Ok(PlatformRunReceipt {
             run_id,
@@ -821,6 +825,7 @@ impl NativeV2PlatformController {
             {
                 continue;
             }
+            crate::v2_run_ledger::inbox::protect_artifacts(&stored.snapshot, &mut protected);
             protected.insert(run.run_id);
         }
         Ok(protected)
@@ -1314,6 +1319,7 @@ fn resume_secret_envelope(
 }
 
 mod backend;
+pub(crate) use backend::platform_backend_error;
 mod source;
 use backend::{append_interrupted, append_terminal_failure};
 pub(crate) use backend::submission_digest;
@@ -1335,28 +1341,45 @@ fn find_request_node(
 impl NativeV2PlatformController {
     pub async fn inbox_show(
         &self,
-        params: openengine_cluster_protocol::InboxShowParams,
+        params: impl Into<openengine_cluster_protocol::InboxShowParams>,
     ) -> Result<openengine_cluster_protocol::InboxShowResult, NativeV2PlatformError> {
+        let params = params.into();
         let successor = self
             .allocator
             .committed_recovery(&params.run_id)
             .await
             .successor_run_id;
-        self.inbox_part(&params.run_id, successor).await
+        let family = self.run_lineage(&params.run_id).await?;
+        let lineage = successor.as_ref().map(|next| {
+            (
+                next,
+                if family.current() == &params.run_id {
+                    next
+                } else {
+                    family.current()
+                },
+            )
+        });
+        self.inbox_part(&params.run_id, lineage, params.request_id.as_ref())
+            .await
     }
 
     async fn inbox_part(
         &self,
         id: &RunId,
-        successor: Option<RunId>,
+        successor: Option<(&RunId, &RunId)>,
+        selected: Option<&openengine_cluster_protocol::VectorId>,
     ) -> Result<openengine_cluster_protocol::InboxShowResult, NativeV2PlatformError> {
         let now = self.inbox_time()?;
-        let request = crate::v2_run_ledger::inbox::show(self.ledger.as_ref(), id, now).await?;
+        let request =
+            crate::v2_run_ledger::inbox::show_selected(self.ledger.as_ref(), id, now, selected)
+                .await?;
         match successor {
             Some(successor) => Ok(crate::v2_run_ledger::inbox::with_successor(
                 self.ledger.as_ref(),
                 request,
                 successor,
+                now,
             )
             .await?),
             None => Ok(request),
@@ -1388,29 +1411,24 @@ impl NativeV2PlatformController {
         let mut requests = Vec::new();
         let mut families = self.run_families().await?;
         families.sort_by(|a, b| a.root().cmp(b.root()));
-        for family in families.iter().filter(|family| {
-            params
-                .after
-                .as_ref()
-                .is_none_or(|after| family.root() > after)
-        }) {
+        for family in &families {
+            if !crate::v2_run_ledger::inbox::includes_run(&params, family.root()) {
+                continue;
+            }
             let id = family.current();
             let stored = self
                 .ledger
                 .get(id)
                 .await?
                 .ok_or(RunLedgerError::RunNotFound)?;
-            if stored.snapshot.phase == crate::v2_run_ledger::RunPhase::Suspended
-                && let Some(mut entry) =
-                    stored.snapshot.suspension.as_ref().and_then(|suspension| {
-                        crate::v2_run_ledger::inbox::entry(id.clone(), suspension, now)
-                    })
-            {
-                entry.run_id = family.root().clone();
-                requests.push(entry);
-                if requests.len() > params.limit.unwrap_or(50) as usize {
-                    break;
-                }
+            let rows = crate::v2_run_ledger::inbox::entries(
+                &stored.snapshot,
+                family.root(),
+                now,
+                params.include_request_ids,
+            );
+            if crate::v2_run_ledger::inbox::append_page(&mut requests, rows, &params) {
+                break;
             }
         }
         Ok(crate::v2_run_ledger::inbox::page(requests, params)?)

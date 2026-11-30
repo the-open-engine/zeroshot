@@ -71,6 +71,36 @@ impl ClusterBackend for PortableRunController {
         ClusterBackend::run_steer(self.inner.as_ref(), context, params).await
     }
 
+    async fn run_resume(
+        &self,
+        _context: &ConnectionContext,
+        params: openengine_cluster_protocol::RunResumeParams,
+    ) -> Result<openengine_cluster_protocol::RunResumeResult, BackendError> {
+        self.require_run(&params.run_id)?;
+        self.require_run(&params.part_id)?;
+        if params
+            .from
+            .as_ref()
+            .and_then(|from| from.request_id())
+            .is_none()
+        {
+            return Err(BackendError::application(
+                RUN_CONFLICT,
+                "live answers require a request ID",
+                None,
+            ));
+        }
+        self.inner
+            .try_live_answer(&params)
+            .await
+            .map_err(crate::native_v2_platform::platform_backend_error)?
+            .ok_or_else(|| {
+                crate::native_v2_platform::platform_backend_error(
+                    crate::native_v2_platform::NativeV2PlatformError::NeedsContinuation,
+                )
+            })
+    }
+
     async fn run_suspend(
         &self,
         context: &ConnectionContext,

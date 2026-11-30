@@ -336,6 +336,119 @@ fn restart_prepares_authority_before_replacing_unreadable_input_directories() {
     );
 }
 
+fn configure_live_answer(fixture: &Fixture) {
+    configure(fixture, true);
+    let read = |name: &str| -> Value {
+        serde_json::from_reader(fs::File::open(fixture.root.path(name)).unwrap()).unwrap()
+    };
+    let mut graph = read("graph.json");
+    let mut approval = graph["root"]["children"][0].clone();
+    approval["output"]["fields"]["source"] = json!({"required":true,"type":{"kind":"filepath"}});
+    approval["writeBindings"].as_array_mut().unwrap().push(json!({
+        "target":["payload","right"],"value":{"node":"approval","channel":"out","path":["source"]}
+    }));
+    let mut sibling = graph["root"]["children"][1].clone();
+    sibling["name"] = json!("sibling");
+    sibling["timeoutMs"] = json!(180_000);
+    graph["root"]["children"][0] = json!({
+        "kind":"par","name":"parallel","state":graph["root"]["state"],"join":{"kind":"all"},
+        "branches":[approval,sibling],"promotedStatePaths":[["payload","reply"],["payload","right"]]
+    });
+    fixture.write("graph.json", &graph);
+    let mut runtime = read("runtime.json");
+    runtime["nodes"]["sibling"] = runtime["nodes"]["worker"].clone();
+    fixture.write("runtime.json", &runtime);
+}
+
+#[test]
+fn addressed_live_answer_preserves_files_and_releases_rejected_upload() {
+    let fixture = Fixture::new();
+    configure_live_answer(&fixture);
+    let initial = fixture.root.path("initial");
+    fs::write(&initial, "initial bytes").unwrap();
+    fixture.write(
+        "input.json",
+        &json!({"payload":{"text":"Supply files","left":initial,"right":initial}}),
+    );
+    let id = receipt(
+        &fixture
+            .run_command("finish", true)
+            .arg("--workspace")
+            .output()
+            .unwrap(),
+    );
+    await_file_for_run(&fixture, &id, &fixture.root.path("ready"));
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let request = loop {
+        let pending = fixture.json(&["inbox", "list"]);
+        if let Some(row) = pending["requests"].as_array().unwrap().first() {
+            assert_eq!(row["partId"], id);
+            assert_eq!(row["node"], "approval");
+            break row["requestId"].as_str().unwrap().to_owned();
+        }
+        assert!(Instant::now() < deadline, "{pending}");
+        std::thread::sleep(Duration::from_millis(25));
+    };
+    let caller = fixture.root.path("answer directory");
+    fs::create_dir(&caller).unwrap();
+    let source = caller.join("upload.bin");
+    let stage = || fixture.json(&["file", "stage", source.to_str().unwrap()]);
+    let answer = |upload: Value| {
+        fixture.write(
+            "answer.json",
+            &json!({"signals":{},"output":{"reply":upload,"source":"caller.bin"}}),
+        );
+        fixture
+            .command(&["answer", &id, "--request-id", &request, "--input"])
+            .arg(fixture.root.path("answer.json"))
+            .current_dir(&caller)
+            .output()
+            .unwrap()
+    };
+    let objects = || {
+        fs::read_dir(fixture.root.path("state/files/objects"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    fs::write(&source, b"accepted upload\0\n").unwrap();
+    let accepted_upload = stage();
+    let retained_objects = objects();
+    fs::write(&source, "discard this upload").unwrap();
+    let refused_upload = stage();
+    assert_eq!(objects().len(), retained_objects.len() + 1);
+    let refused = answer(refused_upload);
+    assert!(!refused.status.success());
+    assert_eq!(
+        objects(),
+        retained_objects,
+        "{}",
+        String::from_utf8_lossy(&refused.stderr)
+    );
+    assert_eq!(
+        fixture.json(&["inbox", "list"])["requests"][0]["requestId"],
+        request
+    );
+
+    fs::write(caller.join("caller.bin"), b"caller-relative bytes\n").unwrap();
+    fs::remove_file(&source).unwrap();
+    assert_eq!(receipt(&answer(accepted_upload)), id);
+    assert!(
+        fixture.json(&["inbox", "list"])["requests"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    fs::remove_file(caller.join("caller.bin")).unwrap();
+    fs::write(fixture.root.path("release"), "release").unwrap();
+    let finished = settled(&fixture, &id, "finished");
+    let terminal = &finished["status"]["terminalResult"];
+    assert_eq!(terminal["status"], "succeeded", "{terminal}");
+    let result = observed(&fixture);
+    assert_eq!(result["right"], "caller-relative bytes\n");
+    assert_eq!(result["reply"], "accepted upload\0\n");
+}
+
 #[test]
 fn answered_request_refusals_reclaim_only_declared_uploads() {
     let fixture = Fixture::new();

@@ -7,10 +7,14 @@ use openengine_cluster_protocol::RunId;
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
 use crate::native_v2_platform::{CapsuleAllocationUnavailable, RetainedAllocationUnavailable};
+use crate::native_v2_platform::{CapsuleCleanupUnavailable, CapsuleDestroyed};
+use crate::native_v2_supervisor::RunRuntimeExit;
 use super::{
-    ProductionCapsuleAllocator, RetainedAllocationPaths, read_recovery, retained_claim_failure,
-    failed_run_directory_state, FailedRunDirectoryState, HostedRecoveryDocument,
-    RetainedAllocationClaim, recovery_path, write_recovery,
+    CleanupRunRequest, checkpoint_directory, checkpoint_repository, cleanup_run_directory,
+    cleanup_state, confirmed_retained_workspace, run_directory, ProductionCapsuleAllocator,
+    RetainedAllocationPaths, read_recovery, retained_claim_failure, failed_run_directory_state,
+    FailedRunDirectoryState, HostedRecoveryDocument, RetainedAllocationClaim, recovery_path,
+    write_recovery,
 };
 
 const MAX_RECOVERY_LINEAGE_DEPTH: usize = 64;
@@ -204,4 +208,90 @@ fn transfer_entry_ownership(path: &Path, uid: u32, gid: u32) -> std::io::Result<
         }
     }
     std::os::unix::fs::lchown(path, Some(uid), Some(gid))
+}
+
+/// A recovered barrier still needs to publish the workspace. A completed suspension can dispose
+/// the local copy once external storage has acknowledged its private checkpoint.
+#[derive(Clone, Copy)]
+pub(super) enum CapsuleShutdown {
+    ReopenCheckpoint,
+    Exit(RunRuntimeExit),
+}
+
+impl From<RunRuntimeExit> for CapsuleShutdown {
+    fn from(exit: RunRuntimeExit) -> Self {
+        Self::Exit(exit)
+    }
+}
+
+impl CapsuleShutdown {
+    pub(super) fn exit(self) -> RunRuntimeExit {
+        match self {
+            Self::ReopenCheckpoint => RunRuntimeExit::Suspended,
+            Self::Exit(exit) => exit,
+        }
+    }
+
+    pub(super) fn dispose_hosted_workspace(self) -> bool {
+        matches!(self, Self::Exit(RunRuntimeExit::Suspended))
+    }
+}
+
+impl ProductionCapsuleAllocator {
+    pub(super) async fn destroy_capsule(
+        &self,
+        run_id: &RunId,
+        shutdown: CapsuleShutdown,
+    ) -> Result<CapsuleDestroyed, CapsuleCleanupUnavailable> {
+        let _turn = self.allocation_turns.lock(run_id).await;
+        let origin = read_recovery(&recovery_path(&self.config.storage_root, run_id))
+            .and_then(|document| document.delivery_run_id)
+            .unwrap_or_else(|| run_id.clone());
+        let state = self.active.lock().await.get(run_id).cloned();
+        if let Some(state) = state {
+            cleanup_state(run_id, &state, &self.active, shutdown).await?;
+        } else {
+            self.cleanup_inactive_capsule(run_id, &origin, shutdown)
+                .await?;
+        }
+        self.release_disposed_inputs(run_id, &origin, shutdown.exit())
+            .await?;
+        Ok(CapsuleDestroyed::confirmed())
+    }
+
+    async fn cleanup_inactive_capsule(
+        &self,
+        run_id: &RunId,
+        origin: &RunId,
+        shutdown: CapsuleShutdown,
+    ) -> Result<(), CapsuleCleanupUnavailable> {
+        let root = &self.config.storage_root;
+        let path = run_directory(root, run_id);
+        let recovery = recovery_path(root, run_id);
+        let allocated = self.allocated.lock().await.contains(run_id);
+        // A failed allocation cannot delete a pre-existing directory. Reconstructed runs
+        // use the owning part's durable recovery metadata.
+        if allocated
+            && !matches!(std::fs::symlink_metadata(&path), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+            && !confirmed_retained_workspace(&path, &recovery, run_id)?
+        {
+            return Err(CapsuleCleanupUnavailable);
+        }
+        let dispose_hosted =
+            shutdown.dispose_hosted_workspace() && self.config.workspace_storage.is_some();
+        if !allocated || shutdown.exit() == RunRuntimeExit::ForceStopped || dispose_hosted {
+            cleanup_run_directory(CleanupRunRequest {
+                run_root: &path,
+                checkpoint_directory: &checkpoint_directory(root, run_id),
+                checkpoint_repository: &checkpoint_repository(root, origin),
+                recovery_path: &recovery,
+                run_id,
+                delivery_run_id: origin,
+                recovery_eligible: !dispose_hosted,
+                defer_completed_checkpoint_gc: false,
+                exit: shutdown.exit(),
+            })?;
+        }
+        Ok(())
+    }
 }

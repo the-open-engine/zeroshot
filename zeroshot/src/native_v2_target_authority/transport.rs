@@ -526,7 +526,7 @@ impl NativeV2TargetServer {
             document = document.with_workspace_recovery().with_resume_runtime();
         }
         if self.target.supports_request_ask() {
-            document = document.with_request_ask();
+            document = document.with_request_ask().with_request_ids();
         }
         if self.target.supports_run_suspension() {
             document = document.with_run_suspension();
@@ -830,7 +830,7 @@ impl ClusterBackend for TargetOecpBackend {
         }
         if matches!(
             params.from.as_ref(),
-            Some(RunResumeFrom::Answer { .. } | RunResumeFrom::Expiry {})
+            Some(RunResumeFrom::Answer { .. } | RunResumeFrom::Expiry { .. })
         ) && !self.request_ask
         {
             return Err(BackendError::application(

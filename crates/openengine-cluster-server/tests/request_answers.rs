@@ -38,7 +38,10 @@ impl ClusterBackend for AnswerBackend {
         _context: &ConnectionContext,
         params: RunResumeParams,
     ) -> Result<RunResumeResult, BackendError> {
-        let Some(RunResumeFrom::Answer { signals, output }) = params.from else {
+        let Some(RunResumeFrom::Answer {
+            signals, output, ..
+        }) = params.from
+        else {
             panic!("expected an answer")
         };
         assert_eq!(signals.values().next().assert_value().as_str(), "approved");

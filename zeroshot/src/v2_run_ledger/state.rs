@@ -54,6 +54,9 @@ pub(crate) fn validate_event(event: &RunEvent) -> Result<(), RunLedgerError> {
             .map_err(|_| RunLedgerError::InvalidEvent("vector record identity is out of bounds"))?;
     }
     let maximum = match event {
+        RunEvent::PriorExecution { execution } if execution.branch.is_some() => {
+            super::MAX_REPLAY_BYTES - 1024
+        }
         RunEvent::PriorExecution { .. } => MAX_PRIOR_EXECUTION_BYTES,
         RunEvent::Vector {
             vector:
@@ -62,6 +65,7 @@ pub(crate) fn validate_event(event: &RunEvent) -> Result<(), RunLedgerError> {
                     ..
                 },
         }
+        | RunEvent::BranchParked { .. }
         | RunEvent::RequestPrepared { .. }
         | RunEvent::Suspended {
             suspension: openengine_cluster_protocol::RunSuspension::Request { .. },
@@ -183,7 +187,7 @@ fn apply_event_kind(
             apply_node_instances_reserved(snapshot, *through)
         }
         RunEvent::PriorExecution { execution } => apply_prior_execution(snapshot, execution),
-        RunEvent::RunStarted => apply_run_started(snapshot),
+        RunEvent::RunStarted => apply_run_started(snapshot, sequence),
         RunEvent::NodeStarted {
             reference,
             occurrence,
@@ -211,6 +215,10 @@ fn apply_event_kind(
         RunEvent::NodeCompleted { completion } => {
             apply_node_completed(snapshot, completion, sequence)
         }
+        RunEvent::BranchParked {
+            execution,
+            checkpoint,
+        } => apply_branch_parked(snapshot, *execution, checkpoint, sequence),
         RunEvent::RequestDeferred { reference } => {
             active_node_mut(snapshot, reference)?.state = NodeState::SuspendedRequest {
                 at: cursor_for(sequence),
@@ -248,39 +256,61 @@ fn apply_event_kind(
             snapshot.suspend_requested = true;
             Ok(())
         }
-        RunEvent::Suspended { suspension } => {
-            snapshot.pending_request = None;
-            require_running(snapshot)?;
-            if snapshot.active_executions().next().is_some() {
-                return Err(RunLedgerError::InvalidEvent(
-                    "cannot suspend active executions",
-                ));
-            }
-            snapshot.suspension = Some(suspension.clone());
-            snapshot.phase = RunPhase::Suspended;
-            Ok(())
-        }
-        RunEvent::Vector { vector } => {
-            if vector.run_id == snapshot.run_id
-                && matches!(
-                    vector.content,
-                    openengine_cluster_protocol::RunVectorContent::Steer { .. }
-                )
-                && (!matches!(
-                    snapshot.phase,
-                    RunPhase::Admitted | RunPhase::Running | RunPhase::Suspended
-                ) || snapshot.primary_graph.is_some())
-            {
-                return Err(RunLedgerError::InvalidEvent(
-                    "steer requires an admitted, running or suspended run before its graph ends",
-                ));
-            }
-            reserve_vector_instance(snapshot, vector);
-            Ok(())
-        }
+        RunEvent::Suspended { suspension } => apply_suspension(snapshot, suspension),
+        RunEvent::Vector { vector } => apply_vector_event(snapshot, vector),
         RunEvent::ForceStopRequested => apply_force_stop(snapshot),
         RunEvent::Terminal { result } => apply_terminal(snapshot, result),
     }
+}
+
+fn apply_vector_event(
+    snapshot: &mut RunSnapshot,
+    vector: &openengine_cluster_protocol::RunVector,
+) -> Result<(), RunLedgerError> {
+    if vector.run_id == snapshot.run_id
+        && snapshot.force_stop_requested
+        && matches!(
+            vector.content,
+            openengine_cluster_protocol::RunVectorContent::Answer { .. }
+                | openengine_cluster_protocol::RunVectorContent::Expiry { .. }
+        )
+    {
+        return Err(RunLedgerError::InvalidEvent(
+            "run cannot accept an answer after force-stop",
+        ));
+    }
+    if vector.run_id == snapshot.run_id
+        && matches!(
+            vector.content,
+            openengine_cluster_protocol::RunVectorContent::Steer { .. }
+        )
+        && (!matches!(
+            snapshot.phase,
+            RunPhase::Admitted | RunPhase::Running | RunPhase::Suspended
+        ) || snapshot.primary_graph.is_some())
+    {
+        return Err(RunLedgerError::InvalidEvent(
+            "steer requires an admitted, running or suspended run before its graph ends",
+        ));
+    }
+    reserve_vector_instance(snapshot, vector);
+    Ok(())
+}
+
+fn apply_suspension(
+    snapshot: &mut RunSnapshot,
+    suspension: &openengine_cluster_protocol::RunSuspension,
+) -> Result<(), RunLedgerError> {
+    snapshot.pending_request = None;
+    require_running(snapshot)?;
+    if snapshot.active_executions().next().is_some() {
+        return Err(RunLedgerError::InvalidEvent(
+            "cannot suspend active executions",
+        ));
+    }
+    snapshot.suspension = Some(suspension.clone());
+    snapshot.phase = RunPhase::Suspended;
+    Ok(())
 }
 
 fn apply_publication_event(
@@ -366,7 +396,11 @@ fn apply_prior_execution(
 ) -> Result<(), RunLedgerError> {
     use crate::full_v1_reducer::DurableExecutionState;
     if snapshot.phase != RunPhase::Admitted
-        || matches!(execution.state, DurableExecutionState::Active)
+        || (matches!(execution.state, DurableExecutionState::Active)
+            != execution
+                .branch
+                .as_ref()
+                .is_some_and(|branch| branch.suspension.is_some()))
         || snapshot.execution_seed.last().is_some_and(|previous| {
             previous.execution >= execution.execution
                 || previous.dispatch_position >= execution.dispatch_position
@@ -380,9 +414,48 @@ fn apply_prior_execution(
     Ok(())
 }
 
-fn apply_run_started(snapshot: &mut RunSnapshot) -> Result<(), RunLedgerError> {
+fn apply_run_started(snapshot: &mut RunSnapshot, sequence: u64) -> Result<(), RunLedgerError> {
     if snapshot.phase != RunPhase::Admitted {
         return Err(RunLedgerError::InvalidEvent("run already started"));
+    }
+    for prior in &snapshot.execution_seed {
+        let Some(branch) = &prior.branch else {
+            continue;
+        };
+        let Some(hold) = &branch.suspension else {
+            continue;
+        };
+        let at = cursor_for(sequence);
+        let state = match hold {
+            openengine_cluster_protocol::RunSuspension::Request { .. } => {
+                NodeState::SuspendedRequest { at: at.clone() }
+            }
+            openengine_cluster_protocol::RunSuspension::Wait { .. } => {
+                NodeState::SuspendedWait { at: at.clone() }
+            }
+            _ => return Err(RunLedgerError::InvalidEvent("invalid branch continuation")),
+        };
+        let reference = ExecutionRef {
+            run_id: snapshot.run_id.clone(),
+            node: prior.occurrence.node.clone(),
+            node_instance: prior.node_instance,
+            execution: prior.execution,
+        };
+        snapshot.executions.insert(
+            prior.execution,
+            NodeSnapshot {
+                reference,
+                occurrence: prior.occurrence.clone(),
+                attempt: prior.attempt,
+                input: prior.input.clone(),
+                started_at: at,
+                started_recorded_at: None,
+                state,
+                delivery_state: None,
+                failure_diagnostic: false,
+            },
+        );
+        snapshot.branches.insert(prior.execution, branch.clone());
     }
     snapshot.phase = RunPhase::Running;
     Ok(())
@@ -468,10 +541,72 @@ fn apply_node_completed(
         .outcome
         .validate()
         .map_err(|_| RunLedgerError::InvalidEvent("invalid worker outcome"))?;
+    settle_branch(snapshot, &completion.reference, Some(&completion.outcome))?;
     active_node_mut(snapshot, &completion.reference)?.state = NodeState::Completed {
         at: cursor_for(sequence),
         outcome: completion.outcome.clone(),
     };
+    Ok(())
+}
+
+fn settle_branch(
+    snapshot: &mut RunSnapshot,
+    reference: &ExecutionRef,
+    outcome: Option<&openengine_cluster_protocol::WorkerOutcome>,
+) -> Result<(), RunLedgerError> {
+    if let Some(checkpoint) = snapshot.branches.get_mut(&reference.execution)
+        && checkpoint.suspension.is_some()
+    {
+        crate::native_v2_request::settle_branch(checkpoint, outcome);
+        let node = snapshot
+            .executions
+            .get_mut(&reference.execution)
+            .ok_or(RunLedgerError::InvalidEvent("unknown parked execution"))?;
+        node.state = NodeState::Active;
+    }
+    Ok(())
+}
+
+fn apply_branch_parked(
+    snapshot: &mut RunSnapshot,
+    execution: ExecutionId,
+    checkpoint: &crate::full_v1_reducer::BranchCheckpoint,
+    sequence: u64,
+) -> Result<(), RunLedgerError> {
+    require_running(snapshot)?;
+    let hold = checkpoint
+        .suspension
+        .as_ref()
+        .ok_or(RunLedgerError::InvalidEvent("missing branch suspension"))?;
+    let node = snapshot
+        .executions
+        .get_mut(&execution)
+        .ok_or(RunLedgerError::InvalidEvent("unknown branch execution"))?;
+    if node.reference.node != *hold.node() || snapshot.branches.contains_key(&execution) {
+        return Err(RunLedgerError::InvalidEvent("invalid branch suspension"));
+    }
+    match (hold, &node.state) {
+        (openengine_cluster_protocol::RunSuspension::Wait { .. }, NodeState::Active) => {
+            node.state = NodeState::SuspendedWait {
+                at: cursor_for(sequence),
+            };
+        }
+        (
+            openengine_cluster_protocol::RunSuspension::Request { .. },
+            NodeState::SuspendedRequest { .. },
+        ) if snapshot
+            .pending_request
+            .as_ref()
+            .and_then(|p| p.branch.as_ref())
+            .is_some_and(|(id, _)| *id == execution) =>
+        {
+            snapshot.pending_request = None;
+        }
+        _ => return Err(RunLedgerError::InvalidEvent("invalid parked execution")),
+    }
+    snapshot
+        .branches
+        .insert(execution, Box::new(checkpoint.clone()));
     Ok(())
 }
 
@@ -482,6 +617,7 @@ fn apply_execution_voided(
     sequence: u64,
 ) -> Result<(), RunLedgerError> {
     require_run(snapshot, reference)?;
+    settle_branch(snapshot, reference, None)?;
     active_node_mut(snapshot, reference)?.state = NodeState::Voided {
         at: cursor_for(sequence),
         reason,

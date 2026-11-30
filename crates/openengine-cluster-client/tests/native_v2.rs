@@ -99,6 +99,49 @@ async fn typed_run_calls_use_the_public_native_v2_method_names() {
 }
 
 #[tokio::test]
+async fn inbox_list_negotiates_the_legacy_wire_without_inventing_request_ids() {
+    use openengine_cluster_client::{JsonRpcTransport, TransportError};
+    use openengine_cluster_protocol::InboxListParams;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    struct LegacyInbox(AtomicUsize);
+    #[async_trait::async_trait]
+    impl JsonRpcTransport for LegacyInbox {
+        async fn request(&self, frame: String) -> Result<String, TransportError> {
+            let request: Value = serde_json::from_str(&frame).assert_value();
+            assert_eq!(request["method"], "inbox/list");
+            let mut response = json!({"jsonrpc":"2.0","id":request["id"]});
+            match self.0.fetch_add(1, Ordering::SeqCst) {
+                0 => {
+                    assert_eq!(
+                        request["params"],
+                        json!({"after":"older","limit":2,"includeRequestIds":true})
+                    );
+                    response["error"] = json!({"code":-32602,"message":"invalid params"});
+                }
+                1 => {
+                    assert_eq!(request["params"], json!({"after":"older","limit":2}));
+                    response["result"] = json!({"requests":[{"runId":"run-1","partId":"run-1","node":"approval",
+                        "createdAt":1000,"expiresAt":2000,"state":"pending"}]});
+                }
+                _ => panic!("unexpected inbox retry"),
+            }
+            Ok(response.to_string())
+        }
+    }
+    let client = ClusterClient::new(LegacyInbox(AtomicUsize::new(0)));
+    let page = client
+        .inbox_list(InboxListParams {
+            after: Some(RunId::new("older")),
+            limit: Some(2),
+            include_request_ids: true,
+        })
+        .await
+        .assert_value();
+    assert_eq!(page.requests.len(), 1);
+    assert_eq!(page.requests[0].request_id, None);
+}
+
+#[tokio::test]
 async fn ndjson_inbox_show_reads_a_full_request_larger_than_one_mebibyte() {
     use openengine_cluster_client::NdjsonTransport;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};

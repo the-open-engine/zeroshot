@@ -821,10 +821,10 @@ class Client:
         return _stack_status(value)
 
     async def inbox(self, after: str | None = None, limit: int = 50) -> InboxPage:
-        """Read requests still holding their runs suspended without applying expiry.
+        """Read open requests in running and suspended runs.
 
         Args:
-            after: Exclusive run ID cursor, or None for the first page.
+            after: Opaque cursor returned by the previous page, or None for the first page.
             limit: Maximum entries, from 1 through 100.
 
         Returns:
@@ -1193,11 +1193,14 @@ class Run:
             value = await self._client._native().json(arguments)
         return Run._from_receipt(self._client, value)
 
-    async def request(self) -> InboxRequest:
-        """Read the selected part's own request, including its state and successor part.
+    async def request(self, *, request_id: str | None = None) -> InboxRequest:
+        """Read a question, including its current state and successor part.
+
+        Args:
+            request_id: Select a question when multiple branches are waiting.
 
         Returns:
-            The complete inbox request. Inherited requests are excluded.
+            The complete inbox request.
         """
         await self._client._ready()
         request = _inbox_request(
@@ -1207,6 +1210,7 @@ class Run:
                     "show",
                     self.id,
                     *_part_arguments(self.part_id),
+                    *(["--request-id", request_id] if request_id is not None else []),
                     *self._client._route_arguments(),
                 ]
             )
@@ -1217,17 +1221,26 @@ class Run:
             self._observed_part_id = request.part_id
         return request
 
-    async def answer(self, answer: JsonValue, *, part_id: str | None = None) -> Run:
-        """Answer this run's request and start one successor on the retained workspace.
+    async def answer(
+        self, answer: JsonValue, *, part_id: str | None = None, request_id: str | None = None
+    ) -> Run:
+        """Answer a request and continue its branch.
 
         Args:
-            part_id: Answer only the request owned by this part. Defaults to the observed part.
+            part_id: Require this part to be current. An addressed answer on a logical run
+                follows the request across parts. A serial answer guards the observed part.
+            request_id: Select the waiting branch by its inbox request ID.
             answer: Complete verifier result with signals and output matching the request.
 
         Returns:
-            A handle with the same logical ID and the newly admitted current part.
+            A handle with the same logical ID and the part processing the answer.
             Invalid, repeated and late answers raise the CLI error.
         """
+        expected_part = (
+            self.part_id
+            if request_id is not None and part_id is None
+            else self._expected_part(part_id)
+        )
         await self._client._ready()
         with tempfile.TemporaryDirectory(prefix="zeroshot-python-answer-") as directory:
             path = _write_json(Path(directory) / "answer.json", answer)
@@ -1235,7 +1248,8 @@ class Run:
                 [
                     "answer",
                     self.id,
-                    *_part_arguments(self._expected_part(part_id)),
+                    *(["--request-id", request_id] if request_id is not None else []),
+                    *_part_arguments(expected_part),
                     "--input",
                     str(path),
                     *self._client._route_arguments(),

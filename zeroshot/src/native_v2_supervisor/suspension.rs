@@ -49,7 +49,14 @@ impl NativeV2Supervisor {
                 suspension: suspension.clone(),
             },
         ];
-        if let Some(event) = super::publication::request_vector(&self.run_id, &suspension) {
+        if !self
+            .snapshot()
+            .await?
+            .branches
+            .values()
+            .any(|branch| branch.suspension.as_ref() == Some(&suspension))
+            && let Some(event) = super::publication::request_vector(&self.run_id, &suspension)
+        {
             events.insert(0, event);
         }
         // Drain admitted platform steers before reading the record, then refuse new ones without
@@ -106,6 +113,7 @@ impl NativeV2Supervisor {
     pub(super) async fn execute_wait(
         &self,
         dispatch: &Dispatch,
+        boundary: Option<&crate::full_v1_reducer::ExecutionBoundary>,
     ) -> Result<(), NativeV2SupervisorError> {
         if !self
             .record_dispatches(std::slice::from_ref(dispatch))
@@ -170,6 +178,16 @@ impl NativeV2Supervisor {
                 ],
             )
             .await?;
+        let hold = RunSuspension::Wait {
+            node: dispatch.reference.node.clone(),
+            created_at: now,
+            wait: RunWait { due_at },
+        };
+        if let Some(boundary) = boundary {
+            return self
+                .park_branch(dispatch.reference.execution, boundary.clone(), hold)
+                .await;
+        }
         let mut suspend = self.suspend_signal.subscribe();
         let mut stop = self.resolution_stop.subscribe();
         loop {
@@ -178,7 +196,7 @@ impl NativeV2Supervisor {
             }
             let remaining = due_at.get().saturating_sub((self.wall_clock)().get());
             if remaining == 0 {
-                return self.complete_wait(dispatch).await;
+                return self.complete_wait(&dispatch.reference).await;
             }
             if self
                 .wait_threshold
@@ -210,13 +228,16 @@ impl NativeV2Supervisor {
         }
     }
 
-    async fn complete_wait(&self, dispatch: &Dispatch) -> Result<(), NativeV2SupervisorError> {
+    pub(super) async fn complete_wait(
+        &self,
+        reference: &ExecutionRef,
+    ) -> Result<(), NativeV2SupervisorError> {
         self.ledger
             .append(
                 &self.run_id,
                 vec![RunEvent::NodeCompleted {
                     completion: NodeCompletion {
-                        reference: dispatch.reference.clone(),
+                        reference: reference.clone(),
                         outcome: crate::native_v2_wait::elapsed()
                             .map_err(|_| NativeV2SupervisorError::InvalidState)?,
                     },
@@ -232,7 +253,10 @@ impl NativeV2Supervisor {
         &self,
         program: &RunProgram,
         dispatch: &Dispatch,
-        paths: BTreeMap<openengine_cluster_protocol::FieldName, String>,
+        artifacts: (
+            BTreeMap<openengine_cluster_protocol::FieldName, String>,
+            Option<&crate::full_v1_reducer::ExecutionBoundary>,
+        ),
     ) -> Result<(), NativeV2SupervisorError> {
         if !self
             .record_dispatches(std::slice::from_ref(dispatch))
@@ -265,12 +289,15 @@ impl NativeV2Supervisor {
             expires_at,
         };
         let pending = crate::v2_run_ledger::PendingRequest {
+            branch: artifacts
+                .1
+                .map(|boundary| (dispatch.reference.execution, boundary.clone())),
             suspension: RunSuspension::Request {
                 node: node.name.clone(),
                 created_at,
                 request: Box::new(request),
             },
-            paths,
+            paths: artifacts.0,
         };
         self.ledger
             .append(
@@ -292,7 +319,11 @@ impl NativeV2Supervisor {
         &self,
         mut pending: crate::v2_run_ledger::PendingRequest,
     ) -> Result<(), NativeV2SupervisorError> {
-        let preflight = super::publication::request_preflight(&self.run_id, &pending.suspension);
+        let preflight = super::publication::request_preflight(
+            &self.run_id,
+            &pending.suspension,
+            pending.branch.clone(),
+        );
         let RunSuspension::Request { request, .. } = &mut pending.suspension else {
             return Err(NativeV2SupervisorError::InvalidState);
         };
@@ -307,6 +338,11 @@ impl NativeV2Supervisor {
                 preflight,
             )
             .await?;
+        if let Some((execution, boundary)) = pending.branch {
+            return self
+                .park_branch(execution, boundary, pending.suspension)
+                .await;
+        }
         self.suspend_at(pending.suspension).await
     }
 }

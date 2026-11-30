@@ -54,7 +54,7 @@ export type RequestContext = {
   /** The question is unresolved at the selected position. */
   waiting: boolean;
   pendingHandoff?: PendingHandoff;
-  /** The current run is suspended for this question; its deadline is checked below. */
+  /** This question belongs to the current part and can receive an answer. */
   answerable?: boolean;
   /** Wall clock at the head, recorded time in replay, or unknown on untimed history. */
   now?: number;
@@ -146,7 +146,10 @@ export function PersonRequestView({
         context.now !== undefined &&
         context.now < request.expiresAt && (
           <p className="request-hint">
-            Answer with <code>zeroshot answer {runId} --input answer.json</code>
+            Answer with{' '}
+            <code>
+              zeroshot answer {runId} --request-id {request.id} --input answer.json
+            </code>
           </p>
         )}
     </div>

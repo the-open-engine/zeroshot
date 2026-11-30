@@ -18,6 +18,7 @@ struct ExternalStorage {
     reject: bool,
     comment_publications: Option<Arc<dyn CommentPublicationStore>>,
     checkpoint_policy: Option<bool>,
+    file_inputs: Option<(RunId, Vec<PathBuf>)>,
 }
 
 #[async_trait::async_trait]
@@ -34,6 +35,11 @@ impl HostedWorkspaceStorage for ExternalStorage {
         &self,
         request: HostedWorkspaceRequest<'_>,
     ) -> Result<HostedWorkspace, CheckpointError> {
+        if let Some((part, roots)) = &self.file_inputs
+            && part == request.run_id
+        {
+            assert_eq!(request.file_inputs, roots);
+        }
         if let Some(expected) = self.checkpoint_policy {
             assert_eq!(request.workspace_checkpoints, expected);
         }
@@ -48,6 +54,22 @@ impl HostedWorkspaceStorage for ExternalStorage {
             request.workspace.join("restored.txt"),
             b"durable platform bytes",
         )?;
+        self.checkpoint_authority(request)
+    }
+
+    async fn reopen(
+        &self,
+        request: HostedWorkspaceRequest<'_>,
+    ) -> Result<HostedWorkspace, CheckpointError> {
+        self.checkpoint_authority(request)
+    }
+}
+
+impl ExternalStorage {
+    fn checkpoint_authority(
+        &self,
+        request: HostedWorkspaceRequest<'_>,
+    ) -> Result<HostedWorkspace, CheckpointError> {
         Ok(HostedWorkspace {
             resumed_from: self.resumed_from.clone(),
             vector_seed: self.vectors.clone(),
@@ -81,6 +103,141 @@ impl HostedWorkspaceStorage for ExternalStorage {
             delivery_run_id: Some(RunId::new("original-cloud-delivery")),
         })
     }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn recovering_a_parked_hosted_part_preserves_its_post_allocation_workspace() {
+    use crate::v2_run_ledger::{CreateRun, RunLedger, sqlite::SqliteRunLedger};
+    use openengine_cluster_protocol::{IdempotencyKey, Sha256Digest};
+    let fixture =
+        CheckoutFixture::with_workspace_storage("", Some(Arc::new(ExternalStorage::default())))
+            .await;
+    let capsule = fixture.allocate().await.assert_value();
+    let file = fixture
+        .allocator
+        .run_path(&fixture.run_id)
+        .join("workspace/restored.txt");
+    fs::write(&file, b"writer output after restore").assert_value();
+    let ledger = SqliteRunLedger::open(fixture.root.child("ledger.sqlite")).assert_value();
+    let run = ledger
+        .create_or_get(CreateRun {
+            run_id: fixture.run_id.clone(),
+            submission_key: IdempotencyKey::new("parked").assert_value(),
+            submission_digest: Sha256Digest::new("a".repeat(64)).assert_value(),
+            admitted: fixture.admitted.clone(),
+        })
+        .await
+        .assert_value();
+    fixture
+        .allocator
+        .recover_parked_checkpoints(run.stored())
+        .await
+        .assert_value()
+        .assert_value();
+    assert_eq!(
+        fs::read(&file).assert_value(),
+        b"writer output after restore"
+    );
+    fixture
+        .allocator
+        .destroy_or_confirm_absent(&fixture.run_id, RunRuntimeExit::Suspended)
+        .await
+        .assert_value();
+    assert!(
+        !file.exists(),
+        "external storage now owns the completed checkpoint"
+    );
+    drop(capsule);
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn retained_external_successor_prepares_answer_bytes_for_its_writer() {
+    use crate::native_v2_files::inputs::InputAdmission;
+    use openengine_cluster_protocol::{IdempotencyKey, PayloadType};
+
+    let mut fixture = CheckoutFixture::new("").await;
+    let mut files =
+        crate::native_v2_cli::files::workspace_files(&fixture.root.child("library")).unwrap();
+    files.directory = fixture.config.storage_root.join("workspace-inputs");
+    let successor = RunId::new("retained-external-successor");
+    let initial = json!(fixture.root.write("restored-input.txt", "restored\n"));
+    let frozen = files
+        .freeze_file_inputs(InputAdmission {
+            run_id: &successor,
+            owner: &successor,
+            key: &IdempotencyKey::new("restored-input").unwrap(),
+            schema: &PayloadType::Filepath,
+            value: &initial,
+            local_root: Some(fixture.root.path()),
+        })
+        .unwrap();
+    let config = Arc::make_mut(&mut fixture.config);
+    config.workspace_storage = Some(Arc::new(ExternalStorage {
+        file_inputs: Some((
+            successor.clone(),
+            files.file_input_roots(&successor).unwrap(),
+        )),
+        ..Default::default()
+    }));
+    config.workspace_files = Some(files.clone());
+    super::file_workspaces::rebuild(&mut fixture);
+    fixture.retain_untracked_workspace().await;
+    let resumed = fixture
+        .allocator
+        .allocate_from_retained(fixture.retained_request(
+            &fixture.run_id,
+            &successor,
+            CheckpointRestoreSelection::Continue,
+        ))
+        .await
+        .unwrap();
+    let live = json!(fixture.root.write("live-answer.txt", "live\n"));
+    let accepted = fixture
+        .allocator
+        .accept_answer_files(InputAdmission {
+            run_id: &RunId::new("parked-visit"),
+            owner: &successor,
+            key: &IdempotencyKey::new("live-answer").unwrap(),
+            schema: &PayloadType::Filepath,
+            value: &live,
+            local_root: Some(fixture.root.path()),
+        })
+        .await
+        .unwrap();
+    let roots = fixture
+        .allocator
+        .materialize_answer_files(&successor)
+        .await
+        .unwrap();
+    let initial = Path::new(frozen.value.as_str().unwrap());
+    let answer = Path::new(accepted.value.as_str().unwrap());
+    assert!(roots.iter().any(|root| answer.starts_with(root)));
+    let writer = fixture
+        .allocator
+        .allocated_process_pool(&successor)
+        .await
+        .unwrap()
+        .identity(crate::execution::process::HostedProcessScope::Writer)
+        .unwrap();
+    let mut cat = std::process::Command::new("/bin/cat");
+    if unsafe { libc::geteuid() } == 0 {
+        cat.uid(writer.uid()).gid(writer.gid());
+    }
+    let read = cat.arg(initial).arg(answer).output().unwrap();
+    assert!(
+        read.status.success(),
+        "{}",
+        String::from_utf8_lossy(&read.stderr)
+    );
+    assert_eq!(read.stdout, b"restored\nlive\n");
+    resumed
+        .cleanup
+        .destroy_or_confirm_absent(RunRuntimeExit::Completed)
+        .await
+        .unwrap();
+    assert!(files.file_input_roots(&successor).unwrap().is_empty());
 }
 
 // Capsule allocation transfers hosted workspace ownership through the Linux boundary.
@@ -475,7 +632,7 @@ fn request_continuation(expired: bool) -> crate::native_v2_hosting::HostedReques
     }))
     .assert_value();
     let from = if expired {
-        RunResumeFrom::Expiry {}
+        RunResumeFrom::Expiry { request_id: None }
     } else {
         serde_json::from_value(
             json!({"kind":"answer","signals":{"decision":"approved"},"output":{}}),
@@ -492,6 +649,7 @@ fn request_continuation(expired: bool) -> crate::native_v2_hosting::HostedReques
 fn pending_request() -> crate::full_v1_reducer::DurableExecution {
     use crate::full_v1_reducer::*;
     DurableExecution {
+        branch: None,
         delivery_state: None,
         dispatch_position: HistoryPosition::new(1).assert_value(),
         node_instance: NodeInstanceId::new(1).assert_value(),
@@ -639,11 +797,12 @@ fn host_can_validate_shape_and_deadline_before_starting_anything() {
     };
     assert!(validate(answer.clone(), 1999).is_ok());
     assert!(validate(answer, 2000).unwrap_err().contains("expired"));
-    assert!(validate(RunResumeFrom::Expiry {}, 1999).is_err());
-    assert!(validate(RunResumeFrom::Expiry {}, 2000).is_ok());
+    assert!(validate(RunResumeFrom::Expiry { request_id: None }, 1999).is_err());
+    assert!(validate(RunResumeFrom::Expiry { request_id: None }, 2000).is_ok());
     assert!(
         validate(
             RunResumeFrom::Answer {
+                request_id: None,
                 signals: Default::default(),
                 output: json!({}),
             },
@@ -678,7 +837,7 @@ async fn accepted_host_resolution_survives_restoration_after_deadline_or_on_a_be
             "fixture must straddle the allocator's clock"
         );
         let from = if expired {
-            RunResumeFrom::Expiry {}
+            RunResumeFrom::Expiry { request_id: None }
         } else {
             serde_json::from_value(
                 json!({"kind":"answer","signals":{"decision":"approved"},"output":{}}),

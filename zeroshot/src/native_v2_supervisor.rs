@@ -202,8 +202,11 @@ pub struct NativeV2Supervisor {
     conversations_initialized: Arc<Mutex<bool>>,
     conversation_notices: Arc<Mutex<BTreeSet<(NodeName, &'static str)>>>,
     drive_turn: Arc<Mutex<()>>,
+    branch_turn: Arc<Mutex<()>>,
+    branch_changed: Arc<tokio::sync::Notify>,
     suspend_turn: Arc<Mutex<()>>,
     steering_closed: Arc<Mutex<bool>>,
+    run_started: watch::Sender<bool>,
     suspend_signal: watch::Sender<bool>,
     wall_clock: crate::native_v2_wait::WallClock,
     wait_threshold: Option<Duration>,
@@ -236,8 +239,11 @@ impl NativeV2Supervisor {
             conversation_notices: Arc::default(),
             version_initialized: Arc::new(Mutex::new(false)),
             drive_turn: Arc::new(Mutex::new(())),
+            branch_turn: Default::default(),
+            branch_changed: Default::default(),
             suspend_turn: Arc::new(Mutex::new(())),
             steering_closed: Arc::new(Mutex::new(false)),
+            run_started: watch::channel(false).0,
             suspend_signal: watch::channel(false).0,
             wall_clock: Arc::new(crate::native_v2_runner::current_timestamp),
             wait_threshold: None,
@@ -383,6 +389,7 @@ impl NativeV2Supervisor {
         if stored.snapshot.phase != RunPhase::Running {
             return Err(NativeV2SupervisorError::InvalidState);
         }
+        self.run_started.send_replace(true);
         {
             let mut initialized = self.conversations_initialized.lock().await;
             if !*initialized {
@@ -454,7 +461,9 @@ impl NativeV2Supervisor {
         }
         if let Some(pending) = stored.snapshot.pending_request.clone() {
             self.publish_pending_request(pending).await?;
-            return Err(NativeV2SupervisorError::Suspended);
+            if stored.snapshot.active_executions().next().is_none() {
+                return Ok(None);
+            }
         }
         if stored.snapshot.active_executions().next().is_some() {
             return self.terminalize_lost(&mut JoinSet::new()).await.map(Some);
@@ -488,19 +497,7 @@ impl NativeV2Supervisor {
         active: &mut ActiveDispatches,
     ) -> Result<TerminalResult, NativeV2SupervisorError> {
         loop {
-            let snapshot = self.snapshot().await?;
-            if let Some(terminal) = snapshot.terminal {
-                self.resolution_stop.send_replace(true);
-                self.runner.close_run(&self.run_id).await;
-                return Ok(terminal);
-            }
-            if self.runtime_lost.load(Ordering::Acquire) {
-                return self.terminalize_lost(&mut active.tasks).await;
-            }
-            if self.force_requested.load(Ordering::Acquire) || snapshot.force_stop_requested {
-                return self.terminalize_force(&mut active.tasks).await;
-            }
-            match self.advance(program, &snapshot, active).await {
+            match self.advance(program, active).await {
                 Ok(Some(terminal)) => return Ok(terminal),
                 Ok(None) => {}
                 Err(NativeV2SupervisorError::Checkpoint(error)) if error.was_stopped() => {
@@ -527,9 +524,26 @@ impl NativeV2Supervisor {
     async fn advance(
         &self,
         program: &RunProgram,
-        snapshot: &RunSnapshot,
         active: &mut ActiveDispatches,
     ) -> Result<Option<TerminalResult>, NativeV2SupervisorError> {
+        // Read and act on one frontier while answers are serialized. A waiting controller
+        // releases the turn so an answer can advance its own branch.
+        let turn = self.branch_turn.lock().await;
+        let snapshot = &self.snapshot().await?;
+        if let Some(terminal) = &snapshot.terminal {
+            drop(turn);
+            self.resolution_stop.send_replace(true);
+            self.runner.close_run(&self.run_id).await;
+            return Ok(Some(terminal.clone()));
+        }
+        if self.runtime_lost.load(Ordering::Acquire) {
+            drop(turn);
+            return self.terminalize_lost(&mut active.tasks).await.map(Some);
+        }
+        if self.force_requested.load(Ordering::Acquire) || snapshot.force_stop_requested {
+            drop(turn);
+            return self.terminalize_force(&mut active.tasks).await.map(Some);
+        }
         let reduction = reduce(&program.admitted, snapshot)?;
         let voids = void_decisions(&reduction.decisions);
         if !voids.is_empty() {
@@ -545,51 +559,26 @@ impl NativeV2Supervisor {
                 .await
                 .map(Some);
         }
-        if active.is_quiescent(snapshot) {
-            self.checkpoint_boundary(&program.admitted, reduction.boundary.as_ref(), snapshot)
-                .await?;
-        }
         if active.is_quiescent(snapshot)
             && let Some(boundary) = &reduction.boundary
         {
-            if active.boundary.as_ref() != Some(boundary)
-                && self.snapshot().await?.suspend_requested
-            {
-                self.suspend_at(openengine_cluster_protocol::RunSuspension::Command {
-                    node: boundary.node.clone(),
-                    created_at: (self.wall_clock)(),
-                })
-                .await?;
+            if !continues_group(snapshot, boundary) {
+                self.checkpoint_boundary(&program.admitted, boundary, snapshot)
+                    .await?;
+                if active.boundary.as_ref() != Some(boundary) {
+                    self.check_suspension_at(boundary).await?;
+                }
             }
             active.boundary = Some(boundary.clone());
         }
-        let request_paths = reduction
-            .decisions
-            .iter()
-            .find_map(|decision| match decision {
-                Decision::RequestArtifacts { paths, .. } => Some(paths.clone()),
-                _ => None,
-            })
-            .unwrap_or_default();
-        let dispatches = dispatch_decisions(&self.run_id, reduction.decisions);
-        if dispatches.len() == 1
-            && dispatches[0].worker.as_str() == crate::native_v2_request::ASK_WORKER_REF
-        {
-            self.execute_request(program, &dispatches[0], request_paths)
-                .await?;
-            return Ok(None);
+        if !self.dispatch_frontier(program, reduction, active).await? {
+            if snapshot.branches.values().any(|b| b.suspension.is_some()) {
+                self.await_branches(snapshot, active, turn).await?;
+            } else {
+                drop(turn);
+                self.await_completion(active).await?;
+            }
         }
-        if dispatches.len() == 1
-            && dispatches[0].worker.as_str() == crate::native_v2_wait::WAIT_WORKER_REF
-        {
-            self.execute_wait(&dispatches[0]).await?;
-            return Ok(None);
-        }
-        if !dispatches.is_empty() {
-            self.dispatch(program, dispatches, active).await?;
-            return Ok(None);
-        }
-        self.await_completion(active).await?;
         Ok(None)
     }
 
@@ -631,14 +620,28 @@ impl NativeV2Supervisor {
     async fn checkpoint_boundary(
         &self,
         admitted: &AdmittedRun,
-        boundary: Option<&crate::full_v1_reducer::ExecutionBoundary>,
+        boundary: &crate::full_v1_reducer::ExecutionBoundary,
         snapshot: &RunSnapshot,
     ) -> Result<(), NativeV2SupervisorError> {
-        if let (Some(store), Some(boundary)) = (&self.checkpoints, boundary) {
+        if let Some(store) = &self.checkpoints {
             if admitted.runtime.workspace_checkpoints {
                 self.capture_conversations(store.as_ref()).await?;
             }
             store.enter(boundary, &durable_history(snapshot)?).await?;
+        }
+        Ok(())
+    }
+
+    async fn check_suspension_at(
+        &self,
+        boundary: &crate::full_v1_reducer::ExecutionBoundary,
+    ) -> Result<(), NativeV2SupervisorError> {
+        if self.snapshot().await?.suspend_requested {
+            self.suspend_at(openengine_cluster_protocol::RunSuspension::Command {
+                node: boundary.node.clone(),
+                created_at: (self.wall_clock)(),
+            })
+            .await?;
         }
         Ok(())
     }
@@ -962,4 +965,5 @@ pub use environment::{RunEnvironment, RunEnvironmentError};
 pub(crate) use environment::{ConnectionResolutionError, DynamicConnectionPlan, RunConnectionResolver};
 use runtime::*;
 
+mod branches;
 mod suspension;

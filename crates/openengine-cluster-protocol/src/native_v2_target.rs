@@ -737,6 +737,8 @@ pub struct TargetDiscoveryExtensions {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub request_ask: Option<TargetRequestAskDiscovery>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub request_ids: Option<TargetRequestAskDiscovery>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub hosted_inbox: Option<TargetHostedInboxDiscovery>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub run_suspension: Option<TargetRunSuspensionDiscovery>,
@@ -828,6 +830,7 @@ impl TargetDiscoveryExtensions {
             && self.run_vectors.is_none()
             && self.request_wait.is_none()
             && self.request_ask.is_none()
+            && self.request_ids.is_none()
             && self.hosted_inbox.is_none()
             && self.workspace_recovery.is_none()
             && self.resume_runtime.is_none()
@@ -1061,6 +1064,7 @@ pub struct TargetRunVectorsDiscovery {
     pub kind: String,
 }
 
+pub const REQUEST_IDS_KIND: &str = "openengine.request-ids/v1";
 pub const REQUEST_ASK_KIND: &str = "openengine.request-ask/v1";
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -1086,6 +1090,15 @@ impl TargetDiscoveryDocument {
     pub fn with_request_ask(mut self) -> Self {
         self.extensions.request_ask = Some(TargetRequestAskDiscovery {
             kind: REQUEST_ASK_KIND.to_owned(),
+        });
+        self
+    }
+
+    /// Advertise enriched inbox rows and selection by request ID on an ask-capable host.
+    #[must_use]
+    pub fn with_request_ids(mut self) -> Self {
+        self.extensions.request_ids = Some(TargetRequestAskDiscovery {
+            kind: REQUEST_IDS_KIND.to_owned(),
         });
         self
     }

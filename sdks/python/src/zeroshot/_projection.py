@@ -585,6 +585,9 @@ def _inbox(value: object) -> InboxPage:
     return InboxPage(
         requests=tuple(
             InboxEntry(
+                request_id=(
+                    _nullable_string(entry, "requestId", "inbox") if "requestId" in entry else None
+                ),
                 run_id=_string(entry, "runId", "inbox"),
                 part_id=_string(entry, "partId", "inbox"),
                 node=_string(entry, "node", "inbox"),

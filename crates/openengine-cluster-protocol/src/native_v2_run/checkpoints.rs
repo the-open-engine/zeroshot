@@ -47,14 +47,28 @@ impl fmt::Display for CheckpointId {
 pub enum RunResumeFrom {
     Restart {},
     Answer {
+        #[serde(default, rename = "requestId", skip_serializing_if = "Option::is_none")]
+        request_id: Option<crate::VectorId>,
         signals: std::collections::BTreeMap<crate::FieldName, crate::EnumLabel>,
         output: serde_json::Value,
     },
-    Expiry {},
+    Expiry {
+        #[serde(default, rename = "requestId", skip_serializing_if = "Option::is_none")]
+        request_id: Option<crate::VectorId>,
+    },
     Checkpoint {
         #[serde(rename = "checkpointId")]
         checkpoint_id: CheckpointId,
     },
+}
+
+impl RunResumeFrom {
+    pub fn request_id(&self) -> Option<&crate::VectorId> {
+        match self {
+            Self::Answer { request_id, .. } | Self::Expiry { request_id } => request_id.as_ref(),
+            _ => None,
+        }
+    }
 }
 
 /// A durable entry point immediately before the named node or outer concurrent group starts.

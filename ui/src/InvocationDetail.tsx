@@ -37,7 +37,14 @@ export function InvocationView({
         </button>
       )}
       {invocation.request && runId && requestContext ? (
-        <PersonRequestView request={invocation.request} runId={runId} context={requestContext} />
+        <PersonRequestView
+          request={invocation.request}
+          runId={runId}
+          context={{
+            ...requestContext,
+            waiting: requestContext.waiting && invocation.state === 'suspended',
+          }}
+        />
       ) : (
         <ValueSection title="Input" value={invocation.input} />
       )}

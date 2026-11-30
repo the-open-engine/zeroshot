@@ -14,6 +14,14 @@ use serde_json::{json, Value};
 #[path = "tests/workspaces.rs"]
 mod workspaces;
 
+fn groups_with_builtin(state: Value, builtin: Value) -> [Value; 2] {
+    let inner = json!({"kind":"seq","name":"inner","state":state,"children":[builtin],"promotedStatePaths":[]});
+    [
+        json!({"kind":"par","name":"parallel","state":state,"branches":[inner.clone()],"join":{"kind":"all"},"promotedStatePaths":[]}),
+        json!({"kind":"map","name":"mapped","state":state,"body":inner,"over":{"source":"state","path":["items"]},"maxItems":10,"promotedStatePaths":[]}),
+    ]
+}
+
 fn null_verifier(name: &str, worker: &str) -> Value {
     let mut node = null_executable("verifier", name, worker);
     let fields = node.as_object_mut().assert_value_with("verifier fixture");

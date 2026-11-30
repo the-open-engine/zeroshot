@@ -11,6 +11,8 @@ pub const GRAPH_INVALID: &str = "GRAPH_INVALID";
 pub const SCHEMA_VIOLATION: &str = "SCHEMA_VIOLATION";
 pub const GENERATION_CONFLICT: &str = "GENERATION_CONFLICT";
 pub const RUN_CONFLICT: &str = "RUN_CONFLICT";
+/// A live answer reached an all-parked part and must use successor preflight.
+pub const SUSPENDED_CONTINUATION_REQUIRED: &str = "suspended_continuation_required";
 pub const IDEMPOTENCY_REUSE: &str = "IDEMPOTENCY_REUSE";
 pub const INVALID_PHASE: &str = "INVALID_PHASE";
 pub const CANCELLED: &str = "CANCELLED";

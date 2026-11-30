@@ -129,7 +129,11 @@ pub(super) fn void_decisions(decisions: &[Decision]) -> Vec<(ExecutionId, Execut
         .collect()
 }
 
-pub(super) fn dispatch_decisions(run_id: &RunId, decisions: Vec<Decision>) -> Vec<Dispatch> {
+pub(super) fn dispatch_decisions(
+    run_id: &RunId,
+    decisions: Vec<Decision>,
+    artifacts: &mut BTreeMap<ExecutionId, BTreeMap<openengine_cluster_protocol::FieldName, String>>,
+) -> Vec<Dispatch> {
     decisions
         .into_iter()
         .filter_map(|decision| match decision {
@@ -154,8 +158,11 @@ pub(super) fn dispatch_decisions(run_id: &RunId, decisions: Vec<Decision>) -> Ve
                 worker,
                 input,
             }),
+            Decision::RequestArtifacts { execution, paths } => {
+                artifacts.insert(execution, paths);
+                None
+            }
             Decision::VoidLoser { .. }
-            | Decision::RequestArtifacts { .. }
             | Decision::Continue { .. }
             | Decision::Promote { .. }
             | Decision::Terminal { .. } => None,
@@ -350,6 +357,19 @@ pub(super) const fn safe_log_stream(stream: LiveOutputStream) -> SafeLogStream {
     }
 }
 
+pub(super) fn continues_group(
+    snapshot: &RunSnapshot,
+    boundary: &crate::full_v1_reducer::ExecutionBoundary,
+) -> bool {
+    snapshot.branches.values().any(|b| &b.boundary == boundary)
+        || snapshot.execution_seed.iter().any(|prior| {
+            prior
+                .branch
+                .as_ref()
+                .is_some_and(|b| &b.boundary == boundary)
+        })
+}
+
 pub(crate) fn reduce(
     admitted: &AdmittedRun,
     snapshot: &RunSnapshot,
@@ -387,12 +407,21 @@ pub(crate) fn durable_history(
             };
             maximum.max(end).max(execution.dispatch_position.get())
         });
+    let seeds: BTreeMap<_, _> = snapshot
+        .execution_seed
+        .iter()
+        .map(|prior| (prior.execution, prior))
+        .collect();
     let mut executions = snapshot
         .executions
         .values()
         .map(|node| {
             let mut execution = durable_execution(node)?;
-            execution.dispatch_position = offset_position(execution.dispatch_position, offset)?;
+            execution.branch = snapshot.branches.get(&execution.execution).cloned();
+            execution.dispatch_position = match seeds.get(&execution.execution) {
+                Some(prior) => prior.dispatch_position,
+                None => offset_position(execution.dispatch_position, offset)?,
+            };
             match &mut execution.state {
                 DurableExecutionState::Settled { position, .. }
                 | DurableExecutionState::Voided { position, .. } => {
@@ -403,7 +432,13 @@ pub(crate) fn durable_history(
             Ok(execution)
         })
         .collect::<Result<Vec<_>, NativeV2SupervisorError>>()?;
-    executions.extend(snapshot.execution_seed.iter().cloned());
+    executions.extend(
+        snapshot
+            .execution_seed
+            .iter()
+            .filter(|prior| !snapshot.executions.contains_key(&prior.execution))
+            .cloned(),
+    );
     executions.sort_by_key(|execution| (execution.dispatch_position, execution.execution));
     Ok(executions)
 }
@@ -415,7 +450,9 @@ pub(crate) fn continuation_history(
 ) -> Result<Vec<DurableExecution>, NativeV2SupervisorError> {
     let mut continuation = snapshot.clone();
     for node in continuation.executions.values_mut() {
-        if let NodeState::SuspendedWait { at } = &node.state {
+        if !snapshot.branches.contains_key(&node.reference.execution)
+            && let NodeState::SuspendedWait { at } = &node.state
+        {
             node.state = NodeState::Completed {
                 at: at.clone(),
                 outcome: crate::native_v2_wait::elapsed()
@@ -462,6 +499,7 @@ pub(super) fn durable_execution(
         },
     };
     Ok(DurableExecution {
+        branch: None,
         delivery_state: node.delivery_state.clone(),
         dispatch_position: history_position(&node.started_at)?,
         node_instance: node.reference.node_instance,
@@ -625,22 +663,30 @@ pub(crate) fn request_history(
     resolution: &openengine_cluster_protocol::RequestResolution,
 ) -> Result<Vec<DurableExecution>, NativeV2SupervisorError> {
     use crate::native_v2_request::RequestOutcome;
-    let mut continuation = snapshot.clone();
-    let mut found = false;
-    for node in continuation.executions.values_mut() {
-        if let NodeState::SuspendedRequest { at } = &node.state {
-            if found {
-                return Err(NativeV2SupervisorError::InvalidState);
-            }
-            found = true;
-            node.state = NodeState::Completed {
-                at: at.clone(),
-                outcome: resolution.outcome(),
-            };
-        }
+    let hold = crate::native_v2_request::selected(snapshot, resolution.request_id())
+        .map_err(|_| NativeV2SupervisorError::InvalidState)?;
+    let node = crate::native_v2_request::pending_execution(snapshot, hold)
+        .ok_or(NativeV2SupervisorError::InvalidState)?;
+    let mut history = durable_history(snapshot)?;
+    let position = history
+        .iter()
+        .map(|execution| match execution.state {
+            DurableExecutionState::Settled { position, .. }
+            | DurableExecutionState::Voided { position, .. } => position,
+            DurableExecutionState::Active => execution.dispatch_position,
+        })
+        .max()
+        .unwrap_or_default();
+    let entry = history
+        .iter_mut()
+        .find(|entry| entry.execution == node.reference.execution)
+        .ok_or(NativeV2SupervisorError::InvalidState)?;
+    if let Some(branch) = &mut entry.branch {
+        crate::native_v2_request::settle_branch(branch, Some(&resolution.outcome()));
     }
-    if !found {
-        return Err(NativeV2SupervisorError::InvalidState);
-    }
-    durable_history(&continuation)
+    entry.state = DurableExecutionState::Settled {
+        position: offset_position(position, 1)?,
+        outcome: resolution.outcome(),
+    };
+    Ok(history)
 }

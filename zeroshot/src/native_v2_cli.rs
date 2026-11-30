@@ -481,6 +481,7 @@ pub enum NativeV2CliCommand {
         mode: openengine_cluster_protocol::SteeringMode,
     },
     Answer {
+        request_id: Option<openengine_cluster_protocol::VectorId>,
         run: RunSelector,
         input: PathBuf,
         forward_github_token: bool,
@@ -489,7 +490,7 @@ pub enum NativeV2CliCommand {
         target: Option<String>,
         params: openengine_cluster_protocol::InboxListParams,
     },
-    InboxShow(RunSelector),
+    InboxShow(RunSelector, Option<openengine_cluster_protocol::VectorId>),
     Vectors(RunVectorsCommand),
     Vector {
         run: RunSelector,
@@ -1006,10 +1007,28 @@ pub trait NativeV2CliBackend: Send + Sync {
     async fn validate_request_ask(&self, _target: Option<&str>) -> Result<(), NativeV2CliError> {
         Ok(())
     }
+    async fn selected_request_schema(
+        &self,
+        run: &RunSelector,
+        request_id: Option<&openengine_cluster_protocol::VectorId>,
+    ) -> Result<openengine_cluster_protocol::PayloadType, NativeV2CliError> {
+        let request = self
+            .inbox_show(
+                run.target.as_deref(),
+                openengine_cluster_protocol::InboxShowParams {
+                    request_id: request_id.cloned(),
+                    run_id: run.run_id.clone(),
+                    part_id: run.part_id.clone(),
+                },
+            )
+            .await?;
+        Ok(request.request.output)
+    }
     /// Reclaim staged selections when CLI answer preflight refuses before resume dispatch.
     async fn release_rejected_answer_uploads(
         &self,
         _run: &RunSelector,
+        _request_id: Option<&openengine_cluster_protocol::VectorId>,
         _output: &serde_json::Value,
     ) -> Result<(), NativeV2CliError> {
         Ok(())
@@ -1082,6 +1101,21 @@ pub trait NativeV2CliBackend: Send + Sync {
 }
 
 impl NativeV2CliError {
+    fn conflicting_part(&self) -> Option<&str> {
+        let Self::Remote {
+            code,
+            details: Some(details),
+            ..
+        } = self
+        else {
+            return None;
+        };
+        if !code.eq_ignore_ascii_case(openengine_cluster_protocol::RUN_CONFLICT) {
+            return None;
+        }
+        details.get("currentPartId")?.as_str()
+    }
+
     pub(crate) fn is_disconnected(&self) -> bool {
         matches!(self, Self::Disconnected | Self::TargetTransport { .. })
     }

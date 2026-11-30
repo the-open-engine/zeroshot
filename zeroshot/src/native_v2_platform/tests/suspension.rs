@@ -19,13 +19,25 @@ mod initialization;
 #[path = "suspension/request_bounds.rs"]
 mod request_bounds;
 
+#[path = "suspension/request_artifacts.rs"]
+mod request_artifacts;
+
+#[path = "suspension/branches.rs"]
+mod branches;
+
 #[path = "suspension/publication.rs"]
 mod publication;
 use crate::native_v2_supervisor::publication_test_store::PublicationStore;
 
+#[path = "suspension/live_files.rs"]
+mod live_files;
+
 #[derive(Default)]
 struct SuspensionStore {
+    file_publisher: Option<Arc<dyn crate::native_v2_files::publication::RunFilePublisher>>,
+    live_files: Option<Arc<live_files::ReplayedFile>>,
     retained_ledger: bool,
+    entries: StdMutex<Vec<(ExecutionBoundary, usize)>>,
     publication: Option<Arc<PublicationStore>>,
     published: StdMutex<Vec<RunVector>>,
     /// Set when the next retained allocation restarts a failed run instead of continuing a
@@ -48,9 +60,13 @@ impl RunCheckpointStore for SuspensionStore {
     }
     async fn enter(
         &self,
-        _: &ExecutionBoundary,
-        _: &[DurableExecution],
+        boundary: &ExecutionBoundary,
+        history: &[DurableExecution],
     ) -> Result<(), CheckpointError> {
+        self.entries
+            .lock()
+            .unwrap()
+            .push((boundary.clone(), history.len()));
         Ok(())
     }
     async fn finish(&self, _: &[DurableExecution]) -> Result<(), CheckpointError> {
@@ -100,6 +116,49 @@ impl SuspensionAllocator {
 
 #[async_trait]
 impl CapsuleAllocator for SuspensionAllocator {
+    async fn accept_answer_files(
+        &self,
+        request: crate::native_v2_files::inputs::InputAdmission<'_>,
+    ) -> Result<crate::native_v2_files::inputs::FrozenFileInputs, String> {
+        let mut value = request.value.clone();
+        crate::native_v2_files::inputs::visit(request.schema, &mut value, "", &mut |_, file| {
+            let replay = self
+                .store
+                .live_files
+                .as_ref()
+                .ok_or("file inputs disabled")?;
+            let mut rejected = replay.rejected.lock().unwrap();
+            match rejected.as_ref() {
+                None => {
+                    *rejected = Some(request.run_id.clone());
+                    return Err("pin failed".into());
+                }
+                Some(id) if id == request.run_id => {
+                    return Err("file admission was released".into());
+                }
+                _ => {}
+            }
+            *file = json!("/frozen/report.csv");
+            Ok(())
+        })?;
+        Ok(crate::native_v2_files::inputs::FrozenFileInputs {
+            run_id: request.run_id.clone(),
+            value,
+            claim: None,
+        })
+    }
+
+    async fn materialize_answer_files(&self, _: &RunId) -> Result<Vec<std::path::PathBuf>, String> {
+        let replay = self
+            .store
+            .live_files
+            .as_ref()
+            .ok_or("file inputs disabled")?;
+        replay.entered.notify_one();
+        replay.release.notified().await;
+        Ok(vec!["/frozen".into()])
+    }
+
     fn retains_suspended_ledger(&self) -> bool {
         self.store.retained_ledger
     }
@@ -122,6 +181,7 @@ impl CapsuleAllocator for SuspensionAllocator {
     ) -> Result<AllocatedCapsule, CapsuleAllocationUnavailable> {
         let mut capsule = self.runtime.allocate(request).await?;
         capsule.checkpoints = Some(self.store.clone());
+        capsule.file_publisher = self.store.file_publisher.clone();
         if let Some(store) = &self.store.publication {
             capsule.cleanup = store.clone();
         }

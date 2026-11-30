@@ -36,6 +36,7 @@ struct FakeDriver {
     starts: AtomicUsize,
     environments: StdMutex<Vec<BTreeMap<String, String>>>,
     started: watch::Sender<bool>,
+    release_workers: watch::Sender<bool>,
 }
 
 impl FakeDriver {
@@ -46,6 +47,7 @@ impl FakeDriver {
             starts: AtomicUsize::new(0),
             environments: StdMutex::new(Vec::new()),
             started,
+            release_workers: watch::channel(false).0,
         }
     }
 
@@ -112,15 +114,18 @@ impl NodeDriver for FakeDriver {
                 .map(|(name, value)| (name.as_str().to_owned(), value.to_owned()))
                 .collect(),
         );
-        let _ = self.started.send(true);
+        self.started.send_replace(true);
         control
             .emit(LiveOutput::new(LiveOutputStream::Output, "safe output")?)
             .await?;
         match self.behavior {
             Behavior::Complete => Ok(fake_worker_outcome(&invocation)),
             Behavior::Hang => {
-                control.cancelled().await;
-                Err(NodeRunnerError::Cancelled)
+                let mut release = self.release_workers.subscribe();
+                tokio::select! {
+                    _ = control.cancelled() => Err(NodeRunnerError::Cancelled),
+                    _ = release.wait_for(|ready| *ready) => Ok(fake_worker_outcome(&invocation)),
+                }
             }
         }
     }

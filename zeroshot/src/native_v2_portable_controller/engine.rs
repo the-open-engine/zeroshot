@@ -164,6 +164,29 @@ impl PortableRunEngine {
         self.supervisor.suspend().await
     }
 
+    pub(crate) fn replace_file_inputs(&self, roots: Vec<std::path::PathBuf>) {
+        self.supervisor.replace_file_inputs(roots);
+    }
+
+    pub(crate) async fn wait_started(&self) {
+        tokio::select! {
+            () = self.supervisor.wait_started() => {},
+            _ = self.wait_removable() => {},
+        }
+    }
+
+    pub(crate) async fn branch_answer_turn(&self) -> tokio::sync::OwnedMutexGuard<()> {
+        self.supervisor.branch_answer_turn().await
+    }
+
+    pub(crate) async fn answer_branch(
+        &self,
+        snapshot: &crate::v2_run_ledger::RunSnapshot,
+        resolution: &openengine_cluster_protocol::RequestResolution,
+    ) -> Result<(), String> {
+        self.supervisor.answer_branch(snapshot, resolution).await
+    }
+
     pub(crate) async fn steer(
         &self,
         params: openengine_cluster_protocol::RunSteerParams,

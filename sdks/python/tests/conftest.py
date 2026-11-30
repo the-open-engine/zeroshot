@@ -234,6 +234,8 @@ elif args[:2] in (["inbox", "list"], ["inbox", "show"]):
     request={"id":"question","text":"Approve?","signals":{"decision":["approved","rejected"]},"output":{"kind":"record","fields":{}},"expiresAt":2000}
     row={"runId":"original","partId":os.getenv("FAKE_HEAD_PART") or "original",
          "node":"approval","createdAt":1000,"expiresAt":2000,"state":"pending"}
+    if os.getenv("FAKE_INBOX_REQUEST_ID"):
+        row["requestId"] = os.environ["FAKE_INBOX_REQUEST_ID"]
     if args[1] == "list": print(json.dumps({"requests":[row],"nextAfter":"original"}))
     else:
         part = option("--part") or os.getenv("FAKE_HEAD_PART") or args[2]

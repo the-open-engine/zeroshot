@@ -147,3 +147,39 @@ async fn direct_resume_runtime_accepts_forge_default_names_without_expanding_sec
         );
     }
 }
+
+#[tokio::test]
+async fn direct_live_answer_needs_no_successor_credentials_and_preserves_source_authority() {
+    let fixture = direct_recovery_fixture().await;
+    let mut params: RunResumeParams = serde_json::from_value(serde_json::json!({
+        "runId":fixture.run_id, "partId":fixture.run_id, "successorPartId":fixture.run_id,
+        "from":{"kind":"answer","requestId":"question","signals":{},"output":{}},
+        "connections":{}
+    }))
+    .unwrap();
+    let original = fixture
+        .registry
+        .recovery_authorization(&fixture.target.id, &fixture.run_id)
+        .unwrap();
+    assert!(!original.is_empty());
+    fixture
+        .connector
+        .prepare_workspace_recovery_resume("vm", &params)
+        .await
+        .unwrap();
+    assert_eq!(
+        fixture
+            .registry
+            .recovery_authorization(&fixture.target.id, &fixture.run_id)
+            .unwrap(),
+        original
+    );
+    params.github_token = Some("unneeded".into());
+    assert!(
+        fixture
+            .connector
+            .prepare_workspace_recovery_resume("vm", &params)
+            .await
+            .is_err()
+    );
+}

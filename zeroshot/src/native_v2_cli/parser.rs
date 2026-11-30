@@ -1138,6 +1138,9 @@ pub use convert::parse_native_v2_args;
 
 #[derive(Debug, Args)]
 struct RunAnswerArgs {
+    /// Select a pending request by its inbox or vector ID.
+    #[arg(long, value_name = "ID")]
+    request_id: Option<String>,
     #[command(flatten)]
     run: LocalLaunchArgs,
     /// JSON answer file, containing signals and output. No standard-input form.
@@ -1164,5 +1167,11 @@ enum InboxCommand {
         limit: Option<u32>,
     },
     /// Show this run's own request, shape, deadline, state and successor.
-    Show(RunSelectorArgs),
+    Show {
+        #[command(flatten)]
+        run: RunSelectorArgs,
+        /// Read one request when several are open.
+        #[arg(long, value_name = "ID")]
+        request_id: Option<String>,
+    },
 }

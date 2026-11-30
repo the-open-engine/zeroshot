@@ -1287,6 +1287,10 @@ fn remove_stale_bootstrap(path: &Path, minimum_age: Duration) -> Result<(), Nati
     Ok(())
 }
 
+pub(crate) fn recorded_workspace(storage: &Path) -> Result<PathBuf, NativeV2CliError> {
+    Ok(LocalRecoveryDocument::read(&storage.join(RECOVERY_FILE))?.workspace)
+}
+
 pub(crate) fn local_workspace_lease_path(
     state_root: &Path,
     workspace: &Path,

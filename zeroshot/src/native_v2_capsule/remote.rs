@@ -65,6 +65,10 @@ impl RemoteCapsuleNodeRunner {
 
 #[async_trait]
 impl NodeRunner for RemoteCapsuleNodeRunner {
+    fn replace_file_inputs(&self, roots: Vec<std::path::PathBuf>) {
+        self.channel.replace_file_inputs(roots);
+    }
+
     fn delivery_hooks(&self) -> Option<Arc<crate::active_memory::hooks::ActiveMemoryHooks>> {
         self.channel.delivery_hooks()
     }

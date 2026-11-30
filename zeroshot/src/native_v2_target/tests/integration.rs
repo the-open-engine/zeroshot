@@ -1427,6 +1427,7 @@ async fn inbox_reads_use_a_direct_targets_oecp_session() {
         .inbox_list(
             Some("vm"),
             openengine_cluster_protocol::InboxListParams {
+                include_request_ids: true,
                 after: Some(RunId::new("before")),
                 limit: Some(2),
             },
@@ -1436,7 +1437,7 @@ async fn inbox_reads_use_a_direct_targets_oecp_session() {
     backend
         .inbox_show(
             Some("vm"),
-            openengine_cluster_protocol::RunStatusParams::new(RunId::new("question")),
+            openengine_cluster_protocol::InboxShowParams::new(RunId::new("question")),
         )
         .await
         .assert_error();

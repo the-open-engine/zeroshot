@@ -6,6 +6,9 @@ use crate::v2_run_ledger::{
 };
 use crate::v2_run_ledger::state::validate_event;
 
+// Three maximum input/output pairs exceed one page, including its branch-checkpoint allowance.
+const SOURCE_EXECUTIONS: u64 = 3;
+
 fn with_sized_payload(event: RunEvent, pointer: &str, bytes: usize) -> RunEvent {
     let mut wire = serde_json::to_value(event).assert_value();
     *wire.pointer_mut(pointer).assert_value() = json!("");
@@ -55,7 +58,7 @@ async fn source_prerequisites(ledger: &dyn RunLedger) -> Vec<RunEvent> {
         .await
         .assert_value();
     let mut events = vec![RunEvent::RunStarted];
-    for execution in 1..=2 {
+    for execution in 1..=SOURCE_EXECUTIONS {
         events.push(with_sized_payload(
             started(reference(&source, execution)),
             "/input",
@@ -69,7 +72,7 @@ async fn source_prerequisites(ledger: &dyn RunLedger) -> Vec<RunEvent> {
     }
     let original = ledger.append(&source, events).await.assert_value().snapshot;
     let prerequisites = durable_history(&original).assert_value();
-    assert_eq!(prerequisites.len(), 2);
+    assert_eq!(prerequisites.len(), SOURCE_EXECUTIONS as usize);
     prerequisites
         .into_iter()
         .map(|execution| RunEvent::PriorExecution { execution })
@@ -116,7 +119,7 @@ async fn assert_large_prerequisite_replay(ledger: &dyn RunLedger) {
         .await
         .assert_value()
         .snapshot;
-    assert_eq!(expected.execution_seed.len(), 2);
+    assert_eq!(expected.execution_seed.len(), SOURCE_EXECUTIONS as usize);
     assert!(expected.executions.is_empty());
     assert!(expected.token_usage.is_none());
     assert_bounded_replay(ledger, &expected).await;
@@ -147,7 +150,7 @@ async fn assert_bounded_replay(ledger: &dyn RunLedger, expected: &RunSnapshot) {
         assert!(page_bytes <= MAX_REPLAY_BYTES);
         pages += 1;
     }
-    assert_eq!(count, 4);
+    assert_eq!(count, SOURCE_EXECUTIONS + 2);
     assert!(
         pages >= 2,
         "large prerequisites must cross a replay page boundary"

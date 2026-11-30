@@ -101,6 +101,7 @@ fn resolution_events(snapshot: &RunSnapshot, run_id: &RunId, output: &Value) -> 
         panic!("request fixture required");
     };
     let resolution = RequestResolution::Answer {
+        request_id: None,
         answer: openengine_cluster_protocol::RequestAnswer {
             signals: serde_json::from_value(json!({"decision":"approved"})).assert_value(),
             output: output.clone(),
@@ -177,6 +178,7 @@ async fn successor_event_bounds_are_checked_before_admission() {
             crate::v2_run_ledger::validate_event(&event).assert_value();
         }
         params.from = Some(RunResumeFrom::Answer {
+            request_id: None,
             signals: serde_json::from_value(json!({"decision":"approved"})).assert_value(),
             output: output.clone(),
         });

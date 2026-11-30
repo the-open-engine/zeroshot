@@ -80,26 +80,20 @@ async fn wait_requires_exact_host_contract_and_binding() {
 }
 
 #[tokio::test]
-async fn wait_under_parallel_or_map_is_rejected_even_below_a_sequence() {
+async fn wait_under_parallel_or_map_is_accepted_even_below_a_sequence() {
     let bindings = BTreeMap::from([(named("wait"), NodeRuntimeBinding::Request {})]);
-    let inner = json!({"kind":"seq","name":"inner","state":{"kind":"null"},"children":[wait()],"promotedStatePaths":[]});
-    for group in [
-        json!({"kind":"par","name":"parallel","state":{"kind":"null"},"branches":[inner.clone()],"join":{"kind":"all"},"promotedStatePaths":[]}),
-        json!({"kind":"map","name":"mapped","state":{"kind":"null"},"body":inner,
-            "over":{"source":"state","path":["items"]},"maxItems":10,"promotedStatePaths":[]}),
-    ] {
+    let state = json!({"kind":"record","fields":{"items":{"required":true,"type":{"kind":"array","items":{"kind":"null"}}}}});
+    for group in groups_with_builtin(state, wait()) {
         let graph = graph(vec![group, succeed("done")]);
         let runtime = submission(graph.clone(), bindings.clone()).runtime;
-        let error = NativeV2Admission
+        NativeV2Admission
             .validate_profile(&graph, &runtime, DeliveryPolicy::Optional)
             .await
-            .unwrap_err();
-        assert!(error.to_string().contains("wait"), "{error}");
-        let error = NativeV2Admission
+            .expect("nested wait admission");
+        NativeV2Admission
             .admit(submission(graph, bindings.clone()))
             .await
-            .unwrap_err();
-        assert!(error.to_string().contains("wait"), "{error}");
+            .expect("nested wait admission");
     }
 }
 

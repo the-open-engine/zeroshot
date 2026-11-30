@@ -216,7 +216,7 @@ impl NativeV2Admission {
             return Err(NativeV2AdmissionError::UnsupportedGraphProfile);
         }
         let declarations = validate_graph_bindings(graph, runtime, context)?;
-        wait::validate_position(&graph.root, false)?;
+        wait::validate_timeouts(&graph.root)?;
         validate_delivery_concurrency(&graph.root)?;
         comment::validate_comment_profile(graph)?;
         let registry = GraphBoundWorkerRegistry::from_declarations(graph, &declarations, runtime)?;
@@ -500,7 +500,7 @@ fn prepare_submission(
     validate_graph_input(&graph, &initial_input)?;
     loop_limits::bind_input_limits(&mut graph.root, &initial_input)?;
     let declarations = validate_graph_bindings(&graph, &runtime, context)?;
-    wait::validate_position(&graph.root, false)?;
+    wait::validate_timeouts(&graph.root)?;
     runtime.max_concurrency = Some(
         openengine_cluster_protocol::PositiveInteger::new(runtime.effective_max_concurrency())
             .map_err(|error| NativeV2AdmissionError::InvalidRuntime(error.to_string()))?,

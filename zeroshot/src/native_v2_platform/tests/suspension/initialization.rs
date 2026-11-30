@@ -100,6 +100,7 @@ async fn rejected_initialization_leaves_source_resumable(point: FailurePoint, su
     let source = seed_controller_reconstructed_run(&inner, "initialization-source").await;
     // Keep one settled prerequisite in the suspended source's continuation.
     let execution = crate::full_v1_reducer::DurableExecution {
+        branch: None,
         delivery_state: None,
         dispatch_position: crate::full_v1_reducer::HistoryPosition::new(1).assert_value(),
         node_instance: crate::full_v1_reducer::NodeInstanceId::new(1).assert_value(),
@@ -333,6 +334,7 @@ async fn inbox_cursor_and_limit_do_not_load_histories_outside_the_page() {
     ledger.failed.store(false, Ordering::SeqCst);
     let page = controller
         .inbox_list(InboxListParams {
+            include_request_ids: true,
             after: Some(RunId::new("inbox-a")),
             limit: Some(1),
         })
@@ -345,15 +347,19 @@ async fn inbox_cursor_and_limit_do_not_load_histories_outside_the_page() {
         !ledger.failed.load(Ordering::SeqCst),
         "list loaded the lookahead run's vector history"
     );
+    let id = RunId::new("inbox-c");
+    let open = controller
+        .inbox_show(RunStatusParams::new(id.clone()))
+        .await
+        .assert_value();
+    assert_eq!(open.request.text, "Approve?");
     assert!(
-        controller
-            .inbox_show(RunStatusParams::new(RunId::new("inbox-c")))
-            .await
-            .is_err()
+        !ledger.failed.load(Ordering::SeqCst),
+        "open inbox/show read history"
     );
     assert!(
-        ledger.failed.load(Ordering::SeqCst),
-        "the outside history read failure was armed"
+        ledger.snapshot_and_tail(&id, None).await.is_err(),
+        "history failure was armed"
     );
 }
 
