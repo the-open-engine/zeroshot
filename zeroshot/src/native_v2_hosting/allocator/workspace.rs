@@ -416,7 +416,7 @@ impl ProductionCapsuleAllocator {
         let run_id = &stored.snapshot.run_id;
         // Quiesce the original allocation before reusing its checkpoint authority. Suspension
         // cleanup retains the workspace; the replayed breakpoint owns its final disposition.
-        self.destroy_or_confirm_absent(run_id, RunRuntimeExit::Suspended)
+        self.destroy_capsule(run_id, super::CapsuleShutdown::ReopenCheckpoint)
             .await
             .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
         let workspace = CapsuleBuildPaths::new(&self.config.storage_root, run_id).workspace;

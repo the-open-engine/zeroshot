@@ -130,8 +130,17 @@ async fn recovering_a_parked_hosted_part_preserves_its_post_allocation_workspace
         .assert_value()
         .assert_value();
     assert_eq!(
-        fs::read(file).assert_value(),
+        fs::read(&file).assert_value(),
         b"writer output after restore"
+    );
+    fixture
+        .allocator
+        .destroy_or_confirm_absent(&fixture.run_id, RunRuntimeExit::Suspended)
+        .await
+        .assert_value();
+    assert!(
+        !file.exists(),
+        "external storage now owns the completed checkpoint"
     );
     drop(capsule);
 }
