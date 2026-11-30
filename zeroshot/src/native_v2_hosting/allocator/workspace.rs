@@ -170,31 +170,43 @@ impl ProductionCapsuleAllocator {
                         ))
                         .unwrap_or(true)
                 });
-            let roots = files
-                .materialize_file_inputs(request.delivery_run_id, restart)
-                .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
-            state
-                .file_inputs
-                .set(roots.clone())
-                .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
-            if !roots.is_empty() {
-                super::super::set_traversable_directory(&files.input_data_directory())
-                    .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    let location = files
-                        .input_location(request.delivery_run_id)
-                        .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
-                    std::fs::set_permissions(location, std::fs::Permissions::from_mode(0o755))
-                        .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
-                }
-                for root in roots {
-                    transfer_retained_workspace_to_writer(&root, process_pool)?;
-                }
-            }
+            state.materialize_inputs(files, process_pool, restart)?;
         }
         Ok(())
+    }
+
+    pub(super) async fn prepare_live_file_inputs(
+        &self,
+        run_id: &RunId,
+    ) -> Result<Vec<PathBuf>, String> {
+        let state = self
+            .active
+            .lock()
+            .await
+            .get(run_id)
+            .cloned()
+            .ok_or("run is no longer active")?;
+        let cleaned = state.cleanup_turn.lock().await;
+        if *cleaned {
+            return Err("run is no longer active".into());
+        }
+        let pool = state
+            .process_pool
+            .lock()
+            .await
+            .as_ref()
+            .ok_or("run is no longer active")?
+            .process_pool();
+        let files = self
+            .config
+            .workspace_files
+            .as_ref()
+            .ok_or("host does not enable file inputs")?;
+        let roots = state
+            .materialize_inputs(files, pool, false)
+            .map_err(|_| "could not prepare accepted file inputs")?;
+        crate::native_v2_files::WorkspaceFiles::canonical_input_roots(roots)
+            .map_err(|error| error.to_string())
     }
 
     pub(super) async fn prepare_hosted_workspace(
@@ -205,7 +217,10 @@ impl ProductionCapsuleAllocator {
         let writers = writer_nodes(request.admitted);
         let inputs = match &self.config.workspace_files {
             Some(files) => files
-                .file_input_roots(request.delivery_run_id)
+                .checkpoint_input_roots(
+                    request.delivery_run_id,
+                    crate::native_v2_request::has_live_file_answers(&request.admitted.graph.root),
+                )
                 .map_err(|_| CapsuleAllocationUnavailable::Runtime)?,
             None => Vec::new(),
         };
@@ -275,12 +290,7 @@ impl ProductionCapsuleAllocator {
                     )),
                 )
                 .map_err(|_| CapsuleAllocationUnavailable::Runtime)?
-                .with_file_inputs(match &self.config.workspace_files {
-                    Some(files) => files
-                        .file_input_roots(request.delivery_run_id)
-                        .map_err(|_| CapsuleAllocationUnavailable::Runtime)?,
-                    None => Vec::new(),
-                })
+                .with_file_inputs(inputs)
                 .with_redactions(request.redactions.to_vec())
                 .with_conversation_restore(request.state.conversation_restore.get().cloned()),
             ),
@@ -293,10 +303,61 @@ impl ProductionCapsuleAllocator {
 }
 
 impl ProductionCapsuleState {
+    pub(super) fn input_owner(&self) -> &RunId {
+        self.restored_delivery_run_id
+            .get()
+            .unwrap_or(&self.delivery_run_id)
+    }
+
+    fn materialize_inputs(
+        &self,
+        files: &crate::native_v2_files::WorkspaceFiles,
+        process_pool: HostedProcessPool,
+        restart: bool,
+    ) -> Result<Vec<PathBuf>, CapsuleAllocationUnavailable> {
+        let owner = self.input_owner();
+        let roots = files
+            .materialize_file_inputs(owner, restart)
+            .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
+        if roots.is_empty() {
+            return Ok(roots);
+        }
+        super::super::set_traversable_directory(&files.input_data_directory())
+            .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let location = files
+                .input_location(owner)
+                .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
+            std::fs::set_permissions(location, std::fs::Permissions::from_mode(0o755))
+                .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
+        }
+        let mut owned = self
+            .file_inputs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for root in &roots {
+            // Take cleanup responsibility before changing any ownership.
+            if owned.insert(root.clone()) {
+                transfer_retained_workspace_to_writer(root, process_pool)?;
+            }
+        }
+        Ok(roots)
+    }
+
     pub(super) fn reclaim_file_inputs(&self) -> Result<(), CapsuleCleanupUnavailable> {
         // This runs after process cleanup and before releasing the numeric identity lease,
         // including when allocation failed after transferring only some of the roots.
-        for root in self.file_inputs.get().into_iter().flatten() {
+        for root in self
+            .file_inputs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+        {
+            if !root.try_exists().map_err(|_| CapsuleCleanupUnavailable)? {
+                continue;
+            }
             transfer_workspace_ownership(root, 0, 0).map_err(|_| CapsuleCleanupUnavailable)?;
             crate::execution::platform::private_directory(root)
                 .map_err(|_| CapsuleCleanupUnavailable)?;
@@ -329,6 +390,18 @@ impl ProductionCapsuleAllocator {
         let Some(files) = files else {
             return Ok(None);
         };
+        let recovered = self.reopen_branch_checkpoints(stored).await?;
+        Ok(Some(crate::native_v2_platform::RecoveredFilePublication {
+            files,
+            checkpoints: recovered.checkpoints,
+        }))
+    }
+
+    pub(super) async fn reopen_branch_checkpoints(
+        &self,
+        stored: &crate::v2_run_ledger::StoredRun,
+    ) -> Result<crate::native_v2_platform::RecoveredBranchCheckpoints, CapsuleAllocationUnavailable>
+    {
         let run_id = &stored.snapshot.run_id;
         // Quiesce the original allocation before reusing its checkpoint authority. Suspension
         // cleanup retains the workspace; the replayed breakpoint owns its final disposition.
@@ -342,7 +415,10 @@ impl ProductionCapsuleAllocator {
             .unwrap_or_else(|| run_id.clone());
         let inputs = match &self.config.workspace_files {
             Some(files) => files
-                .file_input_roots(&origin)
+                .checkpoint_input_roots(
+                    &origin,
+                    crate::native_v2_request::has_live_file_answers(&stored.admitted.graph.root),
+                )
                 .map_err(|_| CapsuleAllocationUnavailable::Runtime)?,
             None => Vec::new(),
         };
@@ -378,12 +454,27 @@ impl ProductionCapsuleAllocator {
                     },
                     Some(&directory),
                 )
-                .map_err(|_| CapsuleAllocationUnavailable::Runtime)?,
+                .map_err(|_| CapsuleAllocationUnavailable::Runtime)?
+                .with_file_inputs(inputs),
             )
         };
-        Ok(Some(crate::native_v2_platform::RecoveredFilePublication {
-            files,
+        Ok(crate::native_v2_platform::RecoveredBranchCheckpoints {
             checkpoints,
-        }))
+            workspace_claim: None,
+        })
     }
+}
+
+pub(super) fn transfer_retained_workspace_to_writer(
+    workspace: &Path,
+    process_pool: HostedProcessPool,
+) -> Result<(), CapsuleAllocationUnavailable> {
+    let writer = process_pool
+        .identity(HostedProcessScope::Writer)
+        .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
+    if transfer_workspace_ownership(workspace, writer.uid(), writer.gid()).is_err() {
+        let _ = transfer_workspace_ownership(workspace, 0, 0);
+        return Err(CapsuleAllocationUnavailable::Runtime);
+    }
+    Ok(())
 }

@@ -23,6 +23,23 @@ pub fn input_schema() -> Result<PayloadType, ContractValueError> {
     })
 }
 
+pub(crate) fn has_live_file_answers(root: &openengine_cluster_protocol::GraphNode) -> bool {
+    use openengine_cluster_protocol::GraphNode;
+    fn visit(node: &GraphNode, parallel: bool) -> bool {
+        if let GraphNode::Verifier(verifier) = node {
+            return parallel
+                && verifier.worker.as_str() == ASK_WORKER_REF
+                && matches!(&verifier.output, PayloadType::Record { fields }
+                    if fields.values().any(|field| field.value_type == PayloadType::Filepath));
+        }
+        let parallel = parallel || matches!(node, GraphNode::Par(_) | GraphNode::Map(_));
+        openengine_cluster_server::graph_verifier::graph_node_children(node)
+            .into_iter()
+            .any(|child| visit(child, parallel))
+    }
+    visit(root, false)
+}
+
 pub fn valid_output(output: &PayloadType) -> bool {
     matches!(output, PayloadType::Record { fields } if fields.values().all(|field| matches!(field.value_type,
         PayloadType::Boolean | PayloadType::Integer | PayloadType::Number | PayloadType::String | PayloadType::Filepath | PayloadType::Enum { .. })))
@@ -93,16 +110,23 @@ pub fn resolve(
             }
         ));
     };
+    let request_id = from.and_then(RunResumeFrom::request_id).cloned();
+    if request_id.as_ref().is_some_and(|id| id != &request.id) {
+        return Err("unknown pending request ID".into());
+    }
     if !matches!(
         from,
-        Some(RunResumeFrom::Answer { .. } | RunResumeFrom::Expiry {})
+        Some(RunResumeFrom::Answer { .. } | RunResumeFrom::Expiry { .. })
     ) {
         return Err("request suspension requires zeroshot answer RUN_ID --input FILE".to_owned());
     }
     if now >= request.expires_at {
-        return Ok(RequestResolution::Expiry {});
+        return Ok(RequestResolution::Expiry { request_id });
     }
-    let Some(RunResumeFrom::Answer { signals, output }) = from else {
+    let Some(RunResumeFrom::Answer {
+        signals, output, ..
+    }) = from
+    else {
         return Err("request has not expired".to_owned());
     };
     for (name, labels) in &request.signals {
@@ -124,6 +148,7 @@ pub fn resolve(
     crate::native_v2_files::inputs::validate_input(&request.output, output)
         .map_err(|error| format!("$.output: {error}"))?;
     let resolution = RequestResolution::Answer {
+        request_id,
         answer: RequestAnswer {
             signals: signals.clone(),
             output: output.clone(),
@@ -139,13 +164,13 @@ pub fn resolve(
 impl RequestOutcome for RequestResolution {
     fn outcome(&self) -> WorkerOutcome {
         match self {
-            Self::Answer { answer } => WorkerOutcome::Verifier {
+            Self::Answer { answer, .. } => WorkerOutcome::Verifier {
                 signals: answer.signals.clone(),
                 output: answer.output.clone(),
                 diagnostic: json!({"message":"request answered"}),
                 artifacts: Vec::new(),
             },
-            Self::Expiry {} => WorkerOutcome::declared_failure(WorkerErrorCode::Timeout),
+            Self::Expiry { .. } => WorkerOutcome::declared_failure(WorkerErrorCode::Timeout),
         }
     }
 }
@@ -173,16 +198,81 @@ pub(crate) fn resolution_vector(
     resolution: &RequestResolution,
 ) -> openengine_cluster_protocol::RunVectorContent {
     match resolution {
-        RequestResolution::Answer { answer } => {
+        RequestResolution::Answer { answer, .. } => {
             openengine_cluster_protocol::RunVectorContent::Answer {
                 request_id: request.id.clone(),
                 answer: answer.clone(),
             }
         }
-        RequestResolution::Expiry {} => openengine_cluster_protocol::RunVectorContent::Expiry {
+        RequestResolution::Expiry { .. } => openengine_cluster_protocol::RunVectorContent::Expiry {
             request_id: request.id.clone(),
         },
     }
+}
+
+/// Resolve a request against the live frontier. Old single-request ledgers use their run suspension.
+pub(crate) fn selected<'a>(
+    snapshot: &'a crate::v2_run_ledger::RunSnapshot,
+    id: Option<&openengine_cluster_protocol::VectorId>,
+) -> Result<&'a RunSuspension, String> {
+    let mut pending =
+        crate::v2_run_ledger::inbox::branch_holds(snapshot).filter(|hold| match hold {
+            RunSuspension::Request { request, .. } => id.is_none_or(|id| id == &request.id),
+            _ => false,
+        });
+    if let Some(hold) = pending.next() {
+        if pending.next().is_some() {
+            return Err("several requests are pending; select a request ID".into());
+        }
+        return Ok(hold);
+    }
+    snapshot
+        .suspension
+        .as_ref()
+        .filter(|hold| {
+            id.is_none_or(
+                |id| matches!(hold, RunSuspension::Request {request,..} if id==&request.id),
+            )
+        })
+        .ok_or_else(|| {
+            if id.is_some() {
+                "unknown pending request ID"
+            } else {
+                "run has no request"
+            }
+            .into()
+        })
+}
+
+/// Record workspace input changes before dropping the settled execution's suspension.
+pub(crate) fn settle_branch(
+    branch: &mut crate::full_v1_reducer::BranchCheckpoint,
+    outcome: Option<&WorkerOutcome>,
+) {
+    if let (
+        Some(RunSuspension::Request { request, .. }),
+        Some(WorkerOutcome::Verifier { output, .. }),
+    ) = (branch.suspension.take(), outcome)
+    {
+        branch.received_files =
+            crate::native_v2_files::inputs::has_file_inputs(&request.output, output);
+    }
+}
+
+pub(crate) fn pending_execution<'a>(
+    snapshot: &'a crate::v2_run_ledger::RunSnapshot,
+    hold: &RunSuspension,
+) -> Option<&'a crate::v2_run_ledger::NodeSnapshot> {
+    snapshot.executions.values().find(|node| {
+        matches!(
+            node.state,
+            crate::v2_run_ledger::NodeState::SuspendedRequest { .. }
+        ) && node.reference.node == *hold.node()
+            && snapshot
+                .branches
+                .get(&node.reference.execution)
+                .is_none_or(|b| b.suspension.as_ref() == Some(hold))
+    })
 }
 
 /// Check the same durable result envelope used by executable nodes before claiming a successor.
@@ -192,12 +282,9 @@ pub(crate) fn validate_resolution(
     resolution: &RequestResolution,
 ) -> Result<(), String> {
     use crate::native_v2_contract::NodeCompletion;
-    use crate::v2_run_ledger::{NodeState, RunEvent};
-    let pending = snapshot
-        .executions
-        .values()
-        .find(|node| matches!(node.state, NodeState::SuspendedRequest { .. }))
-        .ok_or("request has no pending execution")?;
+    use crate::v2_run_ledger::RunEvent;
+    let hold = selected(snapshot, resolution.request_id())?;
+    let pending = pending_execution(snapshot, hold).ok_or("request has no pending execution")?;
     let mut reference = pending.reference.clone();
     reference.run_id = successor_run_id.clone();
     let completion = RunEvent::NodeCompleted {
@@ -208,9 +295,7 @@ pub(crate) fn validate_resolution(
     };
     crate::v2_run_ledger::validate_event(&completion)
         .map_err(|error| format!("$.output: {error}"))?;
-    let RunSuspension::Request { request, .. } =
-        snapshot.suspension.as_ref().ok_or("run has no request")?
-    else {
+    let RunSuspension::Request { request, .. } = hold else {
         return Err("run has no request".to_owned());
     };
     let vector = crate::v2_run_ledger::vector_event(

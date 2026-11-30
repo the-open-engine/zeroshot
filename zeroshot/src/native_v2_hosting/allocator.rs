@@ -7,7 +7,7 @@ mod identity_leases;
 mod lanes;
 mod lifecycle;
 mod workspace;
-use workspace::WorkspacePreparation;
+use workspace::{WorkspacePreparation, transfer_retained_workspace_to_writer};
 use lifecycle::{AllocationTurns, transfer_workspace_ownership};
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -264,7 +264,7 @@ impl ProductionCapsuleAllocator {
             delivery_run_id: request.delivery_run_id.clone(),
             restored_delivery_run_id: OnceLock::new(),
             conversation_restore: OnceLock::new(),
-            file_inputs: OnceLock::new(),
+            file_inputs: Default::default(),
             inherited_retained_workspace: request.transfer_retained_workspace,
             host_owned_workspace: self.config.workspace_storage.is_some(),
             process_pool: Mutex::new(Some(process_pool)),
@@ -464,12 +464,14 @@ impl ProductionCapsuleAllocator {
             trusted,
         )
         .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
-        let candidate = candidate.with_file_inputs(match &self.config.workspace_files {
-            Some(files) => files
-                .file_input_authority_roots(request.delivery_run_id)
-                .map_err(|_| CapsuleAllocationUnavailable::Runtime)?,
-            None => Vec::new(),
-        });
+        let roots = self
+            .config
+            .workspace_files
+            .as_ref()
+            .map(|files| files.file_input_authority_roots(state.input_owner()))
+            .transpose()
+            .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
+        let candidate = candidate.with_file_inputs(roots.unwrap_or_default());
         let candidate = candidate.with_agent_context(context::agent_context(
             request.admitted,
             &state.run_root,
@@ -792,6 +794,16 @@ impl CapsuleAllocator for ProductionCapsuleAllocator {
         Ok(CapsuleDestroyed::confirmed())
     }
 
+    async fn recover_parked_checkpoints(
+        &self,
+        stored: &crate::v2_run_ledger::StoredRun,
+    ) -> Result<
+        Option<crate::native_v2_platform::RecoveredBranchCheckpoints>,
+        CapsuleAllocationUnavailable,
+    > {
+        self.reopen_branch_checkpoints(stored).await.map(Some)
+    }
+
     async fn recover_file_publication(
         &self,
         stored: &crate::v2_run_ledger::StoredRun,
@@ -809,6 +821,10 @@ impl CapsuleAllocator for ProductionCapsuleAllocator {
         request: crate::native_v2_files::inputs::InputAdmission<'_>,
     ) -> Result<crate::native_v2_files::inputs::FrozenFileInputs, String> {
         self.accept_request_files(request)
+    }
+
+    async fn materialize_answer_files(&self, run_id: &RunId) -> Result<Vec<PathBuf>, String> {
+        self.prepare_live_file_inputs(run_id).await
     }
 
     async fn release_unadmitted_answer(
@@ -1016,7 +1032,7 @@ struct ProductionCapsuleState {
     delivery_run_id: RunId,
     restored_delivery_run_id: OnceLock<RunId>,
     conversation_restore: OnceLock<CheckpointRestore>,
-    file_inputs: OnceLock<Vec<PathBuf>>,
+    file_inputs: std::sync::Mutex<BTreeSet<PathBuf>>,
     inherited_retained_workspace: bool,
     host_owned_workspace: bool,
     // Retains the run's disjoint Linux identities until endpoint and workspace cleanup complete.
@@ -1289,20 +1305,6 @@ fn retain_failed_workspace(
         .delivery_run_id
         .get_or_insert_with(|| request.delivery_run_id.clone());
     write_recovery(request.recovery_path, &document)
-}
-
-fn transfer_retained_workspace_to_writer(
-    workspace: &Path,
-    process_pool: HostedProcessPool,
-) -> Result<(), CapsuleAllocationUnavailable> {
-    let writer = process_pool
-        .identity(HostedProcessScope::Writer)
-        .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
-    if transfer_workspace_ownership(workspace, writer.uid(), writer.gid()).is_err() {
-        let _ = transfer_workspace_ownership(workspace, 0, 0);
-        return Err(CapsuleAllocationUnavailable::Runtime);
-    }
-    Ok(())
 }
 
 fn rollback_retained_claim(

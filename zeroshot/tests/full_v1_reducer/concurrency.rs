@@ -63,6 +63,7 @@ async fn complete_input_runs_in_item_batches_including_1025_items() {
                 {
                     observed.push(occurrence.map_indices[0]);
                     history.push(DurableExecution {
+                        branch: None,
                         delivery_state: None,
                         node_instance,
                         execution,
@@ -455,6 +456,7 @@ async fn partially_settled_batches_fill_all_available_execution_capacity() {
             } = decision
             {
                 history.push(DurableExecution {
+                    branch: None,
                     delivery_state: None,
                     node_instance,
                     execution,

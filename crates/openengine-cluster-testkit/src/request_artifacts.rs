@@ -21,7 +21,8 @@ pub(crate) fn artifacts() -> Vec<Artifact> {
                     openengine_cluster_protocol::TargetAuthentication::None,
                 )
                 .with_run_suspension()
-                .with_request_ask(),
+                .with_request_ask()
+                .with_request_ids(),
             )
             .expect("discovery serialization"),
         ),

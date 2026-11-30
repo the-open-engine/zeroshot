@@ -397,18 +397,42 @@ where
 
     pub async fn inbox_show(
         &self,
-        params: openengine_cluster_protocol::InboxShowParams,
+        params: impl Into<openengine_cluster_protocol::InboxShowParams>,
     ) -> Result<openengine_cluster_protocol::InboxShowResult, ClientError> {
-        self.call(openengine_cluster_protocol::INBOX_SHOW_METHOD, params)
-            .await
+        self.call(
+            openengine_cluster_protocol::INBOX_SHOW_METHOD,
+            params.into(),
+        )
+        .await
     }
 
     pub async fn inbox_list(
         &self,
         params: openengine_cluster_protocol::InboxListParams,
     ) -> Result<openengine_cluster_protocol::InboxListResult, ClientError> {
-        self.call(openengine_cluster_protocol::INBOX_LIST_METHOD, params)
-            .await
+        let method = openengine_cluster_protocol::INBOX_LIST_METHOD;
+        let result = self.call(method, &params).await;
+        // Released v1 servers reject the extra parameter during decoding. Only retry this
+        // read-only method for a valid legacy page; a compound cursor belongs to a newer server.
+        if params.include_request_ids
+            && params.validate().is_ok()
+            && params
+                .after
+                .as_ref()
+                .is_none_or(|after| !after.as_str().contains('/'))
+            && matches!(&result, Err(ClientError::Rpc(error)) if error.code == openengine_cluster_protocol::INVALID_PARAMS)
+        {
+            return self
+                .call(
+                    method,
+                    openengine_cluster_protocol::InboxListParams {
+                        include_request_ids: false,
+                        ..params
+                    },
+                )
+                .await;
+        }
+        result
     }
 
     pub async fn run_vector(

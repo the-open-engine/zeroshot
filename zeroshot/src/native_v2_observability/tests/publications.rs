@@ -21,6 +21,7 @@ async fn request_history_hides_preparation_and_keeps_attachments_in_the_authoriz
                     RunEvent::RunStarted,
                     RunEvent::RequestPrepared {
                         pending: PendingRequest {
+                            branch: None,
                             suspension: suspension.clone(),
                             paths: BTreeMap::from([(
                                 openengine_cluster_protocol::FieldName::new("report")

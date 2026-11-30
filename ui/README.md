@@ -118,6 +118,9 @@ cursors; Rust reconstructs structural visits through its canonical reducer. The 
 only the selected prefix. Unavailable/incomplete history remains explicit, with recorded worker
 history retained. Observation never starts or recovers a controller.
 
+Logical run history follows each parked branch across successor parts. When a join cancels
+an inherited request, its occurrence appears as skipped in both the part and logical views.
+
 The history endpoints are `GET /ui/api/runs`, `GET /ui/api/runs/{id}`,
 `GET /ui/api/runs/{id}/history?after=CURSOR`, and `GET /ui/api/runs/{id}/events?after=CURSOR`.
 These are the local browser BFF routes. A selected target is read server-side through its discovered

@@ -484,9 +484,29 @@ impl WorkspaceFiles {
         Ok(roots.into_iter().collect())
     }
 
+    /// A checkpoint's inputs use stable indices. Live answers add keys inside one host-owned
+    /// lineage directory, so an earlier snapshot never shifts an existing key to another index.
+    pub(crate) fn checkpoint_input_roots(
+        &self,
+        owner: &RunId,
+        live: bool,
+    ) -> io::Result<Vec<PathBuf>> {
+        if !live {
+            return self.file_input_roots(owner);
+        }
+        Self::prepare_input_directory(&self.input_data_directory())?;
+        let location = self.input_location(owner)?;
+        Self::prepare_input_directory(&location)?;
+        Ok(vec![location])
+    }
+
     /// Record canonical response authority without changing controller-state path identity.
     pub fn file_input_authority_roots(&self, owner: &RunId) -> io::Result<Vec<PathBuf>> {
-        self.file_input_roots(owner)?
+        Self::canonical_input_roots(self.file_input_roots(owner)?)
+    }
+
+    pub(crate) fn canonical_input_roots(roots: Vec<PathBuf>) -> io::Result<Vec<PathBuf>> {
+        roots
             .into_iter()
             .map(|root| {
                 // Refuse redirected ancestry before canonicalization can hide it. Windows guards

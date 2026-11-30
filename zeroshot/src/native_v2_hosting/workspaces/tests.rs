@@ -57,6 +57,7 @@ fn sized_answer(event: usize, extra: usize) -> (RunSuspension, RunResumeFrom) {
     }))
     .assert_value();
     let mut answer = RunResumeFrom::Answer {
+        request_id: None,
         signals: Default::default(),
         output: json!({"feedback":""}),
     };
@@ -118,6 +119,7 @@ fn host_acceptance_at_each_event_ceiling_still_settles_the_answer() {
                 ),
             ),
             execution_seed: vec![DurableExecution {
+                branch: None,
                 delivery_state: None,
                 dispatch_position: HistoryPosition::new(1).assert_value(),
                 node_instance: reference.node_instance,
@@ -176,6 +178,7 @@ fn restored_workspace() -> HostedWorkspace {
             ),
         ),
         execution_seed: vec![DurableExecution {
+            branch: None,
             delivery_state: None,
             dispatch_position: HistoryPosition::new(1).assert_value(),
             node_instance: NodeInstanceId::new(1).assert_value(),
@@ -191,7 +194,7 @@ fn restored_workspace() -> HostedWorkspace {
         request_continuation: Some(
             HostedRequestContinuation::validate(
                 request(),
-                RunResumeFrom::Expiry {},
+                RunResumeFrom::Expiry { request_id: None },
                 UnixTimestampMillis::new(2000).assert_value(),
             )
             .assert_value(),
@@ -203,6 +206,7 @@ fn restored_workspace() -> HostedWorkspace {
 #[test]
 fn host_acceptance_requires_explicit_expiry_and_checks_answer_shape_before_admission() {
     let answer = RunResumeFrom::Answer {
+        request_id: None,
         signals: Default::default(),
         output: json!({"unknown":true}),
     };
@@ -225,7 +229,7 @@ fn host_acceptance_requires_explicit_expiry_and_checks_answer_shape_before_admis
     assert_eq!(error, "request expired; select expiry explicitly");
     let error = HostedRequestContinuation::validate(
         request(),
-        RunResumeFrom::Expiry {},
+        RunResumeFrom::Expiry { request_id: None },
         UnixTimestampMillis::new(1999).assert_value(),
     )
     .unwrap_err();
@@ -271,7 +275,8 @@ fn explicit_expiry_settles_after_all_restored_history_and_without_replaying_it()
     earlier.occurrence.node = NodeName::new("earlier").assert_value();
     earlier.state = DurableExecutionState::Settled {
         position: HistoryPosition::new(5).assert_value(),
-        outcome: openengine_cluster_protocol::RequestResolution::Expiry {}.outcome(),
+        outcome: openengine_cluster_protocol::RequestResolution::Expiry { request_id: None }
+            .outcome(),
     };
     let mut voided = earlier.clone();
     voided.node_instance = NodeInstanceId::new(2).assert_value();
@@ -293,7 +298,7 @@ fn explicit_expiry_settles_after_all_restored_history_and_without_replaying_it()
     assert_eq!(workspace.execution_seed[1..], [earlier, voided]);
     assert!(matches!(&workspace.execution_seed[0].state,
         DurableExecutionState::Settled { position, outcome }
-        if position.get() == 11 && *outcome == openengine_cluster_protocol::RequestResolution::Expiry {}.outcome()));
+        if position.get() == 11 && *outcome == openengine_cluster_protocol::RequestResolution::Expiry { request_id: None }.outcome()));
     assert_eq!(workspace.vector_seed.len(), 1);
     assert_eq!(workspace.vector_seed[0].run_id, successor);
     assert!(matches!(&workspace.vector_seed[0].content,

@@ -207,14 +207,10 @@ async fn request_contract_at_profile_and_run_admission() {
     }
 }
 #[tokio::test]
-async fn request_under_parallel_or_map_is_rejected_at_both_boundaries() {
-    let inner = json!({"kind":"seq","name":"inner","state":{"kind":"null"},"children":[ask()],"promotedStatePaths":[]});
-    for group in [
-        json!({"kind":"par","name":"parallel","state":{"kind":"null"},"branches":[inner.clone()],"join":{"kind":"all"},"promotedStatePaths":[]}),
-        json!({"kind":"map","name":"mapped","state":{"kind":"null"},"body":inner,"over":{"source":"state","path":["items"]},"maxItems":10,"promotedStatePaths":[]}),
-    ] {
-        let error = check(group, true).await.unwrap_err();
-        assert!(error.to_string().contains("approval"), "{error}");
+async fn request_under_parallel_or_map_is_accepted_at_both_boundaries() {
+    let state = json!({"kind":"record","fields":{"items":{"type":{"kind":"array","items":{"kind":"null"}},"required":true},"text":{"type":{"kind":"string"},"required":true}}});
+    for group in groups_with_builtin(state, ask()) {
+        check(group, true).await.expect("nested request admission");
     }
 }
 

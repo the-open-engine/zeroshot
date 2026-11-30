@@ -72,6 +72,7 @@ pub(super) struct ControllerDescriptor {
     pub(super) run_sizes: Option<openengine_cluster_protocol::TargetRunSizesDiscovery>,
     pub(super) request_wait: bool,
     pub(super) request_ask: bool,
+    pub(super) request_ids: bool,
     pub(super) decision_models: bool,
     pub(super) git_transport: bool,
     pub(super) run_workspaces: bool,
@@ -173,6 +174,11 @@ pub(super) fn build_controller_descriptor(
         ),
         runtime_harnesses,
         run_sizes,
+        request_ids: wire
+            .extensions
+            .request_ids
+            .as_ref()
+            .is_some_and(|marker| marker.kind == openengine_cluster_protocol::REQUEST_IDS_KIND),
         request_ask: wire
             .extensions
             .request_ask

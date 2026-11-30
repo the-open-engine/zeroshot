@@ -867,8 +867,8 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   Targets advertise comment delivery and
   task resolution through separate versioned discovery extensions.
 - `builtin.request.wait@1` is a host-run verifier with the fixed wait contract and a fieldless
-  `request` binding. It permits seq/choice/loop placement, one attempt and no instructions or
-  timeout; par/map ancestry and stack profiles refuse it. Exactly one RFC 3339 `dueAt` or integer
+  `request` binding. It permits placement in sequences, choices, loops, parallel branches and mapped items,
+  with one attempt and no instructions or timeout. Stack profiles exclude it. Exactly one RFC 3339 `dueAt` or integer
   `durationMs` determines its deadline, bounded to 30 days. Wall-clock checks occur at least once
   per minute. Local/direct hosts wait in place by default. A host-only in-place threshold or a
   suspension request defers a wait until due, without a successful node outcome or Active Memory
@@ -883,7 +883,7 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   `builtin.request.ask@1` uses the same host-owned binding with required string input `text`,
   authored signals and a flat scalar-record output. Request nodes in one graph may declare
   different signals and outputs: admission resolves this worker per node, and every other worker
-  reference keeps one contract per graph. It always suspends with reason `request`,
+  reference keeps one contract per graph. It parks its execution,
   carrying its question, contract, identity and deadline, and permits the same placements and no
   stack profiles. Fresh submissions require workspace checkpoints; local successors may keep
   snapshots disabled after explicit discard because their ledger retains request continuation
@@ -897,13 +897,15 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   valid answers unchanged and defer file errors until that check, retaining the file diagnostic
   and any controller refusal other than that of the placeholder's shape. A second answer names the existing
   successor. Request, answer and expiry vectors retain full content through show and inheritance;
-  bounded list summaries omit text, schemas and answers. Inbox reads project only each run's own
-  request vectors, never apply expiry, and exclude continued or stopped runs from pending pages.
+  bounded list summaries omit text, schemas and answers. Inbox reads resolve the selected request vector by ID, including inherited open questions,
+  and never apply expiry. Pending pages follow current parts only and include running branches.
   Inbox show preserves the original request and successor link while the successor starts,
   until its answer or expiry vector is readable.
   Pending inbox pages use the durable suspension's request projection, apply cursors before reads,
   and stop after one lookahead row without scanning vector histories.
-  Discovery adds `request_ask` (`openengine.request-ask/v1`); hosted inbox routes live in the separate
+  Discovery adds `request_ask` (`openengine.request-ask/v1`). The optional `request_ids` marker
+  (`openengine.request-ids/v1`) advertises request selection and the `includeRequestIds` inbox list
+  option. Legacy lists retain their single suspended request and original row shape. Hosted inbox routes live in the separate
   `hosted_inbox` (`openengine.hosted-inbox/v1`) extension. Host-owned storage has an independent,
   default-off request opt-in beside suspension. Direct and local controllers enable requests.
   Profile storage checks authored ask/wait workers against their own markers before access tokens.
@@ -1293,6 +1295,16 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   Allocators declare retained-ledger suspension only when their stores publish nothing; those
   local/direct ledgers keep accepting suspended steers for their successor.
   Continuation restores no file locally or on a direct target and accepts no discard flag. Checkpoint IDs never become filesystem paths.
+  A parked branch retains its outer replay boundary, execution identity, request ID or absolute
+  timer deadline in the forward continuation. Once all runnable work drains, suspension publishes
+  this history and the current workspace. An addressed answer settles one occurrence, either
+  in the active controller or in a successor. Pending branches release execution capacity while
+  still occupying their map item. Group entry remains the selectable rewind point.
+  After controller loss, a fully parked frontier can finish its interrupted suspension. Verify
+  quiescence from the durable reducer history and hold the workspace through publication. A
+  private forward snapshot receipt binds the captured workspace to the exact continuation so
+  an interrupted publication reuses the same bytes. A live file answer owns the branch turn
+  through input materialization and durable settlement even if its client disconnects.
   The reducer owns boundaries: an outer parallel or mapped group is one unit across all nested work
   and dispatch waves. The supervisor captures only after all live executions and cleanup have settled;
   read-only boundaries reuse bytes. Local/direct storage normalizes Git into a temporary private

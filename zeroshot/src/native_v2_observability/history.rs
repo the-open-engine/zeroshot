@@ -251,6 +251,14 @@ fn stringify_identifiers(value: &mut Value, keys: &[&str]) {
 fn project_event(event: &mut Value) {
     match event["kind"].as_str() {
         // Keep the cursor position, but never expose an uncommitted request or its selected paths.
+        Some("branch_parked") => {
+            *event = json!({
+                "kind": "branch_parked",
+                "execution": event["execution"],
+                "node": event["checkpoint"]["suspension"]["node"],
+            });
+            stringify_identifiers(event, &["execution"]);
+        }
         Some("request_prepared") => *event = json!({"kind":"request_prepared"}),
         Some("node_started" | "execution_voided" | "wait_deferred" | "request_deferred") => {
             stringify_identifiers(&mut event["reference"], &["execution", "nodeInstance"]);

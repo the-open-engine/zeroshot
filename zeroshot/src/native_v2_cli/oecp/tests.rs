@@ -658,7 +658,7 @@ async fn oecp_optional_authority_defaults_are_explicit_and_fail_closed() {
             .await
             .assert_error()
             .to_string()
-            .contains("local authorization for workspace recovery is unavailable")
+            .contains("does not advertise workspace recovery")
     );
     assert!(
         backend

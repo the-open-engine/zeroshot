@@ -43,6 +43,7 @@ fn params(source: &RunId, output: Value) -> RunResumeParams {
         successor_run_id: other_run_id(),
         runtime: None,
         from: Some(openengine_cluster_protocol::RunResumeFrom::Answer {
+            request_id: None,
             signals: serde_json::from_value(json!({"decision":"approved"})).unwrap(),
             output,
         }),
@@ -347,7 +348,7 @@ async fn hosted_file_answer_refusals_winner_replay_and_expiry_keep_one_owner() {
         let answer = params(&source, json!({"data":upload}));
         let mut expiry = answer.clone();
         expiry.successor_run_id = RunId::new("018f5e78-7f95-7c22-8d98-3f15af20d902");
-        expiry.from = Some(openengine_cluster_protocol::RunResumeFrom::Expiry {});
+        expiry.from = Some(openengine_cluster_protocol::RunResumeFrom::Expiry { request_id: None });
         if expired {
             clock.store(
                 openengine_cluster_protocol::MAX_SAFE_GENERATION,

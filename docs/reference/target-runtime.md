@@ -25,6 +25,11 @@ Resume includes the observed `partId` and the proposed `successorPartId`. A stal
 returns `RUN_CONFLICT` with the current part ID. Log and watch cursors include the
 originating part and can be passed back unchanged.
 
+An addressed answer with `successorPartId` equal to `partId` settles the question in the
+running part. Omit successor credentials and runtime configuration for this operation.
+If suspension wins the race, the server returns `RUN_CONFLICT`. The client can then submit
+the answer with a fresh successor ID and the credentials required for that successor.
+
 Hosted run routes use `zeroshot.hosted-runs/v4` for status, watch, logs and force in every phase.
 For attach and steer, the CLI opens an OECP session scoped to the selected physical part.
 A guarded steer must still address the current part when the host accepts it.

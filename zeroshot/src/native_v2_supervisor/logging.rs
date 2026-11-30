@@ -80,7 +80,12 @@ pub(crate) fn request_expiry_log(
     let execution = history
         .iter()
         .filter(|execution| &execution.occurrence.node == node)
-        .max_by_key(|execution| execution.dispatch_position)
+        .filter_map(|execution| match &execution.state {
+            DurableExecutionState::Settled { position, .. } => Some((*position, execution)),
+            _ => None,
+        })
+        .max_by_key(|(position, _)| *position)
+        .map(|(_, execution)| execution)
         .ok_or(RunLedgerError::InvalidEvent(
             "expired request execution is missing",
         ))?;

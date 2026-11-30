@@ -491,6 +491,9 @@ pub trait NodeDriver: Send + Sync {
 
 #[async_trait]
 pub trait NodeRunner: Send + Sync {
+    /// Publish host-validated input roots for dispatches after a live file answer commits.
+    fn replace_file_inputs(&self, _roots: Vec<std::path::PathBuf>) {}
+
     fn delivery_hooks(&self) -> Option<Arc<crate::active_memory::hooks::ActiveMemoryHooks>> {
         None
     }
@@ -539,7 +542,7 @@ pub trait AuxiliaryRunnerFactory: Send + Sync {
 }
 
 struct NativeAuxiliaryRunnerFactory {
-    file_roots: Vec<std::path::PathBuf>,
+    file_roots: watch::Sender<Vec<std::path::PathBuf>>,
     agent_context: Option<Arc<dyn AgentContextProvider>>,
     driver: Arc<dyn NodeDriver>,
     sessions: SessionPool,
@@ -601,7 +604,7 @@ impl AuxiliaryRunnerFactory for NativeAuxiliaryRunnerFactory {
 
 #[derive(Clone)]
 pub struct NativeNodeRunner {
-    file_roots: Vec<std::path::PathBuf>,
+    file_roots: watch::Sender<Vec<std::path::PathBuf>>,
     agent_context: Option<Arc<dyn AgentContextProvider>>,
     driver: Arc<dyn NodeDriver>,
     sessions: SessionPool,
@@ -615,11 +618,10 @@ pub struct NativeNodeRunner {
 impl NativeNodeRunner {
     #[must_use]
     pub fn with_file_inputs(mut self, roots: Vec<std::path::PathBuf>) -> Self {
-        self.file_roots = roots;
+        self.file_roots = watch::Sender::new(roots);
         self
     }
 
-    /// Attach transient host context without changing the admitted graph or runtime plan.
     #[must_use]
     pub fn with_agent_context(mut self, context: Option<Arc<dyn AgentContextProvider>>) -> Self {
         self.agent_context = context;
@@ -664,7 +666,7 @@ impl NativeNodeRunner {
         sessions: SessionPool,
     ) -> Result<Self, NodeRunnerError> {
         Ok(Self {
-            file_roots: Vec::new(),
+            file_roots: watch::Sender::new(Vec::new()),
             agent_context: None,
             driver,
             sessions,
@@ -693,6 +695,10 @@ impl NativeNodeRunner {
 
 #[async_trait]
 impl NodeRunner for NativeNodeRunner {
+    fn replace_file_inputs(&self, roots: Vec<std::path::PathBuf>) {
+        self.file_roots.send_replace(roots);
+    }
+
     fn delivery_hooks(&self) -> Option<Arc<crate::active_memory::hooks::ActiveMemoryHooks>> {
         self.driver.delivery_hooks()
     }
@@ -768,7 +774,7 @@ impl NodeRunner for NativeNodeRunner {
             .register(&reference, cancel_sender.clone())
             .await?;
         let runtime = RunnerTaskRuntime {
-            file_roots: self.file_roots.clone(),
+            file_roots: self.file_roots.borrow().clone(),
             agent_context: self.agent_context.clone(),
             driver: self.driver.clone(),
             sessions: self.sessions.clone(),

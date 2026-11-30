@@ -85,7 +85,7 @@ async fn receipt_preflight_uses_the_complete_existing_ledger_and_request_envelop
     }))
     .unwrap();
     let request_check =
-        super::super::super::publication::request_preflight(&snapshot.run_id, &suspension);
+        super::super::super::publication::request_preflight(&snapshot.run_id, &suspension, None);
     let RunSuspension::Request { request, .. } = &mut suspension else {
         panic!()
     };

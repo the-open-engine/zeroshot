@@ -411,7 +411,7 @@ async fn request_capability_and_missing_inbox_routes_fail_before_access_tokens()
 }
 #[tokio::test]
 async fn hosted_inbox_reads_advertised_routes_with_an_explicit_large_show_bound() {
-    use openengine_cluster_protocol::{InboxListParams, RunStatusParams};
+    use openengine_cluster_protocol::InboxListParams;
     let root = temp_root();
     let target=RecordingTarget::spawn(|request,origin,tokens| {
         match (request.method.as_str(),request.path.as_str()) {
@@ -426,6 +426,7 @@ async fn hosted_inbox_reads_advertised_routes_with_an_explicit_large_show_bound(
         .hosted_inbox_list(
             &record,
             InboxListParams {
+                include_request_ids: true,
                 after: Some(RunId::new("before")),
                 limit: Some(100),
             },
@@ -434,13 +435,25 @@ async fn hosted_inbox_reads_advertised_routes_with_an_explicit_large_show_bound(
         .assert_value()
         .assert_value();
     assert_eq!(page.next_after, Some(RunId::new("question-run")));
+    assert_eq!(page.requests[0].request_id, None);
     let show = authority
-        .hosted_inbox_show(&record, RunStatusParams::new(RunId::new("question-run")))
+        .hosted_inbox_show(
+            &record,
+            openengine_cluster_protocol::InboxShowParams::new(RunId::new("question-run")),
+        )
         .await
         .assert_value()
         .assert_value();
     assert_eq!(show.request.text.len(), 1024 * 1024 - 1024);
     let requests = target.stop();
+    let list = requests
+        .iter()
+        .find(|request| request.path == "/inbox/list")
+        .assert_value();
+    assert_eq!(
+        serde_json::from_str::<Value>(&list.body).assert_value(),
+        json!({"after":"before","limit":100})
+    );
     assert_eq!(
         requests
             .iter()

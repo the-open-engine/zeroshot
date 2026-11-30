@@ -86,8 +86,7 @@ def approval_profile(merge):
         return value
 
     profile["graph"] = rename(profile["graph"])
-    # Native admission refuses request nodes below a parallel or map group: the person reviews
-    # after the code review, in a sequence that keeps the group's state.
+    # This example asks the person to review after the code review finishes.
     reviews = next(node for node in walk(profile["graph"]["root"]) if node["name"] == "parallel_reviews")
     branches = {branch["name"]: branch for branch in reviews.pop("branches")}
     reviews.pop("join")

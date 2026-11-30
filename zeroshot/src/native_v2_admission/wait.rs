@@ -2,31 +2,25 @@ use openengine_cluster_protocol::{GraphNode, NodeRuntimeBinding, PayloadType};
 use super::{NativeV2AdmissionError, validation::ExecutableDeclaration};
 use crate::native_v2_wait;
 
-pub(super) fn validate_position(
-    node: &GraphNode,
-    concurrent: bool,
-) -> Result<(), NativeV2AdmissionError> {
+pub(super) fn validate_timeouts(node: &GraphNode) -> Result<(), NativeV2AdmissionError> {
     if let GraphNode::Verifier(wait) = node
         && [
             native_v2_wait::WAIT_WORKER_REF,
             crate::native_v2_request::ASK_WORKER_REF,
         ]
         .contains(&wait.worker.as_str())
-        && (concurrent
-            || (wait.worker.as_str() == native_v2_wait::WAIT_WORKER_REF
-                && wait.timeout_ms.is_some())
+        && ((wait.worker.as_str() == native_v2_wait::WAIT_WORKER_REF && wait.timeout_ms.is_some())
             || wait.timeout_ms.is_some_and(|timeout| {
                 timeout.get() > crate::native_v2_request::MAX_DEADLINE_MILLIS
             }))
     {
         return Err(NativeV2AdmissionError::InvalidRuntimeBinding {
             node: wait.name.clone(),
-            detail: "request nodes forbid par/map ancestry; wait forbids timeoutMs and ask permits at most 30 days".to_owned(),
+            detail: "wait forbids timeoutMs and ask permits at most 30 days".to_owned(),
         });
     }
-    let concurrent = concurrent || matches!(node, GraphNode::Par(_) | GraphNode::Map(_));
     for child in openengine_cluster_server::graph_verifier::graph_node_children(node) {
-        validate_position(child, concurrent)?;
+        validate_timeouts(child)?;
     }
     Ok(())
 }

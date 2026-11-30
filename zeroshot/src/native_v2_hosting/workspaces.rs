@@ -102,7 +102,7 @@ impl HostedRequestContinuation {
             openengine_cluster_protocol::RunResumeFrom::Answer { .. }
         ) && matches!(
             resolution,
-            openengine_cluster_protocol::RequestResolution::Expiry {}
+            openengine_cluster_protocol::RequestResolution::Expiry { .. }
         ) {
             return Err("request expired; select expiry explicitly".to_owned());
         }
@@ -175,15 +175,28 @@ impl HostedWorkspace {
             .unwrap_or(0)
             .checked_add(1)
             .ok_or("history position overflow")?;
-        let pending: Vec<_> = self
-            .execution_seed
-            .iter_mut()
-            .filter(|execution| matches!(execution.state, DurableExecutionState::Active))
-            .collect();
-        if pending.len() != 1 || pending[0].occurrence.node != node {
-            return Err("request checkpoint must contain its one pending execution".to_owned());
+        let mut pending = self.execution_seed.iter_mut().filter(|execution| {
+            if !matches!(execution.state, DurableExecutionState::Active) {
+                return false;
+            }
+            execution
+                .branch
+                .as_ref()
+                .is_none_or(|branch| match &branch.suspension {
+                    Some(openengine_cluster_protocol::RunSuspension::Request {
+                        request: held,
+                        ..
+                    }) => held.id == request.id,
+                    _ => false,
+                })
+        });
+        let execution = pending
+            .next()
+            .filter(|execution| execution.occurrence.node == node)
+            .ok_or("request checkpoint must contain its one pending execution")?;
+        if pending.next().is_some() {
+            return Err("request checkpoint must contain its one pending execution".into());
         }
-        let execution = &pending[0];
         crate::v2_run_ledger::validate_event(&crate::v2_run_ledger::RunEvent::NodeCompleted {
             completion: crate::native_v2_contract::NodeCompletion {
                 reference: crate::native_v2_contract::ExecutionRef {
@@ -203,12 +216,13 @@ impl HostedWorkspace {
         .map_err(|error| error.to_string())?;
         crate::v2_run_ledger::validate_event(&vector)
             .map_err(|error| format!("$.output: {error}"))?;
-        for execution in pending {
-            execution.state = DurableExecutionState::Settled {
-                position: HistoryPosition::new(position).map_err(|error| error.to_string())?,
-                outcome: resolution.outcome(),
-            };
+        if let Some(branch) = &mut execution.branch {
+            crate::native_v2_request::settle_branch(branch, Some(&resolution.outcome()));
         }
+        execution.state = DurableExecutionState::Settled {
+            position: HistoryPosition::new(position).map_err(|error| error.to_string())?,
+            outcome: resolution.outcome(),
+        };
         if let crate::v2_run_ledger::RunEvent::Vector { vector } = vector {
             self.vector_seed.push(vector);
         }

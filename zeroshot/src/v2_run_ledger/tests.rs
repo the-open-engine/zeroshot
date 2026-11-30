@@ -694,6 +694,7 @@ async fn prerequisites_are_replayable_but_never_counted_as_new_work() {
         .assert_value();
     let original = reference(&run, 1);
     let prior = DurableExecution {
+        branch: None,
         delivery_state: None,
         dispatch_position: HistoryPosition::new(1).assert_value(),
         node_instance: original.node_instance,
@@ -869,3 +870,6 @@ async fn context_sources_survive_sqlite_reopen_replay_and_summary() {
     drop(reopened);
     std::fs::remove_file(path).assert_value();
 }
+
+#[path = "tests/branch_answers.rs"]
+mod branch_answers;

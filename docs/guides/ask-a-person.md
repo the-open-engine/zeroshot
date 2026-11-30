@@ -4,10 +4,20 @@ description: 'Ask a person, find pending requests and continue a graph with a va
 
 # Ask a person
 
-A host-run request verifier records a question and ends its attempt `suspended` with reason
-`request`. The controller exits. The next `answer` starts one successor on the retained workspace,
-settles the held request, and continues without rerunning earlier nodes or restoring local/direct
-workspace files. Agents remain non-interactive.
+A request pauses its branch until a person answers. Other parallel branches and active map
+items continue. When every remaining branch is blocked, the controller saves their progress
+and suspends. Answering a question on a suspended run starts a successor on the retained workspace.
+Further answers can advance their branches while that successor is running.
+
+Use the request ID when answering a running graph or choosing among several open questions,
+including repeated instances of one map node. For a suspended graph with a single request,
+the existing `zeroshot answer RUN_ID --input answer.json` command still works.
+
+```sh
+zeroshot inbox list
+zeroshot inbox show RUN_ID --request-id REQUEST_ID
+zeroshot answer RUN_ID --request-id REQUEST_ID --input answer.json
+```
 
 This graph asks for approval after each worker pass; a failed worker pass ends the run as
 `worker_failed` without asking. Rejection sends feedback to the next pass; approval ends
@@ -441,25 +451,26 @@ with new conversations and asks again.
 
 Every request has a deadline: `timeoutMs` from creation, 7 days when omitted, at most 30 days.
 Acceptance is strictly before the deadline. At or after it, `answer` checks expiry before content,
-records an `expiry` vector and starts the `timeout` successor, then exits 1 naming it. The successor
-fails with `unhandled` if no guard in the graph reads the request node's error selector. The example
+records an `expiry` vector and exits 1. A suspended run starts a successor and reports its ID.
+A running branch handles the timeout in its current part. The graph fails with `unhandled`
+if no guard reads the request node's error selector. The example
 routes `timeout` to an explicit failure. Local and direct targets have no request timer. Inbox reads
 report overdue requests as `expired` without changing the suspended run or starting anything.
 
-`inbox list` returns `requests` and optional `nextAfter` in run ID order. Pass that cursor with
-`--after`, which locally must be a run ID; `--limit` accepts 1 through 100, default 50. Answered
-and force-stopped requests drop from the list. `inbox show RUN_ID` shows the latest question in
-the run. To inspect an earlier question, use `inbox show RUN_ID --part PART_ID`. Its record
+`inbox list` returns `requests` and optional `nextAfter` in run ID and request ID order. Pass that cursor with
+`--after`; `--limit` accepts 1 through 100, default 50. Answered
+and force-stopped requests drop from the list. `inbox show RUN_ID` shows the pending question when there is just one.
+For concurrent questions, pass `--request-id REQUEST_ID`. To inspect an earlier question, use `inbox show RUN_ID --part PART_ID`. Its record
 retains the `answered`, `expired` or `stopped` disposition and, when present, `successorPartId`.
 
 Use `vectors RUN_ID` for bounded summaries and `vectors show RUN_ID ID` for full requests and
-answers. Successors inherit the ordered record. `checkpoints` includes entry to the request node.
+answers. Successors inherit the ordered record. For a request inside a concurrent group, `checkpoints` lists the group entry. A forward continuation preserves progress inside the group.
 The run viewer shows questions and answers in order. Use the CLI or SDK to answer a pending question.
 
 Request nodes use `builtin.request.ask@1` with `{"kind":"request"}`. They must be verifiers with
 exactly one required string input `text`, a flat record output of boolean, integer, number, string
 or enum fields, the fixed message diagnostic, no instructions and one attempt. They may appear
-in sequences, choices and loops, including repeated nodes, but never below parallel or map groups.
+in sequences, choices, loops, parallel branches and map items.
 Request nodes in one graph may declare different signals and outputs. Each answer is checked
 against the node that asked.
 Workspace checkpoints must be enabled. Stack profiles cannot contain requests.
@@ -471,5 +482,5 @@ connection authorization as `resume`; `--forward-gh-token` has the same meaning.
 routes use the separate `hosted_inbox` extension (`openengine.hosted-inbox/v1`). A target without
 those routes refuses inbox reads. Vector reads still require only `openengine.run-vectors/v1`.
 
-The Python SDK exposes `Client.inbox(after, limit)`, `Run.request()` and `Run.answer(answer)`;
+The Python SDK exposes `Client.inbox(after, limit)`, `Run.request(request_id=...)` and `Run.answer(answer, request_id=...)`;
 `RunStatus.request` carries the question. See the [Python SDK guide](python-sdk.md).

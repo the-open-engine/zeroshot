@@ -399,6 +399,7 @@ fn settled(node: &str, sequence: u64) -> DurableExecution {
         map_indices: Vec::new(),
     };
     DurableExecution {
+        branch: None,
         delivery_state: None,
         dispatch_position: HistoryPosition::new(sequence * 2).assert_value(),
         node_instance: NodeInstanceId::new(sequence).assert_value(),
@@ -441,6 +442,47 @@ async fn input_checkpoints_restore_matching_workspace_bytes_and_execution_histor
     assert!(!fixture.workspace.join("failed-only").exists());
     assert_eq!(fixture.restore(&points[1]).await, history);
     assert_eq!(fixture.source(), "writer output");
+}
+
+#[tokio::test]
+async fn forward_branch_checkpoint_keeps_the_entry_workspace_selectable() {
+    let fixture = Fixture::new();
+    let mut group = boundary("group");
+    group.attempt = 0;
+    fixture.store.enter(&group, &[]).await.unwrap();
+    fs::write(fixture.workspace.join("source"), "completed sibling").unwrap();
+    let mut parked = settled("timer", 2);
+    parked.state = DurableExecutionState::Active;
+    parked.branch = Some(Box::new(crate::full_v1_reducer::BranchCheckpoint {
+        received_files: false,
+        boundary: group,
+        suspension: Some(
+            serde_json::from_value(json!({
+                "reason":"wait","node":"timer","createdAt":10,"wait":{"dueAt":100}
+            }))
+            .unwrap(),
+        ),
+    }));
+    let history = [settled("writer", 1), parked];
+    fixture.store.suspend(&history, &[]).await.unwrap();
+    let points = fixture.points();
+    assert_eq!(points.len(), 1);
+    // Simulate losing the controller after capturing the forward workspace but before
+    // publishing its latest pointer. Recovery must publish the original bytes.
+    fs::remove_file(fixture.directory.join("latest.json")).unwrap();
+    fs::write(fixture.workspace.join("source"), "later edit").unwrap();
+    let reopened = ResticCheckpointStore::reopen(
+        &fixture.directory,
+        fixture.workspace.clone(),
+        BTreeSet::from([NodeName::new("writer").unwrap()]),
+    )
+    .unwrap();
+    reopened.suspend(&history, &[]).await.unwrap();
+    assert_eq!(fixture.snapshot_count(), 2);
+    fixture.restore_latest().await;
+    assert_eq!(fixture.source(), "completed sibling");
+    assert!(fixture.restore(&points[0]).await.is_empty());
+    assert_eq!(fixture.source(), "initial");
 }
 
 #[tokio::test]

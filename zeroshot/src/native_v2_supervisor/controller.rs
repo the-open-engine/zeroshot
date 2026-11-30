@@ -10,9 +10,13 @@ impl NativeV2Supervisor {
         dispatches: Vec<Dispatch>,
         active: &mut ActiveDispatches,
     ) -> Result<bool, NativeV2SupervisorError> {
-        if self.force_requested.load(Ordering::Acquire)
-            || !self.record_dispatches(&dispatches).await?
-        {
+        if self.force_requested.load(Ordering::Acquire) {
+            return Ok(false);
+        }
+        if dispatches.is_empty() {
+            return Ok(true);
+        }
+        if !self.record_dispatches(&dispatches).await? {
             return Ok(false);
         }
         for dispatch in dispatches {
@@ -108,6 +112,22 @@ impl NativeV2Supervisor {
         voids: Vec<(ExecutionId, ExecutionVoidReason)>,
         active: &mut ActiveDispatches,
     ) -> Result<(), NativeV2SupervisorError> {
+        let snapshot = self.snapshot().await?;
+        let (parked, voids): (Vec<_>, Vec<_>) = voids.into_iter().partition(|(id, _)| {
+            snapshot
+                .branches
+                .get(id)
+                .is_some_and(|branch| branch.suspension.is_some())
+        });
+        for (id, reason) in parked {
+            let reference = snapshot.executions[&id].reference.clone();
+            self.ledger
+                .append(
+                    &self.run_id,
+                    vec![RunEvent::ExecutionVoided { reference, reason }],
+                )
+                .await?;
+        }
         let targets = voids
             .into_iter()
             .map(|(execution, reason)| {

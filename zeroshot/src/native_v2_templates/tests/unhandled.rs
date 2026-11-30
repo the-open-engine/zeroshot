@@ -112,6 +112,7 @@ async fn documented_review_loop_stops_on_an_unchecked_worker_error_in_round_one(
     assert_eq!(occurrence.node.as_str(), "worker");
     assert_eq!(iteration, 1);
     let history = [DurableExecution {
+        branch: None,
         delivery_state: None,
         node_instance,
         execution,

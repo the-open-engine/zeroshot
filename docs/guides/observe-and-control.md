@@ -470,7 +470,8 @@ Python follows the same rule. A timeout or task cancellation detaches observatio
 ## Suspend and continue
 
 `zeroshot suspend RUN_ID` records a soft stop and returns the current status immediately.
-Running nodes finish, including the whole outer parallel or mapped group. At the next checkpoint,
+Running nodes finish. A parallel or mapped group can also stop with branches parked at waits
+or human requests once its runnable work drains. At the next checkpoint,
 status becomes `suspended`, with `reason`, `node` and `createdAt`. The controller exits and releases
 the workspace lock. A graph that finishes first keeps its ordinary result. Running status includes
 `suspendRequested` after the request. Suspension requires workspace checkpoints.
@@ -509,12 +510,16 @@ accept `--target NAME` where `openengine.run-vectors/v1` is advertised.
 
 ## Human requests
 
-A request suspends with reason `request` and carries its text, answer shape and `expiresAt` in
-status. Read `zeroshot inbox list` (paged with `--after` and `--limit`) or `zeroshot inbox show RUN_ID`,
-then use `zeroshot answer RUN_ID --input answer.json`. The file contains `signals` and `output`.
-The answer starts one successor on the retained workspace. Ordinary `resume` refuses requests.
+A human request pauses its branch. Other branches and map items can keep working or ask their
+own questions. When every active branch is waiting, the run can suspend. Use
+`zeroshot inbox list` to see the pending questions and their request IDs. Inspect a question with
+`zeroshot inbox show RUN_ID --request-id ID` and answer it with
+`zeroshot answer RUN_ID --request-id ID --input answer.json`. The file contains `signals` and
+`output`. An answer to a suspended run starts a successor on the retained workspace. An answer
+to a running branch takes effect in the current part. For a single suspended request, the
+request ID is optional.
 Deadlines default to 7 days and accept at most 30 days. A late answer starts the author's `timeout`
-route and exits 1 naming its successor. Reads never apply expiry. Add `--target NAME` for a target
+route and exits 1 naming the part that handled it. Reads never apply expiry. Add `--target NAME` for a target
 that advertises `openengine.request-ask/v1`. See [Ask a person](ask-a-person.md).
 
 In the browser, a request step shows its question and allowed answers. While the run waits, the

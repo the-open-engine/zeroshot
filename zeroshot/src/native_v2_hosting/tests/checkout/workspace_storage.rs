@@ -475,7 +475,7 @@ fn request_continuation(expired: bool) -> crate::native_v2_hosting::HostedReques
     }))
     .assert_value();
     let from = if expired {
-        RunResumeFrom::Expiry {}
+        RunResumeFrom::Expiry { request_id: None }
     } else {
         serde_json::from_value(
             json!({"kind":"answer","signals":{"decision":"approved"},"output":{}}),
@@ -492,6 +492,7 @@ fn request_continuation(expired: bool) -> crate::native_v2_hosting::HostedReques
 fn pending_request() -> crate::full_v1_reducer::DurableExecution {
     use crate::full_v1_reducer::*;
     DurableExecution {
+        branch: None,
         delivery_state: None,
         dispatch_position: HistoryPosition::new(1).assert_value(),
         node_instance: NodeInstanceId::new(1).assert_value(),
@@ -639,11 +640,12 @@ fn host_can_validate_shape_and_deadline_before_starting_anything() {
     };
     assert!(validate(answer.clone(), 1999).is_ok());
     assert!(validate(answer, 2000).unwrap_err().contains("expired"));
-    assert!(validate(RunResumeFrom::Expiry {}, 1999).is_err());
-    assert!(validate(RunResumeFrom::Expiry {}, 2000).is_ok());
+    assert!(validate(RunResumeFrom::Expiry { request_id: None }, 1999).is_err());
+    assert!(validate(RunResumeFrom::Expiry { request_id: None }, 2000).is_ok());
     assert!(
         validate(
             RunResumeFrom::Answer {
+                request_id: None,
                 signals: Default::default(),
                 output: json!({}),
             },
@@ -678,7 +680,7 @@ async fn accepted_host_resolution_survives_restoration_after_deadline_or_on_a_be
             "fixture must straddle the allocator's clock"
         );
         let from = if expired {
-            RunResumeFrom::Expiry {}
+            RunResumeFrom::Expiry { request_id: None }
         } else {
             serde_json::from_value(
                 json!({"kind":"answer","signals":{"decision":"approved"},"output":{}}),

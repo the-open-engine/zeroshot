@@ -270,3 +270,48 @@ async fn engine_wait_bound_and_immediate_durations_settle_without_provider_work(
         assert_eq!(harness.driver.starts("wait"), 0);
     }
 }
+
+#[tokio::test]
+async fn mixed_parallel_frontier_batches_worker_starts_in_reducer_order() {
+    let state = json!({"kind":"record","fields":{"durationMs":{"required":true,"type":{"kind":"integer"}}}});
+    let branches = vec![
+        step("a", 10000),
+        step("b", 10000),
+        wait_node(),
+        step("x", 10000),
+        step("y", 10000),
+    ];
+    let par = json!({"kind":"par","name":"parallel","state":state,"branches":branches,"join":{"kind":"all"},"promotedStatePaths":[]});
+    let plan = graph(sequence(vec![par, succeed("done")], state.clone()), state);
+    let mut harness = harness(plan, json!({"durationMs":0}), FakeDriver::default()).await;
+    let clock = AtomicU64::new(crate::native_v2_runner::current_timestamp().get() + 1);
+    harness.supervisor.ledger = Arc::new(harness.ledger.as_ref().clone().with_wall_clock(
+        Arc::new(move || {
+            UnixTimestampMillis::new(clock.fetch_add(1, Ordering::SeqCst)).assert_value()
+        }),
+    ));
+    assert!(matches!(
+        harness.supervisor.drive().await.assert_value(),
+        TerminalResult::Succeeded { .. }
+    ));
+    let tail = harness
+        .ledger
+        .snapshot_and_tail(&harness.supervisor.run_id, None)
+        .await
+        .assert_value();
+    let (order, stamps): (Vec<_>, Vec<_>) = tail
+        .events
+        .iter()
+        .filter_map(|record| {
+            if let RunEvent::NodeStarted { reference, .. } = &record.event {
+                Some((reference.node.as_str(), record.recorded_at.assert_value()))
+            } else {
+                None
+            }
+        })
+        .unzip();
+    assert_eq!(order, ["a", "b", "wait", "x", "y"]);
+    assert_eq!(stamps[0], stamps[1]);
+    assert!(stamps[1] < stamps[2] && stamps[2] < stamps[3]);
+    assert_eq!(stamps[3], stamps[4]);
+}

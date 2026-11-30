@@ -58,6 +58,50 @@ fn read(value: &Value, field: &str) -> String {
 }
 
 #[test]
+fn live_answers_add_execution_authority_inside_one_stable_checkpoint_root() {
+    let root = tempdir();
+    let files = files(root.path());
+    let owner = RunId::new("lineage");
+    let roots = || files.file_input_authority_roots(&owner);
+    let checkpoint = files.checkpoint_input_roots(&owner, true).unwrap();
+    assert!(roots().unwrap().is_empty());
+    let source = root.path().join("review.txt");
+    std::fs::write(&source, "review").unwrap();
+    for (part, key) in [("answer-1", "first"), ("answer-2", "second")] {
+        let frozen = files
+            .freeze_answer_inputs(InputAdmission {
+                run_id: &RunId::new(part),
+                owner: &owner,
+                key: &operation(key),
+                schema: &PayloadType::Filepath,
+                value: &json!("review.txt"),
+                local_root: Some(root.path()),
+            })
+            .unwrap();
+        files.materialize_file_inputs(&owner, false).unwrap();
+        let path = Path::new(frozen.value.as_str().unwrap());
+        assert!(
+            roots()
+                .unwrap()
+                .contains(&path.parent().unwrap().to_owned())
+        );
+        assert!(path.starts_with(&checkpoint[0]));
+        assert_eq!(std::fs::read(path).unwrap(), b"review");
+    }
+    assert_eq!(roots().unwrap().len(), 2);
+    assert_eq!(
+        files.checkpoint_input_roots(&owner, true).unwrap(),
+        checkpoint
+    );
+    assert!(
+        files
+            .file_input_roots(&RunId::new("other"))
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
 fn parent_relative_local_inputs_freeze_before_sources_disappear() {
     let root = tempdir();
     let files = files(root.path());

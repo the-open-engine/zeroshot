@@ -245,7 +245,14 @@ impl ClusterBackend for NativeV2PlatformController {
             .rev()
             .filter(|id| params.part_id.is_none() || *id == selected)
         {
-            match self.inbox_part(id, family.successor(id).cloned()).await {
+            match self
+                .inbox_part(
+                    id,
+                    family.successor(id).map(|next| (next, family.current())),
+                    params.request_id.as_ref(),
+                )
+                .await
+            {
                 Ok(mut request) => {
                     request.run_id = family.root().clone();
                     return Ok(request);
@@ -347,10 +354,9 @@ impl ClusterBackend for NativeV2PlatformController {
         {
             Ok(target) => target,
             Err(error) => {
-                if let Some(openengine_cluster_protocol::RunResumeFrom::Answer { output, .. }) =
-                    &params.from
-                {
-                    self.release_answer_uploads(&params.part_id, output).await;
+                if error.code != openengine_cluster_protocol::RUN_CONFLICT {
+                    self.release_answer_uploads(&params.part_id, params.from.as_ref())
+                        .await;
                 }
                 return Err(error);
             }
@@ -433,7 +439,7 @@ impl RunSubscriptionSource<RunAttachEventNotification> for AttachSource {
     }
 }
 
-fn platform_backend_error(error: NativeV2PlatformError) -> BackendError {
+pub(crate) fn platform_backend_error(error: NativeV2PlatformError) -> BackendError {
     match error {
         NativeV2PlatformError::Ledger(
             error @ RunLedgerError::AdmittedRunTooLarge {
@@ -480,6 +486,11 @@ fn platform_backend_error(error: NativeV2PlatformError) -> BackendError {
                 Some(serde_json::json!({ "runId": existing_run_id })),
             )
         }
+        NativeV2PlatformError::NeedsContinuation => BackendError::application(
+            openengine_cluster_protocol::RUN_CONFLICT,
+            error.to_string(),
+            None,
+        ),
         NativeV2PlatformError::StalePart(current) => BackendError::application(
             openengine_cluster_protocol::RUN_CONFLICT,
             format!(
