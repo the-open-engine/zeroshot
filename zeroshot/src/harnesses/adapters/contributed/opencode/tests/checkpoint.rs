@@ -48,12 +48,7 @@ async fn native_checkpoint_recalls_history_in_the_successor_workspace() {
     assert!(!checkpoint_turn(&first, first_turn).await);
     let source = session.conversation().await.assert_value();
     let id = source.metadata.id.clone();
-    assert_eq!(
-        source.files,
-        [PathBuf::from(
-            crate::native_v2_runner::conversations::OPENCODE_SESSION_EXPORT
-        )]
-    );
+    assert_eq!(source.files, [PathBuf::from(conversation::FILE)]);
     let exported = std::fs::read_to_string(source.storage.join(&source.files[0])).assert_value();
     assert!(exported.contains(memory));
     assert!(!exported.contains("checkpoint-dummy-key"));
@@ -110,12 +105,10 @@ async fn native_checkpoint_recalls_history_in_the_successor_workspace() {
 #[cfg(unix)]
 #[tokio::test]
 async fn failed_import_does_not_acknowledge_history_and_failed_export_cannot_reuse_it() {
-    use crate::native_v2_runner::conversations::{
-        ConversationMetadata, ConversationSource, OPENCODE_SESSION_EXPORT,
-    };
+    use crate::native_v2_runner::conversations::{ConversationMetadata, ConversationSource};
     let previous = tempfile::tempdir().assert_value();
     std::fs::write(
-        previous.path().join(OPENCODE_SESSION_EXPORT),
+        previous.path().join(conversation::FILE),
         r#"{"info":{"id":"ses_saved"},"messages":[]}"#,
     )
     .assert_value();
@@ -126,7 +119,7 @@ async fn failed_import_does_not_acknowledge_history_and_failed_export_cannot_reu
             usage: None,
         },
         previous.path().to_owned(),
-        vec![OPENCODE_SESSION_EXPORT.into()],
+        vec![conversation::FILE.into()],
     );
     let directory = TestDirectory::new("opencode-checkpoint-fallback");
     let script = process::script(r#"{"response":null}"#).replacen(

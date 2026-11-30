@@ -13,7 +13,10 @@ pub use registry::{HarnessDescriptor, HarnessRegistration, HarnessRegistry, Harn
 pub(crate) use contracts::ProviderAccessContract;
 
 #[cfg(test)]
-pub(crate) mod tests;
+mod tests;
+
+#[cfg(all(test, unix))]
+pub(crate) use tests::accept_memory_callback;
 
 #[cfg(all(test, unix))]
 mod live_tests;

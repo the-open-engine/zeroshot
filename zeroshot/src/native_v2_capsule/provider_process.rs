@@ -322,9 +322,17 @@ pub(crate) use impl_provider_node_session;
 
 /// Agent sessions share role admission while each adapter constructs its native session state.
 macro_rules! impl_provider_session_factory {
-    ($adapter:ty, $session:expr) => {
+    ($adapter:ty, $session:expr, $format:expr) => {
         #[async_trait::async_trait]
         impl crate::native_v2_runner::SessionFactory for $adapter {
+            fn validate_conversation(
+                &self,
+                _binding: &crate::native_v2_contract::NodeRuntimeBinding,
+                source: &crate::native_v2_runner::conversations::ConversationSource,
+            ) -> Result<(), &'static str> {
+                $format.validate(source)
+            }
+
             async fn open(
                 &self,
                 invocation: &crate::native_v2_contract::NodeInvocation,
@@ -462,7 +470,7 @@ impl ProviderSessionCore {
         state.metadata = id.and_then(|id| {
             state.layout.as_ref().map(|layout| {
                 crate::native_v2_runner::conversations::ConversationMetadata {
-                    harness: layout.harness.to_owned(),
+                    harness: layout.format.harness.to_owned(),
                     id,
                     usage,
                 }

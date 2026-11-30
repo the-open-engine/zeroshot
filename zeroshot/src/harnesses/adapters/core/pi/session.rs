@@ -62,7 +62,8 @@ pub(super) enum PiTurnAdvance {
 
 crate::native_v2_capsule::provider_process::impl_provider_session_factory!(
     PiAdapter,
-    PiSession::new()
+    PiSession::new(),
+    super::conversation::FORMAT
 );
 
 #[async_trait]

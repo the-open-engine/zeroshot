@@ -46,6 +46,10 @@ impl NodeRolePlan {
         })
     }
 
+    pub(super) fn binding(&self, node: &NodeName) -> Option<&NodeRuntimeBinding> {
+        self.nodes.get(node).map(|planned| &planned.binding)
+    }
+
     pub(super) fn resolve(
         &self,
         invocation: &NodeInvocation,

@@ -6,14 +6,14 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use openengine_cluster_protocol::{
-    CompiledGraphIr, DeclaredConnections, NodeName, NonEmptyVec, PositiveInteger, RunId, RunTitle,
-    ResolvedSource, StructuralBounds, TerminationWitness, WorkerRef,
+    CompiledGraphIr, DeclaredConnections, NodeName, NonEmptyVec, PositiveInteger, RunTitle,
+    ResolvedSource, StructuralBounds, TerminationWitness,
 };
 use serde_json::{json, Value};
 use tokio::sync::{broadcast, watch};
 
 use super::*;
-use crate::native_v2_candidate::test_support::full_graph;
+use crate::native_v2_candidate::test_support::{NodeRequestFixture, full_graph};
 use crate::worker_catalog::ReasoningEffort;
 
 impl DurableOutput {
@@ -160,33 +160,23 @@ pub(crate) fn request(run: &str, node: &str, identity: (u64, u64)) -> NodeRunReq
         .get(&NodeName::new(node).assert_value())
         .assert_value()
         .clone();
-    NodeRunRequest {
-        delivery_state: None,
-        dispatch: Default::default(),
-        invocation: NodeInvocation {
-            reference: ExecutionRef {
-                run_id: RunId::new(run),
-                node: NodeName::new(node).assert_value(),
-                node_instance: NodeInstanceId::new(node_instance).assert_value(),
-                execution: ExecutionId::new(execution).assert_value(),
-            },
-            worker: WorkerRef::new(format!("agent.{node}@1")).assert_value(),
-            instructions: Some(
-                openengine_cluster_protocol::NodeInstructions::new(format!(
-                    "{} the {node} node.",
-                    if ["left", "right", "verify", "slow_reuse", "fast_reuse"].contains(&node) {
-                        "Verify"
-                    } else {
-                        "Implement"
-                    }
-                ))
-                .assert_value(),
-            ),
-            input: Value::Null,
-            binding: binding.clone(),
-        },
-        environment: ResolvedEnvironment::exact(&binding, BTreeMap::new()).assert_value(),
+    let action = if ["left", "right", "verify", "slow_reuse", "fast_reuse"].contains(&node) {
+        "Verify"
+    } else {
+        "Implement"
+    };
+    NodeRequestFixture {
+        run_id: run,
+        node,
+        node_instance,
+        execution,
+        worker: &format!("agent.{node}@1"),
+        instructions: &format!("{action} the {node} node."),
+        input: Value::Null,
+        binding,
+        environment: BTreeMap::new(),
     }
+    .into_request()
 }
 
 pub(crate) fn node_started(
@@ -465,6 +455,7 @@ pub(crate) fn control() -> (watch::Sender<bool>, DriverControl, DurableOutput) {
     control_with_capacity(1)
 }
 
+#[cfg(any(unix, feature = "contributed-harnesses"))]
 pub(crate) fn checkpoint_control() -> (watch::Sender<bool>, DriverControl, DurableOutput) {
     let (cancel, mut control, output) = control();
     control.conversation_checkpoints = true;

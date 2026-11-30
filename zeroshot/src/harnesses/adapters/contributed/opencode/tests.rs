@@ -156,9 +156,15 @@ fn reasoning_tokens_are_counted_and_overflow_is_unknown() {
 }
 
 #[test]
-fn inline_custom_header_values_are_redacted_individually() {
-    let environment = BTreeMap::from([("OPENCODE_CONFIG_CONTENT".to_owned(),
-        json!({"provider":{"anthropic":{"options":{"headers":{"x-api-key":"header-secret","x-custom-auth":"custom-secret"}}}}}).to_string())]);
+fn inline_jsonc_header_values_are_redacted_individually() {
+    let environment = BTreeMap::from([(
+        "OPENCODE_CONFIG_CONTENT".to_owned(),
+        r#"{"providers":{"anthropic":{"settings":{"headers":{
+            // Header values must also be redacted in native JSONC configurations.
+            "x-api-key":"header-secret","x-custom-auth":"custom-secret",
+        }}}}}"#
+            .to_owned(),
+    )]);
     let secrets = command::configuration_secrets(&environment);
     assert!(secrets.contains(&"header-secret".to_owned()));
     assert!(secrets.contains(&"custom-secret".to_owned()));

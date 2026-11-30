@@ -1284,8 +1284,9 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   with the same Restic paths across checkpoints, never inside execution seeds, ledgers or workspace
   exports. A complete conversation (identifier, files and Codex cumulative usage baseline) is capped
   at 1 GiB; capture/restore failures use a new conversation and a node-naming system log. Pending
-  restored conversations survive checkpoints before their next turn. Adapters own filename selection
-  and relocation; shared code bounds copies, rejects unsafe names and restores only those files.
+  restored conversations survive checkpoints before their next turn. The admitted adapter checks
+  whether it still accepts the saved format before those files can reach another checkpoint.
+  Adapters own filename selection and relocation. Shared code bounds copies and rejects unsafe names.
   Pi's relocation writes a restored session's header line again with the successor workspace,
   inside the private stage, because Pi finds a session ID only among the sessions of its working
   directory; a first line that is no such header fails the restore.

@@ -15,7 +15,6 @@ mod operation;
 pub(crate) use operation::ConversationIo;
 
 pub const MAX_CONVERSATION_BYTES: u64 = 1024 * 1024 * 1024;
-pub(crate) const OPENCODE_SESSION_EXPORT: &str = "zeroshot-session.json";
 const MAX_FILES: usize = 65_536;
 const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -97,13 +96,6 @@ impl ConversationFiles {
                     .ok_or("conversation contains an unsafe stored name")
             })
             .collect::<Result<Vec<_>, _>>()?;
-        // Older OpenCode checkpoints stored a profile database, possibly including credentials.
-        // Reject them here so even an unvisited node cannot carry one through another checkpoint.
-        if manifest.metadata.harness == "opencode"
-            && files.as_slice() != [Path::new(OPENCODE_SESSION_EXPORT)]
-        {
-            return Err("checkpoint has no portable OpenCode session export");
-        }
         validate_files(&directory.join("files"), &files, &ConversationIo::default())?;
         Ok(ConversationSource {
             metadata: manifest.metadata,
@@ -406,10 +398,33 @@ fn copy_files(
     operation.check()
 }
 
+/// Stable adapter-owned identity and acceptance rules for a saved conversation.
+#[derive(Clone, Copy)]
+pub(crate) struct ConversationFormat {
+    pub(crate) harness: &'static str,
+    pub(crate) check: fn(&ConversationSource) -> Result<(), &'static str>,
+}
+
+impl ConversationFormat {
+    pub(crate) const fn new(harness: &'static str) -> Self {
+        Self {
+            harness,
+            check: |_| Ok(()),
+        }
+    }
+
+    pub(crate) fn validate(&self, source: &ConversationSource) -> Result<(), &'static str> {
+        if source.metadata.harness != self.harness || !valid_id(&source.metadata.id) {
+            return Err("checkpoint conversation belongs to a different provider layout");
+        }
+        (self.check)(source)
+    }
+}
+
 /// Pure provider layout: select only files belonging to the supplied conversation identifier.
 #[derive(Clone)]
 pub(crate) struct ConversationLayout {
-    pub(crate) harness: &'static str,
+    pub(crate) format: ConversationFormat,
     pub(crate) storage: PathBuf,
     pub(crate) select: fn(&Path, &str) -> io::Result<Vec<PathBuf>>,
     /// Set by an adapter whose provider records the working directory inside its files.
@@ -460,13 +475,6 @@ struct ConversationRestore<'a> {
 }
 
 impl ConversationLayout {
-    fn validate_metadata(&self, metadata: &ConversationMetadata) -> Result<(), &'static str> {
-        if self.harness == "codex" && metadata.usage.is_none() {
-            return Err("Codex cumulative usage baseline is unavailable for the checkpoint turn");
-        }
-        Ok(())
-    }
-
     #[cfg(test)]
     pub(crate) fn capture(
         &self,
@@ -481,13 +489,13 @@ impl ConversationLayout {
         private_home: Option<PathBuf>,
     ) -> Result<ConversationSource, &'static str> {
         check_storage(&self.storage, private_home.as_deref())?;
-        self.validate_metadata(&metadata)?;
         if !valid_id(&metadata.id) {
             return Err("provider conversation identifier is invalid");
         }
         let files = (self.select)(&self.storage, &metadata.id)
             .map_err(|_| "provider conversation layout cannot be captured")?;
         let mut source = ConversationSource::new(metadata, self.storage.clone(), files);
+        self.format.validate(&source)?;
         source.private_home = private_home;
         Ok(source)
     }
@@ -536,10 +544,7 @@ impl ConversationLayout {
             operation,
         } = request;
         operation.check()?;
-        self.validate_metadata(&source.metadata)?;
-        if source.metadata.harness != self.harness || !valid_id(&source.metadata.id) {
-            return Err("checkpoint conversation belongs to a different provider layout");
-        }
+        self.format.validate(source)?;
         check_storage(&self.storage, private_home)?;
         check_storage(&source.storage, source.private_home.as_deref())?;
         validate_files(&source.storage, &source.files, operation)?;

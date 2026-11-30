@@ -1,34 +1,17 @@
 //! Checkpoint payloads cross allocation boundaries without a provider process or root supervisor.
 use super::*;
-use crate::full_v1_reducer::{
-    DurableExecution, DurableExecutionState, HistoryPosition, StructuralOccurrence,
-};
+use crate::full_v1_reducer::DurableExecution;
 use crate::native_v2_candidate::test_support::NodeRequestFixture;
-use crate::native_v2_contract::{ExecutionId, NodeInstanceId};
+use crate::native_v2_contract::NodeInstanceId;
 use crate::native_v2_runner::{NativeNodeRunner, NodeRunner};
 use crate::native_v2_runner::conversations::test_support::{Provider, ID, CONTENT};
 use crate::native_v2_supervisor::checkpoints::RunCheckpointStore;
 
 fn history() -> Vec<DurableExecution> {
-    vec![DurableExecution {
-        delivery_state: None,
-        dispatch_position: HistoryPosition::new(1).assert_value(),
-        node_instance: NodeInstanceId::new(1).assert_value(),
-        execution: ExecutionId::new(1).assert_value(),
-        occurrence: StructuralOccurrence {
-            node: NodeName::new("work").assert_value(),
-            map_indices: Vec::new(),
-        },
-        attempt: openengine_cluster_protocol::PositiveInteger::new(1).assert_value(),
-        input: Value::Null,
-        state: DurableExecutionState::Settled {
-            position: HistoryPosition::new(2).assert_value(),
-            outcome: openengine_cluster_protocol::WorkerOutcome::Verified {
-                output: Value::Null,
-                artifacts: Vec::new(),
-            },
-        },
-    }]
+    crate::native_v2_runner::conversations::test_support::history(
+        "work",
+        NodeInstanceId::new(1).assert_value(),
+    )
 }
 
 async fn turn(

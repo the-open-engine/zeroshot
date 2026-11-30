@@ -206,6 +206,16 @@ pub use crate::active_memory::postmortem::{
 /// Returned error details enter user logs; implementations must redact owned credentials.
 #[async_trait]
 pub trait SessionFactory: Send + Sync {
+    /// Validate saved material before it can be carried into another checkpoint, even when the
+    /// node is never visited. Custom factories keep ownership of their existing opaque formats.
+    fn validate_conversation(
+        &self,
+        _binding: &NodeRuntimeBinding,
+        _source: &conversations::ConversationSource,
+    ) -> Result<(), &'static str> {
+        Ok(())
+    }
+
     async fn open(
         &self,
         invocation: &NodeInvocation,
@@ -300,7 +310,7 @@ struct DeliveryPublication {
 
 #[derive(Clone)]
 pub struct DriverControl {
-    pub(crate) conversation_checkpoints: bool,
+    conversation_checkpoints: bool,
     restored_conversation: Arc<AtomicBool>,
     delivery_publication: Arc<Mutex<DeliveryPublication>>,
     delivery_state: Option<crate::native_v2_contract::DeliveryCheckpoint>,
@@ -696,7 +706,10 @@ impl NodeRunner for NativeNodeRunner {
         history: &[crate::full_v1_reducer::DurableExecution],
         files: Option<conversations::ConversationFiles>,
     ) {
-        let receipts = self.sessions.restore_conversations(history, files).await;
+        let receipts = self
+            .sessions
+            .restore_conversations(&self.roles, history, files)
+            .await;
         if let Some(hooks) = self.driver.delivery_hooks() {
             for (instance, receipts) in receipts {
                 hooks.restore_steers(instance.get(), receipts);

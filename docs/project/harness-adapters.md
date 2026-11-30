@@ -190,9 +190,12 @@ must cover forwarding, isolation, reuse and rejection for every registered adapt
 
 ## Conversations in checkpoints
 
-Adapters select only the files belonging to a conversation identifier and name their destination
-under the successor's provider session storage. They never split, redact or pack transcripts, and
-change one only where the provider records its working directory inside it.
+Adapters select the files belonging to a conversation identifier and name their destination under
+the successor's provider session storage. Before carrying an unvisited conversation into another
+checkpoint, the runner calls the admitted adapter's `SessionFactory::validate_conversation`.
+The default accepts a custom factory's existing format. Adapters never
+split, redact or pack transcripts, and change one only where the provider records its working
+directory inside it.
 Capture includes the identifier and Codex's cumulative usage baseline as one complete unit, bounded
 at 1 GiB. Shared checkpoint code copies raw files beside `workspace` into the lineage's deduplicating
 repository and rejects absolute, escaping or symlink names. Checkpoint deletion removes this data.

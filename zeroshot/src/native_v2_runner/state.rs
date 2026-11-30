@@ -237,6 +237,7 @@ pub(super) struct SessionCheckout<'a> {
 impl SessionPool {
     pub(super) async fn restore_conversations(
         &self,
+        plan: &NodeRolePlan,
         history: &[crate::full_v1_reducer::DurableExecution],
         files: Option<conversations::ConversationFiles>,
     ) -> BTreeMap<NodeInstanceId, conversations::SteeringReceipts> {
@@ -253,7 +254,17 @@ impl SessionPool {
                 let source = files
                     .as_ref()
                     .ok_or("checkpoint has no conversation")
-                    .and_then(|files| files.conversation(execution.node_instance, &node));
+                    .and_then(|files| files.conversation(execution.node_instance, &node))
+                    .and_then(|source| {
+                        let binding = plan
+                            .binding(&node)
+                            .filter(|binding| {
+                                session_scope(binding).ok() == Some(SessionScope::NodeInstance)
+                            })
+                            .ok_or("node has no reusable provider conversation")?;
+                        self.factory.validate_conversation(binding, &source)?;
+                        Ok(source)
+                    });
                 (node, source)
             });
         }

@@ -321,7 +321,8 @@ crate::native_v2_capsule::provider_process::impl_provider_session_factory!(
         core: ProviderSessionCore::new(),
         id: Mutex::new(None),
         login: Mutex::default()
-    }
+    },
+    conversation::FORMAT
 );
 
 #[async_trait]

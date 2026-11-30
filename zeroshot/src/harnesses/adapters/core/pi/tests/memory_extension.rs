@@ -28,7 +28,7 @@ fn broker(capability: &Path, replies: Vec<String>) -> std::thread::JoinHandle<Ve
     .assert_value();
     std::thread::spawn(move || {
         let answer = |reply: String| {
-            let mut stream = crate::harnesses::tests::accept_memory_callback(&listener);
+            let mut stream = crate::harnesses::accept_memory_callback(&listener);
             let mut header = [0; 4];
             stream.read_exact(&mut header).assert_value();
             let mut body = vec![0; u32::from_be_bytes(header) as usize];

@@ -11,7 +11,7 @@ use crate::native_v2_capsule::provider_process::{
 };
 use crate::native_v2_contract::{NodeRuntimeBinding, SessionScope};
 use crate::native_v2_runner::conversations::{
-    ConversationLayout, MAX_CONVERSATION_BYTES, OPENCODE_SESSION_EXPORT as FILE, valid_id,
+    ConversationFormat, ConversationLayout, MAX_CONVERSATION_BYTES, valid_id,
 };
 use crate::native_v2_runner::{LiveOutput, LiveOutputStream, NodeRunnerError};
 
@@ -19,9 +19,20 @@ use super::{OpenCodeSession, store};
 
 const TRANSFER_FAILED: &str = "OpenCode native conversation transfer failed";
 
+pub(super) const FILE: &str = "zeroshot-session.json";
+// Earlier profiles stored credentials and transcripts in one database.
+pub(super) const FORMAT: ConversationFormat = ConversationFormat {
+    harness: "opencode",
+    check: |source| {
+        (source.files.as_slice() == [Path::new(FILE)])
+            .then_some(())
+            .ok_or("checkpoint has no portable OpenCode session export")
+    },
+};
+
 pub(super) fn layout(home: &Path) -> ConversationLayout {
     ConversationLayout {
-        harness: "opencode",
+        format: FORMAT,
         storage: home.to_owned(),
         select: |root, _| match std::fs::symlink_metadata(root.join(FILE)) {
             Ok(info) if info.is_file() => Ok(vec![PathBuf::from(FILE)]),

@@ -36,12 +36,7 @@ async fn turn(
     next: bool,
     restored: Option<crate::native_v2_runner::conversations::ConversationSource>,
 ) -> (Arc<dyn crate::native_v2_runner::NodeSession>, Value) {
-    let mut binding = settings.binding(&HarnessRegistry::local(), SessionScope::NodeInstance);
-    if settings.lane.harness_name() != "opencode"
-        && let crate::native_v2_contract::NodeRuntimeBinding::Agent { effort, .. } = &mut binding
-    {
-        *effort = Some(crate::worker_catalog::ReasoningEffort::Medium);
-    }
+    let binding = settings.binding(&HarnessRegistry::local(), SessionScope::NodeInstance);
     let instructions = concat!(
         "On EVERY invocation, including a continued conversation, your first action must be a NEW ",
         "native shell call: `if test -e secret-word; then printf 'NEW_WORD\\n'; ",
@@ -182,25 +177,9 @@ async fn checkpoint_conversation_live_contract() {
         .assert_value();
     let adapter = configured_adapter(&settings, second.join("runtime"));
     let (session, output) = turn(&adapter, &settings, true, Some(restored)).await;
-    let recalled = output.as_str().is_some_and(|output| output.contains(&word));
-    let evidence = directory.path().with_extension("failed");
-    if !recalled {
-        // The native turn has stopped. Copy before close removes private session homes.
-        crate::native_v2_capsule::provider_process::copy_workspace_entry(
-            directory.path(),
-            &evidence,
-        )
-        .assert_value_with("retain native recall evidence");
-        crate::native_v2_capsule::provider_process::copy_workspace_entry(
-            files.directory(),
-            &evidence.join("checkpoint"),
-        )
-        .assert_value_with("retain the captured conversation");
-    }
     session.close().await;
     assert!(
-        recalled,
-        "the continued provider must recall the first-turn-only fact: {output}; evidence retained at {}",
-        evidence.display()
+        output.as_str().is_some_and(|output| output.contains(&word)),
+        "the continued provider must recall the first-turn-only fact: {output}"
     );
 }

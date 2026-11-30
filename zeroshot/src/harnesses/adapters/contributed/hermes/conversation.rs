@@ -1,10 +1,12 @@
 use std::io;
 use std::path::{Path, PathBuf};
-use crate::native_v2_runner::conversations::{ConversationLayout};
+use crate::native_v2_runner::conversations::{ConversationFormat, ConversationLayout};
+
+pub(super) const FORMAT: ConversationFormat = ConversationFormat::new("hermes");
 
 pub(super) fn layout(home: &Path) -> ConversationLayout {
     ConversationLayout {
-        harness: "hermes",
+        format: FORMAT,
         storage: home.to_owned(),
         select,
         relocate: None,

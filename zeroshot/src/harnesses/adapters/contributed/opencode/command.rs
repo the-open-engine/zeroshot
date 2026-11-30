@@ -452,13 +452,8 @@ fn inline_parse_options() -> jsonc_parser::ParseOptions {
 
 pub(super) fn configuration_secrets(environment: &BTreeMap<String, String>) -> Vec<String> {
     let mut values = Vec::new();
-    for name in ["OPENCODE_CONFIG_CONTENT"] {
-        if let Some(value) = environment
-            .get(name)
-            .and_then(|value| serde_json::from_str::<Value>(value).ok())
-        {
-            collect_configuration_secrets(&value, &mut values, false);
-        }
+    if let Ok(value) = inline_configuration(environment) {
+        collect_configuration_secrets(&value, &mut values, false);
     }
     values
 }

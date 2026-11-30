@@ -181,7 +181,8 @@ impl_provider_node_session!(CodexSession);
 
 crate::native_v2_capsule::provider_process::impl_provider_session_factory!(
     NativeV2CodexAdapter,
-    CodexSession::new()
+    CodexSession::new(),
+    super::conversation::FORMAT
 );
 
 #[async_trait]
