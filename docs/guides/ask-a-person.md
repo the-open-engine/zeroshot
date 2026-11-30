@@ -482,5 +482,7 @@ connection authorization as `resume`; `--forward-gh-token` has the same meaning.
 routes use the separate `hosted_inbox` extension (`openengine.hosted-inbox/v1`). A target without
 those routes refuses inbox reads. Vector reads still require only `openengine.run-vectors/v1`.
 
-The Python SDK exposes `Client.inbox(after, limit)`, `Run.request(request_id=...)` and `Run.answer(answer, request_id=...)`;
+The Python SDK exposes `Client.inbox(after, limit)`, `Run.request(request_id=...)` and `Run.answer(answer, request_id=...)`.
+An addressed answer follows the request across parts unless you pass `part_id` or select a part on the run handle.
+If the successor is still preparing after 30 seconds, retry the answer with the same staged file references.
 `RunStatus.request` carries the question. See the [Python SDK guide](python-sdk.md).

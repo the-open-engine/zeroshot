@@ -82,7 +82,9 @@ impl LocalCliBackend {
             return Err(NativeV2CliError::Remote {
                 code: openengine_cluster_protocol::RUN_CONFLICT.into(),
                 message: "request needs a suspended continuation".into(),
-                details: None,
+                details: Some(
+                    serde_json::json!({"reason": openengine_cluster_protocol::SUSPENDED_CONTINUATION_REQUIRED}),
+                ),
             });
         }
         result

@@ -489,7 +489,9 @@ pub(crate) fn platform_backend_error(error: NativeV2PlatformError) -> BackendErr
         NativeV2PlatformError::NeedsContinuation => BackendError::application(
             openengine_cluster_protocol::RUN_CONFLICT,
             error.to_string(),
-            None,
+            Some(
+                serde_json::json!({"reason": openengine_cluster_protocol::SUSPENDED_CONTINUATION_REQUIRED}),
+            ),
         ),
         NativeV2PlatformError::StalePart(current) => BackendError::application(
             openengine_cluster_protocol::RUN_CONFLICT,

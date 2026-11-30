@@ -12,15 +12,22 @@ pub struct StagedInputBinding {
 }
 
 impl WorkspaceFiles {
-    /// Export the active bindings for one owner. Every source must be portable and staged.
-    pub fn staged_input_bindings(&self, owner: &RunId) -> io::Result<Vec<StagedInputBinding>> {
+    /// Export one owner's active bindings, omitting keys the host restores independently.
+    /// Only the remaining keys require staged sources and pin verification.
+    pub fn staged_input_bindings(
+        &self,
+        owner: &RunId,
+        excluded: &std::collections::BTreeSet<IdempotencyKey>,
+    ) -> io::Result<Vec<StagedInputBinding>> {
         let (directory, _lock) = self.lock_input_directory()?;
         let mut bindings = Vec::new();
         for name in directory.entries()? {
             let Some(manifest) = active_manifest(&directory, &name?, owner)? else {
                 continue;
             };
-            bindings.push(self.staged_binding(manifest)?);
+            if !excluded.contains(&manifest.key) {
+                bindings.push(self.staged_binding(manifest)?);
+            }
         }
         bindings.sort_by(|a, b| a.key.cmp(&b.key));
         Ok(bindings)

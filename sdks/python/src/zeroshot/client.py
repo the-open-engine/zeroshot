@@ -1227,7 +1227,8 @@ class Run:
         """Answer a request and continue its branch.
 
         Args:
-            part_id: Require this part to be current. Defaults to the observed part.
+            part_id: Require this part to be current. An addressed answer on a logical run
+                follows the request across parts. A serial answer guards the observed part.
             request_id: Select the waiting branch by its inbox request ID.
             answer: Complete verifier result with signals and output matching the request.
 
@@ -1235,6 +1236,11 @@ class Run:
             A handle with the same logical ID and the part processing the answer.
             Invalid, repeated and late answers raise the CLI error.
         """
+        expected_part = (
+            self.part_id
+            if request_id is not None and part_id is None
+            else self._expected_part(part_id)
+        )
         await self._client._ready()
         with tempfile.TemporaryDirectory(prefix="zeroshot-python-answer-") as directory:
             path = _write_json(Path(directory) / "answer.json", answer)
@@ -1243,7 +1249,7 @@ class Run:
                     "answer",
                     self.id,
                     *(["--request-id", request_id] if request_id is not None else []),
-                    *_part_arguments(self._expected_part(part_id)),
+                    *_part_arguments(expected_part),
                     "--input",
                     str(path),
                     *self._client._route_arguments(),

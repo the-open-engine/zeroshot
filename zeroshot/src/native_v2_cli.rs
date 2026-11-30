@@ -1110,7 +1110,7 @@ impl NativeV2CliError {
         else {
             return None;
         };
-        if code != openengine_cluster_protocol::RUN_CONFLICT {
+        if !code.eq_ignore_ascii_case(openengine_cluster_protocol::RUN_CONFLICT) {
             return None;
         }
         details.get("currentPartId")?.as_str()

@@ -437,7 +437,7 @@ impl ProductionCapsuleAllocator {
         };
         let checkpoints = if let Some(storage) = &self.config.workspace_storage {
             storage
-                .prepare(HostedWorkspaceRequest {
+                .reopen(HostedWorkspaceRequest {
                     run_id,
                     workspace: &workspace,
                     checkpoint_directory: &directory,

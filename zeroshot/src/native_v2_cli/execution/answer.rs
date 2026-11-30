@@ -1,5 +1,8 @@
 //! Addressed and serial answers share resume preflight and select one request owner.
 use super::*;
+use std::time::Duration;
+
+const REQUEST_PREPARING: &str = "request_preparing";
 
 pub(super) async fn execute_answer<B: NativeV2CliBackend, S: DetachSignal, W: Write>(
     command: (
@@ -12,22 +15,9 @@ pub(super) async fn execute_answer<B: NativeV2CliBackend, S: DetachSignal, W: Wr
     signal: &mut S,
     output: &mut W,
 ) -> Result<CliOutcome, NativeV2CliError> {
-    let (mut run, input, forward_github_token, request_id) = command;
+    let (run, input, forward_github_token, request_id) = command;
     let selector = run.clone();
-    let part = answer_part(context.backend, &run, request_id.is_some()).await;
     let answer = read_request_answer(&input);
-    run.part_id = Some(match part {
-        Ok(part) => part,
-        Err(error) => {
-            if let Ok(openengine_cluster_protocol::RunResumeFrom::Answer { output, .. }) = &answer {
-                let _ = context
-                    .backend
-                    .release_rejected_answer_uploads(&run, request_id.as_ref(), output)
-                    .await;
-            }
-            return Err(error);
-        }
-    });
     let (mut from, input_error) = match answer {
         Ok(from) => (from, None),
         Err(error) => (
@@ -55,12 +45,12 @@ pub(super) async fn execute_answer<B: NativeV2CliBackend, S: DetachSignal, W: Wr
     };
     let mut submission = AnswerSubmission { selector, command };
     let mut result = submission.submit(context, signal, output).await;
-    explain_answer_file(input_error, &mut result);
-    if result.is_err()
-        && let Some(openengine_cluster_protocol::RunResumeFrom::Answer {
-            output: answer_output,
-            ..
-        }) = &submission.command.from
+    if result.as_ref().is_err_and(|error| {
+        !(request_id.is_some() && submission.retryable(error)) && definitive_rejection(error)
+    }) && let Some(openengine_cluster_protocol::RunResumeFrom::Answer {
+        output: answer_output,
+        ..
+    }) = &submission.command.from
     {
         let _ = context
             .backend
@@ -71,6 +61,7 @@ pub(super) async fn execute_answer<B: NativeV2CliBackend, S: DetachSignal, W: Wr
             )
             .await;
     }
+    explain_answer_file(input_error, &mut result);
     result
 }
 
@@ -87,37 +78,86 @@ impl AnswerSubmission {
         signal: &mut S,
         output: &mut W,
     ) -> Result<CliOutcome, NativeV2CliError> {
-        let command = &mut self.command;
-        let targeted = command
+        let targeted = self
+            .command
             .from
             .as_ref()
             .and_then(|from| from.request_id())
             .is_some();
-        let mut retried_suspension = None;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        let mut delay = Duration::from_millis(50);
         loop {
-            let result = execute_resume(command.clone(), context, signal, output).await;
-            let Err(error) = &result else {
-                break result;
-            };
-            if !targeted {
-                break result;
-            }
-            let next =
-                match next_answer_attempt(context.backend, &self.selector, &command.run, error)
-                    .await
-                {
-                    Ok(Some(part)) => part,
-                    Ok(None) => break result,
-                    Err(error) => break Err(error),
-                };
-            if command.run.part_id.as_ref() == Some(&next) {
-                if retried_suspension.as_ref() == Some(&next) {
-                    break result;
+            let result = match answer_part(context.backend, &self.selector, targeted).await {
+                Ok(part) => {
+                    self.command.run.part_id = Some(part);
+                    execute_resume(self.command.clone(), context, signal, output).await
                 }
-                retried_suspension = Some(next.clone());
+                Err(error) => Err(error),
+            };
+            let Err(error) = &result else { return result };
+            if !targeted || !self.retryable(error) || tokio::time::Instant::now() + delay > deadline
+            {
+                return result;
             }
-            command.run.part_id = Some(next);
+            tokio::time::sleep(delay).await;
+            delay = (delay * 2).min(Duration::from_secs(1));
         }
+    }
+
+    fn retryable(&self, error: &NativeV2CliError) -> bool {
+        if let Some(current) = error.conflicting_part() {
+            return self.selector.part_id.is_none()
+                && self
+                    .command
+                    .run
+                    .part_id
+                    .as_ref()
+                    .is_none_or(|part| part.as_str() != current);
+        }
+        matches!(error, NativeV2CliError::Remote { code, .. } if code == REQUEST_PREPARING)
+            || needs_continuation(error)
+    }
+}
+
+fn needs_continuation(error: &NativeV2CliError) -> bool {
+    let NativeV2CliError::Remote {
+        code,
+        message,
+        details,
+    } = error
+    else {
+        return false;
+    };
+    if !code.eq_ignore_ascii_case(openengine_cluster_protocol::RUN_CONFLICT) {
+        return false;
+    }
+    match details.as_ref().and_then(|value| value.get("reason")) {
+        Some(reason) => reason == openengine_cluster_protocol::SUSPENDED_CONTINUATION_REQUIRED,
+        // Older controllers returned this specific conflict without a reason.
+        None => message == "request needs a suspended continuation",
+    }
+}
+
+/// A transport failure or temporary refusal can leave an answer available for another attempt.
+fn definitive_rejection(error: &NativeV2CliError) -> bool {
+    match error {
+        NativeV2CliError::Usage(_) | NativeV2CliError::RunNotFound { .. } => true,
+        NativeV2CliError::Remote { code, details, .. } => {
+            match details
+                .as_ref()
+                .and_then(|details| details.get("httpStatus"))
+                .and_then(serde_json::Value::as_u64)
+            {
+                Some(status) => (400..500).contains(&status) && !matches!(status, 408 | 429),
+                None => {
+                    code.eq_ignore_ascii_case(openengine_cluster_protocol::RUN_CONFLICT)
+                        || code.eq_ignore_ascii_case(openengine_cluster_protocol::NOT_FOUND)
+                        || code.eq_ignore_ascii_case("invalid_request")
+                        || code == openengine_cluster_protocol::SCHEMA_VIOLATION
+                }
+            }
+        }
+        _ => false,
     }
 }
 
@@ -139,32 +179,6 @@ fn explain_answer_file(
     }
 }
 
-/// A suspended part needs one fresh credential preflight. An unpinned answer can also
-/// follow its question through a successor published by a concurrent sibling answer.
-async fn next_answer_attempt<B: NativeV2CliBackend>(
-    backend: &B,
-    selector: &RunSelector,
-    attempted: &RunSelector,
-    error: &NativeV2CliError,
-) -> Result<Option<RunId>, NativeV2CliError> {
-    if let Some(current) = error.conflicting_part() {
-        if selector.part_id.is_some()
-            || attempted.part_id.as_ref().map(RunId::as_str) == Some(current)
-        {
-            return Ok(None);
-        }
-        let next = answer_part(backend, selector, true).await?;
-        return Ok((Some(&next) != attempted.part_id.as_ref()).then_some(next));
-    }
-    let needs_successor = matches!(error, NativeV2CliError::Remote { code, message, .. }
-        if code == openengine_cluster_protocol::RUN_CONFLICT && message == "request needs a suspended continuation");
-    Ok(if needs_successor {
-        attempted.part_id.clone()
-    } else {
-        None
-    })
-}
-
 async fn answer_part<B: NativeV2CliBackend>(
     backend: &B,
     run: &RunSelector,
@@ -173,10 +187,22 @@ async fn answer_part<B: NativeV2CliBackend>(
     backend.validate_request_ask(run.target.as_deref()).await?;
     let status = answer_status(backend, run).await?;
     if targeted
-        && matches!(status.status, CliRunStatus::Target(RunStatus::Admitted {}))
+        && matches!(
+            status.status,
+            CliRunStatus::Queued(_) | CliRunStatus::Target(RunStatus::Admitted {})
+        )
         && status.workspace_recovery.resumed_from.is_some()
     {
-        return await_request_continuation(backend, run).await;
+        if status.controller.is_some() {
+            return Err(NativeV2CliError::Target(
+                "request continuation is unavailable".into(),
+            ));
+        }
+        return Err(NativeV2CliError::Remote {
+            code: REQUEST_PREPARING.into(),
+            message: "request continuation is preparing; retry this answer".into(),
+            details: None,
+        });
     }
     if targeted
         && matches!(
@@ -236,31 +262,6 @@ async fn answer_status<B: NativeV2CliBackend>(
         )));
     }
     Ok(status)
-}
-
-async fn await_request_continuation<B: NativeV2CliBackend>(
-    backend: &B,
-    run: &RunSelector,
-) -> Result<RunId, NativeV2CliError> {
-    // The first successor status can precede restoration of its pending questions. Read current
-    // snapshots until it starts; opening a watch at this cursor would replay inherited history.
-    let mut delay = std::time::Duration::from_millis(50);
-    loop {
-        tokio::time::sleep(delay).await;
-        let status = answer_status(backend, run).await?;
-        match status.status {
-            CliRunStatus::Target(RunStatus::Admitted {}) if status.controller.is_none() => {
-                delay = (delay * 2).min(std::time::Duration::from_secs(1));
-            }
-            CliRunStatus::Target(
-                RunStatus::Running {
-                    graph_result: None, ..
-                }
-                | RunStatus::Suspended { .. },
-            ) => return Ok(status.part_id),
-            _ => return Err(request_error("request continuation is unavailable")),
-        }
-    }
 }
 
 fn read_request_answer(

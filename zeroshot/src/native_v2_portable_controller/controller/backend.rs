@@ -95,10 +95,8 @@ impl ClusterBackend for PortableRunController {
             .await
             .map_err(crate::native_v2_platform::platform_backend_error)?
             .ok_or_else(|| {
-                BackendError::application(
-                    RUN_CONFLICT,
-                    "request needs a suspended continuation",
-                    None,
+                crate::native_v2_platform::platform_backend_error(
+                    crate::native_v2_platform::NativeV2PlatformError::NeedsContinuation,
                 )
             })
     }

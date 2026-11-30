@@ -68,13 +68,22 @@ pub trait HostedWorkspaceStorage: Send + Sync {
         state: &crate::native_v2_contract::DeliveryCheckpoint,
     ) -> Result<(), CheckpointError>;
 
-    /// The same run may be prepared again during controller-startup replay of a committed
-    /// file publication. Return its existing checkpoint authority without scheduling agents;
-    /// the controller supplies the frozen ledger history and vectors to `suspend`.
+    /// Prepare a new allocation, restoring its selected workspace and complete execution seed.
+    /// Startup may be retried before the supervisor records that seed.
     async fn prepare(
         &self,
         request: HostedWorkspaceRequest<'_>,
     ) -> Result<HostedWorkspace, CheckpointError>;
+
+    /// Reopen a quiesced part to finish a checkpoint barrier after controller loss. Preserve its
+    /// existing workspace bytes. The controller supplies the frozen ledger history and vectors;
+    /// it uses only the returned checkpoint store. Override this if preparation restores bytes.
+    async fn reopen(
+        &self,
+        request: HostedWorkspaceRequest<'_>,
+    ) -> Result<HostedWorkspace, CheckpointError> {
+        self.prepare(request).await
+    }
 }
 
 /// Host-accepted resolution paired with the request checkpoint's pending history.

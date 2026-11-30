@@ -48,6 +48,22 @@ impl HostedWorkspaceStorage for ExternalStorage {
             request.workspace.join("restored.txt"),
             b"durable platform bytes",
         )?;
+        self.checkpoint_authority(request)
+    }
+
+    async fn reopen(
+        &self,
+        request: HostedWorkspaceRequest<'_>,
+    ) -> Result<HostedWorkspace, CheckpointError> {
+        self.checkpoint_authority(request)
+    }
+}
+
+impl ExternalStorage {
+    fn checkpoint_authority(
+        &self,
+        request: HostedWorkspaceRequest<'_>,
+    ) -> Result<HostedWorkspace, CheckpointError> {
         Ok(HostedWorkspace {
             resumed_from: self.resumed_from.clone(),
             vector_seed: self.vectors.clone(),
@@ -81,6 +97,43 @@ impl HostedWorkspaceStorage for ExternalStorage {
             delivery_run_id: Some(RunId::new("original-cloud-delivery")),
         })
     }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn recovering_a_parked_hosted_part_preserves_its_post_allocation_workspace() {
+    use crate::v2_run_ledger::{CreateRun, RunLedger, sqlite::SqliteRunLedger};
+    use openengine_cluster_protocol::{IdempotencyKey, Sha256Digest};
+    let fixture =
+        CheckoutFixture::with_workspace_storage("", Some(Arc::new(ExternalStorage::default())))
+            .await;
+    let capsule = fixture.allocate().await.assert_value();
+    let file = fixture
+        .allocator
+        .run_path(&fixture.run_id)
+        .join("workspace/restored.txt");
+    fs::write(&file, b"writer output after restore").assert_value();
+    let ledger = SqliteRunLedger::open(fixture.root.child("ledger.sqlite")).assert_value();
+    let run = ledger
+        .create_or_get(CreateRun {
+            run_id: fixture.run_id.clone(),
+            submission_key: IdempotencyKey::new("parked").assert_value(),
+            submission_digest: Sha256Digest::new("a".repeat(64)).assert_value(),
+            admitted: fixture.admitted.clone(),
+        })
+        .await
+        .assert_value();
+    fixture
+        .allocator
+        .recover_parked_checkpoints(run.stored())
+        .await
+        .assert_value()
+        .assert_value();
+    assert_eq!(
+        fs::read(file).assert_value(),
+        b"writer output after restore"
+    );
+    drop(capsule);
 }
 
 // Capsule allocation transfers hosted workspace ownership through the Linux boundary.

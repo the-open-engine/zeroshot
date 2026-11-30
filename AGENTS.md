@@ -899,6 +899,13 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   successor. Request, answer and expiry vectors retain full content through show and inheritance;
   bounded list summaries omit text, schemas and answers. Inbox reads resolve the selected request vector by ID, including inherited open questions,
   and never apply expiry. Pending pages follow current parts only and include running branches.
+  An unpinned addressed answer follows its request through a sibling's handoff. Native and hosted
+  conflicts identify the new head with `currentPartId`, or require successor preflight with
+  `reason: suspended_continuation_required`. Preparation retries have a 30-second window and
+  retain staged inputs for a later retry if the outcome is uncertain.
+  Hosted workspace storage restores the complete seed on every allocation attempt via `prepare`.
+  Startup recovery of a quiesced branch uses `reopen` to preserve the part's workspace bytes while
+  the controller supplies committed history and vectors.
   Inbox show preserves the original request and successor link while the successor starts,
   until its answer or expiry vector is readable.
   Pending inbox pages use the durable suspension's request projection, apply cursors before reads,

@@ -654,6 +654,43 @@ async fn inherited_answer_stops_when_the_preparing_controller_is_unavailable() {
             .to_string()
             .contains("request continuation is unavailable")
     );
-    assert_eq!(backend.status_reads.lock().unwrap().len(), 2);
+    assert_eq!(backend.status_reads.lock().unwrap().len(), 1);
     assert!(backend.resumes.lock().unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_addressed_answer_preserves_its_files_when_preparation_exhausts_the_retry_window() {
+    let mut backend = RequestBackend::new(false, false);
+    backend.preparing_reads = usize::MAX;
+    let answer = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(answer.path(), r#"{"signals":{},"output":{"file":{"kind":"staged","runId":"upload","operation":"answer"}}}"#).unwrap();
+    let command = crate::native_v2_cli::parse_native_v2_args(
+        [
+            "answer",
+            "original",
+            "--request-id",
+            "question",
+            "--target",
+            "remote",
+            "--input",
+            answer.path().to_str().unwrap(),
+        ]
+        .into_iter()
+        .map(std::ffi::OsString::from),
+    )
+    .unwrap();
+    let start = tokio::time::Instant::now();
+    let error = execute_native_v2_cli(
+        command,
+        &backend,
+        &mut crate::native_v2_cli::NeverDetach,
+        &mut Vec::new(),
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(error, NativeV2CliError::Remote { code, .. } if code == "request_preparing"));
+    assert!(start.elapsed() <= std::time::Duration::from_secs(30));
+    assert!((2..40).contains(&backend.status_reads.lock().unwrap().len()));
+    assert!(backend.resumes.lock().unwrap().is_empty());
+    assert!(backend.rejected_answers.lock().unwrap().is_empty());
 }

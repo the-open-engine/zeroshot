@@ -126,7 +126,9 @@ fn staged_live_answer_restores_the_same_relative_names_on_another_capsule() {
         })
         .unwrap();
     original.materialize_file_inputs(&owner, false).unwrap();
-    let bindings = original.staged_input_bindings(&owner).unwrap();
+    let bindings = original
+        .staged_input_bindings(&owner, &Default::default())
+        .unwrap();
     let [binding] = bindings.as_slice() else {
         panic!("missing answer binding")
     };
@@ -156,12 +158,27 @@ fn staged_live_answer_restores_the_same_relative_names_on_another_capsule() {
             .is_err()
     );
     assert_eq!(destination.file_input_roots(&next).unwrap(), [root]);
-    assert_eq!(destination.staged_input_bindings(&next).unwrap(), bindings);
-    assert!(original.staged_input_bindings(&next).unwrap().is_empty());
+    assert_eq!(
+        destination
+            .staged_input_bindings(&next, &Default::default())
+            .unwrap(),
+        bindings
+    );
+    assert!(
+        original
+            .staged_input_bindings(&next, &Default::default())
+            .unwrap()
+            .is_empty()
+    );
     // Releasing the old capsule's pins and source upload leaves the new capsule independent.
     original.release_file_inputs(&owner).unwrap();
     original.release_staged_inputs(&schema, &value).unwrap();
-    assert!(original.staged_input_bindings(&owner).unwrap().is_empty());
+    assert!(
+        original
+            .staged_input_bindings(&owner, &Default::default())
+            .unwrap()
+            .is_empty()
+    );
     destination.materialize_file_inputs(&next, false).unwrap();
     let new_location = destination.input_location(&next).unwrap();
     let old_location = original.input_location(&owner).unwrap();
@@ -199,14 +216,31 @@ fn interrupted_staged_import_can_retry_when_its_retained_source_is_available() {
             .restore_staged_input_binding(&owner, &binding)
             .is_err()
     );
-    assert!(files.staged_input_bindings(&owner).is_err());
+    assert!(
+        files
+            .staged_input_bindings(&owner, &Default::default())
+            .is_err()
+    );
+    // Its pin is absent. An independently restored key must never consult the pin service.
+    let queue_keys = [binding.key.clone()].into();
+    assert!(
+        files
+            .staged_input_bindings(&owner, &queue_keys)
+            .unwrap()
+            .is_empty()
+    );
     let source = temp.path().join("durable-source");
     std::fs::write(&source, b"retained bytes").unwrap();
     staged(&files, &source, "retained");
     let root = files
         .restore_staged_input_binding(&owner, &binding)
         .unwrap();
-    assert_eq!(files.staged_input_bindings(&owner).unwrap(), [binding]);
+    assert_eq!(
+        files
+            .staged_input_bindings(&owner, &Default::default())
+            .unwrap(),
+        [binding]
+    );
     assert_eq!(
         files.materialize_file_inputs(&owner, false).unwrap(),
         [root]
@@ -230,7 +264,9 @@ fn staged_binding_export_rejects_local_inputs_without_disclosing_their_paths() {
             local_root: Some(temp.path()),
         })
         .unwrap();
-    let error = files.staged_input_bindings(&run).unwrap_err();
+    let error = files
+        .staged_input_bindings(&run, &Default::default())
+        .unwrap_err();
     assert_eq!(
         error.to_string(),
         "file input binding contains a non-staged source"
