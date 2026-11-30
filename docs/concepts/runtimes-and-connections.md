@@ -121,6 +121,22 @@ Source delivery selects its own credentials independently of agent model provide
 `gh` or `glab` login. See [forge delivery setup](../guides/forge-delivery.md) for explicit instances,
 Git transport credentials, and target connection examples.
 
+## OpenCode Go
+
+For a local run with a Go subscription, sign in through `opencode auth login` if you haven't
+already. Run `opencode models` and choose a model available to your account. In this uniform
+`runtime.json`, replace `YOUR_MODEL_ID` with the part after `opencode-go/` in the model listing.
+
+```json
+{ "harness": "opencode", "provider": "opencode-go", "model": "YOUR_MODEL_ID" }
+```
+
+Omitting `connections` reuses your native login. To use a key for the run, add
+`"connections": {"opencode": ["OPENCODE_API_KEY"]}` to that object and supply the value through
+the environment or `zeroshot connection set opencode --field OPENCODE_API_KEY`. Zen uses the
+same connection key with `"provider": "opencode"`. The default target image includes only core
+harnesses. A custom target must advertise the OpenCode lane and receive a declared credential.
+
 ## Gateways
 
 To use a gateway, set `provider: "gateway"` and use the gateway's model identifier:

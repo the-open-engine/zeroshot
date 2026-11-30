@@ -18,9 +18,10 @@ To use zeroshot through ChatGPT, Codex or Claude without the CLI,
 
 ## Prepare a local run
 
-Install and sign in to the agent CLI you want to use: Codex, Claude Code, GitHub Copilot or Pi.
-Put it on `PATH`. Claude Code requires version 2.1.310 or newer; see
-[harness adapters](../project/harness-adapters.md) for all supported agents and providers.
+Install the agent CLI you want to use and put it on `PATH`. To use a native login, sign in
+through that CLI. Claude Code requires 2.1.310 or newer. For [local OpenCode Go](../concepts/runtimes-and-connections.md#opencode-go),
+install OpenCode 2.4.0 or newer. The [harness catalog](../project/harness-adapters.md) lists
+the supported CLI versions and providers.
 
 Local runs can reuse supported native logins. Other providers and contained targets need
 [connections](../concepts/runtimes-and-connections.md). For a local Codex run using OpenRouter,

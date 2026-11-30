@@ -74,22 +74,26 @@ Their declared authentication takes precedence over ambient authentication for t
 while native settings and plugins continue to apply. OpenCode keeps `HOME`, its configuration
 directory and its native permission policy, while its data, state and cache (database, saved
 logins, sessions, logs) live in a private directory per node session that is removed when the
-session closes. A local run exports only the lane's integration and copies its active saved login
-into that private store unless the node declares its own credential. Before the export, OpenCode
-renews an expiring OAuth login in the user's own profile; the private store receives the access
-token and the account metadata, never the refresh token, so a private node never renews on its
-own. Later turns recheck that expiring login and pick up account switches or logout. Go uses the login selected by the
-native Go provider, including a legacy standalone Go key. A declared credential reaches OpenCode
-through its provider configuration. An owned plugin removes `opencode_session_move` from the
+session closes.
+
+A local OpenCode node with a declared credential uses it through the provider configuration.
+File-defined model mappings, display names, headers and endpoints still apply unless the lane
+overrides them. Without a declared credential, the adapter copies the integration's active saved
+login, if present. Go uses the login selected by the native provider, including a legacy standalone Go key.
+Saved keys and logins without an expiry are copied once per node session. For an expiring OAuth
+login, OpenCode renews it in the user's profile as needed. Only the access token and account
+metadata go into the private copy. Later turns recheck that login for renewal, account switches
+and logout. A turn that outlasts its access token can fail authentication.
+
+The managed-session plugin removes `opencode_session_move` from the
 tool registry, so a session keeps its assigned working directory. Renaming stays available. The
 plugin checks each declared model request against its expected authentication header and any
 declared endpoint. Each session starts with a private model ID and the plugin selects the authored
 model before the prompt runs. A new session uses the node name as its title unless a native
-`--title` was supplied. Resumed sessions keep their title. Managed sessions skip automatic title generation. A missing plugin
-prevents model selection. Native plugins and custom transport
-code run with the native CLI's authority. Local
-OpenCode adds no `--auto` flag and skips configuration inspection because that inspection can start
-background dependency work.
+`--title` was supplied. Resumed sessions keep their title. Managed sessions skip automatic title
+generation. If the managed-session plugin fails to load, OpenCode cannot select the authored
+model. Native plugins and custom transports run with the CLI's authority. Local OpenCode skips
+configuration inspection because it can start background dependency work, and leaves `--auto` unset.
 
 Hermes uses the interpreter from its installed canonical executable and native configuration
 factories without attaching to its shared gateway. Local profiles, plugins, MCP and permissions
@@ -156,9 +160,10 @@ that reports uncertainty when totals are incomplete.
 
 Install the native Active Memory hook, plugin or bridge in the adapter. Shared memory owns recall
 budgets, receipts and maintenance; missing acknowledgement means unknown delivery evidence. Declare
-how the harness takes a steer at a tool call (`SteerRoute`): as a user message through its own
-message channel where it has one, confirmed with `ActiveMemoryHooks::steer_shown` when the harness
-reports the message in the conversation, and inside hook context only otherwise. Place neither a
+how the harness takes a steer at a tool call (`SteerRoute`). For a native message channel, confirm
+delivery with `ActiveMemoryHooks::steer_shown` when the harness reports the message in the conversation.
+OpenCode's plugin acknowledges after it stores the message (`Extension { stored: true }`).
+Harnesses without a message channel carry the steer in hook context. Place neither a
 steer nor a lesson inside a tool result, and say whether the harness keeps tool-call context in its
 session (`HookQuery::context_kept`).
 
@@ -215,10 +220,11 @@ workspace and copies every later line unchanged; a first line that is no such he
 conversation. Copilot captures the named `session-state` directory. Hermes
 captures the private node's SQLite database and sidecars. When the run enables workspace checkpoints
 and the host attaches a checkpoint store, OpenCode exports the session's settled messages to a
-private file after each completed node-instance turn. On restore, OpenCode imports the file into
-the successor's private store in its current workspace and confirms the session ID
-before steering receipts carry over. Unavailable exports, legacy database snapshots and failed
-imports take the logged fallback. Local and contained OpenCode use the same transfer.
+private file after each completed node-instance turn. Only that export enters the conversation
+checkpoint. On restore, OpenCode imports it into the successor's private store in its current workspace
+and confirms the session ID before steering receipts carry over. A missing export, a legacy
+database snapshot or a failed import starts a fresh conversation and logs the reason when the
+node runs. Local and contained OpenCode use the same transfer.
 
 Hosts implementing workspace storage receive `ConversationFiles` through the optional
 `RunCheckpointStore::retain_conversations` method. Store the files outside the exported workspace
