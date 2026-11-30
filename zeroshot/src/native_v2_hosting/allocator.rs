@@ -1420,7 +1420,7 @@ pub(super) fn production_filesystem(
     .map_err(|_| CapsuleAllocationUnavailable::Runtime)
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 pub(crate) fn test_workspace_paths(root: &Path, run_id: &RunId) -> (PathBuf, PathBuf) {
     (
         CapsuleBuildPaths::new(root, run_id).workspace,

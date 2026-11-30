@@ -1,4 +1,6 @@
 use super::*;
+// Reopening a retained hosted workspace reclaims ownership from a Linux writer UID.
+#[cfg(target_os = "linux")]
 #[path = "artifacts/branch_recovery.rs"]
 mod branch_recovery;
 #[path = "artifacts/host_store.rs"]

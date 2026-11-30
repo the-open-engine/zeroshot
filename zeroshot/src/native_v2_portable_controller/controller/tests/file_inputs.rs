@@ -255,6 +255,12 @@ async fn live_answer_rollback_preserves_the_other_lineage_inputs() {
         .await
         .assert_value();
     let first_path = Path::new(first.value.as_str().assert_value());
+    std::fs::write(&source, b"staged answer").assert_value();
+    // An obstructed projection must leave the frozen input available for retry.
+    let data = files.input_data_directory();
+    std::fs::write(&data, b"blocked").expect("place file at the absent input directory");
+    assert!(allocator.materialize_answer_files(&part).await.is_err());
+    std::fs::remove_file(data).expect("remove the obstruction");
     let first_roots = allocator
         .materialize_answer_files(&part)
         .await
@@ -270,7 +276,6 @@ async fn live_answer_rollback_preserves_the_other_lineage_inputs() {
     assert_eq!(std::fs::read(first_path).assert_value(), b"first answer");
     std::fs::write(first_path, b"worker edit").assert_value();
 
-    std::fs::write(&source, b"staged answer").assert_value();
     let staged = stage_evidence(&files, &source);
     std::fs::remove_file(&source).assert_value();
     assert!(
@@ -306,14 +311,6 @@ async fn live_answer_rollback_preserves_the_other_lineage_inputs() {
     );
     assert_eq!(std::fs::read(pending_path).assert_value(), b"staged answer");
     assert!(files.file_input_roots(&part).assert_value().is_empty());
-    // A non-directory at the lineage location blocks materialization without losing worker edits.
-    let location = first_roots[0].parent().assert_value();
-    let retained = root.path().join("saved-input");
-    std::fs::rename(location, &retained).assert_value();
-    std::fs::write(location, b"unusable input location").assert_value();
-    assert!(allocator.materialize_answer_files(&part).await.is_err());
-    std::fs::remove_file(location).assert_value();
-    std::fs::rename(retained, location).assert_value();
     let claim = pending.claim.as_ref().expect("new provisional input claim");
     allocator.release_live_answer(&part, claim).await;
     allocator.release_live_answer(&part, claim).await;

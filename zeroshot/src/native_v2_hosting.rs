@@ -25,7 +25,7 @@ pub use workspaces::{
 };
 pub use delivery_validation::{HostedDeliveryValidationFactory, HostedDeliveryValidationRequest};
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 pub(crate) use allocator::test_workspace_paths;
 #[cfg(test)]
 mod input_size_tests;
