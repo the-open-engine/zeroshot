@@ -1420,6 +1420,14 @@ pub(super) fn production_filesystem(
     .map_err(|_| CapsuleAllocationUnavailable::Runtime)
 }
 
+#[cfg(test)]
+pub(crate) fn test_workspace_paths(root: &Path, run_id: &RunId) -> (PathBuf, PathBuf) {
+    (
+        CapsuleBuildPaths::new(root, run_id).workspace,
+        checkpoint_directory(root, run_id),
+    )
+}
+
 fn run_directory(root: &Path, run_id: &RunId) -> PathBuf {
     let mut digest = Sha256::new();
     digest.update(b"zeroshot/native-v2/workspace/v1\0");
