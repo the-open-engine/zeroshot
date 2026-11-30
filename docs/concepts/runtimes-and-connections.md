@@ -123,8 +123,7 @@ Git transport credentials, and target connection examples.
 
 ## OpenCode Go
 
-Zeroshot [added OpenCode 2 support](https://github.com/the-open-engine/zeroshot/pull/1587) after
-v17.3.1. Use OpenCode 2.4.0 or later.
+Starting with v17.4.0, Zeroshot supports OpenCode CLI 2.4.0 or later.
 
 For a local run with your Go subscription, sign in with `opencode auth login opencode`. Choose
 an `opencode-go/` entry from `opencode models`. In `runtime.json`, set `model` to the part
