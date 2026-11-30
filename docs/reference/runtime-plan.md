@@ -668,10 +668,10 @@ and `--cloud`, and Pi `--fork`. Contained Pi also owns tool selection and projec
 their native aliases, including `-t`/`--tools` and `-a`/`--approve`. Local Pi tool modifiers such
 as `{"args":["--tools","-read"]}` are passed through: Pi's exact short tokens do not treat
 `-read` as the reserved `-r` option.
-OpenCode owns session launch and workspace selection, including `--standalone`, `--server` and
-`--worktree`/`-w`. It reserves `--pure` so its managed plugins load. Node options also reserve
-`providers`, `agents`, `plugins`, and `commands`, including their singular aliases. Native user
-and project configuration can still supply these settings.
+For OpenCode, Zeroshot reserves `--standalone`, `--server` and `--worktree`/`-w` to control
+session launch and workspace selection, and `--pure` to load its managed plugins. It also
+reserves `providers`, `agents`, `plugins` and `commands` and their singular aliases in node
+options. Native user and project configuration can still supply these settings.
 
 Codex `exec` subcommand tokens (`resume`, `fork`, `review`, `help`) are runtime-owned anywhere
 in `args`; if a native option needs one as a literal value, use its `--option=value` form.

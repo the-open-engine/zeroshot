@@ -76,20 +76,19 @@ directory and its native permission policy, while its data, state and cache (dat
 logins, sessions, logs) live in a private directory per node session that is removed when the
 session closes.
 
-A local OpenCode node with a declared credential uses it through the provider configuration.
-File-defined model mappings, display names, headers and endpoints still apply unless the lane
-overrides them. Without a declared credential, the adapter copies the integration's active saved
-login, if present. Go uses the login selected by the native provider, including a legacy standalone Go key.
-Saved keys and logins without an expiry are copied once per node session. For an expiring OAuth
-login, OpenCode renews it in the user's profile as needed. Only the access token and account
-metadata go into the private copy. Later turns recheck that login for renewal, account switches
-and logout. A turn that outlasts its access token can fail authentication.
+File-defined OpenCode model mappings, display names and non-authentication headers still apply.
+Without a declared credential, the adapter copies the integration's active saved login, if present.
+Go follows the native provider's account selection, including a legacy standalone Go key.
+Keys and logins without an expiry are copied once per node session. OpenCode renews expiring
+OAuth logins in the user's profile as needed. The private copy receives only the access token
+and account metadata. Later turns recheck for renewal, account switches and logout. A turn that
+outlasts its access token can fail authentication.
 
-The managed-session plugin removes `opencode_session_move` from the
-tool registry, so a session keeps its assigned working directory. Renaming stays available. The
-plugin checks each declared model request against its expected authentication header and any
-declared endpoint. Each session starts with a private model ID and the plugin selects the authored
-model before the prompt runs. A new session uses the node name as its title unless a native
+The managed-session plugin removes `opencode_session_move` from the tool registry, so a session
+keeps its assigned working directory. Renaming stays available. The plugin fails the turn if a
+model request conflicts with its declared authentication or endpoint. Each session starts with a
+private model ID and the plugin selects the authored model before the prompt runs. A new
+session uses the node name as its title unless a native
 `--title` was supplied. Resumed sessions keep their title. Managed sessions skip automatic title
 generation. If the managed-session plugin fails to load, OpenCode cannot select the authored
 model. Native plugins and custom transports run with the CLI's authority. Local OpenCode skips
@@ -220,8 +219,8 @@ workspace and copies every later line unchanged; a first line that is no such he
 conversation. Copilot captures the named `session-state` directory. Hermes
 captures the private node's SQLite database and sidecars. When the run enables workspace checkpoints
 and the host attaches a checkpoint store, OpenCode exports the session's settled messages to a
-private file after each completed node-instance turn. Only that export enters the conversation
-checkpoint. On restore, OpenCode imports it into the successor's private store in its current workspace
+private file after each completed node-instance turn. The credential database stays in private
+session storage. On restore, OpenCode imports the export into the successor's private store for its workspace
 and confirms the session ID before steering receipts carry over. A missing export, a legacy
 database snapshot or a failed import starts a fresh conversation and logs the reason when the
 node runs. Local and contained OpenCode use the same transfer.

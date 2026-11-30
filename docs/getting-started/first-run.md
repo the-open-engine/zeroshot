@@ -24,8 +24,8 @@ repository's required CI and merge policy.
 ## Before you start
 
 - zeroshot is [installed](install.md).
-- Your agent CLI is installed and signed in. Check its version with `--version` and compare it
-  with the [supported versions](../project/harness-adapters.md).
+- Your agent CLI is installed. Check its `--version` against the
+  [supported versions](../project/harness-adapters.md).
 - You are in the project folder. Git is optional; add `--cwd FOLDER` to the commands to work on
   another folder.
 
@@ -52,8 +52,8 @@ node inputs; the whole submission must still fit within 2 MiB.
 
 ## 2. Pick the agent
 
-For local OpenCode Go, use the [Go runtime example](../concepts/runtimes-and-connections.md#opencode-go)
-as `runtime.json`. For a core harness, save the matching example below. Replace `YOUR_MODEL_ID`
+For OpenCode Go, use the [Go runtime example](../concepts/runtimes-and-connections.md#opencode-go).
+For the CLIs below, save the matching example as `runtime.json` and replace `YOUR_MODEL_ID`
 with a model your provider accepts.
 
 === "Codex"

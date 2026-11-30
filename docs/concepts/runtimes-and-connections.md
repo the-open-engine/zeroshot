@@ -123,19 +123,20 @@ Git transport credentials, and target connection examples.
 
 ## OpenCode Go
 
-For a local run with a Go subscription, sign in through `opencode auth login` if you haven't
-already. Run `opencode models` and choose a model available to your account. In this uniform
-`runtime.json`, replace `YOUR_MODEL_ID` with the part after `opencode-go/` in the model listing.
+Zeroshot [added OpenCode 2 support](https://github.com/the-open-engine/zeroshot/pull/1587) after
+v17.3.1. Use OpenCode 2.4.0 or later.
+
+For a local run with your Go subscription, sign in with `opencode auth login opencode`. Choose
+an `opencode-go/` entry from `opencode models`. In `runtime.json`, set `model` to the part
+after `opencode-go/`.
 
 ```json
 { "harness": "opencode", "provider": "opencode-go", "model": "YOUR_MODEL_ID" }
 ```
 
-Omitting `connections` reuses your native login. To use a key for the run, add
-`"connections": {"opencode": ["OPENCODE_API_KEY"]}` to that object and supply the value through
-the environment or `zeroshot connection set opencode --field OPENCODE_API_KEY`. Zen uses the
-same connection key with `"provider": "opencode"`. The default target image includes only core
-harnesses. A custom target must advertise the OpenCode lane and receive a declared credential.
+This uses your saved login. To use a Go API key instead, add
+`"connections": {"opencode": ["OPENCODE_API_KEY"]}` to the object. Set `OPENCODE_API_KEY` in
+your environment or store it with `zeroshot connection set opencode --field OPENCODE_API_KEY`.
 
 ## Gateways
 
