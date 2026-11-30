@@ -554,7 +554,7 @@ fn configure_provider(
             }
             object_field(entry, "models")?
                 .entry(model.as_str())
-                .or_insert_with(|| json!({"name": model.as_str()}));
+                .or_insert_with(|| json!({}));
         }
     }
     retain_lane_credentials(environment, field);

@@ -53,7 +53,7 @@ async fn custom_factory_retains_its_unvisited_conversation_across_checkpoints() 
         .assert_value();
     assert_eq!(copy.metadata.harness, "embedded");
     assert_eq!(copy.metadata.id, ID);
-    assert_eq!(copy.files, [name.clone()]);
+    assert_eq!(copy.files.as_slice(), std::slice::from_ref(&name));
     assert_eq!(
         fs::read_to_string(copy.storage.join(name)).assert_value(),
         CONTENT

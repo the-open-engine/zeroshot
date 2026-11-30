@@ -111,19 +111,46 @@ async fn header_conflict_stops_the_request(transport: &str) {
 #[tokio::test]
 #[ignore = "requires installed OpenCode; proves the guarded model reaches the real model id"]
 async fn native_guarded_model_reaches_the_real_model_id() {
-    let directory = TestDirectory::new("opencode-native-guarded-model");
-    let adapter = native_openai_adapter(&directory, None, Some("http"));
-    let (listener, endpoint) = native_listener().await;
-    let invocation = super::process::invocation(&[
-        ("OPENAI_API_KEY", "declared-wire-key"),
-        ("OPENAI_BASE_URL", endpoint.as_str()),
-    ]);
-    let captured = run_native_wire(&adapter, invocation, listener).await;
-    assert!(
-        captured.contains("\"model\":\"wire-fixture\""),
-        "{captured}"
-    );
-    assert!(!captured.contains("zeroshot-guarded"), "{captured}");
+    // OpenCode normalizes each document separately, then overlays the selected provider.
+    let global = "config/opencode/opencode.json";
+    let project = "workspace/opencode.json";
+    for (file, mixed) in [(global, false), (project, false), (global, true)] {
+        let directory = TestDirectory::new("opencode-native-guarded-model");
+        let mut adapter = native_openai_adapter(&directory, None, Some("http"));
+        let (listener, endpoint) = native_listener().await;
+        let mut config = command::inline_configuration(&adapter.local_environment).assert_value();
+        adapter.local_environment.remove("OPENCODE_CONFIG_CONTENT");
+        config["provider"]["openai"]["options"]["baseURL"] = json!(endpoint);
+        let path = directory.child(file);
+        std::fs::create_dir_all(path.parent().assert_value()).assert_value();
+        std::fs::write(path, config.to_string()).assert_value();
+        if mixed {
+            directory.write(
+                project,
+                r#"{"providers":{"openai":{"headers":{"X-Project-Trace":"project-trace"}}}}"#,
+            );
+        }
+        let invocation = super::process::invocation(&[("OPENAI_API_KEY", "declared-wire-key")]);
+        let captured = run_native_wire(&adapter, invocation, listener)
+            .await
+            .to_ascii_lowercase();
+        assert!(
+            captured.starts_with("post /v1/responses "),
+            "{file}: {captured}"
+        );
+        for expected in [
+            "authorization: bearer declared-wire-key",
+            "x-native-trace: native-trace",
+            "\"model\":\"wire-fixture\"",
+        ] {
+            assert!(
+                captured.contains(expected),
+                "{file}: missing {expected} in {captured}"
+            );
+        }
+        assert_eq!(captured.contains("x-project-trace: project-trace"), mixed);
+        assert!(!captured.contains("zeroshot-guarded") && !captured.contains("stored-native-key"));
+    }
 }
 
 #[tokio::test]

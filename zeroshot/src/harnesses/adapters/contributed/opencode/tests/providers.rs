@@ -76,10 +76,7 @@ fn gateway_selects_native_sdk_and_preserves_native_model_settings() {
                 _ => "aisdk:@ai-sdk/anthropic",
             }
         );
-        assert_eq!(
-            provider["models"]["opaque/model"],
-            json!({"name":"opaque/model"})
-        );
+        assert_eq!(provider["models"]["opaque/model"], json!({}));
         assert_eq!(provider["settings"]["apiKey"], "{env:GATEWAY_API_KEY}");
         assert_eq!(
             provider["settings"]["baseURL"],
