@@ -465,6 +465,12 @@ pub(crate) fn control() -> (watch::Sender<bool>, DriverControl, DurableOutput) {
     control_with_capacity(1)
 }
 
+pub(crate) fn checkpoint_control() -> (watch::Sender<bool>, DriverControl, DurableOutput) {
+    let (cancel, mut control, output) = control();
+    control.conversation_checkpoints = true;
+    (cancel, control, output)
+}
+
 pub(crate) fn control_with_capacity(
     capacity: usize,
 ) -> (watch::Sender<bool>, DriverControl, DurableOutput) {
@@ -474,6 +480,7 @@ pub(crate) fn control_with_capacity(
     (
         cancel,
         DriverControl {
+            conversation_checkpoints: false,
             restored_conversation: Arc::default(),
             delivery_publication: Arc::new(tokio::sync::Mutex::new(DeliveryPublication::default())),
             delivery_state: None,

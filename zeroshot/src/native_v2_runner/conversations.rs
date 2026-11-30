@@ -15,6 +15,7 @@ mod operation;
 pub(crate) use operation::ConversationIo;
 
 pub const MAX_CONVERSATION_BYTES: u64 = 1024 * 1024 * 1024;
+pub(crate) const OPENCODE_SESSION_EXPORT: &str = "zeroshot-session.json";
 const MAX_FILES: usize = 65_536;
 const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -96,6 +97,13 @@ impl ConversationFiles {
                     .ok_or("conversation contains an unsafe stored name")
             })
             .collect::<Result<Vec<_>, _>>()?;
+        // Older OpenCode checkpoints stored a profile database, possibly including credentials.
+        // Reject them here so even an unvisited node cannot carry one through another checkpoint.
+        if manifest.metadata.harness == "opencode"
+            && files.as_slice() != [Path::new(OPENCODE_SESSION_EXPORT)]
+        {
+            return Err("checkpoint has no portable OpenCode session export");
+        }
         validate_files(&directory.join("files"), &files, &ConversationIo::default())?;
         Ok(ConversationSource {
             metadata: manifest.metadata,

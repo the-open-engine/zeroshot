@@ -1,6 +1,5 @@
 use openengine_cluster_testkit::fixture::run_size;
 use std::collections::BTreeMap;
-#[cfg(unix)]
 use std::sync::Arc;
 
 use openengine_cluster_protocol::{HarnessConfiguration, NodeName};
@@ -53,8 +52,20 @@ pub(super) fn owned_plugin(command: &ProcessSessionCommand, id: &str) -> String 
 #[cfg(unix)]
 pub(super) const PLUGIN_SETUP: &str = r#"const {default:plugin} = await import(new URL('index.js', process.argv[1]));
 const hooks = {};
-const ctx = {location:{directory:process.argv[2]}, tool:{hook: async (name, fn) => { hooks['tool.' + name] = fn; }}, session:{hook: async (name, fn) => { hooks['session.' + name] = fn; }}, model:{transform: async (fn) => { hooks['model.transform'] = fn; }}};
+const ctx = {location:{directory:process.argv[2]}, tool:{transform: async (fn) => fn({remove:()=>{}}), hook: async (name, fn) => { hooks['tool.' + name] = fn; }}, session:{hook: async (name, fn) => { hooks['session.' + name] = fn; }}};
 await plugin.setup(ctx);"#;
+
+pub(super) fn invocation(fields: &[(&str, &str)]) -> DriverInvocation {
+    crate::harnesses::adapters::contributed::test_support::invocation(
+        "opencode",
+        fields,
+        Arc::new(OpenCodeSession {
+            core: ProviderSessionCore::new(),
+            id: Mutex::new(None),
+            login: Mutex::default(),
+        }),
+    )
+}
 
 fn event(kind: &str, id: &str, message: &str) -> Value {
     json!({"type":kind,"sessionID":"ses_fixture","part":{"id":id,"messageID":message}})
@@ -239,6 +250,7 @@ fn answer_step_after_tools_without_its_final_step_fails() {
     for process_failure in [None, clean_stderr()] {
         let transcript = unfinished_tool_turn();
         assert!(!transcript.is_success());
+        assert!(transcript.token_usage().is_none());
         assert!(
             matches!(
                 transcript.finish(process_failure).assert_value(),
@@ -382,6 +394,10 @@ fn contained_contribution_derives_explicit_auth_without_native_login_reuse() {
     );
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[path = "tests/checkpoint.rs"]
+mod checkpoint;
+
 #[cfg(unix)]
 mod process;
 
@@ -417,6 +433,7 @@ mod plugin;
 #[path = "tests/session_tools.rs"]
 mod session_tools;
 
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 #[path = "tests/lifecycle.rs"]
 mod lifecycle;
 

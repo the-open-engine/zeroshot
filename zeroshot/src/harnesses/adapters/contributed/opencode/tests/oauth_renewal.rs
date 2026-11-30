@@ -98,19 +98,8 @@ async fn model_server(listener: tokio::net::TcpListener, authorizations: Seen) {
                 .trim()
                 .to_owned();
             authorizations.lock().assert_value().push(authorization);
-            let payload = super::session_tools::sse(
-                &[(
-                    json!({"type":"text","text":""}),
-                    json!({"type":"text_delta","text":"{\"response\":null}"}),
-                )],
-                "end_turn",
-            );
-            let response = format!(
-                "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{payload}",
-                payload.len()
-            );
-            let _ = stream.write_all(response.as_bytes()).await;
-            let _ = stream.shutdown().await;
+            let payload = super::session_tools::text_event_stream(r#"{"response":null}"#);
+            super::session_tools::respond(&mut stream, &payload).await;
         });
     }
 }

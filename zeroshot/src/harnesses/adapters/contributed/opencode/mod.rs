@@ -129,18 +129,13 @@ impl OpenCodeAdapter {
                 ))
             }
         })?;
-        let layout = self
-            .config
-            .local_user_home
-            .is_none()
-            .then(|| conversation::layout(files.home()));
-        if let Some(metadata) = session
-            .core
-            .prepare_conversation(layout, invocation, control)
-            .await?
-        {
-            *session.id.lock().await = Some(metadata.id);
-        }
+        let transfer = store::TransferRequest {
+            adapter: self,
+            files: &files,
+            control,
+            invocation,
+        };
+        transfer.restore_conversation(session).await?;
         let dialect = if self.config.provider == "anthropic" {
             ProviderSchemaDialect::Standard
         } else {
@@ -150,17 +145,12 @@ impl OpenCodeAdapter {
             invocation,
             session,
             control,
-            files,
+            files: Arc::clone(&files),
             dialect,
         };
-        let result = self.advance_session(turn).await;
-        if result.is_ok() {
-            session
-                .core
-                .record_conversation(session.id.lock().await.clone(), None)
-                .await;
-        }
-        result
+        let outcome = self.advance_session(turn).await?;
+        transfer.save_conversation(session).await?;
+        Ok(outcome)
     }
 
     async fn advance_session(
@@ -212,17 +202,17 @@ impl OpenCodeAdapter {
         let expected = turn.session.id.lock().await.clone();
         let login = {
             let mut login = turn.session.login.lock().await;
-            let transferred = store::transfer_login(store::TransferRequest {
-                adapter: self,
-                invocation: turn.invocation,
-                files: &turn.files,
-                control: turn.control,
-                previous: login.as_ref(),
-            })
+            store::transfer_login(
+                store::TransferRequest {
+                    adapter: self,
+                    invocation: turn.invocation,
+                    files: &turn.files,
+                    control: turn.control,
+                },
+                &mut login,
+            )
             .await?;
-            let secrets = transferred.secrets.clone();
-            *login = Some(transferred);
-            secrets
+            login.secrets.clone()
         };
         let scratch = std::path::PathBuf::from(
             turn.files
@@ -270,19 +260,7 @@ impl OpenCodeAdapter {
                     }
                 }
                 result
-                    .map_err(|error| match error {
-                        NodeRunnerError::ModelUnavailable(detail) => {
-                            let crate::native_v2_contract::NodeRuntimeBinding::Agent {
-                                model, ..
-                            } = &turn.invocation.node.binding
-                            else {
-                                return NodeRunnerError::Driver;
-                            };
-                            let detail = detail.replace(command::GUARDED_MODEL, model.as_str());
-                            NodeRunnerError::ModelUnavailable(format!("model {model}: {detail}"))
-                        }
-                        error => error,
-                    })
+                    .map_err(|error| auth::model_error(error, turn.invocation, turn.files.home()))
                     .map_err(|error| {
                         crate::native_v2_capsule::provider_process::redact_provider_error(
                             error,
@@ -332,7 +310,7 @@ struct OpenCodeTurn<'a> {
 struct OpenCodeSession {
     core: ProviderSessionCore,
     id: Mutex<Option<String>>,
-    login: Mutex<Option<store::TransferredLogin>>,
+    login: Mutex<store::TransferredLogin>,
 }
 
 impl_provider_node_session!(OpenCodeSession);
@@ -342,7 +320,7 @@ crate::native_v2_capsule::provider_process::impl_provider_session_factory!(
     OpenCodeSession {
         core: ProviderSessionCore::new(),
         id: Mutex::new(None),
-        login: Mutex::new(None)
+        login: Mutex::default()
     }
 );
 

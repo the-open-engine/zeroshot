@@ -1,36 +1,21 @@
 use super::process::{adapter, invocation};
 use super::*;
-use crate::execution::process::{HostedProcessScope, ProcessSessionCommand};
+use super::providers::{assert_guarded_model, prepared};
 use crate::native_v2_candidate::test_support::TestDirectory;
 
 #[test]
 fn a_declared_github_token_runs_the_guarded_copilot_model() {
     let directory = TestDirectory::new("opencode-github-token-declared");
-    let mut adapter = adapter(&directory, "#!/bin/sh\nexit 0\n");
-    adapter.config.provider = "github".to_owned();
-    let files =
-        ProviderExecutionFiles::for_test(directory.path(), HostedProcessScope::WriterExecution(1))
-            .assert_value();
-    let invocation = invocation(&[("COPILOT_GITHUB_TOKEN", "declared-github-token")]);
-    let command: ProcessSessionCommand = command::command(command::CommandRequest {
-        adapter: &adapter,
-        invocation: &invocation,
-        files: &files,
-        session_id: None,
-    })
-    .assert_value();
-    assert!(
-        command
-            .argv
-            .iter()
-            .any(|arg| arg == "github-copilot/zeroshot-guarded"),
-        "{:?}",
-        command.argv
+    let (files, command) = prepared(
+        &directory,
+        "github",
+        &[("COPILOT_GITHUB_TOKEN", "declared-github-token")],
     );
+    assert_guarded_model(&files, &command, "github-copilot");
     let inline = &command.environment["OPENCODE_CONFIG_CONTENT"];
     let config: Value = serde_json::from_str(inline).assert_value();
     assert_eq!(
-        config["provider"]["github-copilot"]["options"]["apiKey"],
+        config["providers"]["github-copilot"]["settings"]["apiKey"],
         "{env:COPILOT_GITHUB_TOKEN}"
     );
     assert!(!inline.contains("declared-github-token"), "{inline}");
@@ -42,32 +27,14 @@ fn a_declared_github_token_runs_the_guarded_copilot_model() {
 }
 
 #[test]
-fn github_native_login_runs_without_an_owned_auth_plugin() {
+fn github_native_login_keeps_its_authentication_with_managed_tools() {
     let directory = TestDirectory::new("opencode-github-native-login");
-    let mut adapter = adapter(&directory, "#!/bin/sh\nexit 0\n");
-    adapter.config.provider = "github".to_owned();
-    let files =
-        ProviderExecutionFiles::for_test(directory.path(), HostedProcessScope::WriterExecution(1))
-            .assert_value();
-    let invocation = invocation(&[]);
-    let command: ProcessSessionCommand = command::command(command::CommandRequest {
-        adapter: &adapter,
-        invocation: &invocation,
-        files: &files,
-        session_id: None,
-    })
-    .assert_value();
-    assert!(
-        command
-            .argv
-            .iter()
-            .any(|arg| arg == "github-copilot/opaque/model"),
-        "{:?}",
-        command.argv
-    );
+    let (files, command) = prepared(&directory, "github", &[]);
+    assert_guarded_model(&files, &command, "github-copilot");
     let inline: Value =
         serde_json::from_str(&command.environment["OPENCODE_CONFIG_CONTENT"]).assert_value();
-    assert!(inline.get("plugins").is_none());
+    assert!(inline.get("providers").is_none());
+    owned_plugin(&command, "zeroshot-provider-auth");
     assert!(!command.environment.contains_key("COPILOT_GITHUB_TOKEN"));
 }
 

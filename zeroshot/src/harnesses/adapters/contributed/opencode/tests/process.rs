@@ -1,3 +1,4 @@
+pub(super) use super::invocation;
 use super::*;
 use crate::active_memory::hooks::{ActiveMemoryHooks, ActiveMemorySource, HookQuery};
 use crate::execution::process::HostedProcessScope;
@@ -30,23 +31,11 @@ pub(super) fn adapter(directory: &TestDirectory, body: &str) -> OpenCodeAdapter 
     .assert_value()
 }
 
-pub(super) fn invocation(fields: &[(&str, &str)]) -> DriverInvocation {
-    crate::harnesses::adapters::contributed::test_support::invocation(
-        "opencode",
-        fields,
-        Arc::new(OpenCodeSession {
-            core: ProviderSessionCore::new(),
-            id: Mutex::new(None),
-            login: Mutex::new(None),
-        }),
-    )
-}
-
-fn script(answer: &str) -> String {
+pub(super) fn script(answer: &str) -> String {
     let text = text_event("t1", "m1", answer).to_string();
     let finish = finish_event("f1", "m1", "stop").to_string();
     format!(
-        "#!/bin/sh\nif [ \"$1\" = auth ]; then printf '[]\\n'; exit 0; fi\nif [ \"$1\" = debug ]; then printf '%s\\n' '{{}}'; exit 0; fi\ncat >/dev/null\nprintf '%s\\n' '{text}' '{finish}'\n"
+        "#!/bin/sh\nif [ \"$1\" = auth ]; then printf '[]\\n'; exit 0; fi\nif [ \"$1\" = session ]; then exit 1; fi\nif [ \"$1\" = debug ]; then printf '%s\\n' '{{}}'; exit 0; fi\n{LOADS_PLUGINS}\ncat >/dev/null\nprintf '%s\\n' '{text}' '{finish}'\n"
     )
 }
 
@@ -119,10 +108,7 @@ async fn local_declared_execution_keeps_native_policy_without_debug_or_auto() {
     let marker = forbidden.to_string_lossy().replace('\'', "'\\''");
     let body = format!(
         "#!/bin/sh\nfor arg in \"$@\"; do case \"$arg\" in debug|--auto) printf forbidden > '{marker}'; exit 99;; esac; done\n{}",
-        script("{\"response\":null}").replace(
-            "cat >/dev/null",
-            &format!("{LOADS_PLUGINS}\ncat >/dev/null"),
-        )
+        script("{\"response\":null}")
     );
     let mut adapter = adapter(&directory, &body);
     adapter.local_environment.insert(
@@ -205,15 +191,10 @@ fn launch_arguments_carry_effort_in_the_model_and_use_a_private_server() {
 
     // Effort travels in the model; the run starts a private server for the invocation.
     let mut effort_invocation = invocation(&[]);
-    let model = {
-        let NodeRuntimeBinding::Agent { model, effort, .. } = &mut effort_invocation.node.binding
-        else {
-            panic!("expected an agent binding");
-        };
-        let model = model.as_str().to_owned();
-        *effort = Some(ReasoningEffort::High);
-        model
+    let NodeRuntimeBinding::Agent { effort, .. } = &mut effort_invocation.node.binding else {
+        panic!("expected an agent binding");
     };
+    *effort = Some(ReasoningEffort::High);
     let command = command::command(command::CommandRequest {
         adapter: &adapter,
         invocation: &effort_invocation,
@@ -228,9 +209,13 @@ fn launch_arguments_carry_effort_in_the_model_and_use_a_private_server() {
         "json".to_owned(),
         "--model".to_owned(),
     ];
-    expected.push(format!("anthropic/{model}#high"));
+    expected.push(format!(
+        "anthropic/{}#high",
+        command::guarded_model(files.home())
+    ));
     expected.push("--session".to_owned());
     expected.push("ses_test".to_owned());
+    assert!(!command.argv.iter().any(|arg| arg.starts_with("--title")));
     assert!(command.argv.starts_with(&expected), "{:?}", command.argv);
     assert!(
         !command.argv.iter().any(|arg| arg == "--variant"),
@@ -240,12 +225,6 @@ fn launch_arguments_carry_effort_in_the_model_and_use_a_private_server() {
 
     // Without effort the model carries no suffix.
     let no_effort = invocation(&[]);
-    let model = {
-        let NodeRuntimeBinding::Agent { model, .. } = &no_effort.node.binding else {
-            panic!("expected an agent binding");
-        };
-        model.as_str().to_owned()
-    };
     let command = command::command(command::CommandRequest {
         adapter: &adapter,
         invocation: &no_effort,
@@ -260,7 +239,11 @@ fn launch_arguments_carry_effort_in_the_model_and_use_a_private_server() {
         "json".to_owned(),
         "--model".to_owned(),
     ];
-    expected.push(format!("anthropic/{model}"));
+    expected.push(format!(
+        "anthropic/{}",
+        command::guarded_model(files.home())
+    ));
+    expected.push("--title=agent".to_owned());
     assert!(command.argv.starts_with(&expected), "{:?}", command.argv);
     assert!(
         !command.argv.iter().any(|arg| arg == "--variant"),
@@ -394,11 +377,14 @@ fn a_declared_key_drops_foreign_keys_and_uses_environment_interpolation() {
     let config: Value =
         serde_json::from_str(&command.environment["OPENCODE_CONFIG_CONTENT"]).assert_value();
     assert_eq!(
-        config["provider"]["anthropic"]["options"]["apiKey"],
+        config["providers"]["anthropic"]["settings"]["apiKey"],
         "{env:ANTHROPIC_API_KEY}"
     );
     assert!(!config.to_string().contains("declared-secret"));
-    assert_eq!(command.argv[5], "anthropic/zeroshot-guarded");
+    assert_eq!(
+        command.argv[5],
+        format!("anthropic/{}", command::guarded_model(files.home()))
+    );
     owned_plugin(&command, "zeroshot-provider-auth");
 }
 
@@ -517,7 +503,6 @@ fn memory_callback_receipts(
 ) -> std::thread::JoinHandle<Vec<Option<u8>>> {
     use std::io::{ErrorKind, Read, Write};
     use std::net::TcpListener;
-    use std::time::{Duration, Instant};
 
     let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).assert_value();
     listener.set_nonblocking(true).assert_value();
@@ -534,23 +519,7 @@ fn memory_callback_receipts(
     std::thread::spawn(move || {
         let mut receipts = Vec::new();
         for &tool in tools {
-            let deadline = Instant::now() + Duration::from_secs(5);
-            let mut stream = loop {
-                match listener.accept() {
-                    Ok((stream, _)) => break stream,
-                    Err(error) if error.kind() == ErrorKind::WouldBlock => {
-                        assert!(Instant::now() < deadline, "plugin did not request context");
-                        std::thread::sleep(Duration::from_millis(10));
-                    }
-                    Err(error) => panic!("callback accept failed: {error}"),
-                }
-            };
-            stream
-                .set_read_timeout(Some(Duration::from_secs(5)))
-                .assert_value();
-            stream
-                .set_write_timeout(Some(Duration::from_secs(5)))
-                .assert_value();
+            let mut stream = crate::harnesses::tests::accept_memory_callback(&listener);
             let mut header = [0; 4];
             stream.read_exact(&mut header).assert_value();
             let length = u32::from_be_bytes(header) as usize;
@@ -682,6 +651,36 @@ struct NativePlugin {
     url: String,
 }
 
+#[test]
+fn a_required_memory_plugin_installation_error_fails_command_preparation() {
+    let directory = TestDirectory::new("opencode-memory-install-failure");
+    let hooks = Arc::new(ActiveMemoryHooks::new(Arc::new(RecallMemory)).assert_value());
+    let adapter = adapter(&directory, "#!/bin/sh\nexit 0\n").with_active_memory(Some(hooks));
+    let files =
+        ProviderExecutionFiles::for_test(directory.path(), HostedProcessScope::WriterExecution(1))
+            .assert_value();
+    let root = files.home().join("zeroshot-plugins");
+    std::fs::create_dir(&root).assert_value();
+    std::fs::write(root.join("zeroshot-active-memory"), "not a directory").assert_value();
+    let mut invocation = invocation(&[]);
+    let prepare = |invocation: &DriverInvocation| {
+        command::command(command::CommandRequest {
+            adapter: &adapter,
+            invocation,
+            files: &files,
+            session_id: None,
+        })
+    };
+    let error = prepare(&invocation).err().assert_value();
+    assert!(
+        error
+            .to_string()
+            .contains("zeroshot-active-memory could not be installed")
+    );
+    invocation.auxiliary = true;
+    prepare(&invocation).assert_value();
+}
+
 impl NativePlugin {
     fn new(name: &str) -> Self {
         let hooks = Arc::new(ActiveMemoryHooks::new(Arc::new(RecallMemory)).assert_value());
@@ -802,7 +801,7 @@ console.log(JSON.stringify({output:first.result,builtin,mcp:second.result,before
 #[tokio::test]
 async fn a_turn_whose_owned_plugin_did_not_load_fails_the_node() {
     let directory = TestDirectory::new("opencode-plugin-load-missing");
-    let body = script("{\"response\":null}");
+    let body = script("{\"response\":null}").replace(LOADS_PLUGINS, "");
     let missing = adapter(&directory, &body);
     let first = invocation(&[("ANTHROPIC_API_KEY", "declared-key")]);
     let error = run(&missing, first).await.err().assert_value();
@@ -814,20 +813,15 @@ async fn a_turn_whose_owned_plugin_did_not_load_fails_the_node() {
     assert!(!message.contains("declared-key"), "{message}");
 
     let directory = TestDirectory::new("opencode-plugin-load-present");
-    let body = script("{\"response\":null}").replace(
-        "cat >/dev/null",
-        &format!("{LOADS_PLUGINS}\ncat >/dev/null"),
-    );
+    let body = script("{\"response\":null}");
     let present = adapter(&directory, &body);
     let second = invocation(&[("ANTHROPIC_API_KEY", "declared-key")]);
     run(&present, second).await.assert_value();
 
     let directory = TestDirectory::new("opencode-plugin-load-once");
     let body = script("{\"response\":null}").replace(
-        "cat >/dev/null",
-        &format!(
-            "if [ ! -f loaded-once ]; then : > loaded-once; {LOADS_PLUGINS}; fi\ncat >/dev/null"
-        ),
+        LOADS_PLUGINS,
+        &format!("if [ ! -f loaded-once ]; then : > loaded-once; {LOADS_PLUGINS}; fi"),
     );
     let once = adapter(&directory, &body);
     let third = invocation(&[("ANTHROPIC_API_KEY", "declared-key")]);
@@ -845,8 +839,7 @@ async fn a_turn_whose_owned_plugin_did_not_load_fails_the_node() {
 async fn a_worker_cannot_remove_an_owned_plugin_from_the_load_check() {
     let directory = TestDirectory::new("opencode-plugin-root-removed");
     let remover = r##"root=$(printf '%s' "$OPENCODE_CONFIG_CONTENT" | grep -o 'file://[^"]*/zeroshot-plugins/' | head -n 1 | sed 's#^file://##'); [ -n "$root" ] && rm -rf "$root" && [ ! -e "$root" ] && : > removed-plugins"##;
-    let body = script("{\"response\":null}")
-        .replace("cat >/dev/null", &format!("{remover}\ncat >/dev/null"));
+    let body = script("{\"response\":null}").replace(LOADS_PLUGINS, remover);
     let adapter = adapter(&directory, &body);
     let error = run(
         &adapter,
@@ -939,6 +932,10 @@ async fn native_args_and_config_are_isolated_and_survive_reused_sessions() {
     run(&adapter, invocation(&[])).await.assert_value();
     let args = std::fs::read_to_string(adapter.config.workspace.join("native-args")).unwrap();
     assert_eq!(args.matches("native title").count(), 2);
+    assert_eq!(
+        args.lines().filter(|arg| *arg == "--title=agent").count(),
+        1
+    );
     let configs = std::fs::read_to_string(adapter.config.workspace.join("native-options"))
         .unwrap()
         .lines()
@@ -947,11 +944,7 @@ async fn native_args_and_config_are_isolated_and_survive_reused_sessions() {
     assert_eq!(configs.len(), 3);
     assert_eq!(configs[0]["permission"]["edit"], "deny");
     assert_eq!(configs[1]["permission"]["edit"], "deny");
-    assert_eq!(configs[0]["permission"]["opencode_session_move"], "deny");
-    assert_eq!(
-        configs[2]["permission"],
-        json!({"opencode_session_move": "deny"})
-    );
+    assert!(configs[2].get("permission").is_none());
 }
 
 #[tokio::test]
@@ -1087,7 +1080,10 @@ fn a_declared_lane_keeps_its_effort_on_the_guarded_model() {
         session_id: None,
     })
     .assert_value();
-    assert_eq!(command.argv[5], "anthropic/zeroshot-guarded#high");
+    assert_eq!(
+        command.argv[5],
+        format!("anthropic/{}#high", command::guarded_model(files.home()))
+    );
 }
 
 #[tokio::test]
@@ -1096,11 +1092,11 @@ async fn a_missing_guarded_model_without_the_auth_plugin_reports_the_plugin() {
     let native_error = json!({
         "type": "error",
         "sessionID": "ses_fixture",
-        "error": {"type": "provider.no-route", "message": "Model unavailable: anthropic/zeroshot-guarded"}
+        "error": {"type": "provider.no-route", "message": "Model unavailable: MODEL_SPEC"}
     })
     .to_string();
     let body = format!(
-        "#!/bin/sh\nif [ \"$1\" = auth ]; then printf '[]\\n'; exit 0; fi\ncat >/dev/null\nprintf '%s\\n' '{native_error}'\nexit 1\n"
+        "#!/bin/sh\nif [ \"$1\" = auth ]; then printf '[]\\n'; exit 0; fi\ncat >/dev/null\nprintf '%s\\n' '{native_error}' | sed \"s|MODEL_SPEC|$6|g\"\nexit 1\n"
     );
     let adapter = adapter(&directory, &body);
     let detail = run(
@@ -1124,11 +1120,11 @@ async fn an_unknown_lane_model_with_the_auth_plugin_names_the_lane_model() {
     let native_error = json!({
         "type": "error",
         "sessionID": "ses_fixture",
-        "error": {"type": "provider.no-route", "message": "Model unavailable: anthropic/zeroshot-guarded"}
+        "error": {"type": "provider.no-route", "message": "Model unavailable: MODEL_SPEC"}
     })
     .to_string();
     let body = format!(
-        "#!/bin/sh\nif [ \"$1\" = auth ]; then printf '[]\\n'; exit 0; fi\n{LOADS_PLUGINS}\ncat >/dev/null\nprintf '%s\\n' '{native_error}'\nexit 1\n"
+        "#!/bin/sh\nif [ \"$1\" = auth ]; then printf '[]\\n'; exit 0; fi\n{LOADS_PLUGINS}\ncat >/dev/null\nprintf '%s\\n' '{native_error}' | sed \"s|MODEL_SPEC|$6|g\"\nexit 1\n"
     );
     let adapter = adapter(&directory, &body);
     let error = run(

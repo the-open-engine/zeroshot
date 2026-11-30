@@ -398,26 +398,30 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   directories under its private home. On local runs without a declared credential, the saved
   login for the lane's integration is copied with `auth export --standalone <integration>` and
   `auth import --standalone`; only its active credential moves and exported secrets are
-  redacted. The export loads an owned plugin that resolves the active connection first, so
+  redacted. Go selects the integration from the native user profile, including older standalone
+  Go keys. Helpers use the lane's credentials and execution environment. The export loads an
+  owned plugin that resolves the active connection first, so
   OpenCode renews an expiring OAuth login in the user's profile under its own lock. An OAuth
   login with a lifetime moves without its refresh token and without an expiry, so the private
-  node never renews it itself; a later turn replaces it when the user's profile renewed it.
+  node never renews it itself. Later turns reconcile the private copy with the active account,
+  including metadata changes and logout.
   Other logins move once per session. A turn that outlives the access token fails with an
   authentication error, and the next turn starts with a renewed one. A failed renewal fails
   the node before launch. Declared keys
-  and endpoints reach OpenCode through the inline configuration. The inline configuration
-  denies `opencode_session_move`, so a managed session keeps its assigned working directory;
-  rename and `execute` stay. A private dependency-free owned plugin verifies every request of the
+  and endpoints reach OpenCode through native provider configuration. An owned plugin removes
+  `opencode_session_move` from the tool registry so a managed session keeps its assigned working
+  directory. Rename and `execute` stay available. The same plugin verifies each declared request of the
   selected provider in `http.request` and `experimental.ws.handshake` and stops it on another
   auth-like header, a missing or wrong canonical header, or a URL outside the normalized
   declared endpoint; the node then fails with a conflict message that names headers, never
   values. Arbitrary native custom transport code remains trusted executable code and may
   replace HTTP behavior. Owned plugins write a load marker after registering their hooks; a
   successful turn whose owned plugin did not load fails. OpenCode sends model requests even when
-  a plugin fails to load, so a declared lane runs `--model <provider>/zeroshot-guarded`, an alias
-  that only the auth plugin creates and resolves to the lane's model in
-  `experimental.model.resolve` (OpenCode 2.4.0 or newer); without that plugin OpenCode stops with
-  "Model unavailable" before any request and the node reports that the plugin did not load.
+  a plugin fails to load, so each lane starts with an unavailable model ID specific to its private
+  home. After registering the hooks, the plugin switches to the authored model at prompt time.
+  OpenCode then applies its normal model selection and variant handling. Managed sessions disable
+  automatic titles so title generation cannot send a separate model request before the prompt.
+  Set a new session's title to its node name unless the caller supplied one. Keep the title on resume.
   A declared `COPILOT_GITHUB_TOKEN` reaches OpenCode's GitHub Copilot integration, which sends
   it unchanged as a bearer token on every Copilot route; without one, local GitHub lanes use
   the native Copilot login.

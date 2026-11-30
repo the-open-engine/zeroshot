@@ -13,7 +13,7 @@ pub use registry::{HarnessDescriptor, HarnessRegistration, HarnessRegistry, Harn
 pub(crate) use contracts::ProviderAccessContract;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(all(test, unix))]
 mod live_tests;

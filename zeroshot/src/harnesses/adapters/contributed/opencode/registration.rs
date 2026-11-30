@@ -11,8 +11,7 @@ use crate::native_v2_capsule::provider_process::LocalHarnessEnvironment;
 
 use super::{OpenCodeAdapter, OpenCodeConfig};
 
-// 2.4.0 is the first release that reads a declared GitHub Copilot token and offers the
-// `experimental.model.resolve` hook the guarded model of declared lanes depends on.
+// 2.4.0 is the first release that honors a declared GitHub Copilot token.
 const CLI_VERSION: crate::harnesses::HarnessCliVersion = crate::harnesses::HarnessCliVersion {
     minimum: [2, 4, 0],
     first_unsupported: None,

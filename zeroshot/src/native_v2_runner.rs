@@ -300,6 +300,7 @@ struct DeliveryPublication {
 
 #[derive(Clone)]
 pub struct DriverControl {
+    pub(crate) conversation_checkpoints: bool,
     restored_conversation: Arc<AtomicBool>,
     delivery_publication: Arc<Mutex<DeliveryPublication>>,
     delivery_state: Option<crate::native_v2_contract::DeliveryCheckpoint>,
@@ -309,6 +310,12 @@ pub struct DriverControl {
 }
 
 impl DriverControl {
+    /// Whether the host requested conversation checkpoints for this run-scoped session.
+    #[must_use]
+    pub fn prepares_conversation_checkpoints(&self) -> bool {
+        self.conversation_checkpoints
+    }
+
     pub(crate) fn mark_conversation_restored(&self) {
         self.restored_conversation.store(true, Ordering::Release);
     }
@@ -480,8 +487,8 @@ pub trait NodeRunner: Send + Sync {
         self.capture_conversations(run_id).await
     }
 
-    /// Restored history identifies eligible node instances; a restart at the graph root supplies
-    /// none.
+    /// Initialize the attached conversation store before dispatch, including for a fresh run.
+    /// Restored history identifies eligible node instances; a restart at the graph root supplies none.
     async fn restore_conversations(
         &self,
         _history: &[crate::full_v1_reducer::DurableExecution],
@@ -603,7 +610,11 @@ impl NativeNodeRunner {
         driver: Arc<dyn NodeDriver>,
         sessions: Arc<dyn SessionFactory>,
     ) -> Result<Self, NodeRunnerError> {
-        Self::from_sessions(admitted, driver, SessionPool::new(sessions))
+        Self::from_sessions(
+            admitted,
+            driver,
+            SessionPool::new(sessions, admitted.runtime.workspace_checkpoints),
+        )
     }
 
     /// Builds an owner-scoped runner whose sessions survive serialized runs.
@@ -844,6 +855,7 @@ async fn execute(
         auxiliary: task.auxiliary,
     };
     let control = DriverControl {
+        conversation_checkpoints: runtime.sessions.prepares_conversations(),
         restored_conversation: Arc::default(),
         delivery_publication: Arc::new(Mutex::new(DeliveryPublication {
             generation: task

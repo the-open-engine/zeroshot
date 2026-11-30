@@ -37,6 +37,10 @@ fn imports(adapter: &OpenCodeAdapter) -> Vec<Vec<Value>> {
         .collect()
 }
 
+fn logout_arguments(adapter: &OpenCodeAdapter) -> String {
+    std::fs::read_to_string(adapter.config.workspace.join("logout-args")).assert_value()
+}
+
 #[tokio::test]
 async fn a_local_run_imports_only_the_lane_login_into_its_private_store() {
     let directory = TestDirectory::new("opencode-store-import");
@@ -256,6 +260,21 @@ async fn a_renewal_that_did_not_load_fails_the_node() {
 }
 
 #[tokio::test]
+async fn a_loaded_renewal_that_returns_an_expired_login_fails_before_import() {
+    let directory = TestDirectory::new("opencode-store-expired-after-renewal");
+    let expired = OAUTH_EXPORT.replace("1999999999999", "1");
+    let adapter = adapter(&directory, &stub(&expired));
+    let error = run(&adapter, invocation(&[])).await.assert_error();
+    assert!(
+        error
+            .to_string()
+            .contains("could not renew the saved login")
+    );
+    assert!(imports(&adapter).is_empty());
+    assert!(!adapter.config.workspace.join("run-env").exists());
+}
+
+#[tokio::test]
 async fn an_oauth_login_with_a_lifetime_moves_without_its_refresh_token() {
     let directory = TestDirectory::new("opencode-store-oauth-access-only");
     let adapter = adapter(&directory, &stub(OAUTH_EXPORT));
@@ -336,4 +355,195 @@ async fn an_unchanged_login_is_not_imported_again() {
     assert_eq!(exports.lines().count(), 2);
     assert_eq!(imports(&adapter).len(), 1);
     assert!(!adapter.config.workspace.join("logout-args").exists());
+}
+
+#[tokio::test]
+async fn go_exports_only_the_login_chosen_by_its_native_catalog() {
+    let lookup = r#"if [ "$1 $2" = "auth list" ]; then
+node --input-type=module - <<'NODE'
+import fs from 'node:fs';
+const [url] = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT).plugins;
+const {default: helper} = await import(new URL('index.js', url));
+const {logins, owner} = JSON.parse(fs.readFileSync('go-profile.json', 'utf8'));
+await helper.setup({
+  integration: { connection: { active: async id => logins.includes(id) ? {type: 'credential'} : undefined } },
+  provider: { get: async ({providerID}) => ({ data: {id: providerID, integrationID: owner} }) },
+});
+NODE
+exit $?
+fi"#;
+    let export = r#"printf '[{"id":"cred_go","integrationID":"%s","label":"Go","active":true,"value":{"type":"key","key":"go-key"}}]' "$4""#;
+    // The executable wrapper expects the same host-owned labels for lookup, transfer and run.
+    let labels = r#"[ "$ZEROSHOT_RUN_ID" = run-opencode ] && [ "$ZEROSHOT_NODE_NAME" = agent ] &&
+[ "$ZEROSHOT_NODE_KIND" = step ] && [ "$ZEROSHOT_NODE_INSTANCE_ID" = 1 ] &&
+[ -n "$ZEROSHOT_EXECUTION_REF" ] && [ "$ZEROSHOT_NODE_ATTEMPT" = 1 ] &&
+[ "$ZEROSHOT_NODE_ITERATION" = 0 ] || exit 39"#;
+    let script = stub(export).replacen("#!/bin/sh", &format!("#!/bin/sh\n{labels}\n{lookup}"), 1);
+    for (logins, owner, expected) in [
+        (vec!["opencode"], "opencode", Some("opencode")),
+        (vec!["opencode-go"], "opencode-go", Some("opencode-go")),
+        (
+            vec!["opencode", "opencode-go"],
+            "opencode",
+            Some("opencode"),
+        ),
+        (
+            vec!["opencode", "opencode-go"],
+            "opencode-go",
+            Some("opencode-go"),
+        ),
+        (vec![], "opencode-go", None),
+    ] {
+        let directory = TestDirectory::new("opencode-go-store");
+        let mut adapter = adapter(&directory, &script);
+        adapter.config.provider = "opencode-go".to_owned();
+        adapter.config.base_environment = OpenCodeProcessEnvironment::new(BTreeMap::from([(
+            "PATH".to_owned(),
+            std::env::var("PATH").assert_value(),
+        )]))
+        .assert_value();
+        std::fs::write(
+            adapter.config.workspace.join("go-profile.json"),
+            json!({"logins":logins,"owner":owner}).to_string(),
+        )
+        .assert_value();
+        run(&adapter, invocation(&[])).await.assert_value();
+        let exports = std::fs::read_to_string(adapter.config.workspace.join("export-args"))
+            .unwrap_or_default();
+        match expected {
+            Some(integration) => {
+                assert_eq!(
+                    exports.trim(),
+                    format!("auth export --standalone {integration}")
+                );
+                assert_eq!(imports(&adapter)[0][0]["integrationID"], integration);
+            }
+            None => {
+                assert!(exports.is_empty());
+                assert!(imports(&adapter).is_empty());
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn store_helpers_apply_inline_jsonc_and_only_receive_the_lanes_ambient_key() {
+    let directory = TestDirectory::new("opencode-store-jsonc-env");
+    let renewed = OAUTH_EXPORT.replace("access-secret-one", "access-secret-two");
+    let export = format!("if [ -f renew ]; then {renewed}; else {OAUTH_EXPORT}; fi");
+    let script = stub(&export).replacen(
+        "#!/bin/sh\n",
+        "#!/bin/sh\nif [ \"$1\" = auth ]; then echo \"$2 ${ANTHROPIC_API_KEY:-missing} ${OPENAI_API_KEY:-missing}\" >> store-keys; fi\n",
+        1,
+    );
+    let mut adapter = adapter(&directory, &script);
+    adapter.local_environment.extend([
+        ("ANTHROPIC_API_KEY".to_owned(), "lane-key".to_owned()),
+        ("OPENAI_API_KEY".to_owned(), "foreign-key".to_owned()),
+        (
+            "OPENCODE_CONFIG_CONTENT".to_owned(),
+            "{ // native settings\n \"permission\": \"ask\", }".to_owned(),
+        ),
+    ]);
+    let session = invocation(&[]);
+    run(&adapter, session.clone()).await.assert_value();
+    std::fs::write(adapter.config.workspace.join("renew"), []).assert_value();
+    run(&adapter, session).await.assert_value();
+    let keys = std::fs::read_to_string(adapter.config.workspace.join("store-keys")).assert_value();
+    assert_eq!(
+        keys.lines().collect::<Vec<_>>(),
+        [
+            "export lane-key missing",
+            "import lane-key missing",
+            "export lane-key missing",
+            "logout lane-key missing",
+            "import lane-key missing",
+        ]
+    );
+    let configs =
+        std::fs::read_to_string(adapter.config.workspace.join("export-config")).assert_value();
+    for row in configs.lines() {
+        let config: Value = serde_json::from_str(row).assert_value();
+        assert_eq!(config["permission"], "ask");
+    }
+}
+
+#[tokio::test]
+async fn a_removed_renewable_login_is_removed_from_the_private_store_before_launch() {
+    let directory = TestDirectory::new("opencode-store-deleted");
+    let export = format!("if [ -f signed-out ]; then echo '[]'; else {OAUTH_EXPORT}; fi");
+    let script = stub(&export).replace("echo \"$XDG_DATA_HOME\" >> run-env",
+        "if [ -f signed-out ] && [ ! -s logout-args ]; then exit 7; fi\necho \"$XDG_DATA_HOME\" >> run-env");
+    let adapter = adapter(&directory, &script);
+    let session = invocation(&[]);
+    run(&adapter, session.clone()).await.assert_value();
+    std::fs::write(adapter.config.workspace.join("signed-out"), []).assert_value();
+    run(&adapter, session).await.assert_value();
+    let logouts = logout_arguments(&adapter);
+    assert_eq!(
+        logouts.trim(),
+        "auth logout --standalone anthropic cred_oauth"
+    );
+    assert_eq!(imports(&adapter).len(), 1);
+}
+
+#[tokio::test]
+async fn unchanged_access_still_replaces_the_active_account_and_its_metadata() {
+    let directory = TestDirectory::new("opencode-store-switched");
+    let switched = OAUTH_EXPORT
+        .replace("cred_oauth", "cred_other")
+        .replace("account-one", "account-two");
+    let metadata = switched.replace("account-two", "account-three");
+    let export = format!(
+        "if [ -f metadata ]; then {metadata}; elif [ -f switch ]; then {switched}; else {OAUTH_EXPORT}; fi"
+    );
+    let adapter = adapter(&directory, &stub(&export));
+    let session = invocation(&[]);
+    run(&adapter, session.clone()).await.assert_value();
+    std::fs::write(adapter.config.workspace.join("switch"), []).assert_value();
+    run(&adapter, session.clone()).await.assert_value();
+    std::fs::write(adapter.config.workspace.join("metadata"), []).assert_value();
+    run(&adapter, session).await.assert_value();
+    let logouts = logout_arguments(&adapter);
+    assert_eq!(
+        logouts.lines().collect::<Vec<_>>(),
+        [
+            "auth logout --standalone anthropic cred_oauth",
+            "auth logout --standalone anthropic cred_other",
+        ]
+    );
+    let rows = imports(&adapter);
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[1][0]["id"], "cred_other");
+    assert_eq!(
+        rows[2][0]["value"]["metadata"]["accountID"],
+        "account-three"
+    );
+}
+
+#[tokio::test]
+async fn a_failed_replacement_import_retries_without_removing_the_old_login_again() {
+    let directory = TestDirectory::new("opencode-store-import-retry");
+    let renewed = OAUTH_EXPORT.replace("access-secret-one", "access-secret-two");
+    let export = format!("if [ -f renew ]; then {renewed}; else {OAUTH_EXPORT}; fi");
+    let script = stub(&export).replacen(
+        "cat >> import-stdin",
+        "if [ -f fail-import ]; then cat >/dev/null; exit 9; fi; cat >> import-stdin",
+        1,
+    );
+    let adapter = adapter(&directory, &script);
+    let session = invocation(&[]);
+    run(&adapter, session.clone()).await.assert_value();
+    let fail = adapter.config.workspace.join("fail-import");
+    std::fs::write(&fail, []).assert_value();
+    std::fs::write(adapter.config.workspace.join("renew"), []).assert_value();
+    assert!(run(&adapter, session.clone()).await.is_err());
+    std::fs::remove_file(fail).assert_value();
+    run(&adapter, session).await.assert_value();
+    let logouts = logout_arguments(&adapter);
+    assert_eq!(logouts.lines().count(), 1);
+    assert_eq!(
+        imports(&adapter)[1][0]["value"]["access"],
+        "access-secret-two"
+    );
 }

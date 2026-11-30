@@ -1,12 +1,12 @@
-//! Native process lifecycle on Linux and Windows. A completed, a cancelled and a timed-out turn
+//! Native process lifecycle on Linux, macOS and Windows. A completed, a cancelled and a timed-out turn
 //! leave no OpenCode process behind, and two concurrent nodes keep their own login and store.
 use super::*;
 use crate::native_v2_candidate::test_support::TestDirectory;
+use crate::native_v2_contract::{ExecutionId, NodeInstanceId};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::{mpsc, watch};
 
 fn binary() -> String {
@@ -42,12 +42,13 @@ fn profile(directory: &TestDirectory, config: Value) -> BTreeMap<String, String>
 
 /// The installed OpenCode with a profile's environment, and `home` as its home on every platform.
 fn opencode(home: &Path, environment: &BTreeMap<String, String>) -> std::process::Command {
+    let mut environment = environment.clone();
+    environment.insert("PATH".to_owned(), std::env::var("PATH").assert_value());
+    environment.insert("HOME".to_owned(), home.to_string_lossy().into_owned());
+    environment.insert("TMPDIR".to_owned(), home.to_string_lossy().into_owned());
+    crate::execution::platform::process_environment(&mut environment);
     let mut command = std::process::Command::new(binary());
-    command
-        .envs(environment)
-        .env("HOME", home)
-        .env("USERPROFILE", home)
-        .current_dir(home);
+    command.env_clear().envs(environment).current_dir(home);
     command
 }
 
@@ -83,20 +84,8 @@ fn node(
     adapter
 }
 
-fn invocation(fields: &[(&str, &str)]) -> DriverInvocation {
-    crate::harnesses::adapters::contributed::test_support::invocation(
-        "opencode",
-        fields,
-        Arc::new(OpenCodeSession {
-            core: ProviderSessionCore::new(),
-            id: Mutex::new(None),
-            login: Mutex::new(None),
-        }),
-    )
-}
-
 /// A node with a declared Anthropic key; its user profile lives in `directory`.
-fn declared_node(directory: &TestDirectory) -> OpenCodeAdapter {
+pub(super) fn declared_node(directory: &TestDirectory) -> OpenCodeAdapter {
     let config = json!({"provider":{"anthropic":{"options":{"apiKey":"stored-key"},"models":{"opaque/model":model()}}}});
     node(directory, directory.path(), &profile(directory, config))
 }
@@ -108,7 +97,7 @@ fn declared(endpoint: &str) -> DriverInvocation {
     ])
 }
 
-async fn listener() -> (tokio::net::TcpListener, String) {
+pub(super) async fn listener() -> (tokio::net::TcpListener, String) {
     let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
         .await
         .assert_value();
@@ -118,7 +107,7 @@ async fn listener() -> (tokio::net::TcpListener, String) {
 
 /// What the local provider does with every request.
 #[derive(Clone, Copy)]
-enum Reply {
+pub(super) enum Reply {
     /// Answers with a complete turn once the gate opens.
     Answer,
     /// Never answers.
@@ -148,28 +137,82 @@ fn answer() -> String {
         .collect()
 }
 
-/// Reads one request (headers and a declared-length body); returns its lower-case header block.
-async fn read_request(stream: &mut tokio::net::TcpStream) -> Option<String> {
-    let mut bytes = Vec::new();
+pub(super) struct Request {
+    headers: String,
+    pub(super) body: String,
+}
+
+/// Reads one request including its declared-length JSON body.
+async fn read_request(stream: &mut tokio::net::TcpStream) -> Option<Request> {
+    let mut reader = BufReader::new(stream.take(8 * 1024 * 1024));
+    let mut headers = String::new();
     loop {
-        if let Some(end) = bytes.windows(4).position(|part| part == b"\r\n\r\n") {
-            let head = String::from_utf8_lossy(&bytes[..end]).to_ascii_lowercase();
-            let length = head
-                .lines()
-                .find_map(|line| line.strip_prefix("content-length:"))
-                .and_then(|value| value.trim().parse::<usize>().ok())
-                .unwrap_or(0);
-            if bytes.len() >= end + 4 + length {
-                return Some(head);
-            }
-        }
-        let mut chunk = [0; 8192];
-        let read = stream.read(&mut chunk).await.ok()?;
-        if read == 0 || bytes.len() > 8 * 1024 * 1024 {
+        let start = headers.len();
+        if reader.read_line(&mut headers).await.ok()? == 0 {
             return None;
         }
-        bytes.extend_from_slice(&chunk[..read]);
+        if &headers[start..] == "\r\n" {
+            break;
+        }
     }
+    let length = headers
+        .lines()
+        .filter_map(|line| line.split_once(':'))
+        .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+        .map_or(Some(0), |(_, value)| value.trim().parse::<u64>().ok())?;
+    let mut body = String::new();
+    reader.take(length).read_to_string(&mut body).await.ok()?;
+    (body.len() as u64 == length).then_some(Request { headers, body })
+}
+
+/// Each Anthropic request must contain exactly one credential header across all lanes.
+fn assert_request_key(request: &Request, expected: &str) {
+    let mut credentials = request
+        .headers
+        .lines()
+        .skip(1)
+        .filter_map(|line| line.split_once(':'))
+        .filter(|(name, _)| {
+            name.to_ascii_lowercase().split(['-', '_']).any(|word| {
+                matches!(
+                    word,
+                    "authorization"
+                        | "cookie"
+                        | "auth"
+                        | "key"
+                        | "keys"
+                        | "apikey"
+                        | "token"
+                        | "secret"
+                )
+            })
+        });
+    assert!(
+        matches!(credentials.next(), Some((name, value)) if name.eq_ignore_ascii_case("x-api-key") && value.trim() == expected)
+            && credentials.next().is_none(),
+        "request contained a missing, extra or incorrect credential"
+    );
+}
+
+async fn assert_remaining_keys(requests: &mut mpsc::UnboundedReceiver<Request>, key: &str) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while let Some(head) = requests.recv().await {
+            assert_request_key(&head, key);
+        }
+    })
+    .await
+    .expect("a loopback request stayed open after native shutdown");
+}
+
+/// Each concurrent node has its own native session, process slots and durable execution ID.
+fn lane_invocation(slot: u64, fields: &[(&str, &str)]) -> DriverInvocation {
+    let mut request = invocation(fields);
+    let instance = NodeInstanceId::new(slot).assert_value();
+    request.provider_home_slot = instance;
+    request.provider_session_slot = instance;
+    request.node.reference.node_instance = instance;
+    request.node.reference.execution = ExecutionId::new(slot).assert_value();
+    request
 }
 
 /// Waits until the client closes the connection, for at most two minutes.
@@ -181,11 +224,11 @@ async fn until_closed(stream: &mut tokio::net::TcpStream) {
     .await;
 }
 
-/// A local Anthropic-compatible provider; every request's header block goes to `seen`.
-async fn provider(
+/// Sends each received request to the test before serving its Anthropic response.
+pub(super) async fn provider(
     listener: tokio::net::TcpListener,
     reply: Reply,
-    seen: mpsc::UnboundedSender<String>,
+    seen: mpsc::UnboundedSender<Request>,
     gate: watch::Receiver<bool>,
 ) {
     loop {
@@ -195,10 +238,10 @@ async fn provider(
         let seen = seen.clone();
         let mut gate = gate.clone();
         tokio::spawn(async move {
-            let Some(head) = read_request(&mut stream).await else {
+            let Some(request) = read_request(&mut stream).await else {
                 return;
             };
-            let _ = seen.send(head);
+            let _ = seen.send(request);
             match reply {
                 Reply::Answer => {
                     if gate.wait_for(|open| *open).await.is_err() {
@@ -235,29 +278,30 @@ async fn provider(
 /// a process seen earlier.
 type Process = (u32, u64);
 
-/// Parent id and start time of every live process, and the id of a lister process to ignore.
-#[cfg(target_os = "linux")]
+/// Reuse the native process identity reader after ps has exited, so the lister is excluded.
+#[cfg(unix)]
 fn process_table() -> (BTreeMap<u32, Process>, Option<u32>) {
+    let output = std::process::Command::new("/bin/ps")
+        .args(["-A", "-o", "pid="])
+        .output()
+        .assert_value();
+    assert!(output.status.success(), "listing processes failed");
     let mut table = BTreeMap::new();
-    for entry in std::fs::read_dir("/proc").assert_value().flatten() {
-        let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
-            continue;
-        };
-        let Ok(stat) = std::fs::read_to_string(entry.path().join("stat")) else {
-            continue;
-        };
-        // The command name may contain spaces; the fields after its closing parenthesis are fixed:
-        // the parent id is the second of them and the start time the twentieth.
-        let Some((_, fields)) = stat.rsplit_once(')') else {
-            continue;
-        };
-        let fields = fields.split_whitespace().collect::<Vec<_>>();
-        let parent = fields.get(1).and_then(|value| value.parse().ok());
-        let started = fields.get(19).and_then(|value| value.parse().ok());
-        if let (Some(parent), Some(started)) = (parent, started) {
-            table.insert(pid, (parent, started));
+    for pid in String::from_utf8(output.stdout)
+        .assert_value()
+        .split_whitespace()
+    {
+        let pid = pid.parse().assert_value();
+        if let Ok(identity) =
+            crate::execution::process::authority::test_process_parent_and_birth(pid)
+        {
+            table.insert(pid, identity);
         }
     }
+    assert!(
+        table.contains_key(&std::process::id()),
+        "test process missing"
+    );
     (table, None)
 }
 
@@ -287,11 +331,6 @@ fn process_table() -> (BTreeMap<u32, Process>, Option<u32>) {
         })
         .collect();
     (table, lister)
-}
-
-#[cfg(not(any(target_os = "linux", windows)))]
-fn process_table() -> (BTreeMap<u32, Process>, Option<u32>) {
-    panic!("the native process lifecycle is proven on Linux and Windows");
 }
 
 /// Every live descendant of the test process, without the lister and its own children. A process
@@ -375,7 +414,7 @@ async fn assert_no_session_process(during: &BTreeSet<Process>, directory: &TestD
 
 /// Waits for the provider's first request and returns the test's descendants at that moment.
 async fn first_request<F>(
-    requests: &mut mpsc::UnboundedReceiver<String>,
+    requests: &mut mpsc::UnboundedReceiver<Request>,
     execution: &mut F,
 ) -> BTreeSet<Process>
 where
@@ -396,7 +435,7 @@ where
 }
 
 #[tokio::test]
-#[ignore = "requires installed OpenCode 2.4.0 or newer on Linux or Windows; localhost provider and a dummy key only"]
+#[ignore = "requires installed OpenCode 2.4.0 or newer; localhost provider and a dummy key only"]
 async fn native_a_completed_turn_leaves_no_opencode_process() {
     let directory = TestDirectory::new("opencode-lifecycle-completed");
     let (listener, endpoint) = listener().await;
@@ -420,7 +459,7 @@ async fn native_a_completed_turn_leaves_no_opencode_process() {
 }
 
 #[tokio::test]
-#[ignore = "requires installed OpenCode 2.4.0 or newer on Linux or Windows; localhost provider and a dummy key only"]
+#[ignore = "requires installed OpenCode 2.4.0 or newer; localhost provider and a dummy key only"]
 async fn native_a_cancelled_turn_leaves_no_opencode_process() {
     let directory = TestDirectory::new("opencode-lifecycle-cancelled");
     let (listener, endpoint) = listener().await;
@@ -450,7 +489,7 @@ async fn native_a_cancelled_turn_leaves_no_opencode_process() {
 /// (`native_v2_supervisor::runtime::observe_dispatch`). Here the deadline passes while the
 /// provider has started its answer and then stays silent.
 #[tokio::test]
-#[ignore = "requires installed OpenCode 2.4.0 or newer on Linux or Windows; localhost provider and a dummy key only"]
+#[ignore = "requires installed OpenCode 2.4.0 or newer; localhost provider and a dummy key only"]
 async fn native_a_turn_past_its_deadline_leaves_no_opencode_process() {
     let directory = TestDirectory::new("opencode-lifecycle-deadline");
     let (listener, endpoint) = listener().await;
@@ -491,8 +530,8 @@ struct Lane {
     server: tokio::task::JoinHandle<()>,
 }
 
-/// The XDG data directory of the node's private store: the only `opencode.db` below the node.
-fn private_store(node: &Path) -> PathBuf {
+/// Native databases created under a test runtime.
+fn private_databases(node: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut pending = vec![node.to_owned()];
     while let Some(directory) = pending.pop() {
@@ -508,34 +547,24 @@ fn private_store(node: &Path) -> PathBuf {
             }
         }
     }
-    assert_eq!(
-        found.len(),
-        1,
-        "expected one private store below {}: {found:?}",
-        node.display()
-    );
-    found[0]
-        .parent()
-        .and_then(Path::parent)
-        .assert_value()
-        .to_owned()
+    found
 }
 
-async fn saved_turn(adapter: &OpenCodeAdapter) -> Result<WorkerOutcome, NodeRunnerError> {
+async fn turn(
+    adapter: &OpenCodeAdapter,
+    request: DriverInvocation,
+) -> Result<WorkerOutcome, NodeRunnerError> {
     let (_cancel, control, mut durable) = crate::native_v2_runner::test_support::control();
     let drain = tokio::spawn(async move { while durable.recv_output().await.is_ok() {} });
-    let result = tokio::time::timeout(
-        Duration::from_secs(120),
-        adapter.run(invocation(&[]), control),
-    )
-    .await
-    .assert_value();
+    let result = tokio::time::timeout(Duration::from_secs(120), adapter.run(request, control))
+        .await
+        .assert_value();
     drain.await.assert_value();
     result
 }
 
 #[tokio::test]
-#[ignore = "requires installed OpenCode 2.4.0 or newer on Linux or Windows; two local user profiles with dummy keys"]
+#[ignore = "requires installed OpenCode 2.4.0 or newer; two local user profiles with dummy keys"]
 async fn native_two_concurrent_nodes_keep_their_own_login_and_store() {
     let (gate, open) = watch::channel(false);
     let mut lanes = Vec::new();
@@ -570,15 +599,18 @@ async fn native_two_concurrent_nodes_keep_their_own_login_and_store() {
         });
     }
 
-    let turns =
-        async { tokio::join!(saved_turn(&lanes[0].adapter), saved_turn(&lanes[1].adapter)) };
+    let turns = async {
+        tokio::join!(
+            turn(&lanes[0].adapter, lane_invocation(1, &[])),
+            turn(&lanes[1].adapter, lane_invocation(2, &[]))
+        )
+    };
     tokio::pin!(turns);
     // Both requests arrive while neither has been answered, so both nodes run at the same time.
-    let mut heads = [Vec::new(), Vec::new()];
     for (index, receiver) in receivers.iter_mut().enumerate() {
         tokio::select! {
             head = tokio::time::timeout(Duration::from_secs(120), receiver.recv()) => {
-                heads[index].push(head.assert_value().assert_value());
+                assert_request_key(&head.assert_value().assert_value(), &lanes[index].key);
             }
             results = &mut turns => panic!("a node finished before both requests were in flight: {results:?}"),
         }
@@ -589,11 +621,17 @@ async fn native_two_concurrent_nodes_keep_their_own_login_and_store() {
         "no OpenCode process was running during the turns"
     );
     for (index, lane) in lanes.iter().enumerate() {
-        let other = &lanes[1 - index].key;
         let mut environment = lane.environment.clone();
+        let databases = private_databases(lane.directory.path());
+        let [database] = databases.as_slice() else {
+            panic!("expected one private database")
+        };
         environment.insert(
             "XDG_DATA_HOME".to_owned(),
-            private_store(lane.directory.path())
+            database
+                .parent()
+                .and_then(Path::parent)
+                .assert_value()
                 .to_string_lossy()
                 .into_owned(),
         );
@@ -605,11 +643,11 @@ async fn native_two_concurrent_nodes_keep_their_own_login_and_store() {
             exported.status.success(),
             "exporting the private store of node {index} failed"
         );
-        let exported = String::from_utf8_lossy(&exported.stdout).into_owned();
-        assert!(exported.contains(&lane.key), "node {index}: {exported}");
+        let rows: Vec<Value> = serde_json::from_slice(&exported.stdout).assert_value();
         assert!(
-            !exported.contains(other.as_str()),
-            "node {index}: {exported}"
+            matches!(rows.as_slice(), [row] if row["active"] == true
+            && row["value"]["key"].as_str() == Some(lane.key.as_str())),
+            "private store contains an unexpected credential for node {index}"
         );
     }
 
@@ -617,23 +655,74 @@ async fn native_two_concurrent_nodes_keep_their_own_login_and_store() {
     let (first, second) = (&mut turns).await;
     assert!(first.is_ok(), "{first:?}");
     assert!(second.is_ok(), "{second:?}");
-    for (index, receiver) in receivers.iter_mut().enumerate() {
-        while let Ok(head) = receiver.try_recv() {
-            heads[index].push(head);
-        }
-    }
-    for (index, lane) in lanes.iter().enumerate() {
-        let other = &lanes[1 - index].key;
-        for head in &heads[index] {
-            assert!(
-                head.contains(&format!("x-api-key: {}", lane.key)),
-                "node {index}: {head}"
-            );
-            assert!(!head.contains(other.as_str()), "node {index}: {head}");
-        }
-    }
-    for lane in &lanes {
+    for (lane, mut requests) in lanes.iter().zip(receivers) {
         lane.server.abort();
+        assert_remaining_keys(&mut requests, &lane.key).await;
         assert_no_session_process(&during, &lane.directory).await;
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires installed OpenCode; two concurrent declared credentials and localhost providers"]
+async fn declared_nodes_keep_separate_credentials_and_conversations_in_one_runtime() {
+    let directory = TestDirectory::new("opencode-declared-concurrency");
+    let adapter = declared_node(&directory);
+    let (gate, open) = watch::channel(false);
+    let barrier = tokio::sync::Barrier::new(2);
+    let lane = |slot: u64, key: &'static str, open| {
+        let (adapter, barrier, gate) = (&adapter, &barrier, &gate);
+        async move {
+            let (listener, endpoint) = listener().await;
+            let (seen, mut requests) = mpsc::unbounded_channel();
+            let server = tokio::spawn(provider(listener, Reply::Answer, seen, open));
+            let request = lane_invocation(
+                slot,
+                &[
+                    ("ANTHROPIC_API_KEY", key),
+                    ("ANTHROPIC_BASE_URL", &endpoint),
+                ],
+            );
+            let session = Arc::clone(&request.session);
+            let execution = turn(adapter, request);
+            tokio::pin!(execution);
+            tokio::select! {
+                head = requests.recv() => assert_request_key(&head.assert_value(), key),
+                result = &mut execution => panic!("turn ended before its request: {result:?}"),
+            }
+            barrier.wait().await;
+            gate.send_replace(true);
+            execution.await.assert_value();
+            server.abort();
+            assert_remaining_keys(&mut requests, key).await;
+            session
+        }
+    };
+
+    let (first, second) = tokio::join!(lane(1, "key-a", open.clone()), lane(2, "key-b", open));
+    let mut native_ids = BTreeSet::new();
+    for session in [&first, &second] {
+        let session = session
+            .as_any()
+            .downcast_ref::<OpenCodeSession>()
+            .assert_value();
+        native_ids.insert(session.id.lock().await.clone().assert_value());
+    }
+    assert_eq!(native_ids.len(), 2);
+    let databases = private_databases(&adapter.config.runtime_home);
+    assert_eq!(databases.len(), 2);
+    for path in databases {
+        let db =
+            rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .assert_value();
+        let mut statement = db.prepare("SELECT id FROM session_v2").assert_value();
+        let ids: Vec<String> = statement
+            .query_map([], |row| row.get(0))
+            .assert_value()
+            .collect::<rusqlite::Result<_>>()
+            .assert_value();
+        let [id] = ids.as_slice() else {
+            panic!("expected one conversation per private database")
+        };
+        assert!(native_ids.remove(id));
     }
 }

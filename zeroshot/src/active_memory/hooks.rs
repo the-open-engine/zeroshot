@@ -298,13 +298,13 @@ impl ActiveMemoryHooks {
         .map(Some)
     }
 
-    /// The host owns the callback capability; the adapter installs its native carrier.
+    /// Returns false when a required capability or native carrier could not be installed.
     pub(crate) fn configure_with(
         &self,
         command: &mut ProcessSessionCommand,
         installation: HookInstallation<'_>,
         install: impl FnOnce(&mut ProcessSessionCommand, &Path) -> io::Result<()>,
-    ) {
+    ) -> bool {
         self.configure_network_environment(&mut command.environment, installation.invocation, None);
         let result = self
             .capability_file(
@@ -331,7 +331,9 @@ impl ActiveMemoryHooks {
                 installation.invocation.node.reference.node.as_str(),
                 &format!("hook configuration failed: {error}"),
             );
+            return false;
         }
+        true
     }
 
     /// Supplement only the private invocation. The admitted graph, role and response contract

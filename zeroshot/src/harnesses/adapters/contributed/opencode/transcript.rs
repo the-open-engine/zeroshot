@@ -27,6 +27,7 @@ pub(super) struct OpenCodeTranscript {
     message_id: Option<String>,
     text: String,
     complete: bool,
+    step_open: bool,
     failure: Option<String>,
     rejection: Option<NodeRunnerError>,
     seen: BTreeSet<String>,
@@ -43,6 +44,7 @@ impl OpenCodeTranscript {
             message_id: None,
             text: String::new(),
             complete: false,
+            step_open: false,
             failure: None,
             rejection: None,
             seen: BTreeSet::new(),
@@ -104,6 +106,8 @@ impl OpenCodeTranscript {
     }
 
     fn dispatch_part(&mut self, kind: &str, part: &Value, emissions: &mut Vec<ProviderEmission>) {
+        // Until step_finish supplies this step's counters, earlier usage is only a subtotal.
+        self.step_open = kind != "step_finish";
         match kind {
             "text" => self.accept_text(part, emissions),
             "step_start" => self.complete = false,
@@ -255,7 +259,11 @@ impl ProviderTranscript for OpenCodeTranscript {
     }
 
     fn token_usage(&self) -> Option<TokenUsageDelta> {
-        if self.usage_invalid { None } else { self.usage }
+        if self.usage_invalid || self.step_open {
+            None
+        } else {
+            self.usage
+        }
     }
 
     fn is_success(&self) -> bool {

@@ -1,4 +1,4 @@
-//! Owned native plugin that verifies declared provider authority on every model request.
+//! Owned native plugin for managed session tools and declared provider authentication.
 
 use crate::execution::process::ProcessSessionCommand;
 use crate::native_v2_capsule::provider_process::ProviderExecutionFiles;
@@ -11,6 +11,7 @@ pub(super) struct Installation<'a> {
     pub(super) invocation: &'a DriverInvocation,
     pub(super) files: &'a ProviderExecutionFiles,
     pub(super) command: &'a mut ProcessSessionCommand,
+    pub(super) declared: bool,
 }
 
 pub(super) fn install(installation: Installation<'_>) -> Result<(), NodeRunnerError> {
@@ -19,6 +20,7 @@ pub(super) fn install(installation: Installation<'_>) -> Result<(), NodeRunnerEr
         invocation,
         files,
         command,
+        declared,
     } = installation;
     let provider = &adapter.config.provider;
     let endpoint = command::endpoint_fields(provider).iter().find(|field| {
@@ -51,11 +53,11 @@ pub(super) fn install(installation: Installation<'_>) -> Result<(), NodeRunnerEr
     };
     let selection = serde_json::json!({
         "provider": command::native_provider(provider),
-        "key": command::credential_field(provider),
+        "key": command::credential_field(provider).filter(|_| declared),
         "endpoint": endpoint,
         "header": header,
         "model": model.as_str(),
-        "alias": command::GUARDED_MODEL,
+        "alias": command::guarded_model(files.home()),
     });
     let source = HOOK.replace("AUTH_SELECTION", &selection.to_string());
     super::plugin::install(command, files.home(), "zeroshot-provider-auth", &source).map_err(|_| {
@@ -65,10 +67,26 @@ pub(super) fn install(installation: Installation<'_>) -> Result<(), NodeRunnerEr
     })
 }
 
-// The plugin only verifies: the declared key and endpoint reach OpenCode through the inline
-// config, and a conflict error names headers, never values. Both the HTTP and the WebSocket
-// transport are checked. It also creates the guarded alias of the lane's model; the run selects
-// that alias, so OpenCode has no model to call when the plugin did not load.
+pub(super) fn model_error(
+    error: NodeRunnerError,
+    invocation: &DriverInvocation,
+    home: &std::path::Path,
+) -> NodeRunnerError {
+    let NodeRunnerError::ModelUnavailable(detail) = error else {
+        return error;
+    };
+    let crate::native_v2_contract::NodeRuntimeBinding::Agent { model, .. } =
+        &invocation.node.binding
+    else {
+        return NodeRunnerError::Driver;
+    };
+    let detail = detail.replace(&command::guarded_model(home), model.as_str());
+    NodeRunnerError::ModelUnavailable(format!("model {model}: {detail}"))
+}
+
+// OpenCode selects a private, nonexistent model until the owned plugin has installed the
+// tool restriction and credential hooks. Switch to the authored model before native model
+// selection so dynamic routes (including Copilot Auto) and user model plugins see its real ID.
 const HOOK: &str = r#"import fs from 'node:fs';
 import path from 'node:path';
 const selection = AUTH_SELECTION;
@@ -84,11 +102,23 @@ const conflictFile = LOADED_MARKER.replace(/\.loaded$/, '.conflict');
 export default {
   id: 'zeroshot-provider-auth',
   async setup(ctx) {
-    const key = process.env[selection.key];
+    // Remove the registered tool itself. Agent permissions, including those loaded later from
+    // user/project files, cannot bring it into either the direct or the Code Mode catalog.
+    await ctx.tool.transform((tools) => tools.remove('opencode_session_move'));
+    const key = selection.key && process.env[selection.key];
     const endpoint = selection.endpoint ? process.env[selection.endpoint] : undefined;
-    const canonical = selection.header.toLowerCase();
-    const expected = canonical === 'x-api-key' ? key : `Bearer ${key}`;
+    function credentialHeader(url) {
+      if (selection.provider === 'opencode' || selection.provider === 'opencode-go') {
+        // Zen and Go multiplex multiple native protocols under one provider and one account key.
+        const route = new URL(url).pathname;
+        if (route.endsWith('/messages')) return 'x-api-key';
+        if (route.endsWith('/interactions') || /:(?:streamGenerateContent|generateContent)$/.test(route)) return 'x-goog-api-key';
+      }
+      return selection.header.toLowerCase();
+    }
     function verify(entries, url) {
+      const canonical = credentialHeader(url);
+      const expected = canonical === 'authorization' ? `Bearer ${key}` : key;
       const conflicts = [];
       let present = false;
       for (const [name, value] of entries) {
@@ -105,25 +135,18 @@ export default {
       throw new Error(message);
     }
     await ctx.session.hook('http.request', async (event) => {
-      if (event.model?.providerID !== selection.provider) return;
+      if (!selection.key || event.model?.providerID !== selection.provider) return;
       verify([...event.request.headers], event.request.url);
     });
     await ctx.session.hook('experimental.ws.handshake', async (event) => {
-      if (event.model?.providerID !== selection.provider) return;
+      if (!selection.key || event.model?.providerID !== selection.provider) return;
       verify(Object.entries(event.headers ?? {}).map(([name, value]) => [name.toLowerCase(), String(value)]), String(event.url).replace(/^ws(s?):/i, 'http$1:'));
     });
-    // The alias only has to exist; every request for it is resolved to the lane's model, which
-    // OpenCode has by then completed from the configuration (API id, settings, variants).
-    await ctx.model.transform((editor) => {
-      const real = editor.get(selection.provider, selection.model);
-      if (!real) return;
-      editor.update(selection.provider, selection.alias, (model) => {
-        Object.assign(model, structuredClone(real));
-      });
-    });
-    await ctx.session.hook('experimental.model.resolve', async (event) => {
-      if (event.model?.providerID !== selection.provider || event.model?.id !== selection.alias) return;
-      event.model = {...event.model, id: selection.model};
+    await ctx.session.hook('prompt', async ({sessionID}) => {
+      const {model} = await ctx.session.get({sessionID});
+      if (model?.providerID === selection.provider && model.id === selection.alias) {
+        await ctx.session.switchModel({sessionID, model: {...model, id: selection.model}});
+      }
     });
     fs.mkdirSync(path.dirname(LOADED_MARKER), {recursive: true}); fs.writeFileSync(LOADED_MARKER, '');
   }

@@ -40,12 +40,7 @@ pub(super) fn install_into(
     write_provider_file(&plugin_dir, "index.js", source.as_bytes())?;
     let plugin = url::Url::from_directory_path(&plugin_dir)
         .map_err(|_| io::Error::other("OpenCode plugin path is invalid"))?;
-    let mut config: Value = serde_json::from_str(
-        environment
-            .get("OPENCODE_CONFIG_CONTENT")
-            .map(String::as_str)
-            .unwrap_or("{}"),
-    )?;
+    let mut config = super::command::inline_configuration(environment).map_err(io::Error::other)?;
     let plugins = config
         .as_object_mut()
         .ok_or_else(|| io::Error::other("inline config is not an object"))?

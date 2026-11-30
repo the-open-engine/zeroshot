@@ -137,6 +137,15 @@ async fn native_auth_plugin_failure_stops_the_request() {
 async fn plugin_failure_stops_the_request(breakage: &str) {
     let directory = TestDirectory::new(&format!("opencode-native-plugin-{breakage}"));
     let mut adapter = native_openai_adapter(&directory, None, Some("http"));
+    // This background agent has its own model and can run before a missing primary model fails.
+    std::fs::write(
+        adapter.config.workspace.join("opencode.json"),
+        json!({
+            "agents":{"title":{"model":"openai/opaque/model"}}
+        })
+        .to_string(),
+    )
+    .assert_value();
     let binary =
         std::env::var("ZEROSHOT_OPENCODE_BINARY").expect("set the explicit native OpenCode binary");
     let quote = |value: &str| format!("'{}'", value.replace('\'', "'\\''"));
@@ -144,7 +153,10 @@ async fn plugin_failure_stops_the_request(breakage: &str) {
     let action = if breakage == "throws" {
         r#"printf '%s\n' 'export default {id: "zeroshot-provider-auth", async setup() { throw new Error("broken on purpose"); }};' > "${dir}index.js""#
     } else {
-        r#"rm -rf "$dir""#
+        // Exercise the effective configuration on an installation whose managed title agent
+        // overrides the inline disable. The explicit node title must also stop this request.
+        r#"rm -rf "$dir"
+export OPENCODE_CONFIG_CONTENT="$(printf '%s' "$OPENCODE_CONFIG_CONTENT" | sed 's/"title":{"disabled":true}/"title":{"disabled":false}/')""#
     };
     let script = format!(
         "#!/bin/sh\n{locate}\n{action}\nexec {} --print-logs --log-level debug \"$@\" 2>>{}\n",
@@ -251,6 +263,33 @@ async fn native_gateway_and_bedrock_use_declared_authentication_on_the_wire() {
         additional_native_wire("gateway", api).await;
     }
     additional_native_wire("bedrock", "converse").await;
+}
+
+#[tokio::test]
+#[ignore = "requires installed OpenCode 2.4 or newer; localhost provider and a dummy key only"]
+async fn native_opencode_go_messages_route_uses_its_declared_key() {
+    let directory = TestDirectory::new("opencode-go-messages-wire");
+    let mut adapter = super::process::adapter(&directory, "#!/bin/sh\nexit 0\n");
+    adapter.config.provider = "opencode-go".to_owned();
+    adapter.config.executable =
+        std::env::var("ZEROSHOT_OPENCODE_BINARY").expect("explicit native binary");
+    let (listener, endpoint) = native_listener().await;
+    let config = json!({"providers":{"opencode-go":{
+        "settings":{"baseURL":endpoint},
+        "models":{"opaque/model":{"modelID":"qwen4-max","package":"@opencode/ai/providers/anthropic",
+            "limit":{"context":100000,"output":4096}}}
+    }}});
+    adapter.local_environment = native_wire_environment(&directory, config);
+    let invocation = super::process::invocation(&[("OPENCODE_API_KEY", "declared-go-key")]);
+    let captured = run_native_wire(&adapter, invocation, listener)
+        .await
+        .to_ascii_lowercase();
+    assert!(
+        captured.contains("x-api-key: declared-go-key"),
+        "{captured}"
+    );
+    assert!(captured.contains("/messages"), "{captured}");
+    assert!(captured.contains("\"model\":\"qwen4-max\""), "{captured}");
 }
 
 async fn additional_native_wire(provider: &str, api: &str) {

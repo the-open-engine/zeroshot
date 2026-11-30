@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use crate::execution::{driver::WorkspaceCapability, process::ProcessSessionCommand};
 use crate::native_v2_capsule::gateway;
@@ -98,8 +99,11 @@ const AUTHENTICATION: &[&str] = &[
     "AWS_SHARED_CREDENTIALS_FILE",
 ];
 
-/// Model alias that only the owned auth plugin creates; a run without that plugin has no model.
-pub(super) const GUARDED_MODEL: &str = "zeroshot-guarded";
+/// Unique per private provider home and stable across turns in the same native session.
+pub(super) fn guarded_model(home: &std::path::Path) -> String {
+    let digest = Sha256::digest(home.as_os_str().as_encoded_bytes());
+    format!("zeroshot-guarded-{digest:x}")
+}
 
 pub(super) fn native_provider(provider: &str) -> &str {
     match provider {
@@ -151,7 +155,6 @@ pub(super) fn command(
         session_id,
     } = request;
     let mut environment = process_environment(adapter, invocation, files)?;
-    let declared = declared_authority(&adapter.config.provider, &invocation.environment);
     let mut config = inline_configuration(&environment)?;
     if let Some(native) = invocation.node.binding.harness_config() {
         super::native_config::validate(native).map_err(|detail| {
@@ -161,15 +164,24 @@ pub(super) fn command(
             merge_options(&mut config, &Value::Object(options.clone()));
         }
     }
-    configure_provider(adapter, invocation, &mut environment, &mut config)?;
-    deny_session_move(&mut config)?;
+    let declared = configure_provider(adapter, invocation, &mut environment, &mut config)?;
+    validate_permissions(&config)?;
+    // A separately configured title model can run before OpenCode resolves the guarded model,
+    // even when the required plugin has failed. An explicit CLI title and native rename still work.
+    object_field(&mut config, "agents")?;
+    object_field(&mut config["agents"], "title")?.insert("disabled".to_owned(), json!(true));
     environment.insert(
         "OPENCODE_CONFIG_CONTENT".to_owned(),
         serde_json::to_string(&config).map_err(|_| NodeRunnerError::Driver)?,
     );
     let mut command = ProcessSessionCommand {
         program: adapter.config.executable.clone(),
-        argv: arguments(adapter, invocation, session_id, declared)?,
+        argv: arguments(
+            adapter,
+            invocation,
+            session_id,
+            &guarded_model(files.home()),
+        )?,
         environment,
         workspace: WorkspaceCapability {
             current_dir: files.workspace.clone(),
@@ -177,30 +189,29 @@ pub(super) fn command(
         },
         deadline: None,
     };
-    if declared {
-        super::auth::install(super::auth::Installation {
-            adapter,
-            invocation,
-            files,
-            command: &mut command,
-        })?;
-    }
+    super::auth::install(super::auth::Installation {
+        adapter,
+        invocation,
+        files,
+        command: &mut command,
+        declared,
+    })?;
     crate::native_v2_capsule::provider_process::apply_execution_environment(
         &mut command.environment,
         invocation,
     )?;
-    install_memory(adapter, invocation, files, &mut command);
+    install_memory(adapter, invocation, files, &mut command)?;
     Ok(command)
 }
 
-pub(super) fn install_memory(
+fn install_memory(
     adapter: &OpenCodeAdapter,
     invocation: &DriverInvocation,
     files: &ProviderExecutionFiles,
     command: &mut ProcessSessionCommand,
-) {
-    if let Some(memory) = &adapter.active_memory {
-        memory.configure_with(
+) -> Result<(), NodeRunnerError> {
+    if let Some(memory) = &adapter.active_memory
+        && !memory.configure_with(
             command,
             crate::active_memory::hooks::HookInstallation {
                 invocation,
@@ -209,19 +220,13 @@ pub(super) fn install_memory(
                 steers: crate::active_memory::hooks::SteerRoute::Extension { stored: true },
             },
             super::memory::install,
-        );
+        )
+    {
+        return Err(NodeRunnerError::DriverDetail(
+            "OpenCode plugin zeroshot-active-memory could not be installed".to_owned(),
+        ));
     }
-}
-
-pub(super) fn declared_authority(
-    provider: &str,
-    environment: &crate::native_v2_runner::ResolvedEnvironment,
-) -> bool {
-    environment.iter().any(|(name, _)| {
-        Some(name.as_str()) == credential_field(provider)
-            || endpoint_fields(provider).contains(&name.as_str())
-            || (provider == "bedrock" && name.as_str() == "AWS_REGION")
-    })
+    Ok(())
 }
 
 fn process_environment(
@@ -307,26 +312,18 @@ fn arguments(
     adapter: &OpenCodeAdapter,
     invocation: &DriverInvocation,
     session_id: Option<&str>,
-    guarded: bool,
+    guarded_model: &str,
 ) -> Result<Vec<String>, NodeRunnerError> {
-    let NodeRuntimeBinding::Agent { model, effort, .. } = &invocation.node.binding else {
+    let NodeRuntimeBinding::Agent { effort, .. } = &invocation.node.binding else {
         return Err(NodeRunnerError::InvalidRole);
     };
-    // A declared lane selects the alias of its owned auth plugin, so it fails closed without it.
-    let selected = if guarded {
-        GUARDED_MODEL
-    } else {
-        model.as_str()
-    };
-    let model_spec = match effort {
-        Some(effort) => format!(
-            "{}/{}#{}",
-            native_provider(&adapter.config.provider),
-            selected,
-            effort_token(*effort)
-        ),
-        None => format!("{}/{}", native_provider(&adapter.config.provider), selected),
-    };
+    // Only the managed plugin can switch this initial selection to the authored model.
+    let provider = native_provider(&adapter.config.provider);
+    let mut model_spec = format!("{provider}/{guarded_model}");
+    if let Some(effort) = effort {
+        model_spec.push('#');
+        model_spec.push_str(effort_token(*effort));
+    }
     let mut argv = adapter.config.prefix_arguments.clone();
     argv.extend([
         "run".to_owned(),
@@ -344,6 +341,18 @@ fn arguments(
         "opencode",
         super::native_config::validate,
     )?;
+    // Managed system settings can re-enable OpenCode's background title model after inline
+    // configuration. An explicitly titled new session never starts that model, even if a plugin fails.
+    if session_id.is_none()
+        && !native
+            .iter()
+            .any(|arg| arg == "--title" || arg.starts_with("--title="))
+    {
+        argv.push(format!(
+            "--title={}",
+            invocation.node.reference.node.as_str()
+        ));
+    }
     if adapter.runners.is_hosted() {
         crate::harnesses::native_config::reserved_args(
             &native,
@@ -370,92 +379,42 @@ fn merge_options(target: &mut Value, options: &Value) {
     }
 }
 
-/// The deny rule appended to the native `permissions` array. OpenCode applies the last
-/// matching rule, so it must stay the final entry; it hides `opencode_session_move` from
-/// the direct tool list, the Code Mode catalog and `search`.
-fn session_move_rule() -> Value {
-    json!({
-        "action": "opencode_session_move",
-        "resource": "*",
-        "effect": "deny",
-    })
-}
-
-/// Applies the v1 `permission` map rule to a `serde_json::Map`. Other rules of the map stay;
-/// a string value becomes the wildcard rule. Any other `permission` value is refused instead
-/// of being dropped.
-fn apply_v1_permission_rule(
-    object: &mut serde_json::Map<String, Value>,
-) -> Result<(), NodeRunnerError> {
-    const TOOL: &str = "opencode_session_move";
-    let mut rules = match object.remove("permission") {
-        Some(Value::Object(rules)) => rules,
-        Some(Value::String(all)) => {
-            serde_json::Map::from_iter([("*".to_owned(), Value::String(all))])
-        }
-        None | Some(Value::Null) => serde_json::Map::new(),
-        Some(_) => {
+/// Preserve the native order and contents of permission rules. OpenCode tolerates malformed
+/// rules by dropping them, so reject unsupported shapes before starting the session.
+pub(super) fn validate_permissions(config: &Value) -> Result<(), NodeRunnerError> {
+    let legacy_agents = ["agent", "mode"]
+        .into_iter()
+        .filter_map(|key| config[key].as_object());
+    for item in std::iter::once(config).chain(legacy_agents.flat_map(|agents| agents.values())) {
+        if !matches!(
+            item.get("permission"),
+            None | Some(Value::Null | Value::String(_) | Value::Object(_))
+        ) {
             return Err(NodeRunnerError::DriverDetail(
                 "OpenCode permission must be a rule object or a single action".to_owned(),
             ));
         }
-    };
-    rules.remove(TOOL);
-    rules.insert(TOOL.to_owned(), json!("deny"));
-    object.insert("permission".to_owned(), Value::Object(rules));
-    Ok(())
-}
-
-/// Appends the native deny rule to the `permissions` array of a `serde_json::Map`. Existing
-/// entries keep their order and the deny rule goes last. A missing or null value becomes an
-/// array holding only the rule; any other value is refused instead of being dropped.
-fn apply_native_permissions_rule(
-    object: &mut serde_json::Map<String, Value>,
-) -> Result<(), NodeRunnerError> {
-    let mut rules = match object.remove("permissions") {
-        Some(Value::Array(rules)) => rules,
-        None | Some(Value::Null) => Vec::new(),
-        Some(_) => {
+    }
+    let agents = config["agents"]
+        .as_object()
+        .into_iter()
+        .flat_map(|agents| agents.values());
+    for item in std::iter::once(config).chain(agents) {
+        if !matches!(
+            item.get("permissions"),
+            None | Some(Value::Null | Value::Array(_))
+        ) {
             return Err(NodeRunnerError::DriverDetail(
                 "OpenCode permissions must be an array".to_owned(),
             ));
         }
-    };
-    rules.push(session_move_rule());
-    object.insert("permissions".to_owned(), Value::Array(rules));
-    Ok(())
-}
-
-/// A managed session keeps the working directory Zeroshot assigned, so OpenCode's
-/// `opencode_session_move` tool is denied: it then leaves the direct tool list, the Code Mode
-/// catalog and `search`. The deny is also the last native `permissions` rule, globally and for
-/// every inline agent, because OpenCode applies the last matching rule. Other rules of a node's
-/// own `permission` value stay; a string value becomes the wildcard rule. Any other `permission`
-/// value is refused instead of being dropped.
-pub(super) fn deny_session_move(config: &mut Value) -> Result<(), NodeRunnerError> {
-    let object = config.as_object_mut().ok_or(NodeRunnerError::Driver)?;
-    apply_v1_permission_rule(object)?;
-    apply_native_permissions_rule(object)?;
-    if let Some(Value::Object(agents)) = object.get_mut("agents") {
-        for entry in agents.values_mut() {
-            if let Some(entry) = entry.as_object_mut() {
-                apply_native_permissions_rule(entry)?;
-            }
-        }
-    }
-    for key in ["agent", "mode"] {
-        if let Some(Value::Object(entries)) = object.get_mut(key) {
-            for entry in entries.values_mut() {
-                if let Some(entry) = entry.as_object_mut() {
-                    apply_v1_permission_rule(entry)?;
-                }
-            }
-        }
     }
     Ok(())
 }
 
-fn inline_configuration(environment: &BTreeMap<String, String>) -> Result<Value, NodeRunnerError> {
+pub(super) fn inline_configuration(
+    environment: &BTreeMap<String, String>,
+) -> Result<Value, NodeRunnerError> {
     let value = environment
         .get("OPENCODE_CONFIG_CONTENT")
         .filter(|source| !source.is_empty())
@@ -537,12 +496,12 @@ fn secret_field(name: &str) -> bool {
     )
 }
 
-pub(super) fn configure_provider(
+fn configure_provider(
     adapter: &OpenCodeAdapter,
     invocation: &DriverInvocation,
     environment: &mut BTreeMap<String, String>,
     config: &mut Value,
-) -> Result<(), NodeRunnerError> {
+) -> Result<bool, NodeRunnerError> {
     let provider = &adapter.config.provider;
     let field = credential_field(provider).ok_or(NodeRunnerError::Driver)?;
     reject_foreign_credentials(invocation, field)?;
@@ -569,62 +528,64 @@ pub(super) fn configure_provider(
         })
         .find_map(|field| environment.get(*field).filter(|value| !value.is_empty()))
         .cloned();
-    apply_provider_options(
-        config,
-        native_provider(provider),
-        declared.then_some(field),
-        endpoint.as_deref(),
-    )?;
     if declared {
+        let native_id = native_provider(provider);
+        // OpenCode gives a v2 entry precedence over the entire same-ID legacy entry. Keep a
+        // legacy-only entry in its original schema so OpenCode can still migrate its models.
+        let legacy = config["providers"].get(native_id).is_none()
+            && config["provider"].get(native_id).is_some();
+        let providers = object_field(config, if legacy { "provider" } else { "providers" })?;
+        let entry = providers.entry(native_id).or_insert_with(|| json!({}));
+        let options = object_field(entry, if legacy { "options" } else { "settings" })?;
+        options.insert("apiKey".to_owned(), json!(format!("{{env:{field}}}")));
+        if let Some(endpoint) = &endpoint {
+            options.insert("baseURL".to_owned(), json!(endpoint));
+        }
         if provider == "bedrock" {
-            let options = provider_options(config, "amazon-bedrock")?;
             options.insert("region".to_owned(), json!(environment["AWS_REGION"]));
-            if let Some(endpoint) = &endpoint {
+            if legacy && let Some(endpoint) = &endpoint {
                 options.insert("endpoint".to_owned(), json!(endpoint));
             }
         }
         if provider == "gateway" {
-            let (npm, _) = gateway_protocol(environment)?;
+            let (package, _) = gateway_protocol(environment)?;
             let NodeRuntimeBinding::Agent { model, .. } = &invocation.node.binding else {
                 return Err(NodeRunnerError::InvalidRole);
             };
-            let gateway = config
-                .as_object_mut()
-                .ok_or(NodeRunnerError::Driver)?
-                .entry("provider")
-                .or_insert_with(|| json!({}))
-                .as_object_mut()
-                .ok_or(NodeRunnerError::Driver)?
-                .entry("gateway")
-                .or_insert_with(|| json!({}));
-            gateway
-                .as_object_mut()
-                .ok_or(NodeRunnerError::Driver)?
-                .insert("npm".to_owned(), json!(npm));
-            let models = gateway
-                .as_object_mut()
-                .ok_or(NodeRunnerError::Driver)?
-                .entry("models")
-                .or_insert_with(|| json!({}));
-            if !models
-                .as_object()
-                .ok_or(NodeRunnerError::Driver)?
-                .contains_key(model.as_str())
-            {
-                models
-                    .as_object_mut()
-                    .ok_or(NodeRunnerError::Driver)?
-                    .insert(model.as_str().to_owned(), json!({"name": model.as_str()}));
+            if legacy {
+                entry["npm"] = json!(package);
+            } else {
+                entry["package"] = json!(format!("aisdk:{package}"));
             }
+            object_field(entry, "models")?
+                .entry(model.as_str())
+                .or_insert_with(|| json!({"name": model.as_str()}));
         }
     }
-    // Only the selected lane's ambient credentials enter this child.
+    retain_lane_credentials(environment, field);
+    Ok(declared)
+}
+
+/// Only the selected lane's ambient credential belongs in its subprocesses.
+pub(super) fn retain_lane_credentials(environment: &mut BTreeMap<String, String>, field: &str) {
     for foreign in CREDENTIALS.iter().copied() {
         if foreign != field {
             environment.remove(foreign);
         }
     }
-    Ok(())
+}
+
+fn object_field<'a>(
+    target: &'a mut Value,
+    field: &str,
+) -> Result<&'a mut serde_json::Map<String, Value>, NodeRunnerError> {
+    target
+        .as_object_mut()
+        .ok_or(NodeRunnerError::Driver)?
+        .entry(field)
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .ok_or(NodeRunnerError::Driver)
 }
 
 fn validate_extended_provider(
@@ -675,47 +636,6 @@ pub(super) fn gateway_protocol(
             "OpenCode gateway requires a supported GATEWAY_API".to_owned(),
         )),
     }
-}
-
-fn apply_provider_options(
-    config: &mut Value,
-    provider: &str,
-    credential: Option<&str>,
-    endpoint: Option<&str>,
-) -> Result<(), NodeRunnerError> {
-    if credential.is_none() && endpoint.is_none() {
-        return Ok(());
-    }
-    let options = provider_options(config, provider)?;
-    if let Some(field) = credential {
-        options.insert("apiKey".to_owned(), json!(format!("{{env:{field}}}")));
-    }
-    if let Some(endpoint) = endpoint {
-        options.insert("baseURL".to_owned(), json!(endpoint));
-    }
-    Ok(())
-}
-
-fn provider_options<'a>(
-    config: &'a mut Value,
-    provider: &str,
-) -> Result<&'a mut serde_json::Map<String, Value>, NodeRunnerError> {
-    let providers = config
-        .as_object_mut()
-        .ok_or(NodeRunnerError::Driver)?
-        .entry("provider")
-        .or_insert_with(|| json!({}));
-    let provider_config = providers
-        .as_object_mut()
-        .ok_or(NodeRunnerError::Driver)?
-        .entry(provider.to_owned())
-        .or_insert_with(|| json!({}));
-    let options = provider_config
-        .as_object_mut()
-        .ok_or(NodeRunnerError::Driver)?
-        .entry("options")
-        .or_insert_with(|| json!({}));
-    options.as_object_mut().ok_or(NodeRunnerError::Driver)
 }
 
 fn reject_foreign_credentials(

@@ -216,6 +216,9 @@ pub(super) struct SessionPool {
     restored: Arc<Mutex<conversations::ConversationSources>>,
     boundary: ReusableSessionBoundary,
     process_slots: ProcessSlots,
+    // Present for run-scoped sessions when the admitted run permits workspace checkpoints.
+    // The supervisor initializes this store for both new and restored runs.
+    checkpoint_store_attached: Option<Arc<AtomicBool>>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -239,6 +242,9 @@ impl SessionPool {
     ) -> BTreeMap<NodeInstanceId, conversations::SteeringReceipts> {
         if self.boundary != ReusableSessionBoundary::Run {
             return BTreeMap::new();
+        }
+        if let Some(attached) = &self.checkpoint_store_attached {
+            attached.store(true, Ordering::Release);
         }
         let mut restored = self.restored.lock().await;
         for execution in history {
@@ -349,15 +355,25 @@ impl SessionPool {
             restored: Arc::default(),
             boundary: ReusableSessionBoundary::Run,
             process_slots: self.process_slots.clone(),
+            checkpoint_store_attached: None,
         }
     }
-    pub(super) fn new(factory: Arc<dyn SessionFactory>) -> Self {
+
+    pub(super) fn prepares_conversations(&self) -> bool {
+        self.checkpoint_store_attached
+            .as_ref()
+            .is_some_and(|attached| attached.load(Ordering::Acquire))
+    }
+
+    pub(super) fn new(factory: Arc<dyn SessionFactory>, workspace_checkpoints: bool) -> Self {
         Self {
             factory,
             entries: Arc::new(Mutex::new(BTreeMap::new())),
             restored: Arc::default(),
             boundary: ReusableSessionBoundary::Run,
             process_slots: ProcessSlots::default(),
+            checkpoint_store_attached: workspace_checkpoints
+                .then(|| Arc::new(AtomicBool::new(false))),
         }
     }
 
@@ -367,6 +383,7 @@ impl SessionPool {
             entries: Arc::new(Mutex::new(BTreeMap::new())),
             restored: Arc::default(),
             boundary: ReusableSessionBoundary::Owner,
+            checkpoint_store_attached: None,
             process_slots: ProcessSlots::default(),
         }
     }

@@ -22,14 +22,7 @@ fn isolated(settings: &mut LiveSettings, root: &std::path::Path, workspace: Path
 
 fn configured_adapter(settings: &LiveSettings, runtime: PathBuf) -> super::super::HarnessAdapter {
     let registry = HarnessRegistry::local();
-    let mut context = settings.context(&registry, runtime);
-    if settings.lane.harness_name() == "opencode" {
-        // Exercise the exclusively owned storage layout without requiring a root capsule.
-        context.host = HarnessHost::Local {
-            home: None,
-            environment: LocalHarnessEnvironment::new(settings.environment.clone()),
-        };
-    }
+    let context = settings.context(&registry, runtime);
     registry
         .configure(context)
         .assert_value()
@@ -44,7 +37,9 @@ async fn turn(
     restored: Option<crate::native_v2_runner::conversations::ConversationSource>,
 ) -> (Arc<dyn crate::native_v2_runner::NodeSession>, Value) {
     let mut binding = settings.binding(&HarnessRegistry::local(), SessionScope::NodeInstance);
-    if let crate::native_v2_contract::NodeRuntimeBinding::Agent { effort, .. } = &mut binding {
+    if settings.lane.harness_name() != "opencode"
+        && let crate::native_v2_contract::NodeRuntimeBinding::Agent { effort, .. } = &mut binding
+    {
         *effort = Some(crate::worker_catalog::ReasoningEffort::Medium);
     }
     let instructions = concat!(
@@ -99,7 +94,8 @@ async fn turn(
         provider_home_slot: NodeInstanceId::new(if next { 8 } else { 1 }).assert_value(),
         auxiliary: false,
     };
-    let (_cancel, control, mut output) = crate::native_v2_runner::test_support::control();
+    let (_cancel, control, mut output) =
+        crate::native_v2_runner::test_support::checkpoint_control();
     let drain = tokio::spawn(async move {
         let mut events = Vec::new();
         while let Ok(event) = output.recv().await {
