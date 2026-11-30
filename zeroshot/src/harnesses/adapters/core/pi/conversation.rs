@@ -5,15 +5,18 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::native_v2_runner::conversations::{
-    ConversationLayout, ConversationRelocation, RelocationCheck, process_cwd, select_files,
+    ConversationFormat, ConversationLayout, ConversationRelocation, RelocationCheck, process_cwd,
+    select_files,
 };
 
 /// Longest session header read. Pi writes one short JSON line.
 const MAX_HEADER_BYTES: u64 = 64 * 1024;
 
+pub(super) const FORMAT: ConversationFormat = ConversationFormat::new("pi");
+
 pub(super) fn layout(home: &Path, workspace: &Path) -> ConversationLayout {
     ConversationLayout {
-        harness: "pi",
+        format: FORMAT,
         storage: super::session_id::session_directory(home),
         select,
         relocate: Some(ConversationRelocation {

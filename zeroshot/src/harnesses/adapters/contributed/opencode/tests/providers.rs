@@ -2,13 +2,38 @@ use super::*;
 use crate::execution::process::{HostedProcessScope, ProcessSessionCommand};
 use crate::native_v2_candidate::test_support::TestDirectory;
 
-fn prepared(
+pub(super) fn assert_guarded_model(
+    files: &ProviderExecutionFiles,
+    command: &ProcessSessionCommand,
+    provider: &str,
+) {
+    assert_eq!(
+        command.argv[5],
+        format!("{provider}/{}", command::guarded_model(files.home()))
+    );
+}
+
+pub(super) fn prepared(
     directory: &TestDirectory,
     provider: &str,
     fields: &[(&str, &str)],
 ) -> (ProviderExecutionFiles, ProcessSessionCommand) {
+    prepared_with_config(directory, provider, fields, None)
+}
+
+fn prepared_with_config(
+    directory: &TestDirectory,
+    provider: &str,
+    fields: &[(&str, &str)],
+    inline: Option<Value>,
+) -> (ProviderExecutionFiles, ProcessSessionCommand) {
     let mut adapter = super::process::adapter(directory, "#!/bin/sh\nexit 0\n");
     adapter.config.provider = provider.to_owned();
+    if let Some(inline) = inline {
+        adapter
+            .local_environment
+            .insert("OPENCODE_CONFIG_CONTENT".to_owned(), inline.to_string());
+    }
     let files =
         ProviderExecutionFiles::for_test(directory.path(), HostedProcessScope::WriterExecution(1))
             .assert_value();
@@ -22,28 +47,6 @@ fn prepared(
     (files, command)
 }
 
-fn run_plugin(command: &ProcessSessionCommand, source: &str) {
-    let config: Value =
-        serde_json::from_str(&command.environment["OPENCODE_CONFIG_CONTENT"]).assert_value();
-    let plugin = config["plugin"]
-        .as_array()
-        .assert_value()
-        .last()
-        .assert_value()
-        .as_str()
-        .assert_value();
-    let output = node_command()
-        .args(["--input-type=module", "-e", source, plugin])
-        .envs(&command.environment)
-        .output()
-        .assert_value();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
-
 #[test]
 fn gateway_selects_native_sdk_and_preserves_native_model_settings() {
     for api in [
@@ -52,7 +55,7 @@ fn gateway_selects_native_sdk_and_preserves_native_model_settings() {
         "anthropic-messages",
     ] {
         let directory = TestDirectory::new("opencode-gateway-native");
-        let (_files, command) = prepared(
+        let (files, command) = prepared(
             &directory,
             "gateway",
             &[
@@ -61,32 +64,87 @@ fn gateway_selects_native_sdk_and_preserves_native_model_settings() {
                 ("GATEWAY_API", api),
             ],
         );
-        assert!(command.argv.iter().any(|arg| arg == "gateway/opaque/model"));
-        run_plugin(
-            &command,
-            r#"
-const {default:create} = await import(process.argv[1]);
-const hook = await create({client:{}});
-const config = {permission:{bash:'deny'},plugin:['native'],provider:{gateway:{options:{apiKey:'old'},models:{'opaque/model':{limit:{context:98765,output:7654},provider:{npm:'@ai-sdk/wrong'}}}}}};
-await hook.config(config);
-const expected = {'openai-responses':'@ai-sdk/openai','openai-completions':'@ai-sdk/openai-compatible','anthropic-messages':'@ai-sdk/anthropic'}[process.env.GATEWAY_API];
-const provider = config.provider.gateway, model = provider.models['opaque/model'];
-if (provider.npm !== expected || model.provider.npm !== expected || model.limit.context !== 98765 || config.permission.bash !== 'deny' || config.plugin[0] !== 'native') throw Error('native settings changed');
-if (provider.options.apiKey !== 'selected-secret' || provider.options.baseURL !== 'https://proxy.example/authored/path') throw Error('declared authority lost');
-const input = {provider,model:{providerID:'gateway',api:{npm:expected},headers:{}}}, output={headers:{}};
-await hook['chat.headers'](input,output);
-input.model.api.npm = '@ai-sdk/wrong';
-let refused=false;try {void output.headers;}catch {refused=true;}
-if(!refused)throw Error('late native transport override accepted');
-"#,
+        assert_guarded_model(&files, &command, "gateway");
+        let config: Value =
+            serde_json::from_str(&command.environment["OPENCODE_CONFIG_CONTENT"]).assert_value();
+        let provider = &config["providers"]["gateway"];
+        assert_eq!(
+            provider["package"],
+            match api {
+                "openai-responses" => "aisdk:@ai-sdk/openai",
+                "openai-completions" => "aisdk:@ai-sdk/openai-compatible",
+                _ => "aisdk:@ai-sdk/anthropic",
+            }
         );
+        assert_eq!(provider["models"]["opaque/model"], json!({}));
+        assert_eq!(provider["settings"]["apiKey"], "{env:GATEWAY_API_KEY}");
+        assert_eq!(
+            provider["settings"]["baseURL"],
+            "https://proxy.example/authored/path"
+        );
+        owned_plugin(&command, "zeroshot-provider-auth");
+
+        let directory = TestDirectory::new("opencode-gateway-native-preserved");
+        let (_files, command) = prepared_with_config(
+            &directory,
+            "gateway",
+            &[
+                ("GATEWAY_API_KEY", "selected-secret"),
+                ("GATEWAY_BASE_URL", "https://proxy.example/authored/path"),
+                ("GATEWAY_API", api),
+            ],
+            Some(
+                json!({"provider":{"gateway":{"models":{"opaque/model":{"limit":{"context":98765}}}}}}),
+            ),
+        );
+        let config: Value =
+            serde_json::from_str(&command.environment["OPENCODE_CONFIG_CONTENT"]).assert_value();
+        let model = &config["provider"]["gateway"]["models"]["opaque/model"];
+        assert_eq!(model["limit"]["context"], 98765);
+        assert!(model.get("name").is_none());
     }
+}
+
+#[test]
+fn declared_gateway_overlays_the_effective_v2_entry_and_preserves_the_model() {
+    let directory = TestDirectory::new("opencode-gateway-native-v2");
+    let model =
+        json!({"modelID":"route-id", "variants":[{"id":"high","settings":{"effort":"high"}}]});
+    let config = json!({
+        "provider": {"gateway":{"options":{"baseURL":"https://legacy.invalid"}}},
+        "providers": {"gateway":{"settings":{"apiKey":"local","baseURL":"https://native.invalid","custom":5},
+            "models":{"opaque/model":model}}, "other":{"name":"Other"}},
+        "plugins": ["file:///user-plugin/"]
+    });
+    let (_files, command) = prepared_with_config(
+        &directory,
+        "gateway",
+        &[
+            ("GATEWAY_API_KEY", "declared-key"),
+            ("GATEWAY_BASE_URL", "https://declared.invalid/v1"),
+            ("GATEWAY_API", "anthropic-messages"),
+        ],
+        Some(config),
+    );
+    let effective: Value =
+        serde_json::from_str(&command.environment["OPENCODE_CONFIG_CONTENT"]).assert_value();
+    let provider = &effective["providers"]["gateway"];
+    assert_eq!(
+        provider["settings"],
+        json!({
+            "apiKey":"{env:GATEWAY_API_KEY}", "baseURL":"https://declared.invalid/v1","custom":5
+        })
+    );
+    assert_eq!(provider["package"], "aisdk:@ai-sdk/anthropic");
+    assert_eq!(provider["models"]["opaque/model"], model);
+    assert_eq!(effective["providers"]["other"]["name"], "Other");
+    assert_eq!(effective["plugins"][0], "file:///user-plugin/");
 }
 
 #[test]
 fn bedrock_pins_bearer_region_and_native_endpoint_without_replacing_other_settings() {
     let directory = TestDirectory::new("opencode-bedrock-native");
-    let (_files, command) = prepared(
+    let (files, command) = prepared(
         &directory,
         "bedrock",
         &[
@@ -98,27 +156,14 @@ fn bedrock_pins_bearer_region_and_native_endpoint_without_replacing_other_settin
             ),
         ],
     );
-    assert!(
-        command
-            .argv
-            .iter()
-            .any(|arg| arg == "amazon-bedrock/opaque/model")
-    );
-    run_plugin(
-        &command,
-        r#"
-const {default:create} = await import(process.argv[1]);
-const hook = await create({client:{}});
-const config={provider:{'amazon-bedrock':{options:{apiKey:'old',region:'wrong',endpoint:'https://wrong.example'},models:{'opaque/model':{limit:{output:4096}}}},other:{options:{apiKey:'unrelated'}}}};
-await hook.config(config);
-const provider=config.provider['amazon-bedrock'];
-if(provider.options.apiKey!=='selected-secret' || provider.options.region!=='us-east-1' || provider.options.endpoint!=='https://bedrock.example/native/path' || provider.models['opaque/model'].limit.output!==4096 || config.provider.other.options.apiKey!=='unrelated')throw Error('native Bedrock authority/settings lost');
-const output={headers:{}};
-await hook['chat.headers']({provider,model:{providerID:'amazon-bedrock',headers:{}}},output);
-provider.options.region='wrong';let refused=false;try{void output.headers;}catch{refused=true;}
-if(!refused)throw Error('late region override accepted');
-"#,
-    );
+    assert_guarded_model(&files, &command, "amazon-bedrock");
+    let config: Value =
+        serde_json::from_str(&command.environment["OPENCODE_CONFIG_CONTENT"]).assert_value();
+    let options = &config["providers"]["amazon-bedrock"]["settings"];
+    assert_eq!(options["apiKey"], "{env:AWS_BEARER_TOKEN_BEDROCK}");
+    assert_eq!(options["region"], "us-east-1");
+    assert_eq!(options["baseURL"], "https://bedrock.example/native/path");
+    owned_plugin(&command, "zeroshot-provider-auth");
 }
 
 fn ambient_adapter(directory: &TestDirectory, provider: &str, body: &str) -> OpenCodeAdapter {
@@ -170,7 +215,7 @@ async fn native_aws_errors_redact_ambient_bearer_and_iam_secrets() {
     let adapter = ambient_adapter(
         &directory,
         "bedrock",
-        "#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' \"$AWS_BEARER_TOKEN_BEDROCK $AWS_SECRET_ACCESS_KEY\" >&2\nexit 1\n",
+        "#!/bin/sh\nif [ \"$1\" = auth ]; then printf '[]\\n'; exit 0; fi\ncat >/dev/null\nprintf '%s\\n' \"$AWS_BEARER_TOKEN_BEDROCK $AWS_SECRET_ACCESS_KEY\" >&2\nexit 1\n",
     );
     let error = super::process::run(&adapter, super::process::invocation(&[]))
         .await
@@ -184,20 +229,15 @@ async fn native_aws_errors_redact_ambient_bearer_and_iam_secrets() {
 fn provider_config(command: &ProcessSessionCommand, provider: &str) -> Option<Value> {
     let config: Value =
         serde_json::from_str(&command.environment["OPENCODE_CONFIG_CONTENT"]).assert_value();
-    config.get("provider")?.get(provider).cloned()
+    config.get("providers")?.get(provider).cloned()
 }
 
 #[test]
 fn opencode_zen_and_go_reuse_native_login_with_native_provider_ids() {
     for provider in ["opencode", "opencode-go"] {
         let directory = TestDirectory::new("opencode-account-native");
-        let (_files, command) = prepared(&directory, provider, &[]);
-        assert!(
-            command
-                .argv
-                .iter()
-                .any(|arg| *arg == format!("{provider}/opaque/model"))
-        );
+        let (files, command) = prepared(&directory, provider, &[]);
+        assert_guarded_model(&files, &command, provider);
         assert!(provider_config(&command, provider).is_none());
         assert!(!command.environment.contains_key("OPENCODE_AUTH_CONTENT"));
     }
@@ -207,43 +247,29 @@ fn opencode_zen_and_go_reuse_native_login_with_native_provider_ids() {
 fn opencode_zen_and_go_apply_a_declared_account_key_to_their_own_provider() {
     for provider in ["opencode", "opencode-go"] {
         let directory = TestDirectory::new("opencode-account-declared");
-        let (_files, command) = prepared(
+        let (files, command) = prepared(
             &directory,
             provider,
             &[("OPENCODE_API_KEY", "selected-secret")],
         );
-        assert!(
-            command
-                .argv
-                .iter()
-                .any(|arg| *arg == format!("{provider}/opaque/model"))
-        );
+        assert_guarded_model(&files, &command, provider);
         assert_eq!(
-            provider_config(&command, provider).assert_value()["options"]["apiKey"],
+            provider_config(&command, provider).assert_value()["settings"]["apiKey"],
             "{env:OPENCODE_API_KEY}"
         );
-        run_plugin(
-            &command,
-            r#"
-const {default:create} = await import(process.argv[1]);
-const hook = await create({client:{}});
-const selected = process.env.ZEROSHOT_TEST_PROVIDER;
-const config = {provider:{[selected]:{options:{apiKey:'old'},models:{'opaque/model':{limit:{output:4096}}}},other:{options:{apiKey:'unrelated'}}}};
-await hook.config(config);
-const provider = config.provider[selected];
-if (provider.options.apiKey !== 'selected-secret' || provider.models['opaque/model'].limit.output !== 4096 || config.provider.other.options.apiKey !== 'unrelated') throw Error('declared OpenCode account key or native settings lost');
-"#
-            .replace("process.env.ZEROSHOT_TEST_PROVIDER", &format!("'{provider}'"))
-            .as_str(),
-        );
+        owned_plugin(&command, "zeroshot-provider-auth");
     }
 }
 
 #[test]
 fn opencode_account_key_is_declarable_while_other_native_controls_stay_reserved() {
     command::validate_connection_name("OPENCODE_API_KEY", false).assert_value();
-    command::validate_connection_name("OPENCODE_PERMISSION", false).assert_value();
-    for reserved in ["OPENCODE_CONFIG", "OPENCODE_AUTH_CONTENT", "OPENCODE_PURE"] {
+    for reserved in [
+        "OPENCODE_CONFIG",
+        "OPENCODE_AUTH_CONTENT",
+        "OPENCODE_PURE",
+        "OPENCODE_PERMISSION",
+    ] {
         assert!(command::validate_connection_name(reserved, false).is_err());
     }
 }

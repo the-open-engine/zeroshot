@@ -65,6 +65,8 @@ pub(crate) use configuration::{
 mod contained;
 mod filesystem;
 mod provider_file;
+#[cfg(feature = "contributed-harnesses")]
+pub(crate) use provider_file::ProviderFile;
 pub(crate) use provider_file::write_provider_file;
 
 pub(crate) use contained::ProviderProcess;
@@ -320,9 +322,17 @@ pub(crate) use impl_provider_node_session;
 
 /// Agent sessions share role admission while each adapter constructs its native session state.
 macro_rules! impl_provider_session_factory {
-    ($adapter:ty, $session:expr) => {
+    ($adapter:ty, $session:expr, $format:expr) => {
         #[async_trait::async_trait]
         impl crate::native_v2_runner::SessionFactory for $adapter {
+            fn validate_conversation(
+                &self,
+                _binding: &crate::native_v2_contract::NodeRuntimeBinding,
+                source: &crate::native_v2_runner::conversations::ConversationSource,
+            ) -> Result<(), &'static str> {
+                $format.validate(source)
+            }
+
             async fn open(
                 &self,
                 invocation: &crate::native_v2_contract::NodeInvocation,
@@ -371,6 +381,9 @@ impl ClosedSessionFailure {
     }
 }
 
+type StagedConversation =
+    Result<Option<crate::native_v2_runner::conversations::ConversationMetadata>, NodeRunnerError>;
+
 impl ProviderSessionCore {
     pub(super) async fn conversation_owner(
         &self,
@@ -391,8 +404,22 @@ impl ProviderSessionCore {
         layout: Option<crate::native_v2_runner::conversations::ConversationLayout>,
         invocation: &DriverInvocation,
         control: &DriverControl,
-    ) -> Result<Option<crate::native_v2_runner::conversations::ConversationMetadata>, NodeRunnerError>
-    {
+    ) -> StagedConversation {
+        let restored = self.stage_conversation(layout, invocation, control).await?;
+        if restored.is_some() {
+            control.mark_conversation_restored();
+        }
+        Ok(restored)
+    }
+
+    /// Stage the portable files. An adapter that still has to import them confirms native
+    /// restoration only after the provider acknowledges the imported session identity.
+    pub(crate) async fn stage_conversation(
+        &self,
+        layout: Option<crate::native_v2_runner::conversations::ConversationLayout>,
+        invocation: &DriverInvocation,
+        control: &DriverControl,
+    ) -> StagedConversation {
         let mut state = self.conversation.clone().lock_owned().await;
         state.layout = layout.clone();
         let Some(source) = state.pending.take() else {
@@ -418,10 +445,7 @@ impl ProviderSessionCore {
             return Err(NodeRunnerError::Cancelled);
         }
         match restored {
-            Ok(metadata) => {
-                control.mark_conversation_restored();
-                Ok(Some(metadata))
-            }
+            Ok(metadata) => Ok(Some(metadata)),
             Err(reason) => {
                 control
                     .emit(LiveOutput::new(
@@ -446,7 +470,7 @@ impl ProviderSessionCore {
         state.metadata = id.and_then(|id| {
             state.layout.as_ref().map(|layout| {
                 crate::native_v2_runner::conversations::ConversationMetadata {
-                    harness: layout.harness.to_owned(),
+                    harness: layout.format.harness.to_owned(),
                     id,
                     usage,
                 }

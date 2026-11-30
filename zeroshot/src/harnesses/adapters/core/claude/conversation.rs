@@ -1,11 +1,15 @@
 use std::io;
 use std::path::{Path, PathBuf};
-use crate::native_v2_runner::conversations::{ConversationLayout, process_cwd, select_files};
+use crate::native_v2_runner::conversations::{
+    ConversationFormat, ConversationLayout, process_cwd, select_files,
+};
+
+pub(super) const FORMAT: ConversationFormat = ConversationFormat::new("claude");
 
 pub(super) fn layout(home: PathBuf, workspace: &Path) -> ConversationLayout {
     // Claude files transcripts by cwd; restore into the successor's project directory.
     ConversationLayout {
-        harness: "claude",
+        format: FORMAT,
         storage: home
             .join("projects")
             .join(project_directory(&process_cwd(workspace))),

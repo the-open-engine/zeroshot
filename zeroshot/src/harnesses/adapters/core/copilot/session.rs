@@ -17,7 +17,8 @@ crate::native_v2_capsule::provider_process::impl_provider_session_factory!(
     CopilotSession {
         core: ProviderSessionCore::new(),
         id: Mutex::new(None)
-    }
+    },
+    super::conversation::FORMAT
 );
 
 #[async_trait]

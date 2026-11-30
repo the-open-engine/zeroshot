@@ -4,7 +4,6 @@ use std::collections::BTreeMap;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::Path;
-use std::time::{Duration, Instant};
 
 use openengine_cluster_testkit::assertions::AssertValue;
 use serde_json::{Value, json};
@@ -29,24 +28,7 @@ fn broker(capability: &Path, replies: Vec<String>) -> std::thread::JoinHandle<Ve
     .assert_value();
     std::thread::spawn(move || {
         let answer = |reply: String| {
-            let deadline = Instant::now() + Duration::from_secs(5);
-            let mut stream = loop {
-                match listener.accept() {
-                    Ok((stream, _)) => break stream,
-                    Err(error) if error.kind() == ErrorKind::WouldBlock => {
-                        assert!(
-                            Instant::now() < deadline,
-                            "extension did not ask the broker"
-                        );
-                        std::thread::sleep(Duration::from_millis(10));
-                    }
-                    Err(error) => panic!("callback accept failed: {error}"),
-                }
-            };
-            stream.set_nonblocking(false).assert_value();
-            stream
-                .set_read_timeout(Some(Duration::from_secs(5)))
-                .assert_value();
+            let mut stream = crate::harnesses::accept_memory_callback(&listener);
             let mut header = [0; 4];
             stream.read_exact(&mut header).assert_value();
             let mut body = vec![0; u32::from_be_bytes(header) as usize];

@@ -32,7 +32,7 @@ is refused with the lane, executable, reported version, supported range and inst
 | `copilot`  | 1.0.70  | Open                      | Oldest CLI explicitly handled by the adapter                              |
 | `pi`       | 1.4.0   | Open                      | Tested hosted release                                                     |
 | `hermes`   | 0.22.5  | 0.22.6                    | Live memory/session/verifier contract; 0.22.6 breaks native agent cleanup |
-| `opencode` | None    | None                      | Version 2 compatibility and its minimum belong to the version 2 port      |
+| `opencode` | 2.4.0   | Open                      | Declared Copilot token and native plugin hooks                            |
 
 An open upper bound accepts newer releases; an exclusive upper bound marks a known incompatibility.
 Copilot also checks its RPC protocol at session connection. Claude retains its first-turn check using
@@ -64,16 +64,32 @@ native authentication for every supported provider except gateway, including the
 credential chain for Bedrock. OpenCode's `opencode` (Zen) and `opencode-go` (Go) lanes reuse the
 native OpenCode account login; a declared `OPENCODE_API_KEY` serves both. Other lanes require
 declared connections. GitHub connections use
-`COPILOT_GITHUB_TOKEN`; each harness owns its native exchange and refresh behavior. Declared
-credentials use private runtime state and preserve saved logins.
+`COPILOT_GITHUB_TOKEN`; each harness owns its native exchange and refresh behavior. OpenCode sends
+a declared GitHub token unchanged as a bearer token; without one, OpenCode's `github` lane uses the
+native GitHub Copilot login. Declared credentials use private runtime state and preserve saved
+logins.
 
 Local OpenCode and Hermes runs preserve native configuration discovery with declared credentials.
 Their declared authentication takes precedence over ambient authentication for the selected lane,
-while native settings and plugins continue to apply. OpenCode keeps its original HOME/XDG paths and native
-permission policy. Its declared authentication uses a private plugin, so `OPENCODE_PURE=true`
-conflicts with that setup. Native plugins and custom transport code run with the native CLI's authority.
-Local OpenCode adds no `--auto` flag and skips configuration inspection
-because that inspection can start background dependency work.
+while native settings and plugins continue to apply. OpenCode keeps `HOME`, its configuration
+directory and its native permission policy, while its data, state and cache (database, saved
+logins, sessions, logs) live in a private directory per node session that is removed when the
+session closes. A local run exports only the lane's integration and copies its active saved login
+into that private store unless the node declares its own credential. Before the export, OpenCode
+renews an expiring OAuth login in the user's own profile; the private store receives the access
+token and the account metadata, never the refresh token, so a private node never renews on its
+own. Later turns recheck that expiring login and pick up account switches or logout. Go uses the login selected by the
+native Go provider, including a legacy standalone Go key. A declared credential reaches OpenCode
+through its provider configuration. An owned plugin removes `opencode_session_move` from the
+tool registry, so a session keeps its assigned working directory. Renaming stays available. The
+plugin checks each declared model request against its expected authentication header and any
+declared endpoint. Each session starts with a private model ID and the plugin selects the authored
+model before the prompt runs. A new session uses the node name as its title unless a native
+`--title` was supplied. Resumed sessions keep their title. Managed sessions skip automatic title generation. A missing plugin
+prevents model selection. Native plugins and custom transport
+code run with the native CLI's authority. Local
+OpenCode adds no `--auto` flag and skips configuration inspection because that inspection can start
+background dependency work.
 
 Hermes uses the interpreter from its installed canonical executable and native configuration
 factories without attaching to its shared gateway. Local profiles, plugins, MCP and permissions
@@ -174,9 +190,12 @@ must cover forwarding, isolation, reuse and rejection for every registered adapt
 
 ## Conversations in checkpoints
 
-Adapters select only the files belonging to a conversation identifier and name their destination
-under the successor's provider session storage. They never split, redact or pack transcripts, and
-change one only where the provider records its working directory inside it.
+Adapters select the files belonging to a conversation identifier and name their destination under
+the successor's provider session storage. Before carrying an unvisited conversation into another
+checkpoint, the runner calls the admitted adapter's `SessionFactory::validate_conversation`.
+The default accepts a custom factory's existing format. Adapters never
+split, redact or pack transcripts, and change one only where the provider records its working
+directory inside it.
 Capture includes the identifier and Codex's cumulative usage baseline as one complete unit, bounded
 at 1 GiB. Shared checkpoint code copies raw files beside `workspace` into the lineage's deduplicating
 repository and rejects absolute, escaping or symlink names. Checkpoint deletion removes this data.
@@ -194,10 +213,12 @@ captures the named session JSONL. Pi finds a session ID only among the sessions 
 directory, which the file's first line names, so restore writes that line again with the successor
 workspace and copies every later line unchanged; a first line that is no such header starts a new
 conversation. Copilot captures the named `session-state` directory. Hermes
-captures the private node's SQLite database and sidecars. Contained OpenCode captures its exclusively
-owned database; **local OpenCode's shared database is not captured** because it contains other
-conversations. Local OpenCode and older OpenCode layouts without the private SQLite database
-therefore take the logged fallback.
+captures the private node's SQLite database and sidecars. When the run enables workspace checkpoints
+and the host attaches a checkpoint store, OpenCode exports the session's settled messages to a
+private file after each completed node-instance turn. On restore, OpenCode imports the file into
+the successor's private store in its current workspace and confirms the session ID
+before steering receipts carry over. Unavailable exports, legacy database snapshots and failed
+imports take the logged fallback. Local and contained OpenCode use the same transfer.
 
 Hosts implementing workspace storage receive `ConversationFiles` through the optional
 `RunCheckpointStore::retain_conversations` method. Store the files outside the exported workspace
@@ -205,9 +226,8 @@ and return the selected files through `restored_conversations`, including contin
 retained workspace. Existing hosts compile without these methods and use the logged fallback.
 
 The ignored `checkpoint_conversation_live_contract` in `harnesses/live_tests.rs` verifies recall
-after capture and restoration with a new workspace and empty provider storage. OpenCode uses its
-private home layout; its shared local storage is covered by the fallback regression. It uses the
-same `ZEROSHOT_LIVE_*` settings as the shared live contract. The local CLI's ignored
+after capture and restoration with a new workspace and empty provider storage. It uses the same
+`ZEROSHOT_LIVE_*` settings as the shared live contract. The local CLI's ignored
 `live_suspended_conversation` checks recall through the built binary. Before release, run the adapter
 contract with each supported CLI/provider lane; the owner also checks suspended hosted runs after
 installing conversation storage support on that host.

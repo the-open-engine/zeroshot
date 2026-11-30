@@ -18,6 +18,49 @@ pub(super) fn saved(source: ConversationSource) -> ConversationCapture {
         (NodeName::new("worker").assert_value(), Ok(source)),
     )]))
 }
+
+#[tokio::test]
+async fn custom_factory_retains_its_unvisited_conversation_across_checkpoints() {
+    use super::test_support::{CONTENT, ID, history};
+    use crate::native_v2_runner::{NodeRunner, test_support::runner};
+    use openengine_cluster_protocol::RunId;
+
+    let root = tempfile::tempdir().assert_value();
+    let name = PathBuf::from("private-format.bin");
+    fs::write(root.path().join(&name), CONTENT).assert_value();
+    let metadata = ConversationMetadata {
+        harness: "embedded".to_owned(),
+        id: ID.to_owned(),
+        usage: None,
+    };
+    let source = ConversationSource::new(metadata, root.path().to_owned(), vec![name.clone()]);
+    let instance = NodeInstanceId::new(1).assert_value();
+    let node = NodeName::new("looped").assert_value();
+    let original = capture(ConversationSources::from([(
+        instance,
+        (node.clone(), Ok(source)),
+    )]));
+    let (runner, _, factory) = runner();
+    runner
+        .restore_conversations(&history(node.as_str(), instance), original.files)
+        .await;
+    let captured = runner.capture_conversations(&RunId::new("successor")).await;
+    assert!(captured.notices.is_empty());
+    let copy = captured
+        .files
+        .assert_value()
+        .conversation(instance, &node)
+        .assert_value();
+    assert_eq!(copy.metadata.harness, "embedded");
+    assert_eq!(copy.metadata.id, ID);
+    assert_eq!(copy.files.as_slice(), std::slice::from_ref(&name));
+    assert_eq!(
+        fs::read_to_string(copy.storage.join(name)).assert_value(),
+        CONTENT
+    );
+    assert_eq!(factory.opened.load(std::sync::atomic::Ordering::Relaxed), 0);
+}
+
 #[test]
 fn incomplete_missing_unsafe_and_oversized_conversations_are_omitted_atomically() {
     let root = tempfile::tempdir().assert_value();

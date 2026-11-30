@@ -559,6 +559,17 @@ async fn run_binding<T: NodeDriver>(
 
 #[async_trait]
 impl SessionFactory for CandidateNodeLane {
+    fn validate_conversation(
+        &self,
+        binding: &NodeRuntimeBinding,
+        source: &crate::native_v2_runner::conversations::ConversationSource,
+    ) -> Result<(), &'static str> {
+        self.agents_for(binding)
+            .map_err(|_| "checkpoint conversation has no configured agent lane")?
+            .sessions
+            .validate_conversation(binding, source)
+    }
+
     async fn open(
         &self,
         invocation: &NodeInvocation,

@@ -11,6 +11,14 @@ pub(crate) fn usage() -> Option<TokenUsageDelta> {
     })
 }
 
+fn metadata(layout: &ConversationLayout) -> ConversationMetadata {
+    ConversationMetadata {
+        harness: layout.format.harness.to_owned(),
+        id: "checkpoint-id".to_owned(),
+        usage: usage(),
+    }
+}
+
 pub(crate) fn roundtrip(make: impl Fn(PathBuf, &Path) -> ConversationLayout, name: &str) {
     let content = b"only the named conversation";
     roundtrip_with(make, name, content, |restored, _| {
@@ -41,13 +49,7 @@ pub(crate) fn roundtrip_with(
         b"configuration marker",
     )
     .assert_value();
-    let source = before
-        .capture(ConversationMetadata {
-            harness: before.harness.to_owned(),
-            id: "checkpoint-id".to_owned(),
-            usage: usage(),
-        })
-        .assert_value();
+    let source = before.capture(metadata(&before)).assert_value();
     assert_eq!(source.files, vec![PathBuf::from(name)]);
     let node = NodeName::new("worker").assert_value();
     let id = NodeInstanceId::new(1).assert_value();
@@ -77,21 +79,25 @@ pub(crate) fn roundtrip_with(
     assert!(!after.storage.join("settings.json").exists());
 }
 
-pub(crate) fn nested_storage_ownership(make: impl Fn(&Path) -> ConversationLayout, filename: &str) {
-    let root = tempfile::tempdir().assert_value();
-    let before = make(&root.path().join("old"));
+fn stage_restore(
+    root: &Path,
+    make: impl Fn(&Path) -> ConversationLayout,
+    filename: &str,
+    content: &[u8],
+) -> (ConversationSource, PathBuf, ConversationLayout) {
+    let before = make(&root.join("old"));
     fs::create_dir_all(&before.storage).assert_value();
-    fs::write(before.storage.join(filename), b"first turn").assert_value();
-    let source = before
-        .capture(ConversationMetadata {
-            harness: before.harness.to_owned(),
-            id: "checkpoint-id".to_owned(),
-            usage: usage(),
-        })
-        .assert_value();
-    let home = root.path().join("new");
+    fs::write(before.storage.join(filename), content).assert_value();
+    let source = before.capture(metadata(&before)).assert_value();
+    let home = root.join("new");
     crate::execution::platform::private_directory(&home).assert_value();
     let after = make(&home);
+    (source, home, after)
+}
+
+pub(crate) fn nested_storage_ownership(make: impl Fn(&Path) -> ConversationLayout, filename: &str) {
+    let root = tempfile::tempdir().assert_value();
+    let (source, home, after) = stage_restore(root.path(), make, filename, b"first turn");
     assert!(!after.storage.exists());
     let mut assigned = Vec::new();
     after
@@ -151,19 +157,7 @@ pub(crate) fn failed_restore_storage_ownership(
     content: &[u8],
 ) {
     let root = tempfile::tempdir().assert_value();
-    let before = make(&root.path().join("old"));
-    fs::create_dir_all(&before.storage).assert_value();
-    fs::write(before.storage.join(filename), content).assert_value();
-    let source = before
-        .capture(ConversationMetadata {
-            harness: before.harness.to_owned(),
-            id: "checkpoint-id".to_owned(),
-            usage: usage(),
-        })
-        .assert_value();
-    let home = root.path().join("new");
-    crate::execution::platform::private_directory(&home).assert_value();
-    let after = make(&home);
+    let (source, home, after) = stage_restore(root.path(), make, filename, content);
     let mut assigned = Vec::new();
     assert!(
         after
@@ -198,11 +192,7 @@ pub(crate) fn nested_storage_capture(make: impl Fn(&Path) -> ConversationLayout,
     let layout = make(&home);
     fs::create_dir_all(&layout.storage).assert_value();
     fs::write(layout.storage.join(filename), b"provider first turn").assert_value();
-    let metadata = ConversationMetadata {
-        harness: layout.harness.to_owned(),
-        id: "checkpoint-id".to_owned(),
-        usage: usage(),
-    };
+    let metadata = metadata(&layout);
     let source = layout
         .capture_in_home(metadata.clone(), Some(home.clone()))
         .assert_value();

@@ -35,7 +35,8 @@ impl_provider_node_session!(ClaudeSession);
 
 crate::native_v2_capsule::provider_process::impl_provider_session_factory!(
     ClaudeAdapter,
-    ClaudeSession::new()
+    ClaudeSession::new(),
+    super::conversation::FORMAT
 );
 
 #[async_trait]

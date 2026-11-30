@@ -2,6 +2,7 @@
 use super::*;
 use crate::native_v2_capsule::provider_process::ProviderSessionCore;
 use crate::native_v2_contract::NodeInvocation;
+use crate::full_v1_reducer::DurableExecution;
 use openengine_cluster_protocol::RunId;
 use crate::native_v2_runner::{
     DriverControl, DriverInvocation, NodeDriver, NodeRunnerError, NodeSession, ResolvedEnvironment,
@@ -13,6 +14,32 @@ use tokio::sync::Mutex;
 
 pub(crate) const ID: &str = "checkpoint-provider-thread";
 pub(crate) const CONTENT: &str = "first turn known only to the provider";
+
+pub(crate) fn history(node: &str, instance: NodeInstanceId) -> Vec<DurableExecution> {
+    use crate::full_v1_reducer::{DurableExecutionState, HistoryPosition, StructuralOccurrence};
+    use openengine_cluster_testkit::assertions::AssertValue;
+
+    let settled = instance.get() * 2;
+    vec![DurableExecution {
+        delivery_state: None,
+        dispatch_position: HistoryPosition::new(settled - 1).assert_value(),
+        node_instance: instance,
+        execution: crate::native_v2_contract::ExecutionId::new(instance.get()).assert_value(),
+        occurrence: StructuralOccurrence {
+            node: NodeName::new(node).assert_value(),
+            map_indices: Vec::new(),
+        },
+        attempt: openengine_cluster_protocol::PositiveInteger::new(1).assert_value(),
+        input: serde_json::Value::Null,
+        state: DurableExecutionState::Settled {
+            position: HistoryPosition::new(settled).assert_value(),
+            outcome: WorkerOutcome::Verified {
+                output: serde_json::Value::Null,
+                artifacts: Vec::new(),
+            },
+        },
+    }]
+}
 
 pub(crate) struct Provider {
     pub home: PathBuf,

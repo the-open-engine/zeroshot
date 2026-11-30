@@ -9,12 +9,12 @@
 mod auth;
 mod command;
 mod conversation;
-mod login;
 mod memory;
 mod native_config;
 mod permissions;
 mod plugin;
 mod registration;
+mod store;
 mod transcript;
 
 pub(crate) use registration::registration;
@@ -129,18 +129,13 @@ impl OpenCodeAdapter {
                 ))
             }
         })?;
-        let layout = self
-            .config
-            .local_user_home
-            .is_none()
-            .then(|| conversation::layout(files.home()));
-        if let Some(metadata) = session
-            .core
-            .prepare_conversation(layout, invocation, control)
-            .await?
-        {
-            *session.id.lock().await = Some(metadata.id);
-        }
+        let transfer = store::TransferRequest {
+            adapter: self,
+            files: &files,
+            control,
+            invocation,
+        };
+        transfer.restore_conversation(session).await?;
         let dialect = if self.config.provider == "anthropic" {
             ProviderSchemaDialect::Standard
         } else {
@@ -150,17 +145,12 @@ impl OpenCodeAdapter {
             invocation,
             session,
             control,
-            files,
+            files: Arc::clone(&files),
             dialect,
         };
-        let result = self.advance_session(turn).await;
-        if result.is_ok() {
-            session
-                .core
-                .record_conversation(session.id.lock().await.clone(), None)
-                .await;
-        }
-        result
+        let outcome = self.advance_session(turn).await?;
+        transfer.save_conversation(session).await?;
+        Ok(outcome)
     }
 
     async fn advance_session(
@@ -211,32 +201,67 @@ impl OpenCodeAdapter {
             .core
             .ensure_live(ClosedSessionFailure::SessionLost)?;
         let expected = turn.session.id.lock().await.clone();
+        let login = {
+            let mut login = turn.session.login.lock().await;
+            store::transfer_login(
+                store::TransferRequest {
+                    adapter: self,
+                    invocation: turn.invocation,
+                    files: &turn.files,
+                    control: turn.control,
+                },
+                &mut login,
+            )
+            .await?;
+            login.secrets.clone()
+        };
+        let scratch = std::path::PathBuf::from(
+            turn.files
+                .scratch_text()
+                .map_err(|error| NodeRunnerError::DriverDetail(error.to_string()))?,
+        );
+        plugin::reset(&scratch).map_err(|_| {
+            NodeRunnerError::DriverDetail("OpenCode plugin state could not be reset".to_owned())
+        })?;
         let mut command = command::command(command::CommandRequest {
             adapter: self,
             invocation: turn.invocation,
             files: &turn.files,
             session_id: expected.as_deref(),
         })?;
+        let owned = plugin::owned(&command, turn.files.home());
         let mut redactions = self.redactions(&turn.invocation.environment);
+        redactions.extend(login.iter().cloned());
         self.apply_permission_default(&mut command);
         redactions.extend(command::configuration_secrets(&command.environment));
         let transcript = transcript::OpenCodeTranscript::new(expected.clone(), redactions.clone());
         let attempt = match turn::open(turn.files.clone(), command, turn.control).await? {
             ProviderProcessStart::Ready(mut process) => {
-                turn::finish_process(&mut process, prompt.as_bytes(), transcript, turn.control)
-                    .await
-                    .map_err(|error| match error {
-                        NodeRunnerError::ModelUnavailable(detail) => {
-                            let crate::native_v2_contract::NodeRuntimeBinding::Agent {
-                                model, ..
-                            } = &turn.invocation.node.binding
-                            else {
-                                return NodeRunnerError::Driver;
-                            };
-                            NodeRunnerError::ModelUnavailable(format!("model {model}: {detail}"))
-                        }
-                        error => error,
-                    })
+                let result =
+                    turn::finish_process(&mut process, prompt.as_bytes(), transcript, turn.control)
+                        .await;
+                if let Some(message) = plugin::conflict(&scratch) {
+                    if !matches!(
+                        result,
+                        Err(NodeRunnerError::Cancelled) | Err(NodeRunnerError::CleanupUnconfirmed)
+                    ) {
+                        return Err(NodeRunnerError::DriverDetail(message));
+                    }
+                }
+                if let Some(id) = plugin::missing(&owned, &scratch) {
+                    // Without the auth plugin the guarded model does not exist.
+                    if matches!(
+                        result,
+                        Ok(ProviderAttempt::Complete(_))
+                            | Err(NodeRunnerError::ModelUnavailable(_))
+                    ) {
+                        return Err(NodeRunnerError::DriverDetail(format!(
+                            "OpenCode plugin {id} did not load"
+                        )));
+                    }
+                }
+                result
+                    .map_err(|error| auth::model_error(error, turn.invocation, turn.files.home()))
                     .map_err(|error| {
                         crate::native_v2_capsule::provider_process::redact_provider_error(
                             error,
@@ -286,6 +311,7 @@ struct OpenCodeTurn<'a> {
 struct OpenCodeSession {
     core: ProviderSessionCore,
     id: Mutex<Option<String>>,
+    login: Mutex<store::TransferredLogin>,
 }
 
 impl_provider_node_session!(OpenCodeSession);
@@ -294,8 +320,10 @@ crate::native_v2_capsule::provider_process::impl_provider_session_factory!(
     OpenCodeAdapter,
     OpenCodeSession {
         core: ProviderSessionCore::new(),
-        id: Mutex::new(None)
-    }
+        id: Mutex::new(None),
+        login: Mutex::default()
+    },
+    conversation::FORMAT
 );
 
 #[async_trait]

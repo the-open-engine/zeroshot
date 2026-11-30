@@ -24,7 +24,8 @@ use super::test_support::{
     admitted, binding, owner_runner, request, runner, BurstDriver, FakeDriver, FakeFactory,
     GatedFactory, SelectiveBlockingFactory,
 };
-use crate::native_v2_contract::{DeclaredConnections, DeclaredEnvironment, EnvironmentVariableName};
+use crate::native_v2_candidate::test_support::environment_name;
+use crate::native_v2_contract::{DeclaredConnections, DeclaredEnvironment};
 
 #[tokio::test]
 async fn parallel_writers_and_verifiers_overlap() {
@@ -128,11 +129,27 @@ async fn a_lost_reused_session_fails_without_replacement() {
 }
 
 #[tokio::test]
+async fn native_conversation_exports_require_an_attached_and_enabled_checkpoint_store() {
+    let factory = Arc::new(FakeFactory::default());
+    let plan = NodeRolePlan::from_admitted(&admitted()).assert_value();
+    for enabled in [false, true] {
+        let pool = SessionPool::new(factory.clone(), enabled);
+        assert!(!pool.prepares_conversations());
+        pool.restore_conversations(&plan, &[], None).await;
+        assert_eq!(pool.prepares_conversations(), enabled);
+        assert!(!pool.isolated().prepares_conversations());
+    }
+    let owner = SessionPool::new_owner_scoped(factory);
+    owner.restore_conversations(&plan, &[], None).await;
+    assert!(!owner.prepares_conversations());
+}
+
+#[tokio::test]
 async fn closing_a_run_permanently_loses_a_replaceable_session() {
     const RUN_NAME: &str = "run";
 
     let factory = Arc::new(FakeFactory::default());
-    let pool = SessionPool::new(factory.clone());
+    let pool = SessionPool::new(factory.clone(), true);
     let (_cancel, mut cancellation) = watch::channel(false);
     let first = request(RUN_NAME, "looped", (1, 1));
     pool.checkout(
@@ -411,7 +428,7 @@ async fn closing_an_opening_session_wakes_waiters_and_rejects_the_stale_open() {
         release: release_receiver,
         sessions: std::sync::Mutex::new(Vec::new()),
     });
-    let pool = SessionPool::new(factory.clone());
+    let pool = SessionPool::new(factory.clone(), true);
     let first = request("gated", "looped", (1, 1));
     let first_pool = pool.clone();
     let first_task = tokio::spawn(async move {
@@ -519,7 +536,7 @@ async fn cancelling_completion_wait_preserves_cleanup_acknowledgement() {
 
 #[test]
 fn resolved_environment_requires_exact_names_and_redacts_values() {
-    let name = EnvironmentVariableName::new("TOKEN").assert_value();
+    let name = environment_name("TOKEN");
     let mut binding = binding(SessionScope::Execution);
     let connections = match &mut binding {
         NodeRuntimeBinding::Agent { connections, .. } => Some(connections),
