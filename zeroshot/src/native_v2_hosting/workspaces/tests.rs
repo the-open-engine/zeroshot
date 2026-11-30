@@ -312,3 +312,142 @@ fn explicit_expiry_settles_after_all_restored_history_and_without_replaying_it()
         "a consumed continuation cannot settle twice"
     );
 }
+
+fn mapped_file_request(id: &str) -> RunSuspension {
+    let mut hold = request();
+    let RunSuspension::Request { request, .. } = &mut hold else {
+        unreachable!()
+    };
+    request.id = VectorId::new(id).unwrap();
+    request.output = serde_json::from_value(json!({"kind":"record","fields":{
+        "review":{"required":true,"type":{"kind":"filepath"}}
+    }}))
+    .unwrap();
+    hold
+}
+
+fn restore_mapped_frontier() -> HostedWorkspace {
+    use crate::full_v1_reducer::{BranchCheckpoint, ExecutionBoundary};
+    let mut workspace = restored_workspace();
+    let initial = workspace.execution_seed.pop().unwrap();
+    let wait = serde_json::from_value(json!({
+        "reason":"wait","node":"timer","createdAt":1000,"wait":{"dueAt":3000}
+    }))
+    .unwrap();
+    let boundary = ExecutionBoundary {
+        node: NodeName::new("tasks").unwrap(),
+        map_indices: vec![],
+        loop_iterations: vec![],
+        attempt: 0,
+    };
+    for (index, hold) in [
+        mapped_file_request("first"),
+        wait,
+        mapped_file_request("second"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let index = index as u64;
+        let mut item = initial.clone();
+        item.execution = ExecutionId::new(index + 1).unwrap();
+        item.node_instance = NodeInstanceId::new(index + 1).unwrap();
+        item.dispatch_position = HistoryPosition::new(index + 1).unwrap();
+        item.occurrence.node = hold.node().clone();
+        item.occurrence.map_indices = vec![index];
+        if matches!(hold, RunSuspension::Wait { .. }) {
+            item.input = json!({"durationMs":2000});
+        }
+        item.branch = Some(Box::new(BranchCheckpoint {
+            boundary: boundary.clone(),
+            suspension: Some(hold),
+            received_files: false,
+        }));
+        workspace.execution_seed.push(item);
+    }
+    workspace
+}
+
+#[test]
+fn hosted_answer_settles_only_the_addressed_map_item_and_retains_file_checkpointing() {
+    let successor = RunId::new("successor");
+    let mut workspace = restore_mapped_frontier();
+    let before = workspace.execution_seed.clone();
+    let id = VectorId::new("second").unwrap();
+    let output = json!({"review":"/restored/inputs/review.txt"});
+    let from = RunResumeFrom::Answer {
+        request_id: Some(id.clone()),
+        signals: Default::default(),
+        output: output.clone(),
+    };
+    let now = UnixTimestampMillis::new(1999).unwrap();
+    assert_eq!(
+        HostedRequestContinuation::validate(mapped_file_request("first"), from.clone(), now)
+            .unwrap_err(),
+        "unknown pending request ID"
+    );
+    workspace.request_continuation = Some(
+        HostedRequestContinuation::validate(mapped_file_request("second"), from, now).unwrap(),
+    );
+    workspace.settle_request(&successor).unwrap();
+    assert_eq!(workspace.execution_seed[..2], before[..2]);
+    let selected = &workspace.execution_seed[2];
+    let retained = selected.branch.as_ref().unwrap();
+    assert_eq!(
+        retained.boundary,
+        before[2].branch.as_ref().unwrap().boundary
+    );
+    assert!(retained.suspension.is_none() && retained.received_files);
+    let DurableExecutionState::Settled { position, outcome } = &selected.state else {
+        panic!("the addressed map item must settle")
+    };
+    assert_eq!(position.get(), 4);
+    assert!(
+        matches!(outcome, openengine_cluster_protocol::WorkerOutcome::Verifier {output: actual, ..} if actual == &output)
+    );
+    assert_eq!(workspace.vector_seed.len(), 1);
+    let vector = &workspace.vector_seed[0];
+    assert_eq!(vector.run_id, successor);
+    assert!(
+        matches!(&vector.content, openengine_cluster_protocol::RunVectorContent::Answer {request_id, answer}
+        if request_id == &id && answer.output == output)
+    );
+    let settled = workspace.execution_seed.clone();
+    workspace.settle_request(&successor).unwrap();
+    assert_eq!(workspace.execution_seed, settled);
+    assert_eq!(workspace.vector_seed.len(), 1);
+}
+
+#[test]
+fn hosted_expiry_rejects_missing_or_duplicate_mapped_request_ids_before_settlement() {
+    for (selected, duplicate) in [("absent", false), ("second", true)] {
+        let mut workspace = restore_mapped_frontier();
+        if duplicate {
+            workspace.execution_seed[0]
+                .branch
+                .as_mut()
+                .unwrap()
+                .suspension = Some(mapped_file_request("second"));
+        }
+        let hold = mapped_file_request(selected);
+        workspace.request_continuation = Some(
+            HostedRequestContinuation::validate(
+                hold,
+                RunResumeFrom::Expiry {
+                    request_id: Some(VectorId::new(selected).unwrap()),
+                },
+                UnixTimestampMillis::new(2000).unwrap(),
+            )
+            .unwrap(),
+        );
+        let history = workspace.execution_seed.clone();
+        assert_eq!(
+            workspace
+                .settle_request(&RunId::new("successor"))
+                .unwrap_err(),
+            "request checkpoint must contain its one pending execution"
+        );
+        assert_eq!(workspace.execution_seed, history);
+        assert!(workspace.vector_seed.is_empty());
+    }
+}

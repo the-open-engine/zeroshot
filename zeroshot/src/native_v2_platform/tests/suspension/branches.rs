@@ -236,11 +236,134 @@ async fn mapped_waits_keep_absolute_deadlines_and_completed_siblings_across_succ
     assert_eq!(driver.starts.load(Ordering::SeqCst), 2);
 }
 
+fn requests_with_timeout_route() -> RunSubmitParams {
+    let mut submission = mapped_request();
+    submission.submission.initial_input = json!({"items":[
+        {"value":"one"},{"value":"two"},{"value":"three"},{"value":"four"}
+    ]});
+    let mut graph = serde_json::to_value(&submission.submission.graph).unwrap();
+    let map = &mut graph["root"]["children"][0]["branches"][0];
+    map["maxItems"] = json!(4);
+    let body = &mut map["body"];
+    let worker = body["children"][1].take();
+    let mut on_timeout = worker.clone();
+    on_timeout["name"] = json!("timed_out");
+    body["children"][1] = json!({
+        "kind":"choice", "name":"after_answer", "state":body["state"], "promotedStatePaths":[],
+        "branches":[{"when":{"kind":"in","value":{"name":"wait","source":"error","field":null},"labels":["timeout"]},"node":on_timeout}],
+        "otherwise":worker
+    });
+    submission.submission.graph = serde_json::from_value(graph).unwrap();
+    let nodes = &mut submission.submission.runtime.nodes;
+    nodes.insert(
+        NodeName::new("timed_out").unwrap(),
+        nodes[&NodeName::new("worker").unwrap()].clone(),
+    );
+    submission
+}
+
+async fn pending_inbox(
+    controller: &NativeV2PlatformController,
+) -> Vec<openengine_cluster_protocol::InboxEntry> {
+    controller
+        .inbox_list(InboxListParams {
+            include_request_ids: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .requests
+}
+
+async fn answer_while_preparing(
+    controller: &NativeV2PlatformController,
+    successor: &RunId,
+    request_id: openengine_cluster_protocol::VectorId,
+    gate: watch::Sender<bool>,
+) {
+    assert!(matches!(
+        tokio::time::timeout(
+            Duration::from_secs(2),
+            controller.resume(live_answer(
+                successor,
+                openengine_cluster_protocol::VectorId::new("not-published").unwrap()
+            ))
+        )
+        .await
+        .expect("unknown IDs must not wait for preparation"),
+        Err(NativeV2PlatformError::NeedsContinuation)
+    ));
+    let second = controller.resume(live_answer(successor, request_id));
+    tokio::pin!(second);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(20), &mut second)
+            .await
+            .is_err()
+    );
+    gate.send_replace(true);
+    let receipt = tokio::time::timeout(Duration::from_secs(5), second)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(&receipt.current_part_id, successor);
+}
+
+async fn assert_completed_routes(
+    controller: &NativeV2PlatformController,
+    successor: &RunId,
+    late: &openengine_cluster_protocol::VectorId,
+    sibling: &openengine_cluster_protocol::VectorId,
+) {
+    let vectors = controller
+        .vectors(RunVectorsParams {
+            run_id: successor.clone(),
+            part_id: Some(successor.clone()),
+            after: None,
+            limit: None,
+        })
+        .await
+        .unwrap();
+    use openengine_cluster_protocol::RunVectorSummaryContent;
+    let expiries: Vec<_> = vectors
+        .vectors
+        .iter()
+        .filter_map(|v| match &v.content {
+            RunVectorSummaryContent::Expiry { request_id } => Some(request_id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(expiries, [late, sibling]);
+    assert!(!vectors.vectors.iter().any(|v| matches!(&v.content, RunVectorSummaryContent::Answer {request_id} if request_id == late || request_id == sibling)));
+    let finished = controller
+        .ledger
+        .get(successor)
+        .await
+        .unwrap()
+        .unwrap()
+        .snapshot;
+    for name in ["worker", "timed_out"] {
+        assert_eq!(
+            finished
+                .executions
+                .values()
+                .filter(|node| node.reference.node.as_str() == name)
+                .count(),
+            2,
+            "{name}"
+        );
+    }
+}
+
 #[tokio::test]
-async fn a_second_answer_can_arrive_while_the_successor_is_preparing() {
+async fn addressed_answers_and_deadlines_across_a_preparing_successor() {
     let driver = Arc::new(FakeDriver::new(Behavior::Hang));
     let (ledger, _, runtime) = runtime_parts(driver.clone());
     let mut allocator = SuspensionAllocator::new(runtime);
+    let clock = Arc::new(AtomicU64::new(1000));
+    allocator.policy.wall_clock = {
+        let clock = clock.clone();
+        Arc::new(move || UnixTimestampMillis::new(clock.load(Ordering::SeqCst)).unwrap())
+    };
     let gate = watch::channel(false).0;
     allocator.preparation_gate = Some(gate.clone());
     allocator.store = Arc::new(SuspensionStore {
@@ -254,55 +377,78 @@ async fn a_second_answer_can_arrive_while_the_successor_is_preparing() {
     )
     .await
     .unwrap();
-    let run = submit_test_request(&controller, mapped_request())
+    let run = submit_test_request(&controller, requests_with_timeout_route())
         .await
         .unwrap()
         .run_id;
     requests::suspended(&controller, &run).await;
-    let rows = controller
-        .inbox_list(InboxListParams {
-            include_request_ids: true,
-            ..Default::default()
-        })
-        .await
-        .unwrap()
-        .requests;
+    let rows = pending_inbox(&controller).await;
+    assert_eq!(rows.len(), 4);
+    assert!(
+        controller
+            .inbox_show(RunStatusParams::new(run.clone()))
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("several requests are pending; select a request ID")
+    );
     let successor = controller
         .resume(answer(&run, rows[0].request_id.clone().unwrap()))
         .await
         .unwrap()
         .current_part_id;
-    let pending = controller
-        .inbox_list(InboxListParams {
-            include_request_ids: true,
-            ..Default::default()
-        })
-        .await
-        .unwrap()
-        .requests;
-    assert_eq!(pending.len(), 1);
+    let pending = pending_inbox(&controller).await;
+    assert_eq!(pending.len(), 3);
     assert_eq!(pending[0].request_id, rows[1].request_id);
-    let second = controller.resume(live_answer(
+    answer_while_preparing(
+        &controller,
         &successor,
         pending[0].request_id.clone().unwrap(),
-    ));
-    tokio::pin!(second);
-    assert!(
-        tokio::time::timeout(Duration::from_millis(20), &mut second)
-            .await
-            .is_err()
-    );
-    gate.send_replace(true);
-    let receipt = tokio::time::timeout(Duration::from_secs(5), second)
+        gate,
+    )
+    .await;
+    tokio::time::timeout(Duration::from_secs(5), driver.wait_started())
         .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(receipt.current_part_id, successor);
+        .expect("a sibling is executing when the deadline is reached");
+    let late = pending[1].request_id.clone().unwrap();
+    let sibling = pending[2].request_id.clone().unwrap();
+    clock.store(pending[1].expires_at.get(), Ordering::SeqCst);
+    let mut reply = live_answer(&successor, late.clone());
+    if let Some(RunResumeFrom::Answer { output, .. }) = &mut reply.from {
+        *output = json!({"invalid_for_this_request":true});
+    }
+    assert_eq!(
+        controller
+            .resume(reply.clone())
+            .await
+            .unwrap_err()
+            .to_string(),
+        "request expired"
+    );
+    assert!(controller.resume(reply).await.is_err());
+    let snapshot = ledger.get(&successor).await.unwrap().unwrap().snapshot;
+    let holds: Vec<_> = crate::v2_run_ledger::inbox::branch_holds(&snapshot)
+        .filter_map(|hold| match hold {
+            RunSuspension::Request { request, .. } => Some(&request.id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(holds, [&sibling]);
+    assert_eq!(
+        controller
+            .resume(live_answer(&successor, sibling.clone()))
+            .await
+            .unwrap_err()
+            .to_string(),
+        "request expired"
+    );
     driver.release_workers.send_replace(true);
     assert!(matches!(
         terminal(&controller, &successor).await,
         TerminalResult::Succeeded { .. }
     ));
+    assert_completed_routes(&controller, &successor, &late, &sibling).await;
+    assert_eq!(driver.starts.load(Ordering::SeqCst), 4);
     assert_eq!(ledger.list().await.unwrap().len(), 2);
 }
 
@@ -343,14 +489,7 @@ async fn any_join_voids_the_other_parked_question() {
         .unwrap()
         .run_id;
     requests::suspended(&controller, &run).await;
-    let rows = controller
-        .inbox_list(InboxListParams {
-            include_request_ids: true,
-            ..Default::default()
-        })
-        .await
-        .unwrap()
-        .requests;
+    let rows = pending_inbox(&controller).await;
     assert_eq!(rows.len(), 2);
     assert!(
         controller

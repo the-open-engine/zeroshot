@@ -19,6 +19,9 @@ mod initialization;
 #[path = "suspension/request_bounds.rs"]
 mod request_bounds;
 
+#[path = "suspension/request_artifacts.rs"]
+mod request_artifacts;
+
 #[path = "suspension/branches.rs"]
 mod branches;
 
@@ -31,6 +34,7 @@ mod live_files;
 
 #[derive(Default)]
 struct SuspensionStore {
+    file_publisher: Option<Arc<dyn crate::native_v2_files::publication::RunFilePublisher>>,
     live_files: Option<Arc<live_files::ReplayedFile>>,
     retained_ledger: bool,
     entries: StdMutex<Vec<(ExecutionBoundary, usize)>>,
@@ -177,6 +181,7 @@ impl CapsuleAllocator for SuspensionAllocator {
     ) -> Result<AllocatedCapsule, CapsuleAllocationUnavailable> {
         let mut capsule = self.runtime.allocate(request).await?;
         capsule.checkpoints = Some(self.store.clone());
+        capsule.file_publisher = self.store.file_publisher.clone();
         if let Some(store) = &self.store.publication {
             capsule.cleanup = store.clone();
         }
