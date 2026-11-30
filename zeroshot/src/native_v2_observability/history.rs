@@ -270,7 +270,13 @@ fn project_event(event: &mut Value) {
             );
         }
         Some("prior_execution") => {
-            stringify_identifiers(&mut event["execution"], &["execution", "node_instance"]);
+            // The branch checkpoint belongs to forward recovery and can contain inbox-only
+            // attachment references. Ordinary history needs only the imported execution.
+            let prior = &mut event["execution"];
+            if let Some(fields) = prior.as_object_mut() {
+                fields.remove("branch");
+            }
+            stringify_identifiers(prior, &["execution", "node_instance"]);
         }
         Some("primary_graph_completed") => {
             stringify_identifiers(event, &["delivery_execution"]);
