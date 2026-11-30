@@ -18,7 +18,11 @@ pub(super) struct WorkspacePreparation<'a> {
 impl ProductionCapsuleAllocator {
     // External storage prepares file bindings for each physical capsule. A locally retained
     // workspace keeps the original lineage's file authority through every successor.
-    fn file_input_owner<'a>(&self, run_id: &'a RunId, lineage: Option<&'a RunId>) -> &'a RunId {
+    pub(super) fn file_input_owner<'a>(
+        &self,
+        run_id: &'a RunId,
+        lineage: Option<&'a RunId>,
+    ) -> &'a RunId {
         if self.config.workspace_storage.is_some() {
             run_id
         } else {
@@ -235,7 +239,7 @@ impl ProductionCapsuleAllocator {
         let inputs = match &self.config.workspace_files {
             Some(files) => files
                 .checkpoint_input_roots(
-                    request.delivery_run_id,
+                    &request.state.file_input_owner,
                     crate::native_v2_request::has_live_file_answers(&request.admitted.graph.root),
                 )
                 .map_err(|_| CapsuleAllocationUnavailable::Runtime)?,
@@ -326,7 +330,7 @@ impl ProductionCapsuleState {
         process_pool: HostedProcessPool,
         restart: bool,
     ) -> Result<Vec<PathBuf>, CapsuleAllocationUnavailable> {
-        let owner = &self.delivery_run_id;
+        let owner = &self.file_input_owner;
         let roots = files
             .materialize_file_inputs(owner, restart)
             .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;

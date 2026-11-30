@@ -262,6 +262,9 @@ impl ProductionCapsuleAllocator {
             ),
             run_root_identity: OnceLock::new(),
             recovery_path: recovery_path(&self.config.storage_root, request.run_id),
+            file_input_owner: self
+                .file_input_owner(request.run_id, Some(request.delivery_run_id))
+                .clone(),
             delivery_run_id: request.delivery_run_id.clone(),
             restored_delivery_run_id: OnceLock::new(),
             conversation_restore: OnceLock::new(),
@@ -469,7 +472,7 @@ impl ProductionCapsuleAllocator {
             .config
             .workspace_files
             .as_ref()
-            .map(|files| files.file_input_authority_roots(&state.delivery_run_id))
+            .map(|files| files.file_input_authority_roots(&state.file_input_owner))
             .transpose()
             .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
         let candidate = candidate.with_file_inputs(roots.unwrap_or_default());
@@ -979,6 +982,7 @@ struct ProductionCapsuleState {
     checkpoint_repository: PathBuf,
     run_root_identity: OnceLock<WorkspaceIdentity>,
     recovery_path: PathBuf,
+    file_input_owner: RunId,
     delivery_run_id: RunId,
     restored_delivery_run_id: OnceLock<RunId>,
     conversation_restore: OnceLock<CheckpointRestore>,
@@ -1089,10 +1093,10 @@ impl CapsuleCleanup for ProductionCapsuleCleanup {
         ) && let Some(files) = &self.workspace_files
         {
             files
-                .release(&self.state.delivery_run_id)
+                .release(&self.state.file_input_owner)
                 .map_err(|_| CapsuleCleanupUnavailable)?;
             files
-                .release_file_inputs(&self.state.delivery_run_id)
+                .release_file_inputs(&self.state.file_input_owner)
                 .map_err(|_| CapsuleCleanupUnavailable)?;
         }
         Ok(CapsuleDestroyed::confirmed())

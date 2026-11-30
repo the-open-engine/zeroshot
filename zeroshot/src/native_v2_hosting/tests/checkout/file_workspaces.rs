@@ -18,7 +18,7 @@ async fn fixture(storage: Option<Arc<dyn HostedWorkspaceStorage>>) -> CheckoutFi
     fixture
 }
 
-fn rebuild(fixture: &mut CheckoutFixture) {
+pub(super) fn rebuild(fixture: &mut CheckoutFixture) {
     fixture.allocator =
         ProductionCapsuleAllocator::new(fixture.config.clone(), fixture.diagnostics.clone())
             .assert_value()

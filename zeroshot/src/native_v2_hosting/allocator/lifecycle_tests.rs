@@ -681,6 +681,7 @@ async fn environment_hooks_prepare_private_homes_without_starting_scripts() {
         run_root_identity: OnceLock::new(),
         recovery_path: root.child("recovery.json"),
         delivery_run_id: run_id.clone(),
+        file_input_owner: run_id.clone(),
         restored_delivery_run_id: OnceLock::new(),
         conversation_restore: OnceLock::new(),
         file_inputs: Default::default(),

@@ -18,6 +18,7 @@ struct ExternalStorage {
     reject: bool,
     comment_publications: Option<Arc<dyn CommentPublicationStore>>,
     checkpoint_policy: Option<bool>,
+    file_inputs: Option<(RunId, Vec<PathBuf>)>,
 }
 
 #[async_trait::async_trait]
@@ -34,6 +35,11 @@ impl HostedWorkspaceStorage for ExternalStorage {
         &self,
         request: HostedWorkspaceRequest<'_>,
     ) -> Result<HostedWorkspace, CheckpointError> {
+        if let Some((part, roots)) = &self.file_inputs
+            && part == request.run_id
+        {
+            assert_eq!(request.file_inputs, roots);
+        }
         if let Some(expected) = self.checkpoint_policy {
             assert_eq!(request.workspace_checkpoints, expected);
         }
@@ -143,6 +149,95 @@ async fn recovering_a_parked_hosted_part_preserves_its_post_allocation_workspace
         "external storage now owns the completed checkpoint"
     );
     drop(capsule);
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn retained_external_successor_prepares_answer_bytes_for_its_writer() {
+    use crate::native_v2_files::inputs::InputAdmission;
+    use openengine_cluster_protocol::{IdempotencyKey, PayloadType};
+
+    let mut fixture = CheckoutFixture::new("").await;
+    let mut files =
+        crate::native_v2_cli::files::workspace_files(&fixture.root.child("library")).unwrap();
+    files.directory = fixture.config.storage_root.join("workspace-inputs");
+    let successor = RunId::new("retained-external-successor");
+    let initial = json!(fixture.root.write("restored-input.txt", "restored\n"));
+    let frozen = files
+        .freeze_file_inputs(InputAdmission {
+            run_id: &successor,
+            owner: &successor,
+            key: &IdempotencyKey::new("restored-input").unwrap(),
+            schema: &PayloadType::Filepath,
+            value: &initial,
+            local_root: Some(fixture.root.path()),
+        })
+        .unwrap();
+    let config = Arc::make_mut(&mut fixture.config);
+    config.workspace_storage = Some(Arc::new(ExternalStorage {
+        file_inputs: Some((
+            successor.clone(),
+            files.file_input_roots(&successor).unwrap(),
+        )),
+        ..Default::default()
+    }));
+    config.workspace_files = Some(files.clone());
+    super::file_workspaces::rebuild(&mut fixture);
+    fixture.retain_untracked_workspace().await;
+    let resumed = fixture
+        .allocator
+        .allocate_from_retained(fixture.retained_request(
+            &fixture.run_id,
+            &successor,
+            CheckpointRestoreSelection::Continue,
+        ))
+        .await
+        .unwrap();
+    let live = json!(fixture.root.write("live-answer.txt", "live\n"));
+    let accepted = fixture
+        .allocator
+        .accept_answer_files(InputAdmission {
+            run_id: &RunId::new("parked-visit"),
+            owner: &successor,
+            key: &IdempotencyKey::new("live-answer").unwrap(),
+            schema: &PayloadType::Filepath,
+            value: &live,
+            local_root: Some(fixture.root.path()),
+        })
+        .await
+        .unwrap();
+    let roots = fixture
+        .allocator
+        .materialize_answer_files(&successor)
+        .await
+        .unwrap();
+    let initial = Path::new(frozen.value.as_str().unwrap());
+    let answer = Path::new(accepted.value.as_str().unwrap());
+    assert!(roots.iter().any(|root| answer.starts_with(root)));
+    let writer = fixture
+        .allocator
+        .allocated_process_pool(&successor)
+        .await
+        .unwrap()
+        .identity(crate::execution::process::HostedProcessScope::Writer)
+        .unwrap();
+    let mut cat = std::process::Command::new("/bin/cat");
+    if unsafe { libc::geteuid() } == 0 {
+        cat.uid(writer.uid()).gid(writer.gid());
+    }
+    let read = cat.arg(initial).arg(answer).output().unwrap();
+    assert!(
+        read.status.success(),
+        "{}",
+        String::from_utf8_lossy(&read.stderr)
+    );
+    assert_eq!(read.stdout, b"restored\nlive\n");
+    resumed
+        .cleanup
+        .destroy_or_confirm_absent(RunRuntimeExit::Completed)
+        .await
+        .unwrap();
+    assert!(files.file_input_roots(&successor).unwrap().is_empty());
 }
 
 // Capsule allocation transfers hosted workspace ownership through the Linux boundary.
