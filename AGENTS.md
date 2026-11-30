@@ -1778,7 +1778,11 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   tokenless request. Keep signed URLs private and strip terminal controls before feedback.
 - GitHub API permission, schema, and policy failures are delivery execution errors, never candidate
   repair. Authentication rejection remains an explicit refusal. Review synchronization retries only
-  explicitly transient failures and bounded visibility races. A broken reply during bound PR metadata
+  explicitly transient failures and bounded visibility races. Policy, PR and ref refusals retain the
+  operation and failed condition through existing bounded error context without changing outcome or
+  retry classification. Report field names rather than untrusted values; redact any dynamic detail
+  before bounding it. Saved publication context aids diagnostics but never proves delivery.
+  A broken reply during bound PR metadata
   synchronization retries from an exact PR and head read. A repeated matching title and body skip the edit. Only typed CI/feedback/conflict outcomes, Git command failures, or
   verified repository/workspace reconciliation may request an agent repair.
 - The built-in `software-change` graph has one `worker` inside its ten-round loop for initial

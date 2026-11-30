@@ -79,6 +79,7 @@ pub(in crate::native_v2_delivery) struct FakeGitHub {
     pub(super) commit_message_authority: Option<Arc<dyn SourceDeliveryAuthority>>,
     pub(super) feedback_authority: Option<(tokio::sync::Mutex<GhCliDeliveryAuthority>, PathBuf)>,
     pub(super) policy_authority: Option<GhCliDeliveryAuthority>,
+    pub(super) observation_authority: Option<GhCliDeliveryAuthority>,
     remote: PathBuf,
     script: Script,
     pub(super) pushed: AtomicBool,
@@ -108,6 +109,7 @@ impl FakeGitHub {
             commit_message_authority: None,
             feedback_authority: None,
             policy_authority: None,
+            observation_authority: None,
             remote,
             script,
             pushed: AtomicBool::new(false),
@@ -418,7 +420,7 @@ impl SourceDeliveryAuthority for FakeGitHub {
     async fn observe_delivery(
         &self,
         request: SourceDeliveryRead<'_>,
-        _credential: SourceDeliveryCredential<'_>,
+        credential: SourceDeliveryCredential<'_>,
     ) -> Result<SourceDeliverySnapshot, SourceDeliveryError> {
         let read = self.delivery_reads.fetch_add(1, Ordering::SeqCst);
         self.delivery_read_reviews
@@ -429,6 +431,9 @@ impl SourceDeliveryAuthority for FakeGitHub {
             .lock()
             .assert_value()
             .push(request.head_branch.to_owned());
+        if let Some(authority) = &self.observation_authority {
+            return authority.observe_delivery(request, credential).await;
+        }
         if matches!(self.script, Script::PreflightRefusedAfterTransientRead) && read == 0 {
             return Err(SourceDeliveryError::Unavailable);
         }
