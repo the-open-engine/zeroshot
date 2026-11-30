@@ -4694,7 +4694,7 @@ None for human direction.</p>
 
 
 <h2 id="zeroshot.InboxEntry" class="doc doc-heading">
-<code class="doc-symbol doc-symbol-heading doc-symbol-class"></code>              <code class="highlight language-python"><span class="n">InboxEntry</span><span class="p">(</span><span class="o">*</span><span class="p">,</span> <span class="n">run_id</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">part_id</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">node</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">created_at</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">expires_at</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">state</span><span class="p">:</span> <span class="n">Literal</span><span class="p">[</span><span class="s1">'pending'</span><span class="p">,</span> <span class="s1">'expired'</span><span class="p">])</span></code>
+<code class="doc-symbol doc-symbol-heading doc-symbol-class"></code>              <code class="highlight language-python"><span class="n">InboxEntry</span><span class="p">(</span><span class="o">*</span><span class="p">,</span> <span class="n">run_id</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">part_id</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">node</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">created_at</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">expires_at</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">state</span><span class="p">:</span> <span class="n">Literal</span><span class="p">[</span><span class="s1">'pending'</span><span class="p">,</span> <span class="s1">'expired'</span><span class="p">],</span> <span class="n">request_id</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">)</span></code>
 
   <span class="doc doc-labels">
       <small class="doc doc-label doc-label-dataclass"><code>dataclass</code></small>
@@ -4717,7 +4717,7 @@ None for human direction.</p>
               (<code><span title="str">str</span></code>)
           –
           <div class="doc-md-description">
-            <p>Run held suspended by this request.</p>
+            <p>Logical run that owns the question.</p>
           </div>
         </li>
         <li class="doc-section-item field-body">
@@ -4758,6 +4758,16 @@ None for human direction.</p>
           –
           <div class="doc-md-description">
             <p>Pending or expired; reading never applies expiry.</p>
+          </div>
+        </li>
+        <li class="doc-section-item field-body">
+            <b><code>request_id</code></b>
+              (<code><span title="str">str</span> | None</code>, default:
+                  <code>None</code>
+)
+          –
+          <div class="doc-md-description">
+            <p>Question identifier, or None when using a legacy target.</p>
           </div>
         </li>
     </ul>
@@ -4809,21 +4819,21 @@ None for human direction.</p>
 
 
 
-        <p>One request page in run ID order.</p>
+        <p>One request page in logical run and request ID order.</p>
 
 
 <p><span class="doc-section-title">Parameters:</span></p>
     <ul>
         <li class="doc-section-item field-body">
             <b><code>requests</code></b>
-              (<code><span title="tuple">tuple</span>[<a class="autorefs autorefs-internal" title="              InboxEntry(*, run_id: str, part_id: str, node: str, created_at: int, expires_at: int, state: Literal['pending', 'expired'])
+              (<code><span title="tuple">tuple</span>[<a class="autorefs autorefs-internal" title="              InboxEntry(*, run_id: str, part_id: str, node: str, created_at: int, expires_at: int, state: Literal['pending', 'expired'], request_id: str | None = None)
 
   
       dataclass
    (zeroshot.runs.InboxEntry)" href="#zeroshot.InboxEntry">InboxEntry</a>, ...]</code>)
           –
           <div class="doc-md-description">
-            <p>Bounded summaries for runs still held suspended.</p>
+            <p>Open questions, including branches with working siblings.</p>
           </div>
         </li>
         <li class="doc-section-item field-body">
@@ -4831,7 +4841,7 @@ None for human direction.</p>
               (<code><span title="str">str</span> | None</code>)
           –
           <div class="doc-md-description">
-            <p>Run ID cursor for the next page, or None at the end.</p>
+            <p>Opaque cursor for the next page, or None at the end.</p>
           </div>
         </li>
     </ul>
@@ -5680,7 +5690,7 @@ metadata retains destination names and the originating node, node instance and e
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-11-27">27 November 2026</time>
+    Last updated <time datetime="2026-11-30">30 November 2026</time>
   </span>
 
     

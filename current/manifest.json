@@ -1,7 +1,7 @@
 {
   "docsVersion": "current",
   "productVersion": null,
-  "publisherCommit": "d69a1bc82de9cb1bee5914a460ff48d7485cf1fc",
+  "publisherCommit": "f140de8332cb0cf6fe2ceec859e01de1b40f123f",
   "pythonSdkVersion": null,
   "routes": {
     "cli": "zeroshot-cli/",
@@ -23,5 +23,5 @@
     "targets": "concepts/targets/"
   },
   "schemaVersion": 2,
-  "sourceCommit": "d69a1bc82de9cb1bee5914a460ff48d7485cf1fc"
+  "sourceCommit": "f140de8332cb0cf6fe2ceec859e01de1b40f123f"
 }

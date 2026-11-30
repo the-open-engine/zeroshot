@@ -5864,25 +5864,28 @@ Regenerate it with <code>cargo run -p zeroshot --example generate_cli_docs -- --
 <a id="__codelineno-66-9" name="__codelineno-66-9" href="#__codelineno-66-9"></a>          Public run ID
 <a id="__codelineno-66-10" name="__codelineno-66-10" href="#__codelineno-66-10"></a>
 <a id="__codelineno-66-11" name="__codelineno-66-11" href="#__codelineno-66-11"></a>Options:
-<a id="__codelineno-66-12" name="__codelineno-66-12" href="#__codelineno-66-12"></a>      --part &lt;PART_ID&gt;
-<a id="__codelineno-66-13" name="__codelineno-66-13" href="#__codelineno-66-13"></a>          Select the exact run part for inspection, or the expected current part for a control
+<a id="__codelineno-66-12" name="__codelineno-66-12" href="#__codelineno-66-12"></a>      --request-id &lt;ID&gt;
+<a id="__codelineno-66-13" name="__codelineno-66-13" href="#__codelineno-66-13"></a>          Select a pending request by its inbox or vector ID
 <a id="__codelineno-66-14" name="__codelineno-66-14" href="#__codelineno-66-14"></a>
-<a id="__codelineno-66-15" name="__codelineno-66-15" href="#__codelineno-66-15"></a>      --target &lt;NAME&gt;
-<a id="__codelineno-66-16" name="__codelineno-66-16" href="#__codelineno-66-16"></a>          Use this named target. If omitted, use the local controller
+<a id="__codelineno-66-15" name="__codelineno-66-15" href="#__codelineno-66-15"></a>      --part &lt;PART_ID&gt;
+<a id="__codelineno-66-16" name="__codelineno-66-16" href="#__codelineno-66-16"></a>          Select the exact run part for inspection, or the expected current part for a control
 <a id="__codelineno-66-17" name="__codelineno-66-17" href="#__codelineno-66-17"></a>
-<a id="__codelineno-66-18" name="__codelineno-66-18" href="#__codelineno-66-18"></a>      --controller &lt;MODE&gt;
-<a id="__codelineno-66-19" name="__codelineno-66-19" href="#__codelineno-66-19"></a>          Local controller launch policy (default: detached). On Windows, contained keeps caller Job policy; host closure promises neither termination nor survival. Use force-stop for explicit cleanup. Linux/macOS retain their usual launch behavior. Independent of --detach observation
+<a id="__codelineno-66-18" name="__codelineno-66-18" href="#__codelineno-66-18"></a>      --target &lt;NAME&gt;
+<a id="__codelineno-66-19" name="__codelineno-66-19" href="#__codelineno-66-19"></a>          Use this named target. If omitted, use the local controller
 <a id="__codelineno-66-20" name="__codelineno-66-20" href="#__codelineno-66-20"></a>
-<a id="__codelineno-66-21" name="__codelineno-66-21" href="#__codelineno-66-21"></a>          [possible values: detached, contained]
-<a id="__codelineno-66-22" name="__codelineno-66-22" href="#__codelineno-66-22"></a>
-<a id="__codelineno-66-23" name="__codelineno-66-23" href="#__codelineno-66-23"></a>      --input &lt;FILE&gt;
-<a id="__codelineno-66-24" name="__codelineno-66-24" href="#__codelineno-66-24"></a>          JSON answer file, containing signals and output. No standard-input form
+<a id="__codelineno-66-21" name="__codelineno-66-21" href="#__codelineno-66-21"></a>      --controller &lt;MODE&gt;
+<a id="__codelineno-66-22" name="__codelineno-66-22" href="#__codelineno-66-22"></a>          Local controller launch policy (default: detached). On Windows, contained keeps caller Job policy; host closure promises neither termination nor survival. Use force-stop for explicit cleanup. Linux/macOS retain their usual launch behavior. Independent of --detach observation
+<a id="__codelineno-66-23" name="__codelineno-66-23" href="#__codelineno-66-23"></a>
+<a id="__codelineno-66-24" name="__codelineno-66-24" href="#__codelineno-66-24"></a>          [possible values: detached, contained]
 <a id="__codelineno-66-25" name="__codelineno-66-25" href="#__codelineno-66-25"></a>
-<a id="__codelineno-66-26" name="__codelineno-66-26" href="#__codelineno-66-26"></a>      --forward-gh-token
-<a id="__codelineno-66-27" name="__codelineno-66-27" href="#__codelineno-66-27"></a>          Forward GH_TOKEN with a named-target continuation
+<a id="__codelineno-66-26" name="__codelineno-66-26" href="#__codelineno-66-26"></a>      --input &lt;FILE&gt;
+<a id="__codelineno-66-27" name="__codelineno-66-27" href="#__codelineno-66-27"></a>          JSON answer file, containing signals and output. No standard-input form
 <a id="__codelineno-66-28" name="__codelineno-66-28" href="#__codelineno-66-28"></a>
-<a id="__codelineno-66-29" name="__codelineno-66-29" href="#__codelineno-66-29"></a>  -h, --help
-<a id="__codelineno-66-30" name="__codelineno-66-30" href="#__codelineno-66-30"></a>          Print help (see a summary with '-h')
+<a id="__codelineno-66-29" name="__codelineno-66-29" href="#__codelineno-66-29"></a>      --forward-gh-token
+<a id="__codelineno-66-30" name="__codelineno-66-30" href="#__codelineno-66-30"></a>          Forward GH_TOKEN with a named-target continuation
+<a id="__codelineno-66-31" name="__codelineno-66-31" href="#__codelineno-66-31"></a>
+<a id="__codelineno-66-32" name="__codelineno-66-32" href="#__codelineno-66-32"></a>  -h, --help
+<a id="__codelineno-66-33" name="__codelineno-66-33" href="#__codelineno-66-33"></a>          Print help (see a summary with '-h')
 </code></pre></div>
 <h3 id="zeroshot-inbox"><code>zeroshot inbox</code><a class="headerlink" href="#zeroshot-inbox" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-67-1" name="__codelineno-67-1" href="#__codelineno-67-1"></a>Read pending requests or show the request made by one run. Reads never apply expiry
@@ -5932,8 +5935,11 @@ Regenerate it with <code>cargo run -p zeroshot --example generate_cli_docs -- --
 <a id="__codelineno-69-13" name="__codelineno-69-13" href="#__codelineno-69-13"></a>      --target &lt;NAME&gt;
 <a id="__codelineno-69-14" name="__codelineno-69-14" href="#__codelineno-69-14"></a>          Use this named target. If omitted, use the local controller
 <a id="__codelineno-69-15" name="__codelineno-69-15" href="#__codelineno-69-15"></a>
-<a id="__codelineno-69-16" name="__codelineno-69-16" href="#__codelineno-69-16"></a>  -h, --help
-<a id="__codelineno-69-17" name="__codelineno-69-17" href="#__codelineno-69-17"></a>          Print help
+<a id="__codelineno-69-16" name="__codelineno-69-16" href="#__codelineno-69-16"></a>      --request-id &lt;ID&gt;
+<a id="__codelineno-69-17" name="__codelineno-69-17" href="#__codelineno-69-17"></a>          Read one request when several are open
+<a id="__codelineno-69-18" name="__codelineno-69-18" href="#__codelineno-69-18"></a>
+<a id="__codelineno-69-19" name="__codelineno-69-19" href="#__codelineno-69-19"></a>  -h, --help
+<a id="__codelineno-69-20" name="__codelineno-69-20" href="#__codelineno-69-20"></a>          Print help
 </code></pre></div>
 <h4 id="zeroshot-inbox-help"><code>zeroshot inbox help</code><a class="headerlink" href="#zeroshot-inbox-help" title="Permanent link">&para;</a></h4>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-70-1" name="__codelineno-70-1" href="#__codelineno-70-1"></a>Print this message or the help of the given subcommand(s)
@@ -6194,7 +6200,7 @@ Regenerate it with <code>cargo run -p zeroshot --example generate_cli_docs -- --
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-11-27">27 November 2026</time>
+    Last updated <time datetime="2026-11-30">30 November 2026</time>
   </span>
 
     

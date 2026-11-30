@@ -3121,7 +3121,8 @@ does not kill the controller process.</p>
 <code>await run.force_stop()</code> changes the run lifetime.</p>
 <h2 id="suspend-and-continue">Suspend and continue<a class="headerlink" href="#suspend-and-continue" title="Permanent link">&para;</a></h2>
 <p><code>zeroshot suspend RUN_ID</code> records a soft stop and returns the current status immediately.
-Running nodes finish, including the whole outer parallel or mapped group. At the next checkpoint,
+Running nodes finish. A parallel or mapped group can also stop with branches parked at waits
+or human requests once its runnable work drains. At the next checkpoint,
 status becomes <code>suspended</code>, with <code>reason</code>, <code>node</code> and <code>createdAt</code>. The controller exits and releases
 the workspace lock. A graph that finishes first keeps its ordinary result. Running status includes
 <code>suspendRequested</code> after the request. Suspension requires workspace checkpoints.</p>
@@ -3151,12 +3152,16 @@ entries unchanged. Suspension writes <code>suspend_request</code>, <code>suspens
 <code>show</code> reads the complete entry; unknown IDs fail as not found. Both commands are read-only and
 accept <code>--target NAME</code> where <code>openengine.run-vectors/v1</code> is advertised.</p>
 <h2 id="human-requests">Human requests<a class="headerlink" href="#human-requests" title="Permanent link">&para;</a></h2>
-<p>A request suspends with reason <code>request</code> and carries its text, answer shape and <code>expiresAt</code> in
-status. Read <code>zeroshot inbox list</code> (paged with <code>--after</code> and <code>--limit</code>) or <code>zeroshot inbox show RUN_ID</code>,
-then use <code>zeroshot answer RUN_ID --input answer.json</code>. The file contains <code>signals</code> and <code>output</code>.
-The answer starts one successor on the retained workspace. Ordinary <code>resume</code> refuses requests.
+<p>A human request pauses its branch. Other branches and map items can keep working or ask their
+own questions. When every active branch is waiting, the run can suspend. Use
+<code>zeroshot inbox list</code> to see the pending questions and their request IDs. Inspect a question with
+<code>zeroshot inbox show RUN_ID --request-id ID</code> and answer it with
+<code>zeroshot answer RUN_ID --request-id ID --input answer.json</code>. The file contains <code>signals</code> and
+<code>output</code>. An answer to a suspended run starts a successor on the retained workspace. An answer
+to a running branch takes effect in the current part. For a single suspended request, the
+request ID is optional.
 Deadlines default to 7 days and accept at most 30 days. A late answer starts the author's <code>timeout</code>
-route and exits 1 naming its successor. Reads never apply expiry. Add <code>--target NAME</code> for a target
+route and exits 1 naming the part that handled it. Reads never apply expiry. Add <code>--target NAME</code> for a target
 that advertises <code>openengine.request-ask/v1</code>. See <a href="../ask-a-person/">Ask a person</a>.</p>
 <p>In the browser, a request step shows its question and allowed answers. While the run waits, the
 status line reads <strong>Waiting for a person</strong> with the question, and the step shows the deadline and
@@ -3269,7 +3274,7 @@ outcome, inspect the run vectors before sending the message again.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-11-25">25 November 2026</time>
+    Last updated <time datetime="2026-11-30">30 November 2026</time>
   </span>
 
     

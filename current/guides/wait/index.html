@@ -2545,8 +2545,8 @@ ordinary input bindings. A time in the past or a nonpositive duration elapses im
 or both fields, a time without an offset and a deadline more than 30 days ahead end the node with
 <code>refusal</code> and a log explanation; route that error with a guard or the path fails as <code>unhandled</code>.
 The node has one attempt and no instructions or <code>timeoutMs</code>.</p>
-<p>A wait may appear in sequences, choices and loops, including inside a loop body, but never below
-a parallel or map group. Stack profiles cannot contain waits.</p>
+<p>A wait may appear in sequences, choices, loops, parallel branches and map items. Each timer
+keeps its absolute deadline across suspension. Siblings can run while it waits. Stack profiles cannot contain waits.</p>
 <p>Local and direct targets wait in place. Waits use wall time and recheck within one minute after the
 machine sleeps. A host may set an in-place threshold: a longer wait suspends the run at its
 checkpoint with reason <code>wait</code> and <code>wait.dueAt</code>, and the controller exits. <code>zeroshot suspend RUN_ID</code>
@@ -2556,13 +2556,12 @@ past the settled wait. Suspension requires workspace checkpoints. Named targets 
 <a href="../../reference/runtime-plan/#host-run-wait-verifier">runtime plan reference</a>.</p>
 <p>To wait for a person instead of a time, use <a href="../ask-a-person/">Ask a person</a>.</p>
 <h2 id="long-work-over-many-items">Long work over many items<a class="headerlink" href="#long-work-over-many-items" title="Permanent link">&para;</a></h2>
-<p>A parallel or mapped group has one checkpoint for the whole outer group, and <code>suspend</code> lets that
-group finish first (see <a href="../observe-and-control/">Observe and control runs</a>). A map over thousands
-of long-lived items is therefore one unit: recovering from the group's entry checkpoint, after a
-crash or with <code>resume --from-checkpoint</code>, reruns the whole group, and no item inside it can wait.
-Suspending lets the group finish and resumes after it without repeating completed work.</p>
-<p>For work that spans days and many items, keep per-item progress outside the graph and process it
-in small batches:</p>
+<p>A mapped item can wait for its own deadline or request. When every active item is waiting,
+the controller can save a forward continuation. Answering one request or resuming a due timer
+continues that item and preserves work already completed by its siblings.</p>
+<p>The outer group still has one selectable entry checkpoint. Choosing that checkpoint reruns the
+group from its beginning. For jobs that need independent recovery after a crash, you can
+bound how much repeats by processing items in small batches.</p>
 <ul>
 <li>Keep a state ledger with one row per item, its status and when it is next due. A CSV file is
   enough. A long wait for one item becomes a due time in its row.</li>
@@ -2596,7 +2595,7 @@ in small batches:</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-11-27">27 November 2026</time>
+    Last updated <time datetime="2026-11-30">30 November 2026</time>
   </span>
 
     
