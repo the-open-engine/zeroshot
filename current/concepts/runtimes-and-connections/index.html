@@ -649,6 +649,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#opencode-go" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        OpenCode Go
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#gateways" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2416,6 +2427,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#opencode-go" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        OpenCode Go
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#gateways" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2610,12 +2632,23 @@ kinds depend on the target; zeroshot consumes only the resolved fields declared 
 <code>GH_TOKEN</code>; GitLab uses <code>GITLAB_TOKEN</code>. Local delivery can reuse the selected host's native
 <code>gh</code> or <code>glab</code> login. See <a href="../../guides/forge-delivery/">forge delivery setup</a> for explicit instances,
 Git transport credentials, and target connection examples.</p>
+<h2 id="opencode-go">OpenCode Go<a class="headerlink" href="#opencode-go" title="Permanent link">&para;</a></h2>
+<p>Zeroshot <a href="https://github.com/the-open-engine/zeroshot/pull/1587">added OpenCode 2 support</a> after
+v17.3.1. Use OpenCode 2.4.0 or later.</p>
+<p>For a local run with your Go subscription, sign in with <code>opencode auth login opencode</code>. Choose
+an <code>opencode-go/</code> entry from <code>opencode models</code>. In <code>runtime.json</code>, set <code>model</code> to the part
+after <code>opencode-go/</code>.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="p">{</span><span class="w"> </span><span class="nt">"harness"</span><span class="p">:</span><span class="w"> </span><span class="s2">"opencode"</span><span class="p">,</span><span class="w"> </span><span class="nt">"provider"</span><span class="p">:</span><span class="w"> </span><span class="s2">"opencode-go"</span><span class="p">,</span><span class="w"> </span><span class="nt">"model"</span><span class="p">:</span><span class="w"> </span><span class="s2">"YOUR_MODEL_ID"</span><span class="w"> </span><span class="p">}</span>
+</code></pre></div>
+<p>This uses your saved login. To use a Go API key instead, add
+<code>"connections": {"opencode": ["OPENCODE_API_KEY"]}</code> to the object. Set <code>OPENCODE_API_KEY</code> in
+your environment or store it with <code>zeroshot connection set opencode --field OPENCODE_API_KEY</code>.</p>
 <h2 id="gateways">Gateways<a class="headerlink" href="#gateways" title="Permanent link">&para;</a></h2>
 <p>To use a gateway, set <code>provider: "gateway"</code> and use the gateway's model identifier:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="p">{</span><span class="w"> </span><span class="nt">"harness"</span><span class="p">:</span><span class="w"> </span><span class="s2">"codex"</span><span class="p">,</span><span class="w"> </span><span class="nt">"provider"</span><span class="p">:</span><span class="w"> </span><span class="s2">"gateway"</span><span class="p">,</span><span class="w"> </span><span class="nt">"model"</span><span class="p">:</span><span class="w"> </span><span class="s2">"PROVIDER_MODEL_ID"</span><span class="w"> </span><span class="p">}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="p">{</span><span class="w"> </span><span class="nt">"harness"</span><span class="p">:</span><span class="w"> </span><span class="s2">"codex"</span><span class="p">,</span><span class="w"> </span><span class="nt">"provider"</span><span class="p">:</span><span class="w"> </span><span class="s2">"gateway"</span><span class="p">,</span><span class="w"> </span><span class="nt">"model"</span><span class="p">:</span><span class="w"> </span><span class="s2">"PROVIDER_MODEL_ID"</span><span class="w"> </span><span class="p">}</span>
 </code></pre></div>
 <p>Store the endpoint and key together through the existing connection command:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="go">zeroshot connection set gateway --field GATEWAY_BASE_URL --field GATEWAY_API_KEY</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="go">zeroshot connection set gateway --field GATEWAY_BASE_URL --field GATEWAY_API_KEY</span>
 </code></pre></div>
 <p>Codex requires the OpenAI <strong>Responses API</strong>, including streaming and tool calls; Chat Completions
 alone is insufficient. It sends the key as a bearer token. Claude requires the Anthropic <strong>Messages
@@ -2631,10 +2664,10 @@ JSON and run history. Exact plans declare these fields under any chosen connecti
 <h2 id="microsoft-foundry">Microsoft Foundry<a class="headerlink" href="#microsoft-foundry" title="Permanent link">&para;</a></h2>
 <p>The <code>codex</code> and <code>claude</code> harnesses reach models deployed in a Microsoft Foundry resource with
 <code>provider: "foundry"</code>. The model is the Foundry deployment name:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="p">{</span><span class="w"> </span><span class="nt">"harness"</span><span class="p">:</span><span class="w"> </span><span class="s2">"claude"</span><span class="p">,</span><span class="w"> </span><span class="nt">"provider"</span><span class="p">:</span><span class="w"> </span><span class="s2">"foundry"</span><span class="p">,</span><span class="w"> </span><span class="nt">"model"</span><span class="p">:</span><span class="w"> </span><span class="s2">"FOUNDRY_DEPLOYMENT_NAME"</span><span class="w"> </span><span class="p">}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="p">{</span><span class="w"> </span><span class="nt">"harness"</span><span class="p">:</span><span class="w"> </span><span class="s2">"claude"</span><span class="p">,</span><span class="w"> </span><span class="nt">"provider"</span><span class="p">:</span><span class="w"> </span><span class="s2">"foundry"</span><span class="p">,</span><span class="w"> </span><span class="nt">"model"</span><span class="p">:</span><span class="w"> </span><span class="s2">"FOUNDRY_DEPLOYMENT_NAME"</span><span class="w"> </span><span class="p">}</span>
 </code></pre></div>
 <p>Store the API key with the resource name:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="go">zeroshot connection set foundry --field AZURE_FOUNDRY_API_KEY --field AZURE_FOUNDRY_RESOURCE</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="go">zeroshot connection set foundry --field AZURE_FOUNDRY_API_KEY --field AZURE_FOUNDRY_RESOURCE</span>
 </code></pre></div>
 <p>For a custom domain, declare <code>AZURE_FOUNDRY_BASE_URL</code> instead of <code>AZURE_FOUNDRY_RESOURCE</code>, set to
 the resource root without an API path. Exactly one of the two must be present. Claude Code runs in its
@@ -2688,7 +2721,7 @@ resume selects the caller's current executable again.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-11-22">22 November 2026</time>
+    Last updated <time datetime="2026-11-30">30 November 2026</time>
   </span>
 
     

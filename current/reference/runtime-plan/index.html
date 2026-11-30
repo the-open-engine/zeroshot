@@ -3556,7 +3556,7 @@ Omitting it preserves existing behavior. Nodes sharing a lane can have different
 <tr>
 <td>OpenCode</td>
 <td><code>args</code> for native <code>run</code>; <code>options</code> for native inline configuration</td>
-<td><code>{"options":{"permission":{"edit":"deny"}}}</code></td>
+<td><code>{"options":{"permissions":[{"action":"edit","resource":"*","effect":"deny"}]}}</code></td>
 </tr>
 <tr>
 <td>Hermes</td>
@@ -3597,8 +3597,10 @@ and <code>--cloud</code>, and Pi <code>--fork</code>. Contained Pi also owns too
 their native aliases, including <code>-t</code>/<code>--tools</code> and <code>-a</code>/<code>--approve</code>. Local Pi tool modifiers such
 as <code>{"args":["--tools","-read"]}</code> are passed through: Pi's exact short tokens do not treat
 <code>-read</code> as the reserved <code>-r</code> option.
-OpenCode reserves <code>--pure</code> (including joined forms) so the runtime can load its managed-session
-plugin and any configured Active Memory plugin.</p>
+For OpenCode, Zeroshot reserves <code>--standalone</code>, <code>--server</code> and <code>--worktree</code>/<code>-w</code> to control
+session launch and workspace selection, and <code>--pure</code> to load its managed plugins. It also
+reserves <code>providers</code>, <code>agents</code>, <code>plugins</code> and <code>commands</code> and their singular aliases in node
+options. Native user and project configuration can still supply these settings.</p>
 <p>Codex <code>exec</code> subcommand tokens (<code>resume</code>, <code>fork</code>, <code>review</code>, <code>help</code>) are runtime-owned anywhere
 in <code>args</code>; if a native option needs one as a literal value, use its <code>--option=value</code> form.
 Codex prompt attachments (<code>--image</code>/<code>-i</code>) are also runtime-owned. Claude reserves <code>--from-pr</code>, <code>--teleport</code>, <code>--system-prompt-file</code>
