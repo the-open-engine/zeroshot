@@ -24,9 +24,8 @@ repository's required CI and merge policy.
 ## Before you start
 
 - zeroshot is [installed](install.md).
-- One agent CLI is installed and signed in: Codex, Claude Code, GitHub Copilot or Pi. zeroshot uses
-  its login. Check it with `codex --version`, `claude --version`, `copilot --version` or
-  `pi --version`.
+- Your agent CLI is installed. Check its `--version` against the
+  [supported versions](../project/harness-adapters.md).
 - You are in the project folder. Git is optional; add `--cwd FOLDER` to the commands to work on
   another folder.
 
@@ -53,8 +52,9 @@ node inputs; the whole submission must still fit within 2 MiB.
 
 ## 2. Pick the agent
 
-Save the one for your CLI as `runtime.json`, and replace `YOUR_MODEL_ID` with a model your
-provider accepts. zeroshot passes it on unchanged.
+For OpenCode Go, use the [Go runtime example](../concepts/runtimes-and-connections.md#opencode-go).
+For the CLIs below, save the matching example as `runtime.json` and replace `YOUR_MODEL_ID`
+with a model your provider accepts.
 
 === "Codex"
 

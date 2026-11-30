@@ -121,6 +121,23 @@ Source delivery selects its own credentials independently of agent model provide
 `gh` or `glab` login. See [forge delivery setup](../guides/forge-delivery.md) for explicit instances,
 Git transport credentials, and target connection examples.
 
+## OpenCode Go
+
+Zeroshot [added OpenCode 2 support](https://github.com/the-open-engine/zeroshot/pull/1587) after
+v17.3.1. Use OpenCode 2.4.0 or later.
+
+For a local run with your Go subscription, sign in with `opencode auth login opencode`. Choose
+an `opencode-go/` entry from `opencode models`. In `runtime.json`, set `model` to the part
+after `opencode-go/`.
+
+```json
+{ "harness": "opencode", "provider": "opencode-go", "model": "YOUR_MODEL_ID" }
+```
+
+This uses your saved login. To use a Go API key instead, add
+`"connections": {"opencode": ["OPENCODE_API_KEY"]}` to the object. Set `OPENCODE_API_KEY` in
+your environment or store it with `zeroshot connection set opencode --field OPENCODE_API_KEY`.
+
 ## Gateways
 
 To use a gateway, set `provider: "gateway"` and use the gateway's model identifier:

@@ -623,14 +623,14 @@ Omitting it preserves existing behavior. Nodes sharing a lane can have different
 }
 ```
 
-| Harness     | Carriers                                                                               | Example `harnessConfig`                           |
-| ----------- | -------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| Codex       | `args` for native `exec`/`exec resume` options                                         | `{"args":["--config","web_search=\"disabled\""]}` |
-| Claude Code | `args` for native print mode; one inline `--settings` JSON object is supported         | `{"args":["--tools","Read,Grep,Glob"]}`           |
-| Copilot     | `options` for native `session.create` / `session.resume` parameters                    | `{"options":{"availableTools":["view","grep"]}}`  |
-| Pi          | `args` for native JSON mode                                                            | `{"args":["--tools","read,grep"]}`                |
-| OpenCode    | `args` for native `run`; `options` for native inline configuration                     | `{"options":{"permission":{"edit":"deny"}}}`      |
-| Hermes      | `options` over its native loaded configuration before native policy/agent construction | `{"options":{"agent":{"max_turns":12}}}`          |
+| Harness     | Carriers                                                                               | Example `harnessConfig`                                                          |
+| ----------- | -------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| Codex       | `args` for native `exec`/`exec resume` options                                         | `{"args":["--config","web_search=\"disabled\""]}`                                |
+| Claude Code | `args` for native print mode; one inline `--settings` JSON object is supported         | `{"args":["--tools","Read,Grep,Glob"]}`                                          |
+| Copilot     | `options` for native `session.create` / `session.resume` parameters                    | `{"options":{"availableTools":["view","grep"]}}`                                 |
+| Pi          | `args` for native JSON mode                                                            | `{"args":["--tools","read,grep"]}`                                               |
+| OpenCode    | `args` for native `run`; `options` for native inline configuration                     | `{"options":{"permissions":[{"action":"edit","resource":"*","effect":"deny"}]}}` |
+| Hermes      | `options` over its native loaded configuration before native policy/agent construction | `{"options":{"agent":{"max_turns":12}}}`                                         |
 
 Argument strings are passed directly, without a shell. Native options retain native semantics:
 unknown JSON keys may be accepted or ignored, and native versions may behave differently.
@@ -668,8 +668,10 @@ and `--cloud`, and Pi `--fork`. Contained Pi also owns tool selection and projec
 their native aliases, including `-t`/`--tools` and `-a`/`--approve`. Local Pi tool modifiers such
 as `{"args":["--tools","-read"]}` are passed through: Pi's exact short tokens do not treat
 `-read` as the reserved `-r` option.
-OpenCode reserves `--pure` (including joined forms) so the runtime can load its managed-session
-plugin and any configured Active Memory plugin.
+For OpenCode, Zeroshot reserves `--standalone`, `--server` and `--worktree`/`-w` to control
+session launch and workspace selection, and `--pure` to load its managed plugins. It also
+reserves `providers`, `agents`, `plugins` and `commands` and their singular aliases in node
+options. Native user and project configuration can still supply these settings.
 
 Codex `exec` subcommand tokens (`resume`, `fork`, `review`, `help`) are runtime-owned anywhere
 in `args`; if a native option needs one as a literal value, use its `--option=value` form.
