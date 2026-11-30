@@ -432,7 +432,10 @@ async fn request_and_vector_refusals_preserve_the_marker_without_opening_a_sessi
         ),
         (
             connector
-                .hosted_inbox_show("platform", RunStatusParams::new(run))
+                .hosted_inbox_show(
+                    "platform",
+                    openengine_cluster_protocol::InboxShowParams::new(run),
+                )
                 .await
                 .assert_error(),
             "does not advertise",
@@ -464,7 +467,10 @@ async fn direct_request_reads_decline_hosted_routes_without_contacting_the_autho
     );
     assert!(
         connector
-            .hosted_inbox_show("vm", RunStatusParams::new(RunId::new("pending-request")))
+            .hosted_inbox_show(
+                "vm",
+                openengine_cluster_protocol::InboxShowParams::new(RunId::new("pending-request"))
+            )
             .await
             .assert_value()
             .is_none()

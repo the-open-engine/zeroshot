@@ -867,8 +867,8 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   Targets advertise comment delivery and
   task resolution through separate versioned discovery extensions.
 - `builtin.request.wait@1` is a host-run verifier with the fixed wait contract and a fieldless
-  `request` binding. It permits seq/choice/loop placement, one attempt and no instructions or
-  timeout; par/map ancestry and stack profiles refuse it. Exactly one RFC 3339 `dueAt` or integer
+  `request` binding. It permits placement in sequences, choices, loops, parallel branches and mapped items,
+  with one attempt and no instructions or timeout. Stack profiles exclude it. Exactly one RFC 3339 `dueAt` or integer
   `durationMs` determines its deadline, bounded to 30 days. Wall-clock checks occur at least once
   per minute. Local/direct hosts wait in place by default. A host-only in-place threshold or a
   suspension request defers a wait until due, without a successful node outcome or Active Memory
@@ -883,7 +883,7 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   `builtin.request.ask@1` uses the same host-owned binding with required string input `text`,
   authored signals and a flat scalar-record output. Request nodes in one graph may declare
   different signals and outputs: admission resolves this worker per node, and every other worker
-  reference keeps one contract per graph. It always suspends with reason `request`,
+  reference keeps one contract per graph. It parks its execution,
   carrying its question, contract, identity and deadline, and permits the same placements and no
   stack profiles. Fresh submissions require workspace checkpoints; local successors may keep
   snapshots disabled after explicit discard because their ledger retains request continuation
@@ -897,13 +897,22 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   valid answers unchanged and defer file errors until that check, retaining the file diagnostic
   and any controller refusal other than that of the placeholder's shape. A second answer names the existing
   successor. Request, answer and expiry vectors retain full content through show and inheritance;
-  bounded list summaries omit text, schemas and answers. Inbox reads project only each run's own
-  request vectors, never apply expiry, and exclude continued or stopped runs from pending pages.
+  bounded list summaries omit text, schemas and answers. Inbox reads resolve the selected request vector by ID, including inherited open questions,
+  and never apply expiry. Pending pages follow current parts only and include running branches.
+  An unpinned addressed answer follows its request through a sibling's handoff. Native and hosted
+  conflicts identify the new head with `currentPartId`, or require successor preflight with
+  `reason: suspended_continuation_required`. Preparation retries have a 30-second window and
+  retain staged inputs for a later retry if the outcome is uncertain.
+  Hosted workspace storage restores the complete seed on every allocation attempt via `prepare`.
+  Startup recovery of a quiesced branch uses `reopen` to preserve the part's workspace bytes while
+  the controller supplies committed history and vectors.
   Inbox show preserves the original request and successor link while the successor starts,
   until its answer or expiry vector is readable.
   Pending inbox pages use the durable suspension's request projection, apply cursors before reads,
   and stop after one lookahead row without scanning vector histories.
-  Discovery adds `request_ask` (`openengine.request-ask/v1`); hosted inbox routes live in the separate
+  Discovery adds `request_ask` (`openengine.request-ask/v1`). The optional `request_ids` marker
+  (`openengine.request-ids/v1`) advertises request selection and the `includeRequestIds` inbox list
+  option. Legacy lists retain their single suspended request and original row shape. Hosted inbox routes live in the separate
   `hosted_inbox` (`openengine.hosted-inbox/v1`) extension. Host-owned storage has an independent,
   default-off request opt-in beside suspension. Direct and local controllers enable requests.
   Profile storage checks authored ask/wait workers against their own markers before access tokens.
@@ -1293,6 +1302,16 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   Allocators declare retained-ledger suspension only when their stores publish nothing; those
   local/direct ledgers keep accepting suspended steers for their successor.
   Continuation restores no file locally or on a direct target and accepts no discard flag. Checkpoint IDs never become filesystem paths.
+  A parked branch retains its outer replay boundary, execution identity, request ID or absolute
+  timer deadline in the forward continuation. Once all runnable work drains, suspension publishes
+  this history and the current workspace. An addressed answer settles one occurrence, either
+  in the active controller or in a successor. Pending branches release execution capacity while
+  still occupying their map item. Group entry remains the selectable rewind point.
+  After controller loss, a fully parked frontier can finish its interrupted suspension. Verify
+  quiescence from the durable reducer history and hold the workspace through publication. A
+  private forward snapshot receipt binds the captured workspace to the exact continuation so
+  an interrupted publication reuses the same bytes. A live file answer owns the branch turn
+  through input materialization and durable settlement even if its client disconnects.
   The reducer owns boundaries: an outer parallel or mapped group is one unit across all nested work
   and dispatch waves. The supervisor captures only after all live executions and cleanup have settled;
   read-only boundaries reuse bytes. Local/direct storage normalizes Git into a temporary private
@@ -2722,6 +2741,12 @@ python -m mkdocs build --strict
   keep the original paths and bytes. Answer replays require the exact successor and resolved
   recovery-lineage owner; submission retries may retain the first admitted run ID. Caller-chosen
   upload identities never alias accepted pins.
+  Hosting adapters that retain staged sources can export an owner's active staged input bindings
+  with a private workspace snapshot. Importing them into a fresh capsule preserves each submission
+  key and JSON pointer, acquires independent pins, and reconstructs the same relative mutable paths
+  under its new owner. A non-staged source fails export without disclosing private paths.
+  External workspace storage prepares and releases file inputs for the physical capsule, including
+  live answers. A restored delivery ID identifies its delivery effects independently of file ownership.
   Upload handles expire separately and release only temporary upload pins, never accepted inputs.
   Reject upload/internal-pin identity collisions before managed pin reuse or staging, including
   workspace seeds; refused managed cleanup preserves the independent upload.
@@ -2745,6 +2770,8 @@ python -m mkdocs build --strict
   existing checkpoint policy and host-clock, single-successor winner transaction; only the accepted
   answer is normalized into successor history. Failures/suspension/local checkpoint discard retain
   inputs; success, final recovery disposal and confirmed admission refusals release only their owners.
+  Hosted cleanup retains the writer UID lease while any transferred input directory is missing.
+  A refused live answer clears its tracked directory only after the matching claim actually removes it.
   Input deletion uses validated parent directory capabilities, including on checkpoint replacement;
   redirected lineage/data ancestors cannot select external files. Confined deletion restores directory
   read/write/search permissions (Windows read-only attributes) before enumeration through confined

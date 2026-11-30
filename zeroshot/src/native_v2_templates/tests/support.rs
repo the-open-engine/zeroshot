@@ -347,6 +347,7 @@ fn settled_execution(spec: SettledExecutionSpec<'_>, outcome: WorkerOutcome) -> 
         outcome,
     };
     DurableExecution {
+        branch: None,
         delivery_state: None,
         dispatch_position,
         node_instance,

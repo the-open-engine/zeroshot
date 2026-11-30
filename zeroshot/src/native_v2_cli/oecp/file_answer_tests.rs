@@ -99,6 +99,7 @@ async fn named_answer_preflight_reclaims_only_declared_uploads_and_preserves_acc
         let mut receipt = Vec::new();
         let result = super::super::super::execute_native_v2_cli(
             super::super::super::NativeV2CliCommand::Answer {
+                request_id: None,
                 run: super::super::super::RunSelector {
                     target: Some("remote".into()),
                     run_id: RunId::new("original"),

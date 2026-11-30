@@ -357,7 +357,7 @@ pub(super) async fn assert_inbox_show_during_successor_startup() {
             .backend
             .claim_recovery_workspace(&fixture.run_id)
             .assert_value();
-        let params = RunStatusParams::new(fixture.run_id.clone());
+        let params = openengine_cluster_protocol::InboxShowParams::new(fixture.run_id.clone());
         let mut expected = crate::v2_run_ledger::inbox::show(
             &ledger,
             &fixture.run_id,

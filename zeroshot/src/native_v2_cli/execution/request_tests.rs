@@ -19,6 +19,11 @@ struct RequestBackend {
     resolution: Mutex<Option<RequestResolution>>,
     refusal: Option<&'static str>,
     successor: Option<&'static str>,
+    target: Option<&'static str>,
+    preparing_reads: usize,
+    unavailable_preparation: bool,
+    running_reads: usize,
+    suspend_before_live_answer: bool,
     head_parts: Vec<RunId>,
     status_reads: Mutex<Vec<RunStatusParams>>,
     rejected_answers: Mutex<Vec<(RunSelector, serde_json::Value)>>,
@@ -46,6 +51,11 @@ impl RequestBackend {
             resolution: Mutex::default(),
             refusal: None,
             successor: None,
+            target: Some("remote"),
+            preparing_reads: 0,
+            unavailable_preparation: false,
+            running_reads: 0,
+            suspend_before_live_answer: false,
             head_parts: Default::default(),
             status_reads: Mutex::default(),
             rejected_answers: Mutex::default(),
@@ -113,7 +123,7 @@ impl NativeV2CliBackend for RequestBackend {
         target: Option<&str>,
         params: RunStatusParams,
     ) -> Result<CliRunStatusResult, NativeV2CliError> {
-        assert_eq!(target, Some("remote"));
+        assert_eq!(target, self.target);
         let mut reads = self.status_reads.lock().expect("status requests");
         let current = self
             .head_parts
@@ -123,9 +133,41 @@ impl NativeV2CliBackend for RequestBackend {
         let selected = params.part_id.clone().unwrap_or_else(|| current.clone());
         reads.push(params);
         let mut status = serde_json::to_value(&self.suspension).expect("suspension JSON");
-        status["phase"] = json!("suspended");
+        if reads.len() <= self.preparing_reads {
+            status = json!({"phase":"admitted"});
+        } else if reads.len() <= self.running_reads {
+            status = json!({"phase":"running","activeExecutions":[]});
+        } else {
+            status["phase"] = json!("suspended");
+        }
         let mut status: CliRunStatusResult = serde_json::from_value(json!({"partId":selected,"currentPartId":current,"runId":"original", "title":"Request", "size":"host", "atCursor":"v2:1", "status":status})).expect("status");
+        if reads.len() <= self.preparing_reads {
+            status.workspace_recovery.resumed_from = Some(RunId::new("parent"));
+            if self.unavailable_preparation {
+                status.controller = Some(openengine_cluster_protocol::ControllerObservation {
+                    state: openengine_cluster_protocol::ControllerState::Lost,
+                    observed_at: self.now,
+                });
+            }
+        }
         status.workspace_recovery.successor_run_id = self.successor.map(RunId::new);
+        Ok(status)
+    }
+
+    async fn run_resume_status(
+        &self,
+        target: Option<&str>,
+        params: RunStatusParams,
+    ) -> Result<CliRunStatusResult, NativeV2CliError> {
+        let status = self.run_status(target, params).await?;
+        if matches!(
+            status.status,
+            CliRunStatus::Target(RunStatus::Running { .. })
+        ) {
+            return Err(NativeV2CliError::Usage(
+                "run cannot be resumed: it is still running".into(),
+            ));
+        }
         Ok(status)
     }
 
@@ -135,6 +177,10 @@ impl NativeV2CliBackend for RequestBackend {
         _: &RunId,
         requirements: openengine_cluster_protocol::RunConnectionRequirements,
     ) -> Result<openengine_cluster_protocol::RunConnectionRequirements, NativeV2CliError> {
+        assert!(
+            self.status_reads.lock().unwrap().len() > self.running_reads,
+            "live answers must not enter successor credential selection"
+        );
         Ok(requirements)
     }
 
@@ -144,9 +190,16 @@ impl NativeV2CliBackend for RequestBackend {
         params: RunResumeParams,
         discard: bool,
     ) -> Result<openengine_cluster_protocol::RunResumeResult, NativeV2CliError> {
-        assert_eq!(target, Some("remote"));
+        assert_eq!(target, self.target);
         assert!(!discard);
         self.resumes.lock().expect("resumes").push(params.clone());
+        if params.is_live_answer() && self.suspend_before_live_answer {
+            return Err(NativeV2CliError::Remote {
+                code: openengine_cluster_protocol::RUN_CONFLICT.into(),
+                message: "request needs a suspended continuation".into(),
+                details: None,
+            });
+        }
         if let Some(message) = self.refusal {
             return Err(request_error(message));
         }
@@ -154,7 +207,7 @@ impl NativeV2CliBackend for RequestBackend {
         let resolution =
             crate::native_v2_request::resolve(&self.suspension, params.from.as_ref(), self.now)
                 .map_err(request_error)?;
-        let expired = matches!(resolution, RequestResolution::Expiry {});
+        let expired = matches!(resolution, RequestResolution::Expiry { .. });
         *self.resolution.lock().expect("resolution") = Some(resolution);
         if expired {
             return Err(request_error(format!(
@@ -172,6 +225,7 @@ impl NativeV2CliBackend for RequestBackend {
     async fn release_rejected_answer_uploads(
         &self,
         run: &RunSelector,
+        _request_id: Option<&openengine_cluster_protocol::VectorId>,
         output: &serde_json::Value,
     ) -> Result<(), NativeV2CliError> {
         self.rejected_answers
@@ -197,6 +251,7 @@ async fn answer(
             },
             path,
             false,
+            None,
         ),
         &CliExecutionContext::new(backend, &|_| None),
         &mut crate::native_v2_cli::NeverDetach,
@@ -270,7 +325,7 @@ async fn named_target_request_expiry_precedes_file_errors_despite_client_clock_s
             );
             assert!(matches!(
                 *backend.resolution.lock().expect("resolution"),
-                Some(RequestResolution::Expiry {})
+                Some(RequestResolution::Expiry { request_id: None })
             ));
         }
     }
@@ -460,4 +515,182 @@ async fn answer_keeps_the_observed_question_part_if_the_head_changes_before_resu
             assert_eq!(rejected[0].1, answer_output);
         }
     }
+}
+
+#[tokio::test]
+async fn addressed_cli_answers_use_the_current_part_and_retry_its_suspension() {
+    let answer = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(
+        answer.path(),
+        r#"{"signals":{"decision":"approved"},"output":{}}"#,
+    )
+    .unwrap();
+    for target in [None, Some("remote")] {
+        for suspend in [false, true] {
+            let mut backend = RequestBackend::new(false, false);
+            backend.target = target;
+            backend.running_reads = if suspend { 2 } else { usize::MAX };
+            backend.suspend_before_live_answer = suspend;
+            let mut args = vec![
+                "answer",
+                "original",
+                "--request-id",
+                "question",
+                "--input",
+                answer.path().to_str().unwrap(),
+            ];
+            if let Some(target) = target {
+                args.extend(["--target", target]);
+            }
+            let command = crate::native_v2_cli::parse_native_v2_args(
+                args.into_iter().map(std::ffi::OsString::from),
+            )
+            .unwrap();
+            let mut output = Vec::new();
+            execute_native_v2_cli_with_context(
+                command,
+                &CliExecutionContext::new(&backend, &|_| None),
+                &mut crate::native_v2_cli::NeverDetach,
+                &mut output,
+            )
+            .await
+            .unwrap();
+            let calls = backend.resumes.lock().unwrap();
+            assert!(calls[0].is_live_answer());
+            assert!(calls[0].connections.is_empty());
+            assert_eq!(calls.len(), if suspend { 2 } else { 1 });
+            assert_eq!(calls.last().unwrap().is_live_answer(), !suspend);
+            assert!(backend.rejected_answers.lock().unwrap().is_empty());
+        }
+    }
+}
+
+#[tokio::test]
+async fn only_an_unpinned_addressed_answer_follows_a_siblings_handoff() {
+    let answer = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(
+        answer.path(),
+        r#"{"signals":{"decision":"approved"},"output":{}}"#,
+    )
+    .unwrap();
+    // A head change can occur during ordinary preflight or while an inherited question's
+    // successor is still preparing. The latter must use snapshot reads; run_watch panics here.
+    for (pinned, preparing_reads) in [(true, 0), (false, 0), (true, 2), (false, 2)] {
+        let mut backend = RequestBackend::new(false, false);
+        backend.preparing_reads = preparing_reads;
+        backend.running_reads = usize::MAX;
+        backend.head_parts = ["original", "successor", "successor", "successor"]
+            .map(RunId::new)
+            .into();
+        let mut args = vec![
+            "answer",
+            "original",
+            "--target",
+            "remote",
+            "--request-id",
+            "question",
+            "--input",
+            answer.path().to_str().unwrap(),
+        ];
+        if pinned {
+            args.extend(["--part", "original"]);
+        }
+        let command = crate::native_v2_cli::parse_native_v2_args(
+            args.into_iter().map(std::ffi::OsString::from),
+        )
+        .unwrap();
+        let result = execute_native_v2_cli(
+            command,
+            &backend,
+            &mut crate::native_v2_cli::NeverDetach,
+            &mut Vec::new(),
+        )
+        .await;
+        let calls = backend.resumes.lock().unwrap();
+        if pinned {
+            assert!(
+                matches!(result, Err(NativeV2CliError::Remote { code,.. }) if code == openengine_cluster_protocol::RUN_CONFLICT)
+            );
+            assert!(calls.is_empty());
+        } else {
+            result.unwrap();
+            assert_eq!(calls.len(), 1);
+            assert_eq!(calls[0].part_id.as_str(), "successor");
+            assert!(calls[0].is_live_answer());
+        }
+    }
+}
+
+#[tokio::test]
+async fn inherited_answer_stops_when_the_preparing_controller_is_unavailable() {
+    let mut backend = RequestBackend::new(false, false);
+    backend.preparing_reads = usize::MAX;
+    backend.unavailable_preparation = true;
+    let command = crate::native_v2_cli::parse_native_v2_args(
+        [
+            "answer",
+            "original",
+            "--target",
+            "remote",
+            "--request-id",
+            "question",
+            "--input",
+            "unreadable-answer-file",
+        ]
+        .into_iter()
+        .map(std::ffi::OsString::from),
+    )
+    .expect("addressed answer");
+    let result = execute_native_v2_cli(
+        command,
+        &backend,
+        &mut crate::native_v2_cli::NeverDetach,
+        &mut Vec::new(),
+    )
+    .await;
+    assert!(
+        result
+            .expect_err("no controller")
+            .to_string()
+            .contains("request continuation is unavailable")
+    );
+    assert_eq!(backend.status_reads.lock().unwrap().len(), 1);
+    assert!(backend.resumes.lock().unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_addressed_answer_preserves_its_files_when_preparation_exhausts_the_retry_window() {
+    let mut backend = RequestBackend::new(false, false);
+    backend.preparing_reads = usize::MAX;
+    let answer = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(answer.path(), r#"{"signals":{},"output":{"file":{"kind":"staged","runId":"upload","operation":"answer"}}}"#).unwrap();
+    let command = crate::native_v2_cli::parse_native_v2_args(
+        [
+            "answer",
+            "original",
+            "--request-id",
+            "question",
+            "--target",
+            "remote",
+            "--input",
+            answer.path().to_str().unwrap(),
+        ]
+        .into_iter()
+        .map(std::ffi::OsString::from),
+    )
+    .unwrap();
+    let start = tokio::time::Instant::now();
+    let error = execute_native_v2_cli(
+        command,
+        &backend,
+        &mut crate::native_v2_cli::NeverDetach,
+        &mut Vec::new(),
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(error, NativeV2CliError::Remote { code, .. } if code == "request_preparing"));
+    assert!(start.elapsed() <= std::time::Duration::from_secs(30));
+    assert!((2..40).contains(&backend.status_reads.lock().unwrap().len()));
+    assert!(backend.resumes.lock().unwrap().is_empty());
+    assert!(backend.rejected_answers.lock().unwrap().is_empty());
 }

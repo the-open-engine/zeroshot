@@ -414,6 +414,7 @@ fn hundred_maximum_inbox_rows_fit_the_hosted_response_limit() {
         InboxEntry, InboxListResult, NodeName, RequestState, UnixTimestampMillis,
     };
     let row = InboxEntry {
+        request_id: Some(openengine_cluster_protocol::VectorId::new("q".repeat(64)).assert_value()),
         part_id: RunId::new("r".repeat(64)),
         run_id: RunId::new("r".repeat(64)),
         node: NodeName::new("n".repeat(128)).assert_value(),

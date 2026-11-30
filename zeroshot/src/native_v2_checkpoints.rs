@@ -337,12 +337,38 @@ struct StoredSnapshot {
     restic_snapshot: String,
 }
 
+#[derive(Deserialize, Serialize)]
+struct ForwardSnapshot {
+    history_digest: String,
+    snapshot: SnapshotId,
+}
+
+impl ForwardSnapshot {
+    fn load(path: &Path, history_digest: &str) -> Result<Option<SnapshotId>, CheckpointError> {
+        match catalog::read::<Self>(path) {
+            Ok(record) if record.history_digest == history_digest => Ok(Some(record.snapshot)),
+            Ok(_) => Err(catalog::invalid("parked checkpoint history changed")),
+            Err(CheckpointError(error)) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn history_digest(history: &[DurableExecution]) -> Result<String, CheckpointError> {
+        use sha2::{Digest, Sha256};
+        let mut digest = Sha256::new();
+        serde_json::to_writer(&mut digest, history)
+            .map_err(|_| catalog::invalid("invalid checkpoint history"))?;
+        Ok(format!("{:x}", digest.finalize()))
+    }
+}
+
 #[derive(Default)]
 struct CaptureState {
     boundary: Option<ExecutionBoundary>,
     snapshot: Option<SnapshotId>,
     restic_snapshot: Option<restic::SnapshotId>,
     last_writer: Option<u64>,
+    file_answers: usize,
     initialized: bool,
 }
 
@@ -415,16 +441,34 @@ impl ResticCheckpointStore {
         )
     }
 
+    /// A parked local group has already published its entry checkpoint and storage configuration.
+    pub(crate) fn reopen(
+        directory: &Path,
+        workspace: PathBuf,
+        writers: BTreeSet<NodeName>,
+    ) -> Result<Self, CheckpointError> {
+        let config = storage_configuration(directory)?;
+        let request = ResticCheckpointStoreRequest {
+            directory: directory.to_owned(),
+            repository: config.repository,
+            workspace,
+            writers,
+        };
+        let mut store = Self::from_program(request, config.program.for_restore()?);
+        store.inputs = config.inputs;
+        // Entry capture already initialized this repository. Recovery can use a relocated
+        // Restic binary without rewriting the original storage configuration.
+        store.state = Arc::new(Mutex::new(CaptureState {
+            initialized: true,
+            ..Default::default()
+        }));
+        Ok(store)
+    }
+
     pub(crate) fn new_with_fallback(
         request: ResticCheckpointStoreRequest,
         fallback: Option<&Path>,
     ) -> Result<Self, CheckpointError> {
-        let ResticCheckpointStoreRequest {
-            directory,
-            repository,
-            workspace,
-            writers,
-        } = request;
         let program = restic::ResticProgram::discover().or_else(|error| {
             let Some(directory) = fallback else {
                 return Err(error);
@@ -440,10 +484,20 @@ impl ResticCheckpointStore {
         });
         #[cfg(test)]
         let program = program.or_else(|_| {
-            crate::execution::platform::private_directory(&repository)?;
-            restic::ResticProgram::fake(&repository)
+            crate::execution::platform::private_directory(&request.repository)?;
+            restic::ResticProgram::fake(&request.repository)
         });
-        Ok(Self {
+        Ok(Self::from_program(request, program?))
+    }
+
+    fn from_program(request: ResticCheckpointStoreRequest, program: restic::ResticProgram) -> Self {
+        let ResticCheckpointStoreRequest {
+            directory,
+            repository,
+            workspace,
+            writers,
+        } = request;
+        Self {
             inputs: Vec::new(),
             run_log: OnceLock::new(),
             redactions: Vec::new(),
@@ -455,31 +509,24 @@ impl ResticCheckpointStore {
             delivery: DeliveryCheckpointStore::new(repository.clone()),
             directory,
             repository,
-            program: program?,
+            program,
             workspace,
             writers,
             state: Arc::default(),
-        })
+        }
     }
 
     #[cfg(test)]
     pub(crate) fn with_program(config: ResticCheckpointStoreTestConfig) -> Self {
-        Self {
-            inputs: Vec::new(),
-            run_log: OnceLock::new(),
-            redactions: Vec::new(),
-            restic_deadline: None,
-            conversations: Mutex::new(None),
-            conversation_restore: None,
-            stopping: None,
-            delivery: DeliveryCheckpointStore::new(config.repository.clone()),
-            directory: config.directory,
-            repository: config.repository,
-            program: config.program,
-            workspace: config.workspace,
-            writers: config.writers,
-            state: Arc::default(),
-        }
+        Self::from_program(
+            ResticCheckpointStoreRequest {
+                directory: config.directory,
+                repository: config.repository,
+                workspace: config.workspace,
+                writers: config.writers,
+            },
+            config.program,
+        )
     }
 
     #[must_use]
@@ -515,10 +562,13 @@ impl ResticCheckpointStore {
     }
 
     fn last_writer(&self, history: &[DurableExecution]) -> Result<Option<u64>, CheckpointError> {
-        if history
-            .iter()
-            .any(|execution| matches!(execution.state, DurableExecutionState::Active))
-        {
+        if history.iter().any(|execution| {
+            matches!(execution.state, DurableExecutionState::Active)
+                && execution
+                    .branch
+                    .as_ref()
+                    .is_none_or(|branch| branch.suspension.is_none())
+        }) {
             return Err(catalog::invalid("cannot snapshot active executions"));
         }
         Ok(history
@@ -531,9 +581,14 @@ impl ResticCheckpointStore {
     async fn capture_if_changed(
         &self,
         state: &mut CaptureState,
-        last_writer: Option<u64>,
+        history: &[DurableExecution],
     ) -> Result<SnapshotId, CheckpointError> {
-        if state.last_writer == last_writer {
+        let last_writer = self.last_writer(history)?;
+        let file_answers = history
+            .iter()
+            .filter(|e| e.branch.as_ref().is_some_and(|b| b.received_files))
+            .count();
+        if (state.last_writer, state.file_answers) == (last_writer, file_answers) {
             if let Some(snapshot) = &state.snapshot {
                 return Ok(snapshot.clone());
             }
@@ -597,7 +652,31 @@ impl ResticCheckpointStore {
         state.snapshot = Some(snapshot.clone());
         state.restic_snapshot = Some(restic_snapshot);
         state.last_writer = last_writer;
+        state.file_answers = file_answers;
         self.log_capture(true).await;
+        Ok(snapshot)
+    }
+
+    /// The receipt can outlive an interrupted publication of the latest checkpoint pointer.
+    async fn forward_snapshot(
+        &self,
+        history: &[DurableExecution],
+    ) -> Result<SnapshotId, CheckpointError> {
+        let history_digest = ForwardSnapshot::history_digest(history)?;
+        let path = self.directory.join("forward.json");
+        let mut state = self.state.lock().await;
+        if let Some(snapshot) = ForwardSnapshot::load(&path, &history_digest)? {
+            return Ok(snapshot);
+        }
+        self.delivery.finish(history).await?;
+        let snapshot = self.capture_if_changed(&mut state, history).await?;
+        catalog::write_atomic(
+            &path,
+            &ForwardSnapshot {
+                history_digest,
+                snapshot: snapshot.clone(),
+            },
+        )?;
         Ok(snapshot)
     }
 
@@ -672,9 +751,19 @@ impl RunCheckpointStore for ResticCheckpointStore {
 
     async fn suspend(
         &self,
-        _history: &[DurableExecution],
+        history: &[DurableExecution],
         _vectors: &[openengine_cluster_protocol::RunVector],
     ) -> Result<(), CheckpointError> {
+        if !history.iter().any(|execution| {
+            execution
+                .branch
+                .as_ref()
+                .is_some_and(|branch| branch.suspension.is_some())
+        }) {
+            return Ok(());
+        }
+        let snapshot = self.forward_snapshot(history).await?;
+        catalog::write_atomic(&self.directory.join("latest.json"), &snapshot)?;
         Ok(())
     }
 
@@ -701,8 +790,7 @@ impl RunCheckpointStore for ResticCheckpointStore {
         if state.boundary.as_ref() == Some(boundary) {
             return Ok(());
         }
-        let last_writer = self.last_writer(history)?;
-        let snapshot = self.capture_if_changed(&mut state, last_writer).await?;
+        let snapshot = self.capture_if_changed(&mut state, history).await?;
         let directory = self.directory.clone();
         let boundary = boundary.clone();
         let history = history.to_vec();
@@ -717,10 +805,9 @@ impl RunCheckpointStore for ResticCheckpointStore {
     }
 
     async fn finish(&self, history: &[DurableExecution]) -> Result<(), CheckpointError> {
-        let last_writer = self.last_writer(history)?;
         let mut state = self.state.lock().await;
         self.delivery.finish(history).await?;
-        let snapshot = self.capture_if_changed(&mut state, last_writer).await?;
+        let snapshot = self.capture_if_changed(&mut state, history).await?;
         catalog::write_atomic(&self.directory.join("latest.json"), &snapshot)?;
         Ok(())
     }

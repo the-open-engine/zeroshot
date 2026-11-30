@@ -220,11 +220,7 @@ pub(super) async fn dispatch_initial(harness: &Harness) -> ActiveDispatches {
     let mut active = ActiveDispatches::default();
     harness
         .supervisor
-        .dispatch(
-            &program,
-            dispatch_decisions(&harness.supervisor.run_id, reduction.decisions),
-            &mut active,
-        )
+        .dispatch_frontier(&program, reduction, &mut active)
         .await
         .assert_value();
     active

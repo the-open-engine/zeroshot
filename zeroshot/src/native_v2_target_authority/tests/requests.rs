@@ -291,6 +291,7 @@ async fn direct_request_discovery_inbox_and_expiry_resume_use_the_controller_led
     let client = connect_client(&endpoint, None).await;
     let page = client
         .inbox_list(InboxListParams {
+            include_request_ids: true,
             after: None,
             limit: Some(2),
         })
@@ -300,6 +301,7 @@ async fn direct_request_discovery_inbox_and_expiry_resume_use_the_controller_led
     assert_eq!(page.next_after, Some(ids[1].clone()));
     let page = client
         .inbox_list(InboxListParams {
+            include_request_ids: true,
             after: page.next_after,
             limit: Some(2),
         })

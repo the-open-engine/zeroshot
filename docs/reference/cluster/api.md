@@ -458,7 +458,7 @@ This method has no parameters.
 
 ### <code>inbox/list</code>
 
-Read-only vector-backed request inbox. Requires request_ask, kind openengine.request-ask/v1, in target discovery. Reads do not apply expiry or start a successor.
+Read-only request inbox. Target discovery advertises request_ask (openengine.request-ask/v1). Targets with request_ids (openengine.request-ids/v1) support per-request selection and an enriched list. Reads leave execution state unchanged.
 
 | Parameter structure | Transport | Server push | Inbound notifications |
 | --- | --- | --- | --- |
@@ -468,6 +468,7 @@ Read-only vector-backed request inbox. Requires request_ask, kind openengine.req
 
 | Name | Required | Schema |
 | --- | --- | --- |
+| <code>includeRequestIds</code> | No | <code>{&quot;description&quot;:&quot;Opt into per-request rows for running and suspended parts. Omission preserves the v1 list.&quot;,&quot;type&quot;:&quot;boolean&quot;}</code> |
 | <code>after</code> | No | <code>{&quot;type&quot;:[&quot;string&quot;,&quot;null&quot;]}</code> |
 | <code>limit</code> | No | <code>{&quot;format&quot;:&quot;uint32&quot;,&quot;maximum&quot;:100,&quot;minimum&quot;:1,&quot;type&quot;:[&quot;integer&quot;,&quot;null&quot;]}</code> |
 
@@ -479,7 +480,7 @@ Read-only vector-backed request inbox. Requires request_ask, kind openengine.req
 
 ### <code>inbox/show</code>
 
-Read-only vector-backed request inbox. Requires request_ask, kind openengine.request-ask/v1, in target discovery. Reads do not apply expiry or start a successor.
+Read-only request inbox. Target discovery advertises request_ask (openengine.request-ask/v1). Targets with request_ids (openengine.request-ids/v1) support per-request selection and an enriched list. Reads leave execution state unchanged.
 
 | Parameter structure | Transport | Server push | Inbound notifications |
 | --- | --- | --- | --- |
@@ -490,7 +491,8 @@ Read-only vector-backed request inbox. Requires request_ask, kind openengine.req
 | Name | Required | Schema |
 | --- | --- | --- |
 | <code>runId</code> | Yes | <code>{&quot;type&quot;:&quot;string&quot;}</code> |
-| <code>partId</code> | No | <code>{&quot;description&quot;:&quot;Select one physical part of this run. Omission addresses the logical run.&quot;,&quot;type&quot;:[&quot;string&quot;,&quot;null&quot;]}</code> |
+| <code>partId</code> | No | <code>{&quot;type&quot;:[&quot;string&quot;,&quot;null&quot;]}</code> |
+| <code>requestId</code> | No | <a href="../schema.json#/$defs/InboxShowParams/properties/requestId"><code>schema.json#/$defs/InboxShowParams/properties/requestId</code></a> |
 
 #### Result
 

@@ -79,6 +79,7 @@ async fn request_answer_at_deadline_is_timeout_and_before_it_is_accepted_once() 
         assert_eq!(driver.starts.load(Ordering::SeqCst), 0);
         let mut params = resume_params(&run);
         params.from = Some(RunResumeFrom::Answer {
+            request_id: None,
             signals: serde_json::from_value(json!({"decision":"approved"})).assert_value(),
             output: json!({}),
         });
@@ -95,6 +96,7 @@ async fn request_answer_at_deadline_is_timeout_and_before_it_is_accepted_once() 
         );
         let mut invalid = params.clone();
         invalid.from = Some(RunResumeFrom::Answer {
+            request_id: None,
             signals: Default::default(),
             output: json!({}),
         });
@@ -113,6 +115,21 @@ async fn request_answer_at_deadline_is_timeout_and_before_it_is_accepted_once() 
             .await
             .assert_value();
         assert_eq!(list.requests.len(), 1);
+        let legacy = serde_json::to_value(&list.requests[0]).assert_value();
+        assert_eq!(
+            legacy,
+            json!({"runId":run,"partId":run,"node":list.requests[0].node,
+            "createdAt":list.requests[0].created_at,"expiresAt":list.requests[0].expires_at,
+            "state":list.requests[0].state})
+        );
+        let enriched = controller
+            .inbox_list(InboxListParams {
+                include_request_ids: true,
+                ..Default::default()
+            })
+            .await
+            .assert_value();
+        assert!(enriched.requests[0].request_id.is_some());
         assert_eq!(
             list.requests[0].state,
             if expired {
@@ -251,10 +268,13 @@ async fn assert_public_request_has_no_successor(
     let head = &list.runs[0];
     assert_eq!(&head.current_part_id, run);
     assert!(head.workspace_recovery.successor_run_id.is_none());
-    let request =
-        ClusterBackend::inbox_show(controller, &context, RunStatusParams::new(run.clone()))
-            .await
-            .assert_value();
+    let request = ClusterBackend::inbox_show(
+        controller,
+        &context,
+        openengine_cluster_protocol::InboxShowParams::new(run.clone()),
+    )
+    .await
+    .assert_value();
     assert!(request.successor_run_id.is_none());
 }
 
@@ -293,6 +313,7 @@ async fn lost_answer_successor_restarts_after_the_answer() {
     suspended(&controller, &run).await;
     let mut answer = resume_params(&run);
     answer.from = Some(RunResumeFrom::Answer {
+        request_id: None,
         signals: serde_json::from_value(json!({"decision":"approved"})).assert_value(),
         output: json!({}),
     });

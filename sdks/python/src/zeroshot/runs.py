@@ -394,12 +394,13 @@ class InboxEntry:
     """One bounded request summary.
 
     Args:
-        run_id: Run held suspended by this request.
+        run_id: Logical run that owns the question.
         part_id: Physical part that owns this projection or event.
         node: Request verifier name.
         created_at: Creation time in Unix epoch milliseconds.
         expires_at: Exclusive answer deadline in Unix epoch milliseconds.
         state: Pending or expired; reading never applies expiry.
+        request_id: Question identifier, or None when using a legacy target.
     """
 
     run_id: str
@@ -408,15 +409,16 @@ class InboxEntry:
     created_at: int
     expires_at: int
     state: Literal["pending", "expired"]
+    request_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class InboxPage:
-    """One request page in run ID order.
+    """One request page in logical run and request ID order.
 
     Args:
-        requests: Bounded summaries for runs still held suspended.
-        next_after: Run ID cursor for the next page, or None at the end.
+        requests: Open questions, including branches with working siblings.
+        next_after: Opaque cursor for the next page, or None at the end.
     """
 
     requests: tuple[InboxEntry, ...]

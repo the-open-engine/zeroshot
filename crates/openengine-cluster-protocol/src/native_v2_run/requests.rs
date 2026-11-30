@@ -32,8 +32,23 @@ pub struct RequestAnswer {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, tag = "kind", rename_all = "snake_case")]
 pub enum RequestResolution {
-    Answer { answer: RequestAnswer },
-    Expiry {},
+    Answer {
+        #[serde(default, rename = "requestId", skip_serializing_if = "Option::is_none")]
+        request_id: Option<crate::VectorId>,
+        answer: RequestAnswer,
+    },
+    Expiry {
+        #[serde(default, rename = "requestId", skip_serializing_if = "Option::is_none")]
+        request_id: Option<crate::VectorId>,
+    },
+}
+
+impl RequestResolution {
+    pub fn request_id(&self) -> Option<&VectorId> {
+        match self {
+            Self::Answer { request_id, .. } | Self::Expiry { request_id } => request_id.as_ref(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
@@ -49,6 +64,8 @@ pub enum RequestState {
 #[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct InboxEntry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<VectorId>,
     #[serde(deserialize_with = "super::vectors::deserialize_record_run_id")]
     #[schemars(with = "VectorId")]
     pub run_id: RunId,
@@ -60,10 +77,13 @@ pub struct InboxEntry {
     pub state: RequestState,
 }
 
-/// Lists requests still holding their own run suspended, in run ID order.
+/// Lists requests pending in current parts, ordered by logical run and request ID.
 #[derive(Clone, Debug, Default, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct InboxListParams {
+    /// Opt into per-request rows for running and suspended parts. Omission preserves the v1 list.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub include_request_ids: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after: Option<RunId>,
     #[serde(
@@ -87,7 +107,33 @@ pub struct InboxListResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_after: Option<RunId>,
 }
-pub type InboxShowParams = crate::RunStatusParams;
+#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct InboxShowParams {
+    pub run_id: RunId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part_id: Option<RunId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<VectorId>,
+}
+impl InboxShowParams {
+    pub fn new(run_id: RunId) -> Self {
+        Self {
+            run_id,
+            part_id: None,
+            request_id: None,
+        }
+    }
+}
+impl From<crate::RunStatusParams> for InboxShowParams {
+    fn from(params: crate::RunStatusParams) -> Self {
+        Self {
+            run_id: params.run_id,
+            part_id: params.part_id,
+            request_id: None,
+        }
+    }
+}
 
 /// The request made by this run, including its current disposition and continuation.
 #[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
@@ -113,6 +159,7 @@ pub const INBOX_SHOW_METHOD: &str = "inbox/show";
 impl From<InboxShowResult> for InboxEntry {
     fn from(request: InboxShowResult) -> Self {
         Self {
+            request_id: Some(request.request.id.clone()),
             run_id: request.run_id,
             part_id: request.part_id,
             node: request.node,

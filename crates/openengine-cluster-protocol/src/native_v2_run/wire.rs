@@ -315,6 +315,29 @@ pub struct RunResumeParams {
     pub commit_co_author: Option<crate::CommitIdentity>,
 }
 
+impl RunResumeParams {
+    /// An addressed answer targeting the same part must never allocate a successor.
+    pub fn is_live_answer(&self) -> bool {
+        self.successor_run_id == self.part_id
+            && self
+                .from
+                .as_ref()
+                .and_then(super::RunResumeFrom::request_id)
+                .is_some()
+    }
+
+    /// A same-part answer has no successor to receive replacement configuration or credentials.
+    pub fn has_successor_configuration(&self) -> bool {
+        self.runtime.is_some()
+            || !self.connections.is_empty()
+            || self.connection_resolver.is_some()
+            || self.github_token.is_some()
+            || self.git_credentials.is_some()
+            || self.commit_identity.is_some()
+            || self.commit_co_author.is_some()
+    }
+}
+
 impl std::fmt::Debug for RunResumeParams {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter

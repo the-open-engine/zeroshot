@@ -52,14 +52,14 @@ impl ProductionCapsuleAllocator {
         if matches!(phase, HookPhase::Startup)
             && let Some(files) = &self.config.workspace_files
             && !files
-                .file_input_roots(request.delivery_run_id)
+                .file_input_roots(&state.file_input_owner)
                 .map_err(|_| CapsuleAllocationUnavailable::Runtime)?
                 .is_empty()
         {
             values.insert(
                 "ZEROSHOT_INPUTS".into(),
                 files
-                    .input_location(request.delivery_run_id)
+                    .input_location(&state.file_input_owner)
                     .map_err(|_| CapsuleAllocationUnavailable::Runtime)?
                     .to_string_lossy()
                     .into_owned(),

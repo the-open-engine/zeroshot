@@ -1835,6 +1835,9 @@ Arguments:
           Public run ID
 
 Options:
+      --request-id <ID>
+          Select a pending request by its inbox or vector ID
+
       --part <PART_ID>
           Select the exact run part for inspection, or the expected current part for a control
 
@@ -1911,6 +1914,9 @@ Options:
 
       --target <NAME>
           Use this named target. If omitted, use the local controller
+
+      --request-id <ID>
+          Read one request when several are open
 
   -h, --help
           Print help

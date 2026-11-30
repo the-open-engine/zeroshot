@@ -5,6 +5,9 @@
     "request_ask": {
       "kind": "openengine.request-ask/v1"
     },
+    "request_ids": {
+      "kind": "openengine.request-ids/v1"
+    },
     "request_wait": {
       "kind": "openengine.request-wait/v1"
     },

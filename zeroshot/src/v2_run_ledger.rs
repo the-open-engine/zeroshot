@@ -50,8 +50,9 @@ pub const MAX_PRIOR_EXECUTION_BYTES: usize = 2 * MAX_EVENT_BYTES + 1024;
 pub const MAX_SAFE_LOG_BYTES: usize = 16 * 1024;
 /// Bounds one replay read independently of the size of retained history.
 pub const MAX_REPLAY_EVENTS: usize = 256;
-// Every accepted event must fit in an otherwise empty replay page.
-pub const MAX_REPLAY_BYTES: usize = openengine_cluster_protocol::MAX_REQUEST_RESPONSE_BYTES;
+// A parked prerequisite can contain both the node's original input and its published request.
+pub const MAX_REPLAY_BYTES: usize =
+    openengine_cluster_protocol::MAX_REQUEST_RESPONSE_BYTES + MAX_EVENT_BYTES + 8192;
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -111,6 +112,8 @@ impl RunPhase {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct PendingRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<(ExecutionId, crate::full_v1_reducer::ExecutionBoundary)>,
     pub suspension: openengine_cluster_protocol::RunSuspension,
     pub paths: BTreeMap<openengine_cluster_protocol::FieldName, String>,
 }
@@ -118,6 +121,8 @@ pub struct PendingRequest {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunSnapshot {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub branches: BTreeMap<ExecutionId, Box<crate::full_v1_reducer::BranchCheckpoint>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub artifacts: openengine_cluster_protocol::PublishedFiles,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -251,6 +256,7 @@ impl RunSnapshot {
             node_instance_floor: 0,
             primary_graph: None,
             artifacts: BTreeMap::new(),
+            branches: BTreeMap::new(),
             pending_request: None,
             terminal: None,
             terminal_recorded_at: None,
@@ -360,6 +366,10 @@ pub enum NodeState {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, tag = "kind", rename_all = "snake_case")]
 pub enum RunEvent {
+    BranchParked {
+        execution: ExecutionId,
+        checkpoint: Box<crate::full_v1_reducer::BranchCheckpoint>,
+    },
     RequestPrepared {
         pending: PendingRequest,
     },

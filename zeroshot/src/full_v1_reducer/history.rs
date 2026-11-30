@@ -81,6 +81,9 @@ pub enum DurableExecutionState {
 /// one verified graph and one run-local history.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct DurableExecution {
+    /// Forward continuation of a host wait inside its atomic group.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<Box<BranchCheckpoint>>,
     /// Opaque, host-owned delivery receipts; never graph state or worker output.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery_state: Option<identity_contract::DeliveryCheckpoint>,
@@ -91,4 +94,14 @@ pub struct DurableExecution {
     pub attempt: PositiveInteger,
     pub input: Value,
     pub state: DurableExecutionState,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct BranchCheckpoint {
+    pub boundary: super::ExecutionBoundary,
+    /// A resolved file answer adds input bytes to the next workspace checkpoint.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub received_files: bool,
+    /// Cleared when this execution settles. The boundary still identifies a partial group.
+    pub suspension: Option<openengine_cluster_protocol::RunSuspension>,
 }

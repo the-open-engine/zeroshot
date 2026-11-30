@@ -775,7 +775,9 @@ fn request_marker_is_an_independent_exact_discovery_capability() {
     ] {
         let base = TargetDiscoveryDocument::direct(auth).with_run_suspension();
         assert!(base.extensions.request_ask.is_none());
-        let enabled = base.with_request_ask();
+        let serial = base.with_request_ask();
+        assert!(serial.extensions.request_ids.is_none());
+        let enabled = serial.with_request_ids();
         let mut value = serde_json::to_value(&enabled).assert_value();
         assert_eq!(
             value["extensions"]["request_ask"],

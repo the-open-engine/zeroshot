@@ -2208,6 +2208,16 @@
           "description": "Part that owns this record.",
           "type": "string"
         },
+        "requestId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VectorId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "runId": {
           "$ref": "#/$defs/VectorId"
         },
@@ -2227,13 +2237,17 @@
     },
     "InboxListParams": {
       "additionalProperties": false,
-      "description": "Lists requests still holding their own run suspended, in run ID order.",
+      "description": "Lists requests pending in current parts, ordered by logical run and request ID.",
       "properties": {
         "after": {
           "type": [
             "string",
             "null"
           ]
+        },
+        "includeRequestIds": {
+          "description": "Opt into per-request rows for running and suspended parts. Omission preserves the v1 list.",
+          "type": "boolean"
         },
         "limit": {
           "format": "uint32",
@@ -2266,6 +2280,34 @@
       },
       "required": [
         "requests"
+      ],
+      "type": "object"
+    },
+    "InboxShowParams": {
+      "additionalProperties": false,
+      "properties": {
+        "partId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "requestId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VectorId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "runId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "runId"
       ],
       "type": "object"
     },
@@ -3031,7 +3073,7 @@
           "type": "string"
         },
         "params": {
-          "$ref": "#/$defs/RunVectorsParams"
+          "$ref": "#/$defs/InboxShowParams"
         }
       },
       "required": [
@@ -3054,7 +3096,7 @@
           "type": "string"
         },
         "params": {
-          "$ref": "#/$defs/RunVectorParams"
+          "$ref": "#/$defs/RunVectorsParams"
         }
       },
       "required": [
@@ -3077,7 +3119,7 @@
           "type": "string"
         },
         "params": {
-          "$ref": "#/$defs/RunCheckpointsParams"
+          "$ref": "#/$defs/RunVectorParams"
         }
       },
       "required": [
@@ -3100,7 +3142,7 @@
           "type": "string"
         },
         "params": {
-          "$ref": "#/$defs/RunResumeRequirementsParams"
+          "$ref": "#/$defs/RunCheckpointsParams"
         }
       },
       "required": [
@@ -3123,7 +3165,7 @@
           "type": "string"
         },
         "params": {
-          "$ref": "#/$defs/RunResumeParams"
+          "$ref": "#/$defs/RunResumeRequirementsParams"
         }
       },
       "required": [
@@ -3135,6 +3177,29 @@
       "type": "object"
     },
     "JsonRpcRequest27": {
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string"
+        },
+        "params": {
+          "$ref": "#/$defs/RunResumeParams"
+        }
+      },
+      "required": [
+        "jsonrpc",
+        "id",
+        "method",
+        "params"
+      ],
+      "type": "object"
+    },
+    "JsonRpcRequest28": {
       "properties": {
         "id": {
           "$ref": "#/$defs/RequestId"
@@ -5883,6 +5948,16 @@
               "type": "string"
             },
             "output": true,
+            "requestId": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/VectorId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "signals": {
               "additionalProperties": false,
               "patternProperties": {
@@ -5909,6 +5984,16 @@
             "kind": {
               "const": "expiry",
               "type": "string"
+            },
+            "requestId": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/VectorId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
@@ -8811,7 +8896,7 @@
       "$ref": "#/$defs/JsonRpcResponse21"
     },
     "inbox_show_request": {
-      "$ref": "#/$defs/JsonRpcRequest15"
+      "$ref": "#/$defs/JsonRpcRequest22"
     },
     "inbox_show_response": {
       "$ref": "#/$defs/JsonRpcResponse22"
@@ -8862,13 +8947,13 @@
       "$ref": "#/$defs/JsonRpcResponse18"
     },
     "run_checkpoints_request": {
-      "$ref": "#/$defs/JsonRpcRequest24"
+      "$ref": "#/$defs/JsonRpcRequest25"
     },
     "run_checkpoints_response": {
       "$ref": "#/$defs/JsonRpcResponse25"
     },
     "run_discard_workspace_request": {
-      "$ref": "#/$defs/JsonRpcRequest27"
+      "$ref": "#/$defs/JsonRpcRequest28"
     },
     "run_discard_workspace_response": {
       "$ref": "#/$defs/JsonRpcResponse28"
@@ -8899,10 +8984,10 @@
       "$ref": "#/$defs/JsonRpcResponse17"
     },
     "run_resume_request": {
-      "$ref": "#/$defs/JsonRpcRequest26"
+      "$ref": "#/$defs/JsonRpcRequest27"
     },
     "run_resume_requirements_request": {
-      "$ref": "#/$defs/JsonRpcRequest25"
+      "$ref": "#/$defs/JsonRpcRequest26"
     },
     "run_resume_requirements_response": {
       "$ref": "#/$defs/JsonRpcResponse26"
@@ -8935,13 +9020,13 @@
       "$ref": "#/$defs/JsonRpcResponse15"
     },
     "run_vector_request": {
-      "$ref": "#/$defs/JsonRpcRequest23"
+      "$ref": "#/$defs/JsonRpcRequest24"
     },
     "run_vector_response": {
       "$ref": "#/$defs/JsonRpcResponse24"
     },
     "run_vectors_request": {
-      "$ref": "#/$defs/JsonRpcRequest22"
+      "$ref": "#/$defs/JsonRpcRequest23"
     },
     "run_vectors_response": {
       "$ref": "#/$defs/JsonRpcResponse23"

@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { projectOutcome } from './run-story';
 import type { ControlRecord } from './control-history';
 import assert from 'node:assert/strict';
 import {
@@ -797,6 +798,59 @@ test('a question belongs to the execution that asked, not the first run of its n
   assert.equal(voided.request, undefined);
   assert.equal(retry.request?.text, 'Approve?');
   assert.equal(projection.nodes.worker.detail, '“Approve?”');
+});
+
+test('parked map items accept a later completion or cancellation in the same part', () => {
+  const first = ref('worker', '1', '1');
+  const second = ref('worker', '2', '2');
+  const history = events(
+    start(first, 1, [0]),
+    { kind: 'request_deferred', reference: first },
+    {
+      kind: 'vector',
+      vector: { kind: 'request', id: 'q1', node: 'worker', text: 'Continue?', expiresAt: 9000 },
+    },
+    { kind: 'branch_parked', execution: '1', node: 'worker' },
+    start(second, 1, [1]),
+    { kind: 'branch_parked', execution: '2', node: 'worker' },
+    complete(second),
+    { kind: 'execution_voided', reference: first, reason: 'parallel_loser' }
+  );
+  const states = (position: number) =>
+    projectHistory(document(), history, position).invocations.map((work) => work.state);
+  const mixed = projectHistory(document(), history, 4);
+  assert.equal(projectOutcome(document(), mixed.invocations, undefined, true).state, 'running');
+  assert.deepEqual(states(5), ['suspended', 'suspended']);
+  assert.deepEqual(states(6), ['suspended', 'succeeded']);
+  assert.deepEqual(states(7), ['skipped', 'succeeded']);
+});
+
+test('a successor cancelling a parked question settles the original logical execution', () => {
+  const worker = ref();
+  const first = events(start(worker), {
+    kind: 'branch_parked',
+    execution: worker.execution,
+    node: worker.node,
+  }).map((entry) => ({ ...entry, partId: worker.runId }));
+  const successor = { ...worker, runId: 'next' };
+  const second = events(
+    {
+      kind: 'prior_execution',
+      execution: {
+        execution: worker.execution,
+        node_instance: worker.nodeInstance,
+        occurrence: { node: worker.node, mapIndices: [] },
+        attempt: 1,
+        state: 'Active',
+      },
+    } as unknown as HistoryEvent['event'],
+    { kind: 'execution_voided', reference: successor, reason: 'parallel_loser' }
+  ).map((entry) => ({ ...entry, partId: successor.runId }));
+  const history = [...first, ...second];
+  const view = projectHistory(document(), history, history.length - 1);
+  assert.equal(view.invocations.length, 1);
+  assert.equal(view.invocations[0].state, 'skipped');
+  assert.equal(view.invocations[0].reason, 'parallel_loser');
 });
 
 test('a carried-over held request waits until this run settles it', () => {

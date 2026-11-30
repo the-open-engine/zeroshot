@@ -25,7 +25,7 @@ fn deadline_precedes_shape_and_is_strict() {
     for selection in [
         valid,
         answer(json!({"kind":"answer","signals":{},"output":null})),
-        RunResumeFrom::Expiry {},
+        RunResumeFrom::Expiry { request_id: None },
     ] {
         assert_eq!(
             resolve(
@@ -34,13 +34,13 @@ fn deadline_precedes_shape_and_is_strict() {
                 UnixTimestampMillis::new(2000).assert_value()
             )
             .assert_value(),
-            RequestResolution::Expiry {}
+            RequestResolution::Expiry { request_id: None }
         );
     }
     assert!(
         resolve(
             &suspension(),
-            Some(&RunResumeFrom::Expiry {}),
+            Some(&RunResumeFrom::Expiry { request_id: None }),
             UnixTimestampMillis::new(1999).assert_value()
         )
         .is_err()
@@ -134,6 +134,6 @@ fn filepath_answers_share_required_field_and_expiry_validation() {
             UnixTimestampMillis::new(2000).unwrap()
         )
         .unwrap(),
-        RequestResolution::Expiry {}
+        RequestResolution::Expiry { request_id: None }
     );
 }

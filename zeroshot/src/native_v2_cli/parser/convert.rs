@@ -203,14 +203,23 @@ impl UtilityCommand {
             Self::Suspend(args) => args.into_selector().map(NativeV2CliCommand::Suspend),
             Self::Steer(args) => args.into_command(),
             Self::Answer(args) => Ok(NativeV2CliCommand::Answer {
+                request_id: args
+                    .request_id
+                    .map(openengine_cluster_protocol::VectorId::new)
+                    .transpose()
+                    .map_err(|error| usage(error.to_string()))?,
                 run: args.run.into_selector()?,
                 input: args.input,
                 forward_github_token: args.forward_github_token,
             }),
             Self::Inbox(args) => match args.command {
-                super::InboxCommand::Show(run) => {
-                    run.into_selector().map(NativeV2CliCommand::InboxShow)
-                }
+                super::InboxCommand::Show { run, request_id } => Ok(NativeV2CliCommand::InboxShow(
+                    run.into_selector()?,
+                    request_id
+                        .map(openengine_cluster_protocol::VectorId::new)
+                        .transpose()
+                        .map_err(|e| usage(e.to_string()))?,
+                )),
                 super::InboxCommand::List {
                     route,
                     after,
@@ -218,6 +227,7 @@ impl UtilityCommand {
                 } => Ok(NativeV2CliCommand::InboxList {
                     target: validated_target(route.target)?,
                     params: openengine_cluster_protocol::InboxListParams {
+                        include_request_ids: true,
                         after: after.map(openengine_cluster_protocol::RunId::new),
                         limit,
                     },

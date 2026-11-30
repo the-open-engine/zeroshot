@@ -229,9 +229,14 @@ impl NativeV2PlatformController {
                     }
                     None => crate::native_v2_supervisor::continuation_history(&source.snapshot)?,
                 };
-                let expiry = match (&resume.request_resolution, &source.snapshot.suspension) {
+                let expiry = match (
+                    &resume.request_resolution,
+                    resume.request_resolution.as_ref().and_then(|r| {
+                        crate::native_v2_request::selected(&source.snapshot, r.request_id()).ok()
+                    }),
+                ) {
                     (
-                        Some(openengine_cluster_protocol::RequestResolution::Expiry {}),
+                        Some(openengine_cluster_protocol::RequestResolution::Expiry { .. }),
                         Some(openengine_cluster_protocol::RunSuspension::Request { node, .. }),
                     ) => Some(node),
                     _ => None,
@@ -261,8 +266,9 @@ impl NativeV2PlatformController {
                 }
             }
             if let Some(resolution) = &resume.request_resolution {
-                let Some(openengine_cluster_protocol::RunSuspension::Request { request, .. }) =
-                    &source.snapshot.suspension
+                let openengine_cluster_protocol::RunSuspension::Request { request, .. } =
+                    crate::native_v2_request::selected(&source.snapshot, resolution.request_id())
+                        .map_err(NativeV2PlatformError::InvalidRequest)?
                 else {
                     return Err(NativeV2SupervisorError::InvalidState.into());
                 };

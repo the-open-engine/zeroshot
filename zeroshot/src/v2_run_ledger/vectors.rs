@@ -70,30 +70,30 @@ pub async fn show(
     ledger: &dyn RunLedger,
     params: RunVectorParams,
 ) -> Result<RunVector, RunLedgerError> {
-    let mut after = None;
-    loop {
-        let tail = ledger
-            .snapshot_and_tail(&params.run_id, after.as_ref())
-            .await?;
-        for stored in tail.events {
-            after = Some(stored.cursor);
-            if let RunEvent::Vector { mut vector } = stored.event
-                && vector.id == params.id
-            {
-                if let openengine_cluster_protocol::RunVectorContent::Request {
-                    artifacts, ..
-                } = &mut vector.content
-                {
-                    artifacts.clear();
-                }
-                return Ok(vector);
-            }
-        }
-        if after.as_ref() == Some(&tail.snapshot.cursor)
-            || tail.snapshot.cursor.as_str() == INITIAL_CURSOR
-        {
-            return Err(RunLedgerError::VectorNotFound);
-        }
+    let mut vector = by_id(ledger, &params.run_id, &params.id).await?;
+    if let openengine_cluster_protocol::RunVectorContent::Request { artifacts, .. } =
+        &mut vector.content
+    {
+        artifacts.clear();
+    }
+    Ok(vector)
+}
+
+pub(super) async fn by_id(
+    ledger: &dyn RunLedger,
+    run_id: &RunId,
+    id: &openengine_cluster_protocol::VectorId,
+) -> Result<RunVector, RunLedgerError> {
+    let cursor = ledger.vector_cursor(run_id, id).await?;
+    let before = cursor_sequence(&cursor)?
+        .checked_sub(1)
+        .ok_or(RunLedgerError::Corrupt)?;
+    let tail = ledger
+        .snapshot_and_tail(run_id, Some(&cursor_for(before)))
+        .await?;
+    match tail.events.into_iter().next().map(|record| record.event) {
+        Some(RunEvent::Vector { vector }) if vector.id == *id => Ok(vector),
+        _ => Err(RunLedgerError::Corrupt),
     }
 }
 

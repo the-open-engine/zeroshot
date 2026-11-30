@@ -21,6 +21,7 @@ pub(crate) fn history(node: &str, instance: NodeInstanceId) -> Vec<DurableExecut
 
     let settled = instance.get() * 2;
     vec![DurableExecution {
+        branch: None,
         delivery_state: None,
         dispatch_position: HistoryPosition::new(settled - 1).assert_value(),
         node_instance: instance,

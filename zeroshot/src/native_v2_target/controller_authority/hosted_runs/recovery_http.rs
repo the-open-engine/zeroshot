@@ -37,6 +37,11 @@ impl TargetHttpControlAuthority {
         let (auth, controller) = self
             .descriptors_inner(target, super::super::TargetSessionPurpose::RequestAsk)
             .await?;
+        if params.request_id.is_some() && !controller.request_ids {
+            return Err(TargetAuthorityError::new(
+                "target does not support selecting an inbox request ID",
+            ));
+        }
         let url = auth.hosted_runs.inbox_show_url(&params.run_id)?;
         let access = self
             .access_token(target, &auth, &controller.audience)
@@ -77,6 +82,19 @@ impl TargetHttpControlAuthority {
         let (auth, controller) = self
             .descriptors_inner(target, super::super::TargetSessionPurpose::RequestAsk)
             .await?;
+        let mut params = params;
+        if !controller.request_ids && params.include_request_ids {
+            if params
+                .after
+                .as_ref()
+                .is_some_and(|after| after.as_str().contains('/'))
+            {
+                return Err(TargetAuthorityError::new(
+                    "target does not support per-request inbox cursors",
+                ));
+            }
+            params.include_request_ids = false;
+        }
         let url = auth.hosted_runs.inbox_list_url()?;
         let access = self
             .access_token(target, &auth, &controller.audience)
@@ -121,7 +139,7 @@ impl TargetHttpControlAuthority {
             params.from,
             Some(
                 openengine_cluster_protocol::RunResumeFrom::Answer { .. }
-                    | openengine_cluster_protocol::RunResumeFrom::Expiry {}
+                    | openengine_cluster_protocol::RunResumeFrom::Expiry { .. }
             )
         ) {
             crate::native_v2_target::TargetControlAuthority::validate_request_ask(self, target)

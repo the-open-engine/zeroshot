@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from conftest import read_invocations
 
-from zeroshot import Client, DirectTarget, HostedTarget, LocalTarget
+from zeroshot import Client, DirectTarget, HostedTarget, InvalidRequestError, LocalTarget
 
 
 @pytest.mark.parametrize("absolute", [True, False])
@@ -54,3 +54,34 @@ def test_resume_preserves_api_defaults_without_inspecting_status(
     resume = next(args for args in calls if args[0] == "resume")
     assert "--api-default" in resume
     assert "--restart" not in resume
+
+
+def test_request_id_selects_the_same_question_for_inspection_and_answer(
+    fake_native: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FAKE_INBOX_REQUEST_ID", "question-2")
+
+    async def exercise() -> None:
+        async with Client() as client:
+            run = client.get_run("original")
+            page = await client.inbox()
+            request_id = page.requests[0].request_id
+            assert request_id == "question-2"
+            await run.request(request_id=request_id)
+            monkeypatch.setenv("FAKE_HEAD_PART", "successor")
+            pinned = client.get_run("original", part_id="original")
+            with pytest.raises(InvalidRequestError, match="no longer current"):
+                await pinned.answer({"signals": {}, "output": {}}, request_id=request_id)
+            with pytest.raises(InvalidRequestError, match="no longer current"):
+                await run.answer(
+                    {"signals": {}, "output": {}}, request_id=request_id, part_id="original"
+                )
+            await run.answer(
+                {"signals": {"decision": "approved"}, "output": {}}, request_id=request_id
+            )
+
+    asyncio.run(exercise())
+    for call in read_invocations(fake_native):
+        args = call["args"]
+        if args[:2] != ["inbox", "list"]:
+            assert args[args.index("--request-id") + 1] == "question-2"

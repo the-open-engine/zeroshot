@@ -962,10 +962,18 @@
       }
     },
     {
-      "description": "Read-only vector-backed request inbox. Requires request_ask, kind openengine.request-ask/v1, in target discovery. Reads do not apply expiry or start a successor.",
+      "description": "Read-only request inbox. Target discovery advertises request_ask (openengine.request-ask/v1). Targets with request_ids (openengine.request-ids/v1) support per-request selection and an enriched list. Reads leave execution state unchanged.",
       "name": "inbox/list",
       "paramStructure": "by-name",
       "params": [
+        {
+          "name": "includeRequestIds",
+          "required": false,
+          "schema": {
+            "description": "Opt into per-request rows for running and suspended parts. Omission preserves the v1 list.",
+            "type": "boolean"
+          }
+        },
         {
           "name": "after",
           "required": false,
@@ -996,7 +1004,7 @@
           "$ref": "schema.json#/$defs/InboxListResult"
         }
       },
-      "summary": "Read requests still holding their runs suspended without applying expiry",
+      "summary": "List pending requests. Set includeRequestIds to include each waiting branch in running and suspended runs. Without it, the result contains one request per unambiguously suspended run.",
       "x-subscription": false,
       "x-transport-requirements": {
         "inboundNotifications": false,
@@ -1004,7 +1012,7 @@
       }
     },
     {
-      "description": "Read-only vector-backed request inbox. Requires request_ask, kind openengine.request-ask/v1, in target discovery. Reads do not apply expiry or start a successor.",
+      "description": "Read-only request inbox. Target discovery advertises request_ask (openengine.request-ask/v1). Targets with request_ids (openengine.request-ids/v1) support per-request selection and an enriched list. Reads leave execution state unchanged.",
       "name": "inbox/show",
       "paramStructure": "by-name",
       "params": [
@@ -1019,11 +1027,17 @@
           "name": "partId",
           "required": false,
           "schema": {
-            "description": "Select one physical part of this run. Omission addresses the logical run.",
             "type": [
               "string",
               "null"
             ]
+          }
+        },
+        {
+          "name": "requestId",
+          "required": false,
+          "schema": {
+            "$ref": "schema.json#/$defs/InboxShowParams/properties/requestId"
           }
         }
       ],

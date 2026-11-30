@@ -729,8 +729,8 @@ item bodies. Neither limit changes the separate 65,536 logical-visit and loop-en
 required string input `text`, a flat scalar-record output (boolean, integer, number, string or enum),
 authored signals, the fixed `{message: string}` diagnostic, one attempt and no instructions.
 It has no model, lane, credentials or provider session. `--uniform-runtime-config` recognizes it.
-It requires workspace checkpoints and seq/choice/loop placement; par/map ancestry and stack
-profiles refuse it. The deadline is `timeoutMs` from request creation, 7 days by default and at
+Request nodes require workspace checkpoints and can appear in parallel branches and map items.
+Stack profiles exclude requests. The deadline is `timeoutMs` from request creation, 7 days by default and at
 most 30 days. `answer` validates signals and output and starts a successor; late answers settle
 with the existing `timeout` error. `inbox` reads pending or historical questions from vectors.
 Named targets require `openengine.request-ask/v1`. See [Ask a person](../guides/ask-a-person.md).

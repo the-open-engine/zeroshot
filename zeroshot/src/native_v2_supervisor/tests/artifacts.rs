@@ -1,4 +1,8 @@
 use super::*;
+// Reopening a retained hosted workspace reclaims ownership from a Linux writer UID.
+#[cfg(target_os = "linux")]
+#[path = "artifacts/branch_recovery.rs"]
+mod branch_recovery;
 #[path = "artifacts/host_store.rs"]
 mod host_store;
 #[path = "artifacts/receipt_sizes.rs"]
@@ -329,9 +333,87 @@ async fn missing_publication_after_validation_is_runtime_failure_without_model_c
     );
 }
 
+struct CommittedPublication {
+    store: Arc<DiskFileStore>,
+    stored: StoredRun,
+    intent: crate::native_v2_files::publication::FilePublication,
+    files: PublishedFiles,
+}
+
+async fn interrupt_after_publication(
+    harness: &mut Harness,
+    root: &std::path::Path,
+) -> CommittedPublication {
+    let store = attach(harness, root, true);
+    assert!(matches!(
+        harness.supervisor.drive().await,
+        Err(NativeV2SupervisorError::FilePublication(_))
+    ));
+    let stored = stored_run(&harness.ledger).await;
+    assert!(stored.snapshot.primary_graph.is_none());
+    assert!(stored.snapshot.suspension.is_none());
+    let intent = pending_file_publication(&stored).unwrap().unwrap();
+    let files = store
+        .publication_receipt(
+            &FileAccess {
+                target: "test",
+                identity: &identity(),
+            },
+            &intent,
+        )
+        .unwrap()
+        .unwrap();
+    CommittedPublication {
+        store,
+        stored,
+        intent,
+        files,
+    }
+}
+
+fn assert_runtime_lost(snapshot: &RunSnapshot) {
+    assert!(
+        matches!(snapshot.terminal.as_ref(), Some(TerminalResult::Failed { reason, .. }) if reason.as_str() == "runtime_lost")
+    );
+    assert!(snapshot.suspension.is_none());
+}
+
+async fn copy_run_at_cut(
+    root: &std::path::Path,
+    harness: &Harness,
+    stored: &StoredRun,
+) -> Arc<crate::v2_run_ledger::sqlite::SqliteRunLedger> {
+    use crate::v2_run_ledger::sqlite::SqliteRunLedger;
+    std::fs::create_dir(root).unwrap();
+    let ledger = Arc::new(SqliteRunLedger::open(root.join("runs.sqlite3")).unwrap());
+    ledger
+        .create_or_get(CreateRun {
+            run_id: stored.snapshot.run_id.clone(),
+            submission_key: stored.submission_key.clone(),
+            submission_digest: stored.submission_digest.clone(),
+            admitted: stored.admitted.clone(),
+        })
+        .await
+        .unwrap();
+    let events = harness
+        .ledger
+        .snapshot_and_tail(&stored.snapshot.run_id, None)
+        .await
+        .unwrap()
+        .events;
+    assert_eq!(events.last().unwrap().cursor, stored.snapshot.cursor);
+    ledger
+        .append(
+            &stored.snapshot.run_id,
+            events.into_iter().map(|event| event.event).collect(),
+        )
+        .await
+        .unwrap();
+    ledger
+}
+
 async fn production_restart_after_committed_publication(request: bool, committed: bool) {
     use crate::native_v2_hosting::{ProductionHostingConfig, ProductionTargetControllerFactory};
-    use crate::v2_run_ledger::{CreateRun, RunLedger, sqlite::SqliteRunLedger};
     let temp = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
     let state = json!({"kind":"record","fields":{
         "text":{"required":true,"type":{"kind":"string"}},
@@ -358,53 +440,16 @@ async fn production_restart_after_committed_publication(request: bool, committed
         let (supervisor, _) = super::checkpoint_tests::RecordingCheckpointStore::attach(&harness);
         harness.supervisor = supervisor;
     }
-    let store = attach(&mut harness, temp.path(), true);
-    assert!(matches!(
-        harness.supervisor.drive().await,
-        Err(NativeV2SupervisorError::FilePublication(_))
-    ));
-    let stored = stored_run(&harness.ledger).await;
-    assert!(stored.snapshot.primary_graph.is_none());
-    assert!(stored.snapshot.suspension.is_none());
-    let intent = pending_file_publication(&stored).unwrap().unwrap();
-    let files = store
-        .publication_receipt(
-            &FileAccess {
-                target: "test",
-                identity: &identity(),
-            },
-            &intent,
-        )
-        .unwrap()
-        .unwrap();
+    let CommittedPublication {
+        store,
+        stored,
+        intent,
+        files,
+    } = interrupt_after_publication(&mut harness, temp.path()).await;
     assert_eq!(files.len(), 2);
     // Copy the actual supervisor-produced cut into the same SQLite layout the production factory opens.
     let root = temp.path().join("production");
-    std::fs::create_dir(&root).unwrap();
-    let ledger = Arc::new(SqliteRunLedger::open(root.join("runs.sqlite3")).unwrap());
-    ledger
-        .create_or_get(CreateRun {
-            run_id: stored.snapshot.run_id.clone(),
-            submission_key: stored.submission_key.clone(),
-            submission_digest: stored.submission_digest.clone(),
-            admitted: stored.admitted.clone(),
-        })
-        .await
-        .unwrap();
-    let events = harness
-        .ledger
-        .snapshot_and_tail(&stored.snapshot.run_id, None)
-        .await
-        .unwrap()
-        .events;
-    assert_eq!(events.last().unwrap().cursor, stored.snapshot.cursor);
-    ledger
-        .append(
-            &stored.snapshot.run_id,
-            events.into_iter().map(|event| event.event).collect(),
-        )
-        .await
-        .unwrap();
+    let ledger = copy_run_at_cut(&root, &harness, &stored).await;
     std::fs::remove_dir_all(temp.path().join("workspace")).unwrap();
     let store = if committed {
         store
@@ -441,10 +486,7 @@ async fn production_restart_after_committed_publication(request: bool, committed
             .unwrap()
             .snapshot;
         if !committed {
-            assert!(
-                matches!(recovered.terminal, Some(TerminalResult::Failed { reason, .. }) if reason.as_str() == "runtime_lost")
-            );
-            assert!(recovered.suspension.is_none());
+            assert_runtime_lost(&recovered);
             assert!(recovered.artifacts.is_empty());
         } else if request {
             assert_eq!(recovered.phase, RunPhase::Suspended);

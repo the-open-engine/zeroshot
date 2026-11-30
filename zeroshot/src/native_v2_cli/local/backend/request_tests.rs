@@ -39,6 +39,7 @@ fn suspended_selection_refuses_rollback_and_preserves_answer_and_wait_rules() {
         metadata: Default::default(),
     };
     let valid = RunResumeFrom::Answer {
+        request_id: None,
         signals: Default::default(),
         output: json!({"feedback":"ok"}),
     };
@@ -300,6 +301,7 @@ async fn answer_preflight_errors_leave_no_successor_or_recovery_mutation() {
         json!({"feedback":"x".repeat(crate::v2_run_ledger::MAX_EVENT_BYTES)}),
     ] {
         let params = resume(Some(RunResumeFrom::Answer {
+            request_id: None,
             signals: Default::default(),
             output,
         }));
@@ -363,6 +365,7 @@ async fn refused_local_answer_preserves_files_owned_by_another_attempt() {
     );
     let (_, _ledger) = suspended_run(&backend, false).await;
     let params = resume(Some(RunResumeFrom::Answer {
+        request_id: None,
         signals: Default::default(),
         output: json!({"feedback": false}),
     }));
@@ -436,7 +439,10 @@ pub(in crate::native_v2_cli::local) async fn assert_local_inbox_reads_do_not_con
         );
         assert!(page.next_after.is_none());
         let show = backend
-            .inbox_show(None, RunStatusParams::new(run.clone()))
+            .inbox_show(
+                None,
+                openengine_cluster_protocol::InboxShowParams::new(run.clone()),
+            )
             .await
             .assert_value();
         assert_eq!(show.state, page.requests[0].state);
@@ -447,6 +453,7 @@ pub(in crate::native_v2_cli::local) async fn assert_local_inbox_reads_do_not_con
                     .inbox_list(
                         None,
                         InboxListParams {
+                            include_request_ids: true,
                             after: None,
                             limit: Some(limit)
                         }
@@ -460,6 +467,7 @@ pub(in crate::native_v2_cli::local) async fn assert_local_inbox_reads_do_not_con
                 .inbox_list(
                     None,
                     InboxListParams {
+                        include_request_ids: true,
                         after: Some(run.clone()),
                         limit: Some(1)
                     }
@@ -550,6 +558,7 @@ async fn file_answer_claims_freeze_replays_and_release_only_before_admission() {
         let original = workspace.join("answer.csv");
         std::fs::write(&original, "accepted answer").assert_value();
         let params = resume(Some(RunResumeFrom::Answer {
+            request_id: None,
             signals: Default::default(),
             output: json!({"file":original}),
         }));
@@ -565,7 +574,7 @@ async fn file_answer_claims_freeze_replays_and_release_only_before_admission() {
             .await
             .assert_value()
             .assert_value();
-        let Some(RequestResolution::Answer { answer }) = &resolution else {
+        let Some(RequestResolution::Answer { answer, .. }) = &resolution else {
             panic!("expected answer")
         };
         let accepted = PathBuf::from(answer.output["file"].as_str().assert_value());
@@ -642,6 +651,7 @@ async fn file_answer_validation_rolls_back_its_own_pin_without_dispatching() {
     std::fs::write(&original, "keep original").assert_value();
     // Exercise the adapter's final validation after it has acquired a file claim.
     let mut resolution = Some(RequestResolution::Answer {
+        request_id: None,
         answer: RequestAnswer {
             signals: Default::default(),
             output: json!({"file":original,"feedback":"x".repeat(crate::v2_run_ledger::MAX_EVENT_BYTES)}),
@@ -702,6 +712,7 @@ async fn file_answer_refusals_preserve_history_and_create_no_successor() {
             "git".into(),
         );
         let params = resume(Some(RunResumeFrom::Answer {
+            request_id: None,
             signals: Default::default(),
             output: json!({"file":{"kind":"staged","runId":"missing-upload","operation":"answer"}}),
         }));
@@ -733,10 +744,14 @@ async fn file_answer_refusals_preserve_history_and_create_no_successor() {
             let error = resolved.assert_error().to_string();
             assert!(error.contains("suspended"), "{state}: {error}");
         }
-        let RunResumeFrom::Answer { signals, output } = params.from.clone().assert_value() else {
+        let RunResumeFrom::Answer {
+            signals, output, ..
+        } = params.from.clone().assert_value()
+        else {
             unreachable!()
         };
         let mut resolution = Some(RequestResolution::Answer {
+            request_id: None,
             answer: RequestAnswer { signals, output },
         });
         let error = backend
@@ -751,7 +766,7 @@ async fn file_answer_refusals_preserve_history_and_create_no_successor() {
         };
         assert!(error.contains(expected), "{state}: {error}");
         backend
-            .release_answer_uploads(&params.run_id, &json!({}))
+            .release_answer_uploads(&params.run_id, None, &json!({}))
             .await
             .assert_value();
         assert_eq!(ledger.get(&params.run_id).await.assert_value(), before);

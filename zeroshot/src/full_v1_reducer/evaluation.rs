@@ -69,6 +69,7 @@ impl<'history> Engine<'history> {
                 traversal,
             ),
             GraphNode::Verifier(verifier) => {
+                let before = self.decisions.len();
                 let status = self.eval_executable(
                     ExecutableSpec {
                         name: &verifier.name,
@@ -83,13 +84,10 @@ impl<'history> Engine<'history> {
                 )?;
                 if verifier.worker.as_str() == crate::native_v2_request::ASK_WORKER_REF
                     && !verifier.artifacts.is_empty()
-                    && self.decisions.iter().any(|decision| {
-                        matches!(decision,
-                        Decision::Dispatch { occurrence, .. } if occurrence.node == verifier.name)
-                    })
+                    && let Some(Decision::Dispatch { execution, .. }) = self.decisions.get(before)
                 {
                     self.decisions.push(Decision::RequestArtifacts {
-                        node: verifier.name.clone(),
+                        execution: *execution,
                         paths: artifact_paths(&verifier.artifacts, context, traversal.item)?,
                     });
                 }

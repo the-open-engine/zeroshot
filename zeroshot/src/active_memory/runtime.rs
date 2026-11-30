@@ -267,6 +267,10 @@ impl RunPostmortem for UnavailableMemory {
 
 #[async_trait]
 impl NodeRunner for MemoryNodeRunner {
+    fn replace_file_inputs(&self, roots: Vec<std::path::PathBuf>) {
+        self.inner.replace_file_inputs(roots);
+    }
+
     fn delivery_hooks(&self) -> Option<Arc<crate::active_memory::hooks::ActiveMemoryHooks>> {
         self.inner.delivery_hooks()
     }

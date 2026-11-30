@@ -165,7 +165,7 @@ fn run_operation_is_local(command: &NativeV2CliCommand) -> Option<bool> {
         | NativeV2CliCommand::Suspend(run)
         | NativeV2CliCommand::DiscardWorkspace(run) => run.target.is_none(),
         NativeV2CliCommand::Resume(command) => command.run.target.is_none(),
-        NativeV2CliCommand::Answer { run, .. } | NativeV2CliCommand::InboxShow(run) => {
+        NativeV2CliCommand::Answer { run, .. } | NativeV2CliCommand::InboxShow(run, _) => {
             run.target.is_none()
         }
         NativeV2CliCommand::InboxList { target, .. } => target.is_none(),

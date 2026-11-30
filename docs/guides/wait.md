@@ -192,8 +192,8 @@ or both fields, a time without an offset and a deadline more than 30 days ahead 
 `refusal` and a log explanation; route that error with a guard or the path fails as `unhandled`.
 The node has one attempt and no instructions or `timeoutMs`.
 
-A wait may appear in sequences, choices and loops, including inside a loop body, but never below
-a parallel or map group. Stack profiles cannot contain waits.
+A wait may appear in sequences, choices, loops, parallel branches and map items. Each timer
+keeps its absolute deadline across suspension. Siblings can run while it waits. Stack profiles cannot contain waits.
 
 Local and direct targets wait in place. Waits use wall time and recheck within one minute after the
 machine sleeps. A host may set an in-place threshold: a longer wait suspends the run at its
@@ -207,14 +207,13 @@ To wait for a person instead of a time, use [Ask a person](ask-a-person.md).
 
 ## Long work over many items
 
-A parallel or mapped group has one checkpoint for the whole outer group, and `suspend` lets that
-group finish first (see [Observe and control runs](observe-and-control.md)). A map over thousands
-of long-lived items is therefore one unit: recovering from the group's entry checkpoint, after a
-crash or with `resume --from-checkpoint`, reruns the whole group, and no item inside it can wait.
-Suspending lets the group finish and resumes after it without repeating completed work.
+A mapped item can wait for its own deadline or request. When every active item is waiting,
+the controller can save a forward continuation. Answering one request or resuming a due timer
+continues that item and preserves work already completed by its siblings.
 
-For work that spans days and many items, keep per-item progress outside the graph and process it
-in small batches:
+The outer group still has one selectable entry checkpoint. Choosing that checkpoint reruns the
+group from its beginning. For jobs that need independent recovery after a crash, you can
+bound how much repeats by processing items in small batches.
 
 - Keep a state ledger with one row per item, its status and when it is next due. A CSV file is
   enough. A long wait for one item becomes a due time in its row.

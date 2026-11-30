@@ -278,7 +278,7 @@ function RunHistoryContent({
     open: !displayedTerminal && (history.isLiveRun || !latest || !history.loadedHead),
     following,
     pendingHandoff,
-    answerable: current && run?.phase === 'suspended',
+    answerable: current && (run?.phase === 'suspended' || run?.phase === 'running'),
     partHref,
   });
   return (
