@@ -108,7 +108,7 @@ fn released(directory: &paths::Directory, run_id: &RunId) -> io::Result<bool> {
 
 /// Pin the complete parent ancestry before deleting an input tree. The final name is
 /// removed relative to that capability, so a redirected lineage cannot select another tree.
-pub(crate) fn remove_input_tree(path: &Path) -> io::Result<()> {
+pub(crate) fn remove_input_tree(path: &Path) -> io::Result<bool> {
     let result = (|| {
         let parent = path
             .parent()
@@ -119,8 +119,8 @@ pub(crate) fn remove_input_tree(path: &Path) -> io::Result<()> {
         paths::Directory::open(parent)?.remove_tree(name)
     })();
     match result {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        result => result,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        result => result.map(|()| true),
     }
 }
 
@@ -600,7 +600,7 @@ impl WorkspaceFiles {
         &self,
         directory: &paths::Directory,
         manifest: &Manifest,
-    ) -> io::Result<()> {
+    ) -> io::Result<Option<PathBuf>> {
         write(
             directory,
             &format!("released-{}", hash(&manifest.run_id)?),
@@ -610,7 +610,8 @@ impl WorkspaceFiles {
             self.host
                 .release(&self.input_access(), &pin(manifest, pointer)?)?;
         }
-        remove_input_tree(&self.input_root(&manifest.owner, &manifest.key)?)
+        let root = self.input_root(&manifest.owner, &manifest.key)?;
+        Ok(remove_input_tree(&root)?.then_some(root))
     }
 
     /// Upload handles are temporary. Accepted inputs have their own immutable private pins.
@@ -622,15 +623,24 @@ impl WorkspaceFiles {
     }
 
     pub fn release_file_input_part(&self, run_id: &RunId) -> io::Result<()> {
-        self.release_input_part(run_id, None)
+        self.release_input_part(run_id, None).map(drop)
     }
 
     /// Rollback never selects another attempt's manifest, including an idempotent replay.
     pub fn release_file_input_claim(&self, claim: &FileInputClaim) -> io::Result<()> {
+        self.release_claim_root(claim).map(drop)
+    }
+
+    /// Return a root only when this exact claim removed the directory.
+    pub(crate) fn release_claim_root(&self, claim: &FileInputClaim) -> io::Result<Option<PathBuf>> {
         self.release_input_part(&claim.run_id, Some(&claim.pin_nonce))
     }
 
-    fn release_input_part(&self, run_id: &RunId, pin_nonce: Option<&str>) -> io::Result<()> {
+    fn release_input_part(
+        &self,
+        run_id: &RunId,
+        pin_nonce: Option<&str>,
+    ) -> io::Result<Option<PathBuf>> {
         let (directory, _lock) = self.lock_input_directory()?;
         let name = format!("run-{}.json", hash(run_id)?);
         match directory.read_file(std::ffi::OsStr::new(&name)) {
@@ -640,11 +650,11 @@ impl WorkspaceFiles {
                     return Err(invalid("input run identity mismatch"));
                 }
                 if pin_nonce.is_some_and(|nonce| nonce != manifest.pin_nonce) {
-                    return Ok(());
+                    return Ok(None);
                 }
                 self.release_input_manifest(&directory, &manifest)
             }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error),
         }
     }

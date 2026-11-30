@@ -362,7 +362,7 @@ impl NativeV2PlatformController {
         if result.is_err()
             && let Some(claim) = claim
         {
-            self.allocator.release_unadmitted_answer(&claim).await;
+            self.allocator.release_live_answer(run_id, &claim).await;
         }
         result.map_err(NativeV2PlatformError::InvalidRequest)
     }

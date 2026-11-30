@@ -324,12 +324,28 @@ impl ProductionCapsuleAllocator {
 }
 
 impl ProductionCapsuleState {
+    // Materialization may fill missing roots. Never recreate a path still leased to this
+    // writer: cleanup must first account for the directory originally handed to it.
+    fn owned_input_roots(&self) -> std::io::Result<std::sync::MutexGuard<'_, BTreeSet<PathBuf>>> {
+        let owned = self
+            .file_inputs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for root in owned.iter() {
+            crate::execution::platform::open_directory(root)?;
+        }
+        Ok(owned)
+    }
+
     fn materialize_inputs(
         &self,
         files: &crate::native_v2_files::WorkspaceFiles,
         process_pool: HostedProcessPool,
         restart: bool,
     ) -> Result<Vec<PathBuf>, CapsuleAllocationUnavailable> {
+        let mut owned = self
+            .owned_input_roots()
+            .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
         let owner = &self.file_input_owner;
         let roots = files
             .materialize_file_inputs(owner, restart)
@@ -348,10 +364,6 @@ impl ProductionCapsuleState {
             std::fs::set_permissions(location, std::fs::Permissions::from_mode(0o755))
                 .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
         }
-        let mut owned = self
-            .file_inputs
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
         for root in &roots {
             // Take cleanup responsibility before changing any ownership.
             if owned.insert(root.clone()) {
@@ -364,15 +376,10 @@ impl ProductionCapsuleState {
     pub(super) fn reclaim_file_inputs(&self) -> Result<(), CapsuleCleanupUnavailable> {
         // This runs after process cleanup and before releasing the numeric identity lease,
         // including when allocation failed after transferring only some of the roots.
-        for root in self
-            .file_inputs
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .iter()
-        {
-            if !root.try_exists().map_err(|_| CapsuleCleanupUnavailable)? {
-                continue;
-            }
+        let owned = self
+            .owned_input_roots()
+            .map_err(|_| CapsuleCleanupUnavailable)?;
+        for root in owned.iter() {
             transfer_workspace_ownership(root, 0, 0).map_err(|_| CapsuleCleanupUnavailable)?;
             crate::execution::platform::private_directory(root)
                 .map_err(|_| CapsuleCleanupUnavailable)?;

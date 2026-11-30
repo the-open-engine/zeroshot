@@ -2770,6 +2770,8 @@ python -m mkdocs build --strict
   existing checkpoint policy and host-clock, single-successor winner transaction; only the accepted
   answer is normalized into successor history. Failures/suspension/local checkpoint discard retain
   inputs; success, final recovery disposal and confirmed admission refusals release only their owners.
+  Hosted cleanup retains the writer UID lease while any transferred input directory is missing.
+  A refused live answer clears its tracked directory only after the matching claim actually removes it.
   Input deletion uses validated parent directory capabilities, including on checkpoint replacement;
   redirected lineage/data ancestors cannot select external files. Confined deletion restores directory
   read/write/search permissions (Windows read-only attributes) before enumeration through confined

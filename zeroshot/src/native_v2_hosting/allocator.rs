@@ -787,6 +787,27 @@ impl CapsuleAllocator for ProductionCapsuleAllocator {
         self.release_refused_answer(claim);
     }
 
+    async fn release_live_answer(
+        &self,
+        part: &RunId,
+        claim: &crate::native_v2_files::inputs::FileInputClaim,
+    ) {
+        let state = self.active.lock().await.get(part).cloned();
+        let Some(state) = state else {
+            return self.release_refused_answer(claim);
+        };
+        let _turn = state.cleanup_turn.lock().await;
+        if let Some(files) = &self.config.workspace_files
+            && let Ok(Some(root)) = files.release_claim_root(claim)
+        {
+            state
+                .file_inputs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(&root);
+        }
+    }
+
     async fn release_answer_uploads(
         &self,
         schema: &openengine_cluster_protocol::PayloadType,

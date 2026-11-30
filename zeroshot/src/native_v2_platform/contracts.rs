@@ -259,6 +259,15 @@ pub trait CapsuleAllocator: Send + Sync {
     ) {
     }
 
+    /// A refused same-part answer may already have transferred its input root to a live writer.
+    async fn release_live_answer(
+        &self,
+        _part: &RunId,
+        claim: &crate::native_v2_files::inputs::FileInputClaim,
+    ) {
+        self.release_unadmitted_answer(claim).await;
+    }
+
     /// None refuses suspension and wait plans; hosts with remote storage explicitly opt in.
     fn suspension_policy(&self) -> Option<crate::native_v2_wait::WaitPolicy> {
         None

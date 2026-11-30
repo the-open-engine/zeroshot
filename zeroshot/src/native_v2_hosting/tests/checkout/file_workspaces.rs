@@ -328,26 +328,11 @@ async fn hosted_file_inputs_follow_the_physical_capsule_with_a_restored_delivery
         fs::read(accepted.value.as_str().unwrap()).unwrap(),
         b"accepted file"
     );
-    let live = fixture
-        .allocator
-        .accept_answer_files(crate::native_v2_files::inputs::InputAdmission {
-            run_id: &RunId::new("live-answer"),
-            owner: &fixture.run_id,
-            key: &IdempotencyKey::new("live-key").assert_value(),
-            schema: &openengine_cluster_protocol::PayloadType::Filepath,
-            value: &value,
-            local_root: Some(fixture.root.path()),
-        })
-        .await
-        .assert_value();
-    let roots = fixture
-        .allocator
-        .materialize_answer_files(&fixture.run_id)
-        .await
-        .assert_value();
-    let live_path = Path::new(live.value.as_str().unwrap());
-    assert!(roots.iter().any(|root| live_path.starts_with(root)));
-    assert_eq!(fs::read(live_path).unwrap(), b"accepted file");
+    check_refused_live_file(&fixture, capsule.cleanup.as_ref(), &value).await;
+    assert_eq!(
+        fs::read(accepted.value.as_str().unwrap()).unwrap(),
+        b"accepted file"
+    );
     assert!(
         files
             .file_input_roots(&RunId::new("logical-delivery-owner"))
@@ -366,4 +351,57 @@ async fn hosted_file_inputs_follow_the_physical_capsule_with_a_restored_delivery
         .destroy_or_confirm_absent(RunRuntimeExit::Completed)
         .await
         .assert_value();
+}
+
+async fn check_refused_live_file(
+    fixture: &CheckoutFixture,
+    cleanup: &dyn crate::native_v2_platform::CapsuleCleanup,
+    value: &serde_json::Value,
+) {
+    let live = fixture
+        .allocator
+        .accept_answer_files(crate::native_v2_files::inputs::InputAdmission {
+            run_id: &RunId::new("live-answer"),
+            owner: &fixture.run_id,
+            key: &IdempotencyKey::new("live-key").assert_value(),
+            schema: &openengine_cluster_protocol::PayloadType::Filepath,
+            value,
+            local_root: Some(fixture.root.path()),
+        })
+        .await
+        .assert_value();
+    let roots = fixture
+        .allocator
+        .materialize_answer_files(&fixture.run_id)
+        .await
+        .assert_value();
+    let live_path = Path::new(live.value.as_str().unwrap());
+    assert!(roots.iter().any(|root| live_path.starts_with(root)));
+    assert_eq!(fs::read(live_path).unwrap(), b"accepted file");
+    let live_root = live_path.parent().unwrap();
+    let moved = fixture.root.child("missing-live-answer");
+    fs::rename(live_root, &moved).unwrap();
+    assert!(
+        fixture
+            .allocator
+            .materialize_answer_files(&fixture.run_id)
+            .await
+            .is_err()
+    );
+    fixture
+        .allocator
+        .release_live_answer(&fixture.run_id, live.claim.as_ref().unwrap())
+        .await;
+    assert!(
+        cleanup
+            .destroy_or_confirm_absent(RunRuntimeExit::Completed)
+            .await
+            .is_err()
+    );
+    fs::rename(moved, live_root).unwrap();
+    fixture
+        .allocator
+        .release_live_answer(&fixture.run_id, live.claim.as_ref().unwrap())
+        .await;
+    assert!(!live_path.exists());
 }
