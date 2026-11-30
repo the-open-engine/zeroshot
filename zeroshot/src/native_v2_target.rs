@@ -36,6 +36,7 @@ mod authority;
 mod authority_error;
 mod contract;
 mod controller_authority;
+pub mod files;
 mod oecp;
 mod registry;
 mod serve;
@@ -193,6 +194,18 @@ where
     D: TargetOecpDialer,
 {
     type Transport = D::Transport;
+
+    async fn release_staged_uploads(
+        &self,
+        name: &str,
+        uploads: &[zeroshot_engine::native_v2_files::FilePin],
+    ) -> Result<(), NativeV2CliError> {
+        let target = self.target(name)?;
+        self.authority
+            .release_staged_uploads(&target, uploads)
+            .await
+            .map_err(|error| self.authority.redact_error(error).into_cli(&target))
+    }
 
     async fn review_cache_namespace(
         &self,
@@ -477,13 +490,12 @@ where
         let source = request
             .source
             .as_ref()
-            .ok_or_else(|| {
-                NativeV2CliError::Usage(
-                    "named target submission requires a resolved worktree source".to_owned(),
-                )
-            })?
-            .resolved
-            .clone();
+            .map(|source| source.resolved.clone());
+        if source.is_none() && request.intent.workspace.is_none() {
+            return Err(NativeV2CliError::Usage(
+                "named target submission requires a resolved worktree source".into(),
+            ));
+        }
         let recovery_requirements =
             self.record_initial_recovery_authorization(&target, &request)?;
         let receipt = if let Some(profile) = request.profile {
@@ -493,6 +505,7 @@ where
                 environment: request.intent.environment,
                 title: request.intent.title,
                 initial_input: request.intent.initial_input,
+                workspace: request.intent.workspace,
                 source,
                 context_sources: request.context_sources,
                 submission_key: request.intent.submission_key,
@@ -513,7 +526,8 @@ where
                     initial_input: request.intent.initial_input,
                     runtime: request.intent.runtime,
                     environment: request.intent.environment,
-                    source: Some(source),
+                    source,
+                    workspace: request.intent.workspace,
                     context_sources: request.context_sources,
                     submission_key: request.intent.submission_key,
                 },
@@ -674,6 +688,7 @@ where
             .await?;
         let fixed = openengine_cluster_client::ClusterClient::new(transport.as_ref())
             .run_resume_requirements(openengine_cluster_protocol::RunResumeRequirementsParams {
+                part_id: Some(run_id.clone()),
                 run_id: run_id.clone(),
                 runtime: runtime.clone(),
             })
@@ -738,11 +753,11 @@ where
         let target = self.direct_recovery_target(name)?;
         let mut trusted = self
             .registry
-            .recovery_authorization_with_source(&target.id, &params.run_id)
+            .recovery_authorization_with_source(&target.id, &params.part_id)
             .map_err(cli_target_error)?;
         if let Some(runtime) = &params.runtime {
             trusted.connections = self
-                .replacement_workspace_recovery_requirements(name, &params.run_id, runtime)
+                .replacement_workspace_recovery_requirements(name, &params.part_id, runtime)
                 .await?;
         }
         if params.connection_resolver.is_some()

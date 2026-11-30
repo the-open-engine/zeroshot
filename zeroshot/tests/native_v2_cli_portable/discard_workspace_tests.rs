@@ -10,7 +10,7 @@ use super::{Fixture, success};
 fn receipt(output: &std::process::Output) -> String {
     let value: Value =
         serde_json::from_slice(output.stdout.split(|b| *b == b'\n').next().unwrap()).unwrap();
-    value["runId"].as_str().unwrap().to_owned()
+    value["currentPartId"].as_str().unwrap().to_owned()
 }
 
 fn finished(fixture: &Fixture, id: &str) {
@@ -19,6 +19,12 @@ fn finished(fixture: &Fixture, id: &str) {
         assert!(Instant::now() < deadline, "controller did not finish");
         std::thread::sleep(Duration::from_millis(30));
     }
+}
+
+fn assert_no_checkpoints(fixture: &Fixture, run: &str, part: &str) {
+    let result = fixture.json(&["checkpoints", run, "--part", part]);
+    assert_eq!(result["partId"], part);
+    assert!(result["checkpoints"].as_array().unwrap().is_empty());
 }
 
 fn assert_discard_refused(fixture: &Fixture, id: &str, message: &str) {
@@ -96,7 +102,7 @@ fn tree(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
 }
 
 #[test]
-fn local_discard_frees_failed_lineage_preserves_checkout_and_allows_plain_resume() {
+fn local_discard_frees_failed_lineage_preserves_checkout_and_allows_explicit_restart() {
     let fixture = Fixture::new().outside_workspace();
     fs::write(
         fixture.workspace.join(".git/info/exclude"),
@@ -113,7 +119,7 @@ fn local_discard_frees_failed_lineage_preserves_checkout_and_allows_plain_resume
         .as_str()
         .unwrap();
     let next = fixture
-        .command(&["resume", &original])
+        .command(&["resume", &original, "--restart"])
         .env("FIXTURE_MODE", "fail")
         .output()
         .unwrap();
@@ -131,7 +137,8 @@ fn local_discard_frees_failed_lineage_preserves_checkout_and_allows_plain_resume
     fs::write(fixture.workspace.join(".env"), "new ignored bytes").unwrap();
     fs::write(fixture.workspace.join("seed"), "live checkout edits").unwrap();
     let before = tree(&fixture.workspace);
-    let statuses = [&original, &successor].map(|id| fixture.json(&["status", id]));
+    let statuses =
+        [&original, &successor].map(|id| fixture.json(&["status", &original, "--part", id]));
     let listing = fixture.json(&["list"]);
     let logs = fixture.command(&["logs", &original]).output().unwrap();
     assert_eq!(
@@ -141,13 +148,9 @@ fn local_discard_frees_failed_lineage_preserves_checkout_and_allows_plain_resume
     assert!(!repository.join("repository").exists());
     assert_eq!(tree(&fixture.workspace), before);
     for (id, status) in [&original, &successor].into_iter().zip(statuses) {
-        assert_eq!(fixture.json(&["status", id]), status);
-        assert!(
-            fixture.json(&["checkpoints", id])["checkpoints"]
-                .as_array()
-                .unwrap()
-                .is_empty()
-        );
+        assert_eq!(status["partId"], id.as_str());
+        assert_eq!(fixture.json(&["status", &original, "--part", id]), status);
+        assert_no_checkpoints(&fixture, &original, id);
         assert!(
             fixture
                 .root
@@ -177,13 +180,13 @@ fn local_discard_frees_failed_lineage_preserves_checkout_and_allows_plain_resume
             .unwrap();
         assert!(!output.status.success());
         assert!(
-            String::from_utf8_lossy(&output.stderr).contains("no checkpoints"),
+            String::from_utf8_lossy(&output.stderr).contains("checkpoints"),
             "{output:?}"
         );
         assert_eq!(tree(&fixture.workspace), before);
     }
     let resumed = fixture
-        .command(&["resume", &successor])
+        .command(&["resume", &successor, "--restart"])
         .env("FIXTURE_MODE", "finish")
         .output()
         .unwrap();
@@ -216,7 +219,7 @@ fn local_discard_refuses_a_running_successor_and_never_checkpointed_runs_are_noo
     let failed = fixture.run("fail", false);
     let original = receipt(&failed);
     let next = fixture
-        .command(&["resume", &original])
+        .command(&["resume", &original, "--restart"])
         .env("FIXTURE_MODE", "block")
         .output()
         .unwrap();
@@ -340,7 +343,7 @@ fn local_discard_preserves_request_continuations_without_new_checkpoints() {
     );
     assert_eq!(tree(&fixture.workspace), before);
     let resumed = fixture
-        .command(&["resume", &failed])
+        .command(&["resume", &failed, "--restart"])
         .env("FIXTURE_MODE", "finish")
         .output()
         .unwrap();
@@ -362,7 +365,7 @@ fn local_discard_preserves_request_continuations_without_new_checkpoints() {
     let answered = answer(&next, "finish");
     finished(&fixture, &answered);
     let resumed = fixture
-        .command(&["resume", &answered])
+        .command(&["resume", &answered, "--restart"])
         .env("FIXTURE_MODE", "finish")
         .output()
         .unwrap();
@@ -370,12 +373,7 @@ fn local_discard_preserves_request_continuations_without_new_checkpoints() {
     let final_id = receipt(&resumed);
     finished(&fixture, &final_id);
     for id in [&original, &failed, &next, &answered, &final_id] {
-        assert!(
-            fixture.json(&["checkpoints", id])["checkpoints"]
-                .as_array()
-                .unwrap()
-                .is_empty()
-        );
+        assert_no_checkpoints(&fixture, &original, id);
         assert_eq!(fixture.json(&["discard-workspace", id])["discarded"], false);
     }
     assert_eq!(
@@ -438,16 +436,11 @@ fn local_discard_reconciles_the_restore_marker_left_by_an_interrupted_launcher()
     assert!(recovery.get("pendingRestore").is_none());
     assert_eq!(recovery["successorRunId"], successor);
     for id in [&original, &successor] {
-        assert!(
-            fixture.json(&["checkpoints", id])["checkpoints"]
-                .as_array()
-                .unwrap()
-                .is_empty()
-        );
+        assert_no_checkpoints(&fixture, &original, id);
         assert_eq!(fixture.json(&["discard-workspace", id])["discarded"], false);
     }
     let resumed = fixture
-        .command(&["resume", &successor])
+        .command(&["resume", &successor, "--restart"])
         .env("FIXTURE_MODE", "finish")
         .output()
         .unwrap();

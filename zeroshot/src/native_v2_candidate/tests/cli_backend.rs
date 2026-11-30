@@ -63,6 +63,7 @@ impl NativeV2CliBackend for InProcessCliBackend {
         let params = RunSubmitParams {
             run_id,
             submission: RunSubmission {
+                workspace: None,
                 context_sources: Vec::new(),
                 environment: intent.environment,
                 title: intent.title,
@@ -91,6 +92,7 @@ impl NativeV2CliBackend for InProcessCliBackend {
             .submit_with_exact_environment(params, environment)
             .await
             .map(|receipt| RunSubmitResult {
+                current_part_id: receipt.run_id.clone(),
                 run_id: receipt.run_id,
             })
             .map_err(cli_protocol_error)

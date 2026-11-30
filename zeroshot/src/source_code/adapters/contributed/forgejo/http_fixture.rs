@@ -1,47 +1,47 @@
-//! Minimal loopback-only HTTP fixture; no production endpoint override is exposed.
-use std::sync::Arc;
-use reqwest::{Method, StatusCode, Url, header::HeaderMap};
+//! Test-only loopback HTTP fixture. No production endpoint override is exposed.
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
+
+use reqwest::{Method, StatusCode, header::HeaderMap};
 use serde::Serialize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::task::JoinHandle;
 
+#[derive(Clone, Debug)]
 pub(super) struct Request {
     pub method: Method,
-    pub uri: Url,
+    pub uri: String,
     pub headers: HeaderMap,
     pub body: Vec<u8>,
 }
 
+#[derive(Debug)]
 pub(super) struct Response {
     status: StatusCode,
     body: Vec<u8>,
     headers: Vec<(String, String)>,
-    disconnect: bool,
 }
 
 impl Response {
-    pub(super) fn replace_origin(mut self, origin: &str) -> Self {
-        self.body = String::from_utf8(self.body)
-            .unwrap()
-            .replace(super::ORIGIN, origin)
-            .into_bytes();
-        self
-    }
-    pub(super) fn raw(body: Vec<u8>) -> Self {
+    pub(super) fn status(status: StatusCode) -> Self {
         Self {
-            status: StatusCode::OK,
-            body,
+            status,
+            body: Vec::new(),
             headers: Vec::new(),
-            disconnect: false,
         }
     }
 
-    pub(super) fn disconnected() -> Self {
+    pub(super) fn json<T: Serialize>(value: T) -> Self {
         Self {
             status: StatusCode::OK,
-            body: Vec::new(),
+            body: serde_json::to_vec(&value).unwrap(),
             headers: Vec::new(),
-            disconnect: true,
         }
+    }
+
+    pub(super) fn with_body(mut self, body: impl Into<Vec<u8>>) -> Self {
+        self.body = body.into();
+        self
     }
 
     pub(super) fn header(mut self, name: &str, value: &str) -> Self {
@@ -51,46 +51,60 @@ impl Response {
     }
 }
 
-pub(super) trait IntoResponse {
-    fn into_response(self) -> Response;
+pub(super) struct Fixture {
+    endpoint: String,
+    pending: Arc<Mutex<VecDeque<Response>>>,
+    requests: Arc<Mutex<Vec<Request>>>,
+    server: JoinHandle<()>,
 }
 
-pub(super) struct Json<T>(pub T);
-
-impl<T: Serialize> IntoResponse for Json<T> {
-    fn into_response(self) -> Response {
-        Response {
-            status: StatusCode::OK,
-            disconnect: false,
-            headers: Vec::new(),
-            body: serde_json::to_vec(&self.0).unwrap(),
+impl Fixture {
+    pub(super) async fn new() -> Self {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let pending = Arc::new(Mutex::new(VecDeque::new()));
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let handler = {
+            let pending = Arc::clone(&pending);
+            let requests = Arc::clone(&requests);
+            move |request: Request| {
+                requests.lock().unwrap().push(request.clone());
+                pending
+                    .lock()
+                    .unwrap()
+                    .pop_front()
+                    .unwrap_or_else(|| Response::status(StatusCode::NOT_FOUND))
+            }
+        };
+        Self {
+            endpoint,
+            pending,
+            requests,
+            server: tokio::spawn(serve(listener, handler)),
         }
+    }
+
+    pub(super) fn queue(&self, response: Response) -> &Self {
+        self.pending.lock().unwrap().push_back(response);
+        self
+    }
+
+    pub(super) fn endpoint(&self) -> String {
+        self.endpoint.clone()
+    }
+
+    pub(super) fn requests(&self) -> Vec<Request> {
+        self.requests.lock().unwrap().clone()
     }
 }
 
-impl IntoResponse for StatusCode {
-    fn into_response(self) -> Response {
-        Response {
-            status: self,
-            disconnect: false,
-            headers: Vec::new(),
-            body: Vec::new(),
-        }
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        self.server.abort();
     }
 }
 
-impl<T: Serialize> IntoResponse for (StatusCode, Json<T>) {
-    fn into_response(self) -> Response {
-        Response {
-            status: self.0,
-            disconnect: false,
-            headers: Vec::new(),
-            body: serde_json::to_vec(&self.1.0).unwrap(),
-        }
-    }
-}
-
-pub(super) async fn serve(
+async fn serve(
     listener: tokio::net::TcpListener,
     handler: impl Fn(Request) -> Response + Send + Sync + 'static,
 ) {
@@ -99,44 +113,18 @@ pub(super) async fn serve(
         let Ok((stream, _)) = listener.accept().await else {
             return;
         };
-        let handler = handler.clone();
+        let handler = Arc::clone(&handler);
         tokio::spawn(async move {
             respond(stream, handler).await;
         });
     }
 }
 
-pub(super) async fn serve_tls(
-    listener: tokio::net::TcpListener,
-    acceptor: tokio_rustls::TlsAcceptor,
-    handler: impl Fn(Request) -> Response + Send + Sync + 'static,
-) {
-    let handler = Arc::new(handler);
-    loop {
-        let Ok((stream, _)) = listener.accept().await else {
-            return;
-        };
-        let handler = handler.clone();
-        let acceptor = acceptor.clone();
-        tokio::spawn(async move {
-            if let Ok(stream) = acceptor.accept(stream).await {
-                respond(stream, handler).await;
-            }
-        });
-    }
-}
-
-async fn respond<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
-    mut stream: S,
-    handler: Arc<impl Fn(Request) -> Response>,
-) {
-    let response = match read(&mut stream).await {
-        Some(request) => handler(request),
-        None => StatusCode::BAD_REQUEST.into_response(),
-    };
-    if response.disconnect {
+async fn respond(mut stream: tokio::net::TcpStream, handler: Arc<impl Fn(Request) -> Response>) {
+    let Some(request) = read(&mut stream).await else {
         return;
-    }
+    };
+    let response = handler(request);
     let extras = response
         .headers
         .iter()
@@ -151,9 +139,10 @@ async fn respond<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
         // A bounded client may intentionally stop reading an oversized fixture response.
         let _ = stream.write_all(&response.body).await;
     }
+    let _ = stream.shutdown().await;
 }
 
-async fn read(stream: &mut (impl tokio::io::AsyncRead + Unpin)) -> Option<Request> {
+async fn read(stream: &mut tokio::net::TcpStream) -> Option<Request> {
     let mut bytes = Vec::new();
     let boundary = read_header(stream, &mut bytes).await?;
     let header = std::str::from_utf8(&bytes[..boundary]).ok()?;
@@ -174,11 +163,11 @@ async fn read(stream: &mut (impl tokio::io::AsyncRead + Unpin)) -> Option<Reques
     })
 }
 
-fn parse_header(header: &str) -> Option<(Method, Url, HeaderMap, usize)> {
+fn parse_header(header: &str) -> Option<(Method, String, HeaderMap, usize)> {
     let mut lines = header.split("\r\n");
     let mut request = lines.next()?.split_whitespace();
     let method = request.next()?.parse().ok()?;
-    let uri = Url::parse(&format!("http://127.0.0.1{}", request.next()?)).ok()?;
+    let uri = request.next()?.to_owned();
     let mut headers = HeaderMap::new();
     for line in lines.filter(|line| !line.is_empty()) {
         let (name, value) = line.split_once(':')?;
@@ -193,10 +182,7 @@ fn parse_header(header: &str) -> Option<(Method, Url, HeaderMap, usize)> {
     (length <= 2 * 1024 * 1024).then_some((method, uri, headers, length))
 }
 
-async fn read_header(
-    stream: &mut (impl tokio::io::AsyncRead + Unpin),
-    bytes: &mut Vec<u8>,
-) -> Option<usize> {
+async fn read_header(stream: &mut tokio::net::TcpStream, bytes: &mut Vec<u8>) -> Option<usize> {
     loop {
         let mut chunk = [0_u8; 4096];
         let count = stream.read(&mut chunk).await.ok()?;

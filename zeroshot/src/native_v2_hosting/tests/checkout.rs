@@ -1,6 +1,7 @@
 mod context;
 mod conversations;
 mod delivery_recovery;
+mod file_workspaces;
 mod workspace_storage;
 
 use std::sync::Arc;
@@ -170,6 +171,7 @@ exec /usr/bin/git "$@"
     async fn checkpoints(&self, run_id: &RunId) -> RunCheckpointsResult {
         self.allocator
             .checkpoints(RunCheckpointsParams {
+                part_id: None,
                 run_id: run_id.clone(),
                 after: None,
                 limit: None,

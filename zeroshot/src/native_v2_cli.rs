@@ -59,6 +59,8 @@ pub use diagnostic::{ERROR_FORMAT_ENV, JSON_ERROR_FORMAT, NativeV2CliDiagnostic}
 #[path = "native_v2_cli/parser.rs"]
 mod parser;
 
+pub mod files;
+pub use files::{FileCommand, FileCommandTransfer};
 mod delegations;
 mod profiles;
 pub use delegations::{DelegationAction, DelegationCommand, DelegationResult};
@@ -178,6 +180,7 @@ pub struct RunCommand {
     pub submission_key: Option<IdempotencyKey>,
     /// Send the caller's `GH_TOKEN` with a named-target submission.
     pub forward_github_token: bool,
+    pub workspace: Option<openengine_cluster_protocol::RunWorkspace>,
 }
 
 /// Explicit instance selection for a credential-free Git remote.
@@ -329,6 +332,7 @@ pub enum RunGraph {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RunSelector {
+    pub part_id: Option<openengine_cluster_protocol::RunId>,
     pub controller: local::LocalControllerMode,
     pub target: Option<String>,
     pub run_id: openengine_cluster_protocol::RunId,
@@ -346,6 +350,8 @@ pub struct RunResumeCommand {
     pub runtime: Option<RunRuntime>,
     pub run: RunSelector,
     pub from: Option<RunResumeFrom>,
+    /// Preserve API omission semantics for SDK callers instead of the CLI checkpoint default.
+    pub api_default: bool,
     /// Allow a local resume to replace the user-owned checkout with a checkpoint snapshot.
     pub discard_workspace_changes: bool,
     /// Send the caller's `GH_TOKEN` with a named-target resume.
@@ -379,6 +385,7 @@ pub struct RunCheckpointsCommand {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RunWatchCommand {
+    pub follow: bool,
     pub run: RunSelector,
     pub after: Option<Cursor>,
 }
@@ -392,6 +399,7 @@ pub struct RunLogsCommand {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum NativeV2CliCommand {
+    File(FileCommand),
     Memory(MemoryCommand),
     Help(String),
     Version,
@@ -996,6 +1004,14 @@ pub trait NativeV2CliBackend: Send + Sync {
     }
 
     async fn validate_request_ask(&self, _target: Option<&str>) -> Result<(), NativeV2CliError> {
+        Ok(())
+    }
+    /// Reclaim staged selections when CLI answer preflight refuses before resume dispatch.
+    async fn release_rejected_answer_uploads(
+        &self,
+        _run: &RunSelector,
+        _output: &serde_json::Value,
+    ) -> Result<(), NativeV2CliError> {
         Ok(())
     }
     async fn inbox_list(

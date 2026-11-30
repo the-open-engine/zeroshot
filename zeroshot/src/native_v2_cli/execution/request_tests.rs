@@ -19,6 +19,9 @@ struct RequestBackend {
     resolution: Mutex<Option<RequestResolution>>,
     refusal: Option<&'static str>,
     successor: Option<&'static str>,
+    head_parts: Vec<RunId>,
+    status_reads: Mutex<Vec<RunStatusParams>>,
+    rejected_answers: Mutex<Vec<(RunSelector, serde_json::Value)>>,
 }
 
 impl RequestBackend {
@@ -43,6 +46,9 @@ impl RequestBackend {
             resolution: Mutex::default(),
             refusal: None,
             successor: None,
+            head_parts: Default::default(),
+            status_reads: Mutex::default(),
+            rejected_answers: Mutex::default(),
         }
     }
 }
@@ -105,12 +111,20 @@ impl NativeV2CliBackend for RequestBackend {
     async fn run_status(
         &self,
         target: Option<&str>,
-        _: RunStatusParams,
+        params: RunStatusParams,
     ) -> Result<CliRunStatusResult, NativeV2CliError> {
         assert_eq!(target, Some("remote"));
+        let mut reads = self.status_reads.lock().expect("status requests");
+        let current = self
+            .head_parts
+            .get(reads.len())
+            .cloned()
+            .unwrap_or_else(|| RunId::new("original"));
+        let selected = params.part_id.clone().unwrap_or_else(|| current.clone());
+        reads.push(params);
         let mut status = serde_json::to_value(&self.suspension).expect("suspension JSON");
         status["phase"] = json!("suspended");
-        let mut status: CliRunStatusResult = serde_json::from_value(json!({"runId":"original", "title":"Request", "size":"host", "atCursor":"v2:1", "status":status})).expect("status");
+        let mut status: CliRunStatusResult = serde_json::from_value(json!({"partId":selected,"currentPartId":current,"runId":"original", "title":"Request", "size":"host", "atCursor":"v2:1", "status":status})).expect("status");
         status.workspace_recovery.successor_run_id = self.successor.map(RunId::new);
         Ok(status)
     }
@@ -149,9 +163,22 @@ impl NativeV2CliBackend for RequestBackend {
             )));
         }
         Ok(openengine_cluster_protocol::RunResumeResult {
-            run_id: params.successor_run_id,
-            resumed_from: params.run_id,
+            current_part_id: params.successor_run_id,
+            run_id: params.run_id,
+            resumed_from: params.part_id,
         })
+    }
+
+    async fn release_rejected_answer_uploads(
+        &self,
+        run: &RunSelector,
+        output: &serde_json::Value,
+    ) -> Result<(), NativeV2CliError> {
+        self.rejected_answers
+            .lock()
+            .expect("rejected answers")
+            .push((run.clone(), output.clone()));
+        Ok(())
     }
 }
 
@@ -165,6 +192,7 @@ async fn answer(
             RunSelector {
                 controller: Default::default(),
                 target: Some("remote".to_owned()),
+                part_id: None,
                 run_id: RunId::new("original"),
             },
             path,
@@ -198,8 +226,12 @@ async fn named_target_request_deadline_uses_controller_clock_and_preserves_valid
             json!({"kind":"answer","signals":{"decision":"approved"},"output":{}})
         );
         let receipt: serde_json::Value = serde_json::from_slice(&output).expect("resume receipt");
-        assert_eq!(receipt["runId"], resumes[0].successor_run_id.as_str());
-        assert_eq!(receipt["resumedFrom"], "original");
+        assert_eq!(receipt["runId"], "original");
+        assert_eq!(
+            receipt["currentPartId"],
+            resumes[0].successor_run_id.as_str()
+        );
+        assert_eq!(receipt["resumedFromPartId"], "original");
         assert!(matches!(
             *backend.resolution.lock().expect("resolution"),
             Some(RequestResolution::Answer { .. })
@@ -315,9 +347,11 @@ async fn default_resume_of_a_request_names_the_successor_before_answer() {
                 run: RunSelector {
                     controller: Default::default(),
                     target: Some("remote".to_owned()),
+                    part_id: None,
                     run_id: RunId::new("original"),
                 },
                 from: None,
+                api_default: false,
                 discard_workspace_changes: false,
                 forward_github_token: false,
             },
@@ -334,5 +368,96 @@ async fn default_resume_of_a_request_names_the_successor_before_answer() {
         assert_eq!(message, expected);
         assert!(backend.resumes.lock().expect("resumes").is_empty());
         assert!(output.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn answer_keeps_the_observed_question_part_if_the_head_changes_before_resume() {
+    let file = tempfile::NamedTempFile::new().expect("answer file");
+    for next_head in ["question-part", "new-part"] {
+        let mut backend = RequestBackend::new(false, false);
+        let RunSuspension::Request { request, .. } = &mut backend.suspension else {
+            panic!("request");
+        };
+        request.output = serde_json::from_value(json!({"kind":"record","fields":{
+            "file":{"required":false,"type":{"kind":"filepath"}}
+        }}))
+        .expect("file schema");
+        let answer_output = if next_head == "question-part" {
+            json!({})
+        } else {
+            json!({"file":{"kind":"staged","runId":"private-upload","operation":"answer"}})
+        };
+        std::fs::write(
+            file.path(),
+            serde_json::to_vec(&json!({"signals":{"decision":"approved"},"output":answer_output}))
+                .expect("answer JSON"),
+        )
+        .expect("write answer");
+        backend.head_parts = [RunId::new("question-part"), RunId::new(next_head)].into();
+        let command = crate::native_v2_cli::parse_native_v2_args(
+            ["answer", "original", "--target", "remote", "--input"]
+                .into_iter()
+                .map(std::ffi::OsString::from)
+                .chain([file.path().as_os_str().to_owned()]),
+        )
+        .expect("answer command");
+        let mut output = Vec::new();
+        let result = execute_native_v2_cli(
+            command,
+            &backend,
+            &mut crate::native_v2_cli::NeverDetach,
+            &mut output,
+        )
+        .await;
+        let reads = backend.status_reads.lock().expect("status reads");
+        assert_eq!(reads.len(), 2);
+        assert_eq!(reads[0], RunStatusParams::new(RunId::new("original")));
+        assert_eq!(reads[1].run_id.as_str(), "original");
+        assert_eq!(
+            reads[1].part_id.as_ref().map(RunId::as_str),
+            Some("question-part")
+        );
+        let resumes = backend.resumes.lock().expect("resume requests");
+        if next_head == "question-part" {
+            assert_eq!(
+                result.expect("single accepted answer"),
+                CliOutcome::Completed
+            );
+            assert_eq!(resumes.len(), 1);
+            assert_eq!(resumes[0].run_id.as_str(), "original");
+            assert_eq!(resumes[0].part_id.as_str(), "question-part");
+            let receipt: serde_json::Value =
+                serde_json::from_slice(&output).expect("answer receipt");
+            assert_eq!(receipt["runId"], "original");
+            assert_eq!(
+                receipt["currentPartId"],
+                resumes[0].successor_run_id.as_str()
+            );
+            assert_eq!(receipt["resumedFromPartId"], "question-part");
+            assert!(
+                backend
+                    .rejected_answers
+                    .lock()
+                    .expect("rejected answers")
+                    .is_empty()
+            );
+        } else {
+            assert!(
+                matches!(result.expect_err("part changed"), NativeV2CliError::Remote {code,details,..}
+                if code == openengine_cluster_protocol::RUN_CONFLICT && details == Some(json!({"currentPartId":"new-part"})))
+            );
+            assert!(output.is_empty());
+            assert!(resumes.is_empty());
+            assert!(backend.resolution.lock().expect("resolution").is_none());
+            let rejected = backend.rejected_answers.lock().expect("rejected answers");
+            assert_eq!(rejected.len(), 1);
+            assert_eq!(rejected[0].0.run_id.as_str(), "original");
+            assert_eq!(
+                rejected[0].0.part_id.as_ref().map(RunId::as_str),
+                Some("question-part")
+            );
+            assert_eq!(rejected[0].1, answer_output);
+        }
     }
 }

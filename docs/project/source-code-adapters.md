@@ -5,7 +5,8 @@ description: 'Understand local folders, Git transport and forge delivery as sepa
 # Source-code adapters
 
 Local folders, Git transport, and forge delivery are separate concerns. A local graph without
-delivery needs no source identity. Contained runs require an exact Git source. The existing push,
+delivery needs no source identity. Contained repository runs require an exact Git source;
+explicit [workspace runs](../concepts/execution.md#file-workspaces) use pinned files instead. The existing push,
 PR, and merge nodes keep their receipt, repair, cancellation, and recovery behavior across providers.
 
 | Operation                                    | Required implementation  |
@@ -45,6 +46,13 @@ Adding a forge needs no new delivery node family or closed forge enum. Embedders
 `SourceCodeProviderRegistry` and use registry-aware admission. The contribution acceptance test
 admits an opaque nested repository and review ID, uses its own token field and credential refresh,
 and drives the existing PR and merge nodes through the supervisor and ledger.
+
+### Contributed adapters
+
+`source.forgejo` is a contributed adapter under
+`zeroshot/src/source_code/adapters/contributed/forgejo/`. It registers without effects and gets a
+delivery authority only when the run selects `source.forgejo` and a Git transport is admitted. Its
+capabilities are `Read`, `Push`, `PullRequest`, `Checks`, `Merge`.
 
 ## Target reconciliation
 

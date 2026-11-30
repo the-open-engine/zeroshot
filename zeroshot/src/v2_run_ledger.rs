@@ -33,6 +33,7 @@ mod storage_failure;
 
 pub use storage_failure::SqliteStorageError;
 
+pub use state::merge_usage;
 pub(crate) use state::validate_admitted_run;
 pub(crate) use state::{
     apply_event, apply_stored_event, cursor_for, cursor_sequence, initial_cursor, prepare_event,
@@ -109,11 +110,24 @@ impl RunPhase {
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct PendingRequest {
+    pub suspension: openengine_cluster_protocol::RunSuspension,
+    pub paths: BTreeMap<openengine_cluster_protocol::FieldName, String>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunSnapshot {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub artifacts: openengine_cluster_protocol::PublishedFiles,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_request: Option<PendingRequest>,
     pub run_id: RunId,
     pub title: RunTitle,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<ResolvedSource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<openengine_cluster_protocol::RunWorkspace>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub context_sources: Vec<ResolvedSource>,
     pub size: RunSize,
@@ -134,6 +148,8 @@ pub struct RunSnapshot {
     /// This does not make the run terminal: cleanup and any auxiliary usage still precede that.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub primary_graph: Option<PrimaryGraphCompletion>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal_recorded_at: Option<UnixTimestampMillis>,
     pub terminal: Option<TerminalResult>,
     pub token_usage: Option<TokenUsage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -193,6 +209,7 @@ impl RunSnapshot {
             admitted.source.clone(),
             size,
         );
+        snapshot.workspace = admitted.workspace.clone();
         snapshot.context_sources = admitted.context_sources.clone();
         Ok(snapshot)
     }
@@ -206,6 +223,7 @@ impl RunSnapshot {
             self.source.clone(),
             self.size.clone(),
         );
+        snapshot.workspace = self.workspace.clone();
         snapshot.context_sources = self.context_sources.clone();
         snapshot
     }
@@ -220,6 +238,7 @@ impl RunSnapshot {
             run_id,
             title,
             source,
+            workspace: None,
             context_sources: Vec::new(),
             size,
             cursor: initial_cursor(),
@@ -231,7 +250,10 @@ impl RunSnapshot {
             execution_seed: Vec::new(),
             node_instance_floor: 0,
             primary_graph: None,
+            artifacts: BTreeMap::new(),
+            pending_request: None,
             terminal: None,
+            terminal_recorded_at: None,
             token_usage: None,
             failure_context: None,
         }
@@ -242,7 +264,7 @@ impl RunSnapshot {
         self.execution_output(execution).cloned()
     }
 
-    fn execution_output(&self, execution: ExecutionId) -> Option<&Value> {
+    pub(crate) fn execution_output(&self, execution: ExecutionId) -> Option<&Value> {
         let outcome = if let Some(node) = self.executions.get(&execution) {
             let NodeState::Completed { outcome, .. } = &node.state else {
                 return None;
@@ -338,6 +360,12 @@ pub enum NodeState {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, tag = "kind", rename_all = "snake_case")]
 pub enum RunEvent {
+    RequestPrepared {
+        pending: PendingRequest,
+    },
+    FinalArtifactsPublished {
+        artifacts: openengine_cluster_protocol::PublishedFiles,
+    },
     /// Used node instances imported independently of checkpoint prerequisites.
     NodeInstancesReserved {
         through: u64,
@@ -504,6 +532,8 @@ pub struct RunSummary {
     #[serde(default)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<ResolvedSource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<openengine_cluster_protocol::RunWorkspace>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub context_sources: Vec<ResolvedSource>,
     pub size: RunSize,
@@ -523,6 +553,7 @@ impl From<&RunSnapshot> for RunSummary {
             run_id: snapshot.run_id.clone(),
             title: snapshot.title.clone(),
             source: snapshot.source.clone(),
+            workspace: snapshot.workspace.clone(),
             context_sources: snapshot.context_sources.clone(),
             size: snapshot.size.clone(),
             cursor: snapshot.cursor.clone(),

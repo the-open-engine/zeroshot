@@ -53,8 +53,8 @@ impl HostedWorkspaceStorage for ExternalStorage {
             vector_seed: self.vectors.clone(),
             comment_publications: self.comment_publications.clone(),
             checkpoints: if request.workspace_checkpoints {
-                Arc::new(ResticCheckpointStore::with_program(
-                    ResticCheckpointStoreTestConfig {
+                Arc::new(
+                    ResticCheckpointStore::with_program(ResticCheckpointStoreTestConfig {
                         directory: request.checkpoint_directory.to_owned(),
                         repository: request.checkpoint_directory.join("repository"),
                         workspace: request.workspace.to_owned(),
@@ -65,8 +65,9 @@ impl HostedWorkspaceStorage for ExternalStorage {
                                     std::io::Error::other("workspace has no parent")
                                 })?,
                             )?,
-                    },
-                ))
+                    })
+                    .with_file_inputs(request.file_inputs.to_vec()),
+                )
             } else {
                 Arc::new(
                     crate::native_v2_supervisor::checkpoints::DeliveryCheckpointStore::new(
@@ -448,7 +449,7 @@ async fn owned_storage_is_opt_in_and_returns_the_successors_exact_vector_record(
     let capsule = fixture.allocate().await.assert_value();
     assert_eq!(capsule.vector_seed[0], vector);
     assert!(
-        matches!(&capsule.vector_seed[1].content, RunVectorContent::Continuation {resumed_from} if resumed_from == &predecessor)
+        matches!(&capsule.vector_seed[1].content, RunVectorContent::Continuation {resumed_from, ..} if resumed_from == &predecessor)
     );
     capsule
         .cleanup

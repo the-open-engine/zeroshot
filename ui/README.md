@@ -123,7 +123,18 @@ The history endpoints are `GET /ui/api/runs`, `GET /ui/api/runs/{id}`,
 These are the local browser BFF routes. A selected target is read server-side through its discovered
 `zeroshot.run-history/v1` list/detail/page templates; target URLs and authorization are not browser
 contracts.
-Omit `after` to begin. SSE resumes from `Last-Event-ID` and closes after the terminal cursor drains.
+The list shows each confirmed run once, ordered by its original submission. Detail accepts any
+member ID and returns the original `runId`, the live `currentPartId`, and `parts` in execution order.
+History pages read one part at a time. Pass their opaque `nextCursor` to continue, including after
+an empty page. An event's `runCursor` bookmarks its exact position across parts. The browser
+shows work once, records pauses and resumptions in Steps, and reconstructs each part's graph from
+its own checkpoint. The timeline position selects the runtime shown in the graph inspector.
+
+Omit `after` to begin. SSE resumes from `Last-Event-ID`, stays open through suspension, and closes
+once the current part's terminal history drains. Add `?partId=ID` to detail, history, or events for
+one part's native cursors, events, and status. These responses include the selected `partId` and
+the logical run and current-part IDs. The standalone viewer uses the root URL throughout live
+follow. A paused replay keeps its recorded position as new parts arrive.
 
 ## Platform integration
 
@@ -244,6 +255,47 @@ This metadata describes retained observation; current run termination remains se
 A `finished` run can still follow `active` or `collecting` observation. Completion closes the stream
 only after `page.complete` drains the observed head. Platform retains these execution cursors and native
 control records across archive handoff; Platform status cursors never enter graph playback.
+
+## File capabilities
+
+Graph `filepath` fields, literal/bound request and final `artifacts`, and environment `seeds`
+round-trip through the shared editors. Seeds are target selections
+`{address: {scope: {kind: "user" | "org"}, path}, member}`. The consuming host maps environment
+seeds into `submission.workspace.seeds`, applying target authorization at submission. They do not
+belong in `runtime.environment`. The host owns launch and file selection.
+
+Embedded `init` may advertise:
+
+```json
+{
+  "files": {
+    "kind": "openengine.workspace-files/v1",
+    "requestAttachments": true,
+    "inspect": true,
+    "download": true
+  }
+}
+```
+
+All flags are optional; absent/unknown capabilities leave existing viewers working. Advertise
+each only when implemented. `requestAttachments` enables an independent same-origin
+`GET runs/{encodedRunId}/requests/{encodedRequestId}/files` below `apiBase`, returning
+`{artifacts: {NAME: PublishedFile}}`. The host must require request-read authority here;
+ordinary status/history never exposes request attachment metadata. Final publications come from
+the selected part definition's `metadata.artifacts` under run-read authority.
+
+An inspect/download button sends `file_action` through the existing exact-parent/origin bridge.
+The normal workspace/document/generation/request envelope carries a separate `selection` object:
+`{runId, requestId?, name, file, action: "inspect" | "download"}`. Its optional request ID identifies
+the attachment's request, independently of the envelope request ID. The host verifies the current
+workspace/document, reauthorizes that publication, and delivers the download or sandboxed preview.
+Paths and references do not grant access; the bridge never infers a URL or reads file bytes.
+
+Direct React consumers can instead supply `RunHistoryReader.files` with optional
+`attachments(runId, requestId, signal)`, advertised `actions`, and `open(selection)`. Readers with
+only detail/history access leave it unset. Standalone local/direct viewers display final metadata
+and CLI/SDK retrieval hints. `kind: "managed"` identifies retained bytes on the named target and
+producing part; `kind: "local"` identifies a live local root/path whose contents may change.
 
 ## Verification
 

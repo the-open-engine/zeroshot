@@ -98,9 +98,7 @@ async fn durable_terminal_wins_over_stale_runtime_failure() {
     // The source still has its old fallback; the UI must prefer the durable terminal regardless.
     assert!(matches!(
         observations
-            .status(RunStatusParams {
-                run_id: fixture.id.clone()
-            })
+            .status(RunStatusParams::new(fixture.id.clone()))
             .await
             .assert_value()
             .status,
@@ -358,9 +356,7 @@ async fn failure_observation_requires_exact_run_canonical_cursor_and_reserved_re
         .assert_value()
         .snapshot;
     let valid = observations
-        .status(RunStatusParams {
-            run_id: fixture.id.clone(),
-        })
+        .status(RunStatusParams::new(fixture.id.clone()))
         .await
         .assert_value();
     assert!(confirmed_failure(&snapshot, valid.clone()).is_some());
@@ -480,9 +476,7 @@ mod local {
             .assert_value()
             .snapshot;
         let status = observations
-            .status(RunStatusParams {
-                run_id: fixture.id.clone(),
-            })
+            .status(RunStatusParams::new(fixture.id.clone()))
             .await
             .assert_value();
         let directory = SocketDirectory::new();
@@ -572,6 +566,67 @@ mod local {
             directory.assert_no_observer(&fixture.id);
         }
     }
+}
+
+#[tokio::test]
+async fn request_attachments_stay_out_of_run_history_lists_pages_and_sse() {
+    let fixture = Fixture::new().await;
+    let suspension = serde_json::from_value(json!({
+        "reason":"request", "node":"worker", "createdAt":1,
+        "request":{"id":"question", "text":"Approve?", "signals":{"decision":["approved","rejected"]},
+            "output":{"kind":"record","fields":{}}, "expiresAt":1000,
+            "artifacts":{"report":{"kind":"local","root":"/private-request-root","path":"report"}}}
+    })).assert_value();
+    fixture
+        .ledger
+        .append(
+            &fixture.id,
+            vec![RunEvent::RunStarted, RunEvent::Suspended { suspension }],
+        )
+        .await
+        .assert_value();
+    let target = NativeRunHistory::target(
+        fixture.root.join("runs").join(fixture.id.as_str()),
+        fixture.observations(),
+    );
+    for source in [&fixture.service, &target] {
+        let definition = source.detail(&fixture.id).await.assert_value();
+        let list = source.list(None).await.assert_value();
+        let page = source.page(&fixture.id, None).await.assert_value();
+        for value in [&definition, &list, &page] {
+            assert!(!value.to_string().contains("private-request-root"));
+            assert!(!value.to_string().contains("\"artifacts\""));
+        }
+        assert_eq!(definition["suspension"]["request"]["text"], "Approve?");
+        assert_eq!(list["runs"][0]["suspension"], definition["suspension"]);
+    }
+    let (authority, task) = serve_local_ui(&fixture).await;
+    let mut response = reqwest::Client::new()
+        .get(format!(
+            "http://{authority}/ui/api/runs/{}/events",
+            fixture.id.as_str()
+        ))
+        .send()
+        .await
+        .assert_value();
+    assert_eq!(response.status(), StatusCode::OK);
+    // The stream stays open for an answer. Read the complete initial SSE event.
+    let body = tokio::time::timeout(Duration::from_secs(2), async {
+        let mut bytes = Vec::new();
+        while !bytes.windows(2).any(|pair| pair == b"\n\n") {
+            let chunk = response.chunk().await.assert_value().assert_value();
+            bytes.extend_from_slice(&chunk);
+        }
+        String::from_utf8(bytes).assert_value()
+    })
+    .await
+    .assert_value();
+    task.abort();
+    assert!(body.contains("event: history"));
+    assert!(body.contains(&format!("id: {}@v2:2\n", fixture.id.as_str())));
+    assert!(body.contains("Approve?"));
+    assert!(!body.contains("private-request-root"));
+    assert!(!body.contains("\"artifacts\""));
 }
 
 #[tokio::test]

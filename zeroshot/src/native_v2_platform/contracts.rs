@@ -80,6 +80,7 @@ pub trait CapsuleCleanup: Send + Sync {
 }
 
 pub struct AllocatedCapsule {
+    pub file_publisher: Option<Arc<dyn crate::native_v2_files::publication::RunFilePublisher>>,
     pub vector_seed: Vec<openengine_cluster_protocol::RunVector>,
     pub checkpoints: Option<Arc<dyn crate::native_v2_supervisor::checkpoints::RunCheckpointStore>>,
     pub execution_seed: Vec<crate::full_v1_reducer::DurableExecution>,
@@ -98,6 +99,7 @@ impl AllocatedCapsule {
     ) -> Self {
         Self {
             runner,
+            file_publisher: None,
             loss,
             cleanup,
             checkpoints: None,
@@ -106,6 +108,13 @@ impl AllocatedCapsule {
             vector_seed: Vec::new(),
         }
     }
+}
+
+/// Host-confirmed committed files and the existing checkpoint authority for startup replay.
+/// No provider session, source checkout or replacement capsule is allocated.
+pub struct RecoveredFilePublication {
+    pub files: openengine_cluster_protocol::PublishedFiles,
+    pub checkpoints: Arc<dyn crate::native_v2_supervisor::checkpoints::RunCheckpointStore>,
 }
 
 /// Run-owned preparation output. Implementations persist safe lines before returning.
@@ -205,6 +214,37 @@ pub trait CapsuleAllocator: Send + Sync {
         false
     }
 
+    /// Freeze explicit answer file selections under the already serialized winner transaction.
+    async fn accept_answer_files(
+        &self,
+        request: crate::native_v2_files::inputs::InputAdmission<'_>,
+    ) -> Result<crate::native_v2_files::inputs::FrozenFileInputs, String> {
+        let mut value = request.value.clone();
+        crate::native_v2_files::inputs::visit(request.schema, &mut value, "", &mut |_, _| {
+            Err("host does not enable file inputs".to_owned())
+        })?;
+        Ok(crate::native_v2_files::inputs::FrozenFileInputs {
+            run_id: request.run_id.clone(),
+            value,
+            claim: None,
+        })
+    }
+
+    /// Reclaim private upload handles after acceptance or refusal; accepted bytes have own pins.
+    async fn release_answer_uploads(
+        &self,
+        _schema: &openengine_cluster_protocol::PayloadType,
+        _value: &serde_json::Value,
+    ) {
+    }
+
+    /// Confirmed refusal before successor admission releases only that attempt's private pins.
+    async fn release_unadmitted_answer(
+        &self,
+        _claim: &crate::native_v2_files::inputs::FileInputClaim,
+    ) {
+    }
+
     /// None refuses suspension and wait plans; hosts with remote storage explicitly opt in.
     fn suspension_policy(&self) -> Option<crate::native_v2_wait::WaitPolicy> {
         None
@@ -240,6 +280,15 @@ pub trait CapsuleAllocator: Send + Sync {
         exit: RunRuntimeExit,
     ) -> Result<CapsuleDestroyed, CapsuleCleanupUnavailable>;
 
+    /// Recover only an already committed logical breakpoint, without recapturing current bytes.
+    async fn recover_file_publication(
+        &self,
+        _stored: &crate::v2_run_ledger::StoredRun,
+        _request: &crate::native_v2_files::publication::FilePublication,
+    ) -> Result<Option<RecoveredFilePublication>, CapsuleAllocationUnavailable> {
+        Ok(None)
+    }
+
     /// Durably reserves the retained workspace for one successor before resume is acknowledged.
     /// This performs the existing ownership handoff without credentials or runtime preparation.
     async fn reserve_retained_workspace(
@@ -264,6 +313,15 @@ pub trait CapsuleAllocator: Send + Sync {
         _run_id: &RunId,
     ) -> openengine_cluster_protocol::WorkspaceRecovery {
         Default::default()
+    }
+
+    /// Recovery links after the workspace handoff commits. Storage adapters that
+    /// publish a provisional claim override this separately from control fencing.
+    async fn committed_recovery(
+        &self,
+        id: &RunId,
+    ) -> openengine_cluster_protocol::WorkspaceRecovery {
+        self.workspace_recovery(id).await
     }
 
     /// Reconcile predecessor ledger facts into the existing lineage before any successor claim.

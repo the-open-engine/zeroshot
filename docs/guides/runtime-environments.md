@@ -40,6 +40,14 @@ The CLI can collect hook credentials for a definition you supply. When a host se
 its connection store must supply those credentials; the CLI does not inspect saved environments
 to discover additional secrets in your shell.
 
+For a delivery-free file run, select `--workspace`. Locally, setup and startup run in the selected
+in-place folder or the prepared managed workspace. On targets, setup runs in the run root before
+workspace inputs are materialized; startup runs in the workspace after the inputs are ready. An
+empty environment is supported; workspace mode refuses `contextRepositories`. In-place resume
+reruns local hooks against the folder's current contents without restoring a snapshot. A managed
+fresh restart without checkpoints reconstructs the original pinned inputs before startup. See
+[File workspaces](../concepts/execution.md#file-workspaces) for placement and cleanup behavior.
+
 ## Read-only context repositories
 
 `contextRepositories` lists up to 16 extra repositories that agents can inspect and build against.
@@ -91,7 +99,7 @@ Local `teardown` runs once per attempt after environment preparation begins. It 
 success, setup or startup failure, graph failure, force-stop, and suspension. It gets a separate
 60-second deadline, and a failure is reported in the run logs while preserving the original result.
 A controller crash or machine loss can interrupt cleanup. On resume, the new attempt reuses the
-saved scripts with a new run ID and reruns setup and startup.
+saved scripts in a fresh part of the same run and reruns setup and startup.
 
 Docker Compose resources belong to the Docker daemon. To clean up a disposable stack, use the same
 per-run project name in both hooks:
@@ -202,3 +210,9 @@ an operator-provided daemon endpoint. Detached Docker containers belong to that 
 terminated by the target's process cleanup. Direct target operators or scripts must manage their
 names, reuse, and removal. When the daemon runs inside a disposable run machine, destroying that
 machine removes its Docker resources. The `teardown` field is for local execution.
+
+When a run accepts explicit filepath inputs, startup hooks and node processes receive
+`ZEROSHOT_INPUTS`, the run-owned input location outside the working folder. The input JSON contains
+the individual file/folder paths. Startup may prepare these copies; checkpoints retain changes and
+checkpoint-free restarts restore the originally accepted bytes. Input copies follow recovery
+lifetime independently of workspace placement and published outputs.
