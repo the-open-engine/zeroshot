@@ -1,6 +1,177 @@
 use super::*;
 
 #[tokio::test]
+async fn native_merge_schema_and_legacy_body_failures_are_safely_persisted() {
+    use crate::source_code_provider::adapters::core::{
+        github::test_policy_page,
+        http_fixture::{self, IntoResponse, Json},
+    };
+    use crate::v2_run_ledger::RunEvent;
+
+    for (case, padding) in [("schema", 0), ("schema", 32_610), ("legacy", 0)] {
+        let repo = TempRepo::delivery();
+        crate::native_v2_candidate::test_support::commit_all(&repo.workspace, "reviewed work");
+        let head = git_output(&repo.workspace, &["rev-parse", "HEAD"]);
+        let branch = delivery_head_branch(&RunId::new("delivery-run"));
+        let mut policy = test_policy_page("MERGEABLE", "CLEAN", None, (false, None));
+        let pr = &mut policy["data"]["repository"]["pullRequest"];
+        pr["headRefName"] = json!(branch);
+        pr["headRefOid"] = json!(head);
+        pr["baseRef"]["target"]["oid"] = json!(repo.base);
+        pr["baseRef"]["compare"]["baseTarget"]["oid"] = json!(repo.base);
+        pr["baseRef"]["compare"]["headTarget"]["oid"] = json!(head);
+        let mut invalid = policy.clone();
+        invalid["data"]["repository"]["mergeCommitAllowed"] = json!(format!(
+            "UNTRUSTED_SCHEMA_VALUE_{}test-token",
+            "x".repeat(padding)
+        ));
+        let legacy = json!({"number":17, "state":"open", "merged":false,
+            "body":"Created by Zeroshot v2.\n\nCloses #208\nUNTRUSTED_PR_BODY test-token",
+            "base":{"ref":"main", "sha":repo.base,"repo":{"full_name":"acme/project"}},
+            "head":{"ref":branch,"sha":head,"repo":{"full_name":"acme/project"}}});
+        let (listener, address) = http_fixture::loopback().await;
+        let refusals = Arc::new(AtomicUsize::new(0));
+        let counted = refusals.clone();
+        let server = tokio::spawn(http_fixture::serve(listener, move |request| {
+            assert_eq!(request.headers["authorization"], "Bearer test-token");
+            if case == "legacy" {
+                assert_eq!(
+                    request.method,
+                    reqwest::Method::GET,
+                    "must not rewrite a refused body"
+                );
+                counted.fetch_add(1, Ordering::SeqCst);
+                return Json(match request.uri.path() {
+                    "/repos/acme/project/pulls" => json!([legacy]),
+                    "/repos/acme/project/pulls/17" => legacy.clone(),
+                    _ => panic!("unexpected PR request"),
+                })
+                .into_response();
+            }
+            if request.method == reqwest::Method::GET {
+                assert_eq!(
+                    request.uri.path(),
+                    "/repos/acme/project/rules/branches/main"
+                );
+                return Json(json!([])).into_response();
+            }
+            assert_eq!(request.uri.path(), "/graphql");
+            let body: Value = serde_json::from_slice(&request.body).unwrap();
+            let query = body["query"].as_str().unwrap();
+            assert!(!query.trim_start().starts_with("mutation"));
+            if query.contains("query MergePolicy") {
+                counted.fetch_add(1, Ordering::SeqCst);
+                Json(invalid.clone()).into_response()
+            } else {
+                Json(policy.clone()).into_response()
+            }
+        }));
+        let native =
+            GhCliDeliveryAuthority::new(GhCliAuthorityConfig::hosted(repo.root.path().into()))
+                .with_test_api(&address);
+        let mut authority = FakeGitHub::new(repo.remote.clone(), Script::NoCi);
+        if case == "legacy" {
+            authority.review_sync_authority = Some(native);
+        } else {
+            authority.policy_authority = Some(native);
+        }
+        let adapter = Arc::new(NativeV2DeliveryAdapter::new(
+            NativeV2DeliveryConfig {
+                local_branch: None,
+                delivery_run_id: RunId::new("delivery-run"),
+                adopt_existing_delivery: false,
+                git_identity: None,
+                commit_identity: None,
+                commit_co_author: None,
+                workspace: repo.workspace.clone(),
+                git_program: "/usr/bin/git".into(),
+                target: target(&repo),
+                poll: DeliveryPollPolicy::new(2, Duration::ZERO).unwrap(),
+            },
+            Arc::new(authority),
+        ));
+        let admitted = admitted(&repo, DeliveryMode::MergeV3).await;
+        let runner = Arc::new(NativeNodeRunner::new(&admitted, adapter.clone(), adapter).unwrap());
+        let (run_id, ledger, environments) = routing::create_delivery_run(admitted).await;
+        let terminal = tokio::time::timeout(
+            Duration::from_secs(15),
+            NativeV2Supervisor::new(run_id.clone(), ledger.clone(), runner, environments).drive(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let TerminalResult::Failed {
+            context: Some(context),
+            ..
+        } = &terminal
+        else {
+            panic!("{terminal:?}")
+        };
+        let expected = if case == "legacy" {
+            "unowned legacy issue reference"
+        } else {
+            "invalid response schema"
+        };
+        let operation = if case == "legacy" {
+            "GitHub refresh PR"
+        } else {
+            "merge method"
+        };
+        assert!(
+            context
+                .recorded
+                .iter()
+                .any(|diagnostic| diagnostic.message.as_str().contains(expected)),
+            "{context:?}"
+        );
+        let stored = ledger.get(&run_id).await.unwrap().unwrap();
+        assert_eq!(stored.snapshot.terminal.as_ref(), Some(&terminal));
+        let execution = stored
+            .snapshot
+            .executions
+            .values()
+            .find(|execution| execution.reference.node.as_str() == "deliver")
+            .unwrap();
+        assert_eq!(
+            execution.outcome(),
+            Some(&WorkerOutcome::declared_failure(WorkerErrorCode::Crash))
+        );
+        let tail = ledger.snapshot_and_tail(&run_id, None).await.unwrap();
+        let diagnostics = tail
+            .events
+            .iter()
+            .filter_map(|entry| match &entry.event {
+                RunEvent::SafeLog {
+                    diagnostic: Some(FailureDiagnosticKind::Failure),
+                    line,
+                    ..
+                } => Some(line.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(diagnostics.len(), 1);
+        assert!(diagnostics[0].contains(expected), "{}", diagnostics[0]);
+        assert!(diagnostics[0].contains(operation), "{}", diagnostics[0]);
+        let all = format!("{terminal:?}\n{diagnostics:?}");
+        for secret in [
+            "test-token",
+            "UNTRUSTED_SCHEMA_VALUE",
+            "UNTRUSTED_PR_BODY",
+            "xxxxxxxx",
+        ] {
+            assert!(!all.contains(secret), "{all}");
+        }
+        assert_eq!(
+            refusals.load(Ordering::SeqCst),
+            if case == "legacy" { 2 } else { 1 }
+        );
+        assert_eq!(git_output(&repo.workspace, &["rev-parse", "HEAD"]), head);
+        assert_eq!(git_output(&repo.remote, &["rev-parse", &branch]), head);
+        server.abort();
+    }
+}
+
+#[tokio::test]
 async fn resumed_github_refusal_cause_is_persisted_without_republishing() {
     use crate::source_code_provider::adapters::core::http_fixture::{self, IntoResponse, Json};
     use crate::v2_run_ledger::RunEvent;

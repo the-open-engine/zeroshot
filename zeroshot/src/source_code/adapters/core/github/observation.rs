@@ -66,8 +66,11 @@ async fn find_identity(
             request.include_terminal_reviews,
             credential,
         )
-        .await?;
-    let reviews: Vec<PullRequestWire> = authority.decode_response(value, credential)?;
+        .await
+        .map_err(|error| error.with_context("GitHub discover PR"))?;
+    let reviews: Vec<PullRequestWire> = authority
+        .decode_response(value, credential)
+        .map_err(|error| error.with_context("GitHub discover PR"))?;
     let mut identities = reviews
         .into_iter()
         .map(|wire| read_review_receipt(wire, request.target, request.head_branch))

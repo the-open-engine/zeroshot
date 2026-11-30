@@ -23,7 +23,7 @@ use crate::native_v2_delivery::{
     SourceHeadSynchronization, SourceHeadUpdateOutcome, SourceMergeRequestOutcome,
     SourceMergeWithdrawal, SourcePushRequest, SourceReviewObservation, SourceReviewReceipt,
     SourceReviewRequest, SourceReviewFeedback, SourceReviewFeedbackItem, SourceReviewState,
-    SourceTargetIntegration, SourceTargetReconciliation, valid_head_update, valid_revision,
+    SourceTargetIntegration, SourceTargetReconciliation, valid_revision,
 };
 
 mod access;
@@ -182,8 +182,11 @@ impl GhCliDeliveryAuthority {
             let path = repository_path(&request.target.repository, &["pulls", &known.review_id])?;
             let value = self
                 .rest_review_sync(Request::get(&path), credential)
-                .await?;
-            let wire: PullRequestWire = self.decode_response(value, credential)?;
+                .await
+                .map_err(|error| error.with_context("GitHub find bound PR"))?;
+            let wire: PullRequestWire = self
+                .decode_response(value, credential)
+                .map_err(|error| error.with_context("GitHub find bound PR"))?;
             let receipt = review_receipt(wire, request)?;
             if receipt.review_id != known.review_id {
                 return Err(SourceDeliveryError::identity(
@@ -198,7 +201,8 @@ impl GhCliDeliveryAuthority {
                 request.include_terminal_reviews,
                 credential,
             )
-            .await?;
+            .await
+            .map_err(|error| error.with_context("GitHub find PR"))?;
         let reviews: Vec<PullRequestWire> = serde_json::from_value(value).map_err(|_| {
             SourceDeliveryError::Rejected.with_context("GitHub find PR: invalid PR list response")
         })?;
@@ -256,7 +260,8 @@ impl GhCliDeliveryAuthority {
                 },
                 credential,
             )
-            .await?;
+            .await
+            .map_err(|error| error.with_context("GitHub create PR"))?;
         let review: PullRequestWire = serde_json::from_value(value).map_err(|_| {
             SourceDeliveryError::Rejected.with_context("GitHub create PR: invalid PR response")
         })?;
@@ -318,10 +323,11 @@ impl GhCliDeliveryAuthority {
             body: Some(body),
         };
         let value = if bound {
-            self.rest_review_sync(request, credential).await?
+            self.rest_review_sync(request, credential).await
         } else {
-            self.rest(request, credential).await?
-        };
+            self.rest(request, credential).await
+        }
+        .map_err(|error| error.with_context("GitHub patch PR"))?;
         let wire = serde_json::from_value(value).map_err(|_| {
             SourceDeliveryError::Rejected.with_context("GitHub patch PR: invalid PR response")
         })?;
@@ -375,7 +381,10 @@ impl GhCliDeliveryAuthority {
                 &review.repository,
                 &["rules", "branches", &review.target_branch],
             )?;
-            let rules = self.rest_pages(&path, credential, true).await?;
+            let rules = self
+                .rest_pages(&path, credential, true)
+                .await
+                .map_err(|error| error.with_context("GitHub read branch rules"))?;
             snapshot.apply_branch_rules(rules)?;
         }
         Ok(snapshot)
@@ -412,7 +421,8 @@ impl GhCliDeliveryAuthority {
         let path = repository_path(&review.repository, &["pulls", &review.review_id])?;
         let value = self
             .rest_review_sync(Request::get(&path), credential)
-            .await?;
+            .await
+            .map_err(|error| error.with_context("GitHub read PR"))?;
         serde_json::from_value(value).map_err(|_| {
             SourceDeliveryError::Rejected.with_context("GitHub read PR: invalid PR response")
         })
@@ -444,7 +454,8 @@ impl GhCliDeliveryAuthority {
                 review_variables(review)?,
                 credential,
             )
-            .await?;
+            .await
+            .map_err(|error| error.with_context("GitHub read merge policy"))?;
         merge_policy::classify(value, review)
     }
 

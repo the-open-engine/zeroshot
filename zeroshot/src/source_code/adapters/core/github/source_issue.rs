@@ -26,7 +26,9 @@ pub(super) async fn connect_source_issue(
             )
             .await?;
         if updated.body.as_deref() != Some(body.as_str()) {
-            return Err(SourceDeliveryError::Rejected);
+            return Err(SourceDeliveryError::Rejected.with_context(
+                "GitHub link source issue: returned PR body differs from the requested metadata",
+            ));
         }
     }
     comment_on_source_issue(authority, request, review, credential).await
@@ -38,18 +40,23 @@ async fn comment_on_source_issue(
     review: &SourceReviewReceipt,
     credential: SourceDeliveryCredential<'_>,
 ) -> Result<(), SourceDeliveryError> {
-    let issue = request
-        .source_issue
-        .as_ref()
-        .ok_or(SourceDeliveryError::Rejected)?;
+    let issue = request.source_issue.as_ref().ok_or_else(|| {
+        SourceDeliveryError::Rejected
+            .with_context("GitHub comment on source issue: source issue is missing")
+    })?;
     let marker = delivery_comment_marker(&request.head_branch);
     let issue_number = issue.number.to_string();
     let path = repository_path(&review.repository, &["issues", &issue_number])?;
-    let value = authority.rest(Request::get(&path), credential).await?;
+    let value = authority
+        .rest(Request::get(&path), credential)
+        .await
+        .map_err(|error| error.with_context("GitHub read source issue"))?;
     let comments_path =
         repository_path(&review.repository, &["issues", &issue_number, "comments"])?;
-    let issue_wire: IssueWire =
-        serde_json::from_value(value).map_err(|_| SourceDeliveryError::Rejected)?;
+    let issue_wire: IssueWire = serde_json::from_value(value).map_err(|_| {
+        SourceDeliveryError::Rejected
+            .with_context("GitHub read source issue: invalid issue response schema")
+    })?;
     let last_comment_page = issue_wire.comments.saturating_sub(1) / 100 + 1;
     if has_delivery_marker(
         authority,
@@ -75,7 +82,8 @@ async fn comment_on_source_issue(
             },
             credential,
         )
-        .await?;
+        .await
+        .map_err(|error| error.with_context("GitHub comment on source issue"))?;
     Ok(())
 }
 
@@ -97,9 +105,13 @@ async fn has_delivery_marker(
                 },
                 credential,
             )
-            .await?;
-        let comments: Vec<IssueCommentWire> =
-            serde_json::from_value(value).map_err(|_| SourceDeliveryError::Rejected)?;
+            .await
+            .map_err(|error| error.with_context("GitHub read source issue comments"))?;
+        let comments: Vec<IssueCommentWire> = serde_json::from_value(value).map_err(|_| {
+            SourceDeliveryError::Rejected.with_context(
+                "GitHub read source issue comments: invalid comment list response schema",
+            )
+        })?;
         if comments_have_marker(&comments, marker) {
             return Ok(true);
         }
@@ -136,7 +148,9 @@ pub(super) fn refresh_pull_request_body(
 ) -> Result<String, SourceDeliveryError> {
     if let Some(body) = current {
         if has_unowned_legacy_closing_reference(body)? {
-            return Err(SourceDeliveryError::Rejected);
+            return Err(SourceDeliveryError::Rejected.with_context(
+                "GitHub refresh PR: unowned legacy issue reference would be overwritten",
+            ));
         }
     }
     refresh_generated_body(current, &generated_review_content(request))

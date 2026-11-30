@@ -80,6 +80,8 @@ pub(in crate::native_v2_delivery) struct FakeGitHub {
     pub(super) feedback_authority: Option<(tokio::sync::Mutex<GhCliDeliveryAuthority>, PathBuf)>,
     pub(super) policy_authority: Option<GhCliDeliveryAuthority>,
     pub(super) observation_authority: Option<GhCliDeliveryAuthority>,
+    pub(super) head_update_authority: Option<GhCliDeliveryAuthority>,
+    pub(super) review_sync_authority: Option<GhCliDeliveryAuthority>,
     remote: PathBuf,
     script: Script,
     pub(super) pushed: AtomicBool,
@@ -110,6 +112,8 @@ impl FakeGitHub {
             feedback_authority: None,
             policy_authority: None,
             observation_authority: None,
+            head_update_authority: None,
+            review_sync_authority: None,
             remote,
             script,
             pushed: AtomicBool::new(false),
@@ -668,6 +672,9 @@ impl SourceDeliveryAuthority for FakeGitHub {
         credential: SourceDeliveryCredential<'_>,
     ) -> Result<SourceReviewReceipt, SourceDeliveryError> {
         assert!(self.pushed.load(Ordering::SeqCst));
+        if let Some(authority) = &self.review_sync_authority {
+            return authority.open_or_update_review(request, credential).await;
+        }
         let attempt = self.review_sync_attempts.fetch_add(1, Ordering::SeqCst) + 1;
         if self.reject_review_sync.load(Ordering::SeqCst) {
             return Err(SourceDeliveryError::api(
@@ -928,6 +935,11 @@ impl SourceDeliveryAuthority for FakeGitHub {
         credential: SourceDeliveryCredential<'_>,
     ) -> Result<SourceHeadUpdateOutcome, SourceDeliveryError> {
         assert_eq!(credential.expose(), "test-token");
+        if let Some(authority) = &self.head_update_authority {
+            return authority
+                .update_review_head(workspace, review, credential)
+                .await;
+        }
         if let Some(outcome) = self.immediate_head_update_outcome() {
             return outcome;
         }

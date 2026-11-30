@@ -96,7 +96,7 @@ pub(super) async fn update_review_head(
             context.credential,
         )
         .await
-        .map_err(|failure| failure.error)?;
+        .map_err(|failure| failure.error.with_context("GitHub update review head"))?;
     updated_receipt(value, request.review, request.pull_request_id)
 }
 
@@ -126,13 +126,21 @@ fn updated_receipt(
     previous: &SourceReviewReceipt,
     pull_request_id: &str,
 ) -> Result<SourceReviewReceipt, SourceDeliveryError> {
-    let wire: UpdateHeadWire =
-        serde_json::from_value(value).map_err(|_| SourceDeliveryError::Rejected)?;
+    let wire: UpdateHeadWire = serde_json::from_value(value).map_err(|_| {
+        SourceDeliveryError::Rejected
+            .with_context("GitHub update review head: invalid response schema")
+    })?;
     let updated = wire
         .data
         .update_pull_request_branch
-        .and_then(|payload| payload.pull_request)
-        .ok_or(SourceDeliveryError::Rejected)?;
+        .ok_or_else(|| {
+            SourceDeliveryError::Rejected
+                .with_context("GitHub update review head: mutation payload is missing")
+        })?
+        .pull_request
+        .ok_or_else(|| {
+            SourceDeliveryError::Rejected.with_context("GitHub update review head: PR is missing")
+        })?;
     let receipt = SourceReviewReceipt {
         review_id: updated.number.to_string(),
         repository: updated.repository.name_with_owner,
@@ -140,9 +148,36 @@ fn updated_receipt(
         head_branch: updated.head_ref_name,
         head_revision: updated.head_ref_oid,
     };
-    (updated.id == pull_request_id && valid_head_update(previous, &receipt))
-        .then_some(receipt)
-        .ok_or(SourceDeliveryError::Rejected)
+    for (valid, reason) in [
+        (updated.id == pull_request_id, "PR node ID differs"),
+        (receipt.review_id == previous.review_id, "PR number differs"),
+        (
+            receipt.repository == previous.repository,
+            "repository differs",
+        ),
+        (
+            receipt.target_branch == previous.target_branch,
+            "base branch differs",
+        ),
+        (
+            receipt.head_branch == previous.head_branch,
+            "head branch differs",
+        ),
+        (
+            valid_revision(&receipt.head_revision),
+            "head revision is invalid",
+        ),
+        (
+            receipt.head_revision != previous.head_revision,
+            "head revision is unchanged",
+        ),
+    ] {
+        if !valid {
+            return Err(SourceDeliveryError::Rejected
+                .with_context(format!("GitHub update review head: {reason}")));
+        }
+    }
+    Ok(receipt)
 }
 
 async fn require_local_head(

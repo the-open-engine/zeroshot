@@ -148,8 +148,8 @@ pub(super) fn classify(
     value: Value,
     review: &SourceReviewReceipt,
 ) -> Result<MergeMethod, SourceDeliveryError> {
-    let pages: Vec<QueryPage> = serde_json::from_value(value)
-        .map_err(|error| invalid(format!("invalid response: {error}")))?;
+    let pages: Vec<QueryPage> =
+        serde_json::from_value(value).map_err(|_| invalid("invalid response schema"))?;
     let first = validate_identity_and_policy(&pages, review)?;
     if first.pull_request.is_merge_queue_enabled {
         return Ok(MergeMethod::Queue);
