@@ -73,7 +73,7 @@ impl RunLedger for FakeRunLedger {
                 .ok_or(RunLedgerError::Corrupt)?
                 .stored;
             if existing.submission_digest == request.submission_digest
-                && existing.admitted == request.admitted
+                && existing.admitted.same_submission(&request.admitted)
             {
                 return Ok(CreateRunOutcome::Existing(existing.clone()));
             }

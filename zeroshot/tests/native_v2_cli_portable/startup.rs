@@ -399,3 +399,107 @@ pub(super) fn assert_terminal_restart(fixture: &Fixture, id: &str, worker: u32, 
         "stopped descendant restarted"
     );
 }
+
+#[test]
+fn launch_names_keep_the_original_saved_profile_through_replay_and_restart() {
+    let fixture = Fixture::new().outside_workspace();
+    let save = |name: &str| {
+        let output = fixture
+            .command(&["profile", "set", name, "--default", "--graph"])
+            .arg(fixture.root.path("graph.json"))
+            .arg("--runtime-config")
+            .arg(fixture.root.path("runtime.json"))
+            .output()
+            .unwrap();
+        success(&output);
+    };
+    save("original-profile");
+    let start = |explicit: bool| {
+        let mut command =
+            fixture.command(&["run", "--title", "Launch names", "--detach", "--input"]);
+        command
+            .arg(fixture.root.path("input.json"))
+            .arg("--cwd")
+            .arg(&fixture.workspace)
+            .args([
+                "--submission-key",
+                if explicit {
+                    "explicit-name"
+                } else {
+                    "default-name"
+                },
+            ])
+            .env("FIXTURE_MODE", "fail");
+        if explicit {
+            command.args(["--profile", "local:original-profile"]);
+        }
+        let output = command.output().unwrap();
+        success(&output);
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()["runId"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let wait = |id: &str, expected: &str| {
+        let deadline = Instant::now() + Duration::from_secs(120);
+        loop {
+            let status = fixture.json(&["status", id]);
+            if status["status"]["phase"] == "finished" {
+                assert_eq!(
+                    status["status"]["terminalResult"]["status"], expected,
+                    "{status}"
+                );
+                break;
+            }
+            assert!(Instant::now() < deadline, "{status}");
+            std::thread::sleep(Duration::from_millis(30));
+        }
+    };
+    let names = |id: &str| {
+        let path = fixture.root.path(&format!("state/runs/{id}/runs.sqlite3"));
+        let db =
+            rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .unwrap();
+        let stored: String = db
+            .query_row(
+                "SELECT stored_json FROM v2_runs WHERE run_id=?1",
+                [id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let value: Value = serde_json::from_str(&stored).unwrap();
+        assert_eq!(value["admitted"]["profileName"], "original-profile");
+        assert!(value["admitted"].get("environmentName").is_none());
+    };
+    for explicit in [true, false] {
+        let id = start(explicit);
+        wait(&id, "failed");
+        names(&id);
+        // Replacing the default with an equivalent definition changes only its display name.
+        save("new-default");
+        if !explicit {
+            assert_eq!(start(false), id);
+        }
+        success(
+            &fixture
+                .command(&["profile", "remove", "original-profile"])
+                .output()
+                .unwrap(),
+        );
+        let mut resume = fixture.command(&["resume", &id, "--restart"]);
+        resume.env("FIXTURE_MODE", "finish");
+        if !explicit {
+            resume
+                .arg("--runtime-config")
+                .arg(fixture.root.path("runtime.json"));
+        }
+        let output = resume.output().unwrap();
+        success(&output);
+        let receipt: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let successor = receipt["currentPartId"].as_str().unwrap();
+        wait(successor, "succeeded");
+        names(successor);
+        names(&id);
+        save("original-profile");
+    }
+}

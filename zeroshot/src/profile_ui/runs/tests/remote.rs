@@ -151,6 +151,10 @@ impl RunHistoryTransport for HttpRunHistoryTransport {
         let response = self
             .client
             .get(self.url(&request))
+            .header(
+                openengine_cluster_protocol::RUN_LAUNCH_NAMES_HEADER,
+                openengine_cluster_protocol::RUN_LAUNCH_NAMES_KIND,
+            )
             .send()
             .await
             .map_err(|_| RunHistoryTransportError::unavailable())?;
@@ -827,6 +831,156 @@ async fn pending_and_forbidden_problems_reach_history_and_initial_sse_reads_unch
                 std::mem::take(&mut *routes.lock().assert_value()),
                 route_reads
             );
+        }
+    }
+}
+
+#[tokio::test]
+async fn launch_names_survive_live_to_archive_and_ignore_local_profiles() {
+    use openengine_cluster_protocol::RunLaunchName;
+    for profile in [None, Some("original-profile")] {
+        for environment in [None, Some("Original environment")] {
+            let fixture = Fixture::new().await;
+            // Hosts capture their selected environment and profile before admission. Recreate
+            // the seed ledger with those snapshots, then exercise the real live history route.
+            let stored = fixture
+                .ledger
+                .get(&fixture.id)
+                .await
+                .assert_value()
+                .assert_value();
+            let mut admitted = stored.admitted;
+            admitted.profile_name = profile.map(|value| RunLaunchName::new(value).assert_value());
+            admitted.environment_name =
+                environment.map(|value| RunLaunchName::new(value).assert_value());
+            let named_id = RunId::new(uuid::Uuid::now_v7().to_string());
+            fixture
+                .ledger
+                .create_or_get(CreateRun {
+                    run_id: named_id.clone(),
+                    submission_key: IdempotencyKey::new("named-history").assert_value(),
+                    submission_digest: Sha256Digest::new("b".repeat(64)).assert_value(),
+                    admitted,
+                })
+                .await
+                .assert_value();
+            fixture
+                .ledger
+                .append(&named_id, vec![RunEvent::RunStarted])
+                .await
+                .assert_value();
+            let target = target_server(&fixture).await;
+            let live = local_server(&target.origin).await;
+            let client = reqwest::Client::new();
+            let read_names = |value: &Value| {
+                assert_eq!(value.get("profileName").and_then(Value::as_str), profile);
+                assert_eq!(
+                    value.get("environmentName").and_then(Value::as_str),
+                    environment
+                );
+            };
+            let route = format!("/ui/api/runs/{}", named_id.as_str());
+            let active: Value = ui_get(&client, &live, &route)
+                .send()
+                .await
+                .assert_value()
+                .error_for_status()
+                .assert_value()
+                .json()
+                .await
+                .assert_value();
+            read_names(&active);
+            fixture
+                .ledger
+                .append(&named_id, vec![super::live::terminal()])
+                .await
+                .assert_value();
+            let completed: Value = client
+                .get(format!(
+                    "{}/native-v2/run-history/{}",
+                    target.origin,
+                    named_id.as_str()
+                ))
+                .header(
+                    openengine_cluster_protocol::RUN_LAUNCH_NAMES_HEADER,
+                    openengine_cluster_protocol::RUN_LAUNCH_NAMES_KIND,
+                )
+                .send()
+                .await
+                .assert_value()
+                .error_for_status()
+                .assert_value()
+                .json()
+                .await
+                .assert_value();
+            // Use exactly the host's completed definition as the remote archive transport.
+            read_names(&completed);
+            if profile.is_some() || environment.is_some() {
+                assert!(serde_json::from_value::<
+                    crate::native_v2_observability::history::legacy_v1_definition::RunDefinition,
+                >(completed.clone()).is_err());
+            }
+            for headers in [
+                vec![],
+                vec!["wrong-kind"],
+                vec![
+                    openengine_cluster_protocol::RUN_LAUNCH_NAMES_KIND,
+                    openengine_cluster_protocol::RUN_LAUNCH_NAMES_KIND,
+                ],
+            ] {
+                let mut request = client.get(format!(
+                    "{}/native-v2/run-history/{}",
+                    target.origin,
+                    named_id.as_str()
+                ));
+                for value in headers {
+                    request =
+                        request.header(openengine_cluster_protocol::RUN_LAUNCH_NAMES_HEADER, value);
+                }
+                let legacy: Value = request
+                    .send()
+                    .await
+                    .assert_value()
+                    .error_for_status()
+                    .assert_value()
+                    .json()
+                    .await
+                    .assert_value();
+                assert!(legacy.get("profileName").is_none());
+                assert!(legacy.get("environmentName").is_none());
+                serde_json::from_value::<
+                    crate::native_v2_observability::history::legacy_v1_definition::RunDefinition,
+                >(legacy)
+                .assert_value();
+            }
+            drop(live);
+            drop(target);
+            let archive = local_server_with_runs(fixed_remote(&completed)).await;
+            let catalog = archive.root.join("profiles.json");
+            std::fs::create_dir_all(&archive.root).assert_value();
+            // A conflicting, unreadable local saved resource cannot affect remote detail.
+            std::fs::write(&catalog, b"not a profile catalog").assert_value();
+            let recorded: Value = ui_get(&client, &archive, &route)
+                .send()
+                .await
+                .assert_value()
+                .error_for_status()
+                .assert_value()
+                .json()
+                .await
+                .assert_value();
+            read_names(&recorded);
+            std::fs::remove_file(catalog).assert_value();
+            let deleted: Value = ui_get(&client, &archive, &route)
+                .send()
+                .await
+                .assert_value()
+                .error_for_status()
+                .assert_value()
+                .json()
+                .await
+                .assert_value();
+            read_names(&deleted);
         }
     }
 }

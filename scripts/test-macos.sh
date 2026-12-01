@@ -125,3 +125,8 @@ cargo test --locked --package zeroshot --features ui --lib -- \
   native_v2_admission::tests::requests::artifact \
   native_v2_admission::profile_expansion::wire_contract::profile_linking
 cargo test --locked --package openengine-cluster-protocol --test payload_subtyping --test canonical
+
+# Launch-name snapshots and compatible remote history
+cargo test --locked --package zeroshot --lib --features ui -- \
+  launch_names native_v2_cli::execution::submission::profiles::tests
+cargo test --locked --package zeroshot --bin zeroshot --features ui -- launch_names

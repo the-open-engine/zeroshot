@@ -91,7 +91,7 @@ impl TargetHttpControlAuthority {
         &self,
         target: &TargetRecord,
         input: &impl ProfileBody,
-    ) -> Result<(RunProfilesDescriptor, AccessToken), TargetAuthorityError> {
+    ) -> Result<(RunProfilesDescriptor, AccessToken, bool), TargetAuthorityError> {
         if matches!(target.access, TargetAccess::Direct) {
             return Err(authority_error(
                 "direct target does not advertise profile management",
@@ -129,7 +129,7 @@ impl TargetHttpControlAuthority {
         let access = self
             .access_token(target, &auth, &controller.audience)
             .await?;
-        Ok((routes, access))
+        Ok((routes, access, controller.run_launch_names))
     }
 
     async fn profile_json<I, O>(
@@ -142,13 +142,19 @@ impl TargetHttpControlAuthority {
         I: ProfileBody,
         O: serde::de::DeserializeOwned,
     {
-        let (routes, access) = self.profile_access(target, input).await?;
+        let (routes, access, launch_names) = self.profile_access(target, input).await?;
+        let mut body = serde_json::to_value(input)
+            .map_err(|_| authority_error("profile request is malformed"))?;
+        if !launch_names && let Some(body) = body.as_object_mut() {
+            body.remove("profileName");
+            body.remove("environmentName");
+        }
         let url = operation.route(&routes).clone();
         let builder = self
             .authorized(self.client.post(url.clone()), &access)?
             .header(ACCEPT, "application/json")
             .header(CACHE_CONTROL, "no-store")
-            .json(input);
+            .json(&body);
         let result = self
             .hosted_json(
                 (builder, &access),

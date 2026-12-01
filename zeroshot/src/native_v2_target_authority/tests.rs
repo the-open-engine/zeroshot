@@ -329,6 +329,8 @@ fn request() -> TargetRunRequest {
     TargetRunRequest {
         run_id: run_id(),
         submission: RunSubmission {
+            profile_name: None,
+            environment_name: None,
             workspace: None,
             context_sources: Vec::new(),
             environment: None,
@@ -1174,6 +1176,8 @@ async fn steer_direct_target_routes_running_suspended_and_finished_records() {
             .assert_value(),
     );
     let admitted = crate::native_v2_contract::AdmittedRun {
+        profile_name: None,
+        environment_name: None,
         workspace: None,
         context_sources: Vec::new(),
         title: RunTitle::new("Steering target").assert_value(),

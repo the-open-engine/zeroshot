@@ -97,6 +97,7 @@ fn run_and_profile() -> (RunCommand, super::super::ResolvedRunProfile) {
     (
         *run,
         super::super::ResolvedRunProfile {
+            profile_name: None,
             graph,
             runtime,
             remote_selector: None,

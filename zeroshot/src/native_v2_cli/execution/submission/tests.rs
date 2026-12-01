@@ -763,6 +763,7 @@ fn resolved_profile(profile: GraphProfile) -> ResolvedRunProfile {
         .materialize(&graph, PullRequestFeedback::Consider, None)
         .assert_value();
     ResolvedRunProfile {
+        profile_name: None,
         graph,
         runtime,
         remote_selector: None,
@@ -913,6 +914,8 @@ fn named_comment_request(url: &str) -> (RunCommand, PreparedRunRequest) {
         context_sources: Vec::new(),
         run_id: openengine_cluster_protocol::RunId::new("source-less-comment"),
         intent: TargetRunIntent {
+            profile_name: None,
+            environment_name: None,
             workspace: None,
             title: run.title.clone(),
             graph,

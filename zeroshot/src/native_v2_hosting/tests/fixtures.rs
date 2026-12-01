@@ -137,6 +137,8 @@ pub(in crate::native_v2_hosting) fn capsule_allocator(
 
 pub(super) fn submission(runtime: RuntimePlan, revision: &str, key: &str) -> RunSubmission {
     RunSubmission {
+        profile_name: None,
+        environment_name: None,
         workspace: None,
         context_sources: Vec::new(),
         environment: None,

@@ -166,6 +166,8 @@ pub(crate) fn replacement_submission(
     };
     let runtime = resolve(config, &graph);
     let mut submission = openengine_cluster_protocol::RunSubmission {
+        profile_name: admitted.profile_name.clone(),
+        environment_name: admitted.environment_name.clone(),
         workspace: admitted.workspace.clone(),
         title: admitted.title.clone(),
         graph,

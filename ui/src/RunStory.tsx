@@ -101,7 +101,12 @@ export function RunStory({
         line={firstProse(run.input)}
         open={steps.isOpen(START)}
         toggle={() => steps.toggle(START)}
-        detail={(hasValue(run.input) || run.systemLogs.length > 0) && <RunStartDetail run={run} />}
+        detail={
+          (hasValue(run.input) ||
+            run.systemLogs.length > 0 ||
+            !!run.profileName ||
+            !!run.environmentName) && <RunStartDetail run={run} />
+        }
       />
     </li>
   );

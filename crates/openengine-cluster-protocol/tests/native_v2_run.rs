@@ -452,3 +452,32 @@ fn empty_context_lists_preserve_existing_requests_and_environments() {
         assert_eq!(serde_json::to_value(environment).assert_value(), json!({}));
     }
 }
+
+#[test]
+fn launch_name_snapshots_are_bounded_optional_display_text() {
+    use openengine_cluster_protocol::{RunLaunchName, RunSubmission};
+    for name in ["local-profile", "Production environment", "環境"] {
+        assert_eq!(RunLaunchName::new(name).unwrap().as_str(), name);
+    }
+    for name in [
+        "".to_owned(),
+        "x".repeat(129),
+        "環".repeat(43),
+        "line\nbreak".into(),
+    ] {
+        assert!(RunLaunchName::new(name).is_err());
+    }
+    // Closed submissions stay closed; adding snapshots does not admit arbitrary metadata.
+    let schema = schemars::schema_for!(RunSubmission);
+    let wire = serde_json::to_value(schema).unwrap();
+    assert_eq!(wire["additionalProperties"], false);
+    for field in ["profileName", "environmentName"] {
+        assert!(wire["properties"].get(field).is_some());
+        assert!(
+            !wire["required"]
+                .as_array()
+                .unwrap()
+                .contains(&serde_json::json!(field))
+        );
+    }
+}

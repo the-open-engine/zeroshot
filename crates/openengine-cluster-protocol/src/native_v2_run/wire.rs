@@ -186,6 +186,11 @@ const fn workspace_checkpoints_enabled(enabled: &bool) -> bool {
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunSubmission {
+    /// Saved selection text captured at launch; never resolved again during observation/recovery.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_name: Option<super::RunLaunchName>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment_name: Option<super::RunLaunchName>,
     pub title: super::RunTitle,
     pub graph: GraphSpec,
     pub initial_input: Value,
@@ -202,6 +207,15 @@ pub struct RunSubmission {
 }
 
 impl RunSubmission {
+    /// Launch names are display snapshots, not submission identity inputs.
+    #[must_use]
+    pub fn without_launch_names(&self) -> Self {
+        let mut submission = self.clone();
+        submission.profile_name = None;
+        submission.environment_name = None;
+        submission
+    }
+
     /// Whether the immutable source needs the generic Git transport discovery marker.
     #[must_use]
     pub fn requires_git_transport(&self) -> bool {

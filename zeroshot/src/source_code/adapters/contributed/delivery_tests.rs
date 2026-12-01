@@ -377,6 +377,8 @@ async fn run_contributed(
     let admitted = NativeV2Admission
         .admit_with_source_registry(
             RunSubmission {
+                profile_name: None,
+                environment_name: None,
                 workspace: None,
                 context_sources: Vec::new(),
                 environment: None,

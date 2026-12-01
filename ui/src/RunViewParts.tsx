@@ -16,12 +16,13 @@ import {
   type RunHandoff,
   type RunTerminal,
   type RunSummary,
+  type RunDetail,
 } from './run-history';
 import { projectOutcome, type PendingHandoff } from './run-story';
 import './run-story.css';
 
 /** What the Steps view needs about the run itself, beyond its executions. */
-export type RunContext = {
+export type RunContext = Pick<RunDetail, 'profileName' | 'environmentName'> & {
   document: Document;
   runId: string;
   input: unknown;
@@ -108,11 +109,38 @@ export function RunOutcomeBar({ run }: { run: RunContext }) {
   );
 }
 
+/** Recorded launch text only: rendering never resolves a saved resource. */
+export function RunLaunchNames({
+  run,
+}: {
+  run: Pick<RunDetail, 'profileName' | 'environmentName'>;
+}) {
+  if (!run.profileName && !run.environmentName) return null;
+  return (
+    <dl className="run-facts">
+      {run.profileName && (
+        <>
+          <dt>Profile</dt>
+          <dd>{run.profileName}</dd>
+        </>
+      )}
+      {run.environmentName && (
+        <>
+          <dt>Environment</dt>
+          <dd>{run.environmentName}</dd>
+        </>
+      )}
+    </dl>
+  );
+}
+
 /** What the run was given and what its runtime said outside any step, opened at the list's top. */
 export function RunStartDetail({ run }: { run: RunContext }) {
-  if (!hasValue(run.input) && !run.systemLogs.length) return null;
+  if (!hasValue(run.input) && !run.systemLogs.length && !run.profileName && !run.environmentName)
+    return null;
   return (
     <div className="step-detail">
+      <RunLaunchNames run={run} />
       {hasValue(run.input) && (
         <DetailSection title="Input" hint={fieldNames(run.input)}>
           <Facts value={run.input} />

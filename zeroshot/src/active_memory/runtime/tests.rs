@@ -821,6 +821,8 @@ async fn steer_whole_text_precedes_memory_without_spending_either_injection_limi
             submission_key: IdempotencyKey::new("steer-memory-budgets").unwrap(),
             submission_digest: Sha256Digest::new("a".repeat(64)).unwrap(),
             admitted: crate::native_v2_contract::AdmittedRun {
+                profile_name: None,
+                environment_name: None,
                 workspace: None,
                 context_sources: Vec::new(),
                 title: openengine_cluster_protocol::RunTitle::new("Steer memory budgets").unwrap(),

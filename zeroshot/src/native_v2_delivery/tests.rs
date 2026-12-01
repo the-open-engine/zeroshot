@@ -1364,6 +1364,8 @@ fn delivery_submission(
         pull_request_feedback,
     };
     RunSubmission {
+        profile_name: None,
+        environment_name: None,
         workspace: None,
         context_sources: Vec::new(),
         environment: None,

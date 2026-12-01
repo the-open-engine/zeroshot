@@ -669,6 +669,8 @@ async fn exhausted_delivery_loops_retain_latest_verifier_evidence() {
         ]);
         let admitted = NativeV2Admission
             .admit(RunSubmission {
+                profile_name: None,
+                environment_name: None,
                 workspace: None,
                 context_sources: Vec::new(),
                 environment: None,

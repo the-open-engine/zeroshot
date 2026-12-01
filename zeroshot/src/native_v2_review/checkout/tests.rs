@@ -115,6 +115,8 @@ mod local_auth {
         declared: bool,
     ) -> PortableControllerBootstrap {
         let submission = RunSubmission {
+            profile_name: None,
+            environment_name: None,
             workspace: None,
             context_sources: Vec::new(),
             title: admitted.title.clone(),

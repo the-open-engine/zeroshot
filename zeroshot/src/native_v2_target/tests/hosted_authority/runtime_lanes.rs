@@ -98,6 +98,80 @@ fn direct_without_marker(
     }
 }
 
+#[cfg(feature = "ui")]
+#[tokio::test]
+async fn launch_names_history_requests_opt_in_only_after_exact_discovery() {
+    use openengine_cluster_protocol::{Cursor, RunId, RUN_HISTORY_KIND, RUN_LAUNCH_NAMES_KIND};
+    use zeroshot_engine::profile_ui::{RunHistoryRequest, RunHistoryTransport};
+    for hosted in [false, true] {
+        for marker in [
+            None,
+            Some("openengine.run-launch-names/v2"),
+            Some(RUN_LAUNCH_NAMES_KIND),
+        ] {
+            let root = temp_root();
+            let server = RecordingTarget::spawn(move |request, origin, tokens| {
+                if (request.method.as_str(), request.path.as_str()) == DISCOVERY {
+                    let mut document = if hosted {
+                        hosted_document(origin)
+                    } else {
+                        serde_json::to_value(TargetDiscoveryDocument::direct(
+                            TargetAuthentication::None,
+                        ))
+                        .assert_value()
+                    };
+                    document["extensions"]["run_history"] = json!({
+                        "kind": RUN_HISTORY_KIND, "baseUrl": origin,
+                        "routeTemplates": {"list":"/launch-history{?after}",
+                            "detail":"/launch-history/{run_id}",
+                            "page":"/launch-history/{run_id}/page{?after}"}
+                    });
+                    if let Some(kind) = marker {
+                        document["extensions"]["run_launch_names"] = json!({"kind":kind});
+                    }
+                    return ("200 OK", document.to_string());
+                }
+                if request.path.starts_with("/launch-history") {
+                    return ("200 OK", "{}".to_owned());
+                }
+                hosted_response(request, origin, tokens, false)
+            })
+            .await;
+            let (record, authority) = if hosted {
+                authenticated_authority(&root, &server.origin).await
+            } else {
+                (
+                    direct_target(server.origin.clone()),
+                    test_http_authority(root.path("locks")),
+                )
+            };
+            let transport =
+                crate::native_v2_target::TargetRunHistoryTransport::new(authority, record)
+                    .assert_value();
+            let id = RunId::new("018f5e78-7f95-7c22-8d98-3f15af20c991");
+            for request in [
+                RunHistoryRequest::detail(id.clone()),
+                RunHistoryRequest::list(None),
+                RunHistoryRequest::page(id, Cursor::new("v2:0")),
+            ] {
+                transport.get(request).await.assert_value();
+            }
+            let requests = server.stop();
+            let history: Vec<_> = requests
+                .iter()
+                .filter(|request| request.path.starts_with("/launch-history"))
+                .collect();
+            assert_eq!(history.len(), 3);
+            assert_eq!(
+                history[0].launch_names.as_deref(),
+                marker.filter(|kind| *kind == RUN_LAUNCH_NAMES_KIND)
+            );
+            assert!(history[1].launch_names.is_none());
+            assert!(history[2].launch_names.is_none());
+        }
+    }
+}
+
 fn hosted_response(
     request: &CapturedHttpRequest,
     origin: &str,
@@ -656,6 +730,8 @@ mod wire_contract {
             "{error}"
         );
         let profile = openengine_cluster_protocol::RunProfileRunRequest {
+            profile_name: None,
+            environment_name: None,
             run_id: request.run_id,
             profile: openengine_cluster_protocol::RunProfileSelector {
                 scope: RunProfileScope::User,
@@ -706,6 +782,8 @@ async fn old_hosted_target_refuses_profile_git_source_and_resume_credentials_bef
         hosted_authority_with(HostedCapability::Git(None)).await;
     let request = generic_git_request(true, false);
     let profile = openengine_cluster_protocol::RunProfileRunRequest {
+        profile_name: None,
+        environment_name: None,
         workspace: None,
         context_sources: Vec::new(),
         run_id: request.run_id,
@@ -1211,3 +1289,108 @@ async fn steer_target_with_marker_uses_its_existing_run_connection() {
 
 #[path = "runtime_lanes/answer_handoff.rs"]
 mod answer_handoff;
+
+#[tokio::test]
+async fn launch_names_are_sent_only_to_targets_with_the_exact_capability() {
+    use openengine_cluster_protocol::{
+        RunLaunchName, TargetRunLaunchNamesDiscovery, RUN_LAUNCH_NAMES_KIND,
+    };
+    for marker in [None, Some("unknown/v1"), Some(RUN_LAUNCH_NAMES_KIND)] {
+        let server = RecordingTarget::spawn(move |request, _, _| {
+            match (request.method.as_str(), request.path.as_str()) {
+                DISCOVERY => {
+                    let mut discovery = TargetDiscoveryDocument::direct(TargetAuthentication::None);
+                    discovery.extensions.run_launch_names =
+                        marker.map(|kind| TargetRunLaunchNamesDiscovery { kind: kind.into() });
+                    ("200 OK", serde_json::to_string(&discovery).assert_value())
+                }
+                RUN => ("200 OK", RUN_RECEIPT.into()),
+                _ => unexpected(),
+            }
+        })
+        .await;
+        let root = temp_root();
+        let authority = test_http_authority(root.path("locks"));
+        let mut request = exact_run_request();
+        request.submission.profile_name = Some(RunLaunchName::new("saved-profile").assert_value());
+        request.submission.environment_name =
+            Some(RunLaunchName::new("Saved environment").assert_value());
+        authority
+            .submit(&direct_target(&server.origin), &request)
+            .await
+            .assert_value();
+        let requests = server.stop();
+        let body: Value = serde_json::from_str(
+            &requests
+                .iter()
+                .find(|request| request.path == RUN.1)
+                .assert_value()
+                .body,
+        )
+        .assert_value();
+        let submission = &body["submission"];
+        assert_eq!(
+            submission.get("profileName").and_then(Value::as_str),
+            (marker == Some(RUN_LAUNCH_NAMES_KIND)).then_some("saved-profile")
+        );
+        assert_eq!(
+            submission.get("environmentName").and_then(Value::as_str),
+            (marker == Some(RUN_LAUNCH_NAMES_KIND)).then_some("Saved environment")
+        );
+        assert_eq!(
+            request
+                .submission
+                .profile_name
+                .as_ref()
+                .assert_value()
+                .as_str(),
+            "saved-profile"
+        );
+    }
+}
+
+#[tokio::test]
+async fn launch_names_profile_requests_keep_old_hosted_targets_compatible() {
+    use openengine_cluster_protocol::{RunProfileRunRequest, RUN_LAUNCH_NAMES_KIND};
+    for marker in [None, Some("unknown/v1"), Some(RUN_LAUNCH_NAMES_KIND)] {
+        let server = RecordingTarget::spawn(move |request, origin, tokens| {
+            match (request.method.as_str(), request.path.as_str()) {
+                DISCOVERY => {
+                    let mut discovery = hosted_document(origin);
+                    if let Some(kind) = marker {
+                        discovery["extensions"]["run_launch_names"] = json!({"kind":kind});
+                    }
+                    ("200 OK", discovery.to_string())
+                }
+                ("POST", "/native-v2/profiles/run") => ("200 OK", RUN_RECEIPT.into()),
+                _ => hosted_response(request, origin, tokens, false),
+            }
+        })
+        .await;
+        let root = temp_root();
+        let (record, authority) = authenticated_authority(&root, &server.origin).await;
+        let request: RunProfileRunRequest = serde_json::from_value(json!({
+            "runId":"018f5e78-7f95-7c22-8d98-3f15af20c991",
+            "profile":{"scope":"user","name":"saved-profile"},
+            "profileName":"saved-profile", "environmentName":"Saved environment",
+            "title":"Launch names", "initialInput":null,
+            "submissionKey":"launch-names", "connections":{}
+        }))
+        .assert_value();
+        authority
+            .profile_run(&record, &request)
+            .await
+            .assert_value();
+        let requests = server.stop();
+        let body: Value = serde_json::from_str(&requests.last().assert_value().body).assert_value();
+        assert_eq!(body["profile"]["name"], "saved-profile");
+        assert_eq!(
+            body.get("profileName").and_then(Value::as_str),
+            (marker == Some(RUN_LAUNCH_NAMES_KIND)).then_some("saved-profile")
+        );
+        assert_eq!(
+            body.get("environmentName").and_then(Value::as_str),
+            (marker == Some(RUN_LAUNCH_NAMES_KIND)).then_some("Saved environment")
+        );
+    }
+}

@@ -156,6 +156,10 @@ async fn wave6_cli_contract_remote_profile_resolution_preserves_selector_and_pay
     };
 
     let resolved = resolve_run_profile(&run, &backend).await.assert_value();
+    assert_eq!(
+        resolved.profile_name.as_ref().map(|name| name.as_str()),
+        Some("beta")
+    );
     let selector = resolved.remote_selector.assert_value();
     assert_eq!(selector.scope, RunProfileScope::Org);
     assert_eq!(selector.name.as_str(), "beta");
@@ -246,6 +250,10 @@ async fn local_bare_and_default_profiles_resolve_without_machine_identity() {
             resolve_stored_profile_with_store(Some("prod"), selection.as_ref(), &backend, &local)
                 .await
                 .assert_value();
+        assert_eq!(
+            resolved.profile_name.as_ref().map(|name| name.as_str()),
+            Some("offline")
+        );
         assert_eq!(resolved.graph, graph);
         assert_eq!(resolved.runtime, runtime);
         assert!(resolved.remote_selector.is_none());

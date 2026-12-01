@@ -34,6 +34,8 @@ fn admitted_run() -> AdmittedRun {
     ))
     .assert_value();
     AdmittedRun {
+        profile_name: None,
+        environment_name: None,
         workspace: None,
         context_sources: Vec::new(),
         environment: None,
@@ -358,6 +360,19 @@ async fn fake_create_is_exactly_idempotent_and_conflicts_fail_closed() {
         .assert_value();
     assert!(matches!(existing, CreateRunOutcome::Existing(_)));
     assert_eq!(existing.stored().snapshot.run_id, request.run_id);
+
+    let mut renamed = request.clone();
+    renamed.admitted.profile_name =
+        Some(openengine_cluster_protocol::RunLaunchName::new("renamed").assert_value());
+    renamed.admitted.environment_name =
+        Some(openengine_cluster_protocol::RunLaunchName::new("New default").assert_value());
+    let replay = ledger.create_or_get(renamed.clone()).await.assert_value();
+    assert_eq!(replay.stored().admitted, request.admitted);
+    renamed.admitted.title = RunTitle::new("different request").assert_value();
+    assert!(matches!(
+        ledger.create_or_get(renamed).await.assert_error(),
+        RunLedgerError::SubmissionConflict { .. }
+    ));
 
     let conflict = ledger
         .create_or_get(CreateRun {

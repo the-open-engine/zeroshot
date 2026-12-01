@@ -132,6 +132,8 @@ pub(super) async fn build(main: &AdmittedRun) -> Result<AdmittedRun, PostmortemE
     })).map_err(|_| PostmortemError::Preparation)?;
     NativeV2Admission
         .admit(RunSubmission {
+            profile_name: None,
+            environment_name: None,
             workspace: None,
             context_sources: Vec::new(),
             title: main.title.clone(),

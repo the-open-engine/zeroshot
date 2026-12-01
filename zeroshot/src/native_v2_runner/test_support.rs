@@ -121,6 +121,8 @@ pub(crate) fn admitted() -> AdmittedRun {
         })
         .collect();
     AdmittedRun {
+        profile_name: None,
+        environment_name: None,
         workspace: None,
         context_sources: Vec::new(),
         environment: None,

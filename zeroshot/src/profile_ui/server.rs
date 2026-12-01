@@ -281,7 +281,7 @@ fn valid_http_origin(url: &url::Url) -> bool {
         && url.fragment().is_none()
 }
 
-fn exact_header<'a>(headers: &'a HeaderMap, name: &str) -> Result<Option<&'a str>, ()> {
+pub(super) fn exact_header<'a>(headers: &'a HeaderMap, name: &str) -> Result<Option<&'a str>, ()> {
     let mut values = headers.get_all(name).iter();
     let value = values
         .next()

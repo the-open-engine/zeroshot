@@ -111,6 +111,12 @@ impl HistoryServer {
     async fn create_run(&self) {
         self.target.controller().await.assert_value();
         let mut submission = request().submission;
+        submission.profile_name = Some(
+            openengine_cluster_protocol::RunLaunchName::new("original-profile").assert_value(),
+        );
+        submission.environment_name = Some(
+            openengine_cluster_protocol::RunLaunchName::new("Original environment").assert_value(),
+        );
         submission.graph = BuiltinGraphTemplate::SingleWorker
             .materialize(TemplateDelivery::None)
             .assert_value();
@@ -296,7 +302,7 @@ async fn populate_history(fixture: &HistoryServer) {
 }
 
 #[tokio::test]
-async fn private_history_exports_native_definition_and_bounded_resumable_pages() {
+async fn launch_names_private_history_exports_legacy_definitions_and_bounded_pages() {
     let fixture = HistoryServer::new().await;
     fixture.create_run().await;
     populate_history(&fixture).await;
@@ -313,8 +319,42 @@ async fn private_history_exports_native_definition_and_bounded_resumable_pages()
     let definition: RunDefinition = serde_json::from_slice(&response.body).assert_value();
     assert_eq!(
         json!(definition),
-        json!(service.definition(&run_id()).await.assert_value())
+        json!(
+            service
+                .definition(&run_id())
+                .await
+                .assert_value()
+                .without_launch_names()
+        )
     );
+    serde_json::from_slice::<
+        crate::native_v2_observability::history::legacy_v1_definition::RunDefinition,
+    >(&response.body)
+    .assert_value();
+    for marker in [
+        "wrong-kind",
+        openengine_cluster_protocol::RUN_LAUNCH_NAMES_KIND,
+    ] {
+        let response = reqwest::Client::new()
+            .post(format!("http://{}{DEFINITION}", fixture.address))
+            .bearer_auth(&fixture.token)
+            .header(openengine_cluster_protocol::RUN_LAUNCH_NAMES_HEADER, marker)
+            .json(&json!({"runId":run_id()}))
+            .send()
+            .await
+            .assert_value()
+            .error_for_status()
+            .assert_value();
+        let exported: Value = response.json().await.assert_value();
+        if marker == openengine_cluster_protocol::RUN_LAUNCH_NAMES_KIND {
+            assert_eq!(
+                exported,
+                json!(service.definition(&run_id()).await.assert_value())
+            );
+        } else {
+            assert_eq!(exported, json!(definition));
+        }
+    }
     assert_eq!(definition.version, 1);
     assert_eq!(definition.projection_version, 1);
     assert_eq!(definition.source, before.admitted.source);

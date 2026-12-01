@@ -102,6 +102,7 @@ where
     prepare_validated_submission_with_environment(
         run,
         ResolvedRunProfile {
+            profile_name: None,
             graph,
             runtime,
             remote_selector: None,
@@ -632,6 +633,8 @@ fn prepare_intent(
         .clone()
         .map_or_else(fresh_submission_key, Ok)?;
     Ok(TargetRunIntent {
+        profile_name: resolved.profile_name,
+        environment_name: None,
         title: run.title.clone(),
         graph: resolved.graph,
         initial_input,

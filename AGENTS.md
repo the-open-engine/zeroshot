@@ -2066,6 +2066,17 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
 
 ## CLI and target contracts
 
+- Optional `profileName` and `environmentName` are bounded launch-time display snapshots on
+  submissions, admitted definitions and history detail. CLI and ACP capture only a known saved selection;
+  hosts stamp their selected environment before admission. Inline definitions and filenames do not
+  supply names. Recovery and archives retain the original text without catalog lookups. Names do
+  not participate in submission digests, and replays never replace the first admitted snapshots.
+  Named HTTP submissions send names only with `openengine.run-launch-names/v1`; older targets keep
+  their closed request shape. Public and private v1 history exports omit names unless exactly one
+  `x-zeroshot-run-launch-names: openengine.run-launch-names/v1` header opts in. Remote readers send
+  that header on definition reads only after exact capability discovery. Frozen pre-change readers
+  cover the default export. Status/list contracts stay unchanged. MCP has no new tool or skill.
+
 - Optional `workspace` on ordinary and saved-profile submissions explicitly selects source-free,
   delivery-free execution; omission preserves repository behavior. Validate expanded graphs and
   reject Git source options and context repositories before source access or allocation. Named

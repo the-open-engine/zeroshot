@@ -67,6 +67,8 @@ export type RunSummary = {
   example?: boolean;
 };
 export type RunDetail = Omit<RunSummary, 'cursor' | 'terminal'> & {
+  profileName?: string;
+  environmentName?: string;
   parts?: string[];
   version: 1;
   projectionVersion: 1;

@@ -98,6 +98,8 @@ async fn admitted_with_git_mode(mode: crate::native_v2_delivery::DeliveryMode) -
     NativeV2Admission
         .admit_with_policy(
             RunSubmission {
+                profile_name: None,
+                environment_name: None,
                 workspace: None,
                 context_sources: Vec::new(),
                 environment: None,
@@ -117,6 +119,8 @@ async fn admitted_with_git_mode(mode: crate::native_v2_delivery::DeliveryMode) -
 async fn admitted_without_delivery() -> AdmittedRun {
     NativeV2Admission
         .admit(RunSubmission {
+            profile_name: None,
+            environment_name: None,
             workspace: None,
             context_sources: Vec::new(),
             environment: None,
@@ -542,6 +546,8 @@ async fn cancellation_delivery_supervisor(
     let submission_key = IdempotencyKey::new("cancelled-writer-delivery").assert_value();
     let admitted = NativeV2Admission
         .admit(RunSubmission {
+            profile_name: None,
+            environment_name: None,
             workspace: None,
             context_sources: Vec::new(),
             environment: None,
@@ -829,6 +835,8 @@ async fn all_supported_builtin_graphs_keep_success_independent_of_receipt_projec
             };
             let admitted = NativeV2Admission
                 .admit(RunSubmission {
+                    profile_name: None,
+                    environment_name: None,
                     workspace: None,
                     context_sources: Vec::new(),
                     environment: None,

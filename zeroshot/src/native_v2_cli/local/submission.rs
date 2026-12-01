@@ -401,8 +401,12 @@ fn local_request_digest(
     if let Some(digest) = &prepared.request_digest {
         return Ok(digest.clone());
     }
-    let bytes = serde_json::to_vec(&(&prepared.submission, worktree, &prepared.local_branch))
-        .map_err(local_error)?;
+    let bytes = serde_json::to_vec(&(
+        &prepared.submission.without_launch_names(),
+        worktree,
+        &prepared.local_branch,
+    ))
+    .map_err(local_error)?;
     Sha256Digest::new(format!("{:x}", Sha256::digest(bytes))).map_err(local_error)
 }
 

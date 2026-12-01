@@ -281,6 +281,8 @@ async fn admitted_with_output(
         BTreeMap::from([(NodeName::new("work").assert_value(), binding)]),
     );
     admit(RunSubmission {
+        profile_name: None,
+        environment_name: None,
         workspace: None,
         context_sources: Vec::new(),
         environment: None,

@@ -9,6 +9,9 @@ use crate::v2_run_ledger::{cursor_sequence, initial_cursor, RunLedger, RunLedger
 
 mod contract;
 pub(crate) mod control;
+#[cfg(test)]
+#[path = "history/legacy_v1_definition.rs"]
+pub(crate) mod legacy_v1_definition;
 pub mod parts;
 pub(crate) mod status;
 mod wire;
@@ -88,6 +91,12 @@ impl RunHistoryService {
                 "limitations":["control_flow_projected_by_reducer","retained_provider_output_only"]
             }
         });
+        if let Some(name) = stored.admitted.profile_name {
+            value["profileName"] = json!(name);
+        }
+        if let Some(name) = stored.admitted.environment_name {
+            value["environmentName"] = json!(name);
+        }
         if !stored.admitted.context_sources.is_empty() {
             value["contextSources"] = json!(stored.admitted.context_sources);
         }
@@ -334,3 +343,6 @@ pub(crate) fn invalid_cursor() -> HistoryError {
         message: "The history cursor is invalid or ahead of this run.".into(),
     }
 }
+
+#[cfg(test)]
+mod launch_names_tests;

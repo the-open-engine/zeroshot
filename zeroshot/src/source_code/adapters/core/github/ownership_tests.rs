@@ -477,6 +477,8 @@ async fn start_delivery(fixture: &OwnershipFixture) -> crate::native_v2_runner::
     };
     let node = NodeName::new("deliver").assert_value();
     let admitted = admit(contract::RunSubmission {
+        profile_name: None,
+        environment_name: None,
         workspace: None,
         context_sources: Vec::new(),
         environment: None,

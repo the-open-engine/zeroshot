@@ -612,7 +612,9 @@ fn existing_submission(
         require_unused_run_id(transaction, &request.run_id)?;
         return Ok(None);
     };
-    if digest == request.submission_digest.as_str() && existing.admitted == request.admitted {
+    if digest == request.submission_digest.as_str()
+        && existing.admitted.same_submission(&request.admitted)
+    {
         Ok(Some(existing))
     } else {
         Err(RunLedgerError::SubmissionConflict {
