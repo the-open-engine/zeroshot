@@ -2,16 +2,19 @@
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { it } = require('node:test');
 const yaml = require('js-yaml');
 const { classifyPaths } = require('../../.github/ci-path-classifier');
+const { parseReleaseCommit } = require('../../scripts/release-notes');
 
 const root = path.resolve(__dirname, '..', '..');
 const readWorkflow = (name) =>
   yaml.load(fs.readFileSync(path.join(root, '.github/workflows', name), 'utf8'));
 const ci = readWorkflow('ci.yml');
+const prPolicy = readWorkflow('pr-policy.yml');
 const fullJobs = [
   'tooling-check',
   'npm-check',
@@ -23,6 +26,89 @@ const fullJobs = [
   'coverage-check',
   'opcore-check',
 ];
+
+it('keeps squash validation in semantic and reruns it on PR body edits', () => {
+  assert.equal(prPolicy.jobs.semantic.name, 'semantic');
+  assert.equal(prPolicy.jobs.semantic.if, undefined);
+  assert.ok(prPolicy.on.pull_request.types.includes('edited'));
+  const step = prPolicy.jobs.semantic.steps.find(
+    (step) => step.name === 'Validate pull request body and squash commit'
+  );
+  assert.equal(step.if, "${{ github.event_name == 'pull_request' }}");
+});
+
+function validateSquash(pullRequest) {
+  const step = prPolicy.jobs.semantic.steps.find(
+    (step) => step.name === 'Validate pull request body and squash commit'
+  );
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'zeroshot-pr-summary-'));
+  const eventPath = path.join(directory, 'event.json');
+  try {
+    fs.writeFileSync(eventPath, JSON.stringify({ pull_request: pullRequest }));
+    const result = spawnSync('bash', ['-c', step.run], {
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...process.env, GITHUB_EVENT_PATH: eventPath },
+    });
+    assert.ifError(result.error);
+    assert.equal(result.signal, null);
+    return result;
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+const releaseSummary = 'Describe the release summary policy.';
+for (const [name, body, expectedSummary] of [
+  ['null body', null, ''],
+  ['blank body', ' \n\t', ''],
+  ['missing heading', 'Describe the release summary policy.', ''],
+  ['plain heading', 'Summary\n\nDescribe the release summary policy.', ''],
+  ['empty summary', '## Summary', ''],
+  ['whitespace-only summary', '## Summary\n\n \t\n', ''],
+  ['empty summary before testing', '## Summary\n\n## Testing\n\nPassed.', ''],
+  ['valid summary', `## Summary\n\n${releaseSummary}`, releaseSummary],
+  [
+    'summary after another heading',
+    `## Context\n\nRelease metadata.\n\n## Summary\n\n${releaseSummary}\n\n## Testing\n\nPassed.`,
+    releaseSummary,
+  ],
+  [
+    'case and CRLF',
+    `## summary\r\n\r\n${releaseSummary}\r\n\r\n## Testing\r\nPassed.`,
+    releaseSummary,
+  ],
+]) {
+  it(
+    `matches release parsing for a PR with ${name}`,
+    { skip: process.platform === 'win32' },
+    () => {
+      const title = 'docs: describe release summaries';
+      const commit = {
+        hash: 'a'.repeat(40), // A new commit, outside historical recovery exceptions.
+        subject: `${title} (#1721)`,
+        body: body || '',
+      };
+      if (expectedSummary) {
+        assert.equal(parseReleaseCommit(commit).summary, expectedSummary);
+      } else {
+        assert.throws(() => parseReleaseCommit(commit), /has no release summary/);
+      }
+      const result = validateSquash({ title, body });
+      assert.equal(result.status === 0, Boolean(expectedSummary), result.stderr);
+      if (!expectedSummary) assert.match(result.stderr, /nonempty.*## Summary/);
+    }
+  );
+}
+
+it('still lints the proposed squash title', { skip: process.platform === 'win32' }, () => {
+  const result = validateSquash({
+    title: 'Invalid title',
+    body: `## Summary\n\n${releaseSummary}`,
+  });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stdout, /type-empty/);
+});
 
 it('preserves the native job names and owned prefixes consumed by support queue admission', () => {
   assert.equal(ci.jobs['native-check'].name, 'Native product (${{ matrix.os }})');

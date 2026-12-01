@@ -17,6 +17,8 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   released commit.
 - Pull request descriptions keep a nonempty `## Summary` with the user-facing change. Release notes
   come from that summary in the immutable squash commit, not from mutable GitHub metadata.
+  PR Policy's `semantic` check validates proposed summaries with the release generator's parser
+  and reruns on body edits; individual development commits retain Conventional Commit linting.
 - Worker git operations are allowed only inside an isolated worktree/container or explicit PR/ship
   delivery flow.
 - Do not recreate the retired Node.js product, its commands, configuration, state, release workflow,

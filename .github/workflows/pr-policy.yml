@@ -41,15 +41,15 @@ jobs:
           message_file="$(mktemp)"
           trap 'rm -f "$message_file"' EXIT
 
-          jq -er '
-            .pull_request as $pull_request
-            | ($pull_request.title // "") as $title
-            | ($pull_request.body // "") as $body
-            | if ($body | test("\\S"))
-              then "\($title)\n\n\($body)"
-              else error("pull request body must not be blank")
-              end
-          ' "$GITHUB_EVENT_PATH" > "$message_file"
+          node <<'NODE' > "$message_file"
+          const fs = require('node:fs');
+          const { summaryFromBody } = require('./scripts/release-notes');
+          const { pull_request: pr } = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
+          if (!summaryFromBody(pr.body || '')) {
+            throw new Error('Pull request body must include a nonempty "## Summary" section for release notes.');
+          }
+          process.stdout.write(`${pr.title || ''}\n\n${pr.body}`);
+          NODE
 
           npm exec -- commitlint --edit "$message_file" --verbose
 
