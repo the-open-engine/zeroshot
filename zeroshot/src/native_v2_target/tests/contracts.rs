@@ -33,6 +33,8 @@ fn profile_operations() -> (
         set_default: true,
     };
     let run = RunProfileRunRequest {
+        profile_name: None,
+        environment_name: None,
         workspace: None,
         context_sources: Vec::new(),
         environment: prepared.intent.environment.clone(),

@@ -184,6 +184,8 @@ fn prepared_request(run_id: RunId, submission_key: &str) -> PreparedRunRequest {
 
         run_id,
         intent: TargetRunIntent {
+            profile_name: None,
+            environment_name: None,
             workspace: None,
             environment: None,
             title: submission.title,

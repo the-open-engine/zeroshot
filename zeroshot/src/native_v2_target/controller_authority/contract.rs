@@ -68,6 +68,7 @@ pub(super) struct ControllerDescriptor {
     pub(super) workspace_checkpoint_opt_out: bool,
     pub(super) node_runtime_lanes: bool,
     pub(super) saved_profile_imports: bool,
+    pub(super) run_launch_names: bool,
     pub(super) runtime_harnesses: Option<Vec<openengine_cluster_protocol::RuntimeLane>>,
     pub(super) run_sizes: Option<openengine_cluster_protocol::TargetRunSizesDiscovery>,
     pub(super) request_wait: bool,
@@ -169,6 +170,13 @@ pub(super) fn build_controller_descriptor(
                 marker.kind == openengine_cluster_protocol::WORKSPACE_CHECKPOINT_OPT_OUT_KIND
             }),
         node_runtime_lanes,
+        run_launch_names: wire
+            .extensions
+            .run_launch_names
+            .as_ref()
+            .is_some_and(|marker| {
+                marker.kind == openengine_cluster_protocol::RUN_LAUNCH_NAMES_KIND
+            }),
         saved_profile_imports: wire.extensions.saved_profile_imports.as_ref().is_some_and(
             |marker| marker.kind == openengine_cluster_protocol::SAVED_PROFILE_IMPORTS_KIND,
         ),

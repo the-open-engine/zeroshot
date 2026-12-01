@@ -535,8 +535,8 @@ pub(crate) fn platform_backend_error(error: NativeV2PlatformError) -> BackendErr
 pub(crate) fn submission_digest(
     submission: &RunSubmission,
 ) -> Result<Sha256Digest, NativeV2PlatformError> {
-    let bytes =
-        serde_json::to_vec(submission).map_err(|_| NativeV2PlatformError::SubmissionIdentity)?;
+    let bytes = serde_json::to_vec(&submission.without_launch_names())
+        .map_err(|_| NativeV2PlatformError::SubmissionIdentity)?;
     Sha256Digest::new(format!("{:x}", Sha256::digest(bytes)))
         .map_err(|_| NativeV2PlatformError::SubmissionIdentity)
 }

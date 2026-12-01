@@ -1327,6 +1327,8 @@ async fn context_sources_pin_explicit_and_default_branches_and_name_missing_repo
     let mut request = PreparedRunRequest {
         run_id: openengine_cluster_protocol::RunId::new("context-cli"),
         intent: crate::native_v2_contract::RunSubmissionIntent {
+    profile_name: None,
+    environment_name: None,
     workspace: None,
             title: RunTitle::new("Context pinning").assert_value(), graph, initial_input: serde_json::Value::Null,
             runtime: openengine_cluster_protocol::RuntimePlan::new(openengine_cluster_protocol::RuntimeLane::new("codex", "openai").assert_value(), None, Default::default()),

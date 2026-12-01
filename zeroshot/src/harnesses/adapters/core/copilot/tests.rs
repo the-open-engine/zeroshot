@@ -80,6 +80,8 @@ async fn admitted_for(
         success_node(),
     ]);
     admit(RunSubmission {
+        profile_name: None,
+        environment_name: None,
         workspace: None,
         context_sources: Vec::new(),
         environment: None,

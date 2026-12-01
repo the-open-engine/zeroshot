@@ -28,6 +28,8 @@ pub(super) fn comment_submission() -> RunSubmission {
         },
     );
     RunSubmission {
+        profile_name: None,
+        environment_name: None,
         workspace: None,
         context_sources: Vec::new(),
         title: RunTitle::new("Source-less comment").assert_value(),

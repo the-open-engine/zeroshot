@@ -295,6 +295,8 @@ pub(crate) fn local_submission(
     source: Option<ResolvedSource>,
 ) -> RunSubmission {
     RunSubmission {
+        profile_name: intent.profile_name.clone(),
+        environment_name: intent.environment_name.clone(),
         title: intent.title.clone(),
         graph: intent.graph.clone(),
         initial_input: intent.initial_input.clone(),

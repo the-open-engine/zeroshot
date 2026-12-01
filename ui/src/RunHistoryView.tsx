@@ -22,7 +22,7 @@ import { Transcript } from './Transcript';
 import { InvocationView, ValueSection } from './InvocationDetail';
 import { WorkflowCanvas } from './WorkflowCanvas';
 import { RunStory } from './RunStory';
-import type { RunContext } from './RunViewParts';
+import { RunLaunchNames, type RunContext } from './RunViewParts';
 import { PublishedFiles, RunFilesProvider } from './PublishedFiles';
 import { findNode, labels, type Document, type GraphNode, type Positions } from './domain';
 import type { WorkerOption } from './workers';
@@ -466,6 +466,8 @@ function runContext(
     document,
     runId: run.runId,
     input: run.initialInput,
+    profileName: run.profileName,
+    environmentName: run.environmentName,
     invocations: projection.invocations,
     handoffs: projection.handoffs,
     controls: projection.allControls,
@@ -1054,6 +1056,7 @@ function RunInspector({
       <div className="run-inspector-content">
         {node.name === document.graph.root.name && (
           <>
+            <RunLaunchNames run={run} />
             <dl className="run-facts">
               <dt>Run</dt>
               <dd className="mono">{run.runId}</dd>

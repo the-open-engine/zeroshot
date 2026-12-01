@@ -894,6 +894,11 @@ fn submission(
     identity: &str,
 ) -> Result<RunSubmission, AcpServeError> {
     Ok(RunSubmission {
+        profile_name: Some(
+            openengine_cluster_protocol::RunLaunchName::new(profile.name.as_str())
+                .expect("validated profile names fit launch names"),
+        ),
+        environment_name: None,
         workspace: None,
         context_sources: Vec::new(),
         title: RunTitle::new("ACP turn").map_err(|_| AcpServeError::Profile("invalid title"))?,

@@ -44,6 +44,11 @@ pub const GITHUB_CONNECTION_KEY: &str = "github";
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunSubmissionIntent {
+    /// Saved selection text captured at launch; never resolved again during observation/recovery.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_name: Option<openengine_cluster_protocol::RunLaunchName>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment_name: Option<openengine_cluster_protocol::RunLaunchName>,
     pub title: RunTitle,
     pub graph: GraphSpec,
     pub initial_input: Value,
@@ -60,6 +65,8 @@ pub struct RunSubmissionIntent {
 impl From<&RunSubmission> for RunSubmissionIntent {
     fn from(submission: &RunSubmission) -> Self {
         Self {
+            profile_name: submission.profile_name.clone(),
+            environment_name: submission.environment_name.clone(),
             title: submission.title.clone(),
             graph: submission.graph.clone(),
             initial_input: submission.initial_input.clone(),
@@ -77,6 +84,11 @@ impl From<&RunSubmission> for RunSubmissionIntent {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct AdmittedRun {
+    /// Saved selection text captured at launch; never resolved again during observation/recovery.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_name: Option<openengine_cluster_protocol::RunLaunchName>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment_name: Option<openengine_cluster_protocol::RunLaunchName>,
     pub title: RunTitle,
     pub graph: CompiledGraphIr,
     pub initial_input: Value,
@@ -92,6 +104,15 @@ pub struct AdmittedRun {
 }
 
 impl AdmittedRun {
+    /// Display snapshots do not change the identity of a keyed submission.
+    #[must_use]
+    pub fn same_submission(&self, other: &Self) -> bool {
+        let mut comparable = self.clone();
+        comparable.profile_name = other.profile_name.clone();
+        comparable.environment_name = other.environment_name.clone();
+        comparable == *other
+    }
+
     /// Immutable requirements retained for recovery, including private source transport access.
     #[must_use]
     pub fn connection_requirements(

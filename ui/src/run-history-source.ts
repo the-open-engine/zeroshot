@@ -91,6 +91,16 @@ export function readRunDetail(
       'run_identity_mismatch',
       'The server returned a different run part. Reload to try again.'
     );
+  for (const name of [detail.profileName, detail.environmentName]) {
+    if (
+      name != null &&
+      (typeof name !== 'string' ||
+        !name.length ||
+        new TextEncoder().encode(name).length > 128 ||
+        /[\u0000-\u001f\u007f-\u009f]/.test(name))
+    )
+      throw new ApiError(200, 'invalid_history', 'The run has an invalid launch name.');
+  }
   readObservation(detail.observation);
   if (detail.terminal?.status === 'failed')
     validateFailureContext(detail.terminal.context, detail.cursor);

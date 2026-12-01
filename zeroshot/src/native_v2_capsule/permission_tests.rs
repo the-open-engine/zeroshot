@@ -244,6 +244,8 @@ async fn admission(harness: &str, verifier: bool, binding: NodeRuntimeBinding) -
         )
     };
     admit(RunSubmission {
+        profile_name: None,
+        environment_name: None,
         workspace: None,
         context_sources: Vec::new(),
         environment: None,

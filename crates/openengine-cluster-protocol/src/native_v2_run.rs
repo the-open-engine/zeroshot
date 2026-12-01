@@ -271,6 +271,10 @@ fn validate_connection_key(value: &str) -> Result<(), NativeV2RunValueError> {
     )
 }
 
+fn validate_launch_name(value: &str) -> Result<(), NativeV2RunValueError> {
+    validate_non_control_bytes(value, 128, "launch name must be 1..=128 non-control bytes")
+}
+
 fn validate_profile_name(value: &str) -> Result<(), NativeV2RunValueError> {
     let mut bytes = value.bytes();
     let valid = value.len() <= 64
@@ -397,6 +401,15 @@ native_v2_string_kind!(
         "maxLength": 64,
         "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
     })
+);
+
+// Display snapshots, independent of the saved resource's identity or lifetime.
+native_v2_string_kind!(
+    RunLaunchNameKind,
+    RunLaunchName,
+    validate_launch_name,
+    json_schema!({ "type": "string", "minLength": 1, "maxLength": 128,
+        "pattern": r"^[^\u0000-\u001f\u007f-\u009f]+$" })
 );
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

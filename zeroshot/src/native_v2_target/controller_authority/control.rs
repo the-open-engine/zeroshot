@@ -211,13 +211,19 @@ impl TargetControlAuthority for TargetHttpControlAuthority {
         let (controller, access) = self
             .controller_access_for_submission(target, request)
             .await?;
+        // Older targets keep their closed request format. Names are optional display metadata.
+        let mut request = request.clone();
+        if !controller.run_launch_names {
+            request.submission.profile_name = None;
+            request.submission.environment_name = None;
+        }
         let response = self
             .with_access(
                 self.client.post(controller.run_url.clone()),
                 access.as_deref(),
             )?
             .header(ACCEPT, "application/json")
-            .json(request)
+            .json(&request)
             .send()
             .await
             .map_err(|error| {

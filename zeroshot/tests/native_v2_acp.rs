@@ -342,6 +342,8 @@ async fn active_acp_turn_streams_through_the_workspace_ui() {
                 .unwrap();
             assert_eq!(finished["phase"], "finished");
             assert_eq!(finished["terminal"]["status"], "succeeded");
+            assert_eq!(finished["profileName"], "acp-test");
+            assert!(finished.get("environmentName").is_none());
             connection
                 .close_session(acp::CloseSessionRequest::new(session_id))
                 .await
@@ -598,7 +600,19 @@ impl AcpFixture {
             let path = self.state.join("runs").join(run_id).join("runs.sqlite3");
             let ledger = SqliteRunLedger::open_read_only(path).unwrap();
             let stored = ledger.get(&RunId::new(run_id)).await.unwrap().unwrap();
+            assert_eq!(
+                stored
+                    .admitted
+                    .profile_name
+                    .as_ref()
+                    .map(|name| name.as_str()),
+                Some("acp-test")
+            );
+            assert!(stored.admitted.environment_name.is_none());
+            // Reconstruct the existing identity without the display snapshots.
             let authored = RunSubmission {
+                profile_name: None,
+                environment_name: None,
                 workspace: None,
                 context_sources: Vec::new(),
                 title: stored.admitted.title,

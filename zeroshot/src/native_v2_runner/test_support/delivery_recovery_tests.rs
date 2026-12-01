@@ -41,6 +41,8 @@ pub(crate) async fn interrupted_delivery_state(
         runtime.workspace_checkpoints = false;
         let admitted = NativeV2Admission
             .admit(crate::native_v2_contract::RunSubmission {
+                profile_name: None,
+                environment_name: None,
                 workspace: None,
                 context_sources: Vec::new(),
                 environment: None,

@@ -263,3 +263,19 @@ test('cursor comparisons retain native integer precision and reject invalid curs
     assert.throws(() => appendHistory([], { ...first, headCursor }), /gap or inconsistent cursor/);
   }
 });
+
+test('remote launch names are independent recorded text, with no catalog lookup', () => {
+  for (const profileName of [undefined, 'saved-profile']) {
+    for (const environmentName of [undefined, 'Saved environment']) {
+      const value = { ...detail('launch'), profileName, environmentName };
+      const recorded = readRunDetail(value, 'launch');
+      assert.equal(recorded.profileName, profileName);
+      assert.equal(recorded.environmentName, environmentName);
+    }
+  }
+  for (const invalid of ['', 'x'.repeat(129), 'bad\nname', { name: 'profile' }]) {
+    for (const field of ['profileName', 'environmentName']) {
+      assert.throws(() => readRunDetail({ ...detail('launch'), [field]: invalid }, 'launch'));
+    }
+  }
+});

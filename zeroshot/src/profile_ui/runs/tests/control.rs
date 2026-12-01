@@ -38,6 +38,8 @@ async fn software_fixture() -> Fixture {
     let initial_input = json!({"task":"Implement atomic quota reservation with regression tests"});
     let admitted = NativeV2Admission
         .admit(RunSubmission {
+            profile_name: None,
+            environment_name: None,
             workspace: None,
             context_sources: Vec::new(),
             environment: None,

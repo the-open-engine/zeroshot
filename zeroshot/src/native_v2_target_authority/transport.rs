@@ -493,6 +493,7 @@ impl NativeV2TargetServer {
 
     fn discovery_document(&self) -> TargetDiscoveryDocument {
         let mut document = TargetDiscoveryDocument::direct(self.access.authentication())
+            .with_run_launch_names()
             .with_node_runtime_lanes()
             .with_decision_models()
             .with_steering();

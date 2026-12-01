@@ -191,6 +191,8 @@ pub(super) fn shipping_graph(kind: RuntimePlanKind) -> GraphSpec {
 pub(super) async fn admitted(kind: RuntimePlanKind) -> AdmittedRun {
     NativeV2Admission
         .admit(RunSubmission {
+            profile_name: None,
+            environment_name: None,
             workspace: None,
             context_sources: Vec::new(),
             environment: None,

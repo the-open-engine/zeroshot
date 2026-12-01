@@ -176,12 +176,20 @@ impl RunHistoryTransport for TargetRunHistoryTransport {
         let descriptor = self.descriptor().await?;
         let url = Self::request_url(&descriptor.routes, &request)?;
         let access = self.access(descriptor).await?;
-        let response = self
+        let mut builder = self
             .authority
             .with_access(self.authority.client.get(url.clone()), access.as_deref())
             .map_err(unavailable)?
             .header(ACCEPT, "application/json")
-            .header(CACHE_CONTROL, "no-store")
+            .header(CACHE_CONTROL, "no-store");
+        if descriptor.routes.run_launch_names && matches!(request, RunHistoryRequest::Detail { .. })
+        {
+            builder = builder.header(
+                openengine_cluster_protocol::RUN_LAUNCH_NAMES_HEADER,
+                openengine_cluster_protocol::RUN_LAUNCH_NAMES_KIND,
+            );
+        }
+        let response = builder
             .send()
             .await
             .map_err(|_| RunHistoryTransportError::unavailable())?;

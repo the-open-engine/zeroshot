@@ -37,6 +37,8 @@ async fn verifier_evidence_redacts_the_same_declared_and_ambient_auth_marker_bef
         source_graph["root"]["children"][1] =
             json!({"kind":"fail","name":"halt","reason":"needs_followup"});
         let admitted = admit(RunSubmission {
+            profile_name: None,
+            environment_name: None,
             workspace: None,
             context_sources: Vec::new(),
             environment: None,

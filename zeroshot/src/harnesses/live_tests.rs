@@ -494,6 +494,8 @@ fn live_submission(
     (title, run): (&str, &str),
 ) -> RunSubmission {
     RunSubmission {
+        profile_name: None,
+        environment_name: None,
         workspace: None,
         context_sources: Vec::new(),
         title: RunTitle::new(title).assert_value(),

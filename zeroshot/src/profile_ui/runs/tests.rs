@@ -341,6 +341,8 @@ impl Fixture {
                 submission_key: IdempotencyKey::new("test-history").assert_value(),
                 submission_digest: Sha256Digest::new("a".repeat(64)).assert_value(),
                 admitted: AdmittedRun {
+                    profile_name: None,
+                    environment_name: None,
                     workspace: None,
                     context_sources: Vec::new(),
                     environment: None,

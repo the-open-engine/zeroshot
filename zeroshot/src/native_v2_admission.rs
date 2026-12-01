@@ -331,6 +331,8 @@ impl NativeV2Admission {
             ));
         }
         let RunSubmission {
+            profile_name,
+            environment_name,
             title,
             graph,
             initial_input,
@@ -343,6 +345,8 @@ impl NativeV2Admission {
         } = submission;
         let prepared = prepare_submission(
             RunSubmissionIntent {
+                profile_name: None,
+                environment_name: None,
                 title,
                 graph,
                 initial_input,
@@ -372,6 +376,8 @@ impl NativeV2Admission {
         let verified = verify_submission(&prepared).await?;
 
         Ok(AdmittedRun {
+            profile_name,
+            environment_name,
             title: prepared.title,
             graph: verified,
             initial_input: prepared.initial_input,
@@ -481,6 +487,8 @@ fn prepare_submission(
     context: NativeV2AdmissionContext<'_>,
 ) -> Result<PreparedSubmission, NativeV2AdmissionError> {
     let RunSubmissionIntent {
+        profile_name: _,
+        environment_name: _,
         title,
         mut graph,
         initial_input,

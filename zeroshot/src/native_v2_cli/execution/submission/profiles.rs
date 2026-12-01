@@ -11,6 +11,7 @@ use crate::native_v2_cli::{
 };
 
 pub(super) struct ResolvedRunProfile {
+    pub(super) profile_name: Option<openengine_cluster_protocol::RunLaunchName>,
     pub(super) graph: GraphSpec,
     pub(super) runtime: RuntimePlan,
     pub(super) remote_selector: Option<RunProfileSelector>,
@@ -33,6 +34,7 @@ where
             let (graph, runtime) =
                 materialize_profile(graph, runtime, run.target.as_deref()).await?;
             Ok(ResolvedRunProfile {
+                profile_name: None,
                 graph,
                 runtime,
                 remote_selector: None,
@@ -175,6 +177,10 @@ fn from_profile(
     remote_selector: Option<RunProfileSelector>,
 ) -> ResolvedRunProfile {
     ResolvedRunProfile {
+        profile_name: Some(
+            openengine_cluster_protocol::RunLaunchName::new(profile.name.as_str())
+                .expect("validated profile names fit launch names"),
+        ),
         graph: profile.graph,
         runtime: profile.runtime,
         remote_selector,

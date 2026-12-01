@@ -63,6 +63,8 @@ async fn graph(delivery: TemplateDelivery) -> VerifiedGraph {
     let admitted = NativeV2Admission
         .admit_with_policy(
             RunSubmission {
+                profile_name: None,
+                environment_name: None,
                 workspace: None,
                 context_sources: Vec::new(),
                 title: RunTitle::new("Code review").assert_value(),

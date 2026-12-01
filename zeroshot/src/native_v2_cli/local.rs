@@ -339,7 +339,10 @@ impl LocalCliBackend {
         let workspace_digest = if request.intent.workspace.is_some() {
             let selected =
                 crate::native_v2_local::selected_local_directory(&request, &self.current_directory);
-            let bytes = serde_json::to_vec(&("workspace-request/v1", &request.intent, selected))
+            let mut identity = request.intent.clone();
+            identity.profile_name = None;
+            identity.environment_name = None;
+            let bytes = serde_json::to_vec(&("workspace-request/v1", &identity, selected))
                 .map_err(local_error)?;
             let digest =
                 Sha256Digest::new(format!("{:x}", Sha256::digest(bytes))).map_err(local_error)?;

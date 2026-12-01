@@ -9,6 +9,7 @@ use crate::native_v2_target::TargetAuthorityError;
 
 #[derive(Clone)]
 pub(crate) struct RunHistoryDescriptor {
+    pub(crate) run_launch_names: bool,
     base_url: Url,
     list: HistoryRoute,
     detail: HistoryRoute,
@@ -88,6 +89,12 @@ pub(crate) fn build_run_history_descriptor(
     }
     let base_url = capability_base_url(origin, &wire.base_url)?;
     Ok(RunHistoryDescriptor {
+        run_launch_names: extensions
+            .run_launch_names
+            .as_ref()
+            .is_some_and(|capability| {
+                capability.kind == openengine_cluster_protocol::RUN_LAUNCH_NAMES_KIND
+            }),
         base_url,
         list: compile_route(&wire.route_templates.list, false, true)?,
         detail: compile_route(&wire.route_templates.detail, true, false)?,

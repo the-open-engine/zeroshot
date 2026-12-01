@@ -274,6 +274,8 @@ async fn run_conversation_loop(kind: &str, respond: bool, race: Option<&str>) {
     );
     let admitted = NativeV2Admission
         .admit(RunSubmission {
+            profile_name: None,
+            environment_name: None,
             workspace: None,
             context_sources: Vec::new(),
             environment: None,

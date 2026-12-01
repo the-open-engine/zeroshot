@@ -360,6 +360,8 @@ async fn admitted_routing_graph(
     };
     NativeV2Admission
         .admit(RunSubmission {
+            profile_name: None,
+            environment_name: None,
             workspace: None,
             context_sources: Vec::new(),
             environment: None,

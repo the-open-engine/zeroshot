@@ -143,6 +143,8 @@ async fn checkpoint_scratch_gc_failure_does_not_reject_confirmed_runtime_cleanup
 
 pub(super) fn submission(key: &str) -> RunSubmission {
     RunSubmission {
+        profile_name: None,
+        environment_name: None,
         workspace: None,
         context_sources: Vec::new(),
         environment: None,

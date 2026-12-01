@@ -37,6 +37,9 @@ pub const TARGET_OPERATOR_DIAGNOSTICS_PATH_PREFIX: &str = "/native-v2/operator-d
 pub const TARGET_DISCOVERY_KIND: &str = "zeroshot.native-v2-target/v5";
 pub const TARGET_CONTROLLER_AUDIENCE: &str = "controller";
 pub const HOSTED_RUNS_KIND: &str = "zeroshot.hosted-runs/v4";
+pub const RUN_LAUNCH_NAMES_KIND: &str = "openengine.run-launch-names/v1";
+/// Exact opt-in to launch-name fields on a v1 history definition response.
+pub const RUN_LAUNCH_NAMES_HEADER: &str = "x-zeroshot-run-launch-names";
 pub const RUN_HISTORY_KIND: &str = "zeroshot.run-history/v1";
 pub const CONNECTIONS_KIND: &str = "zeroshot.connections/v1";
 pub const STATIC_CONNECTION_KIND: &str = "static";
@@ -721,9 +724,18 @@ pub struct TargetTaskResolutionDiscovery {
     pub resolve: String,
 }
 
+/// The host accepts launch-name snapshots on submissions and opt-in history definitions.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TargetRunLaunchNamesDiscovery {
+    pub kind: String,
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default, rename_all = "snake_case")]
 pub struct TargetDiscoveryExtensions {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run_launch_names: Option<TargetRunLaunchNamesDiscovery>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub run_workspaces: Option<crate::RunWorkspacesDiscovery>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -813,7 +825,8 @@ pub struct TargetDiscoveryDocument {
 impl TargetDiscoveryExtensions {
     #[must_use]
     pub const fn is_empty(&self) -> bool {
-        self.files.is_none()
+        self.run_launch_names.is_none()
+            && self.files.is_none()
             && self.api_key.is_none()
             && self.hosted_runs.is_none()
             && self.run_history.is_none()
@@ -851,6 +864,13 @@ impl TargetDiscoveryExtensions {
 }
 
 impl TargetDiscoveryDocument {
+    pub fn with_run_launch_names(mut self) -> Self {
+        self.extensions.run_launch_names = Some(TargetRunLaunchNamesDiscovery {
+            kind: RUN_LAUNCH_NAMES_KIND.into(),
+        });
+        self
+    }
+
     pub fn with_run_workspaces(mut self) -> Self {
         self.extensions.run_workspaces = Some(crate::RunWorkspacesDiscovery {
             kind: crate::RUN_WORKSPACES_KIND.into(),

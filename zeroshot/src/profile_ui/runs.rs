@@ -672,8 +672,20 @@ pub(super) async fn archive_list(
 pub(super) async fn archive_show(
     State(state): State<UiState>,
     Path(id): Path<String>,
+    headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
-    state.runs.detail(&parse_id(id)?).await.map(Json)
+    use openengine_cluster_protocol::{RUN_LAUNCH_NAMES_HEADER, RUN_LAUNCH_NAMES_KIND};
+    let mut definition = state.runs.physical_detail(&parse_id(id)?).await?;
+    if super::server::exact_header(&headers, RUN_LAUNCH_NAMES_HEADER)
+        .ok()
+        .flatten()
+        != Some(RUN_LAUNCH_NAMES_KIND)
+    {
+        definition = definition.without_launch_names();
+    }
+    serde_json::to_value(definition)
+        .map(Json)
+        .map_err(|_| unavailable())
 }
 
 pub(super) async fn archive_history(

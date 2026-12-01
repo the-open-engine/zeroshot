@@ -99,6 +99,10 @@ pub struct RunProfileDefaultResult {
 #[derive(Clone, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunProfileRunRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_name: Option<super::RunLaunchName>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment_name: Option<super::RunLaunchName>,
     pub run_id: RunId,
     pub profile: RunProfileSelector,
     pub title: RunTitle,

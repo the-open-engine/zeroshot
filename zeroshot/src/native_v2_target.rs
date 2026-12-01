@@ -500,6 +500,8 @@ where
             self.record_initial_recovery_authorization(&target, &request)?;
         let receipt = if let Some(profile) = request.profile {
             let request = RunProfileRunRequest {
+                profile_name: request.intent.profile_name,
+                environment_name: request.intent.environment_name,
                 run_id: request.run_id,
                 profile,
                 environment: request.intent.environment,
@@ -521,6 +523,8 @@ where
             let request = TargetRunRequest {
                 run_id: request.run_id,
                 submission: RunSubmission {
+                    profile_name: request.intent.profile_name.clone(),
+                    environment_name: request.intent.environment_name.clone(),
                     title: request.intent.title,
                     graph: request.intent.graph,
                     initial_input: request.intent.initial_input,
