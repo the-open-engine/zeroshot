@@ -45,7 +45,8 @@ pub(super) enum TurnEvent {
 pub(super) struct AntigravityTranscript {
     lines: ProviderJsonLines,
     conversation: Option<String>,
-    /// The latest turn's result. A queued message starts a turn whose result replaces it.
+    /// The result of the turn that has ended. A queued message starts a further turn, which
+    /// alone answers from then on.
     terminal: Option<Terminal>,
     /// Sum over the model requests that have ended in this process.
     usage: Option<TokenUsageDelta>,
@@ -53,8 +54,6 @@ pub(super) struct AntigravityTranscript {
     usage_invalid: bool,
     output: ProviderText,
     tools: ToolActivity,
-    /// A turn has ended and the next one's opening `user_input` step has not been reported.
-    between_turns: bool,
     /// The turn in progress has answered through the `finish` tool.
     finished: bool,
     native_error: Option<Value>,
@@ -71,7 +70,6 @@ impl AntigravityTranscript {
             usage_invalid: false,
             output: ProviderText::new(&redactions),
             tools: ToolActivity::default(),
-            between_turns: false,
             finished: false,
             native_error: None,
             events: None,
@@ -136,8 +134,9 @@ impl AntigravityTranscript {
                 self.accept_tool(step, &info, emissions);
             }
             Some("finish") if step["state"] == "DONE" => self.finished = true,
-            Some("user_input") if settled && self.between_turns => {
-                self.between_turns = false;
+            // A further turn opens after a result: the ended turn's answer no longer counts.
+            Some("user_input") if settled && self.terminal.is_some() => {
+                self.terminal = None;
                 self.report(TurnEvent::Signal(TurnSignal::Taken));
             }
             // Antigravity retries a failed model request itself and names the cause only in the
@@ -216,7 +215,6 @@ impl AntigravityTranscript {
                 _ => Terminal::Complete(answer),
             }
         });
-        self.between_turns = true;
         self.report(TurnEvent::Signal(TurnSignal::Result));
     }
 

@@ -123,6 +123,18 @@ fn the_end_of_stdout_releases_the_stdin_side_of_a_turn_without_a_result() {
 }
 
 #[test]
+fn a_further_turn_without_a_result_never_answers_with_the_earlier_turns() {
+    let mut transcript = transcript();
+    transcript.push(&init());
+    transcript.push(&result(json!({"status":"SUCCESS","response":"first"})));
+    transcript.push(&step(json!({"step_type":"user_input","state":"DONE"})));
+    assert!(!transcript.is_success());
+    let failure = failed(transcript);
+    assert_eq!(failure.diagnostic, "Antigravity ended without a result");
+    assert!(!failure.retryable);
+}
+
+#[test]
 fn a_failed_result_never_returns_an_earlier_turns_text() {
     let mut transcript = transcript();
     transcript.push(&init());
