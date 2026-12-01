@@ -1548,6 +1548,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#antigravity" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Antigravity
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#github-copilot" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2628,6 +2639,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#antigravity" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Antigravity
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#github-copilot" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2875,8 +2897,8 @@ shell settings. Explicit gateway selections use their <code>GATEWAY_BASE_URL</co
 that would route to an incompatible provider.</p>
 <p>For Copilot login, provider configuration and token refresh, see <a href="#github-copilot">GitHub Copilot</a>.</p>
 <h3 id="local-pi">Local Pi<a class="headerlink" href="#local-pi" title="Permanent link">&para;</a></h3>
-<p>Local Pi runs use the current user's <code>~/.pi/agent</code> for a <code>pi/anthropic</code>, <code>pi/openai</code> or <code>pi/github</code> lane, which
-reuses a stored Pi login. Any other Pi lane, a declared credential, or a caller-owned endpoint
+<p>Local Pi runs use the current user's <code>~/.pi/agent</code> for a <code>pi/anthropic</code>, <code>pi/openai</code>, <code>pi/github</code> or
+<code>pi/google</code> lane, which reuses a stored Pi login. Any other Pi lane, a declared credential, or a caller-owned endpoint
 instead receives a private agent directory so no ambient catalog or credential is inherited. A
 declared or ambient <code>ANTHROPIC_BASE_URL</code>, <code>OPENAI_BASE_URL</code>, or <code>OPENAI_API_BASE</code> becomes a Pi
 provider override that keeps that provider's own protocol, and <code>pi/gateway</code> carries
@@ -2943,6 +2965,18 @@ Declared connection values take precedence, and a declared <code>OPENAI_API_KEY<
 that name. zeroshot also supplies <code>CODEX_API_KEY</code> for native OpenAI authentication when needed.
 Values discovered from local configuration are not persisted or sent to hosted targets. See
 <a href="../../concepts/runtimes-and-connections/">Runtimes and connections</a>.</p>
+<h2 id="antigravity">Antigravity<a class="headerlink" href="#antigravity" title="Permanent link">&para;</a></h2>
+<p>Local Antigravity runs use the current user's home: the Google sign-in saved in the system
+credential store, and the settings, rules, skills and MCP servers under <code>~/.gemini</code>. Without a
+declared connection Antigravity authenticates the way that user set it up. A declared
+<code>GEMINI_API_KEY</code> selects the Gemini API for the run through a session-only setting and outranks an
+ambient key; nothing is written to the user's settings. An ambient <code>GOOGLE_GEMINI_BASE_URL</code> is
+preserved. Conversations of local runs are stored with the user's own under
+<code>~/.gemini/antigravity-cli</code>. Every launch sets <code>AGY_CLI_DISABLE_AUTO_UPDATE=true</code>, so
+Antigravity does not update itself during a run.</p>
+<p>Contained targets give every node session a private home, require the <code>google</code> connection's
+<code>GEMINI_API_KEY</code>, grant every tool permission inside the disposable capsule and run the image's
+pinned <code>agy</code> release.</p>
 <h2 id="github-copilot">GitHub Copilot<a class="headerlink" href="#github-copilot" title="Permanent link">&para;</a></h2>
 <p>Copilot's <code>github</code> lane uses your GitHub user identity and Copilot entitlement. Local runs on that
 lane reuse the login stored by <code>copilot login</code> in <code>COPILOT_HOME</code> or the system credential store. Ambient
@@ -3043,7 +3077,7 @@ contract, not a new OECP method. The generated protocol schema includes its requ
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-11-30">30 November 2026</time>
+    Last updated <time datetime="2026-12-01">1 December 2026</time>
   </span>
 
     
