@@ -355,6 +355,17 @@ macro_rules! impl_provider_session_factory {
 
 pub(crate) use impl_provider_session_factory;
 
+/// A node instance keeps its provider session across revisits; an execution starts fresh.
+pub(crate) fn reuses_session(binding: &NodeRuntimeBinding) -> bool {
+    matches!(
+        binding,
+        NodeRuntimeBinding::Agent {
+            session_scope: SessionScope::NodeInstance,
+            ..
+        }
+    )
+}
+
 /// Drivers resolve only the session type owned by their admitted lane's factory.
 pub(crate) fn invocation_session<T: crate::native_v2_runner::NodeSession>(
     invocation: &DriverInvocation,

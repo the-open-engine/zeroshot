@@ -82,6 +82,8 @@ fn native_local_lanes_do_not_invent_provider_connections() {
         ("copilot", "github"),
         ("pi", "anthropic"),
         ("pi", "openai"),
+        ("pi", "google"),
+        ("antigravity", "google"),
     ] {
         let mut runtime = runtime(harness, provider, json!({}));
         materialize_provider_access(&mut runtime, ProviderAccessPlacement::Local).assert_value();
@@ -139,6 +141,18 @@ fn contained_and_non_native_lanes_receive_canonical_fallbacks() {
             "anthropic",
             ProviderAccessPlacement::Contained,
             json!({"anthropic":["ANTHROPIC_API_KEY"]}),
+        ),
+        (
+            "pi",
+            "google",
+            ProviderAccessPlacement::Contained,
+            json!({"google":["GEMINI_API_KEY"]}),
+        ),
+        (
+            "antigravity",
+            "google",
+            ProviderAccessPlacement::Contained,
+            json!({"google":["GEMINI_API_KEY"]}),
         ),
         (
             "pi",

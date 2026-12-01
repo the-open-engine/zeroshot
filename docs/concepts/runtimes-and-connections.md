@@ -82,6 +82,7 @@ receive these canonical requirements:
 | `bedrock`                 | `bedrock`      | `AWS_BEARER_TOKEN_BEDROCK`, `AWS_REGION`          |
 | `foundry`                 | `foundry`      | `AZURE_FOUNDRY_API_KEY`, `AZURE_FOUNDRY_RESOURCE` |
 | `github`                  | `github`       | `COPILOT_GITHUB_TOKEN`                            |
+| `google`                  | `google`       | `GEMINI_API_KEY`                                  |
 | `opencode`, `opencode-go` | `opencode`     | `OPENCODE_API_KEY`                                |
 
 Pi, Copilot, OpenCode and Hermes gateway runs additionally require `GATEWAY_API`, which names the wire protocol

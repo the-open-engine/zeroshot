@@ -201,9 +201,13 @@ pub(crate) struct PermissionInput<'a> {
 
 impl PermissionInput<'_> {
     pub(crate) fn has_overrides(&self) -> bool {
-        self.config
-            .is_some_and(|config| config.args().is_some_and(|args| !args.is_empty()))
+        has_overrides(self.config)
     }
+}
+
+/// Nonempty native arguments are the caller's own policy for the node.
+pub(crate) fn has_overrides(config: Option<&HarnessConfiguration>) -> bool {
+    config.is_some_and(|config| config.args().is_some_and(|args| !args.is_empty()))
 }
 
 #[cfg(test)]

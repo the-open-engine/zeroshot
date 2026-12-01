@@ -47,5 +47,8 @@ pub(super) fn provider_access(provider: PiProvider) -> ProviderAccessContract {
             &["AWS_BEARER_TOKEN_BEDROCK", "AWS_REGION"],
             &[&["AWS_BEARER_TOKEN_BEDROCK", "AWS_REGION"]],
         ),
+        PiProvider::Google => {
+            ProviderAccessContract::new(true, "google", &["GEMINI_API_KEY"], &[&["GEMINI_API_KEY"]])
+        }
     }
 }

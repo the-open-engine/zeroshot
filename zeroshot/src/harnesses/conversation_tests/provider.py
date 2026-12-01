@@ -62,6 +62,14 @@ elif harness == 'claude':
     address(identifier,home/'projects'/project/f'{identifier}.jsonl','--resume' in args)
     emit({'type':'system','subtype':'init','session_id':identifier})
     emit({'type':'result','subtype':'success','is_error':False,'result':answer,'session_id':identifier})
+elif harness == 'antigravity':
+    # Like the real CLI with stream-json input: the prompt is one line and stdin stays open.
+    sys.stdin.readline()
+    identifier=option('--conversation','checkpoint-conversation')
+    storage=pathlib.Path(os.environ['HOME'])/'.gemini/antigravity-cli'
+    address(identifier,storage/'conversations'/f'{identifier}.db','--conversation' in args)
+    emit({'event':'init','conversation_id':identifier,'init':{}})
+    emit({'event':'result','result':{'conversation_id':identifier,'status':'SUCCESS','response':answer}})
 elif harness == 'pi':
     sys.stdin.read()
     identifier=option('--session-id')

@@ -19,8 +19,9 @@ isolated user, with a read-only root filesystem, fresh home and no network.
 The image's Rust installation is read-only. Explicit `RUSTUP_HOME` settings and existing
 `~/.rustup` installations take precedence; Cargo caches stay in the agent's private home unless
 it specifies `CARGO_HOME`. Other compiler versions and project dependencies remain caller-owned.
-The harness CLIs and their Node interpreter live under `/opt/zeroshot`; changing
-the project Node version or `PATH` does not change the harness interpreter.
+The Node-based harness CLIs and their interpreter live under `/opt/zeroshot`; changing the
+project Node version or `PATH` does not change the harness interpreter. Antigravity's `agy` is a
+standalone executable in `/usr/local/bin`.
 
 ## Run
 

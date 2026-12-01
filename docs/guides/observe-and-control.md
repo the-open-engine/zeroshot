@@ -217,9 +217,9 @@ Successful terminal results keep their existing representation.
 
 ## Resume event and log streams
 
-Codex, Claude, Copilot and Pi record native tool calls and completions in both logs and node
-transcripts by default, including tool identity, available call IDs, arguments, reported status
-and result excerpts. Missing status remains unknown. Known credentials are redacted before each
+Codex, Claude, Copilot, Pi and Antigravity record native tool calls and completions in both logs
+and node transcripts by default, including tool identity, available call IDs, arguments, reported
+status and result excerpts. Missing status remains unknown. Known credentials are redacted before each
 entry is shortened. Each complete call entry and each completion entry is limited to 8 KiB,
 including its header and any visible truncation marker; large payloads retain their head and tail.
 Intermediate cumulative updates are omitted. These limits apply only to logs, so storage grows
@@ -558,9 +558,10 @@ With the default standing mode, every eligible agent conversation, including rev
 at its next tool call or in its next prompt, whichever comes first. It cannot revise a tool call
 already issued. At a tool call the steer arrives as a user message of its own on Claude Code,
 Copilot, Pi and OpenCode: the harness hands it to the model after the tool call in progress and
-keeps it in the conversation. Codex receives the steer with native hook context. Hermes appends
-it as a plugin notice to the retained tool message. A steer of any permitted size arrives whole.
-On Claude Code, a message sent while a subagent works reaches the node's own conversation when
+keeps it in the conversation. Antigravity takes the message when the turn in progress has ended
+and answers it in a further turn. Codex receives the steer with native hook context. Hermes
+appends it as a plugin notice to the retained tool message. A steer of any permitted size arrives
+whole. On Claude Code, a message sent while a subagent works reaches the node's own conversation when
 the subagent returns. A message the harness never shows in the conversation is not counted as
 received, and the steer is delivered with that conversation's next prompt instead. A steer that
 reached a conversation is not delivered to it a second time, in either mode. A small model can

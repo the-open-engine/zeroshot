@@ -54,6 +54,7 @@ fn uniform_runtime_preserves_authored_memory_controls_for_every_harness() {
         ("claude", "anthropic"),
         ("copilot", "github"),
         ("pi", "bedrock"),
+        ("antigravity", "google"),
     ] {
         let authored = serde_json::json!({
             "harness": harness,
@@ -141,7 +142,10 @@ fn wave6_cli_contract_uniform_runtime_and_template_bindings_preserve_authority()
         ("pi", "gateway", true),
         ("pi", "bedrock", true),
         ("pi", "github", true),
+        ("pi", "google", true),
         ("pi", "foundry", false),
+        ("antigravity", "google", true),
+        ("antigravity", "openai", false),
         ("copilot", "foundry", false),
         ("pi", "unregistered-provider", false),
     ] {

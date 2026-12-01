@@ -110,6 +110,7 @@ pub(super) fn hosting_config(storage_root: PathBuf) -> ProductionHostingConfig {
         pi_executable: "/usr/bin/false".to_owned(),
         pi_prefix_arguments: Vec::new(),
         pi_process_environment: PiProcessEnvironment::default(),
+        antigravity_executable: PathBuf::from("/usr/bin/false"),
         executable_search_path: "/usr/bin:/bin".to_owned(),
         git_program: PathBuf::from("/usr/bin/git"),
         gh_program: PathBuf::from("/usr/bin/false"),

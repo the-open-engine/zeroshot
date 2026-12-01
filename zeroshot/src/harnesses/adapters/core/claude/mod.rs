@@ -8,7 +8,6 @@
 #[path = "command.rs"]
 mod command;
 mod conversation;
-mod input;
 pub(crate) mod memory;
 mod native_config;
 #[path = "permissions.rs"]
@@ -18,6 +17,7 @@ mod session;
 #[path = "transcript.rs"]
 mod transcript;
 mod version;
+use crate::harnesses::adapters::core::stdin_messages;
 use crate::native_v2_capsule::provider_process::turn as turn_process;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -320,12 +320,7 @@ impl ClaudeAdapter {
     ) -> Result<ClaudeAttempt, NodeRunnerError> {
         let files = match turn.execution.prepare(turn.control).await {
             Ok(files) => files,
-            Err(error) => match turn_process::failed_before_start(error, turn.control)? {
-                ClaudeProcessStart::Failed(attempt) => return Ok(attempt),
-                ClaudeProcessStart::Ready(_) => {
-                    unreachable!("a preparation failure cannot be ready")
-                }
-            },
+            Err(error) => return turn_process::failed_before_start(error, turn.control),
         };
         let environment = self.process_environment(&turn.invocation.environment, files.home())?;
         let home = environment
@@ -373,14 +368,17 @@ impl ClaudeAdapter {
         ))
         .reporting_input(signals);
         transcript.set_memory(self.active_memory.clone(), turn.invocation, hook_executable);
-        let prompt = input::user_message(&prompt);
+        let prompt = command::user_message(&prompt);
         let input = turn_process::TurnInput {
             prompt: &prompt,
-            live: Some(input::live(input::LiveTurn {
-                steers: steer_messages,
+            live: Some(stdin_messages::live(stdin_messages::LiveTurn {
+                messages: steer_messages,
                 signals: turn_signals,
-                hooks: self.active_memory.clone(),
-                execution: turn.invocation.node.reference.execution.get(),
+                receipts: self
+                    .active_memory
+                    .clone()
+                    .map(|hooks| (hooks, turn.invocation.node.reference.execution.get())),
+                encode: command::user_message,
             })),
         };
         turn_process::finish_live_process(&mut process, input, transcript, turn.control).await

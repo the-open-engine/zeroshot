@@ -108,11 +108,12 @@ impl Fixture {
         let node = String::from_utf8(node.stdout).unwrap();
         let script = format!("tool-{harness}.cjs");
         std::fs::write(bin.join(&script), include_str!("tool_activity.cjs")).unwrap();
-        install_shim(&bin, node.trim(), harness, &script);
-        let (provider, key) = match harness {
-            "claude" => ("anthropic", "ANTHROPIC_API_KEY"),
-            _ => ("openai", "OPENAI_API_KEY"),
+        let (executable, provider, key) = match harness {
+            "claude" => (harness, "anthropic", "ANTHROPIC_API_KEY"),
+            "antigravity" => ("agy", "google", "GEMINI_API_KEY"),
+            _ => (harness, "openai", "OPENAI_API_KEY"),
         };
+        install_shim(&bin, node.trim(), executable, &script);
         self.write("runtime.json", &json!({"harness":harness,"provider":provider,"size":"host",
             "workspaceCheckpoints":false,
             "activeMemory":{"repository":false,"graph":false},"globalAgents":{"postmortem":{"enabled":false}},

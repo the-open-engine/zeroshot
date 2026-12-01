@@ -1,5 +1,5 @@
 use super::*;
-use crate::native_v2_claude::input::TurnSignal;
+use crate::harnesses::adapters::core::stdin_messages::TurnSignal;
 
 fn signals(records: &[Value]) -> (Vec<TurnSignal>, bool) {
     let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();

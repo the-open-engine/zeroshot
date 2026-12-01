@@ -48,6 +48,8 @@ fn adapter(root: &Path, executable: &Path, harness: &str, local: bool) -> Harnes
         "anthropic"
     } else if harness == "copilot" {
         "github"
+    } else if harness == "antigravity" {
+        "google"
     } else {
         "openai"
     };
@@ -285,7 +287,7 @@ impl NodeSession for Unopened {
 
 #[tokio::test]
 async fn core_checkpoint_conversations_move_between_empty_homes_and_workspaces() {
-    for harness in ["codex", "claude", "pi", "copilot"] {
+    for harness in ["codex", "claude", "pi", "copilot", "antigravity"] {
         exercise(harness).await;
     }
 }

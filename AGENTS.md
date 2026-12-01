@@ -109,8 +109,9 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   and does not count against them. A steer is the operator's own words and is never placed
   inside a tool result, which a model may refuse to follow. At a tool call it travels as a user
   message through the harness's message channel where one exists (`SteerCarrier`): Claude Code's
-  stream-json stdin, Copilot's `session.send` in `immediate` mode, Pi's steering queue and a stored
-  OpenCode session message; Codex and Hermes take it inside hook context. A steer sent as a
+  and Antigravity's stream-json stdin, Copilot's `session.send` in `immediate` mode, Pi's steering
+  queue and a stored OpenCode session message; Codex and Hermes take it inside hook context. A
+  steer sent as a
   message is framed in its sender's first person and repeats the request to follow it after the
   text: the descriptive frame of prompts and hook context reads there as quoted material, which
   a small model dismisses. A message is receipted
@@ -121,12 +122,13 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   and the snapshot keeps the receipt. One tool call hands over at most 1 MiB of steers; later ones
   wait for the next tool call or prompt. A native subagent's tool call never carries or receipts a
   steer inside hook context; a message reaches the node's own conversation whichever tool call
-  asked. Claude Code's stdin normally closes after a turn's result with no steer outstanding.
+  asked. A stream-json stdin normally closes after a turn's result with no steer outstanding.
   If sent steers remain unacknowledged after a result, stdin closes after a 60-second grace period
   so a missing replay acknowledgement cannot keep the turn alive indefinitely. Delivery stays
   unconfirmed: those steers have no receipts and remain due for a later prompt.
-  A tool-call memory lesson is a session entry on Pi and a stored message on OpenCode, and hook
-  context elsewhere. There is no cumulative conversation/run budget. ID/revision deduplication persists for each provider conversation,
+  A tool-call memory lesson is a session entry on Pi, a stored message on OpenCode, a user message
+  on Antigravity, and hook context elsewhere. There is no cumulative conversation/run budget.
+  ID/revision deduplication persists for each provider conversation,
   including compaction; new conversations and conversations continued in a successor receive fresh
   memory delivery sets. Copilot writes no hook context to its session, so there a tool-call
   lesson is deduplicated per execution and a later execution is given it again
@@ -459,7 +461,7 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   Caller-selected remote backends retain native containment guarantees. Native token deltas remain visible; unreported
   auxiliary or child work marks totals incomplete. Active Memory attaches native model-facing
   notices after tool-result bookkeeping, preserving native transforms and durable messages.
-- The four core harnesses publish native tool calls/completions through
+- The five core harnesses publish native tool calls/completions through
   `harnesses::adapters::core::tool_activity` into existing durable text logs and node transcripts.
   Each complete entry, including identity/status framing and truncation markers, is at most 8 KiB
   with head/tail excerpts. Redact decoded strings before JSON rendering and serialized payloads
@@ -587,7 +589,8 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
 - Provider access defaults are materialized from the authored runtime at the execution-placement
   boundary. Omitted connections remain omitted in author-owned local profiles. Local Codex/OpenAI,
   Claude/Anthropic, Copilot/GitHub and its OpenAI/Anthropic/OpenRouter BYOK lanes, Pi/Anthropic,
-  Pi/OpenAI, Pi/GitHub, and native-local contributed lanes reuse native login state
+  Pi/OpenAI, Pi/GitHub, Pi/Google, Antigravity/Google, and native-local contributed lanes reuse
+  native login state
   without inventing a connection requirement; contained placements and non-native lanes add only their canonical
   missing requirements. Explicit
   compatible authored fields always win. Hosts use
@@ -962,7 +965,8 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   keep an external binding catalog. `openengine.worker.builtin/v1` is reserved for native
   in-process workers. No portable external binding currently ships; do not reintroduce retired
   worker profiles.
-- Shared provider process code owns streamed-turn exchange and settlement for Claude and Pi,
+- Shared provider process code owns streamed-turn exchange and settlement for Claude, Pi and
+  Antigravity,
   including cancellation, token usage, and confirmed cleanup. Process evidence distinguishes
   incomplete input, failed completion, and stderr-only diagnostics. Incomplete input fails that
   attempt and cannot itself authorize continuation; each native transcript retains its documented
@@ -970,7 +974,8 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   across event/stream boundaries, and emits bounded UTF-8 records.
   Retry/error progress lines for Claude, Codex and Pi include native causes, redact before
   shortening to `LIVE_LINE_BYTES`, and leave terminal diagnostics and continuation policy intact.
-  `HarnessProcessEnvironment` owns the minimal nonsecret environment for Claude and Pi in local and hosted composition.
+  `HarnessProcessEnvironment` owns the minimal nonsecret environment for Claude, Pi and
+  Antigravity in local and hosted composition.
   `inputTokens` means uncached input; input, output, cache reads and cache writes are disjoint.
   Adapters normalize native counters before publication: Codex subtracts cache reads and writes
   after its resumed-session delta while retaining native baselines; Copilot subtracts both per call.
@@ -1020,7 +1025,7 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
 - Pi drives one `pi --mode json` process per turn, with the node prompt on stdin so a large input
   payload can never exceed the platform argument limit. Model identifiers stay caller-owned and Pi
   owns their resolution. Its provider lanes are `anthropic`, `openai`, `openrouter`, `bedrock`,
-  `github`, and `gateway`; the gateway lane synthesizes a private `models.json` that registers its own Pi provider
+  `github`, `google`, and `gateway`; the gateway lane synthesizes a private `models.json` that registers its own Pi provider
   against the caller's base URL and references the declared key by interpolation, so no secret enters
   the file and no Zeroshot-owned model catalog exists. It registers its own provider rather than
   retargeting a built-in one because Pi honors `api`, `apiKey`, and `baseUrl` on a registered
@@ -1054,11 +1059,32 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   success and exit status alone is insufficient. Pi exposes no response-schema flag, so the Pi lane
   carries the machine-readable provider schema in the prompt rather than the `NodeResponseContract`
   object, and correction turns restate that same schema so the retries converge. The schema dialect
-  follows the lane's wire protocol: the `anthropic`, `bedrock`, and `github` lanes and a gateway
+  follows the lane's wire protocol: the `anthropic`, `bedrock`, `github`, and `google` lanes and a gateway
   `anthropic-messages` protocol use the neutral schema, while the `openai` and `openrouter` lanes
   and the gateway `openai-responses`/`openai-completions` protocols use OpenAI strict mode; a
   gateway lane must name its protocol through `GATEWAY_API`. Local validation remains authoritative
   and corrections stay bounded to two turns.
+- Antigravity drives one `agy` process per turn with stream-json on both pipes and continues a
+  node session with `--conversation`. Its one lane is `google`: local runs keep the native sign-in
+  and settings, and a declared `GEMINI_API_KEY` selects the Gemini API through the session-only
+  `--settings` key `modelProvider`, joined with a caller's inline settings object and never
+  written to `~/.gemini`. Antigravity loads hooks only from user and project configuration, and a
+  directory added with `--add-dir` contributes its own hooks and can become the working directory
+  of its commands, so the adapter installs no hook and reserves `--add-dir`. It reads tool calls
+  from the event stream and writes a steer, or the tool-call lessons of a turn as one message, to
+  stdin. Antigravity takes a message when the turn in progress ends, as a further turn; the last
+  result of the process is the answer. A native subagent reports neither its tool calls nor its
+  usage, so its turn's total is incomplete. A turn that ends at a call Antigravity denied fails
+  without another attempt. `--settings` and `--dangerously-skip-permissions` outrank saved
+  settings, so the local permission default reads the user's `settings.json` and grants
+  everything only when it sets no `toolPermission`, `agentMode` or ask rule; never grant it over
+  any of them. Deny rules and the terminal sandbox keep applying under the grant. A structured
+  answer counts only for the turn that called the `finish` tool: Antigravity repeats the
+  conversation's last one in later results. A conversation Antigravity no longer has is
+  `session_lost`. Antigravity reads `-name` and `--name` alike, so both
+  spellings of a runtime-owned option are reserved. Every launch sets
+  `AGY_CLI_DISABLE_AUTO_UPDATE=true`, so no turn replaces the executable its run checked;
+  contained runs use the private session home.
 - Copilot uses the pinned CLI's headless JSON-RPC protocol 3 and caller-owned model IDs. Its
   `github` lane retains native login; explicit OpenAI, Anthropic and OpenRouter lanes use native
   BYOK; gateway selects its native API explicitly. Bedrock uses native BYOK Responses with the
@@ -1117,7 +1143,7 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   Truncated version output remains available only for classification; omit it from diagnostics so
   credentials crossing the byte limit cannot escape exact-match redaction, including Claude's first-turn check.
   Unknown versions fail closed. Minimums are Claude 2.1.310, Codex 0.155.0, Copilot 1.0.70,
-  Pi 1.4.0, Hermes 0.22.5 and OpenCode 2.4.0. Hermes 0.22.6 is the exclusive upper bound because native agent cleanup
+  Pi 1.4.0, Antigravity 1.5.20, Hermes 0.22.5 and OpenCode 2.4.0. Hermes 0.22.6 is the exclusive upper bound because native agent cleanup
   is incompatible; all other upper bounds remain open.
   Contained Claude sets `DISABLE_AUTOUPDATER=1` after environment merges to preserve image pins.
 - Claude reads its adapter registration's range before each run's first model turn, running the

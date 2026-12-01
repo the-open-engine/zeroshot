@@ -77,6 +77,7 @@ async fn context_git_trust_overrides_fail_before_preparation_on_every_core_lane(
         ("claude", "anthropic"),
         ("copilot", "github"),
         ("pi", "openai"),
+        ("antigravity", "google"),
     ] {
         for name in [
             "GIT_CONFIG_GLOBAL",

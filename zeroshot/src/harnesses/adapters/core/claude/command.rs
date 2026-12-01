@@ -46,6 +46,19 @@ const ANTHROPIC_FOUNDRY_API_KEY: &str = "ANTHROPIC_FOUNDRY_API_KEY";
 const ANTHROPIC_FOUNDRY_BASE_URL: &str = "ANTHROPIC_FOUNDRY_BASE_URL";
 const ANTHROPIC_FOUNDRY_RESOURCE: &str = "ANTHROPIC_FOUNDRY_RESOURCE";
 
+/// Claude Code's stream-json stdin line for one user message: the prompt, then steers. Claude
+/// Code takes a steer into the node's own conversation right after the tool call in progress,
+/// whatever its size and also while a subagent works, and replays its text on stdout.
+pub(super) fn user_message(text: &str) -> Vec<u8> {
+    let mut line = serde_json::json!({
+        "type":"user", "message":{"role":"user", "content":[{"type":"text", "text":text}]},
+    })
+    .to_string()
+    .into_bytes();
+    line.push(b'\n');
+    line
+}
+
 pub(super) struct ClaudeTurnArguments<'a> {
     pub(super) model: &'a str,
     pub(super) effort: Option<ReasoningEffort>,

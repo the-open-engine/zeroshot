@@ -34,6 +34,7 @@ pub(super) const LOCAL_ENVIRONMENT: &[&str] = &[
     "OPENAI_API_BASE",
     "OPENROUTER_API_KEY",
     "COPILOT_GITHUB_TOKEN",
+    "GEMINI_API_KEY",
     "AWS_BEARER_TOKEN_BEDROCK",
     "AWS_REGION",
     "AWS_DEFAULT_REGION",
@@ -47,6 +48,7 @@ pub(super) const LOCAL_ENVIRONMENT: &[&str] = &[
 pub(super) const AWS_BEARER_TOKEN_BEDROCK: &str = "AWS_BEARER_TOKEN_BEDROCK";
 pub(super) const AWS_REGION: &str = "AWS_REGION";
 pub(super) const OPENROUTER_KEY: &str = "OPENROUTER_API_KEY";
+pub(super) const GEMINI_KEY: &str = "GEMINI_API_KEY";
 pub(super) const ANTHROPIC_KEY: &str = "ANTHROPIC_API_KEY";
 /// Caller-owned Anthropic Messages endpoint. Pi ignores this variable for endpoint selection, so
 /// the adapter turns a declared value into a provider override.
@@ -78,7 +80,8 @@ const OPENAI_CREDENTIALS: [&str; 1] = [OPENAI_KEY];
 
 /// Credentials belonging to any other lane. A declared value from one of these must not stand in
 /// for the selected lane's credential. The Bedrock pair is handled separately so the bedrock lane
-/// can still require it while every other lane rejects it.
+/// can still require it while every other lane rejects it. `GEMINI_API_KEY` is not among them:
+/// nodes on the other lanes could declare it for their tools before Pi had a `google` lane.
 const FOREIGN_CREDENTIALS: [&str; 6] = [
     ANTHROPIC_KEY,
     ANTHROPIC_AUTH,
@@ -136,6 +139,7 @@ const fn provider_name(provider: PiProvider) -> &'static str {
         PiProvider::Gateway => crate::native_v2_pi::provider_document::GATEWAY.provider,
         PiProvider::OpenRouter => "openrouter",
         PiProvider::Bedrock => "amazon-bedrock",
+        PiProvider::Google => "google",
     }
 }
 
@@ -368,6 +372,7 @@ pub(super) fn configure_provider(
         PiProvider::Anthropic => accept_lane(environment, &ANTHROPIC_CREDENTIALS, native_local)?,
         PiProvider::OpenAi => accept_lane(environment, &OPENAI_CREDENTIALS, native_local)?,
         PiProvider::OpenRouter => accept_lane(environment, &[OPENROUTER_KEY], native_local)?,
+        PiProvider::Google => accept_lane(environment, &[GEMINI_KEY], native_local)?,
         PiProvider::Bedrock => accept_bedrock(environment)?,
         PiProvider::Gateway => accept_gateway(environment)?,
     }
@@ -419,6 +424,7 @@ pub(super) fn native_local_credentials(provider: PiProvider) -> &'static [&'stat
         PiProvider::Github => &["COPILOT_GITHUB_TOKEN"],
         PiProvider::Anthropic => &ANTHROPIC_CREDENTIALS,
         PiProvider::OpenAi => &OPENAI_CREDENTIALS,
+        PiProvider::Google => &[GEMINI_KEY],
         _ => &[],
     }
 }

@@ -11,6 +11,7 @@ if (process.argv.includes('--version')) {
       claude: '2.1.310 (Claude Code)',
       pi: '1.4.0',
       copilot: '1.0.70',
+      antigravity: '1.5.20',
     }[harness]
   );
 } else if (harness === 'codex' && process.argv.includes('app-server')) {
@@ -88,6 +89,11 @@ if (process.argv.includes('--version')) {
         },
       });
     }
+    const step = (update) => emit({ event: 'step_update', step_update: update });
+    if (harness === 'antigravity') {
+      emit({ event: 'init', conversation_id: 'fixture-session', init: {} });
+      step({ step_type: 'agent_response', state: 'DONE', text_delta: 'commentary-before' });
+    }
     for (const failed of [false, true]) {
       const id = failed ? 'native-fail' : 'native-ok';
       if (harness === 'claude') {
@@ -128,6 +134,16 @@ if (process.argv.includes('--version')) {
         };
         emit(result);
         emit(result);
+      } else if (harness === 'antigravity') {
+        const tool = { step_index: failed ? 4 : 2, step_type: 'tool', tool_name: 'fixture-shell' };
+        const call = { ...tool, state: 'ACTIVE', tool_info: { parameters: input(id) } };
+        step(call);
+        step(call);
+        const settled = failed
+          ? { state: 'ERROR', tool_info: { error: { type: 'TOOL_ERROR', message: output(id) } } }
+          : { state: 'DONE', tool_info: { output: output(id) } };
+        step({ ...tool, ...settled });
+        step({ ...tool, ...settled });
       } else if (harness === 'pi') {
         emit({ type: 'message_start', message: { role: 'assistant' } });
         emit({ type: 'message_end', message: { role: 'assistant', stopReason: 'toolUse' } });
@@ -211,6 +227,11 @@ if (process.argv.includes('--version')) {
         session_id: 'fixture-session',
         structured_output: { response: null },
       });
+    } else if (harness === 'antigravity') {
+      emit({
+        event: 'result',
+        result: { conversation_id: 'fixture-session', status: 'SUCCESS', response },
+      });
     } else if (harness === 'pi') {
       emit({ type: 'message_start', message: { role: 'assistant' } });
       emit({
@@ -242,8 +263,8 @@ if (process.argv.includes('--version')) {
     process.stdout.write('', () => process.exit(0));
   };
   process.stdin.resume();
-  // Claude keeps streaming stdin open; Pi/Codex consume the prompt through EOF.
-  process.stdin.once(harness === 'claude' ? 'data' : 'end', run);
+  // Claude and Antigravity keep streaming stdin open; Pi/Codex consume the prompt through EOF.
+  process.stdin.once(['claude', 'antigravity'].includes(harness) ? 'data' : 'end', run);
 }
 function input(id) {
   return {

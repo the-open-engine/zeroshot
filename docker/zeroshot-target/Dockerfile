@@ -16,6 +16,22 @@ RUN --mount=type=secret,id=github_token \
     && node /usr/local/bin/github-release-asset.js cli/cli "v${GH_VERSION}" \
         "gh_${GH_VERSION}_linux_${TARGETARCH}.deb" "/out/github-cli/gh_${GH_VERSION}_linux_${TARGETARCH}.deb" \
     && cd /out/github-cli && sha256sum --check --ignore-missing checksums.txt
+# Antigravity publishes one executable per platform; its release manifest names the digest.
+ARG ANTIGRAVITY_RELEASE=1.5.20-6722198040346624
+RUN case "$TARGETARCH" in \
+      amd64) asset=linux-x64/cli_linux_x64.tar.gz \
+        sha512=18f3e9fde2aa605762b1b0950915fa6675ec19c2fbc207119ef20b1e8ff02ff6a85e5c7b90e3db44004127dc32bd0b5da717284624d339b7c559a143a30f2f4c ;; \
+      arm64) asset=linux-arm/cli_linux_arm64.tar.gz \
+        sha512=03b1ead36217ab57eb10ab7ddeb2957133da12011b8b579786419a35c51a94757a66240af2cbd0e6de20a29020f9c8447d46baf8e812330f3f351e247f3755df ;; \
+      *) echo "unsupported Antigravity architecture: $TARGETARCH" >&2; exit 2 ;; \
+    esac \
+    && node -e 'fetch(process.argv[1]).then(async (response) => { \
+        if (!response.ok) throw new Error(`HTTP ${response.status}`); \
+        require("node:fs").writeFileSync(process.argv[2], Buffer.from(await response.arrayBuffer())); })' \
+        "https://storage.googleapis.com/antigravity-public/antigravity-cli/${ANTIGRAVITY_RELEASE}/${asset}" \
+        /tmp/antigravity.tar.gz \
+    && echo "${sha512}  /tmp/antigravity.tar.gz" | sha512sum --check - \
+    && tar -xzf /tmp/antigravity.tar.gz -C /out antigravity
 
 FROM node:24-trixie-slim AS ui-builder
 
@@ -146,6 +162,7 @@ RUN install -d /opt/zeroshot/bin /opt/zeroshot/harness/lib/node_modules \
     && for tool in codex claude copilot pi; do \
         ln -s /usr/local/libexec/zeroshot-harness "/usr/local/bin/$tool"; \
     done
+COPY --from=release-assets --chmod=0755 /out/antigravity /usr/local/bin/agy
 
 FROM tooling AS runtime
 

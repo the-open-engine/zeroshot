@@ -289,10 +289,12 @@ fn coverage_contract_pi_prompt_requires_authored_instructions() {
 
 #[test]
 fn coverage_contract_pi_lanes_without_native_login_accept_no_declared_credential() {
-    // Only the Anthropic and OpenAI lanes reuse a stored Pi login; every other lane authenticates
-    // from its declared connection, so it accepts no native-local credential field.
+    // The Anthropic, OpenAI, GitHub and Google lanes reuse a stored Pi login; every other lane
+    // authenticates from its declared connection, so it accepts no native-local credential field.
     assert!(super::super::command::native_local_credentials(PiProvider::Anthropic).len() == 3);
     assert!(super::super::command::native_local_credentials(PiProvider::OpenAi).len() == 1);
+    assert!(super::super::command::native_local_credentials(PiProvider::Github).len() == 1);
+    assert!(super::super::command::native_local_credentials(PiProvider::Google).len() == 1);
     assert!(super::super::command::native_local_credentials(PiProvider::OpenRouter).is_empty());
     assert!(super::super::command::native_local_credentials(PiProvider::Bedrock).is_empty());
     assert!(super::super::command::native_local_credentials(PiProvider::Gateway).is_empty());

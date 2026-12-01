@@ -45,7 +45,10 @@ impl ClaudeAdapter {
         check.deadline = Some(tokio::time::Instant::now() + CHECK_BUDGET);
         let mut process = match open_provider_process(files, check, control).await? {
             Ok(process) => process,
-            Err(error) => return turn_process::failed_before_start(error, control).map(Some),
+            Err(error) => {
+                return turn_process::failed_before_start(error, control)
+                    .map(|attempt| Some(ClaudeProcessStart::Failed(attempt)));
+            }
         };
         // The check takes no input; an executable that reads stdin sees EOF at once.
         let _ = process.close_stdin().await;
