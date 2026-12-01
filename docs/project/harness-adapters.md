@@ -6,14 +6,15 @@ description: 'Available harnesses, local and target support, and the contract fo
 
 Official local builds include every adapter below. Install each native CLI separately for local use.
 
-| Harness ID | Providers                                                                                      | Distribution |
-| ---------- | ---------------------------------------------------------------------------------------------- | ------------ |
-| `codex`    | `openai`, `openrouter`, `gateway`, `bedrock`, `foundry`                                        | Core         |
-| `claude`   | `anthropic`, `openrouter`, `gateway`, `bedrock`, `foundry`                                     | Core         |
-| `copilot`  | `github`, `openai`, `anthropic`, `openrouter`, `gateway`, `bedrock`                            | Core         |
-| `pi`       | `anthropic`, `openai`, `openrouter`, `gateway`, `bedrock`, `github`                            | Core         |
-| `opencode` | `openai`, `anthropic`, `openrouter`, `bedrock`, `gateway`, `github`, `opencode`, `opencode-go` | Contributed  |
-| `hermes`   | `openai`, `anthropic`, `openrouter`, `gateway`, `github`, `bedrock`                            | Contributed  |
+| Harness ID    | Providers                                                                                      | Distribution |
+| ------------- | ---------------------------------------------------------------------------------------------- | ------------ |
+| `codex`       | `openai`, `openrouter`, `gateway`, `bedrock`, `foundry`                                        | Core         |
+| `claude`      | `anthropic`, `openrouter`, `gateway`, `bedrock`, `foundry`                                     | Core         |
+| `copilot`     | `github`, `openai`, `anthropic`, `openrouter`, `gateway`, `bedrock`                            | Core         |
+| `pi`          | `anthropic`, `openai`, `openrouter`, `gateway`, `bedrock`, `github`, `google`                  | Core         |
+| `antigravity` | `google`                                                                                       | Core         |
+| `opencode`    | `openai`, `anthropic`, `openrouter`, `bedrock`, `gateway`, `github`, `opencode`, `opencode-go` | Contributed  |
+| `hermes`      | `openai`, `anthropic`, `openrouter`, `gateway`, `github`, `bedrock`                            | Contributed  |
 
 Each adapter owns its CLI version range. Local `run`, checkpoint `resume` and ACP sessions check
 all agent lanes before any node starts, using the captured launch search path and native environment.
@@ -25,14 +26,15 @@ Workspace replacement finishes once begun; the CLI's extra stop grace allows cle
 ACP retains an independent 60-second limit per probe. An older, incompatible or unreadable version
 is refused with the lane, executable, reported version, supported range and installation step.
 
-| Harness    | Minimum | First unsupported release | Basis                                                                     |
-| ---------- | ------- | ------------------------- | ------------------------------------------------------------------------- |
-| `claude`   | 2.1.310 | Open                      | Per-result usage and stopped-subagent fields                              |
-| `codex`    | 0.155.0 | Open                      | Verified adapter fixtures                                                 |
-| `copilot`  | 1.0.70  | Open                      | Oldest CLI explicitly handled by the adapter                              |
-| `pi`       | 1.4.0   | Open                      | Tested hosted release                                                     |
-| `hermes`   | 0.22.5  | 0.22.6                    | Live memory/session/verifier contract; 0.22.6 breaks native agent cleanup |
-| `opencode` | 2.4.0   | Open                      | Declared Copilot token and native plugin hooks                            |
+| Harness       | Minimum | First unsupported release | Basis                                                                     |
+| ------------- | ------- | ------------------------- | ------------------------------------------------------------------------- |
+| `claude`      | 2.1.310 | Open                      | Per-result usage and stopped-subagent fields                              |
+| `codex`       | 0.155.0 | Open                      | Verified adapter fixtures                                                 |
+| `copilot`     | 1.0.70  | Open                      | Oldest CLI explicitly handled by the adapter                              |
+| `pi`          | 1.4.0   | Open                      | Tested hosted release                                                     |
+| `antigravity` | 1.5.20  | Open                      | Session settings and stream-json input in headless mode                   |
+| `hermes`      | 0.22.5  | 0.22.6                    | Live memory/session/verifier contract; 0.22.6 breaks native agent cleanup |
+| `opencode`    | 2.4.0   | Open                      | Declared Copilot token and native plugin hooks                            |
 
 An open upper bound accepts newer releases; an exclusive upper bound marks a known incompatibility.
 Copilot also checks its RPC protocol at session connection. Claude retains its first-turn check using
@@ -59,8 +61,8 @@ Codex and Claude `foundry` lanes share one Microsoft Foundry connection; see
 [Microsoft Foundry](../concepts/runtimes-and-connections.md#microsoft-foundry).
 
 Local native login works for Codex/OpenAI, Claude/Anthropic, Copilot/GitHub and its OpenAI,
-Anthropic and OpenRouter BYOK lanes, and Pi/Anthropic, OpenAI and GitHub. OpenCode and Hermes retain
-native authentication for every supported provider except gateway, including the native AWS
+Anthropic and OpenRouter BYOK lanes, Pi/Anthropic, OpenAI, GitHub and Google, and Antigravity/Google. OpenCode and
+Hermes retain native authentication for every supported provider except gateway, including the native AWS
 credential chain for Bedrock. OpenCode's `opencode` (Zen) and `opencode-go` (Go) lanes reuse the
 native OpenCode account login; a declared `OPENCODE_API_KEY` serves both. Other lanes require
 declared connections. GitHub connections use
@@ -99,6 +101,25 @@ factories without attaching to its shared gateway. Local profiles, plugins, MCP 
 remain native. Declared connections override native dotenv values. Remote backends retain native
 containment limits. Missing native acknowledgement makes cleanup unconfirmed and fails execution;
 unreported child usage makes totals incomplete.
+
+Antigravity's `google` lane runs `agy` as its user set it up when no connection is declared: the
+saved Google sign-in, or the user's own Gemini API key setting. A declared `GEMINI_API_KEY` selects
+the Gemini API for that run through a session-only setting, so the user's settings file and sign-in
+stay as they are. Contained targets always need the key. Antigravity accepts the model names of
+its own catalog and of `customModelsConfig`, which a node can pass as inline `--settings`.
+Local runs keep the user's native settings, rules, skills and MCP servers. zeroshot grants every
+tool permission only when the node has no native arguments and the user's `settings.json` sets
+no `toolPermission`, `agentMode` or ask rule; Antigravity's deny rules and terminal sandbox apply
+either way. Without the grant nobody can approve a tool call in a run, and a turn that ends
+at a denied call fails the node: add `--dangerously-skip-permissions` to the node's native
+arguments or allow the calls in Antigravity's settings. Antigravity loads hooks only from user and project configuration, which a run never
+writes, so the adapter installs none and reads tool calls from the event stream. A steer selected
+at a tool call, and the memory lessons of a turn as one message, are written to Antigravity's
+stream-json stdin. Antigravity takes a message when the turn in progress has ended: it starts a
+further turn in the same process, and that turn's result is the node's answer. A native subagent
+reports neither its tool calls nor its token usage, so the totals of a turn that used one are
+incomplete. Every launch turns off Antigravity's self-update, so no turn replaces the release its
+run checked.
 
 ## Execution environment
 
@@ -216,8 +237,10 @@ session directory under the cwd-specific project, relocating them for the succes
 captures the named session JSONL. Pi finds a session ID only among the sessions of its working
 directory, which the file's first line names, so restore writes that line again with the successor
 workspace and copies every later line unchanged; a first line that is no such header starts a new
-conversation. Copilot captures the named `session-state` directory. Hermes
-captures the private node's SQLite database and sidecars. When the run enables workspace checkpoints
+conversation. Copilot captures the named `session-state` directory. Antigravity
+captures the conversation's database and artifact directory, which it resumes by ID from any
+working directory. Hermes captures the private node's SQLite database and sidecars. When the run
+enables workspace checkpoints
 and the host attaches a checkpoint store, OpenCode exports the session's settled messages to a
 private file after each completed node-instance turn. The credential database stays in private
 session storage. On restore, OpenCode imports the export into the successor's private store for its workspace
@@ -239,7 +262,7 @@ installing conversation storage support on that host.
 
 Authored node `instructions` accept up to 262,144 UTF-8 bytes. Steering uses the same bound. The
 native tool-call carrier on every agent conversation, whether Active Memory is on or off, picks a
-steer up at a tool call. From there it travels as a user message through Claude Code's stream-json
-stdin, Copilot's `session.send` in `immediate` mode, Pi's steering queue or a stored OpenCode
-session message, and inside hook context on Codex and Hermes. The host supplies the shared carrier
+steer up at a tool call. From there it travels as a user message through Claude Code's or
+Antigravity's stream-json stdin, Copilot's `session.send` in `immediate` mode, Pi's steering queue
+or a stored OpenCode session message, and inside hook context on Codex and Hermes. The host supplies the shared carrier
 frame bound to each adapter; adapters retain installation and acknowledgement ownership.

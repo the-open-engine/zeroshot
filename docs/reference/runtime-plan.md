@@ -90,8 +90,8 @@ compatibility during admission; see [Harness adapters](../project/harness-adapte
 pairs and where each adapter runs. The same compatibility rules apply to an agent node's
 [`lane`](#per-node-lanes).
 
-`pi/anthropic`, `pi/openai` and `pi/github` reuse a local Pi login from `~/.pi/agent`; the other `pi` lanes
-need a connection.
+`pi/anthropic`, `pi/openai`, `pi/github` and `pi/google` reuse a local Pi login from
+`~/.pi/agent`; the other `pi` lanes need a connection.
 
 Pi, Copilot, OpenCode and Hermes gateway lanes carry `GATEWAY_BASE_URL`, `GATEWAY_API_KEY`, and `GATEWAY_API`. The last names the
 wire protocol as `openai-responses`, `openai-completions`, or `anthropic-messages`, so one lane
@@ -629,6 +629,7 @@ Omitting it preserves existing behavior. Nodes sharing a lane can have different
 | Claude Code | `args` for native print mode; one inline `--settings` JSON object is supported         | `{"args":["--tools","Read,Grep,Glob"]}`                                          |
 | Copilot     | `options` for native `session.create` / `session.resume` parameters                    | `{"options":{"availableTools":["view","grep"]}}`                                 |
 | Pi          | `args` for native JSON mode                                                            | `{"args":["--tools","read,grep"]}`                                               |
+| Antigravity | `args` for native headless mode; one inline `--settings` JSON object is supported      | `{"args":["--mode","plan"]}`                                                     |
 | OpenCode    | `args` for native `run`; `options` for native inline configuration                     | `{"options":{"permissions":[{"action":"edit","resource":"*","effect":"deny"}]}}` |
 | Hermes      | `options` over its native loaded configuration before native policy/agent construction | `{"options":{"agent":{"max_turns":12}}}`                                         |
 
@@ -659,8 +660,12 @@ transport, prompt and response contracts, required hooks, and cleanup/cancellati
 the node, harness and configuration path or flag. Credentials must use declared connections. Opaque
 Claude `--settings` files and runtime-changing Codex profiles are excluded because they can replace
 owned controls; ordinary native user/project discovery still works. Contained placements also retain
-host-owned permission/resource requirements. Locally, nonempty Claude/Codex overrides suppress
-automatic permission bypass; permission inspection never becomes arbitrary CLI validation.
+host-owned permission/resource requirements. Locally, nonempty Claude, Codex and Antigravity
+overrides suppress automatic permission bypass; permission inspection never becomes arbitrary CLI
+validation. Antigravity reads `-name` and `--name` alike, so both spellings of a reserved option
+are refused. Its `--agent` and `--add-dir` are reserved too: an added directory contributes its own
+hooks and can become the working directory of the agent's commands. Its `--settings` must be one
+inline JSON object that leaves `modelProvider` to zeroshot.
 
 Hook-trust bypass and session redirection are reserved, including Codex
 `--dangerously-bypass-hook-trust` and `--worktree`, Claude `--safe-mode`, `--background`/`--bg`

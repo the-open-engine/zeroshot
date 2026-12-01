@@ -114,11 +114,17 @@ fn declaring_any_anthropic_authentication_form_suppresses_other_ambient_forms() 
 
 #[test]
 fn coverage_contract_pi_foreign_lane_credentials_are_refused() {
-    // A credential from another lane must never authenticate the selected provider.
-    for (provider, foreign) in [
-        (PiProvider::Anthropic, "OPENAI_API_KEY"),
-        (PiProvider::OpenAi, "ANTHROPIC_API_KEY"),
-        (PiProvider::OpenRouter, "ANTHROPIC_API_KEY"),
+    // A credential from another lane must never authenticate the selected provider, nor ride
+    // along beside the lane's own.
+    for (provider, own, foreign) in [
+        (PiProvider::Anthropic, "ANTHROPIC_API_KEY", "OPENAI_API_KEY"),
+        (PiProvider::OpenAi, "OPENAI_API_KEY", "ANTHROPIC_API_KEY"),
+        (
+            PiProvider::OpenRouter,
+            "OPENROUTER_API_KEY",
+            "ANTHROPIC_API_KEY",
+        ),
+        (PiProvider::Google, "GEMINI_API_KEY", "OPENAI_API_KEY"),
     ] {
         let directory = TestDirectory::new("pi-foreign");
         let files = files(&directory);
@@ -129,9 +135,14 @@ fn coverage_contract_pi_foreign_lane_credentials_are_refused() {
             executable: "pi",
             prefix_arguments: &[],
             invocation: &invocation(
-                agent_binding("provider/model", None, SessionScope::Execution, &[foreign]),
+                agent_binding(
+                    "provider/model",
+                    None,
+                    SessionScope::Execution,
+                    &[own, foreign],
+                ),
                 NodeRole::Worker,
-                resolved(&[foreign], &[(foreign, "smuggled")]),
+                resolved(&[own, foreign], &[(own, "own"), (foreign, "smuggled")]),
             ),
             files: &files,
             local_environment: &BTreeMap::new(),
@@ -139,7 +150,7 @@ fn coverage_contract_pi_foreign_lane_credentials_are_refused() {
             session_dir: &directory.child("sessions"),
             session_id: "zs-fixed",
         });
-        assert!(command.is_err(), "{foreign} must not satisfy {provider:?}");
+        assert!(command.is_err(), "{foreign} must not reach {provider:?}");
     }
 }
 
@@ -156,6 +167,7 @@ fn coverage_contract_pi_bedrock_pair_is_foreign_to_every_non_bedrock_lane() {
             PiProvider::OpenRouter,
             ("OPENROUTER_API_KEY", "openrouter-key"),
         ),
+        (PiProvider::Google, ("GEMINI_API_KEY", "gemini-key")),
     ] {
         for foreign in ["AWS_BEARER_TOKEN_BEDROCK", "AWS_REGION"] {
             let directory = TestDirectory::new("pi-bedrock-foreign");
@@ -242,6 +254,7 @@ fn coverage_contract_pi_present_but_empty_declared_credential_fails_closed() {
         (PiProvider::Anthropic, "ANTHROPIC_API_KEY"),
         (PiProvider::OpenAi, "OPENAI_API_KEY"),
         (PiProvider::OpenRouter, "OPENROUTER_API_KEY"),
+        (PiProvider::Google, "GEMINI_API_KEY"),
     ] {
         let directory = TestDirectory::new("pi-empty");
         let files = files(&directory);

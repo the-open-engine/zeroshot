@@ -130,8 +130,9 @@ One graph per process your team runs.
 - **[Profiles](docs/zeroshot-cli.md#zeroshot-profile-set):** save each graph by name and pick one
   per run with `--profile`. Local graphs can [reuse a saved profile as a step](docs/reference/cluster/graph.md#profile-imports).
 - **[Agent and model per node](docs/reference/runtime-plan.md#per-node-lanes):** Claude Code,
-  Codex, Copilot CLI, Pi and [more](docs/project/harness-adapters.md), through the providers each
-  agent supports: OpenAI, Anthropic, OpenRouter, Bedrock, Foundry or your own endpoint.
+  Codex, Copilot CLI, Pi, Antigravity and [more](docs/project/harness-adapters.md), through the
+  providers each agent supports: OpenAI, Anthropic, Google, OpenRouter, Bedrock, Foundry or your
+  own endpoint.
 - **[Delivery](docs/guides/forge-delivery.md):** a run can end by pushing a branch, opening a PR,
   or opening and merging one on GitHub, GitHub Enterprise or GitLab, or by leaving the change in
   your working copy. The built-in template `software-change` defaults to PR delivery.

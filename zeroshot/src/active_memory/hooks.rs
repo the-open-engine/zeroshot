@@ -51,7 +51,7 @@ pub enum SteerCarrier {
     /// As a user message the carrier stores in the conversation before it acknowledges (OpenCode).
     StoredMessage,
     /// As a user message whose arrival in the conversation the harness reports in its event
-    /// stream; the adapter confirms the hand-over then (Claude Code, Copilot, Pi).
+    /// stream; the adapter confirms the hand-over then (Claude Code, Antigravity, Copilot, Pi).
     ShownMessage,
 }
 

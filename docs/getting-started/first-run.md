@@ -99,6 +99,17 @@ with a model your provider accepts.
     }
     ```
 
+=== "Antigravity"
+
+    ```json title="runtime.json"
+    {
+      "harness": "antigravity",
+      "provider": "google",
+      "model": "YOUR_MODEL_ID",
+      "effort": "high"
+    }
+    ```
+
 The local configurations above reuse your agent CLI's native login. Docker, Kubernetes and
 Platform targets use provider credentials such as `OPENAI_API_KEY` from your environment or the
 target's connection store.

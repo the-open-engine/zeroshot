@@ -1,3 +1,4 @@
+use crate::harnesses::adapters::core::stdin_messages::TurnSignal;
 use crate::harnesses::adapters::core::tool_activity::{
     ToolActivity, ToolIdentity, ToolEntry, error_status,
 };
@@ -71,7 +72,7 @@ pub(super) struct ClaudeTranscript {
     pending: ProviderText,
     tools: ToolActivity,
     /// Tells the turn's stdin side what stdout shows of it; closed when stdout ends.
-    input: Option<tokio::sync::mpsc::UnboundedSender<super::input::TurnSignal>>,
+    input: Option<tokio::sync::mpsc::UnboundedSender<TurnSignal>>,
     memory: Option<(
         std::sync::Arc<crate::active_memory::hooks::ActiveMemoryHooks>,
         crate::native_v2_contract::ExecutionRef,
@@ -82,13 +83,13 @@ pub(super) struct ClaudeTranscript {
 impl ClaudeTranscript {
     pub(super) fn reporting_input(
         mut self,
-        input: tokio::sync::mpsc::UnboundedSender<super::input::TurnSignal>,
+        input: tokio::sync::mpsc::UnboundedSender<TurnSignal>,
     ) -> Self {
         self.input = Some(input);
         self
     }
 
-    fn signal(&self, signal: super::input::TurnSignal) {
+    fn signal(&self, signal: TurnSignal) {
         if let Some(input) = &self.input {
             let _ = input.send(signal);
         }
@@ -301,7 +302,7 @@ impl ClaudeTranscript {
         if event_type == "user" && object.get("isReplay").and_then(Value::as_bool) == Some(true) {
             // Replay acknowledges stdin delivery; ordinary user records contain native tool results.
             if let Some(text) = object.get("message").and_then(replayed_text) {
-                self.signal(super::input::TurnSignal::Replayed(text));
+                self.signal(TurnSignal::Replayed(text));
             }
             return;
         }
@@ -338,7 +339,7 @@ impl ClaudeTranscript {
             "rate_limit_event" => self.parse_rate_limit_event(object, emissions),
             "result" => {
                 self.parse_result(object, emissions);
-                self.signal(super::input::TurnSignal::Result);
+                self.signal(TurnSignal::Result);
             }
             _ => {}
         }

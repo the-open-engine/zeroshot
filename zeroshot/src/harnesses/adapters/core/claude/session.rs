@@ -2,12 +2,11 @@ use async_trait::async_trait;
 use openengine_cluster_protocol::{RunId, WorkerOutcome};
 use tokio::sync::Mutex;
 
-use crate::execution::SessionScope;
 use crate::native_v2_capsule::provider_process::{
     ProviderExecution, ProviderFilesystemConfig, ProviderFailure, ProviderFailureRetry,
-    ProviderSessionCore, impl_provider_node_session, provider_redactions,
+    ProviderSessionCore, impl_provider_node_session, provider_redactions, reuses_session,
 };
-use crate::native_v2_contract::{NodeInvocation, NodeRuntimeBinding};
+use crate::native_v2_contract::NodeInvocation;
 use crate::native_v2_runner::{
     AgentResponse, AgentResponseState, DriverControl, DriverInvocation, NodeDriver, NodeRunnerError,
 };
@@ -113,7 +112,7 @@ impl ClaudeAdapter {
         }
         match advance {
             Ok(ClaudeTurnAdvance::Response(response)) => {
-                if requires_session(&turn.invocation.node) && state.resume_id.is_none() {
+                if reuses_session(&turn.invocation.node.binding) && state.resume_id.is_none() {
                     state
                         .retry_provider_failure(turn, false, MISSING_REUSABLE_SESSION)
                         .await?;
@@ -190,7 +189,7 @@ async fn retain_session(
     session: &ClaudeSession,
     observed: Option<&str>,
 ) -> Result<(), NodeRunnerError> {
-    if !requires_session(invocation) {
+    if !reuses_session(&invocation.binding) {
         return Ok(());
     }
     let observed = observed
@@ -198,16 +197,6 @@ async fn retain_session(
     let mut retained = session.resume_id.lock().await;
     observe_session(&mut retained, Some(observed))
         .map_err(|detail| NodeRunnerError::DriverDetail(detail.to_owned()))
-}
-
-fn requires_session(invocation: &NodeInvocation) -> bool {
-    matches!(
-        invocation.binding,
-        NodeRuntimeBinding::Agent {
-            session_scope: SessionScope::NodeInstance,
-            ..
-        }
-    )
 }
 
 pub(super) fn attempt_session_id(attempt: &ClaudeAttempt) -> Option<&str> {

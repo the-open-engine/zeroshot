@@ -192,6 +192,7 @@ fn coverage_contract_pi_argv_uses_pi_own_provider_names() {
         (PiProvider::OpenAi, "openai"),
         (PiProvider::OpenRouter, "openrouter"),
         (PiProvider::Bedrock, "amazon-bedrock"),
+        (PiProvider::Google, "google"),
     ] {
         assert_eq!(
             value(&argv_for(provider, false), "--provider").as_deref(),
@@ -338,6 +339,7 @@ fn coverage_contract_pi_schema_dialect_matches_the_wire_protocol() {
     for (provider, expected) in [
         (PiProvider::Anthropic, ProviderSchemaDialect::Standard),
         (PiProvider::Bedrock, ProviderSchemaDialect::Standard),
+        (PiProvider::Google, ProviderSchemaDialect::Standard),
         (PiProvider::OpenAi, ProviderSchemaDialect::OpenAiStrict),
         (PiProvider::OpenRouter, ProviderSchemaDialect::OpenAiStrict),
     ] {
@@ -385,6 +387,7 @@ fn coverage_contract_pi_local_configuration_only_inherits_its_own_lane_credentia
             "ambient-anthropic".to_owned(),
         ),
         ("OPENAI_API_KEY".to_owned(), "ambient-openai".to_owned()),
+        ("GEMINI_API_KEY".to_owned(), "ambient-gemini".to_owned()),
         ("AWS_REGION".to_owned(), "us-east-1".to_owned()),
         (
             "AWS_BEARER_TOKEN_BEDROCK".to_owned(),
@@ -419,6 +422,14 @@ fn coverage_contract_pi_local_configuration_only_inherits_its_own_lane_credentia
     ))
     .assert_value();
     assert!(openai.local_environment.contains_key("OPENAI_API_KEY"));
+    let google = PiAdapter::new_local(adapter_configuration(
+        PiProvider::Google,
+        "pi",
+        native.clone(),
+    ))
+    .assert_value();
+    assert!(google.local_environment.contains_key("GEMINI_API_KEY"));
+    assert!(!google.local_environment.contains_key("OPENAI_API_KEY"));
     // A Bedrock region is foreign to every lane but Bedrock, so a non-bedrock lane drops it before
     // the credential boundary can reject the turn. The Bedrock lane still reads its own region,
     // though its bearer token remains a declared requirement.
@@ -450,6 +461,7 @@ fn coverage_contract_pi_local_configuration_only_inherits_its_own_lane_credentia
             .contains_key("ANTHROPIC_API_KEY")
     );
     assert!(!openrouter.local_environment.contains_key("OPENAI_API_KEY"));
+    assert!(!openrouter.local_environment.contains_key("GEMINI_API_KEY"));
     assert!(!openrouter.local_environment.contains_key("AWS_REGION"));
     // Transport selectors are shared by every lane.
     assert!(openrouter.local_environment.contains_key("HTTPS_PROXY"));
@@ -1012,45 +1024,42 @@ fn coverage_contract_pi_ambient_endpoint_becomes_a_provider_override() {
 fn coverage_contract_pi_a_declared_credential_ends_native_login_reuse() {
     // Pi resolves its agent directory before the process environment, so without a private agent
     // directory a declared scoped key would be silently outranked by the broader stored login.
-    let directory = TestDirectory::new("pi-declared-credential");
-    let files = files(&directory);
-    let agent_dir = files.home().to_path_buf();
-    let adapter = PiAdapter::new_local(adapter_configuration(
-        PiProvider::Anthropic,
-        "pi",
-        BTreeMap::new(),
-    ))
-    .assert_value();
-    let invocation = invocation(
-        agent_binding(
-            "claude-sonnet-4-5",
-            None,
-            SessionScope::Execution,
-            &["ANTHROPIC_API_KEY"],
-        ),
-        NodeRole::Worker,
-        resolved(&["ANTHROPIC_API_KEY"], &[("ANTHROPIC_API_KEY", "declared")]),
-    );
-    let command = adapter
-        .command_for_test(&invocation, &files, "zs-fixed")
-        .assert_value_with("declared credential launch");
-    assert_eq!(
-        command
-            .environment
-            .get("PI_CODING_AGENT_DIR")
-            .map(String::as_str),
-        Some(agent_dir.to_string_lossy().as_ref()),
-        "a declared credential requires a private agent directory"
-    );
-    // The declared key must reach the child, since a declared credential is not a caller-owned
-    // endpoint and therefore writes no provider document.
-    assert_eq!(
-        command
-            .environment
-            .get("ANTHROPIC_API_KEY")
-            .map(String::as_str),
-        Some("declared")
-    );
+    for (provider, field) in [
+        (PiProvider::Anthropic, "ANTHROPIC_API_KEY"),
+        (PiProvider::Google, "GEMINI_API_KEY"),
+    ] {
+        let directory = TestDirectory::new("pi-declared-credential");
+        let files = files(&directory);
+        let agent_dir = files.home().to_path_buf();
+        let adapter = PiAdapter::new_local(adapter_configuration(
+            provider,
+            "pi",
+            BTreeMap::from([(field.to_owned(), "ambient".to_owned())]),
+        ))
+        .assert_value();
+        let invocation = invocation(
+            agent_binding("provider-model", None, SessionScope::Execution, &[field]),
+            NodeRole::Worker,
+            resolved(&[field], &[(field, "declared")]),
+        );
+        let command = adapter
+            .command_for_test(&invocation, &files, "zs-fixed")
+            .assert_value_with("declared credential launch");
+        assert_eq!(
+            command
+                .environment
+                .get("PI_CODING_AGENT_DIR")
+                .map(String::as_str),
+            Some(agent_dir.to_string_lossy().as_ref()),
+            "a declared {field} requires a private agent directory"
+        );
+        // The declared key must reach the child, since a declared credential is not a
+        // caller-owned endpoint and therefore writes no provider document.
+        assert_eq!(
+            command.environment.get(field).map(String::as_str),
+            Some("declared")
+        );
+    }
 }
 
 #[test]

@@ -90,7 +90,7 @@ async fn every_declared_minimum_admits_the_boundary_and_refuses_older_or_unreada
             (String::new(), false),
             ("unreadable native version".to_owned(), false),
         ] {
-            let executable = install(root.path(), descriptor.id, &output, 0);
+            let executable = install(root.path(), descriptor.executable, &output, 0);
             let result = check_lane_versions(
                 &plan(descriptor.id, &[descriptor.providers[0]]),
                 &environment(root.path()),

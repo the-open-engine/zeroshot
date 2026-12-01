@@ -259,8 +259,8 @@ For Copilot login, provider configuration and token refresh, see [GitHub Copilot
 
 ### Local Pi
 
-Local Pi runs use the current user's `~/.pi/agent` for a `pi/anthropic`, `pi/openai` or `pi/github` lane, which
-reuses a stored Pi login. Any other Pi lane, a declared credential, or a caller-owned endpoint
+Local Pi runs use the current user's `~/.pi/agent` for a `pi/anthropic`, `pi/openai`, `pi/github` or
+`pi/google` lane, which reuses a stored Pi login. Any other Pi lane, a declared credential, or a caller-owned endpoint
 instead receives a private agent directory so no ambient catalog or credential is inherited. A
 declared or ambient `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, or `OPENAI_API_BASE` becomes a Pi
 provider override that keeps that provider's own protocol, and `pi/gateway` carries
@@ -340,6 +340,21 @@ Declared connection values take precedence, and a declared `OPENAI_API_KEY` rema
 that name. zeroshot also supplies `CODEX_API_KEY` for native OpenAI authentication when needed.
 Values discovered from local configuration are not persisted or sent to hosted targets. See
 [Runtimes and connections](../concepts/runtimes-and-connections.md).
+
+## Antigravity
+
+Local Antigravity runs use the current user's home: the Google sign-in saved in the system
+credential store, and the settings, rules, skills and MCP servers under `~/.gemini`. Without a
+declared connection Antigravity authenticates the way that user set it up. A declared
+`GEMINI_API_KEY` selects the Gemini API for the run through a session-only setting and outranks an
+ambient key; nothing is written to the user's settings. An ambient `GOOGLE_GEMINI_BASE_URL` is
+preserved. Conversations of local runs are stored with the user's own under
+`~/.gemini/antigravity-cli`. Every launch sets `AGY_CLI_DISABLE_AUTO_UPDATE=true`, so
+Antigravity does not update itself during a run.
+
+Contained targets give every node session a private home, require the `google` connection's
+`GEMINI_API_KEY`, grant every tool permission inside the disposable capsule and run the image's
+pinned `agy` release.
 
 ## GitHub Copilot
 

@@ -1,5 +1,17 @@
 use super::*;
 
+#[test]
+fn a_user_message_is_one_json_line_with_its_text_intact() {
+    let prompt = "line one\nline \"two\" \\ é\r\n";
+    let line = super::super::command::user_message(prompt);
+    assert_eq!(line.iter().filter(|byte| **byte == b'\n').count(), 1);
+    assert_eq!(line.last(), Some(&b'\n'));
+    let record: Value = serde_json::from_slice(&line).assert_value();
+    assert_eq!(record["type"], "user");
+    assert_eq!(record["message"]["role"], "user");
+    assert_eq!(record["message"]["content"][0]["text"], prompt);
+}
+
 struct ProviderFixture {
     model: &'static str,
     provider_value: &'static str,

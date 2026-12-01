@@ -172,7 +172,7 @@ fn titled_json(text: &str, name: &str) -> Vec<(String, Value)> {
 fn documented_harness(lane: &RuntimeLane) -> String {
     lane.harness_name().to_owned()
 }
-const HARNESSES: [&str; 4] = ["codex", "claude", "copilot", "pi"];
+const HARNESSES: [&str; 5] = ["codex", "claude", "copilot", "pi", "antigravity"];
 
 #[test]
 fn shell_words_follow_the_documented_quoting() {

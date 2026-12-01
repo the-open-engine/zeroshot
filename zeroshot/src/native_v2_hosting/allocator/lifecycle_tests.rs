@@ -743,6 +743,7 @@ fn context_environment_and_private_guidance_reach_every_core_harness() {
         ("claude", "anthropic"),
         ("copilot", "github"),
         ("pi", "anthropic"),
+        ("antigravity", "google"),
     ] {
         let mut admitted = crate::native_v2_runner::test_support::admitted();
         admitted.runtime.harness =

@@ -532,6 +532,7 @@ pub enum PiProvider {
     OpenRouter,
     Gateway,
     Bedrock,
+    Google,
 }
 
 impl PiProvider {
@@ -540,7 +541,10 @@ impl PiProvider {
     /// environment, so native reuse means exactly that stored credential.
     #[must_use]
     pub const fn natively_authenticated(self) -> bool {
-        matches!(self, Self::Anthropic | Self::OpenAi | Self::Github)
+        matches!(
+            self,
+            Self::Anthropic | Self::OpenAi | Self::Github | Self::Google
+        )
     }
 }
 
@@ -633,6 +637,7 @@ native_provider_names!(PiProvider, {
     PiProvider::OpenRouter => "openrouter",
     PiProvider::Gateway => "gateway",
     PiProvider::Bedrock => "bedrock",
+    PiProvider::Google => "google",
 });
 
 impl fmt::Display for RuntimeLane {

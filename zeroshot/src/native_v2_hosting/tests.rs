@@ -244,10 +244,11 @@ async fn production_storage_and_factory_reject_non_directory_roots_before_contro
 #[test]
 fn capsule_configuration_requires_every_executable_boundary() {
     let root = TestDirectory::new("hosting-invalid-capsule-config");
-    for missing in ["copilot", "codex", "claude", "git"] {
+    for missing in ["copilot", "codex", "claude", "antigravity", "git"] {
         let mut config = capsule_config(root.path().join(missing));
         match missing {
             "copilot" => config.copilot_executable = PathBuf::new(),
+            "antigravity" => config.antigravity_executable = PathBuf::new(),
             "codex" => config.codex_executable = PathBuf::new(),
             "claude" => config.claude_executable.clear(),
             "git" => config.git_program = PathBuf::new(),

@@ -3,6 +3,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use crate::harnesses::HarnessRegistry;
 
+pub(crate) mod antigravity;
+pub(crate) mod stdin_messages;
 pub(crate) mod tool_activity;
 
 pub use crate::native_v2_codex as codex;
@@ -16,6 +18,7 @@ pub(crate) fn register(registry: &mut HarnessRegistry) {
         claude::registration(),
         copilot::registration(),
         pi::registration(),
+        antigravity::registration(),
     ] {
         registry
             .register(registration)
@@ -50,6 +53,11 @@ pub(crate) fn contained_launch(
             PathBuf::from(&config.pi_executable),
             config.pi_prefix_arguments.clone(),
             config.pi_process_environment.clone_values(),
+        ),
+        "antigravity" => (
+            config.antigravity_executable.clone(),
+            Vec::new(),
+            BTreeMap::new(),
         ),
         _ => return None,
     };
