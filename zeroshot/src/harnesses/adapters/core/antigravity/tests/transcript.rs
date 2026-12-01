@@ -135,6 +135,56 @@ fn a_further_turn_without_a_result_never_answers_with_the_earlier_turns() {
 }
 
 #[test]
+fn a_failed_model_request_is_logged_while_antigravity_retries_it() {
+    let mut transcript = transcript();
+    transcript.push(&init());
+    let logged = transcript
+        .push(&step(json!({"step_type":"error_message","state":"DONE"})))
+        .iter()
+        .map(|emission| emission.text.as_str())
+        .collect::<String>();
+    assert!(
+        logged.contains("Antigravity reported a failed model request"),
+        "{logged}"
+    );
+}
+
+#[test]
+fn a_failed_turn_without_an_error_text_is_described_by_its_status() {
+    let mut transcript = transcript();
+    transcript.push(&init());
+    transcript.push(&result(json!({"status":"ERROR"})));
+    // What the turn reported and what the process reported are joined for a cleanup failure.
+    let cleanup = transcript
+        .failure_diagnostic(Some("exited with status 1"))
+        .assert_value();
+    assert!(
+        cleanup.contains("ERROR") && cleanup.contains("exited with status 1"),
+        "{cleanup}"
+    );
+    assert_eq!(failed(transcript).diagnostic, "ERROR");
+}
+
+#[test]
+fn a_turn_whose_input_was_not_fully_written_is_not_retried() {
+    let mut transcript = transcript();
+    transcript.push(&init());
+    transcript.push(&result(
+        json!({"status":"ERROR","error":"agent executor error"}),
+    ));
+    let attempt = transcript
+        .finish(Some(ProviderProcessFailure {
+            kind: ProviderProcessFailureKind::IncompleteInput,
+            detail: "provider input was not fully written".to_owned(),
+        }))
+        .assert_value();
+    let ProviderAttempt::Failed(failure) = attempt else {
+        panic!("a failed result is no answer");
+    };
+    assert!(!failure.retryable);
+}
+
+#[test]
 fn a_failed_result_never_returns_an_earlier_turns_text() {
     let mut transcript = transcript();
     transcript.push(&init());
