@@ -6701,10 +6701,29 @@
             }
           ]
         },
+        "environmentName": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "graph": {
           "$ref": "#/$defs/GraphSpec"
         },
         "initialInput": true,
+        "profileName": {
+          "description": "Saved selection text captured at launch; never resolved again during observation/recovery.",
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "runtime": {
           "$ref": "#/$defs/RuntimePlan"
         },
