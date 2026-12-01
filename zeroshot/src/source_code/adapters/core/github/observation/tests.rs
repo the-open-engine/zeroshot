@@ -199,10 +199,19 @@ async fn observation_fails_closed_on_ambiguous_or_changing_authority() {
     .assert_error();
     assert_retryable_api(&changed, "PR/ref observations changed");
 
-    for invalid in [
-        review("closed", true, None, HEAD),
-        review("open", true, Some(MERGE), HEAD),
-        review("closed", true, Some("not-a-revision"), HEAD),
+    for (invalid, reason) in [
+        (
+            review("closed", true, None, HEAD),
+            "merge revision is missing",
+        ),
+        (
+            review("open", true, Some(MERGE), HEAD),
+            "merged PR state is inconsistent",
+        ),
+        (
+            review("closed", true, Some("not-a-revision"), HEAD),
+            "merge revision is invalid",
+        ),
     ] {
         let error = observe_fixture(
             json!([]),
@@ -215,7 +224,14 @@ async fn observation_fails_closed_on_ambiguous_or_changing_authority() {
         )
         .await
         .assert_error();
-        assert_eq!(error, SourceDeliveryError::Rejected);
+        assert!(
+            error
+                .to_string()
+                .contains(&format!("GitHub observe PR: {reason}")),
+            "{error}"
+        );
+        assert!(!error.retryable_operation());
+        assert!(!error.retryable_review_sync());
     }
 
     let without_review = observe_fixture(

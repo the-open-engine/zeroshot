@@ -76,10 +76,16 @@ fn refresh_rejects_unowned_legacy_reference_without_rewriting_body() {
     };
 
     for body in [marked, unmanaged] {
-        assert_eq!(
-            refresh_pull_request_body(Some(body), &request),
-            Err(SourceDeliveryError::Rejected)
-        );
+        let original = body.to_owned();
+        let error = refresh_pull_request_body(Some(body), &request).unwrap_err();
+        let text = error.to_string();
+        assert!(text.contains("GitHub refresh PR"), "{text}");
+        assert!(text.contains("unowned legacy issue reference"), "{text}");
+        assert!(!error.retryable_operation());
+        assert!(!error.retryable_review_sync());
+        assert!(!error.authentication_failed());
+        assert!(!error.cleanup_unconfirmed());
+        assert_eq!(body, original);
     }
 }
 

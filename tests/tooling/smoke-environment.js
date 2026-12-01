@@ -114,7 +114,7 @@ async function submit(origin, request) {
 
 async function observedSubmit(context, request) {
   await submit(context.origin, request);
-  await context.client.rpc('run/logs', { runId: request.runId });
+  await context.client.rpc('run/logs', { runId: request.runId, partId: request.runId });
 }
 
 async function terminal(client, runId) {
@@ -316,7 +316,11 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  process.stderr.write(`${error.stack || String(error)}\n`);
-  process.exitCode = 1;
-});
+if (require.main === module) {
+  main().catch((error) => {
+    process.stderr.write(`${error.stack || String(error)}\n`);
+    process.exitCode = 1;
+  });
+}
+
+module.exports = { resume };

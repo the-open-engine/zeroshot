@@ -68,6 +68,36 @@ fn assert_permanent(error: &SourceDeliveryError) {
 }
 
 #[test]
+fn malformed_merge_policy_never_formats_untrusted_schema_values() {
+    let valid = pages(vec![vec![]]);
+    assert_eq!(
+        classify(valid.clone(), &review()).unwrap(),
+        MergeMethod::Merge
+    );
+    let credential = "synthetic-merge-policy-credential-".repeat(8);
+    for padding in [0, 32_610] {
+        let mut input = valid.clone();
+        input[0]["data"]["repository"]["mergeCommitAllowed"] = json!(format!(
+            "{}{}\u{1b}[31mλ🦀",
+            "x".repeat(padding),
+            credential
+        ));
+        let error = classify(input, &review()).unwrap_err();
+        assert_permanent(&error);
+        assert!(!error.retryable_review_sync());
+        assert!(!error.authentication_failed());
+        assert!(!error.cleanup_unconfirmed());
+        let text = format!("{error}\n{error:?}");
+        assert!(text.contains("merge method"), "{text}");
+        assert!(text.contains("invalid response schema"), "{text}");
+        assert!(!text.contains("synthetic-merge-policy"));
+        assert!(!text.contains("xxxxxxxx"));
+        assert!(!text.contains('\u{1b}'));
+        assert!(text.len() < 1024);
+    }
+}
+
+#[test]
 fn merge_policy_has_one_complete_rules_paginator() {
     let args = query_arguments(&review()).assert_value();
     assert_eq!(&args[..3], ["graphql", "--paginate", "--slurp"]);

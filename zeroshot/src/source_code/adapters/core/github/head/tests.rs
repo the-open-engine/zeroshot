@@ -50,31 +50,58 @@ fn cas_update_variables_pin_the_expected_head() {
 fn mutation_response_authorizes_only_one_exact_head_transition() {
     let updated = updated_receipt(response(|_| {}), &review(), "PR_node_17").assert_value();
     assert_eq!(updated.head_revision, NEW_HEAD);
-
-    for pointer in [
-        "/data/updatePullRequestBranch/pullRequest/id",
-        "/data/updatePullRequestBranch/pullRequest/repository/nameWithOwner",
-        "/data/updatePullRequestBranch/pullRequest/baseRefName",
-        "/data/updatePullRequestBranch/pullRequest/headRefName",
-    ] {
-        let invalid = response(|value| {
-            *value.pointer_mut(pointer).assert_value() = json!("changed");
-        });
-        assert!(updated_receipt(invalid, &review(), "PR_node_17").is_err());
-    }
 }
 
 #[test]
-fn mutation_response_rejects_missing_invalid_or_unchanged_heads() {
-    for head in [OLD_HEAD, "not-a-revision"] {
-        let invalid = response(|value| {
-            *value
-                .pointer_mut("/data/updatePullRequestBranch/pullRequest/headRefOid")
-                .assert_value() = json!(head);
-        });
-        assert!(updated_receipt(invalid, &review(), "PR_node_17").is_err());
+fn head_update_refusals_name_each_failed_condition_without_echoing_values() {
+    let mut cases = vec![
+        (json!(null), "invalid response schema"),
+        (json!({"data": {}}), "mutation payload is missing"),
+        (
+            json!({"data": {"updatePullRequestBranch": {}}}),
+            "PR is missing",
+        ),
+    ];
+    let hostile = format!("test-token\u{1b}[31m{}", "λ🦀".repeat(20_000));
+    for (field, value, reason) in [
+        ("id", json!(hostile), "PR node ID differs"),
+        ("number", json!(18), "PR number differs"),
+        (
+            "repository",
+            json!({"nameWithOwner":hostile}),
+            "repository differs",
+        ),
+        ("baseRefName", json!(hostile), "base branch differs"),
+        ("headRefName", json!(hostile), "head branch differs"),
+        ("headRefOid", json!(hostile), "head revision is invalid"),
+        ("headRefOid", json!(OLD_HEAD), "head revision is unchanged"),
+        ("id", json!([hostile]), "invalid response schema"),
+    ] {
+        cases.push((
+            response(|wire| {
+                wire["data"]["updatePullRequestBranch"]["pullRequest"][field] = value;
+            }),
+            reason,
+        ));
     }
-    assert!(updated_receipt(json!({"data": {}}), &review(), "PR_node_17").is_err());
+    for (value, reason) in cases {
+        let error = updated_receipt(value, &review(), "PR_node_17").assert_error();
+        let text = format!("{error}\n{error:?}");
+        assert!(text.contains("GitHub update review head"), "{text}");
+        assert!(text.contains(reason), "{text}");
+        assert!(!text.contains("test-token"));
+        assert!(!text.contains('\u{1b}'));
+        assert!(text.len() < 1024);
+        assert!(!error.retryable_operation());
+        assert!(!error.retryable_review_sync());
+        assert!(!error.authentication_failed());
+        assert!(!error.cleanup_unconfirmed());
+        assert_eq!(error.api_status(), None);
+        assert!(!matches!(
+            error,
+            SourceDeliveryError::Identity(_) | SourceDeliveryError::Repairable(_)
+        ));
+    }
 }
 
 #[tokio::test]

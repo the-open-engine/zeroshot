@@ -121,11 +121,8 @@ struct BranchCheckWire {
 
 impl PolicySnapshot {
     pub(super) fn apply_branch_rules(&mut self, value: Value) -> Result<(), SourceDeliveryError> {
-        let pages: Vec<Vec<BranchRuleWire>> = serde_json::from_value(value).map_err(|error| {
-            SourceDeliveryError::api(
-                None,
-                format!("GitHub returned invalid branch rules: {error}"),
-            )
+        let pages: Vec<Vec<BranchRuleWire>> = serde_json::from_value(value).map_err(|_| {
+            SourceDeliveryError::api(None, "GitHub branch rules: invalid response schema")
         })?;
         if pages.is_empty() {
             return Err(SourceDeliveryError::api(
@@ -359,18 +356,15 @@ pub(super) fn classify_policy(
         ));
     }
     let queue_recovery = queue::recovery_policy(&value, review)?;
-    let pages: Vec<QueryPageWire> = serde_json::from_value(value).map_err(|error| {
-        SourceDeliveryError::api(
-            None,
-            format!("GitHub returned invalid delivery policy: {error}"),
-        )
+    let pages: Vec<QueryPageWire> = serde_json::from_value(value).map_err(|_| {
+        SourceDeliveryError::api(None, "GitHub delivery policy: invalid response schema")
     })?;
-    let first = pages.first().ok_or(SourceDeliveryError::Rejected)?;
-    let first_repository = first
-        .data
-        .repository
-        .as_ref()
-        .ok_or(SourceDeliveryError::Rejected)?;
+    let first = pages.first().ok_or_else(|| {
+        SourceDeliveryError::Rejected.with_context("GitHub delivery policy: no policy pages")
+    })?;
+    let first_repository = first.data.repository.as_ref().ok_or_else(|| {
+        SourceDeliveryError::Rejected.with_context("GitHub delivery policy: repository is missing")
+    })?;
     let first_pull_request = require_identity(first_repository, review)?.clone();
     let (contexts, complete) = collect_contexts(&pages, review, first_repository)?;
     if !complete {
@@ -394,11 +388,10 @@ fn collect_contexts(
     let mut cursors = BTreeSet::new();
 
     for (index, page) in pages.iter().enumerate() {
-        let repository = page
-            .data
-            .repository
-            .as_ref()
-            .ok_or(SourceDeliveryError::Rejected)?;
+        let repository = page.data.repository.as_ref().ok_or_else(|| {
+            SourceDeliveryError::Rejected
+                .with_context("GitHub delivery policy: repository is missing on a policy page")
+        })?;
         let pull_request = require_identity(repository, review)?;
         complete &= page_policy_is_stable(first_repository, pull_request)?;
         let Some(page_contexts) = check_contexts(pull_request)? else {
@@ -415,10 +408,10 @@ fn page_policy_is_stable(
     first_repository: &RepositoryPolicyWire,
     pull_request: &PullRequestPolicyWire,
 ) -> Result<bool, SourceDeliveryError> {
-    let first_pull_request = first_repository
-        .pull_request
-        .as_ref()
-        .ok_or(SourceDeliveryError::Rejected)?;
+    let first_pull_request = first_repository.pull_request.as_ref().ok_or_else(|| {
+        SourceDeliveryError::Rejected
+            .with_context("GitHub delivery policy: PR is missing on the first policy page")
+    })?;
     Ok(same_policy(first_pull_request, pull_request))
 }
 
@@ -438,8 +431,10 @@ fn page_is_complete(
 pub(super) fn queue_check_failures(
     value: Value,
 ) -> Result<Option<(String, Vec<u64>)>, SourceDeliveryError> {
-    let contexts: Vec<CheckContextWire> =
-        serde_json::from_value(value).map_err(|_| SourceDeliveryError::Rejected)?;
+    let contexts: Vec<CheckContextWire> = serde_json::from_value(value).map_err(|_| {
+        SourceDeliveryError::Rejected
+            .with_context("GitHub queue checks: invalid check-context response")
+    })?;
     let evidence = classify_required_checks(&contexts);
     Ok((!evidence.failures.is_empty()).then(|| {
         (
@@ -463,31 +458,60 @@ fn require_identity<'a>(
     repository: &'a RepositoryPolicyWire,
     review: &SourceReviewReceipt,
 ) -> Result<&'a PullRequestPolicyWire, SourceDeliveryError> {
-    let pull_request = repository
-        .pull_request
-        .as_ref()
-        .ok_or(SourceDeliveryError::Rejected)?;
-    let comparison_valid = pull_request
-        .base_ref
-        .compare
-        .as_ref()
-        .is_none_or(|comparison| {
-            valid_revision(&comparison.base_target.oid)
-                && comparison.base_target == pull_request.base_ref.target
-                && comparison.head_target.oid == review.head_revision
-        });
-    let valid = comparison_valid
-        && valid_revision(&pull_request.base_ref.target.oid)
-        && !pull_request.id.trim().is_empty()
-        && repository.name_with_owner == review.repository
-        && pull_request.number.to_string() == review.review_id
-        && pull_request.base_ref_name == review.target_branch
-        && pull_request.base_ref.name == review.target_branch
-        && pull_request.head_ref_name == review.head_branch
-        && pull_request.head_ref_oid == review.head_revision;
-    valid
-        .then_some(pull_request)
-        .ok_or(SourceDeliveryError::Rejected)
+    let pull_request = repository.pull_request.as_ref().ok_or_else(|| {
+        SourceDeliveryError::Rejected.with_context("GitHub delivery policy: PR is missing")
+    })?;
+    let comparison = pull_request.base_ref.compare.as_ref();
+    // Report field names, never untrusted response values or caller credentials.
+    for (valid, reason) in [
+        (
+            valid_revision(&pull_request.base_ref.target.oid),
+            "base revision is invalid",
+        ),
+        (
+            comparison.is_none_or(|c| valid_revision(&c.base_target.oid)),
+            "comparison base revision is invalid",
+        ),
+        (
+            comparison.is_none_or(|c| c.base_target == pull_request.base_ref.target),
+            "comparison base differs from the observed base revision",
+        ),
+        (
+            comparison.is_none_or(|c| c.head_target.oid == review.head_revision),
+            "comparison head differs from the reviewed revision",
+        ),
+        (!pull_request.id.trim().is_empty(), "PR node ID is empty"),
+        (
+            repository.name_with_owner == review.repository,
+            "repository differs from the reviewed repository",
+        ),
+        (
+            pull_request.number.to_string() == review.review_id,
+            "PR number differs from the reviewed PR",
+        ),
+        (
+            pull_request.base_ref_name == review.target_branch,
+            "base branch differs from the reviewed target",
+        ),
+        (
+            pull_request.base_ref.name == review.target_branch,
+            "base ref name differs from the reviewed target",
+        ),
+        (
+            pull_request.head_ref_name == review.head_branch,
+            "head branch differs from the reviewed branch",
+        ),
+        (
+            pull_request.head_ref_oid == review.head_revision,
+            "head revision differs from the reviewed revision",
+        ),
+    ] {
+        if !valid {
+            return Err(SourceDeliveryError::Rejected
+                .with_context(format!("GitHub delivery policy: {reason}")));
+        }
+    }
+    Ok(pull_request)
 }
 
 fn same_policy(left: &PullRequestPolicyWire, right: &PullRequestPolicyWire) -> bool {
@@ -524,7 +548,8 @@ fn check_contexts(
     pull_request: &PullRequestPolicyWire,
 ) -> Result<Option<&CheckContextConnectionWire>, SourceDeliveryError> {
     let [commit] = pull_request.commits.nodes.as_slice() else {
-        return Err(SourceDeliveryError::Rejected);
+        return Err(SourceDeliveryError::Rejected
+            .with_context("GitHub delivery policy: expected exactly one head commit"));
     };
     Ok(commit
         .commit
@@ -647,7 +672,10 @@ fn terminal_snapshot(
         "OPEN" if pull_request.mergeable == "CONFLICTING" => Some(SourceReviewState::Conflict),
         "OPEN" if pull_request.merge_state_status == "DIRTY" => Some(SourceReviewState::Conflict),
         "OPEN" => None,
-        _ => return Err(SourceDeliveryError::Rejected),
+        _ => {
+            return Err(SourceDeliveryError::Rejected
+                .with_context("GitHub delivery policy: unrecognized PR state"));
+        }
     };
     Ok(state.map(|state| PolicySnapshot {
         queue_recovery: None,
@@ -669,9 +697,16 @@ fn merged_snapshot(
     let merge_revision = pull_request
         .merge_commit
         .as_ref()
-        .map(|commit| commit.oid.clone())
-        .filter(|revision| valid_revision(revision))
-        .ok_or(SourceDeliveryError::Rejected)?;
+        .ok_or_else(|| {
+            SourceDeliveryError::Rejected
+                .with_context("GitHub delivery policy: merge revision is missing")
+        })?
+        .oid
+        .clone();
+    if !valid_revision(&merge_revision) {
+        return Err(SourceDeliveryError::Rejected
+            .with_context("GitHub delivery policy: merge revision is invalid"));
+    }
     (pull_request.state == "MERGED")
         .then_some(PolicySnapshot {
             queue_recovery: None,
@@ -685,7 +720,10 @@ fn merged_snapshot(
             pull_request_ready: false,
             observed_required_checks: BTreeSet::new(),
         })
-        .ok_or(SourceDeliveryError::Rejected)
+        .ok_or_else(|| {
+            SourceDeliveryError::Rejected
+                .with_context("GitHub delivery policy: merged PR state is inconsistent")
+        })
 }
 
 fn pull_request_ready(pull_request: &PullRequestPolicyWire) -> bool {
