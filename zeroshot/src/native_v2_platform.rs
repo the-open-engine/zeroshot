@@ -359,7 +359,7 @@ impl NativeV2PlatformController {
         deadline: tokio::time::Instant,
     ) -> Result<PlatformRunReceipt, NativeV2PlatformError> {
         self.submit_inner(
-            request,
+            (request, None),
             RunSecretEnvelope {
                 environment: Arc::new(environment),
                 source_credentials: RunSourceCredentials::default(),
@@ -398,7 +398,25 @@ impl NativeV2PlatformController {
         credentials: RunSourceCredentials,
     ) -> Result<PlatformRunReceipt, NativeV2PlatformError> {
         self.submit_inner(
-            request,
+            (request, None),
+            RunSecretEnvelope {
+                environment: Arc::new(environment),
+                source_credentials: credentials,
+            },
+            None,
+        )
+        .await
+    }
+
+    /// Host-resolved profiles retain their selector request identity across catalog edits.
+    pub(crate) async fn submit_profile_with_exact_environment(
+        &self,
+        request: (RunSubmitParams, Sha256Digest),
+        environment: RunEnvironment,
+        credentials: RunSourceCredentials,
+    ) -> Result<PlatformRunReceipt, NativeV2PlatformError> {
+        self.submit_inner(
+            (request.0, Some(request.1)),
             RunSecretEnvelope {
                 environment: Arc::new(environment),
                 source_credentials: credentials,
@@ -410,7 +428,7 @@ impl NativeV2PlatformController {
 
     async fn submit_inner(
         &self,
-        request: RunSubmitParams,
+        request: (RunSubmitParams, Option<Sha256Digest>),
         secrets: RunSecretEnvelope,
         preparation_deadline: Option<tokio::time::Instant>,
     ) -> Result<PlatformRunReceipt, NativeV2PlatformError> {
@@ -419,16 +437,22 @@ impl NativeV2PlatformController {
             environment,
             source_credentials,
         } = secrets;
-        let RunSubmitParams { run_id, submission } = request;
+        let (RunSubmitParams { run_id, submission }, identity) = request;
         if !self.allocator.supports_environment_teardown() {
             crate::native_v2_admission::validate_target_environment(
                 submission.environment.as_ref(),
             )?;
         }
         let harnesses = self.harnesses.as_ref();
-        let digest = submission_digest(&submission)?;
+        let digest = match identity {
+            Some(digest) => digest,
+            None => submission_digest(&submission)?,
+        };
         let submission_key = submission.submission_key.clone();
-        if let Some(receipt) = self.existing_submission(&submission_key, &digest).await? {
+        if let Some(receipt) = self
+            .existing_submission(&submission_key, &digest, None)
+            .await?
+        {
             return Ok(receipt);
         }
         if !self.allocator.supports_request_ask() {
@@ -512,7 +536,20 @@ impl NativeV2PlatformController {
         submission_digest: &Sha256Digest,
     ) -> Result<Option<PlatformRunReceipt>, NativeV2PlatformError> {
         let _turn = self.submission_turn.lock().await;
-        self.existing_submission(submission_key, submission_digest)
+        self.existing_submission(submission_key, submission_digest, None)
+            .await
+    }
+
+    /// Profile retries precede catalog reads, so only the admitted schema may reclaim uploads.
+    #[cfg(any(feature = "ui", all(test, unix)))]
+    pub(crate) async fn resolve_profile_submission(
+        &self,
+        submission_key: &openengine_cluster_protocol::IdempotencyKey,
+        submission_digest: &Sha256Digest,
+        initial_input: &serde_json::Value,
+    ) -> Result<Option<PlatformRunReceipt>, NativeV2PlatformError> {
+        let _turn = self.submission_turn.lock().await;
+        self.existing_submission(submission_key, submission_digest, Some(initial_input))
             .await
     }
 
@@ -520,10 +557,16 @@ impl NativeV2PlatformController {
         &self,
         submission_key: &openengine_cluster_protocol::IdempotencyKey,
         submission_digest: &Sha256Digest,
+        initial_input: Option<&serde_json::Value>,
     ) -> Result<Option<PlatformRunReceipt>, NativeV2PlatformError> {
         let Some(stored) = self.ledger.get_by_submission_key(submission_key).await? else {
             return Ok(None);
         };
+        if let Some(initial_input) = initial_input {
+            self.allocator
+                .release_answer_uploads(&stored.admitted.graph.initial_input, initial_input)
+                .await;
+        }
         if stored.submission_digest != *submission_digest {
             return Err(RunLedgerError::SubmissionConflict {
                 existing_run_id: stored.snapshot.run_id,

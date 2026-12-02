@@ -471,17 +471,26 @@ where
         biased;
         () = detach.as_mut() => return Ok(RunSubmission::Interrupted),
         result = async {
-            let resolved = resolve_run_profile(run, context.backend).await?;
+            let retry = profiles::ProfileRetry::open(run, context.backend).await?;
+            let resolved = match retry.as_ref().map(|retry| retry.read()).transpose()?.flatten() {
+                Some(resolved) => resolved,
+                None => resolve_run_profile(run, context.backend).await?,
+            };
+            let frozen = retry.as_ref().map(|_| resolved.clone());
             let input =
                 review_input::resolve(run, &resolved, context.backend, context.environment)
                     .await?;
-            prepare_validated_submission_with_environment(
+            let params = prepare_validated_submission_with_environment(
                 run,
                 resolved,
                 context.environment,
                 input,
             )
-            .await
+            .await?;
+            if let Some((retry, frozen)) = retry.zip(frozen) {
+                retry.save(&frozen)?;
+            }
+            Ok::<_, NativeV2CliError>(params)
         } => result?,
     };
     if run.validate_only {

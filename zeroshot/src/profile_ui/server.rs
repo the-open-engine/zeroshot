@@ -54,6 +54,8 @@ pub struct UiService {
     router: Router,
     shutdown: Shutdown,
     history_discovery: Option<TargetRunHistoryDiscovery>,
+    pub(crate) target_profiles: Option<LocalRunProfileStore>,
+    origin: BrowserOrigin,
 }
 
 /// A configured target whose run history is read by the local UI server. Target coordinates and
@@ -83,6 +85,8 @@ impl UiService {
             },
         });
         Self {
+            target_profiles: target_history.then(|| state.store.clone()),
+            origin: state.origin.clone(),
             shutdown: state.shutdown.clone(),
             router: router(state, target_history),
             history_discovery,
@@ -117,6 +121,10 @@ impl UiService {
 
     pub(crate) fn run_history_discovery(&self) -> Option<TargetRunHistoryDiscovery> {
         self.history_discovery.clone()
+    }
+
+    pub(crate) fn accepts_profile_headers(&self, headers: &HeaderMap) -> bool {
+        self.origin.accepts(headers)
     }
 
     /// Serves only UI routes on an already-routed target connection, including its keepalive

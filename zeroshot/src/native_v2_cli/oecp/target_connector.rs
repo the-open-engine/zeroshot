@@ -32,6 +32,13 @@ pub trait TargetConnector: Send + Sync {
         ))
     }
 
+    async fn profile_retry_namespace(
+        &self,
+        _name: &str,
+    ) -> Result<Option<String>, NativeV2CliError> {
+        Ok(None)
+    }
+
     async fn review_cache_namespace(
         &self,
         _name: &str,

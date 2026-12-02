@@ -171,14 +171,11 @@ async fn wave6_cli_contract_remote_profile_resolution_preserves_selector_and_pay
     assert!(matches!(
         backend.calls().as_slice(),
         [
-            Call::ProfileList { target, request },
             Call::ProfileShow {
                 target: shown_target,
                 selector: shown,
             },
-        ] if target.as_deref() == Some("prod")
-            && request.scope == RunProfileScope::Org
-            && shown_target == target
+        ] if shown_target.as_deref() == Some("prod")
             && shown == &selector
     ));
 
@@ -188,7 +185,7 @@ async fn wave6_cli_contract_remote_profile_resolution_preserves_selector_and_pay
     };
     assert!(matches!(
         resolve_run_profile(&missing, &backend).await,
-        Err(NativeV2CliError::Usage(message)) if message == "profile missing was not found"
+        Err(NativeV2CliError::Target(message)) if message == "profile missing was not found"
     ));
 }
 

@@ -1,5 +1,9 @@
 //! Fresh and resumed controller startup preserves admitted run state.
 
+#[cfg(feature = "ui")]
+#[path = "standalone_profiles.rs"]
+mod standalone_profiles;
+
 #[path = "file_inputs.rs"]
 mod file_inputs;
 #[path = "python_file_workflows.rs"]

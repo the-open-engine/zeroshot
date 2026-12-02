@@ -741,6 +741,14 @@ pub trait NativeV2CliBackend: Send + Sync {
         ))
     }
 
+    /// Stable standalone authority for keyed profile preparation. Unsupported backends stay uncached.
+    async fn profile_retry_namespace(
+        &self,
+        _target: &str,
+    ) -> Result<Option<String>, NativeV2CliError> {
+        Ok(None)
+    }
+
     /// A secret-free namespace separating retry snapshots by execution authority.
     /// Backends without a stable identity leave snapshots uncached.
     async fn review_cache_namespace(

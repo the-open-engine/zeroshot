@@ -52,11 +52,11 @@ pub(super) struct HostedAuthDescriptor {
     pub(super) hosted_runs: HostedRunsDescriptor,
     pub(super) stacks: Option<StacksDescriptor>,
     pub(super) connections: Option<ConnectionsDescriptor>,
-    pub(super) run_profiles: Option<RunProfilesDescriptor>,
     pub(super) delegations: Option<Url>,
 }
 
 pub(super) struct ControllerDescriptor {
+    pub(super) run_profiles: Option<RunProfilesDescriptor>,
     pub(super) run_url: Url,
     pub(super) session_url: Url,
     pub(super) audience: String,
@@ -141,7 +141,9 @@ pub(super) fn build_controller_descriptor(
         .filter(|routes| routes.kind == openengine_cluster_protocol::TASK_RESOLUTION_KIND)
         .map(|routes| same_origin_path(origin, &routes.resolve))
         .transpose()?;
+    let run_profiles = build_profiles_descriptor(origin, &wire.extensions)?;
     Ok(ControllerDescriptor {
+        run_profiles,
         run_url: same_origin_path(origin, &wire.run_path)?,
         session_url: same_origin_path(origin, &wire.session_path)?,
         audience: wire.audience,
@@ -537,7 +539,6 @@ pub(super) fn build_auth_descriptor(
         hosted_runs,
         stacks: capabilities.stacks,
         connections: capabilities.connections,
-        run_profiles: capabilities.run_profiles,
         delegations: wire
             .extensions
             .api_key
@@ -553,7 +554,6 @@ pub(super) fn build_auth_descriptor(
 struct OptionalCapabilities {
     stacks: Option<StacksDescriptor>,
     connections: Option<ConnectionsDescriptor>,
-    run_profiles: Option<RunProfilesDescriptor>,
 }
 
 fn build_optional_capabilities(
@@ -563,7 +563,6 @@ fn build_optional_capabilities(
     Ok(OptionalCapabilities {
         stacks: build_stacks_descriptor(origin, extensions)?,
         connections: build_connections_descriptor(origin, extensions)?,
-        run_profiles: build_profiles_descriptor(origin, extensions)?,
     })
 }
 
