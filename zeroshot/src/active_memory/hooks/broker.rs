@@ -23,6 +23,10 @@ const EVENT_NAME: &str = "hookEventName";
 const PRE_INVOCATION: &str = "PreInvocation";
 /// Antigravity's event repeats the latest user message, which may be a whole prompt.
 const MAX_INVOCATION_EVENT_BYTES: u64 = 16 * 1024 * 1024;
+/// Antigravity 1.5.20 cuts an injected system message after 48,907 bytes and a user message after
+/// 191,875; longer texts go in several messages, each well below that.
+const SYSTEM_MESSAGE_BYTES: usize = 40 * 1024;
+const USER_MESSAGE_BYTES: usize = 160 * 1024;
 
 pub(super) struct HookScope {
     pub(super) reference: crate::native_v2_contract::ExecutionRef,
@@ -331,17 +335,19 @@ fn return_callback(
         && request.event[EVENT_NAME] == PRE_INVOCATION
     {
         let conversation = request.event["conversationId"].as_str().unwrap_or_default();
-        let mut taken = waiting.take(Some(conversation));
-        // A steer recorded since the last tool call reaches this model call too. Only the
-        // node's own conversation has held anything; a native subagent's takes nothing.
-        if taken.conversation.is_some()
-            && let Some(runtime) = source.runtime()
-        {
-            let query = scope.scope.query(&json!({"session_id": conversation}));
-            let fresh = runtime.block_on(source.with_steers(&query, HookDelivery::default()));
-            taken
-                .steers
-                .extend(Some(fresh.steer).filter(|steer| !steer.is_empty()));
+        let mut taken = super::Waiting::default();
+        // A native subagent's model calls take nothing.
+        if waiting.owns(conversation) {
+            // The steers due now first, then what the tool calls hold: a steer the adapter is
+            // still selecting at the tool call just made is then this call's all the same.
+            let fresh = source.runtime().map(|runtime| {
+                let query = scope.scope.query(&json!({"session_id": conversation}));
+                runtime
+                    .block_on(source.with_steers(&query, HookDelivery::default()))
+                    .steer
+            });
+            taken = waiting.take();
+            taken.steers.extend(fresh.filter(|steer| !steer.is_empty()));
         }
         let (handed, rest) = fitting(taken);
         waiting.restore(rest);
@@ -399,7 +405,8 @@ fn return_callback(
 
 /// What one answer the helper reads can carry, in order, and what waits for a later model call.
 fn fitting(mut taken: super::Waiting) -> (super::Waiting, super::Waiting) {
-    let mut room = native::MAX_CONTEXT_BYTES;
+    // Less what splitting long texts into several messages adds.
+    let mut room = native::MAX_CONTEXT_BYTES - 4096;
     // A text as encoded in its step, with room for the step's framing.
     let mut fits = |text: &String| match serde_json::to_string(text) {
         Ok(encoded) if encoded.len() + 64 <= room => {
@@ -408,12 +415,13 @@ fn fitting(mut taken: super::Waiting) -> (super::Waiting, super::Waiting) {
         }
         _ => false,
     };
-    let context = taken.context.iter().take_while(|text| fits(text)).count();
+    // Steers first: a large batch of lessons does not hold them back.
     let steers = taken.steers.iter().take_while(|text| fits(text)).count();
+    let context = taken.context.iter().take_while(|text| fits(text)).count();
     let rest = super::Waiting {
-        conversation: taken.conversation.clone(),
-        context: taken.context.split_off(context),
         steers: taken.steers.split_off(steers),
+        context: taken.context.split_off(context),
+        ..super::Waiting::default()
     };
     (taken, rest)
 }
@@ -427,15 +435,15 @@ fn next_call(
     scope: &HookScope,
     handed: super::Waiting,
 ) -> Result<(), super::Waiting> {
-    let context = Some(handed.context.join("\n\n")).filter(|context| !context.is_empty());
-    let steps: Vec<Value> = context
-        .map(|context| json!({"systemMessage":{"systemMessage":context}}))
-        .into_iter()
+    let context = handed.context.join("\n\n");
+    let steps: Vec<Value> = pieces(&context, SYSTEM_MESSAGE_BYTES)
+        .map(|piece| json!({"systemMessage":{"systemMessage":piece}}))
         .chain(
             handed
                 .steers
                 .iter()
-                .map(|steer| json!({"userMessage":steer})),
+                .flat_map(|steer| pieces(steer, USER_MESSAGE_BYTES))
+                .map(|piece| json!({"userMessage":piece})),
         )
         .collect();
     let reply = if steps.is_empty() {
@@ -447,9 +455,11 @@ fn next_call(
     match return_context(stream, &reply) {
         Ok(_) => {
             if let Some(runtime) = source.runtime() {
-                for steer in &handed.steers {
-                    runtime.block_on(source.shown(execution, steer));
-                }
+                runtime.block_on(async {
+                    for steer in &handed.steers {
+                        source.shown(execution, steer).await;
+                    }
+                });
             }
             Ok(())
         }
@@ -458,6 +468,22 @@ fn next_call(
             Err(handed)
         }
     }
+}
+
+/// `text` in pieces of at most `limit` bytes, cut at character boundaries.
+fn pieces(mut text: &str, limit: usize) -> impl Iterator<Item = &str> {
+    std::iter::from_fn(move || {
+        if text.is_empty() {
+            return None;
+        }
+        let mut end = text.len().min(limit);
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        let (piece, rest) = text.split_at(end);
+        text = rest;
+        Some(piece)
+    })
 }
 
 fn publish_request(

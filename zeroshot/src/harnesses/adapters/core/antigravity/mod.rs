@@ -97,6 +97,9 @@ impl AntigravityAdapter {
         conversation: Option<&str>,
     ) -> Result<(ProcessSessionCommand, Arc<NextCall>), NodeRunnerError> {
         let next_call = Arc::new(NextCall::default());
+        if let Some(conversation) = conversation {
+            next_call.open(conversation);
+        }
         let mut command = command::command(command::CommandRequest {
             executable: &self.executable,
             invocation,
@@ -265,7 +268,7 @@ impl AntigravityAdapter {
                 TurnEvent::ToolCall(input) => input,
                 TurnEvent::Signal(signal) => {
                     if signal == TurnSignal::Result {
-                        let left = stdin.next_call.take(None);
+                        let left = stdin.next_call.take();
                         let lessons = Some(left.context.join("\n\n")).filter(|l| !l.is_empty());
                         for message in left.steers.into_iter().chain(lessons) {
                             let _ = stdin.messages.send(message);
@@ -275,6 +278,10 @@ impl AntigravityAdapter {
                     continue;
                 }
             };
+            // The next model call may come before this tool call's selection is held.
+            if let Some(conversation) = input["session_id"].as_str() {
+                stdin.next_call.open(conversation);
+            }
             let Some(hooks) = &self.active_memory else {
                 continue;
             };
@@ -285,10 +292,8 @@ impl AntigravityAdapter {
                 steers: SteerCarrier::ShownMessage,
                 context_kept: true,
             };
-            let (query, delivery) = hooks.tool_delivery(call).await;
-            stdin
-                .next_call
-                .hold(query.native_session_id.as_deref(), delivery);
+            let (_, delivery) = hooks.tool_delivery(call).await;
+            stdin.next_call.hold(delivery);
         }
     }
 }

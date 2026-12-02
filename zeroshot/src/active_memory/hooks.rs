@@ -135,17 +135,22 @@ pub(crate) struct NextCall(std::sync::Mutex<Waiting>);
 
 #[derive(Default)]
 pub(crate) struct Waiting {
-    /// The node's own conversation, known from its tool calls. A native subagent's model calls
-    /// take nothing.
+    /// The node's own conversation. A native subagent's model calls take nothing.
     conversation: Option<String>,
     pub(crate) steers: Vec<String>,
     pub(crate) context: Vec<String>,
 }
 
 impl NextCall {
-    pub(crate) fn hold(&self, conversation: Option<&str>, delivery: HookDelivery) {
+    /// Names the node's own conversation as soon as the harness has reported it.
+    pub(crate) fn open(&self, conversation: &str) {
         if let Ok(mut waiting) = self.0.lock() {
-            waiting.conversation = conversation.map(str::to_owned);
+            waiting.conversation = Some(conversation.to_owned());
+        }
+    }
+
+    pub(crate) fn hold(&self, delivery: HookDelivery) {
+        if let Ok(mut waiting) = self.0.lock() {
             if !delivery.steer.is_empty() {
                 waiting.steers.push(delivery.steer);
             }
@@ -155,19 +160,21 @@ impl NextCall {
         }
     }
 
-    /// What waits for a model call of `conversation`, or all of it once the turn has ended.
-    pub(crate) fn take(&self, conversation: Option<&str>) -> Waiting {
-        match self.0.lock() {
-            Ok(mut waiting)
-                if conversation.is_none_or(|id| waiting.conversation.as_deref() == Some(id)) =>
-            {
-                Waiting {
-                    conversation: waiting.conversation.clone(),
-                    steers: std::mem::take(&mut waiting.steers),
-                    context: std::mem::take(&mut waiting.context),
-                }
-            }
-            _ => Waiting::default(),
+    /// Whether a model call of `conversation` is one of the node's own.
+    pub(super) fn owns(&self, conversation: &str) -> bool {
+        self.0
+            .lock()
+            .is_ok_and(|waiting| waiting.conversation.as_deref() == Some(conversation))
+    }
+
+    pub(crate) fn take(&self) -> Waiting {
+        let Ok(mut waiting) = self.0.lock() else {
+            return Waiting::default();
+        };
+        Waiting {
+            steers: std::mem::take(&mut waiting.steers),
+            context: std::mem::take(&mut waiting.context),
+            ..Waiting::default()
         }
     }
 

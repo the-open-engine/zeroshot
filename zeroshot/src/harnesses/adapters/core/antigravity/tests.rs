@@ -512,3 +512,33 @@ impl NodeSession for Unopened {
     }
     async fn close(&self) {}
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn root_hook_files_belong_to_the_home_owner_and_never_follow_a_link() {
+    use std::os::unix::fs::MetadataExt;
+    let root = tempfile::tempdir().assert_value();
+    let home = root.path().join("home");
+    std::fs::create_dir(&home).assert_value();
+    // The same test runs as root in the hosted boundary lane.
+    // SAFETY: geteuid only reads the calling process's effective identity.
+    if unsafe { libc::geteuid() } == 0 {
+        std::os::unix::fs::chown(&home, Some(65_534), Some(65_534)).assert_value();
+    }
+    let capability = home.join("active-memory-capability.json");
+    super::install_hook(&home, &capability).assert_value();
+    let owner = std::fs::metadata(&home).assert_value();
+    for path in [".gemini", ".gemini/config", ".gemini/config/hooks.json"] {
+        let metadata = std::fs::symlink_metadata(home.join(path)).assert_value();
+        assert_eq!(
+            (metadata.uid(), metadata.gid()),
+            (owner.uid(), owner.gid()),
+            "{path}"
+        );
+    }
+    // A link the agent left in place of the configuration directory is refused.
+    std::fs::remove_dir_all(home.join(".gemini/config")).assert_value();
+    std::os::unix::fs::symlink(root.path(), home.join(".gemini/config")).assert_value();
+    assert!(super::install_hook(&home, &capability).is_err());
+    assert!(!root.path().join("hooks.json").exists());
+}

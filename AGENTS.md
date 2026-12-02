@@ -1079,11 +1079,14 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   of the run's own (contained targets) it writes `~/.gemini/config/hooks.json`, whose
   `PreInvocation` hook calls the shared callback helper before every model call: it hands that
   call what the same conversation's tool calls selected and the steers due by then, lessons as
-  one system message and each steer as a user message; a native subagent's calls take nothing. Local runs write nothing
-  into the user's home or workspace. What no model call took, on any run, goes to stdin when the
+  system messages and each steer as user messages; a native subagent's calls take nothing. Local
+  runs write nothing into the user's home or workspace. What no model call took, on any run, goes to stdin when the
   turn ends, the lessons as one message; Antigravity takes a stdin message only when the turn in
   progress ends, as a further turn, and the last result of the process is the answer. One answer
-  carries what fits the helper's 1 MiB read; the rest waits for the next model call. The helper
+  carries what fits the helper's 1 MiB read; the rest waits for the next model call. Antigravity
+  1.5.20 cuts an injected system message after 48,907 bytes and any user message, the stdin
+  prompt included, after 191,875, so the hook splits longer lessons and steers into messages of
+  at most 40 KiB and 160 KiB. The helper
   accepts Antigravity's event up to 16 MiB, since it repeats the latest user message, and forwards
   only the conversation ID; other hook events keep their 256 KiB bound. The hook's directories and
   file are written like other provider files, owned by the home's owner and never through a

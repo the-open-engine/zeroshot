@@ -26,8 +26,9 @@ async fn the_next_model_call_of_the_conversation_takes_its_memory_and_the_steers
         steers: SteerCarrier::ShownMessage,
         context_kept: true,
     };
-    let (query, delivery) = hooks.tool_delivery(call).await;
-    waiting.hold(query.native_session_id.as_deref(), delivery);
+    let (_, delivery) = hooks.tool_delivery(call).await;
+    waiting.open("c-1");
+    waiting.hold(delivery);
     // Recorded after the last tool call: the next model call picks it up itself.
     record_steer(ledger.as_ref(), &run, "Direction").await;
     await_steer(&hooks, &invocation, "Direction").await;
@@ -58,12 +59,12 @@ async fn the_next_model_call_of_the_conversation_takes_its_memory_and_the_steers
     );
     // Taking the message showed it: the steer has its receipt and nothing is left for stdin.
     assert_eq!(received(ledger.as_ref(), &run).await, [1]);
-    let left = waiting.take(None);
+    let left = waiting.take();
     assert!(left.steers.is_empty() && left.context.is_empty());
 }
 
 #[test]
-fn the_helper_hands_antigravity_what_fits_one_answer_whatever_the_size_of_its_prompt() {
+fn the_helper_hands_antigravity_whole_texts_that_fit_one_answer_whatever_its_prompt() {
     let fixture = BrokerFixture::new();
     let waiting = Arc::new(NextCall::default());
     fixture
@@ -75,10 +76,13 @@ fn the_helper_hands_antigravity_what_fits_one_answer_whatever_the_size_of_its_pr
         steer: steer.to_owned(),
         ..HookDelivery::default()
     };
-    let large = |mark: char| format!("<steer>{}</steer>", mark.to_string().repeat(600 * 1024));
-    waiting.hold(Some("c-1"), delivery(MEMORY, "<steer>First</steer>"));
-    waiting.hold(Some("c-1"), delivery("", &large('a')));
-    waiting.hold(Some("c-1"), delivery("", &large('b')));
+    // Antigravity cuts a long injected message, so long texts arrive in several.
+    let euros = format!("<steer>{}</steer>", "€".repeat(60_000));
+    let large = format!("<steer>{}</steer>", "b".repeat(900 * 1024));
+    waiting.open("c-1");
+    waiting.hold(delivery(MEMORY, "<steer>First</steer>"));
+    waiting.hold(delivery("", &euros));
+    waiting.hold(delivery("", &large));
     let directory = tempfile::tempdir().assert_value();
     let path = capability_file(&fixture, directory.path());
     let event = json!({"hookEventName":"PreInvocation","conversationId":"c-1",
@@ -89,18 +93,24 @@ fn the_helper_hands_antigravity_what_fits_one_answer_whatever_the_size_of_its_pr
         broker::run_helper_io(&path, event.as_bytes(), &mut output).assert_value();
         serde_json::from_slice::<Value>(&output).assert_value()
     };
+    let users = |steps: &Value| -> Vec<String> {
+        let steps = steps["injectSteps"].as_array().assert_value();
+        steps
+            .iter()
+            .filter_map(|step| step["userMessage"].as_str().map(str::to_owned))
+            .collect()
+    };
+    let first = answer();
     assert_eq!(
-        answer(),
-        json!({"injectSteps":[
-            {"systemMessage":{"systemMessage":MEMORY}},
-            {"userMessage":"<steer>First</steer>"},
-            {"userMessage":large('a')},
-        ]})
+        first["injectSteps"][0],
+        json!({"systemMessage":{"systemMessage":MEMORY}})
     );
-    // The second large steer did not fit the same answer: the next model call takes it.
-    assert_eq!(
-        answer(),
-        json!({"injectSteps":[{"userMessage":large('b')}]})
-    );
+    let messages = users(&first);
+    assert_eq!(messages[0], "<steer>First</steer>");
+    assert!(messages[1..].iter().all(|piece| piece.len() <= 160 * 1024));
+    assert_eq!(messages[1..].concat(), euros);
+    // The large steer did not fit the same answer: the next model call takes it whole.
+    let second = answer();
+    assert_eq!(users(&second).concat(), large);
     assert_eq!(answer(), json!({}));
 }
