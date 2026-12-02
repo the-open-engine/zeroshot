@@ -111,7 +111,7 @@ pub(crate) enum SteerRoute {
     /// `ActiveMemoryHooks::steer_shown`.
     Adapter(tokio::sync::mpsc::UnboundedSender<String>),
     /// Held by the adapter from its tool calls until the harness's hook before the next model
-    /// call takes them (Antigravity). That hand-over shows the steers.
+    /// call takes them, with the steers due by then (Antigravity). That hand-over shows them.
     NextCall(Arc<NextCall>),
 }
 
@@ -128,13 +128,15 @@ impl SteerRoute {
 }
 
 /// Steer messages and memory context selected at a turn's tool calls, waiting for its next model
-/// call. The adapter sends on whatever no model call took once the turn has ended.
+/// call, which also picks up the steers due by then. The adapter sends on whatever no model call
+/// took once the turn has ended.
 #[derive(Default)]
 pub(crate) struct NextCall(std::sync::Mutex<Waiting>);
 
 #[derive(Default)]
 pub(crate) struct Waiting {
-    /// The conversation whose model calls take them. A native subagent's own take nothing.
+    /// The node's own conversation, known from its tool calls. A native subagent's model calls
+    /// take nothing.
     conversation: Option<String>,
     pub(crate) steers: Vec<String>,
     pub(crate) context: Vec<String>,
@@ -159,7 +161,11 @@ impl NextCall {
             Ok(mut waiting)
                 if conversation.is_none_or(|id| waiting.conversation.as_deref() == Some(id)) =>
             {
-                std::mem::take(&mut *waiting)
+                Waiting {
+                    conversation: waiting.conversation.clone(),
+                    steers: std::mem::take(&mut waiting.steers),
+                    context: std::mem::take(&mut waiting.context),
+                }
             }
             _ => Waiting::default(),
         }
@@ -170,8 +176,8 @@ impl NextCall {
         if let Ok(mut waiting) = self.0.lock() {
             taken.steers.append(&mut waiting.steers);
             taken.context.append(&mut waiting.context);
-            taken.conversation = waiting.conversation.take().or(taken.conversation);
-            *waiting = taken;
+            waiting.steers = taken.steers;
+            waiting.context = taken.context;
         }
     }
 }

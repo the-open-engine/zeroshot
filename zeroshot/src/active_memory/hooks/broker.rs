@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::native_v2_runner::DriverInvocation;
 
-use super::{ActiveMemorySource, HookQuery, SteerRoute, native};
+use super::{ActiveMemorySource, HookDelivery, HookQuery, SteerRoute, native};
 
 const MAX_EVENT_BYTES: usize = 256 * 1024;
 const MAX_CAPABILITY_BYTES: u64 = 16 * 1024;
@@ -331,7 +331,19 @@ fn return_callback(
         && request.event[EVENT_NAME] == PRE_INVOCATION
     {
         let conversation = request.event["conversationId"].as_str().unwrap_or_default();
-        let (handed, rest) = fitting(waiting.take(Some(conversation)));
+        let mut taken = waiting.take(Some(conversation));
+        // A steer recorded since the last tool call reaches this model call too. Only the
+        // node's own conversation has held anything; a native subagent's takes nothing.
+        if taken.conversation.is_some()
+            && let Some(runtime) = source.runtime()
+        {
+            let query = scope.scope.query(&json!({"session_id": conversation}));
+            let fresh = runtime.block_on(source.with_steers(&query, HookDelivery::default()));
+            taken
+                .steers
+                .extend(Some(fresh.steer).filter(|steer| !steer.is_empty()));
+        }
+        let (handed, rest) = fitting(taken);
         waiting.restore(rest);
         if let Err(handed) = next_call(stream, source, &scope.scope, handed) {
             waiting.restore(handed);

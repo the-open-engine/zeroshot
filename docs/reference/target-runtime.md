@@ -354,8 +354,8 @@ Antigravity does not update itself during a run.
 
 Contained targets give every node session a private home, require the `google` connection's
 `GEMINI_API_KEY`, grant every tool permission inside the disposable capsule and run the image's
-pinned `agy` release. That home also holds the hook that hands each model call the steers and
-memory lessons selected since the previous one.
+pinned `agy` release. That home also holds the hook that hands each model call the memory
+lessons selected since the previous one and the steers due by then.
 
 ## GitHub Copilot
 

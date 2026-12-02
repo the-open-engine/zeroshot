@@ -115,9 +115,9 @@ at a denied call fails the node: add `--dangerously-skip-permissions` to the nod
 arguments or allow the calls in Antigravity's settings. The adapter reads tool calls from the
 event stream. Antigravity loads hooks only from its home and project configuration, and a run
 never writes into the user's home or workspace, so the adapter installs a hook only on a target,
-where each node session has its own home. That hook hands each model call the steers and memory
-lessons selected since the previous one: the lessons as one system message, each steer as a user
-message. On a local run, and for anything no model call took, a turn's steers and its lessons as
+where each node session has its own home. That hook hands each model call the memory lessons
+selected since the previous one and the steers due by then: the lessons as one system message,
+each steer as a user message. On a local run, and for anything no model call took, a turn's steers and its lessons as
 one message go to Antigravity's stream-json stdin. Antigravity takes such a message only after the
 turn in progress ends: it starts a further turn in the same process, and that turn's result is the
 node's answer. A native subagent reports neither its tool calls nor its token usage, so the
@@ -187,8 +187,8 @@ budgets, receipts and maintenance; missing acknowledgement means unknown deliver
 how the harness takes a steer at a tool call (`SteerRoute`). For a native message channel, confirm
 delivery with `ActiveMemoryHooks::steer_shown` when the harness reports the message in the conversation.
 OpenCode's plugin acknowledges after it stores the message (`Extension { stored: true }`).
-A harness whose hook runs before each model call is handed what the tool calls selected
-(`NextCall`); that hand-over shows the steers. Harnesses without a message channel carry the
+A harness whose hook runs before each model call is handed what the tool calls selected and the
+steers due by then (`NextCall`); that hand-over shows the steers. Harnesses without a message channel carry the
 steer in hook context. Place neither a
 steer nor a lesson inside a tool result, and say whether the harness keeps tool-call context in its
 session (`HookQuery::context_kept`).

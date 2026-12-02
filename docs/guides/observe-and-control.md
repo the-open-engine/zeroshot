@@ -557,9 +557,10 @@ If it supplies `--part`, both IDs must match. The execution capability authorize
 With the default standing mode, every eligible agent conversation, including reviewers, receives each steer
 at its next tool call or in its next prompt, whichever comes first. It cannot revise a tool call
 already issued. At a tool call the steer arrives as a user message of its own on Claude Code,
-Copilot, Pi, OpenCode and, on a target, Antigravity: the harness hands it to the model after the
-tool call in progress and keeps it in the conversation. A local Antigravity run takes the message
-only after the turn in progress ends and answers it in a further turn. Codex receives the steer
+Copilot, Pi and OpenCode: the harness hands it to the model after the tool call in progress and
+keeps it in the conversation. Antigravity on a target receives it as a user message before its
+next model call. A local Antigravity run takes the message only after the turn in progress ends
+and answers it in a further turn. Codex receives the steer
 with native hook context. Hermes
 appends it as a plugin notice to the retained tool message. A steer of any permitted size arrives
 whole. On Claude Code, a message sent while a subagent works reaches the node's own conversation when

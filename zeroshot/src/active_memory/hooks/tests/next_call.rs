@@ -8,8 +8,8 @@ fn before_model_call(conversation: &str) -> Value {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_next_model_call_of_the_conversation_takes_what_its_tool_calls_selected() {
-    let (hooks, ledger, run, invocation) = steered_conversation(&["Direction"]).await;
+async fn the_next_model_call_of_the_conversation_takes_its_memory_and_the_steers_due() {
+    let (hooks, ledger, run, invocation) = steered_conversation(&[]).await;
     let directory = tempfile::tempdir().assert_value();
     let waiting = Arc::new(NextCall::default());
     let installation = HookInstallation {
@@ -28,6 +28,9 @@ async fn the_next_model_call_of_the_conversation_takes_what_its_tool_calls_selec
     };
     let (query, delivery) = hooks.tool_delivery(call).await;
     waiting.hold(query.native_session_id.as_deref(), delivery);
+    // Recorded after the last tool call: the next model call picks it up itself.
+    record_steer(ledger.as_ref(), &run, "Direction").await;
+    await_steer(&hooks, &invocation, "Direction").await;
     let reply = tokio::task::spawn_blocking(move || {
         // A native subagent's model call takes nothing.
         assert_eq!(callback(&cap, &cap.token, before_model_call("c-2")), "");
