@@ -69,7 +69,7 @@ See more graph examples on [zeroshot.sh](https://zeroshot.sh/#one-graph).
 npm install -g @the-open-engine-company/zeroshot
 ```
 
-The CLI installer adds skills for Claude Code, Codex, Copilot CLI and Pi.
+The CLI installer adds skills for Claude Code, Codex, Copilot CLI, Pi and Antigravity.
 See [installation options](docs/getting-started/install.md) to skip skill installation.
 
 Use zeroshot in ChatGPT, Codex, or Claude with the [plugin and MCP connection](docs/guides/plugins.md);

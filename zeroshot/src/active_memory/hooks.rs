@@ -110,6 +110,9 @@ pub(crate) enum SteerRoute {
     /// To the adapter, which writes them into the conversation and confirms each with
     /// `ActiveMemoryHooks::steer_shown`.
     Adapter(tokio::sync::mpsc::UnboundedSender<String>),
+    /// Held by the adapter from its tool calls until the harness's hook before the next model
+    /// call takes them, with the steers due by then (Antigravity). That hand-over shows them.
+    NextCall(Arc<NextCall>),
 }
 
 impl SteerRoute {
@@ -117,7 +120,71 @@ impl SteerRoute {
         match self {
             Self::HookContext => SteerCarrier::HookContext,
             Self::Extension { stored: true } => SteerCarrier::StoredMessage,
-            Self::Extension { stored: false } | Self::Adapter(_) => SteerCarrier::ShownMessage,
+            Self::Extension { stored: false } | Self::Adapter(_) | Self::NextCall(_) => {
+                SteerCarrier::ShownMessage
+            }
+        }
+    }
+}
+
+/// Steer messages and memory context selected at a turn's tool calls, waiting for its next model
+/// call, which also picks up the steers due by then. The adapter sends on whatever no model call
+/// took once the turn has ended.
+#[derive(Default)]
+pub(crate) struct NextCall(std::sync::Mutex<Waiting>);
+
+#[derive(Default)]
+pub(crate) struct Waiting {
+    /// The node's own conversation. A native subagent's model calls take nothing.
+    conversation: Option<String>,
+    pub(crate) steers: Vec<String>,
+    pub(crate) context: Vec<String>,
+}
+
+impl NextCall {
+    /// Names the node's own conversation as soon as the harness has reported it.
+    pub(crate) fn open(&self, conversation: &str) {
+        if let Ok(mut waiting) = self.0.lock() {
+            waiting.conversation = Some(conversation.to_owned());
+        }
+    }
+
+    pub(crate) fn hold(&self, delivery: HookDelivery) {
+        if let Ok(mut waiting) = self.0.lock() {
+            if !delivery.steer.is_empty() {
+                waiting.steers.push(delivery.steer);
+            }
+            if !delivery.context.is_empty() {
+                waiting.context.push(delivery.context);
+            }
+        }
+    }
+
+    /// Whether a model call of `conversation` is one of the node's own.
+    pub(super) fn owns(&self, conversation: &str) -> bool {
+        self.0
+            .lock()
+            .is_ok_and(|waiting| waiting.conversation.as_deref() == Some(conversation))
+    }
+
+    pub(crate) fn take(&self) -> Waiting {
+        let Ok(mut waiting) = self.0.lock() else {
+            return Waiting::default();
+        };
+        Waiting {
+            steers: std::mem::take(&mut waiting.steers),
+            context: std::mem::take(&mut waiting.context),
+            ..Waiting::default()
+        }
+    }
+
+    /// Puts back what a model call did not take, ahead of anything selected since.
+    pub(super) fn restore(&self, mut taken: Waiting) {
+        if let Ok(mut waiting) = self.0.lock() {
+            taken.steers.append(&mut waiting.steers);
+            taken.context.append(&mut waiting.context);
+            waiting.steers = taken.steers;
+            waiting.context = taken.context;
         }
     }
 }

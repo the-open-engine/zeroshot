@@ -52,6 +52,11 @@ struct Fixture {
 impl Fixture {
     /// A local adapter whose executable follows `plan`, one entry per launch.
     fn new(plan: Value, memory: Option<Arc<ActiveMemoryHooks>>) -> Self {
+        Self::in_home(plan, memory, true)
+    }
+
+    /// `user_home` false gives Antigravity a home of the run's own, as a target does.
+    fn in_home(plan: Value, memory: Option<Arc<ActiveMemoryHooks>>, user_home: bool) -> Self {
         let directory = TestDirectory::new("antigravity-adapter");
         for name in ["workspace", "runtime", "user"] {
             std::fs::create_dir_all(directory.child(name)).assert_value();
@@ -71,7 +76,7 @@ impl Fixture {
                 search_path: "/usr/bin:/bin".to_owned(),
                 base_environment: BTreeMap::new(),
                 host: HarnessHost::Local {
-                    home: Some(directory.child("user")),
+                    home: user_home.then(|| directory.child("user")),
                     environment: LocalHarnessEnvironment::new(BTreeMap::from([(
                         "GEMINI_API_KEY".to_owned(),
                         "ambient".to_owned(),
@@ -414,6 +419,52 @@ async fn the_lessons_of_a_turn_start_one_further_turn_whose_result_is_the_answer
             .text
             .starts_with("Antigravity tool call: run_command")
     }));
+    // The user's own Antigravity configuration takes no hook.
+    assert!(!fixture.directory.child("user/.gemini").exists());
+}
+
+#[tokio::test]
+async fn a_home_of_the_runs_own_takes_the_hook_that_feeds_each_model_call() {
+    let taken =
+        json!({"event":"step_update","step_update":{"step_type":"user_input","state":"DONE"}});
+    let fixture = Fixture::in_home(
+        json!([{"turns": [
+            [init(), tool(2, "ACTIVE", "run_command"), finish(), answer("SUCCESS", Value::Null)],
+            [taken, finish(), answer("SUCCESS", Value::Null)],
+        ], "env": ["HOME"], "home": [".gemini/config/hooks.json", "active-memory-capability.json"]}]),
+        Some(Arc::new(
+            ActiveMemoryHooks::new(Arc::new(Lesson)).assert_value(),
+        )),
+        false,
+    );
+    let (outcome, _) = fixture
+        .run(invocation(fixture.session().await, 1, &[]))
+        .await;
+    assert!(outcome.is_ok(), "{outcome:?}");
+    let launch = &fixture.launches()[0];
+    let home = std::path::Path::new(launch["env"]["HOME"].as_str().assert_value());
+    assert!(home.starts_with(fixture.directory.child("runtime")));
+    let hooks: Value = serde_json::from_str(
+        launch["home"][".gemini/config/hooks.json"]
+            .as_str()
+            .assert_value(),
+    )
+    .assert_value();
+    let command = hooks["zeroshot"]["PreInvocation"][0]["command"]
+        .as_str()
+        .assert_value();
+    assert!(command.contains("__active-memory-hook"), "{command}");
+    let capability = home.join("active-memory-capability.json");
+    assert!(
+        command.contains(capability.to_str().assert_value()),
+        "{command}"
+    );
+    assert!(launch["home"]["active-memory-capability.json"].is_string());
+    // This Antigravity runs no hook: what no model call took arrives when the turn has ended.
+    assert_eq!(
+        launch["stdin"].as_array().assert_value()[1..],
+        [json!({"event":"user","message":{"content":"<lesson>after run_command</lesson>"}})]
+    );
 }
 
 #[tokio::test]
@@ -449,6 +500,24 @@ async fn a_process_that_ends_without_a_result_fails_the_turn_instead_of_holding_
     assert!(detail.contains("status 3"), "{detail}");
 }
 
+#[tokio::test]
+async fn a_prompt_antigravity_would_cut_fails_the_node_before_it_starts() {
+    let fixture = Fixture::new(json!([]), None);
+    let mut invocation = invocation(fixture.session().await, 1, &[]);
+    invocation.node.instructions = Some(
+        openengine_cluster_protocol::NodeInstructions::new("x".repeat(200_000)).assert_value(),
+    );
+    let (outcome, _) = fixture.run(invocation).await;
+    let Err(NodeRunnerError::DriverDetail(detail)) = outcome else {
+        panic!("expected the prompt to be refused, got {outcome:?}");
+    };
+    assert!(
+        detail.contains("keeps only the first 191985 bytes"),
+        "{detail}"
+    );
+    assert!(!fixture.directory.child("workspace/launches.jsonl").exists());
+}
+
 struct Unopened;
 
 #[async_trait::async_trait]
@@ -460,4 +529,34 @@ impl NodeSession for Unopened {
         true
     }
     async fn close(&self) {}
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn root_hook_files_belong_to_the_home_owner_and_never_follow_a_link() {
+    use std::os::unix::fs::MetadataExt;
+    let root = tempfile::tempdir().assert_value();
+    let home = root.path().join("home");
+    std::fs::create_dir(&home).assert_value();
+    // The same test runs as root in the hosted boundary lane.
+    // SAFETY: geteuid only reads the calling process's effective identity.
+    if unsafe { libc::geteuid() } == 0 {
+        std::os::unix::fs::chown(&home, Some(65_534), Some(65_534)).assert_value();
+    }
+    let capability = home.join("active-memory-capability.json");
+    super::install_hook(&home, &capability).assert_value();
+    let owner = std::fs::metadata(&home).assert_value();
+    for path in [".gemini", ".gemini/config", ".gemini/config/hooks.json"] {
+        let metadata = std::fs::symlink_metadata(home.join(path)).assert_value();
+        assert_eq!(
+            (metadata.uid(), metadata.gid()),
+            (owner.uid(), owner.gid()),
+            "{path}"
+        );
+    }
+    // A link the agent left in place of the configuration directory is refused.
+    std::fs::remove_dir_all(home.join(".gemini/config")).assert_value();
+    std::os::unix::fs::symlink(root.path(), home.join(".gemini/config")).assert_value();
+    assert!(super::install_hook(&home, &capability).is_err());
+    assert!(!root.path().join("hooks.json").exists());
 }

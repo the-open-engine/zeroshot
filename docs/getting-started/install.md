@@ -107,7 +107,7 @@ Updates preserve [Active Memory storage](../guides/active-memory.md#persistence-
 ## Agent skills
 
 The installer adds `zeroshot`, `zeroshot-plan`, `zeroshot-graph-design` and `zeroshot-memory-init`
-for Codex, Claude Code, GitHub Copilot and Pi. No per-project setup is needed.
+for Codex, Claude Code, GitHub Copilot, Pi and Antigravity. No per-project setup is needed.
 
 To install or update only the executables:
 
