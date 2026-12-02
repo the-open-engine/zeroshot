@@ -372,7 +372,7 @@ fn copy_files(
             target.parent().ok_or("invalid conversation name")?,
         )
         .map_err(|_| "conversation files could not be restored")?;
-        let mut input = fs::File::open(path).map_err(|_| "conversation files are unavailable")?;
+        let mut input = fs::File::open(&path).map_err(|_| "conversation files are unavailable")?;
         let mut output = crate::execution::platform::private_file(
             &target,
             crate::execution::platform::FileAccess::CreateNew,
@@ -393,6 +393,8 @@ fn copy_files(
             output
                 .write_all(&buffer[..read])
                 .map_err(|_| "conversation files could not be restored")?;
+            #[cfg(test)]
+            cancellation_tests::hold(&path, &target, operation);
         }
     }
     operation.check()

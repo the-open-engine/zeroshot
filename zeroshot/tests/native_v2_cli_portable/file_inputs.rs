@@ -7,14 +7,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-fn receipt(output: &std::process::Output) -> String {
+pub(super) fn receipt(output: &std::process::Output) -> String {
     success(output);
     serde_json::from_slice::<Value>(&output.stdout).unwrap()["currentPartId"]
         .as_str()
         .unwrap()
         .into()
 }
-fn settled(fixture: &Fixture, id: &str, phase: &str) -> Value {
+pub(super) fn settled(fixture: &Fixture, id: &str, phase: &str) -> Value {
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         let status = fixture.json(&["status", id]);

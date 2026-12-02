@@ -386,6 +386,7 @@ async fn completed_input_cleanup_preserves_an_explicit_managed_publication() {
                 run_id: run.clone(),
             },
             paths: BTreeMap::from([(FieldName::new("report").assert_value(), "report.csv".into())]),
+            inputs: Vec::new(),
             now: UnixTimestampMillis::new(1).assert_value(),
             cancellation: crate::execution::driver::DriverCancellation::new(stopping),
             preflight: Arc::new(|files| {

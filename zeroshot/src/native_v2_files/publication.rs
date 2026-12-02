@@ -14,6 +14,8 @@ pub type PublicationPreflight = Arc<dyn Fn(&PublishedFiles) -> Result<()> + Send
 pub struct FilePublication {
     pub owner: FilePublicationOwner,
     pub paths: BTreeMap<FieldName, String>,
+    /// The runner's current host-accepted input roots; a path may name a file under one.
+    pub inputs: Vec<PathBuf>,
     pub now: UnixTimestampMillis,
     pub cancellation: crate::execution::driver::DriverCancellation,
     pub preflight: PublicationPreflight,
@@ -27,7 +29,8 @@ pub trait RunFilePublisher: Send + Sync {
 
 /// Host-owned managed storage. Both operations run on the engine's blocking I/O pool.
 pub trait ManagedPublicationStore: Send + Sync {
-    /// Authorize the identity and confine every path to the workspace. Preflight the full
+    /// Authorize the identity and confine every path to the workspace or one of the request's
+    /// input roots, as [`super::filepath_source`] does. Preflight the full
     /// receipt, honor cancellation, and commit the bytes and receipt atomically before returning.
     /// Repeating the same owner and paths must recover the same committed bytes and receipt.
     fn capture(
@@ -78,62 +81,101 @@ impl ManagedPublicationStore for DiskFileStore {
     }
 }
 
+/// Managed storage, and the identity it is written as, for files under input roots.
+pub type InputPublicationStore = (Arc<dyn ManagedPublicationStore>, ConnectionIdentity);
+
 /// The local placement records references into the user's original working root.
+/// Accepted inputs are private copies released with the run, so their files are captured.
 pub struct LocalFilePublisher {
     pub workspace: PathBuf,
+    /// Managed storage that captures absolute paths outside the workspace, confined to the input
+    /// roots; without it they are refused.
+    pub inputs: Option<InputPublicationStore>,
 }
 
 #[async_trait]
 impl RunFilePublisher for LocalFilePublisher {
     async fn publish(&self, request: FilePublication) -> Result<PublishedFiles> {
-        let FilePublication {
-            paths,
-            cancellation,
-            preflight,
-            ..
-        } = request;
         let root = self.workspace.clone();
+        let inputs = self.inputs.clone();
         tokio::task::spawn_blocking(move || {
-            if cancellation.is_cancelled() {
+            if request.cancellation.is_cancelled() {
                 return Err(std::io::Error::from(std::io::ErrorKind::Interrupted));
             }
-            let files = paths
-                .into_iter()
-                .map(|(field, path)| {
-                    let resolved =
-                        super::workspace::local_workspace_path(&root, &path).map_err(|error| {
-                            std::io::Error::new(
-                                error.kind(),
-                                format!("artifacts.{} path {path:?}: {error}", field.as_str()),
-                            )
-                        })?;
-                    let requested = root.join(&path);
-                    let path = requested.strip_prefix(&root).unwrap_or_else(|_| {
-                        resolved
-                            .strip_prefix(&root)
-                            .expect("validated workspace path")
-                    });
-                    let path = path
-                        .to_str()
-                        .ok_or_else(|| super::invalid("filepath is not UTF-8"))?;
-                    Ok((
-                        field,
-                        PublishedFile::Local {
-                            root: root
-                                .to_str()
-                                .ok_or_else(|| super::invalid("working root is not UTF-8"))?
-                                .to_owned(),
-                            path: if path.is_empty() { "." } else { path }.to_owned(),
-                        },
-                    ))
-                })
-                .collect::<Result<PublishedFiles>>()?;
-            preflight(&files)?;
+            let mut files = PublishedFiles::new();
+            let mut captured = BTreeMap::new();
+            // The store confines these to the input roots and replays a committed receipt after
+            // they are released. A redirected working root delegates nothing.
+            let delegate = inputs.is_some() && root.canonicalize().is_ok_and(|real| real == root);
+            for (field, path) in &request.paths {
+                match local_reference(&root, path) {
+                    Ok(file) => {
+                        files.insert(field.clone(), file);
+                    }
+                    Err(_) if delegate && Path::new(path).is_absolute() => {
+                        captured.insert(field.clone(), path.clone());
+                    }
+                    Err(error) => return Err(artifact_error(field, path, error)),
+                }
+            }
+            let Some((store, identity)) = inputs.filter(|_| !captured.is_empty()) else {
+                (request.preflight)(&files)?;
+                return Ok(files);
+            };
+            let references = files.clone();
+            let preflight = request.preflight.clone();
+            let managed = store.capture(
+                &identity,
+                &root,
+                &FilePublication {
+                    paths: captured,
+                    // The store preflights the complete receipt before it imports any bytes.
+                    preflight: Arc::new(move |managed| {
+                        let mut complete = references.clone();
+                        complete.extend(managed.clone());
+                        preflight(&complete)
+                    }),
+                    ..request
+                },
+            )?;
+            files.extend(managed);
             Ok(files)
         })
         .await
         .map_err(|_| super::invalid("filepath validation task failed"))?
     }
+}
+
+fn local_reference(root: &Path, path: &str) -> Result<PublishedFile> {
+    let resolved = super::workspace::local_workspace_path(root, path)?;
+    let requested = root.join(path);
+    let path = requested.strip_prefix(root).unwrap_or_else(|_| {
+        resolved
+            .strip_prefix(root)
+            .expect("validated workspace path")
+    });
+    let path = path
+        .to_str()
+        .ok_or_else(|| super::invalid("filepath is not UTF-8"))?;
+    Ok(PublishedFile::Local {
+        root: root
+            .to_str()
+            .ok_or_else(|| super::invalid("working root is not UTF-8"))?
+            .to_owned(),
+        path: if path.is_empty() { "." } else { path }.to_owned(),
+    })
+}
+
+/// Name the artifact field in a refused path.
+pub(super) fn artifact_error(
+    field: &FieldName,
+    path: &str,
+    error: std::io::Error,
+) -> std::io::Error {
+    std::io::Error::new(
+        error.kind(),
+        format!("artifacts.{} path {path:?}: {error}", field.as_str()),
+    )
 }
 
 pub struct ManagedFilePublisher {

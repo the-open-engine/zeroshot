@@ -7,6 +7,21 @@ pub fn workspace_path(root: &Path, path: &str) -> io::Result<PathBuf> {
     resolve_workspace_path(&root.canonicalize()?, path)
 }
 
+/// Resolve a filepath value under the authority the runner validated it with: a path in the
+/// workspace, or an absolute path confined to one of the host-accepted canonical input roots.
+pub fn filepath_source(workspace: &Path, inputs: &[PathBuf], path: &str) -> io::Result<PathBuf> {
+    workspace_path(workspace, path).or_else(|original| {
+        if Path::new(path).is_absolute() {
+            for root in inputs {
+                if let Ok(path) = local_workspace_path(root, path) {
+                    return Ok(path);
+                }
+            }
+        }
+        Err(original)
+    })
+}
+
 /// A live reference keeps the canonical root recorded at admission, even during redirection.
 pub(crate) fn local_workspace_path(root: &Path, path: &str) -> io::Result<PathBuf> {
     if root.canonicalize()? != root {
