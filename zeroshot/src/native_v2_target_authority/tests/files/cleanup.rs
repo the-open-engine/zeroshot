@@ -77,6 +77,7 @@ fn capture(
                 paths: [("report".parse().unwrap(), "report".to_owned())]
                     .into_iter()
                     .collect(),
+                inputs: Vec::new(),
                 now: UnixTimestampMillis::new(1).unwrap(),
                 cancellation: crate::execution::driver::DriverCancellation::new(signal),
                 preflight: Arc::new(|_| Ok(())),

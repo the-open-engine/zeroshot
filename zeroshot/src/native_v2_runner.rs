@@ -494,6 +494,11 @@ pub trait NodeRunner: Send + Sync {
     /// Publish host-validated input roots for dispatches after a live file answer commits.
     fn replace_file_inputs(&self, _roots: Vec<std::path::PathBuf>) {}
 
+    /// The input roots filepath values are currently validated under, for artifact publication.
+    fn file_inputs(&self) -> Vec<std::path::PathBuf> {
+        Vec::new()
+    }
+
     fn delivery_hooks(&self) -> Option<Arc<crate::active_memory::hooks::ActiveMemoryHooks>> {
         None
     }
@@ -697,6 +702,10 @@ impl NativeNodeRunner {
 impl NodeRunner for NativeNodeRunner {
     fn replace_file_inputs(&self, roots: Vec<std::path::PathBuf>) {
         self.file_roots.send_replace(roots);
+    }
+
+    fn file_inputs(&self) -> Vec<std::path::PathBuf> {
+        self.file_roots.borrow().clone()
     }
 
     fn delivery_hooks(&self) -> Option<Arc<crate::active_memory::hooks::ActiveMemoryHooks>> {

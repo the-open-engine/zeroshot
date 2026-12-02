@@ -78,16 +78,7 @@ impl<'a> From<&'a Path> for FilepathContext<'a> {
 }
 impl FilepathContext<'_> {
     fn resolve(self, path: &str) -> std::io::Result<std::path::PathBuf> {
-        crate::native_v2_files::workspace_path(self.workspace, path).or_else(|original| {
-            if Path::new(path).is_absolute() {
-                for root in self.inputs {
-                    if let Ok(path) = crate::native_v2_files::input_workspace_path(root, path) {
-                        return Ok(path);
-                    }
-                }
-            }
-            Err(original)
-        })
+        crate::native_v2_files::filepath_source(self.workspace, self.inputs, path)
     }
 }
 

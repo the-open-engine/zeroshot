@@ -99,6 +99,7 @@ pub(crate) fn pending_file_publication(
     Ok(Some(FilePublication {
         owner,
         paths,
+        inputs: Vec::new(), // A receipt lookup never opens a path.
         now: crate::native_v2_runner::current_timestamp(),
         cancellation: crate::execution::driver::DriverCancellation::new(cancellation),
         preflight: Arc::new(|_| Ok(())), // Receipt lookup only; replay installs the actual envelopes.
@@ -293,6 +294,7 @@ impl NativeV2Supervisor {
             .publish(crate::native_v2_files::publication::FilePublication {
                 owner,
                 paths,
+                inputs: self.runner.file_inputs(),
                 now: (self.wall_clock)(),
                 cancellation: crate::execution::driver::DriverCancellation::new(
                     self.resolution_stop.subscribe(),

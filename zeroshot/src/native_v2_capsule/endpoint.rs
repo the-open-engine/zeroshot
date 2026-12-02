@@ -183,6 +183,10 @@ impl CapsuleNodeChannel for NativeCapsuleNodeEndpoint {
         self.runner.replace_file_inputs(roots);
     }
 
+    fn file_inputs(&self) -> Vec<std::path::PathBuf> {
+        self.runner.file_inputs()
+    }
+
     fn delivery_hooks(&self) -> Option<Arc<crate::active_memory::hooks::ActiveMemoryHooks>> {
         self.runner.delivery_hooks()
     }

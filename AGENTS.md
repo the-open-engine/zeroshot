@@ -2680,8 +2680,12 @@ python -m mkdocs build --strict
   final, request-vector and suspension envelopes; never substitute an artifact-count quota.
   Failed managed captures reload the committed catalog under the same lock and reclaim unreferenced
   objects, preserving pins and receipts even when catalog replacement has an ambiguous sync result.
+- Publication resolves paths with `native_v2_files::filepath_source` against the runner's current
+  input roots, which the supervisor passes in `FilePublication.inputs`.
 - Local in-place `PublishedFile::Local` references retain the recorded working root and relative
   live path and recheck confinement on open. They never enter managed storage or its cleanup scope.
+  Input copies are released with the run, so in-place publication captures absolute paths outside
+  the workspace through the local file store.
   Explicit managed local workspaces use the local file store's managed publisher before cleanup,
   so request attachments and final artifacts remain available after the disposable root is removed.
   Resolve against the frozen canonical root without rebasing it during publication or opening;

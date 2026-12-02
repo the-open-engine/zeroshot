@@ -271,6 +271,10 @@ impl NodeRunner for MemoryNodeRunner {
         self.inner.replace_file_inputs(roots);
     }
 
+    fn file_inputs(&self) -> Vec<std::path::PathBuf> {
+        self.inner.file_inputs()
+    }
+
     fn delivery_hooks(&self) -> Option<Arc<crate::active_memory::hooks::ActiveMemoryHooks>> {
         self.inner.delivery_hooks()
     }

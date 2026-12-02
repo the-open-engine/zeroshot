@@ -879,6 +879,8 @@ fn windows_directory_junctions_are_refused() {
 mod ports;
 mod regressions;
 
+#[path = "tests/input_publications.rs"]
+mod input_publications;
 #[path = "tests/publications.rs"]
 mod publications;
 #[path = "tests/workspaces.rs"]
