@@ -48,6 +48,36 @@ pub(crate) fn interrupt_copy(
     })
 }
 
+// A held copy pauses after its first bounded write until its cancellation is visible, then a
+// moment longer. Every interruption meets a partial copy however the threads are scheduled, and a
+// close that did not wait for the copy would return before the partial checkpoint is removed.
+static HELD: std::sync::Mutex<BTreeMap<PathBuf, tokio::sync::oneshot::Sender<PathBuf>>> =
+    std::sync::Mutex::new(BTreeMap::new());
+
+/// Holds the next copy of `source` and reports the partial file it has started writing.
+fn hold_copy(source: PathBuf) -> tokio::sync::oneshot::Receiver<PathBuf> {
+    let (copying, copied) = tokio::sync::oneshot::channel();
+    HELD.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(source, copying);
+    copied
+}
+
+pub(super) fn hold(source: &Path, target: &Path, operation: &ConversationIo) {
+    let held = HELD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .remove(source);
+    if let Some(copying) = held {
+        let _ = copying.send(target.to_owned());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while operation.check().is_ok() && Instant::now() < deadline {
+            std::thread::yield_now();
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 pub(crate) fn cancelled_capture_is_omitted() {
     let root = tempfile::tempdir().assert_value();
     let source = large_source(&root.path().join("provider/sessions"));
@@ -168,15 +198,8 @@ async fn cancelled_or_abandoned_capture_drains_before_closing_provider_homes() {
     use crate::execution::driver::DriverCancellation;
     for trigger in ["controller cancellation", "session close", "dropped future"] {
         let root = tempfile::tempdir().assert_value();
-        let mut source = large_source(&root.path().join("provider/sessions"));
-        // The random name identifies this copy among parallel tests' private temporary stages.
-        let unique = format!("{}-thread.jsonl", uuid::Uuid::now_v7().simple());
-        fs::rename(
-            source.storage.join("large-thread.jsonl"),
-            source.storage.join(&unique),
-        )
-        .assert_value();
-        source.files = vec![PathBuf::from("first-thread.jsonl"), PathBuf::from(&unique)];
+        let source = large_source(&root.path().join("provider/sessions"));
+        let copied = hold_copy(source.storage.join("large-thread.jsonl"));
         let provider = Arc::new(CapturedSession {
             source,
             closed: Arc::default(),
@@ -201,37 +224,20 @@ async fn cancelled_or_abandoned_capture_drains_before_closing_provider_homes() {
                     .await
             })
         };
-        let abort = capture.abort_handle();
-        let (started, observed) = tokio::sync::oneshot::channel();
-        let watcher = std::thread::spawn(move || {
-            let deadline = Instant::now() + Duration::from_secs(10);
-            loop {
-                for entry in fs::read_dir(std::env::temp_dir()).assert_value().flatten() {
-                    if !entry
-                        .file_name()
-                        .to_string_lossy()
-                        .starts_with("zeroshot-conversations-")
-                    {
-                        continue;
-                    }
-                    let conversation = entry.path().join("1");
-                    if fs::metadata(conversation.join("files").join(&unique))
-                        .is_ok_and(|meta| meta.len() > 0)
-                    {
-                        if trigger == "dropped future" {
-                            abort.abort();
-                        } else if trigger == "controller cancellation" {
-                            stop.send_replace(true);
-                        }
-                        let _ = started.send(conversation);
-                        return;
-                    }
-                }
-                assert!(Instant::now() < deadline, "capture never started copying");
-                std::thread::yield_now();
-            }
-        });
-        let partial = observed.await.assert_value();
+        // The copy has written part of the conversation and stays held until this interruption.
+        let partial = tokio::time::timeout(Duration::from_secs(10), copied)
+            .await
+            .assert_value()
+            .assert_value()
+            .parent()
+            .and_then(Path::parent)
+            .assert_value()
+            .to_owned();
+        if trigger == "dropped future" {
+            capture.abort();
+        } else if trigger == "controller cancellation" {
+            stop.send_replace(true);
+        }
         tokio::time::timeout(
             Duration::from_secs(2),
             runner.close_run(&openengine_cluster_protocol::RunId::new("run")),
@@ -251,6 +257,5 @@ async fn cancelled_or_abandoned_capture_drains_before_closing_provider_homes() {
         } else {
             assert!(matches!(capture.await, Err(error) if error.is_cancelled()));
         }
-        watcher.join().assert_value();
     }
 }
