@@ -2,7 +2,7 @@
 
 # zeroshot
 
-**A multi-agent orchestration engine that keeps coding agents from grading their own work.**
+**Build your own software factory for coding agents.**
 
 [zeroshot.sh](https://zeroshot.sh/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot) · [Docs](https://zeroshot.sh/docs/) · [Research blog](https://zeroshot.sh/blog/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot) · [Discord](https://theopenengine.com/discord)
 
@@ -14,20 +14,21 @@ npm install -g @the-open-engine-company/zeroshot
 
 Runs locally on top of your agent subscription.
 
+zeroshot is a factory for software factories. You define how your team's work gets built as a
+graph, so you decide who writes, who reviews, what must pass and where failures loop back, and you
+pick the agent and model for each step. The engine enforces that graph, so every task runs through
+it and no agent can skip a step.
+
 As a coding agent's context fills up, it forgets requirements, stops questioning its own
 assumptions and calls the work done, even when you tell it to check its work.
 
 The agent that wrote the code shouldn't be the one that says it works
 ([see our benchmark](https://zeroshot.sh/blog/review-loop/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot)).
-
-So zeroshot runs your process as a graph the engine enforces. You decide who writes, who
-reviews, what must pass and where failures loop back, and pick the agent and model for each step.
-Every task runs through that graph, no agent can skip a step, and the graph, not the agent,
-decides what happens after a review.
+So the graph, not the agent, decides what happens after a review.
 
 ## How it works
 
-An example graph: independent reviews, end-to-end testing, and CI must pass before merge.
+An example factory, where independent reviews, end-to-end testing and CI must pass before merge.
 
 ```text
                            ┌─────────────────┐
