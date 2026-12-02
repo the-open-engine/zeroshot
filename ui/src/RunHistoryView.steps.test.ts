@@ -262,7 +262,6 @@ async function withSuspendedSteps(
           runId: detail.runId,
           source,
           workers: [],
-          partHref: (id: string) => `/host/runs/paused-run/parts/${id}`,
         })
       )
     );
