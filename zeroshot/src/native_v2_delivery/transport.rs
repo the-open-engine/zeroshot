@@ -8,6 +8,7 @@ use tokio::process::Command;
 
 use crate::execution::process::HostedProcessIdentity;
 use crate::native_v2_target_authority::{NewOperatorDiagnostic, OperatorDiagnosticStore};
+use crate::source_code_provider::adapters::core::network::ForgeNetwork;
 use crate::source_code_provider::{SourceDeliveryCredential, SourceDeliveryError, valid_git_revision};
 use super::command::{
     GitCommandContext, GitCommandFailure, GitCommandOutput, capture_sensitive_until_stopped,
@@ -62,6 +63,7 @@ pub struct GitTransport {
     remote: OsString,
     commit_identity: Option<openengine_cluster_protocol::CommitIdentity>,
     commit_co_author: Option<openengine_cluster_protocol::CommitIdentity>,
+    forge_network: ForgeNetwork,
     checkout_references: Vec<String>,
     diagnostics: Option<(
         openengine_cluster_protocol::RunId,
@@ -83,9 +85,25 @@ impl GitTransport {
             remote: remote.as_ref().to_owned(),
             commit_identity: None,
             commit_co_author: None,
+            forge_network: ForgeNetwork::default(),
             checkout_references: Vec::new(),
             diagnostics: None,
         }
+    }
+
+    /// A host without a caller environment supplies the proxy and CA settings of forge HTTP.
+    #[must_use]
+    pub(crate) fn with_forge_network(mut self, network: &BTreeMap<String, String>) -> Self {
+        self.forge_network = ForgeNetwork::from_snapshot(network);
+        self
+    }
+
+    /// Forge HTTP clients sharing this transport use the caller's environment, else the host's.
+    pub(crate) fn forge_network(&self) -> ForgeNetwork {
+        self.config
+            .local_environment
+            .as_ref()
+            .map_or_else(|| self.forge_network.clone(), ForgeNetwork::from_snapshot)
     }
 
     pub(crate) fn with_stop_request(

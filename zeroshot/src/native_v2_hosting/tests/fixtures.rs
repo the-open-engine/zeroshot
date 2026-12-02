@@ -101,6 +101,7 @@ pub(super) fn hosting_config(storage_root: PathBuf) -> ProductionHostingConfig {
         workspace_storage: None,
         workspace_checkpoint_opt_out: false,
         delivery_validation: None,
+        forge_network: Default::default(),
         storage_root,
         copilot_executable: PathBuf::from("/usr/bin/false"),
         codex_executable: PathBuf::from("/usr/bin/false"),

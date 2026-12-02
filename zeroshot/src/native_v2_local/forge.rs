@@ -114,6 +114,7 @@ async fn check_access(
             private_directory: directory,
             git_identity: None,
             local_environment: Some(prepared.native_environment.clone()),
+            forge_network: Default::default(),
             required_capabilities: &required,
             operator_diagnostics: None,
         },

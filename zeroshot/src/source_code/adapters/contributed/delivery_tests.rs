@@ -259,6 +259,7 @@ async fn registered_contribution_executes_existing_pr_and_merge_nodes_with_opaqu
                 private_directory: repo.root.path(),
                 git_identity: None,
                 local_environment: None,
+                forge_network: Default::default(),
                 required_capabilities: mode.required_capabilities(),
                 operator_diagnostics: None,
             },

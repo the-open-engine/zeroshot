@@ -756,7 +756,10 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   cannot reinterpret them. Empty uppercase proxy/bypass values fall back to populated lowercase values.
   Preflight reuses delivery's `source_target` repository selection; caller source IDs may differ
   from forge repository IDs. GitHub and GitLab apply captured HTTP/HTTPS/SOCKS proxies, bypasses
-  and PEM trust paths to their clients without changing the process environment. Proxy URL credentials are redacted
+  and PEM trust paths to their clients without changing the process environment. Hosting embedders
+  supply the same fields as `ProductionHostingConfig::forge_network`; hosted delivery and comment
+  clients use them, never the target's process environment. `zeroshot target serve` supplies its
+  own through `process_forge_network`. Proxy URL credentials are redacted
   before diagnostic bounds and remain private in Git, forge and final delivery feedback.
   Fresh review delivery reconciles the target and returns changed candidates through review before
   its first publication, including when the local feature branch already exists on the remote.

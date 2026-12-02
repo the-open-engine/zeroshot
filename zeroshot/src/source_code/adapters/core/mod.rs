@@ -37,6 +37,8 @@ pub(crate) struct SourceDeliveryFactoryRequest<'a> {
     pub private_directory: &'a Path,
     pub git_identity: Option<HostedProcessIdentity>,
     pub local_environment: Option<BTreeMap<String, String>>,
+    /// Host-owned forge HTTP proxy and CA settings, used only without a caller environment.
+    pub forge_network: BTreeMap<String, String>,
     pub required_capabilities: &'a [SourceCapability],
     pub operator_diagnostics: Option<(
         openengine_cluster_protocol::RunId,
@@ -335,7 +337,8 @@ pub(crate) fn delivery_authority(
         remote,
     )
     .with_commit_identity(commit_identity.cloned())
-    .with_commit_co_author(commit_co_author.cloned());
+    .with_commit_co_author(commit_co_author.cloned())
+    .with_forge_network(&request.forge_network);
     if let Some((run_id, store)) = &request.operator_diagnostics {
         transport = transport.with_operator_diagnostics(run_id.clone(), store.clone());
     }
@@ -367,14 +370,11 @@ fn selected_delivery_authority(
                 .as_ref()
                 .and_then(|r| r.forge.as_ref())
                 .ok_or(SourceDeliveryFactoryError::ForgeRequired)?;
-            let mut authority = gitlab::GitLabDeliveryAuthority::new(
+            let authority = gitlab::GitLabDeliveryAuthority::new(
                 forge_base_url(forge)?,
                 Some(transport.clone()),
-            )?;
-            if let Some(environment) = &request.local_environment {
-                authority =
-                    authority.with_network(network::ForgeNetwork::from_snapshot(environment))?;
-            }
+            )?
+            .with_network(transport.forge_network())?;
             Ok(Some(Arc::new(authority)))
         }
         _ => Ok(None),
@@ -391,10 +391,8 @@ fn github_authority(
         gh_program: request.gh_program.to_owned(),
         ..GhCliAuthorityConfig::hosted(request.home_directory.to_owned())
     })
-    .with_git_transport(transport.clone());
-    if let Some(environment) = &request.local_environment {
-        github = github.with_network(network::ForgeNetwork::from_snapshot(environment));
-    }
+    .with_git_transport(transport.clone())
+    .with_network(transport.forge_network());
     if let Some(forge) = request
         .source
         .remote
@@ -630,6 +628,16 @@ pub fn comment_authority_for(
     config: GhCliAuthorityConfig,
     destination: &SourceCommentDestination,
 ) -> Result<Arc<dyn SourceCommentAuthority>, SourceDeliveryFactoryError> {
+    comment_authority_with_network(config, destination, None)
+}
+
+/// Like [`comment_authority_for`], with the host's forge HTTP proxy and CA settings.
+pub(crate) fn comment_authority_with_network(
+    config: GhCliAuthorityConfig,
+    destination: &SourceCommentDestination,
+    network: Option<&BTreeMap<String, String>>,
+) -> Result<Arc<dyn SourceCommentAuthority>, SourceDeliveryFactoryError> {
+    let network = network.map(network::ForgeNetwork::from_snapshot);
     if !valid_comment_destination(destination) {
         return Err(SourceDeliveryFactoryError::RemoteIdentity);
     }
@@ -642,9 +650,17 @@ pub fn comment_authority_for(
     .map_err(|_| SourceDeliveryFactoryError::RemoteIdentity)?;
     let authority: Arc<dyn SourceCommentAuthority> =
         if destination.provider.id().as_str() == GITHUB_PROVIDER_ID {
-            Arc::new(GhCliDeliveryAuthority::new(config).with_base_url(base)?)
+            Arc::new(
+                GhCliDeliveryAuthority::new(config)
+                    .with_network(network.unwrap_or_default())
+                    .with_base_url(base)?,
+            )
         } else if destination.provider.id().as_str() == GITLAB_PROVIDER_ID {
-            Arc::new(gitlab::GitLabDeliveryAuthority::new(base, None)?)
+            let authority = gitlab::GitLabDeliveryAuthority::new(base, None)?;
+            Arc::new(match network {
+                Some(network) => authority.with_network(network)?,
+                None => authority,
+            })
         } else {
             return Err(SourceDeliveryFactoryError::ForgeRequired);
         };

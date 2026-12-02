@@ -237,6 +237,7 @@ async fn ordinary_runtime_factory_binds_the_contributed_context_transport() {
             private_directory: root.path(),
             git_identity: None,
             local_environment: None,
+            forge_network: Default::default(),
             required_capabilities: &[SourceCapability::PullRequest, SourceCapability::Checks],
             operator_diagnostics: None,
         },

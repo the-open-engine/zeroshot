@@ -120,6 +120,7 @@ impl ProductionCapsuleAllocator {
                     private_directory: &prepared.paths.runtime_home,
                     git_identity: Some(pending.git_identity),
                     local_environment: None,
+                    forge_network: self.config.forge_network.clone(),
                     required_capabilities: &capabilities,
                     operator_diagnostics: Some((
                         request.run_id.clone(),

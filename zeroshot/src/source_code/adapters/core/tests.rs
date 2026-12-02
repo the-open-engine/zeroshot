@@ -229,6 +229,7 @@ async fn delivery_factory_keeps_private_push_diagnostics_for_git_and_github() {
                 private_directory: root.path(),
                 git_identity: None,
                 local_environment: None,
+                forge_network: Default::default(),
                 required_capabilities: &[capability],
                 operator_diagnostics: Some((run_id.clone(), diagnostics.clone())),
             },
