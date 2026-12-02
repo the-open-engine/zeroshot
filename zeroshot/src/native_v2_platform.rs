@@ -359,7 +359,7 @@ impl NativeV2PlatformController {
         deadline: tokio::time::Instant,
     ) -> Result<PlatformRunReceipt, NativeV2PlatformError> {
         self.submit_inner(
-            request,
+            (request, None),
             RunSecretEnvelope {
                 environment: Arc::new(environment),
                 source_credentials: RunSourceCredentials::default(),
@@ -398,7 +398,25 @@ impl NativeV2PlatformController {
         credentials: RunSourceCredentials,
     ) -> Result<PlatformRunReceipt, NativeV2PlatformError> {
         self.submit_inner(
-            request,
+            (request, None),
+            RunSecretEnvelope {
+                environment: Arc::new(environment),
+                source_credentials: credentials,
+            },
+            None,
+        )
+        .await
+    }
+
+    /// Host-resolved profiles retain their selector request identity across catalog edits.
+    pub(crate) async fn submit_profile_with_exact_environment(
+        &self,
+        request: (RunSubmitParams, Sha256Digest),
+        environment: RunEnvironment,
+        credentials: RunSourceCredentials,
+    ) -> Result<PlatformRunReceipt, NativeV2PlatformError> {
+        self.submit_inner(
+            (request.0, Some(request.1)),
             RunSecretEnvelope {
                 environment: Arc::new(environment),
                 source_credentials: credentials,
@@ -410,7 +428,7 @@ impl NativeV2PlatformController {
 
     async fn submit_inner(
         &self,
-        request: RunSubmitParams,
+        request: (RunSubmitParams, Option<Sha256Digest>),
         secrets: RunSecretEnvelope,
         preparation_deadline: Option<tokio::time::Instant>,
     ) -> Result<PlatformRunReceipt, NativeV2PlatformError> {
@@ -419,14 +437,17 @@ impl NativeV2PlatformController {
             environment,
             source_credentials,
         } = secrets;
-        let RunSubmitParams { run_id, submission } = request;
+        let (RunSubmitParams { run_id, submission }, identity) = request;
         if !self.allocator.supports_environment_teardown() {
             crate::native_v2_admission::validate_target_environment(
                 submission.environment.as_ref(),
             )?;
         }
         let harnesses = self.harnesses.as_ref();
-        let digest = submission_digest(&submission)?;
+        let digest = match identity {
+            Some(digest) => digest,
+            None => submission_digest(&submission)?,
+        };
         let submission_key = submission.submission_key.clone();
         if let Some(receipt) = self.existing_submission(&submission_key, &digest).await? {
             return Ok(receipt);

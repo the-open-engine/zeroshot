@@ -27,10 +27,10 @@ pub(super) enum ProfileScopeArg {
 
 #[derive(Debug, Args)]
 pub(super) struct ProfileRouteArgs {
-    /// Use this named hosted target. If omitted, use local profiles.
+    /// Use this named target with profile support. If omitted, use local profiles.
     #[arg(long, value_name = "NAME")]
     pub(super) target: Option<String>,
-    /// Hosted profile scope. Defaults to the authenticated owner's scope.
+    /// Profile scope. Standalone targets share one catalog and default across scopes.
     #[arg(long, value_enum)]
     pub(super) scope: Option<ProfileScopeArg>,
 }

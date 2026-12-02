@@ -851,6 +851,59 @@ fn unsupported_contained_targets_refuse_workspace_checkpoint_opt_out() {
     );
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn root_standalone_profiles_share_ui_storage_scopes_defaults_and_native_submission() {
+    if unsafe { libc::geteuid() } != 0 {
+        return;
+    }
+    // Native CI builds the UI CLI before its existing root_ library-test lane.
+    let cli = std::env::current_exe()
+        .assert_value()
+        .parent()
+        .assert_value()
+        .parent()
+        .assert_value()
+        .join("zeroshot");
+    assert!(
+        cli.is_file(),
+        "build the UI CLI before running root_profiles"
+    );
+    let repository = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .assert_value();
+    let python = repository.join(".venv/bin/python");
+    let python = if python.is_file() {
+        python
+    } else {
+        "python3".into()
+    };
+    let root = TestDirectory::new("profiles");
+    let output = Command::new(python)
+        .env_clear()
+        .envs(std::env::var_os("LLVM_PROFILE_FILE").map(|value| ("LLVM_PROFILE_FILE", value)))
+        .env("PATH", std::env::var_os("PATH").assert_value())
+        .env("ZEROSHOT_STATE_DIR", root.child("state"))
+        .env("PYTHONDONTWRITEBYTECODE", "1")
+        .env("ZEROSHOT_RESTIC", cli.with_file_name("restic"))
+        .env("ZEROSHOT_PYTHON_NATIVE_BINARY", cli)
+        .current_dir(root.path())
+        .args([
+            "-c",
+            include_str!("../../tests/native_v2_cli_portable/standalone_profiles.py"),
+        ])
+        .arg(root.path())
+        .arg(repository)
+        .output()
+        .assert_value();
+    assert!(
+        output.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn root_steer_direct_composition_delivers_without_active_memory() {
     if !cfg!(target_os = "linux") || unsafe { libc::geteuid() } != 0 {

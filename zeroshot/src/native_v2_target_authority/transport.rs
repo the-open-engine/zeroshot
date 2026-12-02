@@ -41,6 +41,9 @@ pub use files::TargetFilesMount;
 mod history;
 #[path = "transport_http.rs"]
 mod http;
+#[cfg(feature = "ui")]
+#[path = "transport_profiles.rs"]
+mod profiles;
 use http::{
     HttpRequest, HttpResponse, RequestHead, authority_error_response, peek_request_head,
     invalid_request_response, not_found_response, read_http_request, request_timeout_response,
@@ -299,6 +302,10 @@ impl NativeV2TargetServer {
     }
 
     async fn handle_post_http(&self, request: HttpRequest) -> HttpResponse {
+        #[cfg(feature = "ui")]
+        if profiles::is_profile_path(&request.path) {
+            return self.handle_profile(request).await;
+        }
         match request.path.as_str() {
             TARGET_PRIVATE_BOOTSTRAP_PATH => self.handle_private_bootstrap(request).await,
             history::DEFINITION_PATH | history::PAGE_PATH => self.handle_history(request).await,
@@ -537,6 +544,10 @@ impl NativeV2TargetServer {
         }
         if self.target.supports_workspace_checkpoint_opt_out() {
             document = document.with_workspace_checkpoint_opt_out();
+        }
+        #[cfg(feature = "ui")]
+        if let Some(capability) = self.profile_discovery() {
+            document.extensions.run_profiles = Some(capability);
         }
         #[cfg(feature = "ui")]
         if let Some(capability) = self

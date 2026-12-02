@@ -923,10 +923,10 @@ Usage: zeroshot profile list [OPTIONS]
 
 Options:
       --target <NAME>
-          Use this named hosted target. If omitted, use local profiles
+          Use this named target with profile support. If omitted, use local profiles
 
       --scope <SCOPE>
-          Hosted profile scope. Defaults to the authenticated owner's scope
+          Profile scope. Standalone targets share one catalog and default across scopes
 
           [possible values: user, org]
 
@@ -983,10 +983,10 @@ Options:
           Do not route visible pull-request feedback through the autonomous repair loop
 
       --target <NAME>
-          Use this named hosted target. If omitted, use local profiles
+          Use this named target with profile support. If omitted, use local profiles
 
       --scope <SCOPE>
-          Hosted profile scope. Defaults to the authenticated owner's scope
+          Profile scope. Standalone targets share one catalog and default across scopes
 
           [possible values: user, org]
 
@@ -1007,10 +1007,10 @@ Arguments:
 
 Options:
       --target <NAME>
-          Use this named hosted target. If omitted, use local profiles
+          Use this named target with profile support. If omitted, use local profiles
 
       --scope <SCOPE>
-          Hosted profile scope. Defaults to the authenticated owner's scope
+          Profile scope. Standalone targets share one catalog and default across scopes
 
           [possible values: user, org]
 
@@ -1031,10 +1031,10 @@ Arguments:
 
 Options:
       --target <NAME>
-          Use this named hosted target. If omitted, use local profiles
+          Use this named target with profile support. If omitted, use local profiles
 
       --scope <SCOPE>
-          Hosted profile scope. Defaults to the authenticated owner's scope
+          Profile scope. Standalone targets share one catalog and default across scopes
 
           [possible values: user, org]
 
@@ -1055,10 +1055,10 @@ Arguments:
 
 Options:
       --target <NAME>
-          Use this named hosted target. If omitted, use local profiles
+          Use this named target with profile support. If omitted, use local profiles
 
       --scope <SCOPE>
-          Hosted profile scope. Defaults to the authenticated owner's scope
+          Profile scope. Standalone targets share one catalog and default across scopes
 
           [possible values: user, org]
 

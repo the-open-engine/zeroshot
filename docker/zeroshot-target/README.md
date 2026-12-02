@@ -51,6 +51,23 @@ there is no frontend server to start. With the loopback-only host publish above,
 zeroshot target add local --url http://127.0.0.1:8080 --direct
 ```
 
+Manage the same saved profiles from a separate CLI:
+
+```bash
+zeroshot profile list --target local
+zeroshot profile show my-profile --target local
+zeroshot profile set my-profile --target local --graph graph.json --runtime-config runtime.json
+zeroshot profile default my-profile --target local
+zeroshot profile default --target local
+zeroshot run --title "Profile run" --target local --profile org:my-profile --input input.json
+zeroshot profile remove my-profile --target local
+```
+
+Standalone Docker and Kubernetes targets share the UI's persistent catalog and default.
+Omitted scope, `--scope user`, and `--scope org` address that same catalog; the API returns
+`org`. `set --default` selects the shared default. CLI edits appear in the UI, and a stale
+browser save asks you to reload. Targets without profile support report a capability error.
+
 Runs require an exact committed Git source; local uncommitted files stay on the client.
 See [source selection and credentials](../../docs/concepts/targets.md#source-and-delivery-credentials)
 for HTTPS/SSH checkout and push, source connections, and GitHub/GitLab PR and merge support.

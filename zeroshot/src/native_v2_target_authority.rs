@@ -156,6 +156,22 @@ pub trait TargetControllerFactory: Send + Sync {
         false
     }
 
+    /// The standalone profile route requires the same durable retry path as exact submissions.
+    fn supports_profile_submissions(&self) -> bool {
+        false
+    }
+
+    async fn submit_profile(
+        &self,
+        _controller: &NativeV2PlatformController,
+        _request: TargetRunRequest,
+        _digest: openengine_cluster_protocol::Sha256Digest,
+    ) -> Result<TargetRunReceipt, TargetAuthorityError> {
+        Err(TargetAuthorityError::unavailable(
+            "profile submission is unsupported",
+        ))
+    }
+
     async fn create(&self) -> Result<Arc<NativeV2PlatformController>, TargetAuthorityError>;
 
     async fn submit(
