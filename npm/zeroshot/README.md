@@ -1,6 +1,6 @@
 # `@the-open-engine-company/zeroshot`
 
-zeroshot is the open-source engine for autonomous software production. Its workflow engine
+zeroshot is the open-source engine for building software factories for coding agents. Its workflow engine
 orchestrates coding agents through implementation, independent code review, testing, repair
 and delivery. Define your team's development and QA process as a reusable multi-agent graph;
 the engine enforces its transitions and retry limits. It works with Codex, Claude Code,

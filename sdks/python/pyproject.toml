@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "the-open-engine-zeroshot"
 dynamic = ["version"]
-description = "Async Python SDK for zeroshot, the engine for autonomous software production and coding-agent orchestration"
+description = "Async Python SDK for zeroshot, the open-source engine for building software factories for coding agents"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
