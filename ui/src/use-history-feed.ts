@@ -208,6 +208,99 @@ function useHeadMetadata(
   return { remember, refresh };
 }
 
+function useHistoryRecords(setRun: Dispatch<SetStateAction<RunDetail | undefined>>) {
+  const [events, setEvents] = useState<HistoryEvent[]>([]);
+  const retained = useRef<HistoryEvent[]>([]);
+  const [control, setControl] = useState<ControlRecord[]>([]);
+  const [controlError, setControlError] = useState('');
+  const retainedControl = useRef<ControlRecord[]>([]);
+  function retainEvents(next: HistoryEvent[]) {
+    retained.current = next;
+    setEvents(next);
+    if (!next.at(-1)?.partId && next.some(({ event }) => event.kind === 'suspend_requested'))
+      setRun((previous) => (previous ? { ...previous, suspendRequested: true } : previous));
+  }
+  function retainControl(next: ControlRecord[]) {
+    retainedControl.current = next;
+    setControl(next);
+  }
+  function acceptControl(page: HistoryPage) {
+    try {
+      retainControl(
+        appendControlHistory(
+          retainedControl.current,
+          page.partAfterCursor ? groupedControlPage(page) : page,
+          retained.current
+        )
+      );
+      if (page.controlError)
+        setControlError(
+          page.controlError === 'control_projection_limit'
+            ? 'Control history reached its replay limit. Worker history remains available.'
+            : 'Control history could not be reconstructed. Worker history remains available.'
+        );
+    } catch (error) {
+      setControlError(message(error));
+    }
+  }
+  return {
+    events,
+    retained,
+    control,
+    controlError,
+    setControlError,
+    retainEvents,
+    retainControl,
+    acceptControl,
+  };
+}
+
+function useHistoryCursor() {
+  const [cursorIndex, setCursorIndex] = useState(-1);
+  const [following, setFollowing] = useState(false);
+  const followLatest = useRef(false);
+  const cursorIntent = useRef(0);
+  const restoreCursor = useRef<string | undefined>(undefined);
+  const [restorePending, setRestorePending] = useState(false);
+  function restorePosition(collected: HistoryEvent[], complete: boolean) {
+    const position = restoredHistoryPosition(
+      followLatest.current ? undefined : restoreCursor.current,
+      collected,
+      complete
+    );
+    if (position === undefined) setRestorePending(true);
+    else {
+      setCursorIndex(position);
+      restoreCursor.current = undefined;
+      setRestorePending(false);
+    }
+  }
+  function follow(value: boolean, restoring = false) {
+    if (!restoring) {
+      restoreCursor.current = undefined;
+      setRestorePending(false);
+    }
+    cursorIntent.current++;
+    followLatest.current = value;
+    setFollowing(value);
+  }
+  return {
+    cursorIndex,
+    setCursorIndex,
+    following,
+    followLatest,
+    cursorIntent,
+    restoreCursor,
+    restorePending,
+    restorePosition,
+    follow,
+  };
+}
+
+function historyRevisionChanged(previous: number | undefined, incoming: number | undefined) {
+  return incoming !== undefined && previous !== incoming;
+}
+
 type HistoryFeedCallbacks = {
   restore?: Partial<RunViewState>;
   onLoad: () => void;
@@ -223,12 +316,28 @@ export function useHistoryFeed(
   listedHistoryRevision?: number
 ) {
   const [run, setRun] = useState<RunDetail>();
-  const [events, setEvents] = useState<HistoryEvent[]>([]),
-    [loadedHead, setLoadedHead] = useState(false);
-  const [control, setControl] = useState<ControlRecord[]>([]),
-    [controlError, setControlError] = useState('');
-  const [cursorIndex, setCursorIndex] = useState(-1);
-  const [following, setFollowing] = useState(false);
+  const [loadedHead, setLoadedHead] = useState(false);
+  const {
+    events,
+    retained,
+    control,
+    controlError,
+    setControlError,
+    retainEvents,
+    retainControl,
+    acceptControl,
+  } = useHistoryRecords(setRun);
+  const {
+    cursorIndex,
+    setCursorIndex,
+    following,
+    followLatest,
+    cursorIntent,
+    restoreCursor,
+    restorePending,
+    restorePosition,
+    follow,
+  } = useHistoryCursor();
   const [connection, setConnection] = useState<
     'idle' | 'connecting' | 'connected' | 'reconnecting' | 'limited' | 'error'
   >('idle');
@@ -238,15 +347,9 @@ export function useHistoryFeed(
   const loadGeneration = useRef(0),
     loadAbort = useRef<AbortController | undefined>(undefined);
   const liveAbort = useRef<AbortController | undefined>(undefined);
-  const retained = useRef<HistoryEvent[]>([]),
-    followLatest = useRef(false);
-  const retainedControl = useRef<ControlRecord[]>([]);
-  const cursorIntent = useRef(0);
   const pageCursor = useRef('v2:0');
   const metadata = useHeadMetadata(source, setRun, setError);
-  const restoreCursor = useRef<string | undefined>(undefined);
   const revision = useRef<number | undefined>(undefined);
-  const [restorePending, setRestorePending] = useState(false);
   const isLiveRun = !!run && canFollowHistory(run);
   async function loadHistory(
     id: string,
@@ -294,10 +397,7 @@ export function useHistoryFeed(
       setHistoryPending(false);
       const incomingRevision = readHistoryRevision(detail.historyRevision);
       revision.current = incomingRevision;
-      if (
-        callbacks.restore?.historyRevision !== incomingRevision &&
-        incomingRevision !== undefined
-      ) {
+      if (historyRevisionChanged(callbacks.restore?.historyRevision, incomingRevision)) {
         invalidated = true;
         restoreCursor.current = undefined;
         callbacks.onReset(true);
@@ -397,19 +497,6 @@ export function useHistoryFeed(
     if (runId && listedHistoryRevision !== undefined)
       acceptRevision(listedHistoryRevision, runId, source);
   }, [listedHistoryRevision, runId, source]);
-  function restorePosition(collected: HistoryEvent[], complete: boolean) {
-    const position = restoredHistoryPosition(
-      followLatest.current ? undefined : restoreCursor.current,
-      collected,
-      complete
-    );
-    if (position === undefined) setRestorePending(true);
-    else {
-      setCursorIndex(position);
-      restoreCursor.current = undefined;
-      setRestorePending(false);
-    }
-  }
   useEffect(() => {
     if (
       listedPartId &&
@@ -424,44 +511,6 @@ export function useHistoryFeed(
       void loadHistory(runId, source, false);
     }
   }, [listedPartId, runId, source, run?.currentPartId, run?.phase]);
-  function retainEvents(next: HistoryEvent[]) {
-    retained.current = next;
-    setEvents(next);
-    if (!next.at(-1)?.partId && next.some(({ event }) => event.kind === 'suspend_requested'))
-      setRun((previous) => (previous ? { ...previous, suspendRequested: true } : previous));
-  }
-  function retainControl(next: ControlRecord[]) {
-    retainedControl.current = next;
-    setControl(next);
-  }
-  function acceptControl(page: HistoryPage) {
-    try {
-      retainControl(
-        appendControlHistory(
-          retainedControl.current,
-          page.partAfterCursor ? groupedControlPage(page) : page,
-          retained.current
-        )
-      );
-      if (page.controlError)
-        setControlError(
-          page.controlError === 'control_projection_limit'
-            ? 'Control history reached its replay limit. Worker history remains available.'
-            : 'Control history could not be reconstructed. Worker history remains available.'
-        );
-    } catch (error) {
-      setControlError(message(error));
-    }
-  }
-  function follow(value: boolean, restoring = false) {
-    if (!restoring) {
-      restoreCursor.current = undefined;
-      setRestorePending(false);
-    }
-    cursorIntent.current++;
-    followLatest.current = value;
-    setFollowing(value);
-  }
   function acceptObservation(id: string, page: HistoryPage) {
     const root = page.runId ?? id;
     metadata.refresh(root, page, loadAbort.current);

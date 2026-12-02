@@ -108,6 +108,12 @@ function useHistoryProjection(history: HistoryFeed, source: RunHistoryReader) {
   return { moments, safePosition, moment, current, definition, document, projection };
 }
 
+function useHistoryTitle(title?: string) {
+  useEffect(() => {
+    window.document.title = `${title ?? 'Runs'} · Zeroshot`;
+  }, [title]);
+}
+
 export function RunHistoryView(props: RunHistoryViewProps) {
   return (
     <RunFilesProvider runId={props.runId} access={props.source.files}>
@@ -181,9 +187,7 @@ function RunHistoryContent({
   });
   const { moments, safePosition, moment, current, definition, document, projection } =
     useHistoryProjection(history, source);
-  useEffect(() => {
-    window.document.title = `${run?.title ?? 'Runs'} · Zeroshot`;
-  }, [run?.title]);
+  useHistoryTitle(run?.title);
   const clearExecution = () => {
     setExecution('');
     setReadingExecution('');

@@ -432,27 +432,7 @@ where
                 | openengine_cluster_protocol::RunResumeFrom::Expiry { .. }
         )
     );
-    if run
-        .part_id
-        .as_ref()
-        .is_some_and(|part| part != &status.current_part_id)
-    {
-        return Err(stale_part(&status.current_part_id));
-    }
-    if let Some(successor) = &status.workspace_recovery.successor_run_id {
-        return Err(NativeV2CliError::Usage(format!(
-            "run already has successor {}",
-            successor.as_str()
-        )));
-    }
-    if let CliRunStatus::Target(RunStatus::Suspended { suspension, .. }) = &status.status {
-        check_suspended_resume(&command, suspension, answering)?;
-    }
-    if !status.workspace_recovery.recoverable && !answering {
-        return Err(NativeV2CliError::Usage(
-            "run does not have a recoverable workspace".to_owned(),
-        ));
-    }
+    check_resume_status(&command, &status, answering)?;
     let root = status.run_id.clone();
     command.run.part_id = Some(status.current_part_id.clone());
     resume_selection::apply_default(&mut command, &status.status, context.backend).await?;
@@ -537,6 +517,36 @@ where
     .await
     .report_memory(false);
     Ok(CliOutcome::Completed)
+}
+
+fn check_resume_status(
+    command: &RunResumeCommand,
+    status: &super::CliRunStatusResult,
+    answering: bool,
+) -> Result<(), NativeV2CliError> {
+    if command
+        .run
+        .part_id
+        .as_ref()
+        .is_some_and(|part| part != &status.current_part_id)
+    {
+        return Err(stale_part(&status.current_part_id));
+    }
+    if let Some(successor) = &status.workspace_recovery.successor_run_id {
+        return Err(NativeV2CliError::Usage(format!(
+            "run already has successor {}",
+            successor.as_str()
+        )));
+    }
+    if let CliRunStatus::Target(RunStatus::Suspended { suspension, .. }) = &status.status {
+        check_suspended_resume(command, suspension, answering)?;
+    }
+    if !status.workspace_recovery.recoverable && !answering {
+        return Err(NativeV2CliError::Usage(
+            "run does not have a recoverable workspace".to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 fn resume_credentials<B: NativeV2CliBackend>(
