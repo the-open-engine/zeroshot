@@ -160,6 +160,7 @@ async def run_stack() -> None:
 
     if not status.succeeded:
         raise RuntimeError(f"stack ended as {status.state}")
+```
 
 The `backend` run inherits the shared environment containing `CI`.
 The `frontend` run explicitly selects the empty Base environment using

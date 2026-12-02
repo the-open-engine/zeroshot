@@ -1214,7 +1214,7 @@ definition rather than merging with it. An explicit `"environment": {}` selects
 the empty Base environment for that run.
 
 If neither the run nor the stack defines an environment, the host selects
-the repository's default. Hosted environments do not support teardown.
+the repository's default environment. Hosted environments do not support teardown.
 
 Do not embed credentials in the manifest; use target connections for secrets.
 See docs/guides/runtime-environments.md for more information.
