@@ -512,6 +512,9 @@ function runDocsPublicationVerification(t, replies, current = false) {
     workflow: '.github/workflows/docs.yml',
     job: 'publish',
     step: docsPublicationStep,
+    // Exhausting the step starts curl and python3 120 times, about 3 s on a CI runner. Allow 0.5 s
+    // an attempt so a briefly slow runner passes while a real `sleep 5` or stalled request fails.
+    timeout: 120 * 500,
     prefix: 'export http_proxy="$HTTP_PROXY"\nsleep() { echo "sleep:$1"; }\n',
     environment: {
       DOCS_SITE_URL: 'http://pages.localhost/zeroshot/',
