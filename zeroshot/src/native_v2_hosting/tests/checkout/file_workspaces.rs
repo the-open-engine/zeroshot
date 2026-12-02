@@ -584,13 +584,11 @@ async fn exercise_prepared_root(restored: bool) {
     let capsule = fixture.allocate().await.unwrap();
     assert_eq!(fs::read(workspace.join("prepared")).unwrap(), b"startup");
     assert_eq!(fs::read(&input).unwrap(), b"original-inputprepared");
-    let saved = storage.saved.lock().unwrap();
-    assert_eq!(saved.as_ref().unwrap().2, initial);
+    assert_eq!(storage.saved.lock().unwrap().as_ref().unwrap().2, initial);
     assert_eq!(
         storage.captures.load(std::sync::atomic::Ordering::SeqCst),
         1
     );
-    drop(saved);
     capsule
         .cleanup
         .destroy_or_confirm_absent(RunRuntimeExit::Completed)
