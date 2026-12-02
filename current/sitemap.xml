@@ -6,11 +6,11 @@
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/zeroshot-cli/</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-02</lastmod>
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/zeroshot-distribution/</loc>
-         <lastmod>2026-11-22</lastmod>
+         <lastmod>2026-12-02</lastmod>
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/concepts/delivery-validation/</loc>
@@ -38,7 +38,7 @@
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/getting-started/install/</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-02</lastmod>
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/guides/acp/</loc>
@@ -66,11 +66,11 @@
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/guides/observe-and-control/</loc>
-         <lastmod>2026-12-01</lastmod>
+         <lastmod>2026-12-02</lastmod>
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/guides/planning/</loc>
-         <lastmod>2026-11-22</lastmod>
+         <lastmod>2026-12-02</lastmod>
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/guides/plugins-review/</loc>
@@ -106,7 +106,7 @@
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/project/harness-adapters/</loc>
-         <lastmod>2026-12-01</lastmod>
+         <lastmod>2026-12-02</lastmod>
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/project/source-code-adapters/</loc>
@@ -118,15 +118,15 @@
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/reference/active-memory/</loc>
-         <lastmod>2026-11-22</lastmod>
+         <lastmod>2026-12-02</lastmod>
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/reference/execution/</loc>
-         <lastmod>2026-11-22</lastmod>
+         <lastmod>2026-12-02</lastmod>
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/reference/installation/</loc>
-         <lastmod>2026-11-22</lastmod>
+         <lastmod>2026-12-02</lastmod>
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/reference/python/</loc>
@@ -142,7 +142,7 @@
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/reference/target-runtime/</loc>
-         <lastmod>2026-12-01</lastmod>
+         <lastmod>2026-12-02</lastmod>
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/reference/cluster/admission/</loc>
@@ -158,7 +158,7 @@
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/reference/cluster/graph/</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-02</lastmod>
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/reference/cluster/lifecycle/</loc>

@@ -3192,8 +3192,10 @@ If it supplies <code>--part</code>, both IDs must match. The execution capabilit
 at its next tool call or in its next prompt, whichever comes first. It cannot revise a tool call
 already issued. At a tool call the steer arrives as a user message of its own on Claude Code,
 Copilot, Pi and OpenCode: the harness hands it to the model after the tool call in progress and
-keeps it in the conversation. Antigravity takes the message when the turn in progress has ended
-and answers it in a further turn. Codex receives the steer with native hook context. Hermes
+keeps it in the conversation. Antigravity on a target receives it as a user message before its
+next model call. A local Antigravity run takes the message only after the turn in progress ends
+and answers it in a further turn. Codex receives the steer
+with native hook context. Hermes
 appends it as a plugin notice to the retained tool message. A steer of any permitted size arrives
 whole. On Claude Code, a message sent while a subagent works reaches the node's own conversation when
 the subagent returns. A message the harness never shows in the conversation is not counted as
@@ -3213,8 +3215,8 @@ vector entries include <code>node</code> only when direction targets a node. A s
 is recorded when the turn carrying the steer starts and stays provisional until the turn succeeds; a
 failed turn offers the steer in the next prompt, including in a successor. A once prompt receipt is
 recorded after successful provider completion. A tool-call receipt records the harness showing
-the message, OpenCode storing it, Codex returning hook context, or Hermes confirming the retained
-notice. Receipts track delivery.
+the message, OpenCode storing it, Antigravity's hook handing it to a model call, Codex returning
+hook context, or Hermes confirming the retained notice. Receipts track delivery.
 The bounded listing reports omitted directions or older execution references. Read the complete
 record and full text with:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="go">zeroshot vectors RUN_ID</span>
@@ -3275,7 +3277,7 @@ outcome, inspect the run vectors before sending the message again.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-12-01">1 December 2026</time>
+    Last updated <time datetime="2026-12-02">2 December 2026</time>
   </span>
 
     
