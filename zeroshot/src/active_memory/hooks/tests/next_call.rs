@@ -76,7 +76,7 @@ fn the_helper_hands_antigravity_whole_texts_that_fit_one_answer_whatever_its_pro
         steer: steer.to_owned(),
         ..HookDelivery::default()
     };
-    // Antigravity cuts a long injected message, so long texts arrive in several.
+    // Antigravity cuts a long injected message, so a long text arrives in several.
     let euros = format!("<steer>{}</steer>", "€".repeat(60_000));
     let large = format!("<steer>{}</steer>", "b".repeat(900 * 1024));
     waiting.open("c-1");
@@ -108,9 +108,21 @@ fn the_helper_hands_antigravity_whole_texts_that_fit_one_answer_whatever_its_pro
     let messages = users(&first);
     assert_eq!(messages[0], "<steer>First</steer>");
     assert!(messages[1..].iter().all(|piece| piece.len() <= 160 * 1024));
-    assert_eq!(messages[1..].concat(), euros);
-    // The large steer did not fit the same answer: the next model call takes it whole.
-    let second = answer();
-    assert_eq!(users(&second).concat(), large);
+    assert_eq!(messages[1..].concat(), format!("{euros}{large}"));
     assert_eq!(answer(), json!({}));
+}
+
+#[test]
+fn an_answer_is_bounded_and_what_does_not_fit_waits_whole() {
+    let huge = |mark: char| format!("<steer>{}</steer>", mark.to_string().repeat(9 << 20));
+    let taken = Waiting {
+        steers: vec![huge('c'), huge('d')],
+        context: vec![MEMORY.to_owned()],
+        ..Waiting::default()
+    };
+    let (handed, rest) = broker::fitting(taken);
+    assert_eq!(handed.steers, [huge('c')]);
+    assert_eq!(handed.context, [MEMORY]);
+    assert_eq!(rest.steers, [huge('d')]);
+    assert!(rest.context.is_empty());
 }

@@ -7,7 +7,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use crate::execution::process::ProcessSessionCommand;
-use crate::native_v2_capsule::provider_process::{owned_directory, write_provider_file};
+use crate::native_v2_capsule::provider_process::write_provider_file_below;
 
 pub(super) fn install(
     command: &mut ProcessSessionCommand,
@@ -25,10 +25,7 @@ pub(super) fn install_into(
     id: &str,
     source: &str,
 ) -> io::Result<()> {
-    let root = home.join("zeroshot-plugins");
-    let plugin_dir = root.join(id);
-    owned_directory(&root, home)?;
-    owned_directory(&plugin_dir, home)?;
+    let directories = ["zeroshot-plugins", id];
     let scratch = environment
         .get("TMPDIR")
         .ok_or_else(|| io::Error::other("TMPDIR is not set"))?;
@@ -36,9 +33,12 @@ pub(super) fn install_into(
         .join("zeroshot-plugins")
         .join(format!("{id}.loaded"));
     let source = source.replace("LOADED_MARKER", &serde_json::to_string(&marker)?);
-    write_provider_file(&plugin_dir, "package.json", br#"{"type":"module"}"#)?;
-    write_provider_file(&plugin_dir, "index.js", source.as_bytes())?;
-    let plugin = url::Url::from_directory_path(&plugin_dir)
+    write_provider_file_below(home, &directories, "package.json", br#"{"type":"module"}"#)?;
+    let index = write_provider_file_below(home, &directories, "index.js", source.as_bytes())?;
+    let plugin_dir = index
+        .parent()
+        .ok_or_else(|| io::Error::other("OpenCode plugin path is invalid"))?;
+    let plugin = url::Url::from_directory_path(plugin_dir)
         .map_err(|_| io::Error::other("OpenCode plugin path is invalid"))?;
     let mut config = super::command::inline_configuration(environment).map_err(io::Error::other)?;
     let plugins = config

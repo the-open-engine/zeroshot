@@ -117,12 +117,13 @@ event stream. Antigravity loads hooks only from its home and project configurati
 never writes into the user's home or workspace, so the adapter installs a hook only on a target,
 where each node session has its own home. That hook hands each model call the memory lessons
 selected since the previous one and the steers due by then: the lessons as system messages, each
-steer as user messages, split where Antigravity would cut a longer message. Antigravity 1.5.20
-cuts any user message after about 190 KB, a prompt included. On a local run, and for anything no model call took, each steer and the turn's lessons,
-joined into one message, go to Antigravity's stream-json stdin. Antigravity takes such a message only after the
-turn in progress ends: it starts a further turn in the same process, and that turn's result is the
-node's answer. A native subagent reports neither its tool calls nor its token usage, so the
-totals of a turn that used one are
+steer as user messages, split where Antigravity would cut a longer message. Antigravity silently
+cuts any user message after about 192 KB, so a node whose prompt is longer fails before Antigravity
+starts; shorten its instructions or input. On a local run, and for anything no model call took,
+each steer and the turn's lessons, joined into one message, go to Antigravity's stream-json stdin.
+Antigravity takes such a message only after the turn in progress ends: it starts a further turn in
+the same process, and that turn's result is the node's answer. A native subagent reports neither
+its tool calls nor its token usage, so the totals of a turn that used one are
 incomplete. Every launch turns off Antigravity's self-update, so no turn replaces the release its
 run checked.
 

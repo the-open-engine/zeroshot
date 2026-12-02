@@ -1082,15 +1082,17 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   system messages and each steer as user messages; a native subagent's calls take nothing. Local
   runs write nothing into the user's home or workspace. What no model call took, on any run, goes to stdin when the
   turn ends, the lessons as one message; Antigravity takes a stdin message only when the turn in
-  progress ends, as a further turn, and the last result of the process is the answer. One answer
-  carries what fits the helper's 1 MiB read; the rest waits for the next model call. Antigravity
-  1.5.20 cuts an injected system message after 48,907 bytes and any user message, the stdin
-  prompt included, after 191,875, so the hook splits longer lessons and steers into messages of
-  at most 40 KiB and 160 KiB. The helper
-  accepts Antigravity's event up to 16 MiB, since it repeats the latest user message, and forwards
-  only the conversation ID; other hook events keep their 256 KiB bound. The hook's directories and
-  file are written like other provider files, owned by the home's owner and never through a
-  link. A native subagent reports neither its tool calls nor its
+  progress ends, as a further turn, and the last result of the process is the answer. Antigravity
+  (1.5.20 and 1.5.22) silently cuts a system message after about 48 KB and a user message, the
+  stdin prompt included, after 192,000 bytes with its 15-byte framing. The hook splits longer
+  lessons and steers into messages of at most 40 KiB and 160 KiB, and a node whose prompt is
+  longer than 191,985 bytes fails before Antigravity starts; there is no workaround for the
+  prompt. One answer carries up to 16 MiB, whole steer selections included; the rest waits for
+  the next model call. The helper accepts Antigravity's event up to 16 MiB, since it repeats the
+  latest user message, and forwards only the conversation ID; other hook events keep their
+  256 KiB bound. The hook's directories and file are written with `write_provider_file_below`:
+  each directory is opened relative to the one before, never through a link, and owned by the
+  home's owner. A native subagent reports neither its tool calls nor its
   usage, so its turn's total is incomplete. A turn that ends at a call Antigravity denied fails
   without another attempt. `--settings` and `--dangerously-skip-permissions` outrank saved
   settings, so the local permission default reads the user's `settings.json` and grants

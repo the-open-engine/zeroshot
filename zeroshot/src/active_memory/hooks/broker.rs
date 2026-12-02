@@ -21,10 +21,11 @@ const IO_TIMEOUT: Duration = Duration::from_millis(250);
 /// Antigravity's hook before each model call: its event key and name.
 const EVENT_NAME: &str = "hookEventName";
 const PRE_INVOCATION: &str = "PreInvocation";
-/// Antigravity's event repeats the latest user message, which may be a whole prompt.
-const MAX_INVOCATION_EVENT_BYTES: u64 = 16 * 1024 * 1024;
-/// Antigravity 1.5.20 cuts an injected system message after 48,907 bytes and a user message after
-/// 191,875; longer texts go in several messages, each well below that.
+/// Antigravity's hook traffic: its event repeats the latest user message, which may be a whole
+/// prompt, and one answer carries whole steer selections, each up to 1 MiB before escaping.
+const MAX_INVOCATION_BYTES: usize = 16 * 1024 * 1024;
+/// Antigravity silently cuts an injected system message after about 48 KB and a user message after
+/// 192,000 bytes with its framing; longer texts go in several messages, each well below that.
 const SYSTEM_MESSAGE_BYTES: usize = 40 * 1024;
 const USER_MESSAGE_BYTES: usize = 160 * 1024;
 
@@ -404,9 +405,9 @@ fn return_callback(
 }
 
 /// What one answer the helper reads can carry, in order, and what waits for a later model call.
-fn fitting(mut taken: super::Waiting) -> (super::Waiting, super::Waiting) {
+pub(super) fn fitting(mut taken: super::Waiting) -> (super::Waiting, super::Waiting) {
     // Less what splitting long texts into several messages adds.
-    let mut room = native::MAX_CONTEXT_BYTES - 4096;
+    let mut room = MAX_INVOCATION_BYTES - 64 * 1024;
     // A text as encoded in its step, with room for the step's framing.
     let mut fits = |text: &String| match serde_json::to_string(text) {
         Ok(encoded) if encoded.len() + 64 <= room => {
@@ -562,12 +563,12 @@ pub(super) fn run_helper_io(
 
 fn helper_output(path: &Path, input: impl Read) -> io::Result<(Value, Option<TcpStream>)> {
     let capability = read_capability(path)?;
-    let bytes = read_bounded(input, MAX_INVOCATION_EVENT_BYTES)?;
+    let bytes = read_bounded(input, MAX_INVOCATION_BYTES as u64)?;
     let event: Value = serde_json::from_slice(&bytes)?;
     // Antigravity: only the conversation matters, and the broker answers in Antigravity's format.
     if event[EVENT_NAME] == PRE_INVOCATION {
         let event = json!({EVENT_NAME: PRE_INVOCATION, "conversationId": event["conversationId"]});
-        let (reply, callback) = query_callback(capability, event)?;
+        let (reply, callback) = query_callback(capability, event, MAX_INVOCATION_BYTES)?;
         if reply.is_empty() {
             return Ok((json!({}), None));
         }
@@ -580,7 +581,7 @@ fn helper_output(path: &Path, input: impl Read) -> io::Result<(Value, Option<Tcp
         .as_str()
         .unwrap_or("PreToolUse")
         .to_owned();
-    let (context, callback) = query_callback(capability, event)?;
+    let (context, callback) = query_callback(capability, event, native::MAX_CONTEXT_BYTES)?;
     if context.is_empty() {
         return Ok((json!({}), None));
     }
@@ -636,14 +637,18 @@ fn callback_stream(endpoint: SocketAddr) -> io::Result<TcpStream> {
     Ok(stream)
 }
 
-fn query_callback(capability: Capability, event: Value) -> io::Result<(String, TcpStream)> {
+fn query_callback(
+    capability: Capability,
+    event: Value,
+    limit: usize,
+) -> io::Result<(String, TcpStream)> {
     let request = serde_json::to_vec(&Request {
         token: capability.token,
         event,
     })?;
     let mut stream = callback_stream(capability.endpoint)?;
     write_frame(&mut stream, &request)?;
-    let context = String::from_utf8(read_frame(&mut stream, native::MAX_CONTEXT_BYTES)?)
+    let context = String::from_utf8(read_frame(&mut stream, limit)?)
         .map_err(|_| io::Error::other("memory callback was not UTF-8"))?;
     Ok((context, stream))
 }

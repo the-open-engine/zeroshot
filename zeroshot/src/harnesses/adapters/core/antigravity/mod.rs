@@ -34,7 +34,7 @@ use crate::harnesses::adapters::core::stdin_messages::{self, TurnSignal};
 use crate::native_v2_capsule::HarnessProcessEnvironment;
 use crate::native_v2_capsule::provider_process::{
     ClosedSessionFailure, ProviderAttempt, ProviderExecution, ProviderExecutionFiles,
-    ProviderProcessRunners, owned_directory, provider_redactions, write_provider_file,
+    ProviderProcessRunners, provider_redactions, write_provider_file_below,
     turn::{self as turn_process, ProviderProcessStart},
 };
 use crate::native_v2_runner::{
@@ -213,6 +213,15 @@ impl AntigravityAdapter {
             }
             None => prompt,
         };
+        // A node fails rather than run on the part of its task Antigravity would keep.
+        if prompt.len() > command::MAX_MESSAGE_BYTES {
+            return Err(NodeRunnerError::DriverDetail(format!(
+                "Antigravity prompt is {} bytes, but Antigravity keeps only the first {} bytes \
+                 of a message; shorten the node's instructions or input",
+                prompt.len(),
+                command::MAX_MESSAGE_BYTES
+            )));
+        }
         let (mut command, next_call) =
             self.command(turn.invocation, &files, state.conversation.as_deref())?;
         if self.permissive(turn, &files).await? {
@@ -301,12 +310,10 @@ impl AntigravityAdapter {
 /// Antigravity reads hooks only from configuration such as its home's, here the session's own:
 /// before every model call the hook asks the run what that call is to be handed.
 fn install_hook(home: &Path, capability: &Path) -> std::io::Result<()> {
-    let gemini = home.join(".gemini");
-    let config = gemini.join("config");
-    owned_directory(&gemini, home)?;
-    owned_directory(&config, home)?;
     let hooks = json!({"zeroshot":{"PreInvocation":[native::command_handler(capability)?]}});
-    write_provider_file(&config, "hooks.json", hooks.to_string().as_bytes()).map(|_| ())
+    let bytes = hooks.to_string();
+    write_provider_file_below(home, &[".gemini", "config"], "hooks.json", bytes.as_bytes())
+        .map(|_| ())
 }
 
 #[cfg(test)]

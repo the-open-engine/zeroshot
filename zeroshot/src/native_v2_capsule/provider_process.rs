@@ -67,7 +67,7 @@ mod filesystem;
 mod provider_file;
 #[cfg(feature = "contributed-harnesses")]
 pub(crate) use provider_file::ProviderFile;
-pub(crate) use provider_file::{owned_directory, write_provider_file};
+pub(crate) use provider_file::{write_provider_file, write_provider_file_below};
 
 pub(crate) use contained::ProviderProcess;
 pub(crate) use filesystem::{

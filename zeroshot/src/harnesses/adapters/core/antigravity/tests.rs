@@ -500,6 +500,24 @@ async fn a_process_that_ends_without_a_result_fails_the_turn_instead_of_holding_
     assert!(detail.contains("status 3"), "{detail}");
 }
 
+#[tokio::test]
+async fn a_prompt_antigravity_would_cut_fails_the_node_before_it_starts() {
+    let fixture = Fixture::new(json!([]), None);
+    let mut invocation = invocation(fixture.session().await, 1, &[]);
+    invocation.node.instructions = Some(
+        openengine_cluster_protocol::NodeInstructions::new("x".repeat(200_000)).assert_value(),
+    );
+    let (outcome, _) = fixture.run(invocation).await;
+    let Err(NodeRunnerError::DriverDetail(detail)) = outcome else {
+        panic!("expected the prompt to be refused, got {outcome:?}");
+    };
+    assert!(
+        detail.contains("keeps only the first 191985 bytes"),
+        "{detail}"
+    );
+    assert!(!fixture.directory.child("workspace/launches.jsonl").exists());
+}
+
 struct Unopened;
 
 #[async_trait::async_trait]
