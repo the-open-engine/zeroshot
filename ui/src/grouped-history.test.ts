@@ -639,3 +639,238 @@ test('the run menu reports a queued successor before native history is available
   assert.equal(runMenuStatus(queued), 'Queued');
   assert.equal(runMenuStatus({ ...queued, phase: 'unavailable' }), 'History unavailable');
 });
+
+test('one v2 viewer resolves a question in place and invalidates a cross-part rewind before queued execution', async (t) => {
+  const queued = '0199f33f-3b44-7d21-9000-000000000033';
+  const graph = {
+    ...doc.graph,
+    root: {
+      name: 'run',
+      kind: 'seq' as const,
+      children: [
+        { name: 'work', kind: 'step' as const },
+        { name: 'approval', kind: 'verifier' as const, worker: 'builtin.request.ask@1' },
+        { name: 'later', kind: 'step' as const },
+      ],
+    },
+  };
+  const request = {
+    id: 'question',
+    text: 'Ship it?',
+    signals: { choice: ['yes'] },
+    output: null,
+    expiresAt: 65000,
+  };
+  const reference = ref(root, 'approval', '2');
+  const waiting: RunDetail['suspension'] = {
+    reason: 'request',
+    node: 'approval',
+    createdAt: 5000,
+    request,
+  };
+  const original = page(
+    root,
+    root,
+    0,
+    [
+      { kind: 'node_started', reference: ref(root, 'work', '1') },
+      { kind: 'safe_log', execution: '1', line: 'surviving original transcript' },
+      {
+        kind: 'node_completed',
+        completion: { reference: ref(root, 'work', '1'), outcome: { status: 'succeeded' } },
+      },
+      { kind: 'node_started', reference },
+      { kind: 'request_deferred', reference },
+      {
+        kind: 'vector',
+        vector: { kind: 'request', ...request, node: 'approval', createdAt: 5000 },
+      },
+      { kind: 'suspended', suspension: waiting },
+    ],
+    7
+  );
+  const ranges = [{ partId: root, afterCursor: 'v2:0', throughCursor: 'v2:7' }];
+  Object.assign(original, { historyRevision: 1, ledgerRanges: ranges });
+  let current: RunDetail = {
+    ...definition(root, 'suspended'),
+    graph,
+    suspension: waiting,
+    historyRevision: 1,
+    ledgerRanges: ranges,
+    cursor: `${root}@v2:7`,
+    history: {
+      ...doc.history,
+      initialCursor: `${root}@v2:0`,
+      cursor: `${root}@v2:7`,
+      complete: true,
+    },
+  };
+  let observer!: HistoryObserver;
+  const queuedDetail = deferred<RunDetail>();
+  let rewound = false;
+  let staleDetail = true;
+  const kept = page(
+    root,
+    queued,
+    0,
+    original.events.slice(0, 3).map(({ event }) => event),
+    0
+  );
+  const remaining = [{ partId: root, afterCursor: 'v2:0', throughCursor: 'v2:3' }];
+  Object.assign(kept, { historyRevision: 2, ledgerRanges: remaining });
+  const empty = page(queued, queued, 0, [], 0);
+  Object.assign(empty, { historyRevision: 2, ledgerRanges: remaining });
+  const source: RunHistoryReader = {
+    detail: async () => {
+      if (!rewound) return current;
+      if (staleDetail) {
+        staleDetail = false;
+        return current;
+      }
+      return queuedDetail.promise;
+    },
+    retryDelay: () => 1,
+    page: async (_, after) => (rewound ? (after === `${queued}@v2:0` ? empty : kept) : original),
+    forPart: () => ({
+      ...source,
+      detail: async () => ({ ...current, partId: root, partView: true }),
+    }),
+    watch: (_, __, next) => {
+      observer = next;
+      return () => {};
+    },
+  };
+  const { container, close } = await renderViewer(t, source);
+  const url = window.location.href;
+  try {
+    assert.equal(container.querySelectorAll('[data-invocation]').length, 2);
+    const imported = (payload: object): HistoryEvent['event'] => {
+      const result: HistoryEvent['event'] = { kind: 'prior_execution' };
+      Object.assign(result, payload);
+      return result;
+    };
+    const answered = page(
+      child,
+      child,
+      0,
+      [
+        continuation,
+        imported({
+          execution: {
+            execution: '1',
+            node_instance: '1',
+            occurrence: { node: 'work', mapIndices: [] },
+            state: { Settled: { outcome: { status: 'succeeded' } } },
+          },
+        }),
+        imported({
+          execution: {
+            execution: '2',
+            node_instance: '2',
+            occurrence: { node: 'approval', mapIndices: [] },
+            state: 'Active',
+          },
+        }),
+        {
+          kind: 'vector',
+          vector: {
+            id: 'answered',
+            kind: 'answer',
+            runId: child,
+            requestId: 'question',
+            node: 'approval',
+            createdAt: 6000,
+            answer: { signals: { choice: 'yes' }, output: null },
+          },
+        },
+        {
+          kind: 'node_completed',
+          completion: {
+            reference: ref(child, 'approval', '2'),
+            outcome: { status: 'succeeded', signals: { choice: 'yes' } },
+          },
+        },
+        { kind: 'node_started', reference: ref(child, 'later', '3') },
+        { kind: 'safe_log', execution: '3', line: 'discarded transcript' },
+      ],
+      7
+    );
+    Object.assign(answered, {
+      historyRevision: 1,
+      ledgerRanges: [...ranges, { partId: child, afterCursor: 'v2:0', throughCursor: 'v2:7' }],
+    });
+    current = {
+      ...current,
+      ...definition(child, 'running'),
+      graph,
+      historyRevision: 1,
+      ledgerRanges: answered.ledgerRanges,
+    };
+    const oldObserver = observer;
+    const handoff = page(root, child, 7, [], 7);
+    Object.assign(handoff, { historyRevision: 1, ledgerRanges: answered.ledgerRanges });
+    await act(async () => oldObserver.page(handoff));
+    await act(async () => oldObserver.page(answered));
+    await flushEffects();
+    assert.equal(
+      container.querySelectorAll('[data-invocation]').length,
+      3,
+      'question settles in its original row'
+    );
+    assert.match(renderedText(container), /Later/);
+    const oldPage = page(
+      child,
+      child,
+      7,
+      [{ kind: 'safe_log', execution: '3', line: 'delayed discarded page' }],
+      8
+    );
+    Object.assign(oldPage, { historyRevision: 1, ledgerRanges: answered.ledgerRanges });
+    rewound = true;
+    await act(async () => oldObserver.revision?.(2));
+    assert.equal(
+      container.querySelectorAll('[data-invocation]').length,
+      0,
+      'drop old buffers before queued detail is ready'
+    );
+    await act(async () => oldObserver.page(oldPage));
+    await act(async () =>
+      queuedDetail.resolve({
+        ...current,
+        phase: 'queued',
+        suspension: undefined,
+        currentPartId: queued,
+        partId: queued,
+        parts: [root, queued],
+        cursor: `${queued}@v2:0`,
+        historyRevision: 2,
+        ledgerRanges: remaining,
+        history: {
+          ...doc.history,
+          initialCursor: `${root}@v2:0`,
+          cursor: `${queued}@v2:0`,
+          complete: false,
+        },
+      })
+    );
+    await flushEffects();
+    assert.equal(container.querySelectorAll('[data-invocation]').length, 1);
+    assert.doesNotMatch(
+      renderedText(container),
+      /discarded transcript|delayed discarded page|Ship it\?/
+    );
+    const row = container.querySelector<HTMLButtonElement>('[data-invocation] .story-step-head')!;
+    await act(async () => row.click());
+    assert.match(renderedText(container), /surviving original transcript/);
+    assert.doesNotMatch(renderedText(container), new RegExp(`${root}|${child}|${queued}|@v2:`));
+    assert.equal(window.location.href, url);
+    await showGraph(container);
+    assert.equal(
+      container.querySelector('[aria-label="Later"]')?.classList.contains('state-idle'),
+      true
+    );
+    assert.doesNotMatch(renderedText(container), /discarded transcript|delayed discarded page/);
+  } finally {
+    await close();
+  }
+});

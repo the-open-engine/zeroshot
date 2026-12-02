@@ -211,8 +211,21 @@ Keep `Run.id` through answers, resumes, and retries. `await run.status()` report
 `current_part_id`. Select one part with `client.get_run(run.id, part_id=part_id)`. Log and status
 events report the part that produced them. A logical watch follows part changes. Waiting raises
 `RunSuspendedError` when the current part suspends. To answer the exact question you displayed,
-use `question = await run.request()` and `await run.answer(answer, part_id=question.part_id)`.
-The returned handle keeps the logical ID and records the new current part.
+use `question = await run.request()` and `await run.answer(answer, request_id=question.request_id)`.
+The returned handle keeps the logical ID and records the new current part. Serial answers retain
+the last observed head guard, so a delayed answer cannot answer a later question.
+
+Hosted recovery discovers v1/v2 before selecting a physical execution. On v2, `await run.resume(operation_key="my-recovery")`
+uses server selection; `from_checkpoint="C1"` rewinds and `restart=True` restores the original
+prepared root. The SDK requires `operation_key` on v2; omission refuses before writing. Generate
+and retain the key before calling `resume`, then retain identical arguments for retries after
+a lost response. A new key is a deliberate new operation. Observed status never silently pins v2;
+`part_id=...` is explicit. `await run.checkpoints()` lists surviving run-scoped checkpoints, and
+`await run.export_workspace("workspace.tar", from_checkpoint="C1")` downloads that exact selection.
+The standalone CLI can generate a key and prints it before its first write.
+Current v1 deployments keep identified legacy behavior and reject v2-only keys before writing;
+v2 failures never trigger a downgrade. Local, direct (including named direct targets), and hosted
+v1 resumes retain the last observed head guard. Local/direct checkout safeguards remain in force.
 
 `await run.discard_workspace()` uses the client's target and returns whether retained data was
 deleted. For a finished local run it frees the recovery lineage's checkpoints while preserving

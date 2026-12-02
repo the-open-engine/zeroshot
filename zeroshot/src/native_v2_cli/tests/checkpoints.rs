@@ -228,3 +228,38 @@ async fn default_resume_rejects_checkpoint_pages_that_do_not_advance() {
             .any(|call| matches!(call, Call::Resume { .. }))
     );
 }
+
+#[tokio::test]
+async fn sdk_observed_head_guard_remains_for_local_and_named_direct_recovery() {
+    for target in [None, Some("vm")] {
+        let backend =
+            FakeBackend::with_resume_requirements(Default::default()).with_resume_part("new-head");
+        let mut values = vec![
+            "resume",
+            "run",
+            "--api-observed-part",
+            "observed-head",
+            "--restart",
+        ];
+        if let Some(target) = target {
+            values.extend(["--target", target]);
+        }
+        let error = execute_with_environment(
+            parse_native_v2_args(args(&values)).assert_value(),
+            &backend,
+            &|_| None,
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("current run part is new-head"),
+            "{error}"
+        );
+        assert!(
+            !backend
+                .calls()
+                .iter()
+                .any(|call| matches!(call, Call::Resume { .. }))
+        );
+    }
+}

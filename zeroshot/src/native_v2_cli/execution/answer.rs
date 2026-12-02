@@ -36,6 +36,9 @@ pub(super) async fn execute_answer<B: NativeV2CliBackend, S: DetachSignal, W: Wr
         *id = request_id.clone();
     }
     let command = RunResumeCommand {
+        api_observed_part: None,
+        api_require_operation_key: false,
+        operation_key: None,
         runtime: None,
         run,
         from: Some(from),
@@ -78,6 +81,14 @@ impl AnswerSubmission {
         signal: &mut S,
         output: &mut W,
     ) -> Result<CliOutcome, NativeV2CliError> {
+        if context
+            .backend
+            .hosted_recovery_version(self.selector.target.as_deref())
+            .await?
+            == Some(openengine_cluster_protocol::HostedRecoveryVersion::V2)
+        {
+            return execute_resume(self.command.clone(), context, signal, output).await;
+        }
         let targeted = self
             .command
             .from

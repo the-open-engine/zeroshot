@@ -58,6 +58,9 @@ pub enum ArtifactError {
 
 #[derive(JsonSchema)]
 pub struct ImplementedProtocolSchema {
+    /// Hosted recovery v2 HTTP payloads, independent of OECP methods and versions.
+    pub hosted_resume_v2_request: openengine_cluster_protocol::HostedRunResumeParams,
+    pub hosted_checkpoints_v2_response: openengine_cluster_protocol::HostedRunCheckpointsResult,
     /// HTTP export request, outside the JSON-RPC method registry.
     pub run_export_workspace_request: openengine_cluster_protocol::RunExportWorkspaceParams,
     pub initialize_request: JsonRpcRequest<InitializeParams>,

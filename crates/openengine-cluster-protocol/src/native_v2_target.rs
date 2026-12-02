@@ -531,6 +531,7 @@ pub struct RunExportWorkspaceParams {
 }
 
 pub const HOSTED_WORKSPACE_RECOVERY_KIND: &str = "openengine.hosted-workspace-recovery/v1";
+pub const HOSTED_WORKSPACE_RECOVERY_V2_KIND: &str = "openengine.hosted-workspace-recovery/v2";
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]

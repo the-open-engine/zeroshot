@@ -38,7 +38,7 @@ Commands:
   answer             Answer a suspended request from a JSON file and start its successor
   inbox              Read pending requests or show the request made by one run. Reads never apply expiry
   vectors            Read one page of the run vector record, or show an entry in full
-  resume             Start a successor from a failed or suspended run's retained workspace
+  resume             Continue or rewind a run using its deployed recovery capability
   checkpoints        List one page of a run's saved workspace checkpoints as JSON
   export-workspace   Download a retained workspace or selected checkpoint as a tar archive
   discard-workspace  Delete a retained target workspace or a finished local run's checkpoints
@@ -1557,7 +1557,8 @@ ENVIRONMENT PREPARATION
 
     Setup runs as root before checkout or workspace restore. Startup runs as the non-root
     workspace owner in the checkout before any agent starts. Workers and reviewers share the
-    prepared workspace. Both hooks rerun on resume; startup must tolerate existing files.
+    prepared workspace. Hosted v2 prepared checkpoint/root restoration skips startup. Fresh
+    allocations and legacy recovery retain their hook behavior; startup must tolerate existing files.
 
     Install OS packages in setup, project dependencies in startup, and shared executable tools
     under $ZEROSHOT_TOOLS/bin (already on every hook and agent's PATH). Shell exports last only
@@ -2008,9 +2009,11 @@ Commands:
 ### `zeroshot resume`
 
 ```text
-Start a successor from a failed or suspended run's retained workspace.
+Continue or rewind a run using its deployed recovery capability.
 
-A suspended run continues at its saved boundary without restoring files. A suspended wait continues after its wait node, from the due time onward. Suspended runs accept no checkpoint selection or --discard-workspace-changes. Every successor takes over the vector record. By default, a failed run selects its newest entry checkpoint. The selected node can run again, even when it completed before the failure. Local restores require --discard-workspace-changes. Use --from-checkpoint to select a specific entry instead. Use --restart to restart where the failed run started, on its retained workspace: a submitted run at the root of its graph, a successor at the boundary it began at, so an answered request stays answered. A local run keeps its checkout as it is now, including files and Git state changed after the failure; a named target restarts on the latest snapshot of its retained copy. List available entries with `zeroshot checkpoints`. Restoring a local checkpoint replaces the checkout and requires --discard-workspace-changes. Files and the index return to the checkpoint; attached HEAD and branch tips are kept. After a local history rewrite, first merge the published head into the run branch to preserve published ancestry, or start a new run on a feature branch based on that head. Older local Git-delivery runs without recorded branch ownership cannot resume; preserve their workspace and start a new run from the intended attached branch or with --worktree. The successor resolves credentials again for its effective runtime and saved environment; make those credentials available.
+Hosted v2 keeps one public run ID and delegates default selection to the server. Select an exact surviving checkpoint with --from-checkpoint, or restore the original prepared graph, inputs and workspace with --restart. Restored prepared bytes skip startup. Generic recovery prints an operation key before writing; use --operation-key with identical arguments after a lost response, even if the head advanced. A new key deliberately starts another operation. Only --part explicitly pins the mutation. V1 identifies its legacy semantics and refuses v2-only keys. Missing capabilities and v2 errors never downgrade.
+
+Local/direct and hosted v1 behavior follows: A suspended run continues at its saved boundary without restoring files. A suspended wait continues after its wait node, from the due time onward. Suspended runs accept no checkpoint selection or --discard-workspace-changes. Every successor takes over the vector record. By default, a failed run selects its newest entry checkpoint. The selected node can run again, even when it completed before the failure. Local restores require --discard-workspace-changes. Use --from-checkpoint to select a specific entry instead. Use --restart to restart where the failed run started, on its retained workspace: a submitted run at the root of its graph, a successor at the boundary it began at, so an answered request stays answered. A local run keeps its checkout as it is now, including files and Git state changed after the failure; a named target restarts on the latest snapshot of its retained copy. List available entries with `zeroshot checkpoints`. Restoring a local checkpoint replaces the checkout and requires --discard-workspace-changes. Files and the index return to the checkpoint; attached HEAD and branch tips are kept. After a local history rewrite, first merge the published head into the run branch to preserve published ancestry, or start a new run on a feature branch based on that head. Older local Git-delivery runs without recorded branch ownership cannot resume; preserve their workspace and start a new run from the intended attached branch or with --worktree. The successor resolves credentials again for its effective runtime and saved environment; make those credentials available.
 
 Target runs reuse the saved environment definition: setup runs before workspace restore, then startup runs before the graph. Startup must tolerate existing workspace files. Checkpoint continuations and suspended successors restore captured node-instance agent conversations. Missing or unsupported conversations start new with a system log explanation. Restarting a successor restores the conversations it started with; restarting a submitted run, and execution-scoped agents, start new ones. Token usage starts at zero. Services and Docker state are not restored. In-place workspace runs always keep the original folder's current contents and cannot restore file snapshots. Managed local runs with checkpoints disabled restart from their original pinned inputs; suspension continues the current managed copy.
 
@@ -2021,6 +2024,9 @@ Arguments:
           Public run ID
 
 Options:
+      --operation-key <KEY>
+          Hosted v2 operation identity. Reuse it with the identical request after a lost response
+
       --runtime-config <FILE>
           Replace the saved runtime with this exact runtime plan
 
@@ -2042,7 +2048,7 @@ Options:
           Restore this checkpoint and continue from its saved graph boundary
 
       --restart
-          Restart where the failed run began instead of selecting its newest entry checkpoint
+          Restore the original prepared root on hosted v2; use legacy restart behavior elsewhere
 
       --discard-workspace-changes
           Allow a local checkpoint restore to replace the current checkout.
@@ -2183,7 +2189,7 @@ Commands:
   answer             Answer a suspended request from a JSON file and start its successor
   inbox              Read pending requests or show the request made by one run. Reads never apply expiry
   vectors            Read one page of the run vector record, or show an entry in full
-  resume             Start a successor from a failed or suspended run's retained workspace
+  resume             Continue or rewind a run using its deployed recovery capability
   checkpoints        List one page of a run's saved workspace checkpoints as JSON
   export-workspace   Download a retained workspace or selected checkpoint as a tar archive
   discard-workspace  Delete a retained target workspace or a finished local run's checkpoints

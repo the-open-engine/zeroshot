@@ -623,7 +623,7 @@ test('a question handed to a successor reads as handed off, never as still waiti
   const asked = invocations[0].request!;
   assert.equal(
     projectOutcome(doc, invocations, terminal, false, {}, 'next-run').text,
-    'Continued in part next-run'
+    'Continuing'
   );
   assert.equal(
     projectOutcome(doc, invocations, terminal, true, {}, undefined, [], {
@@ -654,10 +654,7 @@ test('a question handed to a successor reads as handed off, never as still waiti
     'Waiting for a person · Approve?'
   );
   const now = Date.UTC(2026, 5, 1);
-  assert.equal(
-    requestStatus(asked, { waiting: false, successor: 'next-run' }, now),
-    'Handed off to part next-run'
-  );
+  assert.equal(requestStatus(asked, { waiting: false, successor: 'next-run' }, now), 'Continuing');
   assert.match(requestStatus(asked, { waiting: false }, now), /closed without an answer$/);
   // A deadline in another year names its year, so it cannot be misread.
   const waiting = requestStatus(asked, { waiting: true }, now);

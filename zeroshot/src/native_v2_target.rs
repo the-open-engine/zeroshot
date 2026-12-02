@@ -809,6 +809,41 @@ where
             .map_err(cli_target_error)
     }
 
+    async fn hosted_recovery_version(
+        &self,
+        name: &str,
+    ) -> Result<Option<openengine_cluster_protocol::HostedRecoveryVersion>, NativeV2CliError> {
+        let target = self.target(name)?;
+        if matches!(target.access, TargetAccess::Direct) {
+            return Ok(None);
+        }
+        self.authority
+            .hosted_recovery_version(&target)
+            .await
+            .map_err(|error| self.authority.redact_error(error).into_cli(&target))
+    }
+    async fn hosted_resume_v2(
+        &self,
+        name: &str,
+        params: openengine_cluster_protocol::HostedRunResumeParams,
+    ) -> Result<openengine_cluster_protocol::HostedRunResumeResult, NativeV2CliError> {
+        let target = self.target(name)?;
+        self.authority
+            .hosted_resume_v2(&target, params)
+            .await
+            .map_err(|error| self.authority.redact_error(error).into_cli(&target))
+    }
+    async fn hosted_checkpoints_v2(
+        &self,
+        name: &str,
+        params: openengine_cluster_protocol::RunCheckpointsParams,
+    ) -> Result<openengine_cluster_protocol::HostedRunCheckpointsResult, NativeV2CliError> {
+        let target = self.target(name)?;
+        self.authority
+            .hosted_checkpoints_v2(&target, params)
+            .await
+            .map_err(|error| self.authority.redact_error(error).into_cli(&target))
+    }
     async fn hosted_run_resume(
         &self,
         name: &str,

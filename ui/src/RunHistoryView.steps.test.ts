@@ -334,14 +334,8 @@ test('a predecessor opened with a known successor replays its recorded question 
     async ({ container, render }) => {
       await render();
       assert.match(approvalRow(container).textContent!, /Handed off/);
-      assert.match(
-        container.querySelector('.run-outcome')!.textContent!,
-        /Continued in part continued-run/
-      );
-      assert.equal(
-        container.querySelector('.run-handoff')?.getAttribute('href'),
-        '/host/runs/paused-run/parts/continued-run'
-      );
+      assert.match(container.querySelector('.run-outcome')!.textContent!, /Continuing/);
+      assert.equal(container.querySelector('.run-handoff'), null);
       await clickButton(container, 'Previous event');
       assert.match(approvalRow(container).textContent!, /Waiting for an answer/);
       assert.doesNotMatch(approvalRow(container).textContent!, /closed without|Handed off/);

@@ -110,6 +110,7 @@ fn host_acceptance_at_each_event_ceiling_still_settles_the_answer() {
         )
         .assert_value();
         let mut workspace = HostedWorkspace {
+            workspace_prepared: false,
             resumed_from: Some(RunId::new("predecessor")),
             vector_seed: vec![],
             comment_publications: None,
@@ -169,6 +170,7 @@ fn request() -> RunSuspension {
 
 fn restored_workspace() -> HostedWorkspace {
     HostedWorkspace {
+        workspace_prepared: false,
         resumed_from: Some(RunId::new("predecessor")),
         vector_seed: vec![],
         comment_publications: None,

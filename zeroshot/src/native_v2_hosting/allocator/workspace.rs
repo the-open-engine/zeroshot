@@ -15,6 +15,11 @@ pub(super) struct WorkspacePreparation<'a> {
     pub(super) redactions: &'a [String],
 }
 
+pub(super) struct FileInputPreparation {
+    pub(super) process_pool: HostedProcessPool,
+    pub(super) restored: bool,
+}
+
 impl ProductionCapsuleAllocator {
     // External storage prepares file bindings for each physical capsule. A locally retained
     // workspace keeps the original lineage's file authority through every successor.
@@ -177,7 +182,7 @@ impl ProductionCapsuleAllocator {
         &self,
         request: &CapsuleBuildRequest<'_>,
         state: &ProductionCapsuleState,
-        process_pool: HostedProcessPool,
+        preparation: FileInputPreparation,
     ) -> Result<(), CapsuleAllocationUnavailable> {
         if let Some(files) = &self.config.workspace_files {
             let restart = request
@@ -191,7 +196,7 @@ impl ProductionCapsuleAllocator {
                         ))
                         .unwrap_or(true)
                 });
-            state.materialize_inputs(files, process_pool, restart)?;
+            state.materialize_inputs(files, restart, preparation)?;
         }
         Ok(())
     }
@@ -224,7 +229,14 @@ impl ProductionCapsuleAllocator {
             .as_ref()
             .ok_or("host does not enable file inputs")?;
         let roots = state
-            .materialize_inputs(files, pool, false)
+            .materialize_inputs(
+                files,
+                false,
+                FileInputPreparation {
+                    process_pool: pool,
+                    restored: false,
+                },
+            )
             .map_err(|_| "could not prepare accepted file inputs")?;
         crate::native_v2_files::WorkspaceFiles::canonical_input_roots(roots)
             .map_err(|error| error.to_string())
@@ -292,6 +304,7 @@ impl ProductionCapsuleAllocator {
             return Ok(prepared);
         }
         Ok(HostedWorkspace {
+            workspace_prepared: false,
             resumed_from: None,
             comment_publications: None,
             checkpoints: Arc::new(
@@ -340,16 +353,29 @@ impl ProductionCapsuleState {
     fn materialize_inputs(
         &self,
         files: &crate::native_v2_files::WorkspaceFiles,
-        process_pool: HostedProcessPool,
         restart: bool,
+        preparation: FileInputPreparation,
     ) -> Result<Vec<PathBuf>, CapsuleAllocationUnavailable> {
         let mut owned = self
             .owned_input_roots()
             .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
         let owner = &self.file_input_owner;
-        let roots = files
-            .materialize_file_inputs(owner, restart)
-            .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
+        let roots = if preparation.restored {
+            // Restored bytes are authoritative. Refuse missing roots instead of filling them from
+            // original admission pins, and still acquire ownership/cleanup responsibility.
+            let roots = files
+                .file_input_roots(owner)
+                .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
+            for root in &roots {
+                crate::execution::platform::open_directory(root)
+                    .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
+            }
+            roots
+        } else {
+            files
+                .materialize_file_inputs(owner, restart)
+                .map_err(|_| CapsuleAllocationUnavailable::Runtime)?
+        };
         if roots.is_empty() {
             return Ok(roots);
         }
@@ -367,7 +393,7 @@ impl ProductionCapsuleState {
         for root in &roots {
             // Take cleanup responsibility before changing any ownership.
             if owned.insert(root.clone()) {
-                transfer_retained_workspace_to_writer(root, process_pool)?;
+                transfer_retained_workspace_to_writer(root, preparation.process_pool)?;
             }
         }
         Ok(roots)

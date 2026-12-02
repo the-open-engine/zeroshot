@@ -358,7 +358,7 @@ fn parser_exposes_workspace_recovery_commands() {
         parse_native_v2_args(args(&["resume", "run-7", "--target", "docker"])).assert_value();
     assert!(matches!(
         resume,
-        NativeV2CliCommand::Resume(RunResumeCommand { runtime: None, run: RunSelector { target, run_id, .. }, from: None, api_default: false, discard_workspace_changes: false, forward_github_token: false })
+        NativeV2CliCommand::Resume(RunResumeCommand { api_observed_part: None, api_require_operation_key: false, operation_key: None, runtime: None, run: RunSelector { target, run_id, .. }, from: None, api_default: false, discard_workspace_changes: false, forward_github_token: false })
             if target.as_deref() == Some("docker") && run_id.as_str() == "run-7"
     ));
 
@@ -385,10 +385,13 @@ fn checkpoint_selection_and_bounded_listing_preserve_opaque_ids() {
     assert!(matches!(
         resume,
         NativeV2CliCommand::Resume(RunResumeCommand {
+        operation_key: None,
             runtime: None,
             run: RunSelector { target, run_id, .. },
             from: Some(RunResumeFrom::Checkpoint { checkpoint_id }),
             api_default: false,
+            api_observed_part: None,
+            api_require_operation_key: false,
             discard_workspace_changes: false,
             forward_github_token: false,
         }) if target.as_deref() == Some("docker")
@@ -406,6 +409,7 @@ fn checkpoint_selection_and_bounded_listing_preserve_opaque_ids() {
     assert!(matches!(
         rollback,
         NativeV2CliCommand::Resume(RunResumeCommand {
+            operation_key: None,
             runtime: None,
             run: RunSelector { target: None, .. },
             from: Some(RunResumeFrom::Checkpoint { .. }),
@@ -458,6 +462,7 @@ fn explicit_restart_uses_existing_api_and_conflicts_with_checkpoint_selection() 
     assert!(matches!(
         command,
         NativeV2CliCommand::Resume(RunResumeCommand {
+            operation_key: None,
             from: Some(RunResumeFrom::Restart {}),
             ..
         })
@@ -486,10 +491,22 @@ fn explicit_restart_uses_existing_api_and_conflicts_with_checkpoint_selection() 
 
 #[test]
 fn sdk_api_default_preserves_omission_and_conflicts_with_cli_selectors() {
+    assert!(
+        parse_native_v2_args(args(&[
+            "resume",
+            "run-7",
+            "--api-observed-part",
+            "observed",
+            "--part",
+            "explicit"
+        ]))
+        .is_err()
+    );
     let command = parse_native_v2_args(args(&["resume", "run-7", "--api-default"])).assert_value();
     assert!(matches!(
         command,
         NativeV2CliCommand::Resume(RunResumeCommand {
+            operation_key: None,
             api_default: true,
             from: None,
             ..

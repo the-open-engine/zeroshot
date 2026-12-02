@@ -196,8 +196,10 @@ can escape that group, so this is not containment for untrusted root code. The t
 suppress Debian package service autostart. Parallel graph branches share mutable state, so scripts
 and graphs must coordinate concurrent writes.
 
-Both hooks run again on resume: setup, restore workspace files, startup, then restart or continue
-the graph. Startup must be idempotent with respect to existing workspace files. Checkpoints restore supported node-instance agent conversations on checkpoint continuations and
+Setup runs before workspace restoration. Hosted v2 prepared checkpoint/root restoration reuses the
+saved workspace and mutable-input bytes and skips startup; it must not apply a non-idempotent startup
+modification again. Fresh allocations and legacy recovery retain their existing hook sequence, so
+startup must tolerate existing files on those paths. Checkpoints restore supported node-instance agent conversations on checkpoint continuations and
 suspended successors. Running services, Docker images or volumes, and database transactions are not
 restored.
 A background process may change files while a checkpoint is captured; use application-managed

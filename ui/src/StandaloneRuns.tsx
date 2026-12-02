@@ -21,13 +21,12 @@ const dateLabel = (time?: number | null) =>
       })
     : '';
 function selectedRun() {
-  const [kind, id, section, part] = window.location.hash.slice(1).split('/').slice(1);
+  const [kind, id] = window.location.hash.slice(1).split('/').slice(1);
   try {
     return id && ['local', 'example'].includes(kind)
       ? {
           example: kind === 'example',
           id: decodeURIComponent(id),
-          part: section === 'parts' && part ? decodeURIComponent(part) : undefined,
         }
       : undefined;
   } catch {
@@ -50,13 +49,8 @@ function StandaloneRunsContent({ services, bootstrap, viewScope }: StandaloneRun
   const exampleSource = useMemo(() => createExampleRunHistory(services.mount), [services.mount]);
   const [selection, setSelection] = useState(selectedRun);
   const source = useMemo(
-    () =>
-      selection?.example
-        ? exampleSource
-        : selection?.part && history.forPart
-          ? history.forPart(selection.part)
-          : history,
-    [selection?.example, selection?.part, exampleSource, history]
+    () => (selection?.example ? exampleSource : history),
+    [selection?.example, exampleSource, history]
   );
   const [runs, setRuns] = useState<RunSummary[]>([]),
     [examples, setExamples] = useState<RunSummary[]>([]);
@@ -239,34 +233,29 @@ function StandaloneRunsContent({ services, bootstrap, viewScope }: StandaloneRun
           </div>
         </nav>
         <RunHistoryView
-          key={`${selection?.example}:${selection?.id}:${selection?.part ?? ''}`}
+          key={`${selection?.example}:${selection?.id}`}
           runId={selection?.id}
           viewKey={
             selection &&
             storage.runView(
-              `${viewScope}:${selection.example ? 'example' : selection.part ? 'part' : 'history'}`,
-              selection.part ?? selection.id
+              `${viewScope}:${selection.example ? 'example' : 'history'}`,
+              selection.id
             )
           }
           source={source}
           onOpenRun={(run) => {
-            if (selection && run.runId !== selection.id && run.parts?.includes(selection.id)) {
-              window.history.replaceState(
-                null,
-                '',
-                runLink(run.runId, selection.example, selection.part)
-              );
-              setSelection(selectedRun());
+            if (selection && (run.runId === selection.id || run.parts?.includes(selection.id))) {
+              const link = runLink(run.runId, selection.example);
+              if (window.location.hash !== link) {
+                window.history.replaceState(null, '', link);
+                setSelection(selectedRun());
+              }
             }
           }}
           workers={bootstrap.workers ?? []}
-          partHref={
-            selection && !selection.example && history.forPart
-              ? (part) => runLink(selection.id, false, part)
-              : undefined
-          }
           listedPartId={listed?.currentPartId}
           listedPhase={listed?.phase}
+          listedHistoryRevision={listed?.historyRevision}
           emptyAction={
             latest && (
               <button className="button" onClick={() => choose(latest)}>
@@ -308,6 +297,6 @@ function RunListItem({
 }
 
 /** Example runs link to examples; everything else to this workspace's own runs. */
-function runLink(id: string, example?: boolean, part?: string): string {
-  return `#runs/${example ? 'example' : 'local'}/${encodeURIComponent(id)}${part ? '/parts/' + encodeURIComponent(part) : ''}`;
+function runLink(id: string, example?: boolean): string {
+  return `#runs/${example ? 'example' : 'local'}/${encodeURIComponent(id)}`;
 }

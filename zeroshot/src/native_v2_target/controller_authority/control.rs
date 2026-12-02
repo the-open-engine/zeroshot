@@ -499,6 +499,27 @@ impl TargetControlAuthority for TargetHttpControlAuthority {
         TargetHttpControlAuthority::stack_force(self, target, stack_id).await
     }
 
+    async fn hosted_recovery_version(
+        &self,
+        target: &TargetRecord,
+    ) -> Result<Option<openengine_cluster_protocol::HostedRecoveryVersion>, TargetAuthorityError>
+    {
+        TargetHttpControlAuthority::hosted_recovery_version(self, target).await
+    }
+    async fn hosted_resume_v2(
+        &self,
+        target: &TargetRecord,
+        params: openengine_cluster_protocol::HostedRunResumeParams,
+    ) -> Result<openengine_cluster_protocol::HostedRunResumeResult, TargetAuthorityError> {
+        TargetHttpControlAuthority::hosted_resume_v2(self, target, params).await
+    }
+    async fn hosted_checkpoints_v2(
+        &self,
+        target: &TargetRecord,
+        params: openengine_cluster_protocol::RunCheckpointsParams,
+    ) -> Result<openengine_cluster_protocol::HostedRunCheckpointsResult, TargetAuthorityError> {
+        TargetHttpControlAuthority::hosted_checkpoints_v2(self, target, params).await
+    }
     async fn hosted_run_resume(
         &self,
         target: &TargetRecord,

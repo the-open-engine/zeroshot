@@ -1,0 +1,45 @@
+{
+  "kind": "zeroshot.native-v2-target/v5",
+  "authentication": "hosted_oauth",
+  "runPath": "/native-v2/run",
+  "sessionPath": "/native-v2/oecp-session",
+  "oecpPath": "/native-v2/oecp",
+  "audience": "controller",
+  "oauth": {
+    "metadataUrl": "ORIGIN/oauth/metadata",
+    "deviceAuthorizationEndpoint": "ORIGIN/oauth/device",
+    "tokenEndpoint": "ORIGIN/oauth/token",
+    "revocationEndpoint": "ORIGIN/oauth/revoke",
+    "clientId": "zeroshot-cli",
+    "deviceGrantType": "urn:ietf:params:oauth:grant-type:device_code",
+    "deviceExchangeFields": ["device_token", "device_label"]
+  },
+  "loginSession": { "routeTemplate": "/session", "method": "GET", "cachePolicy": "no-store" },
+  "extensions": {
+    "request_ask": { "kind": "openengine.request-ask/v1" },
+    "request_ids": { "kind": "openengine.request-ids/v1" },
+    "hosted_runs": {
+      "kind": "zeroshot.hosted-runs/v4",
+      "base_url": "ORIGIN",
+      "route_templates": {
+        "list": "/native-v2/runs",
+        "status": "/native-v2/runs/{run_id}",
+        "watch": "/native-v2/runs/{run_id}/watch{?from_cursor}",
+        "logs": "/native-v2/runs/{run_id}/logs{?from_cursor,execution}",
+        "force": "/native-v2/runs/{run_id}/force"
+      }
+    },
+    "hosted_workspace_recovery": {
+      "kind": "openengine.hosted-workspace-recovery/v1",
+      "route_templates": {
+        "resume": "/native-v2/runs/{run_id}/resume",
+        "checkpoints": "/native-v2/runs/{run_id}/checkpoints",
+        "discard_workspace": "/native-v2/runs/{run_id}/discard-workspace"
+      }
+    },
+    "workspace_export": {
+      "kind": "openengine.workspace-export/v1",
+      "route_template": "/native-v2/runs/{run_id}/export-workspace"
+    }
+  }
+}

@@ -62,12 +62,11 @@ type RunHistoryViewProps = {
   source: RunHistoryReader;
   listedPartId?: string;
   listedPhase?: string;
+  listedHistoryRevision?: number;
   onOpenRun?: (run: RunDetail) => void;
   workers: WorkerOption[];
   emptyAction?: ReactNode;
   viewKey?: string;
-  /** Link to an exact part in this run. */
-  partHref?: (partId: string) => string;
   /** Set when a host page already shows the run's title and status above this view. */
   embedded?: boolean;
 };
@@ -123,11 +122,11 @@ function RunHistoryContent({
   workers,
   emptyAction,
   viewKey,
-  partHref,
   embedded = false,
   onOpenRun,
   listedPartId,
   listedPhase,
+  listedHistoryRevision,
 }: RunHistoryViewProps) {
   const { saved: savedView, canvas, setCanvas, layout, setLayout } = useRunView(viewKey);
   const [playing, setPlaying] = useState(false);
@@ -150,23 +149,24 @@ function RunHistoryContent({
         setPlaying(false);
         setPlaybackNode(undefined);
       },
-      onReset: () => {
+      onReset: (invalidated) => {
         failureView.reset();
         setCanvas(savedView.canvas);
-        setInspector(Boolean(savedView.inspector));
-        setExecution(savedView.execution ?? '');
+        setInspector(!invalidated && Boolean(savedView.inspector));
+        setExecution(invalidated ? '' : (savedView.execution ?? ''));
         setReadingExecution('');
         setFocus(undefined);
         setPositions({});
       },
-      onOpen: (detail) => {
+      onOpen: (detail, invalidated) => {
         onOpenRun?.(detail);
-        setSelected(restoredRunNode(detail.graph.root, savedView));
+        setSelected(restoredRunNode(detail.graph.root, invalidated ? undefined : savedView));
         setInspector(failureView.open(detail));
       },
       onMissing: () => setPlaying(false),
     },
-    listedPartId
+    listedPartId,
+    listedHistoryRevision
   );
   const { run, events, cursorIndex, setCursorIndex, following, loading, follow } = history;
   useRunViewPersistence(viewKey, run, loading, {
@@ -176,6 +176,7 @@ function RunHistoryContent({
     following,
     canvas,
     layout,
+    historyRevision: run?.historyRevision,
     cursor: historyViewCursor(history.restoreCursor.current, events, cursorIndex),
   });
   const { moments, safePosition, moment, current, definition, document, projection } =
@@ -279,7 +280,6 @@ function RunHistoryContent({
     following,
     pendingHandoff,
     answerable: current && (run?.phase === 'suspended' || run?.phase === 'running'),
-    partHref,
   });
   return (
     <main className="workspace history-workspace">
@@ -455,7 +455,6 @@ function runContext(
     | 'open'
     | 'following'
     | 'answerable'
-    | 'partHref'
     | 'pendingHandoff'
   >
 ): RunContext | undefined {
@@ -1023,7 +1022,6 @@ function RunInspector({
   terminal,
   currentFailure,
   node,
-  moment,
   nodeControls,
   nodeInvocations,
   activeInvocation,
@@ -1070,8 +1068,6 @@ function RunInspector({
               <dd>
                 {document.runtime.harness} / {document.runtime.provider}
               </dd>
-              <dt>At cursor</dt>
-              <dd className="mono">{moment.cursor}</dd>
             </dl>
             {currentFailure && (
               <section aria-label="Current run status">

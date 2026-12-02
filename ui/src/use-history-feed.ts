@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { appendControlHistory, type ControlRecord } from './control-history';
 import { groupedControlPage } from './grouped-history';
-import { canFollowHistory, observationEnded } from './history-contract';
+import { canFollowHistory, observationEnded, readHistoryRevision } from './history-contract';
 import { readHistoryWhenReady } from './history-readiness';
+import { HISTORY_PENDING_RETRY_MS } from './history-response';
 import {
   finishRunHistory,
   type RunDetail,
@@ -65,6 +66,8 @@ async function retainedStart(source: RunHistoryReader, id: string, signal: Abort
     ...part,
     partView: false,
     phase: 'pending',
+    historyRevision: page.historyRevision,
+    ledgerRanges: page.ledgerRanges,
     terminal: null,
     runtimeFailure: undefined,
     suspension: undefined,
@@ -88,21 +91,31 @@ async function readHistoryStart(
   id: string,
   signal: AbortSignal,
   allowRetained: boolean,
-  pending: () => void
+  pending: () => void,
+  minimumRevision: () => number | undefined
 ): Promise<{ detail: RunDetail; page?: HistoryPage }> {
+  const stale = new Error('History definition has not reached the observed revision.');
   return readHistoryWhenReady(
     async () => {
+      let start: { detail: RunDetail; page?: HistoryPage };
       try {
-        return { detail: await source.detail(id, signal) };
+        start = { detail: await source.detail(id, signal) };
       } catch (error) {
         if (!allowRetained || source.retryDelay?.(error) === undefined) throw error;
         const retained = await retainedStart(source, id, signal);
         if (!retained) throw error;
-        return retained;
+        start = retained;
       }
+      const required = minimumRevision();
+      const incoming = readHistoryRevision(start.detail.historyRevision);
+      if (required !== undefined && (incoming === undefined || incoming < required)) throw stale;
+      return start;
     },
     signal,
-    source.retryDelay,
+    (error) =>
+      error === stale
+        ? (source.retryDelay?.(error) ?? HISTORY_PENDING_RETRY_MS)
+        : source.retryDelay?.(error),
     pending
   );
 }
@@ -198,15 +211,16 @@ function useHeadMetadata(
 type HistoryFeedCallbacks = {
   restore?: Partial<RunViewState>;
   onLoad: () => void;
-  onReset: () => void;
-  onOpen: (detail: RunDetail) => void;
+  onReset: (invalidated?: boolean) => void;
+  onOpen: (detail: RunDetail, invalidated?: boolean) => void;
   onMissing: () => void;
 };
 export function useHistoryFeed(
   runId: string | undefined,
   source: RunHistoryReader,
   callbacks: HistoryFeedCallbacks,
-  listedPartId?: string
+  listedPartId?: string,
+  listedHistoryRevision?: number
 ) {
   const [run, setRun] = useState<RunDetail>();
   const [events, setEvents] = useState<HistoryEvent[]>([]),
@@ -231,9 +245,15 @@ export function useHistoryFeed(
   const pageCursor = useRef('v2:0');
   const metadata = useHeadMetadata(source, setRun, setError);
   const restoreCursor = useRef<string | undefined>(undefined);
+  const revision = useRef<number | undefined>(undefined);
   const [restorePending, setRestorePending] = useState(false);
   const isLiveRun = !!run && canFollowHistory(run);
-  async function loadHistory(id: string, dataSource: RunHistoryReader, reset: boolean) {
+  async function loadHistory(
+    id: string,
+    dataSource: RunHistoryReader,
+    reset: boolean,
+    invalidated = false
+  ) {
     const generation = ++loadGeneration.current;
     loadAbort.current?.abort();
     liveAbort.current?.abort();
@@ -251,9 +271,9 @@ export function useHistoryFeed(
       setControlError('');
       setCursorIndex(-1);
       follow(false);
-      restoreCursor.current = callbacks.restore?.cursor;
+      restoreCursor.current = invalidated ? undefined : callbacks.restore?.cursor;
       setLoadedHead(false);
-      callbacks.onReset();
+      callbacks.onReset(invalidated);
       pageCursor.current = 'v2:0';
     }
     try {
@@ -266,18 +286,31 @@ export function useHistoryFeed(
         id,
         controller.signal,
         reset,
-        pending
+        pending,
+        () => revision.current
       );
       let initialPage = first;
       if (controller.signal.aborted || generation !== loadGeneration.current) return;
       setHistoryPending(false);
+      const incomingRevision = readHistoryRevision(detail.historyRevision);
+      revision.current = incomingRevision;
+      if (
+        callbacks.restore?.historyRevision !== incomingRevision &&
+        incomingRevision !== undefined
+      ) {
+        invalidated = true;
+        restoreCursor.current = undefined;
+        callbacks.onReset(true);
+      }
       setRun(detail);
       metadata.remember(detail);
       if (reset) {
         pageCursor.current = detail.history.initialCursor;
-        callbacks.onOpen(detail);
+        callbacks.onOpen(detail, invalidated);
         follow(
-          (callbacks.restore?.following ?? true) && !!dataSource.watch && canFollowHistory(detail),
+          (invalidated ? true : (callbacks.restore?.following ?? true)) &&
+            !!dataSource.watch &&
+            canFollowHistory(detail),
           true
         );
       }
@@ -298,6 +331,7 @@ export function useHistoryFeed(
           ));
         initialPage = undefined;
         if (controller.signal.aborted || generation !== loadGeneration.current) return;
+        if (acceptRevision(page.historyRevision, id, dataSource)) return;
         setHistoryPending(false);
         requireProgress(page, pageCursor.current);
         collected = appendHistory(collected, page, pageCursor.current);
@@ -327,6 +361,7 @@ export function useHistoryFeed(
     }
   }
   useEffect(() => {
+    revision.current = undefined;
     if (runId) void loadHistory(runId, source, true);
     else {
       loadAbort.current?.abort();
@@ -345,6 +380,23 @@ export function useHistoryFeed(
       liveAbort.current?.abort();
     };
   }, [runId, source]);
+  function acceptRevision(value: number | undefined, id: string, dataSource: RunHistoryReader) {
+    const incoming = readHistoryRevision(value);
+    if (incoming === undefined) return revision.current !== undefined;
+    if (revision.current === undefined) {
+      revision.current = incoming;
+      return false;
+    }
+    if (incoming < revision.current) return true;
+    if (incoming === revision.current) return false;
+    revision.current = incoming;
+    void loadHistory(id, dataSource, true, true);
+    return true;
+  }
+  useEffect(() => {
+    if (runId && listedHistoryRevision !== undefined)
+      acceptRevision(listedHistoryRevision, runId, source);
+  }, [listedHistoryRevision, runId, source]);
   function restorePosition(collected: HistoryEvent[], complete: boolean) {
     const position = restoredHistoryPosition(
       followLatest.current ? undefined : restoreCursor.current,
@@ -444,7 +496,7 @@ export function useHistoryFeed(
       pageCursor.current,
       {
         page(page) {
-          if (controller.signal.aborted) return;
+          if (controller.signal.aborted || acceptRevision(page.historyRevision, id, source)) return;
           const collected = appendHistory(retained.current, page, pageCursor.current);
           acceptControl(page);
           const added = collected.length - retained.current.length;
@@ -463,6 +515,9 @@ export function useHistoryFeed(
             controller.abort();
             setConnection('limited');
           }
+        },
+        revision(value) {
+          if (!controller.signal.aborted) acceptRevision(value, id, source);
         },
         status(status) {
           if (!controller.signal.aborted) setConnection(status);

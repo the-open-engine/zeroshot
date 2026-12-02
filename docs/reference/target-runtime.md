@@ -454,3 +454,79 @@ The client consumes the entire transfer before publishing a private file without
 HTTP/body errors, truncated framing and cancellation remove temporary output. It does not trust a
 server filename, extract files, resume a run or receive storage keys. This is an HTTP streaming
 contract, not a new OECP method. The generated protocol schema includes its request body.
+
+## Hosted run-wide recovery v2
+
+Discover `extensions.hosted_workspace_recovery.kind` before reading recovery status, choosing a
+physical head or enumerating checkpoints. `openengine.hosted-workspace-recovery/v1` retains today's
+native payloads, per-part inventories and legacy restart behavior. The CLI identifies that mode.
+`openengine.hosted-workspace-recovery/v2` uses the same advertised routes with
+`HostedRunResumeParams` and `HostedRunCheckpointsResult`. Overall native discovery, hosted-runs and
+OECP versions stay unchanged. Missing/unknown recovery capabilities refuse recovery before writes;
+a failed or ambiguous v2 response never causes a v1 retry. Workspace export remains independent.
+
+A public `runId` is permanent. Parts identify private executions, not additional public runs.
+V2 checkpoints form one ordered, paginated inventory of surviving graph history. IDs are stable and
+never reused. Rewinding to C1 removes C2/C3 from that history; later progress can create C4 and a
+later intentional rewind can select C1 again. Removed or stale selections fail without substitution.
+Operational logs, usage and delivery receipts may retain evidence outside surviving graph state.
+
+Generic v2 recovery sends, for example:
+
+```json
+{
+  "runId": "R",
+  "operationKey": "caller-retained-key",
+  "from": { "kind": "checkpoint", "checkpointId": "C1" }
+}
+```
+
+Omit `from` for server selection: latest eligible failure point or the held state of an eligible
+pause/due wait. `from.kind=restart` restores C0. Only send `partId` when explicitly pinning the
+mutation; clients never allocate `successorPartId`. Receipt lookup for the identical operation key
+and request precedes head/eligibility preconditions, including a now-stale explicit pin. A lost
+rewind reply followed by C4 and an identical retry must preserve C4. A new key is a deliberate new
+operation; reusing a key for another request is rejected. The CLI prints its generated key before
+the first write, or accepts `--operation-key`. The Python SDK requires a caller-retained
+`operation_key` on v2 and refuses omission before writing, so a lost native response cannot hide it.
+
+Addressed answers use the same route with `from.kind=answer`, `requestId`, `signals` and `output`,
+without a generic operation key. The gateway owns request resolution across handoffs, expiry,
+eligibility and the caller's winning receipt. A resolved request by itself is insufficient evidence
+that this caller's answer won. Optional explicit pins remain preconditions. Private file staging,
+runtime replacement and authenticated credential selection retain their existing contracts.
+Success receipts retain `runId`, `currentPartId` and `resumedFromPartId`; validate logical identity.
+No compatibility adapter for old clients on a v2 host is provided.
+
+### Engine and history host interfaces
+
+`RunCheckpointStore::prepared_root` is C0: after original file-input staging and startup, before the
+first node. The host retains the original admitted graph, input values, workspace and mutable-input
+bytes. Root restart admits that original definition and returns `HostedWorkspace::workspace_prepared`
+with those bytes restored; the engine skips startup and original input materialization. Startup
+may be non-idempotent. Checkpoint opt-out keeps fresh-root allocation and takes zero snapshots.
+Direct/local transports keep their existing checkout overwrite safeguards.
+
+At the settled pre-node hook, `enter_settled` receives `SettledCheckpoint` with the exact inclusive
+ledger cursor, boundary and complete durable execution seed. That prefix includes structural/control
+progress. No provider is active. The host must reuse a restored selected boundary until actual graph
+progress; importing prerequisites into another physical ledger is not progress. Private forward
+snapshots for parked parallel/map branches remain private. Storage transactions, admission,
+authentication and immutable snapshot references are host responsibilities.
+
+`native_v2_observability::history::timeline::RunHistoryTimeline` projects authenticated surviving
+ledger ranges. Each range includes private `partId`, exclusive `afterCursor`, inclusive
+`throughCursor`; these remain internal authorization/stream keys. Stamp the shared viewer's
+list/detail/pages with `historyRevision` and `ledgerRanges`. Increment the monotonic revision on
+rewind before the next execution starts. Send `event: history_revision` with
+`data: {"historyRevision":2}` on an open history stream even while that execution is queued.
+The shared viewer immediately aborts old reads, drops old buffers and invalidates saved playback,
+then reloads surviving ranges under the same run URL. The implicit queued head serves an empty,
+complete page with collecting observation at its initial cursor, so pagination can finish and live
+observation can attach before its ledger exists. Steps keeps original surviving transcripts;
+Graph projects only the surviving graph state. Profile/environment names remain recorded launch
+values. The interface adds no action buttons. V1 histories remain readable but their part links do
+not prove a canonical rewind boundary.
+
+These contracts are verified with frozen v1 and v2 fixtures. They do not imply that a deployed host
+advertises v2; tools must inspect the deployed discovery/tool schema.

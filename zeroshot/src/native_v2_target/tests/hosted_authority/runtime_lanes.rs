@@ -52,7 +52,9 @@ impl RecordingTarget {
                 let request = read_http_request(&mut stream).await;
                 let (status, body) = respond(&request, &served_origin, &mut token_index);
                 recorded.lock().assert_value().push(request);
-                write_http_response_with_status(&mut stream, status, &body).await;
+                if !status.is_empty() {
+                    write_http_response_with_status(&mut stream, status, &body).await;
+                }
             }
         });
         Self {
@@ -1394,3 +1396,6 @@ async fn launch_names_profile_requests_keep_old_hosted_targets_compatible() {
         );
     }
 }
+
+#[path = "runtime_lanes/recovery_v2.rs"]
+mod recovery_v2;

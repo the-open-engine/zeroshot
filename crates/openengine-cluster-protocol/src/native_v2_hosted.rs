@@ -5,8 +5,11 @@
 
 use serde::{Deserialize, Serialize};
 
+#[path = "native_v2_hosted/recovery.rs"]
+mod recovery;
 #[path = "native_v2_hosted/stack.rs"]
 mod stack;
+pub use recovery::*;
 pub use stack::*;
 
 #[path = "delegation.rs"]

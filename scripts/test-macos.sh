@@ -130,3 +130,11 @@ cargo test --locked --package openengine-cluster-protocol --test payload_subtypi
 cargo test --locked --package zeroshot --lib --features ui -- \
   launch_names native_v2_cli::execution::submission::profiles::tests
 cargo test --locked --package zeroshot --bin zeroshot --features ui -- launch_names
+
+# Hosted recovery v2 is fixture-backed; it does not depend on deployed Platform support.
+cargo test --locked --package zeroshot --features ui --bin zeroshot recovery_v2
+cargo test --locked --package zeroshot --features ui --lib -- \
+  native_v2_observability::history::timeline::tests \
+  native_v2_cli::tests::checkpoint_tests::sdk_observed_head_guard_remains_for_local_and_named_direct_recovery
+cargo test --locked --package zeroshot --features ui --test native_v2_hosted_recovery
+cargo test --locked --package openengine-cluster-protocol --lib native_v2_hosted::recovery::tests

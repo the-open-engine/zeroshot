@@ -29,6 +29,8 @@ mod export_workspace;
 mod failure;
 #[path = "graph_tree.rs"]
 mod graph_tree;
+#[path = "execution/hosted_recovery.rs"]
+mod hosted_recovery;
 #[path = "execution/profiles.rs"]
 mod profiles;
 #[path = "execution/reconnect.rs"]
@@ -375,6 +377,22 @@ where
     S: DetachSignal,
     W: Write,
 {
+    let recovery = context
+        .backend
+        .hosted_recovery_version(command.run.target.as_deref())
+        .await?;
+    if recovery == Some(openengine_cluster_protocol::HostedRecoveryVersion::V2) {
+        return hosted_recovery::resume(command, context, output).await;
+    }
+    if command.operation_key.is_some() {
+        return Err(NativeV2CliError::Usage(
+            "--operation-key requires hosted workspace recovery v2".into(),
+        ));
+    }
+    command.run.part_id = command.run.part_id.or(command.api_observed_part.take());
+    if recovery == Some(openengine_cluster_protocol::HostedRecoveryVersion::V1) {
+        eprintln!("Hosted recovery v1: legacy part restart and checkpoint semantics.");
+    }
     let runtime = prepare_resume_runtime(&command)?;
     if let Some(runtime) = &runtime {
         context
@@ -571,6 +589,25 @@ where
     B: NativeV2CliBackend,
     W: Write,
 {
+    if backend
+        .hosted_recovery_version(command.run.target.as_deref())
+        .await?
+        == Some(openengine_cluster_protocol::HostedRecoveryVersion::V2)
+    {
+        let result = backend
+            .hosted_checkpoints_v2(
+                command.run.target.as_deref(),
+                RunCheckpointsParams {
+                    run_id: command.run.run_id,
+                    part_id: command.run.part_id,
+                    after: command.after,
+                    limit: command.limit,
+                },
+            )
+            .await?;
+        write_json(output, &result)?;
+        return Ok(CliOutcome::Completed);
+    }
     let result = backend
         .run_checkpoints(
             command.run.target.as_deref(),

@@ -49,7 +49,6 @@ export type RunContext = Pick<RunDetail, 'profileName' | 'environmentName'> & {
   suspension?: RunSummary['suspension'];
   /** The run that took over this one, once the replay reaches the end of this run's history. */
   successor?: string;
-  partHref?: (id: string) => string;
 };
 
 /** The canvas toolbar for the Steps view. Details open in place there, so it has no inspector. */
@@ -223,7 +222,6 @@ export function StepDetail({
           request={invocation.request}
           runId={run.runId}
           context={{ ...run, waiting: run.waiting && invocation.state === 'suspended' }}
-          partHref={run.partHref}
         />
       ) : (
         hasValue(invocation.input) && (
@@ -236,15 +234,7 @@ export function StepDetail({
         <DetailSection title="Transcript" count={lines(invocation.logs.length)}>
           <Transcript logs={invocation.logs} follow={run.following} titled={false} />
         </DetailSection>
-      ) : (
-        // A person's answer has no transcript anywhere; only an agent's stays with its run.
-        invocation.imported &&
-        !invocation.request && (
-          <p className="step-note">
-            Carried over from an earlier run; its transcript stays with that run.
-          </p>
-        )
-      )}
+      ) : null}
       {/* The failure's code is already the step's decision; only a further reason is new. */}
       {failure?.reason && failure.reason !== 'declared_failure' && (
         <p className="step-failure">{humanize(failure.reason)}</p>
@@ -419,20 +409,6 @@ export function useOpenSteps(execution: string) {
     });
   const reveal = (id: string) => setOpen((previous) => new Set(previous).add(id));
   return { isOpen: (id: string) => open.has(id), toggle, reveal };
-}
-
-/** The next run an answer or resume started, linked at the end of the list. */
-export function SuccessorLink({ run }: { run: RunContext }) {
-  if (!run.successor) return null;
-  const label = `Continued in part ${run.successor}`;
-  return run.partHref ? (
-    <a className="run-handoff" href={run.partHref(run.successor)}>
-      {label}
-      <ChevronRight size={14} />
-    </a>
-  ) : (
-    <p className="run-handoff">{label}</p>
-  );
 }
 
 /** Field names in sentence case (ui/DESIGN.md): "headRevision" reads "Head revision". */

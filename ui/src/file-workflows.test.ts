@@ -183,10 +183,8 @@ test('mounted request and result views gate actions, clear authorization changes
   await mount();
   assert.equal(container.textContent, '', 'status-only viewer has no request metadata');
   await mount(access);
-  assert.match(
-    container.textContent!,
-    /Retained publication.*report.*selected-target.*physical-part/
-  );
+  assert.match(container.textContent!, /Retained publication.*report/);
+  assert.doesNotMatch(container.textContent!, /physical-part|selected-target/);
   const inspect = [...container.querySelectorAll('button')].find(
     (b) => b.textContent === 'Inspect draft'
   )!;

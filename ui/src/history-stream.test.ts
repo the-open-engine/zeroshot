@@ -346,3 +346,16 @@ test('a suspended history is ended even if stale observation metadata says activ
     false
   );
 });
+
+test('a queued rewind revision is delivered before any new execution page', async (t) => {
+  const live = channel();
+  const revisions: number[] = [];
+  const stream = setup(async () => live.response, { revision: (value) => revisions.push(value) });
+  t.after(stream.dispose);
+  await until(() => stream.states.includes('connected'));
+  live.send('event: history_revision\ndata: {"historyRevision":2}\n\n');
+  await until(() => revisions.length === 1);
+  assert.deepEqual(revisions, [2]);
+  assert.equal(stream.pages.length, 0);
+  assert.equal(stream.errors.length, 0);
+});

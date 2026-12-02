@@ -12,7 +12,7 @@ export function useReplayDefinition(
   const root = run?.runId;
   const historical =
     source.forPart && !run?.partView && part !== run?.currentPartId ? part : undefined;
-  const cache = useMemo(() => new Map<string, RunDetail>(), [source, root]);
+  const cache = useMemo(() => new Map<string, RunDetail>(), [source, root, run?.historyRevision]);
   const [, setRevision] = useState(0);
   const [failure, setFailure] = useState<{ part: string; message: string }>();
   const [retryKey, setRetry] = useState(0);

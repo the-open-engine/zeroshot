@@ -274,6 +274,33 @@ pub trait TargetControlAuthority: Send + Sync {
     ) -> Result<Stack, TargetAuthorityError> {
         stack_unavailable()
     }
+    async fn hosted_recovery_version(
+        &self,
+        _target: &TargetRecord,
+    ) -> Result<Option<openengine_cluster_protocol::HostedRecoveryVersion>, TargetAuthorityError>
+    {
+        Err(TargetAuthorityError::new(
+            "target does not advertise hosted recovery",
+        ))
+    }
+    async fn hosted_resume_v2(
+        &self,
+        _target: &TargetRecord,
+        _params: openengine_cluster_protocol::HostedRunResumeParams,
+    ) -> Result<openengine_cluster_protocol::HostedRunResumeResult, TargetAuthorityError> {
+        Err(TargetAuthorityError::new(
+            "target does not advertise hosted recovery",
+        ))
+    }
+    async fn hosted_checkpoints_v2(
+        &self,
+        _target: &TargetRecord,
+        _params: openengine_cluster_protocol::RunCheckpointsParams,
+    ) -> Result<openengine_cluster_protocol::HostedRunCheckpointsResult, TargetAuthorityError> {
+        Err(TargetAuthorityError::new(
+            "target does not advertise hosted recovery",
+        ))
+    }
     async fn hosted_run_resume(
         &self,
         _target: &TargetRecord,
