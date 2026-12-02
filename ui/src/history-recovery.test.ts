@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client';
 import type { HistoryEvent, HistoryPage, RunSummary } from './run-history';
 import type { RunHistoryReader } from './run-history-source';
 import type { HistoryObserver } from './history-stream';
+import { historyRetryDelay } from './history-response';
 import type { WorkspaceServices } from './workspace-services';
 import type { Bootstrap } from './api';
 import { ApiError } from './api';
@@ -146,6 +147,66 @@ function recoveryFixture(observation: 'complete' | 'collecting' = 'complete') {
     },
   };
   return { state, source, page, detailSignals, watchers, ranges };
+}
+
+for (const streamFailed of [false, true]) {
+  test(`revision polling retries without ${streamFailed ? 'clearing a stream error' : 'interrupting live history'}`, async (t) => {
+    stubWorker(t);
+    installBrowser(t);
+    const advancePoll = pollingTimers(t);
+    const { RunHistoryView } = await viewerModule(t);
+    const fixture = recoveryFixture();
+    fixture.state.settled = false;
+    fixture.source.retryDelay = historyRetryDelay;
+    const detail = fixture.source.detail;
+    let unavailable = false;
+    fixture.source.detail = async (id, signal) => {
+      if (unavailable)
+        throw new ApiError(503, 'temporary_unavailable', 'Temporary revision read failure');
+      return detail(id, signal);
+    };
+    const container = document.createElement('div');
+    document.body.append(container);
+    const mount = createRoot(container);
+    try {
+      await act(async () =>
+        mount.render(
+          createElement(RunHistoryView, { runId: root, source: fixture.source, workers: [] })
+        )
+      );
+      await flushEffects();
+      assert.equal(fixture.watchers.length, 1);
+      const live = fixture.watchers[0];
+      if (streamFailed) {
+        await act(async () => live.observer.error(new Error('History stream failed')));
+        await flushEffects();
+      }
+      unavailable = true;
+      await advancePoll();
+      unavailable = false;
+      await advancePoll();
+      assert.doesNotMatch(renderedText(container), /Temporary revision read failure/);
+      assert.equal(fixture.watchers.length, 1);
+      if (streamFailed) {
+        assert.match(renderedText(container), /History stream failed/);
+        assert.equal(live.signal?.aborted, true);
+      } else {
+        assert.equal(live.signal?.aborted, false);
+        const page = fixture.page(root, 6, [
+          { kind: 'node_started', reference: reference('work', '3') },
+        ]);
+        page.headCursor = `${root}@v2:7`;
+        page.partHeadCursor = 'v2:7';
+        page.complete = true;
+        await act(async () => live.observer.page(page));
+        await flushEffects();
+        assert.equal(container.querySelectorAll('[data-invocation]').length, 3);
+      }
+    } finally {
+      await act(async () => mount.unmount());
+      container.remove();
+    }
+  });
 }
 
 for (const observation of ['complete', 'collecting', 'pending'] as const) {

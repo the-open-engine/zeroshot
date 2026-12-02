@@ -315,8 +315,7 @@ function restoredRevisionChanged(
 function useHistoryRevision(
   source: RunHistoryReader,
   run: RunDetail | undefined,
-  accept: (revision: number | undefined, id: string) => void,
-  setError: (message: string) => void
+  accept: (revision: number | undefined, id: string) => void
 ) {
   const id = run && !run.example && !run.partView && run.historyRevision ? run.runId : undefined;
   const acceptLatest = useRef(accept);
@@ -336,8 +335,8 @@ function useHistoryRevision(
           () => undefined
         );
         if (!controller.signal.aborted) acceptLatest.current(detail.historyRevision, id!);
-      } catch (cause) {
-        if (!controller.signal.aborted) setError(message(cause));
+      } catch {
+        // Auxiliary reads retry without interrupting the feed or changing its own errors.
       } finally {
         if (!controller.signal.aborted) timer = setTimeout(poll, 4000);
       }
@@ -347,7 +346,7 @@ function useHistoryRevision(
       controller.abort();
       clearTimeout(timer);
     };
-  }, [id, source, setError]);
+  }, [id, source]);
 }
 
 type HistoryFeedCallbacks = {
@@ -402,7 +401,7 @@ export function useHistoryFeed(
   );
   const revision = useRef<number | undefined>(undefined);
   const isLiveRun = !!run && canFollowHistory(run);
-  useHistoryRevision(source, run, (value, id) => acceptRevision(value, id, source), setError);
+  useHistoryRevision(source, run, (value, id) => acceptRevision(value, id, source));
   async function loadHistory(
     id: string,
     dataSource: RunHistoryReader,
