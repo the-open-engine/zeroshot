@@ -21,11 +21,11 @@ pub(crate) fn write_provider_file_below(
     bytes: &[u8],
 ) -> io::Result<PathBuf> {
     one_component(name)?;
-    let visible = directories
-        .iter()
-        .fold(home.to_path_buf(), |path, directory| path.join(directory));
     #[cfg(target_os = "linux")]
     let mut staged = {
+        let visible = directories
+            .iter()
+            .fold(home.to_path_buf(), |path, directory| path.join(directory));
         fs::create_dir_all(home)?;
         let home = open_directory(home)?;
         let mut directory = home.try_clone()?;
@@ -36,10 +36,21 @@ pub(crate) fn write_provider_file_below(
     };
     #[cfg(not(target_os = "linux"))]
     let mut staged = {
-        for directory in directories {
-            one_component(directory)?;
+        fs::create_dir_all(home)?;
+        let mut directory = home.to_path_buf();
+        for child in directories {
+            one_component(child)?;
+            directory.push(child);
+            match crate::execution::platform::create_private_directory(&directory) {
+                Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(error),
+                _ => {}
+            }
+            // A link is no directory here.
+            if !fs::symlink_metadata(&directory)?.is_dir() {
+                return Err(io::Error::other("provider directory is not a directory"));
+            }
         }
-        ProviderFile::new(&visible, name)?
+        ProviderFile::new(&directory, name)?
     };
     staged.temporary.write_all(bytes)?;
     staged.publish()
