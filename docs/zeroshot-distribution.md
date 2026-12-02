@@ -30,7 +30,7 @@ The workflow publishes no alternate tag prefix, package, image, executable alias
 fallback, or compatibility artifact.
 
 The npm installer copies every managed skill to `$HOME/.agents/skills/<skill-name>` for Codex,
-GitHub Copilot, and Pi, and to `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/<skill-name>` for Claude
+GitHub Copilot, Pi, and Antigravity, and to `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/<skill-name>` for Claude
 Code. Each skill has one canonical source across hosts. These fixed user scopes are installed
 by default so agents added later need no zeroshot reinstall.
 Package updates and `zeroshot update` replace only an unchanged managed copy. An edited or

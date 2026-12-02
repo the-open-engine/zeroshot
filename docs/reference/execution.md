@@ -52,7 +52,9 @@ Network messages default to `once`, with receipt tracking by recipient node inst
 retries, fresh conversations and successors. `standing` tracks each provider conversation; a
 continued conversation retains messages kept in its saved session and a fresh conversation receives
 them again. At a tool call a message arrives as a user message of its own on Claude Code, Copilot,
-Pi and OpenCode, with hook context on Codex, or in a retained plugin notice on Hermes. A
+Pi and OpenCode, with hook context on Codex, or in a retained plugin notice on Hermes. Antigravity
+receives it as a user message before its next model call on a target, and only when the turn has
+ended on a local run. A
 conversation that holds a message is not given it again in either mode. Both modes preserve sender
 exclusion. Human broadcast steering keeps its standing default and instruction precedence. Peer
 messages remain attributed context under authored instructions.

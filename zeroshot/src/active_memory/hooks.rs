@@ -110,6 +110,9 @@ pub(crate) enum SteerRoute {
     /// To the adapter, which writes them into the conversation and confirms each with
     /// `ActiveMemoryHooks::steer_shown`.
     Adapter(tokio::sync::mpsc::UnboundedSender<String>),
+    /// Held by the adapter from its tool calls until the harness's hook before the next model
+    /// call takes them (Antigravity). That hand-over shows the steers.
+    NextCall(Arc<NextCall>),
 }
 
 impl SteerRoute {
@@ -117,7 +120,62 @@ impl SteerRoute {
         match self {
             Self::HookContext => SteerCarrier::HookContext,
             Self::Extension { stored: true } => SteerCarrier::StoredMessage,
-            Self::Extension { stored: false } | Self::Adapter(_) => SteerCarrier::ShownMessage,
+            Self::Extension { stored: false } | Self::Adapter(_) | Self::NextCall(_) => {
+                SteerCarrier::ShownMessage
+            }
+        }
+    }
+}
+
+/// Steer messages and memory context selected at a turn's tool calls, waiting for its next model
+/// call. The adapter sends on whatever no model call took once the turn has ended.
+#[derive(Default)]
+pub(crate) struct NextCall(std::sync::Mutex<Waiting>);
+
+#[derive(Default)]
+pub(crate) struct Waiting {
+    /// The conversation whose model calls take them. A native subagent's own take nothing.
+    conversation: Option<String>,
+    pub(crate) steers: Vec<String>,
+    pub(crate) context: Vec<String>,
+}
+
+impl NextCall {
+    pub(crate) fn hold(&self, query: &HookQuery, delivery: HookDelivery) {
+        if let Ok(mut waiting) = self.0.lock() {
+            waiting.conversation.clone_from(&query.native_session_id);
+            waiting
+                .steers
+                .extend(Some(delivery.steer).filter(|s| !s.is_empty()));
+            waiting
+                .context
+                .extend(Some(delivery.context).filter(|c| !c.is_empty()));
+        }
+    }
+
+    /// What waits for a model call of `conversation`, or all of it once the turn has ended.
+    pub(crate) fn take(&self, conversation: Option<&str>) -> Waiting {
+        match self.0.lock() {
+            Ok(mut waiting)
+                if conversation.is_none_or(|id| waiting.conversation.as_deref() == Some(id)) =>
+            {
+                Waiting {
+                    conversation: waiting.conversation.clone(),
+                    steers: std::mem::take(&mut waiting.steers),
+                    context: std::mem::take(&mut waiting.context),
+                }
+            }
+            _ => Waiting::default(),
+        }
+    }
+
+    /// Puts back what a model call did not take, ahead of anything selected since.
+    pub(super) fn restore(&self, mut taken: Waiting) {
+        if let Ok(mut waiting) = self.0.lock() {
+            taken.steers.append(&mut waiting.steers);
+            taken.context.append(&mut waiting.context);
+            waiting.steers = taken.steers;
+            waiting.context = taken.context;
         }
     }
 }

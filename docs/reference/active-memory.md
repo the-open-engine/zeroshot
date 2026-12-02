@@ -132,6 +132,10 @@ Repository cards arrive at a matching tool call through the harness's own mechan
   extensions remain disabled.
 - OpenCode uses a product-owned plugin that stores cards as a session message.
 - Hermes appends a retained plugin notice to the tool message while preserving the raw tool result.
+- Antigravity on a target receives the cards of the tool calls since its last model call as a
+  system message before the next one. A local run installs no hook in the user's home, so a
+  turn's cards arrive as one message once the turn has ended, and Antigravity reads them in a
+  further turn.
 
 Context guides subsequent model decisions. It cannot revise a tool call already issued, so reads
 and searches provide the most useful early triggers. Managed policy or disabled native hooks can

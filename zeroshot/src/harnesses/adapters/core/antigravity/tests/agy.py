@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
 """A scripted `agy` with stream-json on both pipes. `plan.json` in the working directory lists,
-per launch, the events answering each stdin line; every launch is recorded in `launches.jsonl`."""
+per launch, the events answering each stdin line, and the environment and home files to record;
+every launch is recorded in `launches.jsonl`."""
 import json, os, pathlib, sys
 
 record = pathlib.Path('launches.jsonl')
 launches = record.read_text().splitlines() if record.exists() else []
 plan = json.loads(pathlib.Path('plan.json').read_text())[len(launches)]
+home = pathlib.Path(os.environ.get('HOME', '.'))
 launch = {'argv': sys.argv[1:], 'stdin': [],
-          'env': {name: os.environ.get(name) for name in plan.get('env', [])}}
+          'env': {name: os.environ.get(name) for name in plan.get('env', [])},
+          'home': {name: (home / name).read_text() if (home / name).exists() else None
+                   for name in plan.get('home', [])}}
 for turn in plan['turns']:
     # Like the real CLI: one message per line, and stdin stays open between turns.
     line = sys.stdin.readline()

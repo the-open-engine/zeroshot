@@ -4,7 +4,7 @@ zeroshot is the open-source engine for building software factories for coding ag
 orchestrates coding agents through implementation, independent code review, testing, repair
 and delivery. Define your team's development and QA process as a reusable multi-agent graph;
 the engine enforces its transitions and retry limits. It works with Codex, Claude Code,
-GitHub Copilot and Pi.
+GitHub Copilot, Pi and Antigravity.
 
 This package is the installer for the canonical `zeroshot` executable and agent skills. The package selects the release
 archive for the current Node platform and architecture, verifies it against that release's
@@ -17,7 +17,7 @@ The product site is [zeroshot.sh](https://zeroshot.sh/?utm_source=npm&utm_medium
 
 The `zeroshot`, `zeroshot-memory-init`, `zeroshot-graph-design`, and `zeroshot-plan` managed skills
 share one source each across hosts.
-They install for Codex, GitHub Copilot, and Pi at `$HOME/.agents/skills/<name>/SKILL.md`, and for
+They install for Codex, GitHub Copilot, Pi, and Antigravity at `$HOME/.agents/skills/<name>/SKILL.md`, and for
 Claude Code at `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/<name>/SKILL.md`. Reinstalling updates an unchanged
 managed copy. A conflicting or edited skill is preserved; installation fails with the exact path so
 the conflict cannot pass unnoticed.

@@ -33,7 +33,7 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
 - The npm package is `@the-open-engine-company/zeroshot`.
 - That package owns the canonical `zeroshot`, `zeroshot-memory-init`, `zeroshot-graph-design`, and
   `zeroshot-plan` skills and installs managed copies for Codex, GitHub Copilot, Pi, and Claude Code
-  at their user scopes. Do not fork skills by host.
+  at their user scopes; Antigravity reads the same `~/.agents/skills` copies. Do not fork skills by host.
   `ZEROSHOT_SKIP_SKILLS=1` opts out of all user-scope skill handling in npm postinstall and
   `zeroshot update`; only the exact value `1` enables it. Executables still install/update, existing
   skills stay untouched, and updates skip skill downloads. Keep default managed-copy protections
@@ -111,14 +111,16 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   and does not count against them. A steer is the operator's own words and is never placed
   inside a tool result, which a model may refuse to follow. At a tool call it travels as a user
   message through the harness's message channel where one exists (`SteerCarrier`): Claude Code's
-  and Antigravity's stream-json stdin, Copilot's `session.send` in `immediate` mode, Pi's steering
-  queue and a stored OpenCode session message; Codex and Hermes take it inside hook context. A
+  stream-json stdin, Antigravity's hook before its next model call (stream-json stdin on local
+  runs), Copilot's `session.send` in `immediate` mode, Pi's steering queue and a stored OpenCode
+  session message; Codex and Hermes take it inside hook context. A
   steer sent as a
   message is framed in its sender's first person and repeats the request to follow it after the
   text: the descriptive frame of prompts and hook context reads there as quoted material, which
   a small model dismisses. A message is receipted
-  when the harness shows it in the conversation (OpenCode: when it is stored), not when a hook
-  returned. A message that is never shown carries no receipt, and its steers are due again in
+  when the harness shows it in the conversation (OpenCode: when it is stored; Antigravity's hook:
+  when it hands the message to a model call), not when a hook returned. A message that is never
+  shown carries no receipt, and its steers are due again in
   that conversation's next prompt. A message that was shown is part of the conversation: its
   steers are not delivered to that conversation again, whether or not the model followed them,
   and the snapshot keeps the receipt. One tool call hands over at most 1 MiB of steers; later ones
@@ -128,8 +130,9 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   If sent steers remain unacknowledged after a result, stdin closes after a 60-second grace period
   so a missing replay acknowledgement cannot keep the turn alive indefinitely. Delivery stays
   unconfirmed: those steers have no receipts and remain due for a later prompt.
-  A tool-call memory lesson is a session entry on Pi, a stored message on OpenCode, a user message
-  on Antigravity, and hook context elsewhere. There is no cumulative conversation/run budget.
+  A tool-call memory lesson is a session entry on Pi, a stored message on OpenCode, a system
+  message of Antigravity's hook (a user message on its local runs), and hook context elsewhere.
+  There is no cumulative conversation/run budget.
   ID/revision deduplication persists for each provider conversation,
   including compaction; new conversations and conversations continued in a successor receive fresh
   memory delivery sets. Copilot writes no hook context to its session, so there a tool-call
@@ -1070,12 +1073,19 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   node session with `--conversation`. Its one lane is `google`: local runs keep the native sign-in
   and settings, and a declared `GEMINI_API_KEY` selects the Gemini API through the session-only
   `--settings` key `modelProvider`, joined with a caller's inline settings object and never
-  written to `~/.gemini`. Antigravity loads hooks only from user and project configuration, and a
-  directory added with `--add-dir` contributes its own hooks and can become the working directory
-  of its commands, so the adapter installs no hook and reserves `--add-dir`. It reads tool calls
-  from the event stream and writes a steer, or the tool-call lessons of a turn as one message, to
-  stdin. Antigravity takes a message when the turn in progress ends, as a further turn; the last
-  result of the process is the answer. A native subagent reports neither its tool calls nor its
+  written to `~/.gemini`. Antigravity loads hooks only from its home and project configuration, and
+  a directory added with `--add-dir` contributes its own hooks and can become the working
+  directory of its commands, so the adapter reserves `--add-dir`. It reads tool calls from the
+  event stream and holds the steers and lessons they select (`SteerRoute::NextCall`). In a home
+  of the run's own (contained and hosted targets) it writes `~/.gemini/config/hooks.json`, whose
+  `PreInvocation` hook calls the shared callback helper before every model call: it hands that
+  call what the same conversation's tool calls selected, lessons as one system message and each
+  steer as a user message, so a native subagent's calls take nothing. Local runs write nothing
+  into the user's home or workspace. What no model call took, on any run, goes to stdin when the
+  turn ends, the lessons as one message; Antigravity takes a stdin message only when the turn in
+  progress ends, as a further turn, and the last result of the process is the answer. The helper
+  reads an event up to 1 MiB because Antigravity's repeats the latest user message, and forwards
+  only the conversation ID. A native subagent reports neither its tool calls nor its
   usage, so its turn's total is incomplete. A turn that ends at a call Antigravity denied fails
   without another attempt. `--settings` and `--dangerously-skip-permissions` outrank saved
   settings, so the local permission default reads the user's `settings.json` and grants

@@ -558,8 +558,9 @@ With the default standing mode, every eligible agent conversation, including rev
 at its next tool call or in its next prompt, whichever comes first. It cannot revise a tool call
 already issued. At a tool call the steer arrives as a user message of its own on Claude Code,
 Copilot, Pi and OpenCode: the harness hands it to the model after the tool call in progress and
-keeps it in the conversation. Antigravity takes the message when the turn in progress has ended
-and answers it in a further turn. Codex receives the steer with native hook context. Hermes
+keeps it in the conversation. Antigravity on a target receives it the same way, before its next
+model call; on a local run Antigravity takes the message only when the turn in progress has
+ended and answers it in a further turn. Codex receives the steer with native hook context. Hermes
 appends it as a plugin notice to the retained tool message. A steer of any permitted size arrives
 whole. On Claude Code, a message sent while a subagent works reaches the node's own conversation when
 the subagent returns. A message the harness never shows in the conversation is not counted as

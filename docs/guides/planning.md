@@ -13,7 +13,7 @@ the plan and its verifiers judge the result against the criteria.
 
 ## Plan with your coding agent
 
-The npm package installs the `zeroshot-plan` skill for Codex, GitHub Copilot, Pi and Claude Code
+The npm package installs the `zeroshot-plan` skill for Codex, GitHub Copilot, Pi, Antigravity and Claude Code
 next to the `zeroshot` skill (see [Install](../getting-started/install.md)). Ask your agent to plan
 a change with zeroshot, for example "plan this with zeroshot" or `/zeroshot-plan`, and it:
 
