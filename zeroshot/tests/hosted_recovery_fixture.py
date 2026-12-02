@@ -291,6 +291,29 @@ async def sdk_v1_key_refusal(fixture):
         os.environ.update(previous)
 
 
+async def sdk_v2_serial_refusal(fixture):
+    previous = os.environ.copy()
+    os.environ.update(fixture.env)
+    fixture.requesting = True
+    try:
+        async with Client(target=HostedTarget("fixture")) as client:
+            run = client.get_run("logical")
+            await run.status()
+            for pin in (None, fixture.head):
+                before = len(fixture.requests)
+                try:
+                    await run.answer({"signals": {"decision": "approved"}, "output": {}}, part_id=pin)
+                except InvalidRequestError as error:
+                    assert "hosted v2 answers require requestId" in str(error)
+                else:
+                    raise AssertionError("hosted v2 guessed a serial request identity")
+                assert not any(path.endswith("/resume") for _, path, _ in fixture.requests[before:])
+    finally:
+        fixture.requesting = False
+        os.environ.clear()
+        os.environ.update(previous)
+
+
 async def sdk_legacy_observed_guards(fixture):
     previous = os.environ.copy()
     os.environ.update(fixture.env)
@@ -413,6 +436,15 @@ for version in ("v1", "v2"):
             assert post["partId"] == "private-old" and "successorPartId" in post
             assert "operationKey" not in post
         else:
+            fixture.requesting = True
+            answer = Path(fixture.temp.name) / "serial-answer.json"
+            answer.write_text(json.dumps({"signals": {"decision": "approved"}, "output": {}}))
+            for pin in ((), ("--part", fixture.head)):
+                before = len(fixture.requests)
+                refused = fixture.cli("answer", "logical", *pin, "--input", str(answer), success=False)
+                assert b"hosted v2 answers require requestId" in refused.stderr
+                assert not any(path.endswith("/resume") for _, path, _ in fixture.requests[before:])
+            asyncio.run(sdk_v2_serial_refusal(fixture))
             args = (
                 "resume",
                 "logical",

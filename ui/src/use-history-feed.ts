@@ -38,6 +38,10 @@ function pageRecordCount(page: HistoryPage) {
   return page.events.length + (page.imports?.length ?? 0) + (page.omittedCursors?.length ?? 0);
 }
 
+function hasHistoryBatchRoom(count: number, bytes: number) {
+  return count < 5000 && bytes < 8 * 1024 * 1024;
+}
+
 function samePart(detail: RunDetail, page: HistoryPage) {
   return (
     detail.partView &&
@@ -396,7 +400,7 @@ export function useHistoryFeed(
       if (controller.signal.aborted || generation !== loadGeneration.current) return;
       setHistoryPending(false);
       const incomingRevision = readHistoryRevision(detail.historyRevision);
-      revision.current = incomingRevision;
+      if (acceptRevision(incomingRevision, id, dataSource)) return;
       if (historyRevisionChanged(callbacks.restore?.historyRevision, incomingRevision)) {
         invalidated = true;
         restoreCursor.current = undefined;
@@ -420,7 +424,7 @@ export function useHistoryFeed(
       let count = 0,
         bytes = 0,
         complete = false;
-      while (!complete && count < 5000 && bytes < 8 * 1024 * 1024) {
+      while (!complete && hasHistoryBatchRoom(count, bytes)) {
         const page =
           initialPage ??
           (await readHistoryWhenReady(
@@ -560,7 +564,7 @@ export function useHistoryFeed(
           if (page.complete && page.finished) finishRun(id, collected, page);
           if (page.complete && observationEnded(page.observation, page.finished === true)) {
             setConnection('idle');
-          } else if (count >= 5000 || bytes >= 8 * 1024 * 1024) {
+          } else if (!hasHistoryBatchRoom(count, bytes)) {
             controller.abort();
             setConnection('limited');
           }

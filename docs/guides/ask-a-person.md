@@ -10,8 +10,10 @@ and suspends. Answering a question on a suspended run starts a successor on the 
 Further answers can advance their branches while that successor is running.
 
 Use the request ID when answering a running graph or choosing among several open questions,
-including repeated instances of one map node. For a suspended graph with a single request,
-the existing `zeroshot answer RUN_ID --input answer.json` command still works.
+including repeated instances of one map node. Hosted recovery v2 always requires `--request-id`;
+the gateway resolves that exact request across execution handoffs. For a suspended graph with a
+single request, local/direct targets and hosted v1 also accept
+`zeroshot answer RUN_ID --input answer.json` with the existing observed-part guard.
 
 ```sh
 zeroshot inbox list

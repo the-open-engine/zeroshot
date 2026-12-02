@@ -1157,7 +1157,7 @@ pub use convert::parse_native_v2_args;
 
 #[derive(Debug, Args)]
 struct RunAnswerArgs {
-    /// Select a pending request by its inbox or vector ID.
+    /// Select a pending request by its inbox or vector ID. Required on hosted recovery v2.
     #[arg(long, value_name = "ID")]
     request_id: Option<String>,
     #[command(flatten)]

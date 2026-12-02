@@ -17,6 +17,7 @@ import {
   clickButton,
   flushEffects,
   installBrowser,
+  loadMoreHistory,
   renderedText,
   showGraph,
   stubWorker,
@@ -194,7 +195,8 @@ async function renderViewer(
   t: TestContext,
   source: RunHistoryReader,
   runId = root,
-  embedded = false
+  embedded = false,
+  viewKey?: string
 ) {
   stubWorker(t);
   installBrowser(t);
@@ -204,7 +206,7 @@ async function renderViewer(
   document.body.append(container);
   const mount = createRoot(container);
   await act(async () =>
-    mount.render(createElement(RunHistoryView, { runId, source, workers: [], embedded }))
+    mount.render(createElement(RunHistoryView, { runId, source, workers: [], embedded, viewKey }))
   );
   await flushEffects();
   return {
@@ -223,6 +225,98 @@ function deferred<T>() {
   });
   return { promise, resolve };
 }
+
+test('loading another bounded batch detects a rewind in detail before using its removed cursor', async (t) => {
+  const key = 'bounded-rewind-view';
+  const oldEvents: HistoryEvent['event'][] = [
+    { kind: 'node_started', reference: ref(root, 'work', '1') },
+    { kind: 'safe_log', execution: '1', line: 'surviving transcript' },
+    {
+      kind: 'node_completed',
+      completion: { reference: ref(root, 'work', '1'), outcome: { status: 'succeeded' } },
+    },
+    { kind: 'node_started', reference: ref(root, 'later', '2') },
+    { kind: 'safe_log', execution: '2', line: 'discarded transcript' },
+    ...Array.from({ length: 6000 }, (): HistoryEvent['event'] => ({
+      kind: 'safe_log',
+      execution: '2',
+      line: 'discarded buffer',
+    })),
+  ];
+  let rewound = false;
+  let oldReads = 0;
+  let watches = 0;
+  const newReads: (string | undefined)[] = [];
+  const heldPage = deferred<HistoryPage>();
+  const remaining = [{ partId: root, afterCursor: 'v2:0', throughCursor: 'v2:3' }];
+  const kept = page(root, child, 0, oldEvents.slice(0, 3), 0);
+  Object.assign(kept, { historyRevision: 2, ledgerRanges: remaining });
+  const empty = page(child, child, 0, [], 0);
+  Object.assign(empty, { historyRevision: 2, ledgerRanges: remaining });
+  const source: RunHistoryReader = {
+    detail: async () => ({
+      ...definition(rewound ? child : root, rewound ? 'pending' : 'finished'),
+      historyRevision: rewound ? 2 : 1,
+    }),
+    async page(_, after) {
+      if (rewound) {
+        newReads.push(after);
+        if (after === `${root}@v2:0`) return heldPage.promise;
+        assert.equal(after, `${child}@v2:0`, 'a removed cursor cannot be reused');
+        return empty;
+      }
+      oldReads++;
+      const offset = Number(after?.split('v2:')[1] ?? 0);
+      return {
+        ...page(root, root, offset, oldEvents.slice(offset, offset + 250), oldEvents.length),
+        historyRevision: 1,
+      };
+    },
+    watch() {
+      watches++;
+      return () => {};
+    },
+  };
+  const { container, close } = await renderViewer(t, source, root, false, key);
+  const url = window.location.href;
+  try {
+    assert.equal(oldReads, 20, 'the first batch stops at the replay limit');
+    assert.equal(watches, 0);
+    const later = container.querySelectorAll<HTMLButtonElement>(
+      '[data-invocation] .story-step-head'
+    )[1];
+    await act(async () => later.click());
+    assert.match(renderedText(container), /discarded buffer/);
+    const saved = () => JSON.parse(window.sessionStorage.getItem(key)!);
+    assert.equal(saved().selected, 'later');
+    assert.ok(saved().execution);
+    rewound = true;
+    await loadMoreHistory(container);
+    await flushEffects();
+    assert.equal(newReads[0], `${root}@v2:0`, 'detail revision restarts the timeline');
+    assert.doesNotMatch(renderedText(container), /discarded transcript|discarded buffer/);
+    await act(async () => heldPage.resolve(kept));
+    await flushEffects();
+    assert.deepEqual(newReads, [`${root}@v2:0`, `${child}@v2:0`]);
+    assert.equal(container.querySelectorAll('[data-invocation]').length, 1);
+    const first = container.querySelector<HTMLButtonElement>('[data-invocation] .story-step-head')!;
+    await act(async () => first.click());
+    assert.match(renderedText(container), /surviving transcript/);
+    assert.equal(saved().historyRevision, 2);
+    assert.notEqual(saved().selected, 'later');
+    assert.equal(watches, 1, 'the queued head can attach its live subscription');
+    assert.equal(window.location.href, url);
+    assert.doesNotMatch(renderedText(container), new RegExp(`${root}|${child}|@v2:`));
+    await showGraph(container);
+    assert.equal(
+      container.querySelector('[aria-label="Later"]')?.classList.contains('state-idle'),
+      true
+    );
+  } finally {
+    heldPage.resolve(kept);
+    await close();
+  }
+});
 
 test('cold open replays retained steps while the head is queued and preserves a pinned graph on arrival', async (t) => {
   const pending = () =>

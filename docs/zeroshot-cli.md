@@ -1837,7 +1837,7 @@ Arguments:
 
 Options:
       --request-id <ID>
-          Select a pending request by its inbox or vector ID
+          Select a pending request by its inbox or vector ID. Required on hosted recovery v2
 
       --part <PART_ID>
           Select the exact run part for inspection, or the expected current part for a control

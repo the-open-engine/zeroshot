@@ -212,8 +212,9 @@ Keep `Run.id` through answers, resumes, and retries. `await run.status()` report
 events report the part that produced them. A logical watch follows part changes. Waiting raises
 `RunSuspendedError` when the current part suspends. To answer the exact question you displayed,
 use `question = await run.request()` and `await run.answer(answer, request_id=question.request_id)`.
-The returned handle keeps the logical ID and records the new current part. Serial answers retain
-the last observed head guard, so a delayed answer cannot answer a later question.
+The returned handle keeps the logical ID and records the new current part. Hosted v2 requires
+`request_id`. Local/direct targets and hosted v1 also support serial answers, retaining the last
+observed head guard so a delayed answer cannot answer a later question.
 
 Hosted recovery discovers v1/v2 before selecting a physical execution. On v2, `await run.resume(operation_key="my-recovery")`
 uses server selection; `from_checkpoint="C1"` rewinds and `restart=True` restores the original

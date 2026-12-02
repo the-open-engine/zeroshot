@@ -1186,7 +1186,8 @@ class Run:
         Args:
             part_id: Require this part to be current. An addressed answer on a logical run
                 follows the request across parts. A serial answer guards the observed part.
-            request_id: Select the waiting branch by its inbox request ID.
+            request_id: Required on hosted v2; select the exact request across handoffs.
+                Local/direct targets and hosted v1 also accept a guarded serial answer without it.
             answer: Complete verifier result with signals and output matching the request.
 
         Returns:
