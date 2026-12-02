@@ -78,13 +78,13 @@ private upload retry its original handle.
 
 ## Graph outputs and cleanup
 
-Declare `artifacts` on a human request or graph success to expose current workspace paths. A
-managed host captures bytes before the request or successful result becomes visible and before
-workspace cleanup. Each selected folder keeps its name and complete layout. Publishing the same
-path at a later breakpoint captures its then-current contents. Retrying one breakpoint recovers
-its original committed receipt, including after a controller restart. The complete receipt must
-fit the existing run-record and response limits. An oversized set fails before its managed bytes
-or names are committed.
+Declare `artifacts` on a human request or graph success to expose current workspace paths, or a
+filepath value that came from a run input or an answer. A managed host captures bytes before the
+request or successful result becomes visible and before workspace cleanup. Each selected folder
+keeps its name and complete layout. Publishing the same path at a later breakpoint captures its
+then-current contents. Retrying one breakpoint recovers its original committed receipt, including
+after a controller restart. The complete receipt must fit the existing run-record and response
+limits. An oversized set fails before its managed bytes or names are committed.
 
 Final references appear in result `metadata.artifacts`. Request attachments appear on the
 request-authorized inbox view; ordinary status and vector views omit them. Hosts apply request-read
@@ -93,7 +93,9 @@ delivery receipts are independent of file publication.
 
 Local in-place runs return `{ "kind": "local", "root": "...", "path": "..." }` references into the
 recorded working folder. They read current contents, become unavailable when removed and recheck
-confinement when opened. Their bytes never enter managed storage or the virtual runs tree.
+confinement when opened. Their bytes never enter managed storage or the virtual runs tree. Input
+and answer files are private copies released with the run, so those artifacts are captured into
+local managed storage instead.
 
 Managed publications become eligible for explicit cleanup 60 days after publication. Time,
 reads and startup do not remove them: until cleanup, they remain listable, downloadable and usable

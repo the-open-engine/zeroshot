@@ -24,7 +24,7 @@ fn address_of(files: &PublishedFiles) -> FileAddress {
     };
     address.clone()
 }
-fn read_member(
+pub(super) fn read_member(
     disk: &DiskFileStore,
     access: &FileAccess<'_>,
     address: FileAddress,
@@ -70,6 +70,7 @@ fn request_and_final_capture_distinct_complete_trees_and_replay_after_workspace_
             &crate::native_v2_files::publication::FilePublication {
                 owner: request_owner.clone(),
                 paths: paths(),
+                inputs: Vec::new(),
                 now: now(1),
                 cancellation: cancellation.clone(),
                 preflight: Arc::new(|_| Ok(())),
@@ -87,6 +88,7 @@ fn request_and_final_capture_distinct_complete_trees_and_replay_after_workspace_
             &crate::native_v2_files::publication::FilePublication {
                 owner: final_owner,
                 paths: paths(),
+                inputs: Vec::new(),
                 now: now(2),
                 cancellation: cancellation.clone(),
                 preflight: Arc::new(|_| Ok(())),
@@ -123,6 +125,7 @@ fn request_and_final_capture_distinct_complete_trees_and_replay_after_workspace_
             &crate::native_v2_files::publication::FilePublication {
                 owner: request_owner,
                 paths: paths(),
+                inputs: Vec::new(),
                 now: now(3),
                 cancellation: cancellation.clone(),
                 preflight: Arc::new(|_| Ok(())),
@@ -156,6 +159,7 @@ async fn local_publication_refuses_redirection_of_the_recorded_working_root() {
     std::fs::write(sibling.join("report"), b"outside").unwrap();
     let publisher = LocalFilePublisher {
         workspace: workspace.clone(),
+        inputs: None,
     };
     let (_sender, signal) = tokio::sync::watch::channel(false);
     let publication = || crate::native_v2_files::publication::FilePublication {
@@ -163,6 +167,7 @@ async fn local_publication_refuses_redirection_of_the_recorded_working_root() {
             run_id: pin().run_id,
         },
         paths: paths(),
+        inputs: Vec::new(),
         now: now(1),
         cancellation: DriverCancellation::new(signal.clone()),
         preflight: Arc::new(|_| Ok(())),
@@ -281,6 +286,7 @@ fn retention_is_explicit_and_pins_outlive_atomic_publication_cleanup() {
             &crate::native_v2_files::publication::FilePublication {
                 owner: owner.clone(),
                 paths: paths(),
+                inputs: Vec::new(),
                 now: now(1),
                 cancellation: cancellation.clone(),
                 preflight: Arc::new(|_| Ok(())),
@@ -357,6 +363,7 @@ fn retention_is_explicit_and_pins_outlive_atomic_publication_cleanup() {
             &crate::native_v2_files::publication::FilePublication {
                 owner,
                 paths: paths(),
+                inputs: Vec::new(),
                 now: now(DAYS_60 + 2),
                 cancellation: cancellation.clone(),
                 preflight: Arc::new(|_| Ok(())),
@@ -411,6 +418,7 @@ fn required_set_failure_and_cancellation_publish_no_partial_names() {
             &crate::native_v2_files::publication::FilePublication {
                 owner: owner.clone(),
                 paths: selected.clone(),
+                inputs: Vec::new(),
                 now: now(1),
                 cancellation: cancellation.clone(),
                 preflight: Arc::new(|_| Ok(())),
@@ -430,6 +438,7 @@ fn required_set_failure_and_cancellation_publish_no_partial_names() {
             &crate::native_v2_files::publication::FilePublication {
                 owner: owner.clone(),
                 paths: paths(),
+                inputs: Vec::new(),
                 now: now(1),
                 cancellation: cancellation.clone(),
                 preflight: Arc::new(|_| Ok(())),
@@ -458,6 +467,7 @@ fn required_set_failure_and_cancellation_publish_no_partial_names() {
             &crate::native_v2_files::publication::FilePublication {
                 owner,
                 paths: paths(),
+                inputs: Vec::new(),
                 now: now(1),
                 cancellation: cancellation.clone(),
                 preflight: Arc::new(|_| Ok(())),
@@ -476,6 +486,7 @@ async fn local_references_remain_live_confined_and_outside_managed_storage() {
     std::fs::write(temp.path().join("sibling"), b"private").unwrap();
     let publisher = LocalFilePublisher {
         workspace: workspace.clone(),
+        inputs: None,
     };
     let (_sender, signal) = tokio::sync::watch::channel(false);
     let cancellation = DriverCancellation::new(signal);
@@ -486,6 +497,7 @@ async fn local_references_remain_live_confined_and_outside_managed_storage() {
                 request: operation("question"),
             },
             paths: paths(),
+            inputs: Vec::new(),
             now: now(1),
             cancellation: cancellation.clone(),
             preflight: Arc::new(|_| Ok(())),
@@ -498,6 +510,7 @@ async fn local_references_remain_live_confined_and_outside_managed_storage() {
                 run_id: pin().run_id,
             },
             paths: paths(),
+            inputs: Vec::new(),
             now: now(2),
             cancellation: cancellation.clone(),
             preflight: Arc::new(|_| Ok(())),
@@ -523,6 +536,7 @@ async fn local_references_remain_live_confined_and_outside_managed_storage() {
                 FieldName::new("root").unwrap(),
                 workspace.to_str().unwrap().to_owned(),
             )]),
+            inputs: Vec::new(),
             now: now(2),
             cancellation: cancellation.clone(),
             preflight: Arc::new(|_| Ok(())),
@@ -546,6 +560,7 @@ async fn local_references_remain_live_confined_and_outside_managed_storage() {
                     run_id: pin().run_id
                 },
                 paths: sibling,
+                inputs: Vec::new(),
                 now: now(3),
                 cancellation,
                 preflight: Arc::new(|_| Ok(())),
@@ -610,6 +625,7 @@ fn request_and_final_access_are_independent_and_cleanup_preserves_pending_work()
                     request: operation("request"),
                 },
                 paths: paths(),
+                inputs: Vec::new(),
                 now: now(1),
                 cancellation: cancellation.clone(),
                 preflight: Arc::new(|_| Ok(())),
@@ -625,6 +641,7 @@ fn request_and_final_access_are_independent_and_cleanup_preserves_pending_work()
                     run_id: RunId::new("final-run"),
                 },
                 paths: paths(),
+                inputs: Vec::new(),
                 now: now(2),
                 cancellation: cancellation.clone(),
                 preflight: Arc::new(|_| Ok(())),
@@ -794,6 +811,7 @@ fn interrupted_second_tree_never_exposes_the_first_and_the_same_identity_can_ret
                 &crate::native_v2_files::publication::FilePublication {
                     owner: owner.clone(),
                     paths: selected.clone(),
+                    inputs: Vec::new(),
                     now: now(1),
                     cancellation: cancellation.clone(),
                     preflight: Arc::new(|_| Ok(())),
@@ -833,6 +851,7 @@ fn interrupted_second_tree_never_exposes_the_first_and_the_same_identity_can_ret
             &crate::native_v2_files::publication::FilePublication {
                 owner: owner.clone(),
                 paths: selected.clone(),
+                inputs: Vec::new(),
                 now: now(2),
                 cancellation: cancellation.clone(),
                 preflight: Arc::new(|_| Ok(())),
@@ -858,6 +877,7 @@ fn interrupted_second_tree_never_exposes_the_first_and_the_same_identity_can_ret
             &crate::native_v2_files::publication::FilePublication {
                 owner,
                 paths: selected.clone(),
+                inputs: Vec::new(),
                 now: now(2),
                 cancellation: cancellation.clone(),
                 preflight: Arc::new(|_| Ok(())),
@@ -888,6 +908,7 @@ fn interrupted_second_tree_never_exposes_the_first_and_the_same_identity_can_ret
                     run_id: pin().run_id,
                 },
                 paths: selected,
+                inputs: Vec::new(),
                 now: now(3),
                 cancellation,
                 preflight: Arc::new(|_| Ok(())),

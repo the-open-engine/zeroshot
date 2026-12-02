@@ -40,12 +40,10 @@ impl DiskFileStore {
         let paths = selected
             .iter()
             .map(|(field, path)| {
-                let resolved = super::super::workspace_path(workspace, path).map_err(|error| {
-                    std::io::Error::new(
-                        error.kind(),
-                        format!("artifacts.{} path {path:?}: {error}", field.as_str()),
-                    )
-                })?;
+                let resolved = super::super::filepath_source(workspace, &request.inputs, path)
+                    .map_err(|error| {
+                        super::super::publication::artifact_error(field, path, error)
+                    })?;
                 Ok((field, resolved))
             })
             .collect::<Result<Vec<_>>>()?;

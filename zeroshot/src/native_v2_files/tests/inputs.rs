@@ -610,6 +610,7 @@ fn accepted_published_folder_survives_its_source_retention_boundary() {
                     run_id: RunId::new("publisher"),
                 },
                 paths: [(FieldName::new("folder").assert_value(), "folder".into())].into(),
+                inputs: Vec::new(),
                 now: UnixTimestampMillis::new(1).assert_value(),
                 cancellation: crate::execution::driver::DriverCancellation::new(
                     tokio::sync::watch::channel(false).1,

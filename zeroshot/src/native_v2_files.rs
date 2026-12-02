@@ -21,8 +21,7 @@ mod transfer;
 mod workspaces;
 pub use workspaces::{WorkspaceFiles, FreezeWorkspace};
 mod workspace;
-pub use workspace::workspace_path;
-pub(crate) use workspace::local_workspace_path as input_workspace_path;
+pub use workspace::{filepath_source, workspace_path};
 pub use disk::DiskFileStore;
 pub use transfer::{pack, unpack, validate_transfer};
 

@@ -303,8 +303,34 @@ fn local_file_publisher(
     } else {
         Ok(Arc::new(LocalFilePublisher {
             workspace: workspace.to_owned(),
+            inputs: local_input_store(admitted, storage)?,
         }))
     }
+}
+
+/// In-place runs capture only files under input roots, which exist only beside a file store.
+fn local_input_store(
+    admitted: &crate::native_v2_contract::AdmittedRun,
+    storage: &Path,
+) -> Result<
+    Option<crate::native_v2_files::publication::InputPublicationStore>,
+    crate::native_v2_local::LocalCompositionError,
+> {
+    use crate::native_v2_local::LocalCompositionError;
+
+    let Some(state) = storage.parent().and_then(Path::parent) else {
+        return Ok(None);
+    };
+    let live = crate::native_v2_request::has_live_file_answers(&admitted.graph.root);
+    if crate::native_v2_cli::files::run_input_files(state, live)
+        .map_err(|_| LocalCompositionError::Storage)?
+        .is_none()
+    {
+        return Ok(None);
+    }
+    let (store, identity, _) = crate::native_v2_cli::files::local_file_store_at(state)
+        .map_err(|_| LocalCompositionError::Storage)?;
+    Ok(Some((Arc::new(store), identity)))
 }
 
 pub fn load_bootstrap_file(

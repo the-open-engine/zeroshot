@@ -219,6 +219,10 @@ pub enum CapsuleConnectionError {
 pub trait CapsuleNodeChannel: Send + Sync {
     fn replace_file_inputs(&self, _roots: Vec<std::path::PathBuf>) {}
 
+    fn file_inputs(&self) -> Vec<std::path::PathBuf> {
+        Vec::new()
+    }
+
     fn delivery_hooks(&self) -> Option<Arc<crate::active_memory::hooks::ActiveMemoryHooks>> {
         None
     }

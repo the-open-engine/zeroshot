@@ -6,6 +6,8 @@ mod standalone_profiles;
 
 #[path = "file_inputs.rs"]
 mod file_inputs;
+#[path = "input_publications.rs"]
+mod input_publications;
 #[path = "python_file_workflows.rs"]
 mod python_file_workflows;
 #[path = "resume_checkpoint_tests.rs"]
