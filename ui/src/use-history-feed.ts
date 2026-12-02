@@ -156,7 +156,8 @@ function applyObservation(previous: RunDetail | undefined, root: string, page: H
 function useHeadMetadata(
   source: RunHistoryReader,
   setRun: Dispatch<SetStateAction<RunDetail | undefined>>,
-  setError: (message: string) => void
+  setError: (message: string) => void,
+  acceptRevision: (value: number | undefined, id: string) => boolean
 ) {
   const detailHead = useRef<string | undefined>(undefined);
   const detailCursor = useRef<string | undefined>(undefined);
@@ -182,6 +183,7 @@ function useHeadMetadata(
         .then((detail) => {
           if (
             controller.signal.aborted ||
+            acceptRevision(detail.historyRevision, root) ||
             detailHead.current !== head ||
             detailCursor.current !== cursor ||
             detail.currentPartId !== head
@@ -356,7 +358,9 @@ export function useHistoryFeed(
     loadAbort = useRef<AbortController | undefined>(undefined);
   const liveAbort = useRef<AbortController | undefined>(undefined);
   const pageCursor = useRef('v2:0');
-  const metadata = useHeadMetadata(source, setRun, setError);
+  const metadata = useHeadMetadata(source, setRun, setError, (value, id) =>
+    acceptRevision(value, id, source)
+  );
   const revision = useRef<number | undefined>(undefined);
   const isLiveRun = !!run && canFollowHistory(run);
   async function loadHistory(

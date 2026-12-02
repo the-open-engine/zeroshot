@@ -1031,3 +1031,202 @@ test('one v2 viewer resolves a question in place and invalidates a cross-part re
     await close();
   }
 });
+
+test('a handoff metadata refresh invalidates a rewind before the stream revision arrives', async (t) => {
+  const queued = '0199f33f-3b44-7d21-9000-000000000033';
+  const question = {
+    id: 'approval-q',
+    text: 'Keep this question?',
+    signals: { decision: ['yes'] },
+    output: null,
+    expiresAt: Date.now() + 60000,
+  };
+  const suspension = {
+    reason: 'request' as const,
+    node: 'later',
+    createdAt: Date.now(),
+    request: question,
+  };
+  const graph = {
+    ...doc.graph,
+    root: {
+      name: 'run',
+      kind: 'seq' as const,
+      children: [
+        { name: 'work', kind: 'step' as const },
+        { name: 'later', kind: 'verifier' as const, worker: 'builtin.request.ask@1' },
+      ],
+    },
+  };
+  const original = page(
+    root,
+    root,
+    0,
+    [
+      { kind: 'node_started', reference: ref(root, 'work', '1') },
+      { kind: 'safe_log', execution: '1', line: 'retained transcript' },
+      {
+        kind: 'node_completed',
+        completion: { reference: ref(root, 'work', '1'), outcome: { status: 'succeeded' } },
+      },
+      { kind: 'node_started', reference: ref(root, 'later', '2') },
+      { kind: 'request_deferred', reference: ref(root, 'later', '2') },
+      {
+        kind: 'vector',
+        vector: { kind: 'request', ...question, node: 'later', createdAt: Date.now() },
+      },
+      { kind: 'suspended', suspension },
+    ],
+    7
+  );
+  const originalRanges = [{ partId: root, afterCursor: 'v2:0', throughCursor: 'v2:7' }];
+  const answeredRanges = [
+    ...originalRanges,
+    { partId: child, afterCursor: 'v2:0', throughCursor: 'v2:5' },
+  ];
+  const remaining = [{ partId: root, afterCursor: 'v2:0', throughCursor: 'v2:3' }];
+  original.historyRevision = 1;
+  original.ledgerRanges = originalRanges;
+  let observer!: HistoryObserver;
+  let detailReads = 0;
+  let rewound = false;
+  const source: RunHistoryReader = {
+    detail: async () => {
+      detailReads++;
+      if (!rewound)
+        return {
+          ...definition(root, 'suspended'),
+          graph,
+          suspension,
+          historyRevision: 1,
+          ledgerRanges: originalRanges,
+          cursor: `${root}@v2:7`,
+          history: { ...doc.history, initialCursor: `${root}@v2:0`, cursor: `${root}@v2:7` },
+        };
+      return {
+        ...definition(queued, 'pending'),
+        graph,
+        historyRevision: 2,
+        ledgerRanges: remaining,
+        parts: [root, queued],
+        cursor: `${queued}@v2:0`,
+        history: { ...doc.history, initialCursor: `${root}@v2:0`, cursor: `${queued}@v2:0` },
+      };
+    },
+    page: async (_, after) => {
+      if (!rewound) return original;
+      const kept = page(
+        root,
+        queued,
+        0,
+        original.events.slice(0, 3).map(({ event }) => event),
+        0
+      );
+      kept.historyRevision = 2;
+      kept.ledgerRanges = remaining;
+      const empty = page(queued, queued, 0, [], 0);
+      empty.historyRevision = 2;
+      empty.ledgerRanges = remaining;
+      return after === `${queued}@v2:0` ? empty : kept;
+    },
+    watch: (_, __, next) => {
+      observer = next;
+      return () => {};
+    },
+  };
+  const { container, close } = await renderViewer(t, source, root, true, 'metadata-revision-view');
+  const url = window.location.href;
+  try {
+    assert.equal(container.querySelectorAll('[data-invocation]').length, 2);
+    const later = container.querySelectorAll<HTMLButtonElement>(
+      '[data-invocation] .story-step-head'
+    )[1];
+    await act(async () => later.click());
+    await showGraph(container);
+    await clickButton(container, 'Previous event');
+    rewound = true;
+    // The answer's handoff was in flight before rewind. Its head refresh receives the
+    // latest queued revision 2 definition; the stream revision event arrives later.
+    const imported = (execution: object) =>
+      Object.assign({ kind: 'prior_execution' } as HistoryEvent['event'], { execution });
+    const oldHandoff = page(
+      child,
+      child,
+      0,
+      [
+        continuation,
+        imported({
+          execution: '1',
+          node_instance: '1',
+          occurrence: { node: 'work', mapIndices: [] },
+          state: { Settled: { outcome: { status: 'succeeded' } } },
+        }),
+        imported({
+          execution: '2',
+          node_instance: '2',
+          occurrence: { node: 'later', mapIndices: [] },
+          state: 'Active',
+        }),
+        {
+          kind: 'vector',
+          vector: {
+            id: 'answer-q',
+            kind: 'answer',
+            runId: child,
+            requestId: question.id,
+            node: 'later',
+            createdAt: Date.now(),
+            answer: { signals: { decision: 'yes' }, output: null },
+          },
+        },
+        {
+          kind: 'node_completed',
+          completion: {
+            reference: ref(child, 'later', '2'),
+            outcome: { status: 'succeeded', signals: { decision: 'yes' } },
+          },
+        },
+      ],
+      5
+    );
+    oldHandoff.historyRevision = 1;
+    oldHandoff.ledgerRanges = answeredRanges;
+    const oldObserver = observer;
+    await act(async () => {
+      const transition = page(root, child, 7, [], 5);
+      transition.historyRevision = 1;
+      transition.ledgerRanges = answeredRanges;
+      observer.page(transition);
+      observer.page(oldHandoff);
+    });
+    await flushEffects();
+    await flushEffects();
+    const saved = () => JSON.parse(window.sessionStorage.getItem('metadata-revision-view')!);
+    assert.equal(
+      saved().historyRevision,
+      2,
+      'the detail revision invalidates before any stream revision signal'
+    );
+    assert.equal(detailReads, 3, 'the new revision restarts the definition read');
+    assert.notEqual(saved().selected, 'later');
+    assert.equal(saved().execution, '');
+    assert.notEqual(saved().cursor, `${root}@v2:6`);
+    assert.ok(container.querySelector('[aria-label="Later"]')?.classList.contains('state-idle'));
+    assert.doesNotMatch(renderedText(container), /Keep this question\?/);
+    await act(async () => oldObserver.page(oldHandoff));
+    await flushEffects();
+    assert.equal(saved().historyRevision, 2, 'late pages cannot revive removed history');
+    const steps = [...container.querySelectorAll<HTMLButtonElement>('.view-toggle button')].find(
+      (button) => button.textContent === 'Steps'
+    )!;
+    await act(async () => steps.click());
+    assert.equal(container.querySelectorAll('[data-invocation]').length, 1);
+    const work = container.querySelector<HTMLButtonElement>('[data-invocation] .story-step-head')!;
+    await act(async () => work.click());
+    assert.match(renderedText(container), /retained transcript/);
+    assert.doesNotMatch(renderedText(container), new RegExp(`${root}|${child}|${queued}|@v2:`));
+    assert.equal(window.location.href, url);
+  } finally {
+    await close();
+  }
+});
