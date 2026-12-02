@@ -747,3 +747,43 @@ fn recovery_source_metadata_is_atomic_immutable_and_legacy_records_remain_readab
     assert!(!stored.contains("private-password"));
     assert!(!stored.contains("private-user"));
 }
+
+#[tokio::test]
+async fn standalone_profile_retry_namespace_tracks_the_complete_target_record() {
+    let target = direct_target("http://127.0.0.1:8080");
+    let namespace = |target: TargetRecord| async move {
+        let registry = MemoryRegistry::default();
+        registry.insert(target.clone()).assert_value();
+        NativeV2TargetConnector::new(
+            registry,
+            FakeAuthority::new("ws://127.0.0.1:8080/native-v2/oecp"),
+            FakeDialer::default(),
+        )
+        .profile_retry_namespace(&target.name)
+        .await
+        .assert_value()
+    };
+    let original = namespace(target.clone()).await.assert_value();
+    assert_eq!(namespace(target.clone()).await.as_ref(), Some(&original));
+    for changed in [
+        TargetRecord {
+            origin: "http://127.0.0.1:8081".into(),
+            ..target.clone()
+        },
+        TargetRecord {
+            id: uuid::Uuid::now_v7().to_string(),
+            ..target.clone()
+        },
+        TargetRecord {
+            name: "different".into(),
+            ..target
+        },
+    ] {
+        assert_ne!(namespace(changed).await.as_ref(), Some(&original));
+    }
+    assert!(
+        namespace(hosted_target("hosted", "https://target.example"))
+            .await
+            .is_none()
+    );
+}

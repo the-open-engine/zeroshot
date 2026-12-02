@@ -59,32 +59,41 @@ with socket.socket() as reservation:
     port = reservation.getsockname()[1]
 origin = f"http://127.0.0.1:{port}"
 log = (root / "profile-target.log").open("w+")
-server = subprocess.Popen(
-    [
-        binary,
-        "target",
-        "serve",
-        "--listen",
-        f"127.0.0.1:{port}",
-        "--public-origin",
-        origin,
-        "--storage",
-        str(root / "target-store"),
-    ],
-    env=env,
-    stdout=log,
-    stderr=log,
-)
-try:
+
+
+def start_server():
+    return subprocess.Popen(
+        [
+            binary,
+            "target",
+            "serve",
+            "--listen",
+            f"127.0.0.1:{port}",
+            "--public-origin",
+            origin,
+            "--storage",
+            str(root / "target-store"),
+        ],
+        env=env,
+        stdout=log,
+        stderr=log,
+    )
+
+
+def wait_server():
     deadline = time.monotonic() + 30
     while True:
         try:
-            discovery = request("/.well-known/zeroshot-native-v2")
-            break
+            return request("/.well-known/zeroshot-native-v2")
         except (OSError, urllib.error.URLError):
             assert server.poll() is None
             assert time.monotonic() < deadline
             time.sleep(0.05)
+
+
+server = start_server()
+try:
+    discovery = wait_server()
     # Registration itself discovers the live target.
     cli("target", "add", "standalone", "--url", origin, "--direct")
     bootstrap = request("/ui/api/bootstrap")
@@ -219,7 +228,7 @@ try:
     # Exercise the public CLI submission route, with source-free managed workspace placement.
     input_file = root / "profile-input.json"
     input_file.write_text(json.dumps({"task": "profile acceptance"}))
-    launched = cli(
+    launch_args = (
         "run",
         "--title",
         "Standalone profile acceptance",
@@ -231,7 +240,13 @@ try:
         "--input",
         str(input_file),
         "--detach",
+        "--submission-key",
+        "standalone-cli-retry",
     )
+    input_file.write_text("{}")
+    cli(*launch_args, ok=False)
+    input_file.write_text(json.dumps({"task": "profile acceptance"}))
+    launched = cli(*launch_args)
     run_id = launched["runId"]
     deadline = time.monotonic() + 30
     while True:
@@ -266,6 +281,16 @@ try:
     graph["root"]["name"] = "later-edit"
     graph_file.write_text(json.dumps(graph))
     set_profile("from-ui")
+    assert cli(*launch_args) == launched
+    # An edit can change preparation requirements, not just the frozen run's name.
+    changed_graph = copy.deepcopy(graph)
+    changed_graph["initialInput"]["fields"]["newRequired"] = {
+        "required": True,
+        "type": {"kind": "string"},
+    }
+    graph_file.write_text(json.dumps(changed_graph))
+    set_profile("from-ui")
+    assert cli(*launch_args) == launched
     run_request["profile"]["scope"] = "user"
     assert api("run", run_request) == first
     run_request["connections"] = {"replacement": {"UNUSED": "replacement-secret"}}
@@ -274,6 +299,20 @@ try:
     assert api("run", run_request) == first
     cli("profile", "remove", "from-ui", "--target", "standalone", "--scope", "org")
     assert request("/ui/api/profiles")["profiles"] == []
+    assert cli(*launch_args) == launched
+    server.terminate()
+    server.wait(timeout=15)
+    server = start_server()
+    wait_server()
+    assert cli(*launch_args) == launched
+    # A key cannot quietly select a different profile, even after the original was deleted.
+    different_selection = list(launch_args)
+    different_selection[different_selection.index("org:from-ui")] = "org:other"
+    assert "different profile selection" in cli(*different_selection, ok=False)
+    input_file.write_text(json.dumps({"task": "changed"}))
+    assert "conflict" in cli(*launch_args, ok=False).lower()
+    input_file.write_text(json.dumps({"task": "profile acceptance"}))
+    assert cli(*launch_args) == launched
     run_request["profile"].pop("scope")
     assert api("run", run_request) == first
     retained = request("/ui/api/runs/" + first["runId"])
@@ -291,6 +330,24 @@ try:
     assert stored["admitted"]["environment"]["variables"]["PROFILE_TEST"] == "retained"
     run_request["initialInput"] = {"task": "changed"}
     api("run", run_request, status=409)
+    # A catalog larger than the list bound must not block a qualified named run. Populate
+    # through the existing API so this control respects store validation and locking.
+    graph_file.write_text(json.dumps(graph))
+    set_profile("named-in-large-catalog")
+    for index in range(600):
+        api(
+            "set",
+            {
+                "name": f"catalog-{index:04d}-" + "x" * 50,
+                "graph": graph,
+                "runtime": runtime,
+            },
+        )
+    api("list", {}, status=400)
+    large_args = list(launch_args)
+    large_args[large_args.index("org:from-ui")] = "org:named-in-large-catalog"
+    large_args[large_args.index("standalone-cli-retry")] = "large-catalog-run"
+    assert cli(*large_args)["runId"] != run_id
     print("standalone profile CLI/UI acceptance passed")
 finally:
     server.terminate()

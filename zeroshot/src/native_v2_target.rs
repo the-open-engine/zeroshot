@@ -2,7 +2,8 @@
 //!
 //! The CLI owns the local name/origin/access profile. A target control authority owns
 //! discovery, explicit hosted/direct access, submission, and run-scoped OECP sessions. Runtime
-//! values cross only in the ephemeral per-run request and are never stored locally.
+//! credentials cross only in the ephemeral per-run request. Keyed standalone profile retries
+//! retain a private graph/runtime snapshot, bound to the complete target record.
 
 use std::future::Future;
 use std::sync::Arc;
@@ -205,6 +206,20 @@ where
             .release_staged_uploads(&target, uploads)
             .await
             .map_err(|error| self.authority.redact_error(error).into_cli(&target))
+    }
+
+    async fn profile_retry_namespace(
+        &self,
+        name: &str,
+    ) -> Result<Option<String>, NativeV2CliError> {
+        use sha2::{Digest, Sha256};
+        let target = self.target(name)?;
+        if !matches!(target.access, TargetAccess::Direct) {
+            return Ok(None);
+        }
+        let bytes = serde_json::to_vec(&target)
+            .map_err(|_| NativeV2CliError::Target("profile retry authority is invalid".into()))?;
+        Ok(Some(format!("{:x}", Sha256::digest(bytes))))
     }
 
     async fn review_cache_namespace(

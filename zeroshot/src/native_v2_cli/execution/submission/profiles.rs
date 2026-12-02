@@ -10,6 +10,12 @@ use crate::native_v2_cli::{
     ProfileQualifier, ProfileReference, RunCommand, RunGraph, RunRuntime, RunSelection,
 };
 
+#[path = "profiles/retry.rs"]
+mod retry;
+pub(super) use retry::ProfileRetry;
+
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(super) struct ResolvedRunProfile {
     pub(super) profile_name: Option<openengine_cluster_protocol::RunLaunchName>,
     pub(super) graph: GraphSpec,
@@ -86,22 +92,37 @@ impl<B: NativeV2CliBackend> StoredProfileLookup<'_, B> {
         scope: RunProfileScope,
         reference: Option<&ProfileReference>,
     ) -> Result<Option<ResolvedRunProfile>, NativeV2CliError> {
-        let list = self
-            .backend
-            .profile_list(self.target, RunProfileListRequest { scope })
-            .await?
-            .into();
-        let Some(selected) = select_profile(list, reference)? else {
-            return Ok(None);
+        // A qualified name identifies the profile without downloading the catalog. Defaults
+        // and unqualified fallback still need the existing scoped selection rules.
+        let selector = if let Some(reference) = reference.filter(|reference| {
+            matches!(
+                reference.qualifier,
+                Some(ProfileQualifier::User | ProfileQualifier::Org)
+            )
+        }) {
+            RunProfileSelector {
+                scope,
+                name: reference.name.clone(),
+            }
+        } else {
+            let list = self
+                .backend
+                .profile_list(self.target, RunProfileListRequest { scope })
+                .await?
+                .into();
+            let Some(selected) = select_profile(list, reference)? else {
+                return Ok(None);
+            };
+            RunProfileSelector {
+                scope: selected.scope,
+                name: selected.name,
+            }
         };
+        let profile = self.backend.profile_show(self.target, selector).await?;
         let selector = RunProfileSelector {
-            scope: selected.scope,
-            name: selected.name,
+            scope: profile.scope,
+            name: profile.name.clone(),
         };
-        let profile = self
-            .backend
-            .profile_show(self.target, selector.clone())
-            .await?;
         if LocalRunProfileStore::has_imports(&profile.graph) {
             self.backend
                 .validate_profile_imports(self.target.ok_or_else(|| {

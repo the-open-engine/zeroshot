@@ -149,6 +149,13 @@ where
     type Logs = BoxedSubscription<RunLogEventNotification>;
     type Attach = BoxedSubscription<RunAttachEventNotification>;
 
+    async fn profile_retry_namespace(
+        &self,
+        target: &str,
+    ) -> Result<Option<String>, NativeV2CliError> {
+        self.connector.profile_retry_namespace(target).await
+    }
+
     async fn review_cache_namespace(
         &self,
         target: Option<&str>,

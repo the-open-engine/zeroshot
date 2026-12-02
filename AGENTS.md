@@ -2351,7 +2351,11 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   Profile runs use native admission, files, environments and credentials. Their durable retry digest
   binds the normalized selector and authored submission fields, excluding invocation credentials,
   launch labels and proposed run ID; accepted retries precede catalog reads, including after edits
-  or deletion. The admitted definition remains frozen. Native profile routes enforce the configured
+  or deletion. Keyed standalone CLI runs using remote profiles privately freeze graph/runtime after successful
+  preparation, under a per-key lock and complete target-record namespace. Retries reuse it before
+  catalog lookup; credentials are selected fresh and the target still checks authored input conflicts.
+  Qualified remote names use show directly, so catalog response limits cannot block their runs.
+  The admitted definition remains frozen. Native profile routes enforce the configured
   browser origin and JSON/byte bounds without requiring a browser workspace token. No MCP change.
   Portable UI acceptance also runs through the hosting `root_` library-test lane against the UI CLI
   built earlier by native CI; that privileged invocation requires successful native execution.
