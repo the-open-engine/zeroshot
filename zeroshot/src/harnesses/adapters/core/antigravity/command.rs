@@ -212,6 +212,10 @@ fn api_key_declared(resolved: &ResolvedEnvironment) -> bool {
     resolved.iter().any(|(name, _)| name.as_str() == GEMINI_KEY)
 }
 
+/// Antigravity (1.5.20 to 1.5.22 at least) cuts a user message after 192,000 bytes including its
+/// own 15-byte `<USER_REQUEST>` framing, and says nothing about it.
+pub(super) const MAX_MESSAGE_BYTES: usize = 191_985;
+
 /// Antigravity's stream-json stdin line for one user message: the prompt, then each message sent
 /// at a tool call.
 pub(super) fn user_message(text: &str) -> Vec<u8> {

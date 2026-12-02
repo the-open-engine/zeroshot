@@ -1005,6 +1005,7 @@ async fn steer_failed_prompt_lookup_retries_at_next_tool_callback() {
 }
 
 mod network;
+mod next_call;
 mod node_steering;
 
 /// An unacknowledged delivery records no receipt; it waits until the record holds `text`.

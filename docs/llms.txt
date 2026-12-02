@@ -69,7 +69,7 @@ If setup or a run fails, tell us at https://theopenengine.com/discord.
 
 For another harness, choose an available `harness`/`provider` pair from [Harness adapters](https://zeroshot.sh/docs/current/project/harness-adapters/). The [first-run guide](https://zeroshot.sh/docs/current/getting-started/first-run/) includes core examples. Model identifiers pass to the harness unchanged; Zeroshot keeps no model catalog.
 
-The installer needs Node.js 18+ and installs a verified native binary plus the `zeroshot`, `zeroshot-memory-init`, `zeroshot-graph-design`, and `zeroshot-plan` skills for Codex, Claude Code, GitHub Copilot, and Pi. The local Codex example reuses the harness's existing login, so no API key is needed. The [install guide](https://zeroshot.sh/docs/current/getting-started/install/) says where the skills go and how to remove them.
+The installer needs Node.js 18+ and installs a verified native binary plus the `zeroshot`, `zeroshot-memory-init`, `zeroshot-graph-design`, and `zeroshot-plan` skills for Codex, Claude Code, GitHub Copilot, Pi, and Antigravity. The local Codex example reuses the harness's existing login, so no API key is needed. The [install guide](https://zeroshot.sh/docs/current/getting-started/install/) says where the skills go and how to remove them.
 
 The CLI is free and open source (MIT). Model calls go through your own harness login or provider account.
 

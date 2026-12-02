@@ -4,11 +4,12 @@
 //! session scope and declared environment for each node. Only the local adapter uses the current
 //! user's home, with its saved sign-in and settings.
 //!
-//! It drives `agy` with stream-json on both pipes: one process per turn, the prompt as the first
-//! stdin message, then each steer selected at a tool call and, when a turn ends, that turn's
-//! memory lessons as one message. Antigravity loads hooks only from its user and project
-//! configuration, which a run never writes, so the adapter reads the tool calls from the event
-//! stream instead.
+//! It drives `agy` with stream-json on both pipes, one process per turn, and reads the tool calls
+//! from the event stream. Antigravity loads hooks only from its home's and the workspace's
+//! configuration. Where the home is the run's own, a hook before each model call hands it the
+//! steers and memory lessons selected at the tool calls before. A user's home and workspace are
+//! left alone: there, and for whatever no model call took, they are written to stdin when the
+//! turn ends, and Antigravity takes them as a further turn.
 
 mod command;
 mod conversation;
@@ -22,15 +23,18 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use serde_json::json;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
-use crate::active_memory::hooks::{ActiveMemoryHooks, SteerCarrier, ToolCall};
+use crate::active_memory::hooks::{
+    ActiveMemoryHooks, HookInstallation, NextCall, SteerCarrier, SteerRoute, ToolCall, native,
+};
 use crate::execution::process::ProcessSessionCommand;
 use crate::harnesses::adapters::core::stdin_messages::{self, TurnSignal};
 use crate::native_v2_capsule::HarnessProcessEnvironment;
 use crate::native_v2_capsule::provider_process::{
     ClosedSessionFailure, ProviderAttempt, ProviderExecution, ProviderExecutionFiles,
-    ProviderProcessRunners, provider_redactions,
+    ProviderProcessRunners, provider_redactions, write_provider_file_below,
     turn::{self as turn_process, ProviderProcessStart},
 };
 use crate::native_v2_runner::{
@@ -69,6 +73,8 @@ struct AntigravityTurn<'a> {
 struct StdinFeed {
     messages: UnboundedSender<String>,
     signals: UnboundedSender<TurnSignal>,
+    /// What tool calls selected, until a model call takes it or the turn ends.
+    next_call: Arc<NextCall>,
 }
 
 enum AntigravityTurnAdvance {
@@ -83,12 +89,17 @@ impl AntigravityAdapter {
         self.local_user_home.as_deref().unwrap_or(files.home())
     }
 
+    /// The turn's process, and where its tool calls hold what they select for the next model call.
     fn command(
         &self,
         invocation: &DriverInvocation,
         files: &ProviderExecutionFiles,
         conversation: Option<&str>,
-    ) -> Result<ProcessSessionCommand, NodeRunnerError> {
+    ) -> Result<(ProcessSessionCommand, Arc<NextCall>), NodeRunnerError> {
+        let next_call = Arc::new(NextCall::default());
+        if let Some(conversation) = conversation {
+            next_call.open(conversation);
+        }
         let mut command = command::command(command::CommandRequest {
             executable: &self.executable,
             invocation,
@@ -98,7 +109,10 @@ impl AntigravityAdapter {
             local_environment: &self.local_environment,
             conversation,
         })?;
-        if let Some(memory) = &self.active_memory {
+        let Some(memory) = &self.active_memory else {
+            return Ok((command, next_call));
+        };
+        if self.local_user_home.is_some() {
             memory
                 .configure_network_command(&mut command, invocation, files.home())
                 .map_err(|error| {
@@ -106,8 +120,18 @@ impl AntigravityAdapter {
                         "network capability installation failed: {error}"
                     ))
                 })?;
+        } else {
+            let home = files.home();
+            let installation = HookInstallation {
+                invocation,
+                home,
+                steers: SteerRoute::NextCall(next_call.clone()),
+            };
+            memory.configure_with(&mut command, installation, |_, capability| {
+                install_hook(home, capability)
+            });
         }
-        Ok(command)
+        Ok((command, next_call))
     }
 
     fn redactions(&self, invocation: &DriverInvocation) -> Vec<String> {
@@ -189,7 +213,17 @@ impl AntigravityAdapter {
             }
             None => prompt,
         };
-        let mut command = self.command(turn.invocation, &files, state.conversation.as_deref())?;
+        // A node fails rather than run on the part of its task Antigravity would keep.
+        if prompt.len() > command::MAX_MESSAGE_BYTES {
+            return Err(NodeRunnerError::DriverDetail(format!(
+                "Antigravity prompt is {} bytes, but Antigravity keeps only the first {} bytes \
+                 of a message; shorten the node's instructions or input",
+                prompt.len(),
+                command::MAX_MESSAGE_BYTES
+            )));
+        }
+        let (mut command, next_call) =
+            self.command(turn.invocation, &files, state.conversation.as_deref())?;
         if self.permissive(turn, &files).await? {
             command
                 .argv
@@ -216,7 +250,12 @@ impl AntigravityAdapter {
                 encode: command::user_message,
             })),
         };
-        let relay = self.relay(turn.invocation, reported, StdinFeed { messages, signals });
+        let stdin = StdinFeed {
+            messages,
+            signals,
+            next_call,
+        };
+        let relay = self.relay(turn.invocation, reported, stdin);
         let finish =
             turn_process::finish_live_process(&mut process, input, transcript, turn.control);
         tokio::join!(finish, relay).0
@@ -224,29 +263,34 @@ impl AntigravityAdapter {
 
     /// Hands the stdin side of a turn what stdout reported, in that order: a message is written
     /// before its turn's result can close stdin. A steer and a memory lesson selected at a tool
-    /// call become user messages. Antigravity takes one when the turn in progress has ended, as
-    /// a further turn, so the lessons of a turn share one message. The transcript ends the
-    /// relay, and with it stdin, when the output has been read.
+    /// call wait for the next model call. What none took becomes user messages when the turn
+    /// ends, which Antigravity takes as a further turn, so the lessons of a turn share one
+    /// message. The transcript ends the relay, and with it stdin, when the output has been read.
     async fn relay(
         &self,
         invocation: &DriverInvocation,
         mut reported: UnboundedReceiver<TurnEvent>,
         stdin: StdinFeed,
     ) {
-        let mut lessons = Vec::new();
         while let Some(event) = reported.recv().await {
             let input = match event {
                 TurnEvent::ToolCall(input) => input,
                 TurnEvent::Signal(signal) => {
-                    if signal == TurnSignal::Result && !lessons.is_empty() {
-                        let _ = stdin
-                            .messages
-                            .send(std::mem::take(&mut lessons).join("\n\n"));
+                    if signal == TurnSignal::Result {
+                        let left = stdin.next_call.take();
+                        let lessons = Some(left.context.join("\n\n")).filter(|l| !l.is_empty());
+                        for message in left.steers.into_iter().chain(lessons) {
+                            let _ = stdin.messages.send(message);
+                        }
                     }
                     let _ = stdin.signals.send(signal);
                     continue;
                 }
             };
+            // The next model call may come before this tool call's selection is held.
+            if let Some(conversation) = input["session_id"].as_str() {
+                stdin.next_call.open(conversation);
+            }
             let Some(hooks) = &self.active_memory else {
                 continue;
             };
@@ -258,14 +302,18 @@ impl AntigravityAdapter {
                 context_kept: true,
             };
             let (_, delivery) = hooks.tool_delivery(call).await;
-            if !delivery.steer.is_empty() {
-                let _ = stdin.messages.send(delivery.steer);
-            }
-            if !delivery.context.is_empty() {
-                lessons.push(delivery.context);
-            }
+            stdin.next_call.hold(delivery);
         }
     }
+}
+
+/// Antigravity reads hooks only from configuration such as its home's, here the session's own:
+/// before every model call the hook asks the run what that call is to be handed.
+fn install_hook(home: &Path, capability: &Path) -> std::io::Result<()> {
+    let hooks = json!({"zeroshot":{"PreInvocation":[native::command_handler(capability)?]}});
+    let bytes = hooks.to_string();
+    write_provider_file_below(home, &[".gemini", "config"], "hooks.json", bytes.as_bytes())
+        .map(|_| ())
 }
 
 #[cfg(test)]

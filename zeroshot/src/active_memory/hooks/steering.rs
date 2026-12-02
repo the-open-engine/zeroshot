@@ -973,10 +973,18 @@ impl DeliverySource {
         framing.finish()
     }
     pub(super) async fn delivery(&self, query: &HookQuery) -> HookDelivery {
-        let mut delivery = HookDelivery {
+        let delivery = HookDelivery {
             context: self.memory.tool_context(query),
             ..HookDelivery::default()
         };
+        self.with_steers(query, delivery).await
+    }
+    /// Adds the steers due for the query's conversation to `delivery`.
+    pub(super) async fn with_steers(
+        &self,
+        query: &HookQuery,
+        mut delivery: HookDelivery,
+    ) -> HookDelivery {
         let in_context = query.steers == SteerCarrier::HookContext;
         // Hook context returned to a subagent never reaches this conversation, and its steers
         // would be receipted unseen. A message goes to the node's own conversation whichever

@@ -112,12 +112,18 @@ tool permission only when the node has no native arguments and the user's `setti
 no `toolPermission`, `agentMode` or ask rule; Antigravity's deny rules and terminal sandbox apply
 either way. Without the grant nobody can approve a tool call in a run, and a turn that ends
 at a denied call fails the node: add `--dangerously-skip-permissions` to the node's native
-arguments or allow the calls in Antigravity's settings. Antigravity loads hooks only from user and project configuration, which a run never
-writes, so the adapter installs none and reads tool calls from the event stream. A steer selected
-at a tool call, and the memory lessons of a turn as one message, are written to Antigravity's
-stream-json stdin. Antigravity takes a message when the turn in progress has ended: it starts a
-further turn in the same process, and that turn's result is the node's answer. A native subagent
-reports neither its tool calls nor its token usage, so the totals of a turn that used one are
+arguments or allow the calls in Antigravity's settings. The adapter reads tool calls from the
+event stream. Antigravity loads hooks only from its home and project configuration, and a run
+never writes into the user's home or workspace, so the adapter installs a hook only on a target,
+where each node session has its own home. That hook hands each model call the memory lessons
+selected since the previous one and the steers due by then: the lessons as system messages, each
+steer as user messages, split where Antigravity would cut a longer message. Antigravity silently
+cuts any user message after about 192 KB, so a node whose prompt is longer fails before Antigravity
+starts; shorten its instructions or input. On a local run, and for anything no model call took,
+each steer and the turn's lessons, joined into one message, go to Antigravity's stream-json stdin.
+Antigravity takes such a message only after the turn in progress ends: it starts a further turn in
+the same process, and that turn's result is the node's answer. A native subagent reports neither
+its tool calls nor its token usage, so the totals of a turn that used one are
 incomplete. Every launch turns off Antigravity's self-update, so no turn replaces the release its
 run checked.
 
@@ -183,7 +189,9 @@ budgets, receipts and maintenance; missing acknowledgement means unknown deliver
 how the harness takes a steer at a tool call (`SteerRoute`). For a native message channel, confirm
 delivery with `ActiveMemoryHooks::steer_shown` when the harness reports the message in the conversation.
 OpenCode's plugin acknowledges after it stores the message (`Extension { stored: true }`).
-Harnesses without a message channel carry the steer in hook context. Place neither a
+A harness whose hook runs before each model call is handed what the tool calls selected and the
+steers due by then (`NextCall`); that hand-over shows the steers. Harnesses without a message channel carry the
+steer in hook context. Place neither a
 steer nor a lesson inside a tool result, and say whether the harness keeps tool-call context in its
 session (`HookQuery::context_kept`).
 
@@ -262,7 +270,8 @@ installing conversation storage support on that host.
 
 Authored node `instructions` accept up to 262,144 UTF-8 bytes. Steering uses the same bound. The
 native tool-call carrier on every agent conversation, whether Active Memory is on or off, picks a
-steer up at a tool call. From there it travels as a user message through Claude Code's or
-Antigravity's stream-json stdin, Copilot's `session.send` in `immediate` mode, Pi's steering queue
-or a stored OpenCode session message, and inside hook context on Codex and Hermes. The host supplies the shared carrier
+steer up at a tool call. From there it travels as a user message through Claude Code's
+stream-json stdin, Antigravity's hook before its next model call (its stream-json stdin on a local
+run), Copilot's `session.send` in `immediate` mode, Pi's steering queue or a stored OpenCode
+session message, and inside hook context on Codex and Hermes. The host supplies the shared carrier
 frame bound to each adapter; adapters retain installation and acknowledgement ownership.
