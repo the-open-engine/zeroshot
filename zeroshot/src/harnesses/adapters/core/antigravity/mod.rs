@@ -34,7 +34,7 @@ use crate::harnesses::adapters::core::stdin_messages::{self, TurnSignal};
 use crate::native_v2_capsule::HarnessProcessEnvironment;
 use crate::native_v2_capsule::provider_process::{
     ClosedSessionFailure, ProviderAttempt, ProviderExecution, ProviderExecutionFiles,
-    ProviderProcessRunners, provider_redactions,
+    ProviderProcessRunners, owned_directory, provider_redactions, write_provider_file,
     turn::{self as turn_process, ProviderProcessStart},
 };
 use crate::native_v2_runner::{
@@ -74,7 +74,7 @@ struct StdinFeed {
     messages: UnboundedSender<String>,
     signals: UnboundedSender<TurnSignal>,
     /// What tool calls selected, until a model call takes it or the turn ends.
-    held: Arc<NextCall>,
+    next_call: Arc<NextCall>,
 }
 
 enum AntigravityTurnAdvance {
@@ -118,17 +118,14 @@ impl AntigravityAdapter {
                     ))
                 })?;
         } else {
+            let home = files.home();
             let installation = HookInstallation {
                 invocation,
-                home: files.home(),
+                home,
                 steers: SteerRoute::NextCall(next_call.clone()),
             };
             memory.configure_with(&mut command, installation, |_, capability| {
-                let hooks =
-                    json!({"zeroshot":{"PreInvocation":[native::command_handler(capability)?]}});
-                let config = files.home().join(".gemini/config");
-                std::fs::create_dir_all(&config)?;
-                std::fs::write(config.join("hooks.json"), hooks.to_string())
+                install_hook(home, capability)
             });
         }
         Ok((command, next_call))
@@ -244,7 +241,7 @@ impl AntigravityAdapter {
         let stdin = StdinFeed {
             messages,
             signals,
-            held: next_call,
+            next_call,
         };
         let relay = self.relay(turn.invocation, reported, stdin);
         let finish =
@@ -268,7 +265,7 @@ impl AntigravityAdapter {
                 TurnEvent::ToolCall(input) => input,
                 TurnEvent::Signal(signal) => {
                     if signal == TurnSignal::Result {
-                        let left = stdin.held.take(None);
+                        let left = stdin.next_call.take(None);
                         let lessons = Some(left.context.join("\n\n")).filter(|l| !l.is_empty());
                         for message in left.steers.into_iter().chain(lessons) {
                             let _ = stdin.messages.send(message);
@@ -289,9 +286,22 @@ impl AntigravityAdapter {
                 context_kept: true,
             };
             let (query, delivery) = hooks.tool_delivery(call).await;
-            stdin.held.hold(&query, delivery);
+            stdin
+                .next_call
+                .hold(query.native_session_id.as_deref(), delivery);
         }
     }
+}
+
+/// Antigravity reads hooks only from configuration such as its home's, here the session's own:
+/// before every model call the hook asks the run what that call is to be handed.
+fn install_hook(home: &Path, capability: &Path) -> std::io::Result<()> {
+    let gemini = home.join(".gemini");
+    let config = gemini.join("config");
+    owned_directory(&gemini, home)?;
+    owned_directory(&config, home)?;
+    let hooks = json!({"zeroshot":{"PreInvocation":[native::command_handler(capability)?]}});
+    write_provider_file(&config, "hooks.json", hooks.to_string().as_bytes()).map(|_| ())
 }
 
 #[cfg(test)]

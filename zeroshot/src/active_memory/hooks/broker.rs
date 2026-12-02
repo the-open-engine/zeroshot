@@ -18,9 +18,11 @@ const MAX_EVENT_BYTES: usize = 256 * 1024;
 const MAX_CAPABILITY_BYTES: u64 = 16 * 1024;
 const MAX_SCOPES: usize = 16_384;
 const IO_TIMEOUT: Duration = Duration::from_millis(250);
-/// Antigravity's hook event before each model call.
-const NEXT_CALL_EVENT: &str = "hookEventName";
-const NEXT_CALL: &str = "PreInvocation";
+/// Antigravity's hook before each model call: its event key and name.
+const EVENT_NAME: &str = "hookEventName";
+const PRE_INVOCATION: &str = "PreInvocation";
+/// Antigravity's event repeats the latest user message, which may be a whole prompt.
+const MAX_INVOCATION_EVENT_BYTES: u64 = 16 * 1024 * 1024;
 
 pub(super) struct HookScope {
     pub(super) reference: crate::native_v2_contract::ExecutionRef,
@@ -326,16 +328,13 @@ fn return_callback(
     };
     if let Some((scope, _fence)) = &callback
         && let SteerRoute::NextCall(waiting) = scope.scope.route()
-        && request.event[NEXT_CALL_EVENT] == NEXT_CALL
+        && request.event[EVENT_NAME] == PRE_INVOCATION
     {
         let conversation = request.event["conversationId"].as_str().unwrap_or_default();
-        if let Err(untaken) = next_call(
-            stream,
-            source,
-            &scope.scope,
-            waiting.take(Some(conversation)),
-        ) {
-            waiting.restore(untaken);
+        let (handed, rest) = fitting(waiting.take(Some(conversation)));
+        waiting.restore(rest);
+        if let Err(handed) = next_call(stream, source, &scope.scope, handed) {
+            waiting.restore(handed);
         }
         return Ok(());
     }
@@ -386,34 +385,65 @@ fn return_callback(
     Ok(())
 }
 
+/// What one answer the helper reads can carry, in order, and what waits for a later model call.
+fn fitting(mut taken: super::Waiting) -> (super::Waiting, super::Waiting) {
+    let mut room = native::MAX_CONTEXT_BYTES;
+    // A text as encoded in its step, with room for the step's framing.
+    let mut fits = |text: &String| match serde_json::to_string(text) {
+        Ok(encoded) if encoded.len() + 64 <= room => {
+            room -= encoded.len() + 64;
+            true
+        }
+        _ => false,
+    };
+    let context = taken.context.iter().take_while(|text| fits(text)).count();
+    let steers = taken.steers.iter().take_while(|text| fits(text)).count();
+    let rest = super::Waiting {
+        conversation: taken.conversation.clone(),
+        context: taken.context.split_off(context),
+        steers: taken.steers.split_off(steers),
+    };
+    (taken, rest)
+}
+
 /// Antigravity's hook before a model call: hands the call what its conversation's tool calls
-/// selected since the last one. Taking a steer message shows it; what the call did not take
-/// comes back.
+/// selected since the last one, memory as one system message and each steer as a user message.
+/// Taking a steer message shows it; what the call did not take comes back.
 fn next_call(
     stream: &mut TcpStream,
     source: &super::steering::DeliverySource,
     scope: &HookScope,
-    taken: super::Waiting,
+    handed: super::Waiting,
 ) -> Result<(), super::Waiting> {
-    let reply = if taken.steers.is_empty() && taken.context.is_empty() {
+    let context = Some(handed.context.join("\n\n")).filter(|context| !context.is_empty());
+    let steps: Vec<Value> = context
+        .map(|context| json!({"systemMessage":{"systemMessage":context}}))
+        .into_iter()
+        .chain(
+            handed
+                .steers
+                .iter()
+                .map(|steer| json!({"userMessage":steer})),
+        )
+        .collect();
+    let reply = if steps.is_empty() {
         String::new()
     } else {
-        json!({"context":taken.context.join("\n\n"),"steers":taken.steers}).to_string()
+        json!({"injectSteps":steps}).to_string()
     };
     let execution = scope.reference.execution.get();
     match return_context(stream, &reply) {
-        Ok(true) => {
+        Ok(_) => {
             if let Some(runtime) = source.runtime() {
-                for steer in &taken.steers {
+                for steer in &handed.steers {
                     runtime.block_on(source.shown(execution, steer));
                 }
             }
             Ok(())
         }
-        Ok(false) => Ok(()),
         Err(reason) => {
             source.failure(execution, scope.reference.node.as_str(), reason);
-            Err(taken)
+            Err(handed)
         }
     }
 }
@@ -494,11 +524,19 @@ pub(super) fn run_helper_io(
 
 fn helper_output(path: &Path, input: impl Read) -> io::Result<(Value, Option<TcpStream>)> {
     let capability = read_capability(path)?;
-    // Antigravity's event repeats the latest user message, which may be a whole prompt.
-    let bytes = read_bounded(input, native::MAX_CONTEXT_BYTES as u64)?;
+    let bytes = read_bounded(input, MAX_INVOCATION_EVENT_BYTES)?;
     let event: Value = serde_json::from_slice(&bytes)?;
-    if event[NEXT_CALL_EVENT] == NEXT_CALL {
-        return next_call_output(capability, &event);
+    // Antigravity: only the conversation matters, and the broker answers in Antigravity's format.
+    if event[EVENT_NAME] == PRE_INVOCATION {
+        let event = json!({EVENT_NAME: PRE_INVOCATION, "conversationId": event["conversationId"]});
+        let (reply, callback) = query_callback(capability, event)?;
+        if reply.is_empty() {
+            return Ok((json!({}), None));
+        }
+        return Ok((serde_json::from_str(&reply)?, Some(callback)));
+    }
+    if bytes.len() > MAX_EVENT_BYTES {
+        return Err(io::Error::other("memory callback input too large"));
     }
     let name = event["hook_event_name"]
         .as_str()
@@ -512,29 +550,6 @@ fn helper_output(path: &Path, input: impl Read) -> io::Result<(Value, Option<Tcp
         json!({"hookSpecificOutput":{"hookEventName":name,"additionalContext":context}}),
         Some(callback),
     ))
-}
-
-/// Antigravity's answer: memory context as a system message, each steer as a user message.
-fn next_call_output(
-    capability: Capability,
-    event: &Value,
-) -> io::Result<(Value, Option<TcpStream>)> {
-    let event = json!({NEXT_CALL_EVENT: NEXT_CALL, "conversationId": event["conversationId"]});
-    let (reply, callback) = query_callback(capability, event)?;
-    if reply.is_empty() {
-        return Ok((json!({}), None));
-    }
-    let reply: Value = serde_json::from_str(&reply)?;
-    let context = reply["context"]
-        .as_str()
-        .filter(|context| !context.is_empty());
-    let steers = reply["steers"].as_array().into_iter().flatten();
-    let steps: Vec<Value> = context
-        .map(|context| json!({"systemMessage":{"systemMessage":context}}))
-        .into_iter()
-        .chain(steers.map(|steer| json!({"userMessage":steer})))
-        .collect();
-    Ok((json!({"injectSteps":steps}), Some(callback)))
 }
 
 fn return_context(stream: &mut TcpStream, context: &str) -> Result<bool, &'static str> {

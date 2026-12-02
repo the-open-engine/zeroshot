@@ -141,15 +141,15 @@ pub(crate) struct Waiting {
 }
 
 impl NextCall {
-    pub(crate) fn hold(&self, query: &HookQuery, delivery: HookDelivery) {
+    pub(crate) fn hold(&self, conversation: Option<&str>, delivery: HookDelivery) {
         if let Ok(mut waiting) = self.0.lock() {
-            waiting.conversation.clone_from(&query.native_session_id);
-            waiting
-                .steers
-                .extend(Some(delivery.steer).filter(|s| !s.is_empty()));
-            waiting
-                .context
-                .extend(Some(delivery.context).filter(|c| !c.is_empty()));
+            waiting.conversation = conversation.map(str::to_owned);
+            if !delivery.steer.is_empty() {
+                waiting.steers.push(delivery.steer);
+            }
+            if !delivery.context.is_empty() {
+                waiting.context.push(delivery.context);
+            }
         }
     }
 
@@ -159,11 +159,7 @@ impl NextCall {
             Ok(mut waiting)
                 if conversation.is_none_or(|id| waiting.conversation.as_deref() == Some(id)) =>
             {
-                Waiting {
-                    conversation: waiting.conversation.clone(),
-                    steers: std::mem::take(&mut waiting.steers),
-                    context: std::mem::take(&mut waiting.context),
-                }
+                std::mem::take(&mut *waiting)
             }
             _ => Waiting::default(),
         }
@@ -174,8 +170,8 @@ impl NextCall {
         if let Ok(mut waiting) = self.0.lock() {
             taken.steers.append(&mut waiting.steers);
             taken.context.append(&mut waiting.context);
-            waiting.steers = taken.steers;
-            waiting.context = taken.context;
+            taken.conversation = waiting.conversation.take().or(taken.conversation);
+            *waiting = taken;
         }
     }
 }

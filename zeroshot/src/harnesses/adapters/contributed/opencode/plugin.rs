@@ -7,7 +7,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use crate::execution::process::ProcessSessionCommand;
-use crate::native_v2_capsule::provider_process::write_provider_file;
+use crate::native_v2_capsule::provider_process::{owned_directory, write_provider_file};
 
 pub(super) fn install(
     command: &mut ProcessSessionCommand,
@@ -54,32 +54,6 @@ pub(super) fn install_into(
         "OPENCODE_CONFIG_CONTENT".to_owned(),
         serde_json::to_string(&config)?,
     );
-    Ok(())
-}
-
-/// Creates one directory below the worker-owned home, refuses links, and gives it the home's owner.
-fn owned_directory(path: &Path, home: &Path) -> io::Result<()> {
-    match crate::execution::platform::create_private_directory(path) {
-        Ok(()) => {}
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-        Err(error) => return Err(error),
-    }
-    let metadata = std::fs::symlink_metadata(path)?;
-    if metadata.file_type().is_symlink() || !metadata.is_dir() {
-        return Err(io::Error::other(
-            "OpenCode plugin directory is not a directory",
-        ));
-    }
-    #[cfg(target_os = "linux")]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let owner = std::fs::metadata(home)?;
-        if metadata.uid() != owner.uid() || metadata.gid() != owner.gid() {
-            std::os::unix::fs::lchown(path, Some(owner.uid()), Some(owner.gid()))?;
-        }
-    }
-    #[cfg(not(target_os = "linux"))]
-    let _ = home;
     Ok(())
 }
 

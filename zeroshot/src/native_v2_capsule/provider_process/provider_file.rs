@@ -90,3 +90,27 @@ fn assign_owner(file: &fs::File, directory: &fs::File) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests;
+
+/// Creates one directory below a worker-owned home, refuses links, and gives it the home's owner.
+pub(crate) fn owned_directory(path: &Path, home: &Path) -> io::Result<()> {
+    match crate::execution::platform::create_private_directory(path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(error),
+    }
+    let metadata = fs::symlink_metadata(path)?;
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Err(io::Error::other("provider directory is not a directory"));
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let owner = fs::metadata(home)?;
+        if metadata.uid() != owner.uid() || metadata.gid() != owner.gid() {
+            std::os::unix::fs::lchown(path, Some(owner.uid()), Some(owner.gid()))?;
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = home;
+    Ok(())
+}

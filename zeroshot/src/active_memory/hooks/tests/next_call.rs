@@ -27,7 +27,7 @@ async fn the_next_model_call_of_the_conversation_takes_what_its_tool_calls_selec
         context_kept: true,
     };
     let (query, delivery) = hooks.tool_delivery(call).await;
-    waiting.hold(&query, delivery);
+    waiting.hold(query.native_session_id.as_deref(), delivery);
     let reply = tokio::task::spawn_blocking(move || {
         // A native subagent's model call takes nothing.
         assert_eq!(callback(&cap, &cap.token, before_model_call("c-2")), "");
@@ -43,11 +43,16 @@ async fn the_next_model_call_of_the_conversation_takes_what_its_tool_calls_selec
     .await
     .assert_value();
     let reply: Value = serde_json::from_str(&reply).assert_value();
-    assert_eq!(reply["context"], MEMORY);
-    let [steer] = reply["steers"].as_array().assert_value().as_slice() else {
-        panic!("one steer message: {reply}");
+    let [memory, steer] = reply["injectSteps"].as_array().assert_value().as_slice() else {
+        panic!("memory, then one steer message: {reply}");
     };
-    assert!(steer.as_str().assert_value().contains("Direction"));
+    assert_eq!(memory["systemMessage"]["systemMessage"], MEMORY);
+    assert!(
+        steer["userMessage"]
+            .as_str()
+            .assert_value()
+            .contains("Direction")
+    );
     // Taking the message showed it: the steer has its receipt and nothing is left for stdin.
     assert_eq!(received(ledger.as_ref(), &run).await, [1]);
     let left = waiting.take(None);
@@ -55,41 +60,44 @@ async fn the_next_model_call_of_the_conversation_takes_what_its_tool_calls_selec
 }
 
 #[test]
-fn the_helper_answers_antigravity_with_steps_whatever_the_size_of_its_prompt() {
+fn the_helper_hands_antigravity_what_fits_one_answer_whatever_the_size_of_its_prompt() {
     let fixture = BrokerFixture::new();
     let waiting = Arc::new(NextCall::default());
     fixture
         ._hooks
         .broker
         .route(&invocation(), SteerRoute::NextCall(waiting.clone()));
-    let query = |conversation: &str| HookQuery {
-        native_session_id: Some(conversation.to_owned()),
-        ..broker::HookScope::new(&invocation(), Path::new("/workspace")).query(&json!({}))
-    };
     let delivery = |context: &str, steer: &str| HookDelivery {
         context: context.to_owned(),
         steer: steer.to_owned(),
         ..HookDelivery::default()
     };
-    waiting.hold(&query("c-1"), delivery(MEMORY, "<steer>First</steer>"));
-    waiting.hold(&query("c-1"), delivery("", "<steer>Second</steer>"));
+    let large = |mark: char| format!("<steer>{}</steer>", mark.to_string().repeat(600 * 1024));
+    waiting.hold(Some("c-1"), delivery(MEMORY, "<steer>First</steer>"));
+    waiting.hold(Some("c-1"), delivery("", &large('a')));
+    waiting.hold(Some("c-1"), delivery("", &large('b')));
     let directory = tempfile::tempdir().assert_value();
     let path = capability_file(&fixture, directory.path());
     let event = json!({"hookEventName":"PreInvocation","conversationId":"c-1",
-        "lastUserInput":"x".repeat(400 * 1024)});
-    let mut output = Vec::new();
-    broker::run_helper_io(&path, event.to_string().as_bytes(), &mut output).assert_value();
-    let output: Value = serde_json::from_slice(&output).assert_value();
+        "lastUserInput":"x".repeat(4 * 1024 * 1024)})
+    .to_string();
+    let answer = || {
+        let mut output = Vec::new();
+        broker::run_helper_io(&path, event.as_bytes(), &mut output).assert_value();
+        serde_json::from_slice::<Value>(&output).assert_value()
+    };
     assert_eq!(
-        output,
+        answer(),
         json!({"injectSteps":[
             {"systemMessage":{"systemMessage":MEMORY}},
             {"userMessage":"<steer>First</steer>"},
-            {"userMessage":"<steer>Second</steer>"},
+            {"userMessage":large('a')},
         ]})
     );
-    // Nothing waits any more, so the next model call is told nothing.
-    let mut output = Vec::new();
-    broker::run_helper_io(&path, event.to_string().as_bytes(), &mut output).assert_value();
-    assert_eq!(output, b"{}");
+    // The second large steer did not fit the same answer: the next model call takes it.
+    assert_eq!(
+        answer(),
+        json!({"injectSteps":[{"userMessage":large('b')}]})
+    );
+    assert_eq!(answer(), json!({}));
 }

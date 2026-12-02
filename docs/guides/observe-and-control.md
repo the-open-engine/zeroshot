@@ -557,10 +557,10 @@ If it supplies `--part`, both IDs must match. The execution capability authorize
 With the default standing mode, every eligible agent conversation, including reviewers, receives each steer
 at its next tool call or in its next prompt, whichever comes first. It cannot revise a tool call
 already issued. At a tool call the steer arrives as a user message of its own on Claude Code,
-Copilot, Pi and OpenCode: the harness hands it to the model after the tool call in progress and
-keeps it in the conversation. Antigravity on a target receives it the same way, before its next
-model call; on a local run Antigravity takes the message only when the turn in progress has
-ended and answers it in a further turn. Codex receives the steer with native hook context. Hermes
+Copilot, Pi, OpenCode and, on a target, Antigravity: the harness hands it to the model after the
+tool call in progress and keeps it in the conversation. A local Antigravity run takes the message
+only after the turn in progress ends and answers it in a further turn. Codex receives the steer
+with native hook context. Hermes
 appends it as a plugin notice to the retained tool message. A steer of any permitted size arrives
 whole. On Claude Code, a message sent while a subagent works reaches the node's own conversation when
 the subagent returns. A message the harness never shows in the conversation is not counted as
@@ -582,8 +582,8 @@ vector entries include `node` only when direction targets a node. A standing pro
 is recorded when the turn carrying the steer starts and stays provisional until the turn succeeds; a
 failed turn offers the steer in the next prompt, including in a successor. A once prompt receipt is
 recorded after successful provider completion. A tool-call receipt records the harness showing
-the message, OpenCode storing it, Codex returning hook context, or Hermes confirming the retained
-notice. Receipts track delivery.
+the message, OpenCode storing it, Antigravity's hook handing it to a model call, Codex returning
+hook context, or Hermes confirming the retained notice. Receipts track delivery.
 The bounded listing reports omitted directions or older execution references. Read the complete
 record and full text with:
 
