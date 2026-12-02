@@ -2,6 +2,7 @@
 use std::fs::File;
 use std::io::Read;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use fs2::FileExt;
 use openengine_cluster_protocol::{RunProfileName, RunProfileScope};
@@ -9,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::ResolvedRunProfile;
-use crate::execution::platform::{FileAccess, private_directory, private_file};
+use crate::execution::platform::{FileAccess, lock_is_contended, private_directory, private_file};
 use crate::native_v2_cli::{
     NativeV2CliBackend, NativeV2CliError, ProfileQualifier, RunCommand, RunSelection,
 };
@@ -75,13 +76,16 @@ impl ProfileRetry {
         private_directory(&root).map_err(io)?;
         let destination = root.join(format!("{digest}.json"));
         let lock_path = root.join(format!("{digest}.lock"));
-        let lock = tokio::task::spawn_blocking(move || {
-            let file = private_file(&lock_path, FileAccess::ReadWrite).map_err(io)?;
-            file.lock_exclusive().map_err(io)?;
-            Ok::<_, NativeV2CliError>(file)
-        })
-        .await
-        .map_err(|_| invalid())??;
+        let lock = private_file(&lock_path, FileAccess::ReadWrite).map_err(io)?;
+        loop {
+            match lock.try_lock_exclusive() {
+                Ok(()) => break,
+                Err(error) if lock_is_contended(&error) => {
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+                Err(error) => return Err(io(error)),
+            }
+        }
         Ok(Self {
             root,
             destination,
@@ -158,55 +162,5 @@ fn io(error: std::io::Error) -> NativeV2CliError {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use openengine_cluster_testkit::assertions::{AssertError, AssertValue};
-
-    #[tokio::test]
-    async fn profile_snapshot_survives_reopen_and_rejects_selection_changes_and_corruption() {
-        let root = tempfile::tempdir().assert_value();
-        let directory = root.path().join("snapshots");
-        let selection = (
-            Some(RunProfileName::new("original").assert_value()),
-            Some(RunProfileScope::Org),
-        );
-        let retry = ProfileRetry::open_at(directory.clone(), "key".into(), selection.clone())
-            .await
-            .assert_value();
-        assert!(retry.read().assert_value().is_none());
-        let selector = openengine_cluster_protocol::RunProfileSelector {
-            name: selection.0.clone().assert_value(),
-            scope: RunProfileScope::Org,
-        };
-        let profile = crate::native_v2_cli::tests::support::FakeBackend::default()
-            .profile_show(Some("standalone"), selector.clone())
-            .await
-            .assert_value();
-        let resolved = super::super::from_profile(profile, Some(selector));
-        retry.save(&resolved).assert_value();
-        let path = retry.destination.clone();
-        drop(retry);
-        let reopened = ProfileRetry::open_at(directory.clone(), "key".into(), selection)
-            .await
-            .assert_value();
-        let saved = reopened.read().assert_value().assert_value();
-        assert_eq!(saved.graph, resolved.graph);
-        assert_eq!(saved.runtime, resolved.runtime);
-        assert_eq!(saved.remote_selector, resolved.remote_selector);
-        drop(reopened);
-        let changed = ProfileRetry::open_at(directory, "key".into(), (None, None))
-            .await
-            .assert_value();
-        assert!(
-            changed
-                .read()
-                .assert_error()
-                .to_string()
-                .contains("different profile selection")
-        );
-        std::fs::write(&path, b"invalid").assert_value();
-        assert!(changed.read().is_err());
-        std::fs::write(&path, vec![b' '; MAX_BYTES + 1]).assert_value();
-        assert!(changed.read().is_err());
-    }
-}
+#[path = "retry_tests.rs"]
+mod tests;

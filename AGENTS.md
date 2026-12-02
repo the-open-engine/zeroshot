@@ -2354,6 +2354,8 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   or deletion. Keyed standalone CLI runs using remote profiles privately freeze graph/runtime after successful
   preparation, under a per-key lock and complete target-record namespace. Retries reuse it before
   catalog lookup; credentials are selected fresh and the target still checks authored input conflicts.
+  Lock waits use nonblocking native probes and async sleep so cancellation never waits for another
+  command's profile preparation during runtime shutdown.
   Qualified remote names use show directly, so catalog response limits cannot block their runs.
   The admitted definition remains frozen. Native profile routes enforce the configured
   browser origin and JSON/byte bounds without requiring a browser workspace token. No MCP change.
