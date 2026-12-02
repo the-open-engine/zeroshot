@@ -1,8 +1,8 @@
 ---
-description: 'The engine for autonomous software production. Orchestrate coding agents through implementation, code review, testing, repair and delivery.'
+description: 'Build your own software factory. Orchestrate coding agents through implementation, code review, testing, repair and delivery.'
 ---
 
-# The engine for autonomous software production
+# Build your own software factory
 
 <p class="docs-lede">
 zeroshot is an open-source workflow engine for coding agents. Write your team's development and

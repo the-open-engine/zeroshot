@@ -1,7 +1,7 @@
 {
   "name": "@the-open-engine-company/zeroshot",
   "version": "0.0.0-development",
-  "description": "The open-source engine for autonomous software production. Orchestrate coding agents through implementation, code review, testing and repair.",
+  "description": "Build your own software factory. Define how coding agents take a task through implementation, code review, testing and repair, as a graph the engine enforces.",
   "keywords": [
     "claude-code",
     "codex",
