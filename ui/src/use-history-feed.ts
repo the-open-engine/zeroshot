@@ -311,6 +311,45 @@ function restoredRevisionChanged(
   return reset && incoming !== undefined && previous !== incoming;
 }
 
+/** A finished archive or bounded stream does not end the selected logical run's recovery. */
+function useHistoryRevision(
+  source: RunHistoryReader,
+  run: RunDetail | undefined,
+  accept: (revision: number | undefined, id: string) => void,
+  setError: (message: string) => void
+) {
+  const id = run && !run.example && !run.partView && run.historyRevision ? run.runId : undefined;
+  const acceptLatest = useRef(accept);
+  acceptLatest.current = accept;
+  useEffect(() => {
+    if (!id) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll() {
+      try {
+        const { detail } = await readHistoryStart(
+          source,
+          id!,
+          controller.signal,
+          true,
+          () => {},
+          () => undefined
+        );
+        if (!controller.signal.aborted) acceptLatest.current(detail.historyRevision, id!);
+      } catch (cause) {
+        if (!controller.signal.aborted) setError(message(cause));
+      } finally {
+        if (!controller.signal.aborted) timer = setTimeout(poll, 4000);
+      }
+    }
+    timer = setTimeout(poll, 4000);
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [id, source, setError]);
+}
+
 type HistoryFeedCallbacks = {
   restore?: Partial<RunViewState>;
   onLoad: () => void;
@@ -363,6 +402,7 @@ export function useHistoryFeed(
   );
   const revision = useRef<number | undefined>(undefined);
   const isLiveRun = !!run && canFollowHistory(run);
+  useHistoryRevision(source, run, (value, id) => acceptRevision(value, id, source), setError);
   async function loadHistory(
     id: string,
     dataSource: RunHistoryReader,
@@ -506,13 +546,11 @@ export function useHistoryFeed(
     return true;
   }
   useEffect(() => {
-    if (runId && listedHistoryRevision !== undefined)
-      acceptRevision(listedHistoryRevision, runId, source);
-  }, [listedHistoryRevision, runId, source]);
-  useEffect(() => {
+    if (!runId) return;
+    if (listedHistoryRevision !== undefined && acceptRevision(listedHistoryRevision, runId, source))
+      return;
     if (
       listedPartId &&
-      runId &&
       run?.phase === 'finished' &&
       !run.partView &&
       run.parts &&
@@ -522,7 +560,7 @@ export function useHistoryFeed(
     ) {
       void loadHistory(runId, source, false);
     }
-  }, [listedPartId, runId, source, run?.currentPartId, run?.phase]);
+  }, [listedHistoryRevision, listedPartId, runId, source, run?.currentPartId, run?.phase]);
   function acceptObservation(id: string, page: HistoryPage) {
     const root = page.runId ?? id;
     metadata.refresh(root, page, loadAbort.current);
