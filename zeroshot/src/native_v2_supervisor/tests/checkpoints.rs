@@ -13,7 +13,7 @@ struct Observation {
 
 pub(super) struct RecordingCheckpointStore {
     driver: Arc<FakeDriver>,
-    ledger: Arc<FakeRunLedger>,
+    ledger: Arc<dyn RunLedger>,
     records: StdMutex<Vec<Observation>>,
     discarded: AtomicBool,
 }
@@ -22,7 +22,7 @@ impl RecordingCheckpointStore {
     pub(super) fn attach(harness: &Harness) -> (NativeV2Supervisor, Arc<Self>) {
         let store = Arc::new(Self {
             driver: harness.driver.clone(),
-            ledger: harness.ledger.clone(),
+            ledger: harness.supervisor.ledger.clone(),
             records: StdMutex::default(),
             discarded: AtomicBool::new(false),
         });

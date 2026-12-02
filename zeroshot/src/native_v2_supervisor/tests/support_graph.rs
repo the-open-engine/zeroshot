@@ -1,7 +1,7 @@
 use super::*;
 pub(super) use crate::native_v2_candidate::test_support::success_node_named as succeed;
 
-pub(super) async fn stored_run(ledger: &FakeRunLedger) -> StoredRun {
+pub(super) async fn stored_run(ledger: &Arc<impl RunLedger + ?Sized>) -> StoredRun {
     ledger
         .get(&RunId::new("run-supervisor-test"))
         .await

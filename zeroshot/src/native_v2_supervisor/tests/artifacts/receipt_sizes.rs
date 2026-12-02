@@ -150,11 +150,6 @@ async fn publication_size_boundary_replays_and_oversized_sets_cannot_poison_prod
             serde_json::to_vec(&admitted).unwrap().len()
                 < crate::v2_run_ledger::MAX_ADMITTED_RUN_BYTES
         );
-        if request {
-            let (supervisor, _) =
-                super::super::checkpoint_tests::RecordingCheckpointStore::attach(&harness);
-            harness.supervisor = supervisor;
-        }
         let production = temp.path().join("production");
         std::fs::create_dir(&production).unwrap();
         let ledger = Arc::new(SqliteRunLedger::open(production.join("runs.sqlite3")).unwrap());
@@ -170,6 +165,10 @@ async fn publication_size_boundary_replays_and_oversized_sets_cannot_poison_prod
             .await
             .unwrap();
         harness.supervisor.ledger = ledger.clone();
+        if request {
+            harness.supervisor =
+                super::super::checkpoint_tests::RecordingCheckpointStore::attach(&harness).0;
+        }
         let store = attach(&mut harness, temp.path(), true);
         std::fs::write(temp.path().join("workspace").join(&filename), b"captured").unwrap();
         let result = harness.supervisor.drive().await;
