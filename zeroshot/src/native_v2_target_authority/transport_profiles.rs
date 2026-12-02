@@ -231,7 +231,7 @@ impl super::NativeV2TargetAuthority {
         let _turn = self.submission_turn.lock().await;
         let controller = self.controller().await?;
         let receipt = if let Some(receipt) = controller
-            .resolve_submission(&request.submission_key, &digest)
+            .resolve_profile_submission(&request.submission_key, &digest, &request.initial_input)
             .await
             .map_err(crate::native_v2_hosting::project_platform_error)?
         {

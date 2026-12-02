@@ -54,6 +54,89 @@ def api(operation, body, **kwargs):
     return request("/native-v2/profiles/" + operation, body, **kwargs)
 
 
+def check_refused_profile_upload_cleanup(graph, runtime):
+    graph = copy.deepcopy(graph)
+    fields = graph["initialInput"]["fields"]
+    fields["file"] = {"required": False, "type": {"kind": "filepath"}}
+    fields["metadata"] = {
+        "required": False,
+        "type": {
+            "kind": "record",
+            "fields": {
+                name: {"required": True, "type": {"kind": "string"}}
+                for name in ["kind", "runId", "operation"]
+            },
+        },
+    }
+    api("set", {"name": "files", "graph": graph, "runtime": runtime})
+    source = root / "upload.txt"
+    source.write_text("private upload bytes")
+    input_file = root / "cleanup-input.json"
+    input_file.write_text(json.dumps({"task": "original"}))
+    launch = (
+        "run",
+        "--title",
+        "Profile upload cleanup",
+        "--target",
+        "standalone",
+        "--profile",
+        "org:files",
+        "--workspace",
+        "--input",
+        str(input_file),
+        "--detach",
+        "--submission-key",
+        "profile-upload-cleanup",
+    )
+    accepted = cli(*launch)
+
+    def stage(label):
+        return cli(
+            "file", "stage", str(source), "--operation", label, "--target", "standalone"
+        )
+
+    def live_uploads():
+        catalog = json.loads((root / "target-store/files/catalog.json").read_text())
+        return {
+            key
+            for key, pin in catalog["pins"].items()
+            if pin.get("expires_at") and pin.get("blob")
+        }
+
+    preserved = stage("scalar-lookalike")
+    scalar_pins = live_uploads()
+    assert len(scalar_pins) == 1
+    # The mutable catalog deliberately reverses the two fields' authority. Cleanup must use
+    # the accepted schema, reclaiming only the declared filepath and keeping scalar lookalikes.
+    fields["file"]["type"] = {"kind": "string"}
+    fields["metadata"]["type"] = {"kind": "filepath"}
+    api("set", {"name": "files", "graph": graph, "runtime": runtime})
+    conflicting = {
+        "runId": "019aa000-0000-7000-8000-000000000091",
+        "profile": {"name": "files", "scope": "org"},
+        "title": "Profile upload cleanup",
+        "initialInput": {
+            "task": "changed",
+            "file": stage("after-edit"),
+            "metadata": preserved,
+        },
+        "workspace": {"placement": "managed"},
+        "submissionKey": "profile-upload-cleanup",
+        "connections": {},
+    }
+    assert len(live_uploads()) == 2
+    api("run", conflicting, status=409)
+    assert live_uploads() == scalar_pins
+    api("delete", {"name": "files"})
+    # The actual CLI also reaches refusal and cleanup using its saved preparation after deletion.
+    conflicting["initialInput"]["file"] = stage("after-delete")
+    input_file.write_text(json.dumps(conflicting["initialInput"]))
+    assert "conflict" in cli(*launch, ok=False).lower()
+    assert live_uploads() == scalar_pins
+    input_file.write_text(json.dumps({"task": "original"}))
+    assert cli(*launch) == accepted
+
+
 with socket.socket() as reservation:
     reservation.bind(("127.0.0.1", 0))
     port = reservation.getsockname()[1]
@@ -330,6 +413,7 @@ try:
     assert stored["admitted"]["environment"]["variables"]["PROFILE_TEST"] == "retained"
     run_request["initialInput"] = {"task": "changed"}
     api("run", run_request, status=409)
+    check_refused_profile_upload_cleanup(graph, runtime)
     # A catalog larger than the list bound must not block a qualified named run. Populate
     # through the existing API so this control respects store validation and locking.
     graph_file.write_text(json.dumps(graph))
