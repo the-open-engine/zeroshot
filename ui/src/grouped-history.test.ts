@@ -226,6 +226,69 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
+test('loading another bounded batch at the same revision preserves the current Graph view', async (t) => {
+  const key = 'same-revision-view';
+  const events: HistoryEvent['event'][] = [
+    { kind: 'node_started', reference: ref(root, 'work', '1') },
+    { kind: 'safe_log', execution: '1', line: 'retained transcript' },
+    {
+      kind: 'node_completed',
+      completion: { reference: ref(root, 'work', '1'), outcome: { status: 'succeeded' } },
+    },
+    ...Array.from({ length: 6000 }, (): HistoryEvent['event'] => ({
+      kind: 'safe_log',
+      line: 'extra',
+    })),
+  ];
+  const cursor = `${root}@v2:${events.length}`;
+  const ledgerRanges = [
+    { partId: root, afterCursor: 'v2:0', throughCursor: `v2:${events.length}` },
+  ];
+  const reads: (string | undefined)[] = [];
+  const source: RunHistoryReader = {
+    detail: async () => ({
+      ...definition(root, 'finished'),
+      historyRevision: 1,
+      ledgerRanges,
+      cursor,
+      history: { ...doc.history, initialCursor: `${root}@v2:0`, cursor, complete: true },
+    }),
+    page: async (_, after) => {
+      reads.push(after);
+      const offset = Number(after?.split('v2:')[1] ?? 0);
+      return {
+        ...page(root, root, offset, events.slice(offset, offset + 250), events.length),
+        historyRevision: 1,
+        ledgerRanges,
+      };
+    },
+  };
+  const { container, close } = await renderViewer(t, source, root, false, key);
+  const url = window.location.href;
+  const saved = () => JSON.parse(window.sessionStorage.getItem(key)!);
+  try {
+    assert.equal(reads.length, 20, 'the first batch stops at the replay limit');
+    const work = container.querySelector<HTMLButtonElement>('[data-invocation] .story-step-head')!;
+    await act(async () => work.click());
+    await showGraph(container);
+    await clickButton(container, 'Show details');
+    const view = saved();
+    assert.equal(view.selected, 'work');
+    assert.ok(view.execution);
+    assert.equal(view.inspector, true);
+    await loadMoreHistory(container);
+    await flushEffects();
+    assert.equal(reads[20], `${root}@v2:5000`, 'pagination continues from the retained cursor');
+    assert.equal(reads.length, 25);
+    assert.ok(container.querySelector('[aria-label="Run inspector"]'));
+    assert.match(renderedText(container), /retained transcript/);
+    assert.deepEqual(saved(), view, 'selection, playback, inspector and canvas stay unchanged');
+    assert.equal(window.location.href, url);
+  } finally {
+    await close();
+  }
+});
+
 test('loading another bounded batch detects a rewind in detail before using its removed cursor', async (t) => {
   const key = 'bounded-rewind-view';
   const oldEvents: HistoryEvent['event'][] = [

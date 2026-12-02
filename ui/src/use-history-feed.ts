@@ -301,8 +301,12 @@ function useHistoryCursor() {
   };
 }
 
-function historyRevisionChanged(previous: number | undefined, incoming: number | undefined) {
-  return incoming !== undefined && previous !== incoming;
+function restoredRevisionChanged(
+  reset: boolean,
+  previous: number | undefined,
+  incoming: number | undefined
+) {
+  return reset && incoming !== undefined && previous !== incoming;
 }
 
 type HistoryFeedCallbacks = {
@@ -401,7 +405,7 @@ export function useHistoryFeed(
       setHistoryPending(false);
       const incomingRevision = readHistoryRevision(detail.historyRevision);
       if (acceptRevision(incomingRevision, id, dataSource)) return;
-      if (historyRevisionChanged(callbacks.restore?.historyRevision, incomingRevision)) {
+      if (restoredRevisionChanged(reset, callbacks.restore?.historyRevision, incomingRevision)) {
         invalidated = true;
         restoreCursor.current = undefined;
         callbacks.onReset(true);
