@@ -706,6 +706,18 @@ impl NativeV2CliBackend for FakeBackend {
             target: target.map(str::to_owned),
             selector: selector.clone(),
         });
+        if selector.name.as_str() == "missing" {
+            return Err(NativeV2CliError::Target(
+                "profile missing was not found".into(),
+            ));
+        }
+        if self.resource_scope == Some(openengine_cluster_protocol::ConnectionScope::Org)
+            && selector.scope == RunProfileScope::User
+        {
+            return Err(NativeV2CliError::Target(
+                "user profile scope is unavailable".into(),
+            ));
+        }
         Ok(routed_profile(selector.name, selector.scope))
     }
 

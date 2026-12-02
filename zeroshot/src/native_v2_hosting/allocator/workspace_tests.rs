@@ -117,6 +117,136 @@ fn answer_upload_release_preserves_the_accepted_lineage_until_its_claim_is_refus
 }
 
 #[tokio::test]
+async fn profile_retry_cleanup_uses_admitted_fields_and_preserves_accepted_file_pins() {
+    use crate::native_v2_platform::{NativeV2PlatformController, NativeV2PlatformError};
+    use crate::v2_run_ledger::{CreateRun, RunLedger, RunLedgerError, fake::FakeRunLedger};
+
+    let root = TestDirectory::new("profile-retry-uploads");
+    let files = crate::native_v2_cli::files::workspace_files(&root.child("library")).assert_value();
+    let ledger = Arc::new(FakeRunLedger::new());
+    let controller = NativeV2PlatformController::new(
+        ledger.clone(),
+        Arc::new(allocator(&root.child("host"), Some(files.clone()))),
+    )
+    .await
+    .assert_value();
+    let run = RunId::new("accepted-profile");
+    let key = IdempotencyKey::new("profile-key").assert_value();
+    let schema: PayloadType = serde_json::from_value(json!({"kind":"record","fields":{
+        "file":{"required":true,"type":{"kind":"filepath"}},
+        "metadata":{"required":false,"type":{"kind":"record","fields":{
+            "kind":{"required":true,"type":{"kind":"string"}},
+            "runId":{"required":true,"type":{"kind":"string"}},
+            "operation":{"required":true,"type":{"kind":"string"}}
+        }}}
+    }}))
+    .assert_value();
+    let source = root.write("source.txt", "accepted private bytes");
+    let value = json!({"file":source});
+    let submission = serde_json::from_value(json!({
+        "title":"Profile files", "submissionKey":key, "initialInput":value,
+        "graph":{"profile":"openengine.graph.full/v1","initialInput":schema,
+            "policy":{"policy":"policy.native-v2@1","default":"deny"},
+            "root":{"kind":"succeed","name":"done","output":{"kind":"null"},"bindings":[]}},
+        "runtime":{"harness":"codex","provider":"openai","size":"host","nodes":{},
+            "activeMemory":{"repository":false,"graph":false},
+            "globalAgents":{"postmortem":{"enabled":false}}}
+    }))
+    .assert_value();
+    let mut admitted = crate::native_v2_admission::NativeV2Admission
+        .admit(submission)
+        .await
+        .assert_value();
+    let frozen = files
+        .freeze_file_inputs(InputAdmission {
+            run_id: &run,
+            owner: &run,
+            key: &key,
+            schema: &schema,
+            value: &value,
+            local_root: Some(root.path()),
+        })
+        .assert_value();
+    admitted.initial_input = frozen.value.clone();
+    ledger
+        .create_or_get(CreateRun {
+            run_id: run.clone(),
+            submission_key: key.clone(),
+            admitted,
+            submission_digest: openengine_cluster_protocol::Sha256Digest::new("0".repeat(64))
+                .assert_value(),
+        })
+        .await
+        .assert_value();
+    let access = FileAccess {
+        target: &files.target,
+        identity: &files.identity,
+    };
+    let stage = |name| {
+        let pin = FilePin {
+            run_id: RunId::new("upload"),
+            operation: IdempotencyKey::new(name).assert_value(),
+        };
+        let mut bytes = Vec::new();
+        crate::native_v2_files::pack(&source, &mut bytes).assert_value();
+        files
+            .host
+            .stage_upload(&access, &pin, &mut std::io::Cursor::new(bytes))
+            .assert_value();
+        let value = serde_json::to_value(RunFileInput::Staged {
+            run_id: pin.run_id.clone(),
+            operation: pin.operation.clone(),
+        })
+        .assert_value();
+        (pin, value)
+    };
+    let (selected, selected_value) = stage("selected");
+    let (scalar, scalar_value) = stage("scalar");
+    let input = json!({"file":selected_value,"metadata":scalar_value});
+    let conflicting = openengine_cluster_protocol::Sha256Digest::new("1".repeat(64)).assert_value();
+    assert!(
+        controller
+            .resolve_profile_submission(
+                &IdempotencyKey::new("unknown").assert_value(),
+                &conflicting,
+                &input,
+            )
+            .await
+            .assert_value()
+            .is_none()
+    );
+    assert!(
+        files
+            .host
+            .read_pin(&access, &selected, &mut Vec::new())
+            .is_ok()
+    );
+    assert!(matches!(
+        controller.resolve_profile_submission(&key, &conflicting, &input).await,
+        Err(NativeV2PlatformError::Ledger(RunLedgerError::SubmissionConflict { existing_run_id }))
+            if existing_run_id == run
+    ));
+    assert!(
+        files
+            .host
+            .read_pin(&access, &selected, &mut Vec::new())
+            .is_err()
+    );
+    assert!(
+        files
+            .host
+            .read_pin(&access, &scalar, &mut Vec::new())
+            .is_ok()
+    );
+    std::fs::remove_file(source).assert_value();
+    files.materialize_file_inputs(&run, true).assert_value();
+    assert_eq!(
+        std::fs::read(frozen.value["file"].as_str().assert_value()).assert_value(),
+        b"accepted private bytes"
+    );
+}
+
+#[tokio::test]
 async fn retained_input_cleanup_follows_recovery_eligibility_and_final_disposal() {
     for discard in [false, true] {
         let root = TestDirectory::new("host-retained-input-lifecycle");

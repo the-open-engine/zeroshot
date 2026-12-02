@@ -91,16 +91,27 @@ impl TargetHttpControlAuthority {
         &self,
         target: &TargetRecord,
         input: &impl ProfileBody,
-    ) -> Result<(RunProfilesDescriptor, AccessToken, bool), TargetAuthorityError> {
-        if matches!(target.access, TargetAccess::Direct) {
-            return Err(authority_error(
-                "direct target does not advertise profile management",
-            ));
-        }
-        let (auth, controller) = self.descriptors(target).await?;
-        let routes = auth.run_profiles.clone().ok_or_else(|| {
-            authority_error("hosted target does not advertise profile management")
+    ) -> Result<(RunProfilesDescriptor, Option<AccessToken>, bool), TargetAuthorityError> {
+        let (origin, wire) = self.discovery(target).await?;
+        let controller = super::contract::build_controller_descriptor(
+            &origin,
+            wire.clone(),
+            target.access.authentication(),
+        )?;
+        let routes = controller.run_profiles.clone().ok_or_else(|| {
+            authority_error("target does not advertise zeroshot.run-profiles/v1 profile management")
         })?;
+        let auth = match target.access {
+            TargetAccess::Direct => {
+                self.require_no_machine_for_direct()?;
+                None
+            }
+            TargetAccess::Hosted { .. } => {
+                let auth = self.hosted_auth_descriptor(&origin, &wire)?;
+                self.validate_hosted_metadata(&origin, &auth).await?;
+                Some(auth)
+            }
+        };
         if let Some((graph, runtime)) = input.stored_plan() {
             require_request_capabilities(
                 &controller,
@@ -126,9 +137,13 @@ impl TargetHttpControlAuthority {
             },
         )?;
         require_git_transport(&controller, input.requires_git_transport())?;
-        let access = self
-            .access_token(target, &auth, &controller.audience)
-            .await?;
+        let access = match auth {
+            Some(auth) => Some(
+                self.access_token(target, &auth, &controller.audience)
+                    .await?,
+            ),
+            None => None,
+        };
         Ok((routes, access, controller.run_launch_names))
     }
 
@@ -151,18 +166,30 @@ impl TargetHttpControlAuthority {
         }
         let url = operation.route(&routes).clone();
         let builder = self
-            .authorized(self.client.post(url.clone()), &access)?
+            .with_access(self.client.post(url.clone()), access.as_deref())?
             .header(ACCEPT, "application/json")
             .header(CACHE_CONTROL, "no-store")
             .json(&body);
-        let result = self
-            .hosted_json(
-                (builder, &access),
+        let result = async {
+            let response = builder
+                .send()
+                .await
+                .map_err(|error| TargetAuthorityError::request_failed(operation.label(), &error))?;
+            self.invalidate_rejected_access(&response, access.as_ref())
+                .await;
+            super::contract::read_success_json_with_limit(
+                response,
+                &url,
                 operation.label(),
-                matches!(&operation, ProfileOperation::Set | ProfileOperation::Show)
-                    .then_some(MAX_PROFILE_RESPONSE_BYTES),
+                if matches!(operation, ProfileOperation::Set | ProfileOperation::Show) {
+                    MAX_PROFILE_RESPONSE_BYTES
+                } else {
+                    super::contract::MAX_RESPONSE_BYTES
+                },
             )
-            .await;
+            .await
+        }
+        .await;
         match operation {
             ProfileOperation::Run => result.map_err(TargetAuthorityError::submission),
             _ => result,

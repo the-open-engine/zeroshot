@@ -128,5 +128,5 @@ cargo test --locked --package openengine-cluster-protocol --test payload_subtypi
 
 # Launch-name snapshots and compatible remote history
 cargo test --locked --package zeroshot --lib --features ui -- \
-  launch_names native_v2_cli::execution::submission::profiles::tests
+  launch_names native_v2_cli::execution::submission::profiles::
 cargo test --locked --package zeroshot --bin zeroshot --features ui -- launch_names

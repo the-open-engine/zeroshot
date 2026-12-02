@@ -2360,6 +2360,24 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   `--storage` for profiles/history, and advertises run history only with that UI mount. It
   initializes its single controller before UI reads. Private/hosted targets reject this standalone
   mount; their host may advertise the authenticated capability. Opening the UI never starts a run.
+- Standalone targets advertise `zeroshot.run-profiles/v1` only with the UI's profile store and
+  native profile submission support. CLI profile operations discover it for direct and hosted
+  targets before sending bodies or resolving credentials. The standalone API alone aliases omitted,
+  user and org scopes to the existing internal User catalog/default and returns Org; local and hosted
+  policy stays unchanged. UI IDs, file locking and browser revision checks share that store.
+  Profile runs use native admission, files, environments and credentials. Their durable retry digest
+  binds the normalized selector and authored submission fields, excluding invocation credentials,
+  launch labels and proposed run ID; accepted retries precede catalog reads, including after edits
+  or deletion. Keyed standalone CLI runs using remote profiles privately freeze graph/runtime after successful
+  preparation, under a per-key lock and complete target-record namespace. Retries reuse it before
+  catalog lookup; credentials are selected fresh and the target still checks authored input conflicts.
+  Lock waits use nonblocking native probes and async sleep so cancellation never waits for another
+  command's profile preparation during runtime shutdown.
+  Qualified remote names use show directly, so catalog response limits cannot block their runs.
+  The admitted definition remains frozen. Native profile routes enforce the configured
+  browser origin and JSON/byte bounds without requiring a browser workspace token. No MCP change.
+  Portable UI acceptance also runs through the hosting `root_` library-test lane against the UI CLI
+  built earlier by native CI; that privileged invocation requires successful native execution.
 - Browser access requires the configured public origin, exact Host, and valid Fetch-Site;
   forwarded headers cannot broaden authority. UI keepalive requests cannot reach target control
   endpoints. Keep JSON writes, request bounds, and connection-owned SSE readers/timers.

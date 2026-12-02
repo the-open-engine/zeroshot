@@ -321,9 +321,36 @@ impl TargetControllerFactory for ProductionTargetControllerFactory {
         controller: &NativeV2PlatformController,
         request: TargetRunRequest,
     ) -> Result<TargetRunReceipt, TargetAuthorityError> {
+        self.submit_with_files(controller, request, None).await
+    }
+
+    fn supports_profile_submissions(&self) -> bool {
+        true
+    }
+
+    async fn submit_profile(
+        &self,
+        controller: &NativeV2PlatformController,
+        request: TargetRunRequest,
+        digest: openengine_cluster_protocol::Sha256Digest,
+    ) -> Result<TargetRunReceipt, TargetAuthorityError> {
+        self.submit_with_files(controller, request, Some(digest))
+            .await
+    }
+}
+
+impl ProductionTargetControllerFactory {
+    async fn submit_with_files(
+        &self,
+        controller: &NativeV2PlatformController,
+        request: TargetRunRequest,
+        digest: Option<openengine_cluster_protocol::Sha256Digest>,
+    ) -> Result<TargetRunReceipt, TargetAuthorityError> {
         let uploads = request.submission.initial_input.clone();
         let schema = request.submission.graph.initial_input.clone();
-        let result = self.submit_prepared_with_files(controller, request).await;
+        let result = self
+            .submit_prepared_with_files(controller, request, digest)
+            .await;
         if let Some(files) = &self.config.workspace_files {
             let _ = files.release_staged_inputs(&schema, &uploads);
         }
@@ -418,6 +445,7 @@ impl ProductionTargetControllerFactory {
         &self,
         controller: &NativeV2PlatformController,
         request: TargetRunRequest,
+        profile_digest: Option<openengine_cluster_protocol::Sha256Digest>,
     ) -> Result<TargetRunReceipt, TargetAuthorityError> {
         let mut request = request;
         self.prepare_submission_files(&mut request)?;
@@ -438,8 +466,11 @@ impl ProductionTargetControllerFactory {
             None
         };
         let original_input = self.project_submission_files(&run_id, &mut submission)?;
-        let digest = submission_digest(&submission)
-            .map_err(|error| TargetAuthorityError::invalid(error.to_string()))?;
+        let digest = match &profile_digest {
+            Some(digest) => digest.clone(),
+            None => submission_digest(&submission)
+                .map_err(|error| TargetAuthorityError::invalid(error.to_string()))?,
+        };
         if let Some(receipt) = controller
             .resolve_submission(&submission.submission_key, &digest)
             .await
@@ -521,21 +552,36 @@ impl ProductionTargetControllerFactory {
                 return Err(error);
             }
         };
-        let receipt = controller
-            .submit_with_exact_environment_and_source_credentials(
-                RunSubmitParams {
-                    run_id: run_id.clone(),
-                    submission,
-                },
-                environment,
-                crate::native_v2_platform::RunSourceCredentials {
-                    github_token,
-                    git_credentials,
-                    commit_identity,
-                    commit_co_author,
-                },
-            )
-            .await;
+        let params = RunSubmitParams {
+            run_id: run_id.clone(),
+            submission,
+        };
+        let credentials = crate::native_v2_platform::RunSourceCredentials {
+            github_token,
+            git_credentials,
+            commit_identity,
+            commit_co_author,
+        };
+        let receipt = match profile_digest {
+            Some(digest) => {
+                controller
+                    .submit_profile_with_exact_environment(
+                        (params, digest),
+                        environment,
+                        credentials,
+                    )
+                    .await
+            }
+            None => {
+                controller
+                    .submit_with_exact_environment_and_source_credentials(
+                        params,
+                        environment,
+                        credentials,
+                    )
+                    .await
+            }
+        };
         // These refusals precede durable acceptance. Ambiguous storage/runtime failures retain
         // pins so that lost-ack replay and accepted-run recovery never depend on mutable inputs.
         if let Err(
@@ -641,7 +687,7 @@ pub(crate) fn prepare_contained_resume_runtime(
         .map_err(|error| TargetAuthorityError::invalid(error.to_string()))
 }
 
-fn project_platform_error(error: NativeV2PlatformError) -> TargetAuthorityError {
+pub(crate) fn project_platform_error(error: NativeV2PlatformError) -> TargetAuthorityError {
     let message = error.to_string();
     match error {
         NativeV2PlatformError::Admission(_)
