@@ -565,7 +565,7 @@ impl NativeV2Supervisor {
             && let Some(boundary) = &reduction.boundary
         {
             if !continues_group(snapshot, boundary) {
-                self.checkpoint_boundary(&program.admitted, boundary, snapshot)
+                self.checkpoint_boundary(&program.admitted, boundary)
                     .await?;
                 if active.boundary.as_ref() != Some(boundary) {
                     self.check_suspension_at(boundary).await?;
@@ -623,13 +623,22 @@ impl NativeV2Supervisor {
         &self,
         admitted: &AdmittedRun,
         boundary: &crate::full_v1_reducer::ExecutionBoundary,
-        snapshot: &RunSnapshot,
     ) -> Result<(), NativeV2SupervisorError> {
         if let Some(store) = &self.checkpoints {
             if admitted.runtime.workspace_checkpoints {
                 self.capture_conversations(store.as_ref()).await?;
             }
-            store.enter(boundary, &durable_history(snapshot)?).await?;
+            // Conversation capture may append a diagnostic. Freeze the actual ledger prefix
+            // after capture, so retained evidence and structural replay share the same cut.
+            let snapshot = self.snapshot().await?;
+            store
+                .enter_settled(checkpoints::SettledCheckpoint {
+                    run_id: &self.run_id,
+                    through_cursor: &snapshot.cursor,
+                    boundary,
+                    history: &durable_history(&snapshot)?,
+                })
+                .await?;
         }
         Ok(())
     }

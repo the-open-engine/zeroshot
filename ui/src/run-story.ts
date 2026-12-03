@@ -433,7 +433,7 @@ export function projectOutcome(
       ? { text: 'Run completed', state: 'succeeded', facts }
       : { text: `Run failed · ${humanize(terminal.reason)}`, state: 'failed', facts };
   if (position.pendingHandoff) return { text: position.pendingHandoff, state: 'idle', facts };
-  if (handedOff) return { text: `Continued in part ${successor}`, state: 'suspended', facts };
+  if (handedOff) return { text: 'Continuing', state: 'suspended', facts };
   if (running.length)
     return {
       text: `Running ${running

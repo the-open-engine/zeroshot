@@ -1047,10 +1047,11 @@ def test_suspension_continuation_and_vector_target_arguments(
         assert [
             "resume",
             "original",
-            "--part",
+            "--part" if target_kind == "direct" else "--api-observed-part",
             "original",
             *route,
             *(["--forward-gh-token"] if forward else []),
+            *(["--api-require-operation-key"] if target_kind == "hosted" else []),
             "--api-default",
         ] in args
         assert [

@@ -1449,6 +1449,31 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   The Python run handle exposes the same routed operation as `discard_workspace() -> bool`.
   Hosted factories advertise checkpoints only when they implement storage and restore. Snapshot
   restore requires exclusive workspace ownership and preserves the checkout root and Git identity.
+- Hosted recovery selects the exact `extensions.hosted_workspace_recovery.kind` before status,
+  head pinning or checkpoint reads. V1 keeps native payloads and legacy restart semantics; V2
+  uses `HostedRunResumeParams` with logical identity, optional explicit pin, server-owned default
+  selection and caller operation keys for generic recovery. Never allocate a v2 successor or
+  downgrade a failed/ambiguous v2 request. The SDK requires a caller-retained operation key on v2
+  before writing (its private CLI guard is ignored by v1); it never hides a generated native key.
+  The SDK carries an observed resume head separately from an explicit pin; only negotiated v2
+  omits that guard. Serial answers retain the observed guard on every transport; addressed
+  answers follow their request ID unless explicitly pinned.
+  V2 receipt envelopes must be objects, never positional arrays. Addressed answers use request IDs and the host's winner
+  receipt, independently of generic operation replay. Export remains a separate capability.
+  `RunCheckpointStore::prepared_root` captures C0 after inputs/startup; restored prepared workspace
+  and mutable-input bytes set `HostedWorkspace::workspace_prepared` to skip rematerialization and
+  startup. Opt-out retains fresh allocation without snapshots. `enter_settled` supplies the exact
+  pre-node ledger cursor, including controls; hosts reuse a restored boundary until graph progress.
+  Authenticated `RunHistoryTimeline` ranges clip discarded graph history and stamp monotonic
+  `historyRevision` on list/detail/pages. Emit `history_revision` over the shared viewer stream
+  even while a new execution is queued; readers cancel old pages, clear buffers and invalidate saved
+  playback on revision change. The selected logical v2 run also polls detail/page revisions independently
+  of archive completion, bounded streams and paginated inventory. A readable page proves a revision
+  even when the queued definition is pending and no steps survive; revision resets take precedence
+  over incremental head refreshes. Auxiliary poll failures retry without setting or clearing feed
+  errors. V1 part chains alone do not establish canonical rewind boundaries.
+  The implicit queued head has one empty complete/collecting page at its initial cursor, without
+  a ledger read; recorded ranges and noninitial positions retain their normal ledger validation.
 - Hosted workspace recovery advertises `resume`, `checkpoints`, and `discard_workspace` in the
   `openengine.hosted-workspace-recovery/v1` outer discovery extension. POST bodies and results match
   the OECP `Run*Params`/`Run*Result` types. These authenticated Platform routes remain available after
@@ -2253,6 +2278,8 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   keeps wrapped commands breaking only at spaces; it does not change copied text.
 - The public documentation site is the root `mkdocs.yml`. Python API pages are generated from the
   curated SDK exports and docstrings. Do not restore a second SDK-only MkDocs site.
+- SDK documentation tests execute addressed-answer examples with `Run.request()` results from the
+  fake native bridge. The returned `InboxRequest` exposes the question ID at `request.id`.
 - Keep `docs/reference/python/*.md` out of Prettier; its Markdown formatter removes the indentation
   required by mkdocstrings directives. Rendered-symbol CI checks are the contract.
 - `docs/reference/cluster/api.md` is generated from the final OpenRPC value

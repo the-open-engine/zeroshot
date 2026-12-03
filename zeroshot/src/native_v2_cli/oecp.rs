@@ -729,6 +729,32 @@ where
             .map_err(protocol_error)
     }
 
+    async fn hosted_recovery_version(
+        &self,
+        target: Option<&str>,
+    ) -> Result<Option<openengine_cluster_protocol::HostedRecoveryVersion>, NativeV2CliError> {
+        self.connector
+            .hosted_recovery_version(require_named_target(target)?)
+            .await
+    }
+    async fn hosted_resume_v2(
+        &self,
+        target: Option<&str>,
+        params: openengine_cluster_protocol::HostedRunResumeParams,
+    ) -> Result<openengine_cluster_protocol::HostedRunResumeResult, NativeV2CliError> {
+        self.connector
+            .hosted_resume_v2(require_named_target(target)?, params)
+            .await
+    }
+    async fn hosted_checkpoints_v2(
+        &self,
+        target: Option<&str>,
+        params: openengine_cluster_protocol::RunCheckpointsParams,
+    ) -> Result<openengine_cluster_protocol::HostedRunCheckpointsResult, NativeV2CliError> {
+        self.connector
+            .hosted_checkpoints_v2(require_named_target(target)?, params)
+            .await
+    }
     async fn run_resume(
         &self,
         target: Option<&str>,

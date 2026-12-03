@@ -14,6 +14,7 @@ pub(crate) mod control;
 pub(crate) mod legacy_v1_definition;
 pub mod parts;
 pub(crate) mod status;
+pub mod timeline;
 mod wire;
 pub use control::ControlRecord;
 pub use contract::{validate_history_page, validate_run_definition, RunHistoryContractError};
@@ -114,6 +115,42 @@ impl RunHistoryService {
             failure.apply(&mut value);
         }
         serde_json::from_value(value).map_err(|_| unavailable())
+    }
+
+    /// Read one authenticated canonical range using the same standalone ledger producer.
+    /// The host freezes the timeline and validates the reader's revision before this read;
+    /// readers re-open on revision change rather than reusing removed positions.
+    pub async fn timeline_page(
+        &self,
+        timeline: &timeline::RunHistoryTimeline,
+        request: timeline::TimelinePageRequest<'_>,
+    ) -> Result<Value, HistoryError> {
+        if !timeline.validate() {
+            return Err(unavailable());
+        }
+        let range = timeline.range_at(&request).ok_or_else(unavailable)?;
+        let page = if request.offset.0 == timeline.ranges.len() {
+            // The implicit queued head has no ledger to read yet. This caught-up page lets the
+            // viewer finish pagination and subscribe while observation remains collecting.
+            HistoryPage {
+                events: Vec::new(),
+                next_cursor: initial_cursor(),
+                head_cursor: initial_cursor(),
+                complete: true,
+                finished: false,
+                observation: Observation {
+                    state: ObservationState::Collecting,
+                    code: None,
+                },
+                runtime_failure: None,
+                control: Vec::new(),
+                control_error: None,
+            }
+        } else {
+            self.page(&range.part_id, Some(request.offset.1.clone()))
+                .await?
+        };
+        timeline.page(request, page).ok_or_else(unavailable)
     }
 
     /// Returns one bounded native page. Execution cursors never use host status cursors.

@@ -348,6 +348,15 @@ impl RunResumeArgs {
             None
         };
         Ok(NativeV2CliCommand::Resume(RunResumeCommand {
+            api_observed_part: self
+                .api_observed_part
+                .map(openengine_cluster_protocol::RunId::new),
+            api_require_operation_key: self.api_require_operation_key,
+            operation_key: self
+                .operation_key
+                .map(openengine_cluster_protocol::RecoveryOperationKey::new)
+                .transpose()
+                .map_err(|error| usage(format!("invalid --operation-key: {error}")))?,
             runtime,
             run: self.run.into_selector()?,
             from,

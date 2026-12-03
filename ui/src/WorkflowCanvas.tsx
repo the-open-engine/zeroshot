@@ -288,7 +288,7 @@ function Activity({ data, selected }: NodeProps<Node<ActivityData>>) {
 
 const requestStandingLabels = {
   pending: 'Waiting for an answer',
-  continued: 'Continued in a later part',
+  continued: 'Continuing',
   expired: 'Expired without an answer',
 } as const;
 
@@ -485,12 +485,11 @@ function CanvasToolbar({
               disabled={!!selectedNode && ['succeed', 'fail'].includes(selectedNode.kind)}
               onClick={() =>
                 p.action?.({
-                  kind:
-                    canAddNext
-                      ? 'next'
-                      : selectedNode?.kind === 'choice'
-                        ? 'outcome'
-                        : 'append',
+                  kind: canAddNext
+                    ? 'next'
+                    : selectedNode?.kind === 'choice'
+                      ? 'outcome'
+                      : 'append',
                   owner:
                     selectedNode &&
                     (['seq', 'choice', 'loop', 'map', 'par'].includes(selectedNode.kind) ||

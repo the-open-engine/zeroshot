@@ -233,8 +233,17 @@ enum UtilityCommand {
     /// Read one page of the run vector record, or show an entry in full.
     Vectors(RunVectorsArgs),
 
-    /// Start a successor from a failed or suspended run's retained workspace.
+    /// Continue or rewind a run using its deployed recovery capability.
     ///
+    /// Hosted v2 keeps one public run ID and delegates default selection to the server. Select an
+    /// exact surviving checkpoint with --from-checkpoint, or restore the original prepared graph,
+    /// inputs and workspace with --restart. Restored prepared bytes skip startup. Generic recovery
+    /// prints an operation key before writing; use --operation-key with identical arguments after
+    /// a lost response, even if the head advanced. A new key deliberately starts another operation.
+    /// Only --part explicitly pins the mutation. V1 identifies its legacy semantics and refuses
+    /// v2-only keys. Missing capabilities and v2 errors never downgrade.
+    ///
+    /// Local/direct and hosted v1 behavior follows:
     /// A suspended run continues at its saved boundary without restoring files. A suspended wait
     /// continues after its wait node, from the due time onward. Suspended runs accept no checkpoint
     /// selection or --discard-workspace-changes. Every successor takes over the vector record.
@@ -696,7 +705,8 @@ ENVIRONMENT PREPARATION
 
     Setup runs as root before checkout or workspace restore. Startup runs as the non-root
     workspace owner in the checkout before any agent starts. Workers and reviewers share the
-    prepared workspace. Both hooks rerun on resume; startup must tolerate existing files.
+    prepared workspace. Hosted v2 prepared checkpoint/root restoration skips startup. Fresh
+    allocations and legacy recovery retain their hook behavior; startup must tolerate existing files.
 
     Install OS packages in setup, project dependencies in startup, and shared executable tools
     under $ZEROSHOT_TOOLS/bin (already on every hook and agent's PATH). Shell exports last only
@@ -937,6 +947,15 @@ struct LocalLaunchArgs {
 
 #[derive(Debug, Args)]
 struct RunResumeArgs {
+    /// Preserve the SDK's observed head unless discovery selects hosted recovery v2.
+    #[arg(long, hide = true, conflicts_with = "part")]
+    api_observed_part: Option<String>,
+    /// Refuse hosted v2 recovery when the SDK has no caller-retained key.
+    #[arg(long, hide = true)]
+    api_require_operation_key: bool,
+    /// Hosted v2 operation identity. Reuse it with the identical request after a lost response.
+    #[arg(long, value_name = "KEY")]
+    operation_key: Option<String>,
     /// Replace the saved runtime with this exact runtime plan.
     #[arg(long, value_name = "FILE", conflicts_with = "uniform_runtime_config")]
     runtime_config: Option<PathBuf>,
@@ -949,7 +968,7 @@ struct RunResumeArgs {
     /// Restore this checkpoint and continue from its saved graph boundary.
     #[arg(long, value_name = "ID", conflicts_with = "restart")]
     from_checkpoint: Option<String>,
-    /// Restart where the failed run began instead of selecting its newest entry checkpoint.
+    /// Restore the original prepared root on hosted v2; use legacy restart behavior elsewhere.
     #[arg(long)]
     restart: bool,
     /// Preserve native API resume defaults for the bundled SDK.
@@ -1138,7 +1157,7 @@ pub use convert::parse_native_v2_args;
 
 #[derive(Debug, Args)]
 struct RunAnswerArgs {
-    /// Select a pending request by its inbox or vector ID.
+    /// Select a pending request by its inbox or vector ID. Required on hosted recovery v2.
     #[arg(long, value_name = "ID")]
     request_id: Option<String>,
     #[command(flatten)]

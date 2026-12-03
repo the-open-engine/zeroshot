@@ -10,8 +10,10 @@ and suspends. Answering a question on a suspended run starts a successor on the 
 Further answers can advance their branches while that successor is running.
 
 Use the request ID when answering a running graph or choosing among several open questions,
-including repeated instances of one map node. For a suspended graph with a single request,
-the existing `zeroshot answer RUN_ID --input answer.json` command still works.
+including repeated instances of one map node. Hosted recovery v2 always requires `--request-id`;
+the gateway resolves that exact request across execution handoffs. For a suspended graph with a
+single request, local/direct targets and hosted v1 also accept
+`zeroshot answer RUN_ID --input answer.json` with the existing observed-part guard.
 
 ```sh
 zeroshot inbox list
@@ -440,14 +442,19 @@ zeroshot answer RUN_ID --input answer.json
 For approval, change the answer's decision to `approved` and give empty feedback. An answer must
 provide every declared signal and every required output field. Unknown fields, signals and labels
 are refused as `invalid_request`, naming the path, without consuming the request. To answer the
-question you inspected, pass its `partId` to `zeroshot answer RUN_ID --part PART_ID --input answer.json`.
-If the run has advanced, the command reports the stale part. While a question is pending,
-`resume` directs you to `answer` even if you selected a checkpoint.
+question you inspected, pass its request ID to
+`zeroshot answer RUN_ID --request-id REQUEST_ID --input answer.json`. Hosted v2 resolves that
+request across handoffs. Add `--part PART_ID` only to pin the mutation explicitly. A resolved
+question alone does not prove this caller's answer won.
 
-If the next part fails or is lost, `zeroshot resume RUN_ID --restart` restarts right after the answer.
+Local/direct and hosted v1 retain legacy restart semantics: after a failure,
+`zeroshot resume RUN_ID --restart` restarts right after the accepted answer.
 The request stays answered, and `node_instance` agents continue their conversations from when
 the question was asked. A part lost before its starting point was recorded restarts at the root
-with new conversations and asks again.
+with new conversations and asks again. Hosted v2 instead restores the original prepared root on
+`--restart`; use default resume or an explicit surviving checkpoint for continuation. Generic v2
+recovery uses a retained `--operation-key` for identical retries after a lost reply. The CLI
+discovers the deployed recovery kind; see [Hosted recovery v2](../reference/target-runtime.md#hosted-run-wide-recovery-v2).
 
 Every request has a deadline: `timeoutMs` from creation, 7 days when omitted, at most 30 days.
 Acceptance is strictly before the deadline. At or after it, `answer` checks expiry before content,

@@ -398,6 +398,9 @@ async fn default_resume_of_a_request_names_the_successor_before_answer() {
         let mut output = Vec::new();
         let error = execute_resume(
             RunResumeCommand {
+                api_observed_part: None,
+                api_require_operation_key: false,
+                operation_key: None,
                 runtime: None,
                 run: RunSelector {
                     controller: Default::default(),

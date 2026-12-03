@@ -283,6 +283,7 @@ impl LegacyStorage {
         *self.workspace.lock().await = Some(request.workspace.to_owned());
         let seed = self.seed.lock().await.clone();
         Ok(HostedWorkspace {
+            workspace_prepared: false,
             resumed_from: (!seed.is_empty()).then(|| RunId::new("checkout-recovery")),
             vector_seed: Vec::new(),
             comment_publications: None,

@@ -383,19 +383,35 @@ impl ProductionCapsuleAllocator {
                 redactions: &redactions,
             })
             .await?;
-        self.prepare_file_inputs(request, &state, active_process_pool)?;
+        self.prepare_file_inputs(
+            request,
+            &state,
+            workspace::FileInputPreparation {
+                process_pool: active_process_pool,
+                restored: hosted_workspace.workspace_prepared,
+            },
+        )?;
         self.install_context_sources(request, &filesystem, active_process_pool)
             .await?;
-        self.run_environment_hook(
-            request,
-            &filesystem,
-            HookContext {
-                state: &state,
-                process_pool: active_process_pool,
-                phase: HookPhase::Startup,
-            },
-        )
-        .await?;
+        if !hosted_workspace.workspace_prepared {
+            self.run_environment_hook(
+                request,
+                &filesystem,
+                HookContext {
+                    state: &state,
+                    process_pool: active_process_pool,
+                    phase: HookPhase::Startup,
+                },
+            )
+            .await?;
+            if request.admitted.runtime.workspace_checkpoints {
+                hosted_workspace
+                    .checkpoints
+                    .prepared_root(request.admitted)
+                    .await
+                    .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
+            }
+        }
         let hosted_workspace = HostedWorkspace {
             execution_seed: if request.retained_restore.is_some() {
                 restored_seed

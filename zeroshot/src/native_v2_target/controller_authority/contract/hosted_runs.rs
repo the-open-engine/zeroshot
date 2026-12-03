@@ -19,6 +19,8 @@ use openengine_cluster_protocol::HOSTED_RUNS_KIND;
 #[derive(Clone)]
 pub(in super::super) struct HostedRunsDescriptor {
     base_url: Url,
+    pub(in super::super) recovery_version:
+        Option<openengine_cluster_protocol::HostedRecoveryVersion>,
     list: HostedRunRoute,
     status: HostedRunRoute,
     watch: HostedRunRoute,
@@ -329,12 +331,18 @@ pub(super) fn build_hosted_runs_descriptor(
         )?);
     }
     if let Some(recovery) = extensions.hosted_workspace_recovery.as_ref() {
-        if recovery.kind != HOSTED_WORKSPACE_RECOVERY_KIND {
-            return Err(authority_error(
-                "hosted workspace recovery discovery is incompatible",
-            ));
+        descriptor.recovery_version = match recovery.kind.as_str() {
+            HOSTED_WORKSPACE_RECOVERY_KIND => {
+                Some(openengine_cluster_protocol::HostedRecoveryVersion::V1)
+            }
+            openengine_cluster_protocol::HOSTED_WORKSPACE_RECOVERY_V2_KIND => {
+                Some(openengine_cluster_protocol::HostedRecoveryVersion::V2)
+            }
+            _ => None,
+        };
+        if descriptor.recovery_version.is_some() {
+            compile_recovery_routes(&mut descriptor, &recovery.route_templates)?;
         }
-        compile_recovery_routes(&mut descriptor, &recovery.route_templates)?;
     }
     if let Some(export) = extensions.workspace_export.as_ref() {
         if export.kind == openengine_cluster_protocol::WORKSPACE_EXPORT_KIND {
@@ -351,6 +359,7 @@ fn compile_hosted_run_routes(
 ) -> Result<HostedRunsDescriptor, TargetAuthorityError> {
     Ok(HostedRunsDescriptor {
         base_url,
+        recovery_version: None,
         list: compile_hosted_run_route(&routes.list, false, &[])?,
         status: compile_hosted_run_route(&routes.status, true, &[])?,
         watch: compile_hosted_run_route(&routes.watch, true, &[HostedRunQuery::FromCursor])?,

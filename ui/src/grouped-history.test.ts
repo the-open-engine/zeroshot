@@ -17,6 +17,7 @@ import {
   clickButton,
   flushEffects,
   installBrowser,
+  loadMoreHistory,
   renderedText,
   showGraph,
   stubWorker,
@@ -194,7 +195,8 @@ async function renderViewer(
   t: TestContext,
   source: RunHistoryReader,
   runId = root,
-  embedded = false
+  embedded = false,
+  viewKey?: string
 ) {
   stubWorker(t);
   installBrowser(t);
@@ -204,7 +206,7 @@ async function renderViewer(
   document.body.append(container);
   const mount = createRoot(container);
   await act(async () =>
-    mount.render(createElement(RunHistoryView, { runId, source, workers: [], embedded }))
+    mount.render(createElement(RunHistoryView, { runId, source, workers: [], embedded, viewKey }))
   );
   await flushEffects();
   return {
@@ -224,6 +226,161 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
+test('loading another bounded batch at the same revision preserves the current Graph view', async (t) => {
+  const key = 'same-revision-view';
+  const events: HistoryEvent['event'][] = [
+    { kind: 'node_started', reference: ref(root, 'work', '1') },
+    { kind: 'safe_log', execution: '1', line: 'retained transcript' },
+    {
+      kind: 'node_completed',
+      completion: { reference: ref(root, 'work', '1'), outcome: { status: 'succeeded' } },
+    },
+    ...Array.from({ length: 6000 }, (): HistoryEvent['event'] => ({
+      kind: 'safe_log',
+      line: 'extra',
+    })),
+  ];
+  const cursor = `${root}@v2:${events.length}`;
+  const ledgerRanges = [
+    { partId: root, afterCursor: 'v2:0', throughCursor: `v2:${events.length}` },
+  ];
+  const reads: (string | undefined)[] = [];
+  const source: RunHistoryReader = {
+    detail: async () => ({
+      ...definition(root, 'finished'),
+      historyRevision: 1,
+      ledgerRanges,
+      cursor,
+      history: { ...doc.history, initialCursor: `${root}@v2:0`, cursor, complete: true },
+    }),
+    page: async (_, after) => {
+      reads.push(after);
+      const offset = Number(after?.split('v2:')[1] ?? 0);
+      return {
+        ...page(root, root, offset, events.slice(offset, offset + 250), events.length),
+        historyRevision: 1,
+        ledgerRanges,
+      };
+    },
+  };
+  const { container, close } = await renderViewer(t, source, root, false, key);
+  const url = window.location.href;
+  const saved = () => JSON.parse(window.sessionStorage.getItem(key)!);
+  try {
+    assert.equal(reads.length, 20, 'the first batch stops at the replay limit');
+    const work = container.querySelector<HTMLButtonElement>('[data-invocation] .story-step-head')!;
+    await act(async () => work.click());
+    await showGraph(container);
+    await clickButton(container, 'Show details');
+    const view = saved();
+    assert.equal(view.selected, 'work');
+    assert.ok(view.execution);
+    assert.equal(view.inspector, true);
+    await loadMoreHistory(container);
+    await flushEffects();
+    assert.equal(reads[20], `${root}@v2:5000`, 'pagination continues from the retained cursor');
+    assert.equal(reads.length, 25);
+    assert.ok(container.querySelector('[aria-label="Run inspector"]'));
+    assert.match(renderedText(container), /retained transcript/);
+    assert.deepEqual(saved(), view, 'selection, playback, inspector and canvas stay unchanged');
+    assert.equal(window.location.href, url);
+  } finally {
+    await close();
+  }
+});
+
+test('loading another bounded batch detects a rewind in detail before using its removed cursor', async (t) => {
+  const key = 'bounded-rewind-view';
+  const oldEvents: HistoryEvent['event'][] = [
+    { kind: 'node_started', reference: ref(root, 'work', '1') },
+    { kind: 'safe_log', execution: '1', line: 'surviving transcript' },
+    {
+      kind: 'node_completed',
+      completion: { reference: ref(root, 'work', '1'), outcome: { status: 'succeeded' } },
+    },
+    { kind: 'node_started', reference: ref(root, 'later', '2') },
+    { kind: 'safe_log', execution: '2', line: 'discarded transcript' },
+    ...Array.from({ length: 6000 }, (): HistoryEvent['event'] => ({
+      kind: 'safe_log',
+      execution: '2',
+      line: 'discarded buffer',
+    })),
+  ];
+  let rewound = false;
+  let oldReads = 0;
+  let watches = 0;
+  const newReads: (string | undefined)[] = [];
+  const heldPage = deferred<HistoryPage>();
+  const remaining = [{ partId: root, afterCursor: 'v2:0', throughCursor: 'v2:3' }];
+  const kept = page(root, child, 0, oldEvents.slice(0, 3), 0);
+  Object.assign(kept, { historyRevision: 2, ledgerRanges: remaining });
+  const empty = page(child, child, 0, [], 0);
+  Object.assign(empty, { historyRevision: 2, ledgerRanges: remaining });
+  const source: RunHistoryReader = {
+    detail: async () => ({
+      ...definition(rewound ? child : root, rewound ? 'pending' : 'finished'),
+      historyRevision: rewound ? 2 : 1,
+    }),
+    async page(_, after) {
+      if (rewound) {
+        newReads.push(after);
+        if (after === `${root}@v2:0`) return heldPage.promise;
+        assert.equal(after, `${child}@v2:0`, 'a removed cursor cannot be reused');
+        return empty;
+      }
+      oldReads++;
+      const offset = Number(after?.split('v2:')[1] ?? 0);
+      return {
+        ...page(root, root, offset, oldEvents.slice(offset, offset + 250), oldEvents.length),
+        historyRevision: 1,
+      };
+    },
+    watch() {
+      watches++;
+      return () => {};
+    },
+  };
+  const { container, close } = await renderViewer(t, source, root, false, key);
+  const url = window.location.href;
+  try {
+    assert.equal(oldReads, 20, 'the first batch stops at the replay limit');
+    assert.equal(watches, 0);
+    const later = container.querySelectorAll<HTMLButtonElement>(
+      '[data-invocation] .story-step-head'
+    )[1];
+    await act(async () => later.click());
+    assert.match(renderedText(container), /discarded buffer/);
+    const saved = () => JSON.parse(window.sessionStorage.getItem(key)!);
+    assert.equal(saved().selected, 'later');
+    assert.ok(saved().execution);
+    rewound = true;
+    await loadMoreHistory(container);
+    await flushEffects();
+    assert.equal(newReads[0], `${root}@v2:0`, 'detail revision restarts the timeline');
+    assert.doesNotMatch(renderedText(container), /discarded transcript|discarded buffer/);
+    await act(async () => heldPage.resolve(kept));
+    await flushEffects();
+    assert.deepEqual(newReads, [`${root}@v2:0`, `${child}@v2:0`]);
+    assert.equal(container.querySelectorAll('[data-invocation]').length, 1);
+    const first = container.querySelector<HTMLButtonElement>('[data-invocation] .story-step-head')!;
+    await act(async () => first.click());
+    assert.match(renderedText(container), /surviving transcript/);
+    assert.equal(saved().historyRevision, 2);
+    assert.notEqual(saved().selected, 'later');
+    assert.equal(watches, 1, 'the queued head can attach its live subscription');
+    assert.equal(window.location.href, url);
+    assert.doesNotMatch(renderedText(container), new RegExp(`${root}|${child}|@v2:`));
+    await showGraph(container);
+    assert.equal(
+      container.querySelector('[aria-label="Later"]')?.classList.contains('state-idle'),
+      true
+    );
+  } finally {
+    heldPage.resolve(kept);
+    await close();
+  }
+});
+
 test('cold open replays retained steps while the head is queued and preserves a pinned graph on arrival', async (t) => {
   const pending = () =>
     Response.json(
@@ -231,6 +388,7 @@ test('cold open replays retained steps while the head is queued and preserves a 
       { status: 503 }
     );
   const metadataRequested = deferred<void>();
+  const retainedLoaded = deferred<void>();
   const headPage = deferred<HistoryPage>();
   const headDetail = deferred<RunDetail>();
   const first = page(
@@ -261,6 +419,7 @@ test('cold open replays retained steps while the head is queued and preserves a 
       reads.push(after);
       if (after === undefined) return reads.length === 1 ? pending() : Response.json(first);
       assert.equal(after, `${child}@v2:0`);
+      retainedLoaded.resolve();
       return Response.json(await headPage.promise);
     }
     if (searchParams.has('partId')) {
@@ -281,6 +440,7 @@ test('cold open replays retained steps while the head is queued and preserves a 
     cause instanceof ApiError && cause.code === 'history_pending' ? 1 : undefined;
   const { container, close } = await renderViewer(t, source, child);
   try {
+    await act(async () => retainedLoaded.promise);
     assert.match(renderedText(container), /retained compiler output/);
     assert.deepEqual(reads, [undefined, undefined, `${child}@v2:0`]);
     await showGraph(container);
@@ -308,6 +468,144 @@ test('cold open replays retained steps while the head is queued and preserves a 
     await close();
   }
 });
+
+for (const [version, retainedPart, lower] of [
+  ['v2', root, 2],
+  ['v2', child, 0],
+  ['v1', root, 2],
+  ['v1', child, 0],
+] as const) {
+  test(
+    `queued ${version} retained history with ${retainedPart === root ? 'a nonzero boundary' : 'a different first part'}`,
+    { timeout: 5000 },
+    async (t) => {
+      const queued = '0199f33f-3b44-7d21-9000-000000000033';
+      const publicStart = 1_760_722_631_492;
+      const privateStart = 1_796_275_375_212;
+      const ranges = [
+        { partId: retainedPart, afterCursor: `v2:${lower}`, throughCursor: `v2:${lower + 3}` },
+      ];
+      const retained = page(
+        retainedPart,
+        queued,
+        lower,
+        [
+          { kind: 'node_started', reference: ref(retainedPart, 'work', '1') },
+          { kind: 'safe_log', execution: '1', line: 'canonical surviving transcript' },
+          {
+            kind: 'node_completed',
+            completion: {
+              reference: ref(retainedPart, 'work', '1'),
+              outcome: { status: 'succeeded' },
+            },
+          },
+        ],
+        0
+      );
+      if (version === 'v2') Object.assign(retained, { historyRevision: 3, ledgerRanges: ranges });
+      const exact = {
+        ...definition(queued, 'suspended'),
+        createdAt: retainedPart === root ? publicStart : privateStart,
+        partId: retainedPart,
+        partView: true,
+        parts: [retainedPart, queued],
+      };
+      const progress = deferred<'retained' | 'retried'>();
+      const metadataRequested = deferred<void>();
+      const heldDetail = deferred<RunDetail>();
+      const heldPage = deferred<HistoryPage>();
+      const exactReads: string[] = [];
+      let detailReads = 0;
+      const base = new URL('http://localhost/ui/api/');
+      const fetcher: typeof fetch = async (url) => {
+        const { pathname, searchParams } = new URL(String(url));
+        assert.equal(pathname.replace(/\/history$/, ''), base.pathname + 'runs/' + root);
+        if (pathname.endsWith('/history')) {
+          const after = searchParams.get('after');
+          if (after === null) return Response.json(retained);
+          assert.equal(after, `${queued}@v2:0`);
+          progress.resolve('retained');
+          return Response.json(await heldPage.promise);
+        }
+        if (searchParams.has('partId')) {
+          exactReads.push(searchParams.get('partId')!);
+          return Response.json(exact);
+        }
+        if (++detailReads === 1) return Response.json({ code: 'history_pending' }, { status: 503 });
+        progress.resolve('retried');
+        metadataRequested.resolve();
+        return Response.json(await heldDetail.promise);
+      };
+      const source = createRunHistorySource(createApiClient(base, fetcher), base, fetcher);
+      source.watch = undefined;
+      source.retryDelay = (cause) =>
+        cause instanceof ApiError && cause.code === 'history_pending' ? 1 : undefined;
+      const { container, close } = await renderViewer(t, source);
+      const url = window.location.href;
+      try {
+        let observed: string | undefined;
+        await act(async () => {
+          observed = await progress.promise;
+        });
+        assert.equal(observed, version === 'v2' ? 'retained' : 'retried');
+        assert.deepEqual(exactReads, version === 'v2' ? [retainedPart] : []);
+        assert.equal(
+          container.querySelectorAll('[data-invocation]').length,
+          version === 'v2' ? 1 : 0
+        );
+        if (version === 'v2') {
+          assert.match(renderedText(container), /canonical surviving transcript/);
+          await showGraph(container);
+          assert.ok(
+            container.querySelector('[aria-label="Work"]')?.classList.contains('state-succeeded')
+          );
+          await clickButton(container, 'Show details');
+          const started = () =>
+            [...container.querySelectorAll('dt')].find((label) => label.textContent === 'Started')
+              ?.nextElementSibling?.textContent;
+          assert.equal(started(), undefined, 'private detail cannot establish the public start');
+          await act(async () =>
+            heldPage.resolve({
+              ...page(queued, queued, 0, [], 0),
+              historyRevision: 3,
+              ledgerRanges: ranges,
+            })
+          );
+          await metadataRequested.promise;
+          await act(async () =>
+            heldDetail.resolve({
+              ...exact,
+              partId: queued,
+              partView: false,
+              createdAt: publicStart,
+              historyRevision: 3,
+              ledgerRanges: ranges,
+            })
+          );
+          await flushEffects();
+          assert.equal(
+            started(),
+            new Date(publicStart).toLocaleString(undefined, {
+              month: 'short',
+              day: 'numeric',
+              hour: '2-digit',
+              minute: '2-digit',
+            })
+          );
+          await clickButton(container, 'Close inspector');
+        } else {
+          assert.doesNotMatch(renderedText(container), /canonical surviving transcript/);
+        }
+        assert.equal(window.location.href, url);
+        assert.doesNotMatch(renderedText(container), new RegExp(`${root}|${child}|${queued}|@v2:`));
+      } finally {
+        await close();
+        heldDetail.resolve(exact);
+        heldPage.resolve(page(queued, queued, 0, [], 0));
+      }
+    }
+  );
+}
 
 test('embedded Steps follows a committed handoff without a menu and preserves the original request in replay', async (t) => {
   const request = {
@@ -638,4 +936,438 @@ test('the run menu reports a queued successor before native history is available
   };
   assert.equal(runMenuStatus(queued), 'Queued');
   assert.equal(runMenuStatus({ ...queued, phase: 'unavailable' }), 'History unavailable');
+});
+
+test('one v2 viewer resolves a question in place and invalidates a cross-part rewind before queued execution', async (t) => {
+  const queued = '0199f33f-3b44-7d21-9000-000000000033';
+  const graph = {
+    ...doc.graph,
+    root: {
+      name: 'run',
+      kind: 'seq' as const,
+      children: [
+        { name: 'work', kind: 'step' as const },
+        { name: 'approval', kind: 'verifier' as const, worker: 'builtin.request.ask@1' },
+        { name: 'later', kind: 'step' as const },
+      ],
+    },
+  };
+  const request = {
+    id: 'question',
+    text: 'Ship it?',
+    signals: { choice: ['yes'] },
+    output: null,
+    expiresAt: 65000,
+  };
+  const reference = ref(root, 'approval', '2');
+  const waiting: RunDetail['suspension'] = {
+    reason: 'request',
+    node: 'approval',
+    createdAt: 5000,
+    request,
+  };
+  const original = page(
+    root,
+    root,
+    0,
+    [
+      { kind: 'node_started', reference: ref(root, 'work', '1') },
+      { kind: 'safe_log', execution: '1', line: 'surviving original transcript' },
+      {
+        kind: 'node_completed',
+        completion: { reference: ref(root, 'work', '1'), outcome: { status: 'succeeded' } },
+      },
+      { kind: 'node_started', reference },
+      { kind: 'request_deferred', reference },
+      {
+        kind: 'vector',
+        vector: { kind: 'request', ...request, node: 'approval', createdAt: 5000 },
+      },
+      { kind: 'suspended', suspension: waiting },
+    ],
+    7
+  );
+  const ranges = [{ partId: root, afterCursor: 'v2:0', throughCursor: 'v2:7' }];
+  Object.assign(original, { historyRevision: 1, ledgerRanges: ranges });
+  let current: RunDetail = {
+    ...definition(root, 'suspended'),
+    graph,
+    suspension: waiting,
+    historyRevision: 1,
+    ledgerRanges: ranges,
+    cursor: `${root}@v2:7`,
+    history: {
+      ...doc.history,
+      initialCursor: `${root}@v2:0`,
+      cursor: `${root}@v2:7`,
+      complete: true,
+    },
+  };
+  let observer!: HistoryObserver;
+  const queuedDetail = deferred<RunDetail>();
+  let rewound = false;
+  let staleDetail = true;
+  const kept = page(
+    root,
+    queued,
+    0,
+    original.events.slice(0, 3).map(({ event }) => event),
+    0
+  );
+  const remaining = [{ partId: root, afterCursor: 'v2:0', throughCursor: 'v2:3' }];
+  Object.assign(kept, { historyRevision: 2, ledgerRanges: remaining });
+  const empty = page(queued, queued, 0, [], 0);
+  Object.assign(empty, { historyRevision: 2, ledgerRanges: remaining });
+  const source: RunHistoryReader = {
+    detail: async () => {
+      if (!rewound) return current;
+      if (staleDetail) {
+        staleDetail = false;
+        return current;
+      }
+      return queuedDetail.promise;
+    },
+    retryDelay: () => 1,
+    page: async (_, after) => (rewound ? (after === `${queued}@v2:0` ? empty : kept) : original),
+    forPart: () => ({
+      ...source,
+      detail: async () => ({ ...current, partId: root, partView: true }),
+    }),
+    watch: (_, __, next) => {
+      observer = next;
+      return () => {};
+    },
+  };
+  const { container, close } = await renderViewer(t, source);
+  const url = window.location.href;
+  try {
+    assert.equal(container.querySelectorAll('[data-invocation]').length, 2);
+    const imported = (payload: object): HistoryEvent['event'] => {
+      const result: HistoryEvent['event'] = { kind: 'prior_execution' };
+      Object.assign(result, payload);
+      return result;
+    };
+    const answered = page(
+      child,
+      child,
+      0,
+      [
+        continuation,
+        imported({
+          execution: {
+            execution: '1',
+            node_instance: '1',
+            occurrence: { node: 'work', mapIndices: [] },
+            state: { Settled: { outcome: { status: 'succeeded' } } },
+          },
+        }),
+        imported({
+          execution: {
+            execution: '2',
+            node_instance: '2',
+            occurrence: { node: 'approval', mapIndices: [] },
+            state: 'Active',
+          },
+        }),
+        {
+          kind: 'vector',
+          vector: {
+            id: 'answered',
+            kind: 'answer',
+            runId: child,
+            requestId: 'question',
+            node: 'approval',
+            createdAt: 6000,
+            answer: { signals: { choice: 'yes' }, output: null },
+          },
+        },
+        {
+          kind: 'node_completed',
+          completion: {
+            reference: ref(child, 'approval', '2'),
+            outcome: { status: 'succeeded', signals: { choice: 'yes' } },
+          },
+        },
+        { kind: 'node_started', reference: ref(child, 'later', '3') },
+        { kind: 'safe_log', execution: '3', line: 'discarded transcript' },
+      ],
+      7
+    );
+    Object.assign(answered, {
+      historyRevision: 1,
+      ledgerRanges: [...ranges, { partId: child, afterCursor: 'v2:0', throughCursor: 'v2:7' }],
+    });
+    current = {
+      ...current,
+      ...definition(child, 'running'),
+      graph,
+      historyRevision: 1,
+      ledgerRanges: answered.ledgerRanges,
+    };
+    const oldObserver = observer;
+    const handoff = page(root, child, 7, [], 7);
+    Object.assign(handoff, { historyRevision: 1, ledgerRanges: answered.ledgerRanges });
+    await act(async () => oldObserver.page(handoff));
+    await act(async () => oldObserver.page(answered));
+    await flushEffects();
+    assert.equal(
+      container.querySelectorAll('[data-invocation]').length,
+      3,
+      'question settles in its original row'
+    );
+    assert.match(renderedText(container), /Later/);
+    const oldPage = page(
+      child,
+      child,
+      7,
+      [{ kind: 'safe_log', execution: '3', line: 'delayed discarded page' }],
+      8
+    );
+    Object.assign(oldPage, { historyRevision: 1, ledgerRanges: answered.ledgerRanges });
+    rewound = true;
+    await act(async () => oldObserver.revision?.(2));
+    assert.equal(
+      container.querySelectorAll('[data-invocation]').length,
+      0,
+      'drop old buffers before queued detail is ready'
+    );
+    await act(async () => oldObserver.page(oldPage));
+    await act(async () =>
+      queuedDetail.resolve({
+        ...current,
+        phase: 'queued',
+        suspension: undefined,
+        currentPartId: queued,
+        partId: queued,
+        parts: [root, queued],
+        cursor: `${queued}@v2:0`,
+        historyRevision: 2,
+        ledgerRanges: remaining,
+        history: {
+          ...doc.history,
+          initialCursor: `${root}@v2:0`,
+          cursor: `${queued}@v2:0`,
+          complete: false,
+        },
+      })
+    );
+    await flushEffects();
+    assert.equal(container.querySelectorAll('[data-invocation]').length, 1);
+    assert.doesNotMatch(
+      renderedText(container),
+      /discarded transcript|delayed discarded page|Ship it\?/
+    );
+    const row = container.querySelector<HTMLButtonElement>('[data-invocation] .story-step-head')!;
+    await act(async () => row.click());
+    assert.match(renderedText(container), /surviving original transcript/);
+    assert.doesNotMatch(renderedText(container), new RegExp(`${root}|${child}|${queued}|@v2:`));
+    assert.equal(window.location.href, url);
+    await showGraph(container);
+    assert.equal(
+      container.querySelector('[aria-label="Later"]')?.classList.contains('state-idle'),
+      true
+    );
+    assert.doesNotMatch(renderedText(container), /discarded transcript|delayed discarded page/);
+  } finally {
+    await close();
+  }
+});
+
+test('a handoff metadata refresh invalidates a rewind before the stream revision arrives', async (t) => {
+  const queued = '0199f33f-3b44-7d21-9000-000000000033';
+  const question = {
+    id: 'approval-q',
+    text: 'Keep this question?',
+    signals: { decision: ['yes'] },
+    output: null,
+    expiresAt: Date.now() + 60000,
+  };
+  const suspension = {
+    reason: 'request' as const,
+    node: 'later',
+    createdAt: Date.now(),
+    request: question,
+  };
+  const graph = {
+    ...doc.graph,
+    root: {
+      name: 'run',
+      kind: 'seq' as const,
+      children: [
+        { name: 'work', kind: 'step' as const },
+        { name: 'later', kind: 'verifier' as const, worker: 'builtin.request.ask@1' },
+      ],
+    },
+  };
+  const original = page(
+    root,
+    root,
+    0,
+    [
+      { kind: 'node_started', reference: ref(root, 'work', '1') },
+      { kind: 'safe_log', execution: '1', line: 'retained transcript' },
+      {
+        kind: 'node_completed',
+        completion: { reference: ref(root, 'work', '1'), outcome: { status: 'succeeded' } },
+      },
+      { kind: 'node_started', reference: ref(root, 'later', '2') },
+      { kind: 'request_deferred', reference: ref(root, 'later', '2') },
+      {
+        kind: 'vector',
+        vector: { kind: 'request', ...question, node: 'later', createdAt: Date.now() },
+      },
+      { kind: 'suspended', suspension },
+    ],
+    7
+  );
+  const originalRanges = [{ partId: root, afterCursor: 'v2:0', throughCursor: 'v2:7' }];
+  const answeredRanges = [
+    ...originalRanges,
+    { partId: child, afterCursor: 'v2:0', throughCursor: 'v2:5' },
+  ];
+  const remaining = [{ partId: root, afterCursor: 'v2:0', throughCursor: 'v2:3' }];
+  original.historyRevision = 1;
+  original.ledgerRanges = originalRanges;
+  let observer!: HistoryObserver;
+  let detailReads = 0;
+  let rewound = false;
+  const source: RunHistoryReader = {
+    detail: async () => {
+      detailReads++;
+      if (!rewound)
+        return {
+          ...definition(root, 'suspended'),
+          graph,
+          suspension,
+          historyRevision: 1,
+          ledgerRanges: originalRanges,
+          cursor: `${root}@v2:7`,
+          history: { ...doc.history, initialCursor: `${root}@v2:0`, cursor: `${root}@v2:7` },
+        };
+      return {
+        ...definition(queued, 'pending'),
+        graph,
+        historyRevision: 2,
+        ledgerRanges: remaining,
+        parts: [root, queued],
+        cursor: `${queued}@v2:0`,
+        history: { ...doc.history, initialCursor: `${root}@v2:0`, cursor: `${queued}@v2:0` },
+      };
+    },
+    page: async (_, after) => {
+      if (!rewound) return original;
+      const kept = page(
+        root,
+        queued,
+        0,
+        original.events.slice(0, 3).map(({ event }) => event),
+        0
+      );
+      kept.historyRevision = 2;
+      kept.ledgerRanges = remaining;
+      const empty = page(queued, queued, 0, [], 0);
+      empty.historyRevision = 2;
+      empty.ledgerRanges = remaining;
+      return after === `${queued}@v2:0` ? empty : kept;
+    },
+    watch: (_, __, next) => {
+      observer = next;
+      return () => {};
+    },
+  };
+  const { container, close } = await renderViewer(t, source, root, true, 'metadata-revision-view');
+  const url = window.location.href;
+  try {
+    assert.equal(container.querySelectorAll('[data-invocation]').length, 2);
+    const later = container.querySelectorAll<HTMLButtonElement>(
+      '[data-invocation] .story-step-head'
+    )[1];
+    await act(async () => later.click());
+    await showGraph(container);
+    await clickButton(container, 'Previous event');
+    rewound = true;
+    // The answer's handoff was in flight before rewind. Its head refresh receives the
+    // latest queued revision 2 definition; the stream revision event arrives later.
+    const imported = (execution: object) =>
+      Object.assign({ kind: 'prior_execution' } as HistoryEvent['event'], { execution });
+    const oldHandoff = page(
+      child,
+      child,
+      0,
+      [
+        continuation,
+        imported({
+          execution: '1',
+          node_instance: '1',
+          occurrence: { node: 'work', mapIndices: [] },
+          state: { Settled: { outcome: { status: 'succeeded' } } },
+        }),
+        imported({
+          execution: '2',
+          node_instance: '2',
+          occurrence: { node: 'later', mapIndices: [] },
+          state: 'Active',
+        }),
+        {
+          kind: 'vector',
+          vector: {
+            id: 'answer-q',
+            kind: 'answer',
+            runId: child,
+            requestId: question.id,
+            node: 'later',
+            createdAt: Date.now(),
+            answer: { signals: { decision: 'yes' }, output: null },
+          },
+        },
+        {
+          kind: 'node_completed',
+          completion: {
+            reference: ref(child, 'later', '2'),
+            outcome: { status: 'succeeded', signals: { decision: 'yes' } },
+          },
+        },
+      ],
+      5
+    );
+    oldHandoff.historyRevision = 1;
+    oldHandoff.ledgerRanges = answeredRanges;
+    const oldObserver = observer;
+    await act(async () => {
+      const transition = page(root, child, 7, [], 5);
+      transition.historyRevision = 1;
+      transition.ledgerRanges = answeredRanges;
+      observer.page(transition);
+      observer.page(oldHandoff);
+    });
+    await flushEffects();
+    await flushEffects();
+    const saved = () => JSON.parse(window.sessionStorage.getItem('metadata-revision-view')!);
+    assert.equal(
+      saved().historyRevision,
+      2,
+      'the detail revision invalidates before any stream revision signal'
+    );
+    assert.equal(detailReads, 3, 'the new revision restarts the definition read');
+    assert.notEqual(saved().selected, 'later');
+    assert.equal(saved().execution, '');
+    assert.notEqual(saved().cursor, `${root}@v2:6`);
+    assert.ok(container.querySelector('[aria-label="Later"]')?.classList.contains('state-idle'));
+    assert.doesNotMatch(renderedText(container), /Keep this question\?/);
+    await act(async () => oldObserver.page(oldHandoff));
+    await flushEffects();
+    assert.equal(saved().historyRevision, 2, 'late pages cannot revive removed history');
+    const steps = [...container.querySelectorAll<HTMLButtonElement>('.view-toggle button')].find(
+      (button) => button.textContent === 'Steps'
+    )!;
+    await act(async () => steps.click());
+    assert.equal(container.querySelectorAll('[data-invocation]').length, 1);
+    const work = container.querySelector<HTMLButtonElement>('[data-invocation] .story-step-head')!;
+    await act(async () => work.click());
+    assert.match(renderedText(container), /retained transcript/);
+    assert.doesNotMatch(renderedText(container), new RegExp(`${root}|${child}|${queued}|@v2:`));
+    assert.equal(window.location.href, url);
+  } finally {
+    await close();
+  }
 });

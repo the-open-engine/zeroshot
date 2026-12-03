@@ -170,7 +170,9 @@ where
         .map(|values| values.into_iter().map(Generation::get).collect())
 }
 
-fn deserialize_checkpoints<'de, D>(deserializer: D) -> Result<Vec<RunCheckpoint>, D::Error>
+pub(crate) fn deserialize_checkpoints<'de, D>(
+    deserializer: D,
+) -> Result<Vec<RunCheckpoint>, D::Error>
 where
     D: Deserializer<'de>,
 {

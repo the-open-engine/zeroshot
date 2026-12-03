@@ -10,6 +10,7 @@ import {
   readPageRuntimeFailure,
   readRuntimeFailure,
   readObservation,
+  validateLedgerRanges,
 } from './history-contract';
 import type { HistoryEvent, HistoryPage, RunDetail, RunSummary } from './run-history';
 import {
@@ -102,6 +103,7 @@ export function readRunDetail(
       throw new ApiError(200, 'invalid_history', 'The run has an invalid launch name.');
   }
   readObservation(detail.observation);
+  validateLedgerRanges(detail.ledgerRanges, detail.historyRevision);
   if (detail.terminal?.status === 'failed')
     validateFailureContext(detail.terminal.context, detail.cursor);
   validateDefinitionRuntimeFailure(detail);
@@ -142,6 +144,7 @@ export function createRunHistorySource(
     detail: async (id, signal) => readRunDetail(await api(path(id), undefined, signal), id, partId),
     page: async (id, after, signal) => {
       const page = await api<HistoryPage>(path(id, '/history', after), undefined, signal);
+      validateLedgerRanges(page.ledgerRanges, page.historyRevision);
       readPageRuntimeFailure(page);
       readObservation(page.observation);
       return page;

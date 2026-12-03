@@ -1,6 +1,8 @@
 """Async Python SDK for submitting and observing Zeroshot runs."""
 
 from ._version import __version__ as __version__
+from .checkpoints import Checkpoint as Checkpoint
+from .checkpoints import CheckpointsPage as CheckpointsPage
 from .client import Client as Client
 from .client import Run as Run
 from .client import Stack as Stack

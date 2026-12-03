@@ -71,6 +71,7 @@ impl ExternalStorage {
         request: HostedWorkspaceRequest<'_>,
     ) -> Result<HostedWorkspace, CheckpointError> {
         Ok(HostedWorkspace {
+            workspace_prepared: false,
             resumed_from: self.resumed_from.clone(),
             vector_seed: self.vectors.clone(),
             comment_publications: self.comment_publications.clone(),

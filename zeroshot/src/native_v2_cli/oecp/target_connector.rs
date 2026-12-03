@@ -291,6 +291,30 @@ pub trait TargetConnector: Send + Sync {
             "local authorization for workspace recovery is unavailable".to_owned(),
         ))
     }
+    async fn hosted_recovery_version(
+        &self,
+        _name: &str,
+    ) -> Result<Option<openengine_cluster_protocol::HostedRecoveryVersion>, NativeV2CliError> {
+        Ok(None)
+    }
+    async fn hosted_resume_v2(
+        &self,
+        _name: &str,
+        _params: openengine_cluster_protocol::HostedRunResumeParams,
+    ) -> Result<openengine_cluster_protocol::HostedRunResumeResult, NativeV2CliError> {
+        Err(NativeV2CliError::Target(
+            "target does not advertise hosted recovery v2".into(),
+        ))
+    }
+    async fn hosted_checkpoints_v2(
+        &self,
+        _name: &str,
+        _params: openengine_cluster_protocol::RunCheckpointsParams,
+    ) -> Result<openengine_cluster_protocol::HostedRunCheckpointsResult, NativeV2CliError> {
+        Err(NativeV2CliError::Target(
+            "target does not advertise hosted recovery v2".into(),
+        ))
+    }
     async fn hosted_run_resume(
         &self,
         _name: &str,

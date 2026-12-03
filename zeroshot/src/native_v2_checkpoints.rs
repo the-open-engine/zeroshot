@@ -57,6 +57,25 @@ impl CheckpointError {
 /// Delivery receipt retention is independent of workspace capture and graph history.
 #[async_trait]
 pub trait RunCheckpointStore: Send + Sync {
+    /// C0: original admitted graph/input and fully prepared workspace/input bytes, after startup
+    /// and before any node. Hosted v2 stores retain it for the run's entire recovery lifetime.
+    /// Called only for fresh preparation with snapshots enabled. Restore must return these bytes
+    /// as already prepared, so startup and mutable-input materialization are not repeated.
+    async fn prepared_root(
+        &self,
+        _admitted: &crate::native_v2_contract::AdmittedRun,
+    ) -> Result<(), CheckpointError> {
+        Ok(())
+    }
+
+    /// Exact settled pre-node ledger prefix, including structural/control progress to `boundary`.
+    /// No execution is live. Hosts retain `(run_id, through_cursor]` with the checkpoint's bytes
+    /// and seed. A restored selection re-entering this same boundary without graph progress must
+    /// reuse its checkpoint, even though a new physical ledger contains imported prerequisites.
+    /// Forward snapshots of parked parallel/map branches remain private and are not rewind points.
+    async fn enter_settled(&self, point: SettledCheckpoint<'_>) -> Result<(), CheckpointError> {
+        self.enter(point.boundary, point.history).await
+    }
     /// Attach the owning supervisor's existing run-log sink, when this store captures workspaces.
     fn set_run_log(&self, _run_id: RunId, _ledger: Arc<dyn crate::v2_run_ledger::RunLedger>) {}
 
@@ -113,6 +132,15 @@ pub trait RunCheckpointStore: Send + Sync {
     async fn discard(&self) -> Result<(), CheckpointError> {
         Ok(())
     }
+}
+
+/// Borrowed only for the quiescent checkpoint callback. The cursor identifies the complete
+/// prefix; it is not inferred from the last worker completion (controls may follow it).
+pub struct SettledCheckpoint<'a> {
+    pub run_id: &'a RunId,
+    pub through_cursor: &'a openengine_cluster_protocol::Cursor,
+    pub boundary: &'a ExecutionBoundary,
+    pub history: &'a [DurableExecution],
 }
 
 /// Recovery-lineage facts remain durable even when workspace snapshots are disabled.

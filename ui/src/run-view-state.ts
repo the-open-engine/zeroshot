@@ -7,6 +7,7 @@ export type CanvasView = { collapsed: string[]; viewport?: Viewport };
 export type RunLayout = 'story' | 'graph';
 /** Preferences only: admitted definitions and history are always read from the current source. */
 export type RunViewState = {
+  historyRevision?: number;
   selected: string;
   inspector: boolean;
   execution: string;

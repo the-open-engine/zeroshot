@@ -287,9 +287,24 @@ latest `current_part_id`. Status events, logs, and vector entries identify their
 `run.watch()` returns at a suspension. Use `run.watch(follow=True)` to follow the run across handoffs. Reconnect with the last cursor from that
 stream. `Run.wait()` and `Client.run()` raise `RunSuspendedError` with the handle and status when
 the current part suspends. `await run.suspend()` returns the status immediately.
-`await run.resume(part_id=status.part_id)` requires that part to still be current. Its returned
-handle has the same `id` and a new `current_part_id`.
+Recovery selects `extensions.hosted_workspace_recovery.kind` before reading a head. Hosted v2
+keeps one run-scoped checkpoint inventory: `await run.checkpoints(after=None, limit=50)`.
+`await run.resume(operation_key="my-continuation")` delegates failure/pause/due-wait selection to the server.
+Use `await run.resume(from_checkpoint="C1", operation_key="my-rewind")` to rewind, or
+`await run.resume(restart=True, operation_key="my-root")` to restore the original prepared root.
+Hosted v2 SDK recovery requires `operation_key`; omission fails before any recovery write. Generate
+and retain the key before calling `resume`, for example `key = str(uuid.uuid4())`. Reuse that key and
+identical arguments after a lost reply: the receipt is replayed even after further progress or a
+stale explicit pin. A new key deliberately starts another operation. Observing status does not
+silently pin hosted v2 recovery; `part_id=...` is an explicit mutation precondition.
+Local, direct (including named direct targets), and hosted v1 resumes retain the last observed
+head guard. Serial answers also retain it; addressed answers follow their request ID unless pinned.
 
+V1 deployments keep their legacy restart and per-part checkpoint semantics, identified by the CLI;
+a v2-only operation key is refused before writing. Missing/unknown capabilities and v2 failures do
+not downgrade. Local/direct recovery keeps its checkout overwrite safeguards and fresh-root behavior.
+`await run.export_workspace("workspace.tar", from_checkpoint="C1")` uses the independent export
+capability and exact selection. Removed checkpoints fail without substitution.
 Read the ordered vector record with `await run.vectors(after=None, limit=50)` and a complete
 entry with `await run.vector(id)`. Both use the client's selected target.
 
@@ -303,14 +318,16 @@ workspace discard behavior.
 
 `await client.inbox(after=None, limit=50)` returns an `InboxPage` with requests and `next_after`.
 `question = await run.request()` reads the question, its answer contract, deadline, state,
-and `successor_part_id`. Keep `question.part_id` when displaying a question to someone.
-Pass it back with the answer so that a delayed response cannot answer a later question.
+and request identity. Keep `question.request.id` when displaying a question to someone.
+Hosted v2 requires `request_id`; serial `run.answer(answer)` is supported by local/direct targets
+and hosted v1. Address the answer by its ID so the hosted v2 gateway resolves handoffs; an optional `part_id`
+explicitly pins the mutation. A resolved question alone does not prove this caller won.
 
 ```python
 async def approve(run, question):
     continued = await run.answer(
         {"signals": {"decision": "approved"}, "output": {"feedback": ""}},
-        part_id=question.part_id,
+        request_id=question.request.id,
     )
     assert continued.id == run.id
     return continued

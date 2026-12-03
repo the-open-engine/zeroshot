@@ -13,7 +13,7 @@ struct Observation {
 
 pub(super) struct RecordingCheckpointStore {
     driver: Arc<FakeDriver>,
-    ledger: Arc<FakeRunLedger>,
+    ledger: Arc<dyn RunLedger>,
     records: StdMutex<Vec<Observation>>,
     discarded: AtomicBool,
 }
@@ -22,7 +22,7 @@ impl RecordingCheckpointStore {
     pub(super) fn attach(harness: &Harness) -> (NativeV2Supervisor, Arc<Self>) {
         let store = Arc::new(Self {
             driver: harness.driver.clone(),
-            ledger: harness.ledger.clone(),
+            ledger: harness.supervisor.ledger.clone(),
             records: StdMutex::default(),
             discarded: AtomicBool::new(false),
         });
@@ -72,6 +72,21 @@ impl RecordingCheckpointStore {
 
 #[async_trait]
 impl RunCheckpointStore for RecordingCheckpointStore {
+    async fn enter_settled(
+        &self,
+        point: crate::native_v2_supervisor::checkpoints::SettledCheckpoint<'_>,
+    ) -> Result<(), CheckpointError> {
+        let stored = stored_run(&self.ledger).await;
+        assert_eq!(point.run_id, &stored.snapshot.run_id);
+        assert_eq!(point.through_cursor, &stored.snapshot.cursor);
+        assert!(stored.snapshot.active_executions().next().is_none());
+        // Exact ledger progress includes bookkeeping and controls, not just completion count.
+        assert!(
+            crate::v2_run_ledger::cursor_sequence(point.through_cursor).unwrap()
+                >= point.history.len() as u64
+        );
+        self.enter(point.boundary, point.history).await
+    }
     async fn suspend(
         &self,
         history: &[DurableExecution],
@@ -585,6 +600,19 @@ async fn delivery_only_boundaries_and_failed_finish_skip_conversation_bytes_and_
     .await;
     let mut stored = stored_run(&harness.ledger).await;
     stored.admitted.runtime.workspace_checkpoints = false;
+    let history = delivery_history(json!({"owned":"delivery receipt"}));
+    let expected = history[0].delivery_state.clone();
+    harness
+        .ledger
+        .append(
+            &harness.supervisor.run_id,
+            history
+                .into_iter()
+                .map(|execution| RunEvent::PriorExecution { execution })
+                .collect(),
+        )
+        .await
+        .assert_value();
     let snapshot = harness
         .ledger
         .append(&harness.supervisor.run_id, vec![RunEvent::RunStarted])
@@ -594,10 +622,6 @@ async fn delivery_only_boundaries_and_failed_finish_skip_conversation_bytes_and_
     let store = Arc::new(DeliveryCheckpointStore::new(root.path().join("receipts")));
     let mut supervisor = harness.supervisor.with_checkpoints(Some(store.clone()));
     supervisor.runner = Arc::new(ConversationCaptureMustNotRun);
-    let history = delivery_history(json!({"owned":"delivery receipt"}));
-    let expected = history[0].delivery_state.clone();
-    let mut boundary_snapshot = snapshot.clone();
-    boundary_snapshot.execution_seed = history;
     let boundary = ExecutionBoundary {
         node: NodeName::new("worker").assert_value(),
         map_indices: Vec::new(),
@@ -605,7 +629,7 @@ async fn delivery_only_boundaries_and_failed_finish_skip_conversation_bytes_and_
         attempt: 1,
     };
     supervisor
-        .checkpoint_boundary(&stored.admitted, &boundary, &boundary_snapshot)
+        .checkpoint_boundary(&stored.admitted, &boundary)
         .await
         .assert_value();
     assert_eq!(store.delivery_state().await.assert_value(), expected);

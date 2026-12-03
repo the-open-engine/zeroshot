@@ -96,7 +96,8 @@ export function observationEnded(
   return observation ? !['active', 'collecting'].includes(observation.state) : fallback;
 }
 export function canFollowHistory(run: RunDetail): boolean {
-  if (run.phase === 'suspended') return !!run.parts && !run.partView && !run.example;
+  if (run.phase === 'suspended')
+    return (!!run.parts || !!run.historyRevision) && !run.partView && !run.example;
   return (
     !run.example && !observationEnded(run.observation, run.history.complete || !!run.runtimeFailure)
   );
@@ -114,4 +115,31 @@ export function executionIdentity(value: string | number): string {
 
 export function scopedExecutionId(part: string | undefined, execution: string | number) {
   return part ? `${part}@${executionIdentity(execution)}` : executionIdentity(execution);
+}
+
+/** Absent on legacy histories, which cannot prove a canonical rewind boundary. */
+export function readHistoryRevision(value: unknown): number | undefined {
+  if (value === undefined) return;
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1)
+    throw new ApiError(200, 'invalid_history', 'Invalid history revision. Reload to try again.');
+  return value;
+}
+
+/** Authenticated, exclusive/inclusive ledger slices of the canonical graph history. */
+export function validateLedgerRanges(value: unknown, revision: unknown) {
+  const version = readHistoryRevision(revision);
+  if (version === undefined && value === undefined) return;
+  if (version === undefined || !Array.isArray(value) || !value.length || value.length > 65536)
+    throw new ApiError(200, 'invalid_history', 'Invalid surviving history. Reload to try again.');
+  const parts = new Set<string>();
+  for (const range of value) {
+    if (
+      !range ||
+      typeof range.partId !== 'string' ||
+      parts.has(range.partId) ||
+      historyCursorSequence(range.afterCursor) > historyCursorSequence(range.throughCursor)
+    )
+      throw new ApiError(200, 'invalid_history', 'Invalid surviving history. Reload to try again.');
+    parts.add(range.partId);
+  }
 }

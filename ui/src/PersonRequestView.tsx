@@ -71,7 +71,7 @@ export function requestStatus(request: PersonRequest, context: RequestContext, n
       : 'Answered';
   if (resolution?.kind === 'expiry') return `No answer before ${formatMoment(expiresAt, now)}`;
   if (context.pendingHandoff) return 'Handed off';
-  if (context.successor) return `Handed off to part ${context.successor}`;
+  if (context.successor) return 'Continuing';
   const asked = createdAt !== undefined && formatMoment(createdAt, now);
   if (!context.waiting)
     return [asked && `Asked ${asked}`, 'closed without an answer'].filter(Boolean).join(' · ');
@@ -94,18 +94,15 @@ export function PersonRequestView({
   request,
   runId,
   context,
-  partHref,
 }: {
   request: PersonRequest;
   /** The paused run an answer continues, for the command hint while waiting. */
   runId: string;
   context: RequestContext;
-  partHref?: (partId: string) => string;
 }) {
   const answer = request.resolution?.kind === 'answer' ? request.resolution : undefined;
   const fields = Object.entries(request.signals);
   const pending = !request.resolution;
-  const { successor } = context;
   return (
     <div className="person-request">
       <blockquote>{request.text}</blockquote>
@@ -130,19 +127,11 @@ export function PersonRequestView({
           ))}
         </div>
       )}
-      <p className="request-status">
-        {pending && successor && partHref ? (
-          <>
-            Handed off to part <a href={partHref(successor)}>{successor}</a>
-          </>
-        ) : (
-          requestStatus(request, context)
-        )}
-      </p>
+      <p className="request-status">{requestStatus(request, context)}</p>
       {pending &&
         context.answerable &&
         context.waiting &&
-        !successor &&
+        !context.successor &&
         context.now !== undefined &&
         context.now < request.expiresAt && (
           <p className="request-hint">

@@ -91,12 +91,18 @@ missing.
    its status cursor, and `read_run_logs` with its history cursor. Keep each cursor with its
    stream and part selection. A wait lasts up to 30 seconds. Report a suspension that still needs
    input and the final outcome or delivery evidence when available.
-6. Inspect `list_run_checkpoints` before a requested recovery. Call `resume_run` with the
-   stable `runId`, the inspected `partId`, the chosen `from` selector, and a fresh UUIDv7 as
-   `successorPartId`. Generate it with host tooling or use one supplied by the user. Keep all
-   four values for identical retries. Follow the original run ID after acceptance. If the selected
-   part became stale, read current status and report it before taking another action. Use
-   `stop_run` or `discard_run_workspace` only when the user intends that action.
+6. Discover the deployed `resume_run` and `list_run_checkpoints` schemas before recovery. Keep
+   the stable `runId`. If the schema supports run-wide recovery with `operationKey`, let the server
+   select the default point; supply `from` for an intentional checkpoint or restart. Generate one
+   operation key before the first write and retain the identical request for a lost-response retry,
+   even when the head advanced or an explicit pin became stale. A new key deliberately starts a
+   new operation. Send `partId` only for an explicit pin; never invent `successorPartId` on v2.
+   Today's v1 schema still requires the inspected `partId`, chosen `from`, and fresh UUIDv7
+   `successorPartId`: retain them for identical retries and identify its legacy restart semantics.
+   Do not send v2 fields to v1 or downgrade after a v2 error. Address answers by `requestId` when
+   the discovered schema supports it; a resolved request alone does not prove your answer won.
+   Inspect checkpoints before explicit selection; removed points fail without substitution.
+   Use `stop_run` or `discard_run_workspace` only when the user intends that action.
 
 The same server exposes typed environment and Memory operations. Before those writes, capture
 `workspace_id` from `get_authoring_catalog` and supply current revisions where required; do not
@@ -254,7 +260,8 @@ and hook connections.
 
 Setup runs as root before checkout or restoration, so it cannot read repository files. Startup
 runs as the workspace user in the checkout; workers and reviewers share its dependencies and
-services. Both hooks rerun on resume, so startup must tolerate existing workspace files.
+services. Hosted v2 checkpoint/root restoration reuses prepared bytes and skips startup; fresh
+allocations and legacy recovery retain their existing hook behavior.
 Checkpoints restore files and graph progress, not running services or agent conversations.
 
 Put shared executables in `$ZEROSHOT_TOOLS/bin` and project dependencies in the workspace.
@@ -370,8 +377,12 @@ zeroshot logs RUN_ID --target platform
 
 On versions reporting `currentPartId`, the same run ID follows every continuation. Use
 `zeroshot status RUN_ID --part PART_ID` to inspect one part. Preserve the part that issued a
-question and send it with `zeroshot answer RUN_ID --part PART_ID --input ANSWER.json`.
-`zeroshot resume RUN_ID --part PART_ID` likewise targets an observed part.
+question when explicitly pinning it. Prefer `zeroshot answer RUN_ID --request-id REQUEST_ID
+--input ANSWER.json` for addressed answers across handoffs. On hosted v2,
+`zeroshot resume RUN_ID --operation-key KEY` delegates default selection; add
+`--from-checkpoint C1` or `--restart` for an intentional rewind/root restore. Reuse the identical
+key and arguments after a lost reply. The CLI discovers v1/v2; caller-supplied keys require v2.
+`--part PART_ID` explicitly pins a mutation.
 
 A foreground run streams events. Ctrl-C detaches observation without stopping the run. Use
 `zeroshot force-stop RUN_ID --target platform` only when the user explicitly intends to stop it.

@@ -28,6 +28,10 @@ pub struct HostedWorkspaceRequest<'a> {
 
 /// Restored execution authority and the store that owns subsequent engine barriers.
 pub struct HostedWorkspace {
+    /// The host restored prepared workspace AND mutable-input bytes, including C0. Skip startup
+    /// and original input materialization. The host must admit the original graph/input for root
+    /// restart. False preserves fresh allocation and checkpoint-opt-out behavior.
+    pub workspace_prepared: bool,
     /// Authenticated immediate predecessor, when the host restores a successor.
     /// The runtime appends its continuation after taking over the supplied vector record.
     pub resumed_from: Option<RunId>,

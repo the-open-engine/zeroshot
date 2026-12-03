@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, type ReactNode } from 'react';
-import { ChevronRight, CornerDownRight, UserRound } from 'lucide-react';
+import { ChevronRight, UserRound } from 'lucide-react';
 import type { FailureContext } from './failure-context';
 import { humanize } from './run-history';
 import { formatDuration, projectStory, type StoryEntry, type StoryStep } from './run-story';
@@ -12,7 +12,6 @@ import {
   RunStartDetail,
   RunViewToolbar,
   StepDetail,
-  SuccessorLink,
   useOpenSteps,
   type RunContext,
 } from './RunViewParts';
@@ -164,23 +163,6 @@ export function RunStory({
           <div className="story" ref={listRef}>
             {sections.map((section, index) => (
               <section key={section.id} className="story-section">
-                {section.handoff && (
-                  <p className="story-handoff">
-                    <CornerDownRight size={13} aria-hidden="true" />
-                    <span>
-                      {section.handoff.label ?? (
-                        <>
-                          Continued from part{' '}
-                          {run.partHref ? (
-                            <a href={run.partHref(section.handoff.from)}>{section.handoff.from}</a>
-                          ) : (
-                            section.handoff.from
-                          )}
-                        </>
-                      )}
-                    </span>
-                  </p>
-                )}
                 {section.round && (
                   // The loop names the section; with several loops, its round alone is ambiguous.
                   <h3 className="story-round">
@@ -217,7 +199,6 @@ export function RunStory({
           {!run.invocations.length && (
             <p className="run-steps-empty">No steps recorded at this point in the run.</p>
           )}
-          <SuccessorLink run={run} />
         </div>
       </div>
     </section>

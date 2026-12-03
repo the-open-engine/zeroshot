@@ -34,7 +34,10 @@ export type RuntimeFailure = {
   reason: 'runtime_failed' | 'runtime_lost';
   context?: FailureContext | null;
 };
+export type SurvivingLedgerRange = { partId: string; afterCursor: string; throughCursor: string };
 export type RunSummary = {
+  historyRevision?: number;
+  ledgerRanges?: SurvivingLedgerRange[];
   currentPartId?: string;
   partId?: string;
   partView?: boolean;
@@ -128,6 +131,8 @@ export type HistoryEvent = {
   };
 };
 export type HistoryPage = {
+  historyRevision?: number;
+  ledgerRanges?: SurvivingLedgerRange[];
   runId?: string;
   currentPartId?: string;
   partId?: string;
@@ -392,7 +397,7 @@ export function eventLabel(event: HistoryEvent['event']): string {
     case 'safe_log':
       return 'Recorded output';
     case 'prior_execution':
-      return `${humanize(node ?? 'Node')} carried over from an earlier run`;
+      return `${humanize(node ?? 'Node')} restored from saved history`;
     case 'vector':
       return vectorLabel(event.vector);
     default:
@@ -411,7 +416,7 @@ function vectorLabel(vector: VectorRecord | undefined): string {
     case 'suspension':
       return 'Run paused';
     case 'continuation':
-      return 'Continued from an earlier run';
+      return 'Execution continued';
     default:
       return 'Run record';
   }
@@ -434,7 +439,7 @@ function continuationLabel(record: HistoryEvent): string | undefined {
         ? `Restored checkpoint ${vector.checkpointId}`
         : 'Restored checkpoint';
     default:
-      return 'Continued in a new part';
+      return 'Continuing';
   }
 }
 

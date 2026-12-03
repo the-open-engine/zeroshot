@@ -28,6 +28,8 @@ from ._projection import (
     _vector,
     _vectors,
 )
+from ._stack import Stack as Stack
+from .checkpoints import CheckpointsPage, _checkpoints
 from .errors import ClientClosedError, InvalidRequestError, ProtocolError, TargetError
 from .run_errors import RunSuspendedError, RunWaitTimeout
 from .runs import (
@@ -52,7 +54,6 @@ from .runtime import (
     Target,
     UniformRuntime,
 )
-from .stack_errors import StackWaitTimeout
 from .stacks import StackRequest, StackStatus
 from .targets import NamedTarget, TargetRemoveResult
 from .values import JsonValue
@@ -915,83 +916,6 @@ class Client:
         return discarded
 
 
-class Stack:
-    """Durable hosted stack handle bound to one Client target.
-
-    A "stacked_pull_requests" stack is complete once every pull request is open; Zeroshot never
-    merges, retargets, or restacks them. Merge them from the bottom up: GitHub moves a child pull
-    request onto the base branch when its merged parent's branch is deleted. A squash-merged parent
-    leaves the child to rebase onto the base branch, and changes pushed to a parent pull request
-    during review are not restacked, so rebase the pull requests above it by hand.
-    """
-
-    __slots__ = ("_client", "_id")
-
-    def __init__(self, client: Client, stack_id: str) -> None:
-        self._client = client
-        self._id = stack_id
-
-    @property
-    def id(self) -> str:
-        """Return the opaque server-assigned stack identity."""
-        return self._id
-
-    async def status(self) -> StackStatus:
-        """Read the stack's current aggregate status."""
-        return await self._client._stack_status(self.id)
-
-    def watch(self) -> AsyncIterator[StackStatus]:
-        """Poll and yield changed aggregate snapshots until the stack is terminal.
-
-        Cancelling or closing the iterator detaches observation and leaves runs active.
-        """
-        return self._client._stack_watch(self.id)
-
-    async def wait(self, *, wait_timeout: float | None = None) -> StackStatus:
-        """Wait for a terminal aggregate status without controlling stack lifetime.
-
-        Args:
-            wait_timeout: Non-negative observation deadline in seconds. None waits indefinitely.
-
-        Raises:
-            ValueError: If wait_timeout is negative.
-            StackWaitTimeout: If observation expires; it carries this durable handle.
-            TargetError: If the selected target is unavailable.
-            ProtocolError: If native output is malformed.
-        """
-        if wait_timeout is not None and wait_timeout < 0:
-            raise ValueError("wait_timeout must be non-negative")
-
-        async def observe() -> StackStatus:
-            current = await self.status()
-            if current.terminal:
-                return current
-            stream = self._client._stack_watch(self.id)
-            async with aclosing(stream) as statuses:
-                async for status in statuses:
-                    if status.terminal:
-                        return status
-            current = await self.status()
-            if current.terminal:
-                return current
-            raise ProtocolError("Zeroshot stack watch closed before a terminal status")
-
-        if wait_timeout is None:
-            return await observe()
-        try:
-            async with asyncio.timeout(wait_timeout):
-                return await observe()
-        except TimeoutError as error:
-            raise StackWaitTimeout(self, wait_timeout) from error
-
-    async def force_stop(self) -> StackStatus:
-        """Force every nonterminal run to stop and wait for aggregate termination."""
-        status = await self._client._stack_force_stop(self.id)
-        if status.terminal:
-            return status
-        return await self.wait()
-
-
 class Run:
     """Durable public run handle bound to one Client target."""
 
@@ -1166,26 +1090,59 @@ class Run:
         self._observed_part_id = status.current_part_id
         return status
 
-    async def resume(self, *, runtime: _Runtime | None = None, part_id: str | None = None) -> Run:
+    async def resume(
+        self,
+        *,
+        runtime: _Runtime | None = None,
+        part_id: str | None = None,
+        from_checkpoint: str | None = None,
+        restart: bool = False,
+        operation_key: str | None = None,
+    ) -> Run:
         """Continue a suspension or restart a failed attempt, optionally replacing its runtime.
 
         Args:
-            part_id: Resume only if this part is still current. Defaults to the observed part.
+            part_id: Resume only if this explicitly selected part is still current.
+            from_checkpoint: Restore this run-scoped checkpoint. Removed selections fail.
+            restart: Restore the original prepared root on hosted v2.
+            operation_key: Required on hosted v2. Generate and retain it before calling resume.
+                Reuse with identical arguments after a lost reply; omission refuses before writing.
+                A new key intentionally starts a new recovery operation.
             runtime: Complete replacement runtime. None retains the saved configuration.
                 Native conversations use the harness's restoration and fresh-session fallback.
 
         Returns:
             A handle with the same logical ID and the newly admitted current part.
         """
+        if restart and from_checkpoint is not None:
+            raise ValueError("restart and from_checkpoint conflict")
         await self._client._ready()
+        expected_part = self._expected_part(part_id)
+        # Named targets may be direct or hosted v1/v2. Native discovery decides whether
+        # this observed guard applies; an explicit pin applies on every transport.
+        part_option = (
+            "--api-observed-part"
+            if isinstance(self._client.target, HostedTarget)
+            and part_id is None
+            and self.part_id is None
+            else "--part"
+        )
         arguments = [
             "resume",
             self.id,
-            *_part_arguments(self._expected_part(part_id)),
+            *([part_option, expected_part] if expected_part is not None else []),
             *self._client._route_arguments(),
             *self._client._controller_arguments(),
             *self._client._forwarding_arguments(),
-            "--api-default",
+            *(
+                ["--api-require-operation-key"]
+                if isinstance(self._client.target, HostedTarget)
+                else []
+            ),
+            *(["--from-checkpoint", from_checkpoint] if from_checkpoint is not None else []),
+            *(["--restart"] if restart else []),
+            *(["--api-default"] if not restart and from_checkpoint is None else []),
+            *(["--operation-key", operation_key] if operation_key is not None else []),
         ]
         with tempfile.TemporaryDirectory(prefix="zeroshot-resume-") as directory:
             if runtime is not None:
@@ -1229,7 +1186,8 @@ class Run:
         Args:
             part_id: Require this part to be current. An addressed answer on a logical run
                 follows the request across parts. A serial answer guards the observed part.
-            request_id: Select the waiting branch by its inbox request ID.
+            request_id: Required on hosted v2; select the exact request across handoffs.
+                Local/direct targets and hosted v1 also accept a guarded serial answer without it.
             answer: Complete verifier result with signals and output matching the request.
 
         Returns:
@@ -1298,6 +1256,53 @@ class Run:
         ):
             raise ProtocolError("Zeroshot emitted malformed steer result")
         return _steer(value.get("steer"))
+
+    async def checkpoints(self, *, after: str | None = None, limit: int = 50) -> CheckpointsPage:
+        """Read an ordered checkpoint page using the deployed recovery capability.
+
+        Args:
+            after: Exclusive checkpoint ID. Removed selections fail without substitution.
+            limit: Page size, from 1 through 100.
+
+        Returns:
+            A run-scoped inventory on hosted v2, or the legacy inventory on v1/local/direct.
+        """
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("limit must be from 1 through 100")
+        await self._client._ready()
+        arguments = ["checkpoints", self.id, *_part_arguments(self.part_id), "--limit", str(limit)]
+        if after is not None:
+            arguments.extend(["--after", after])
+        page = _checkpoints(
+            await self._client._native().json([*arguments, *self._client._route_arguments()])
+        )
+        if page.run_id != self.id:
+            raise ProtocolError("Checkpoint page belongs to another logical run")
+        return page
+
+    async def export_workspace(
+        self, output: str | Path, *, from_checkpoint: str | None = None
+    ) -> Path:
+        """Download a raw workspace tar through the independent hosted export capability.
+
+        Args:
+            output: Explicit absent destination. The native client stages it privately.
+            from_checkpoint: Exact checkpoint ID, or None for the latest workspace.
+
+        Returns:
+            The downloaded path. No extraction or recovery operation is performed.
+        """
+        await self._client._ready()
+        target = self._client.target
+        if not isinstance(target, HostedTarget):
+            raise ValueError("workspace export requires a named hosted target")
+        arguments = ["export-workspace", self.id, "--target", target.name, "--output", str(output)]
+        if from_checkpoint is not None:
+            arguments.extend(["--from-checkpoint", from_checkpoint])
+        value = await self._client._native().json(arguments)
+        if not isinstance(value, dict) or value.get("output") != str(output):
+            raise ProtocolError("Malformed workspace export receipt")
+        return Path(output)
 
     async def vectors(self, *, after: str | None = None, limit: int = 50) -> RunVectorsPage:
         """Read one ordered page of the vector record.

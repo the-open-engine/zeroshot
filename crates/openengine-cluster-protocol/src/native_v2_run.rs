@@ -737,3 +737,5 @@ mod workspace;
 pub use workspace::{
     RunWorkspacesDiscovery, RunWorkspace, WorkspacePlacement, RUN_WORKSPACES_KIND, seed_name,
 };
+
+pub(crate) use checkpoints::deserialize_checkpoints;

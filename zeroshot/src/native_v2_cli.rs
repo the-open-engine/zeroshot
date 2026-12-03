@@ -347,6 +347,11 @@ pub enum SteerText {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RunResumeCommand {
+    /// An SDK-observed head guards native/v1 recovery, but is not an explicit v2 pin.
+    pub api_observed_part: Option<openengine_cluster_protocol::RunId>,
+    /// The SDK must retain an explicit v2 key before starting its native subprocess.
+    pub api_require_operation_key: bool,
+    pub operation_key: Option<openengine_cluster_protocol::RecoveryOperationKey>,
     pub runtime: Option<RunRuntime>,
     pub run: RunSelector,
     pub from: Option<RunResumeFrom>,
@@ -919,6 +924,30 @@ pub trait NativeV2CliBackend: Send + Sync {
         target: Option<&str>,
         params: RunStatusParams,
     ) -> Result<CliRunStatusResult, NativeV2CliError>;
+    async fn hosted_recovery_version(
+        &self,
+        _target: Option<&str>,
+    ) -> Result<Option<openengine_cluster_protocol::HostedRecoveryVersion>, NativeV2CliError> {
+        Ok(None)
+    }
+    async fn hosted_resume_v2(
+        &self,
+        _target: Option<&str>,
+        _params: openengine_cluster_protocol::HostedRunResumeParams,
+    ) -> Result<openengine_cluster_protocol::HostedRunResumeResult, NativeV2CliError> {
+        Err(NativeV2CliError::Target(
+            "target does not advertise hosted recovery v2".into(),
+        ))
+    }
+    async fn hosted_checkpoints_v2(
+        &self,
+        _target: Option<&str>,
+        _params: openengine_cluster_protocol::RunCheckpointsParams,
+    ) -> Result<openengine_cluster_protocol::HostedRunCheckpointsResult, NativeV2CliError> {
+        Err(NativeV2CliError::Target(
+            "target does not advertise hosted recovery v2".into(),
+        ))
+    }
     /// Explicit resume may confirm local controller loss before reading interrupted storage.
     async fn run_resume_status(
         &self,
