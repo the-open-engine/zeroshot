@@ -150,7 +150,7 @@ async fn native_github_https_trusts_the_captured_certificate() {
 
 #[tokio::test]
 async fn captured_ca_and_proxy_support_access_and_merge_delivery() {
-    for bypass in [false, true] {
+    for (bypass, hosted) in [(false, false), (true, false), (false, true)] {
         let fixture = TlsFixture::new().await;
         let proxy = ProxyFixture::new(fixture.address).await;
         let mut environment = BTreeMap::from([
@@ -164,8 +164,14 @@ async fn captured_ca_and_proxy_support_access_and_merge_delivery() {
             environment.insert("NO_PROXY".into(), "127.0.0.1".into());
         }
         // Build independent authorities, just as preflight and a detached/resumed controller do.
-        fixture
-            .authority(&environment)
+        let authority = || {
+            if hosted {
+                fixture.authority_from(None, environment.clone())
+            } else {
+                fixture.authority(&environment)
+            }
+        };
+        authority()
             .check_access(REPOSITORY, credential(), None)
             .await
             .unwrap();
@@ -174,7 +180,7 @@ async fn captured_ca_and_proxy_support_access_and_merge_delivery() {
             1,
             "preflight adds one read-only request"
         );
-        let authority = fixture.authority(&environment);
+        let authority = authority();
         let receipt = authority
             .open_or_update_review(&request(), credential())
             .await
@@ -192,6 +198,35 @@ async fn captured_ca_and_proxy_support_access_and_merge_delivery() {
         );
         assert_eq!(proxy.count() > 0, !bypass);
     }
+}
+
+#[tokio::test]
+async fn hosted_delivery_and_comments_use_the_host_forge_network() {
+    use crate::source_code_provider::adapters::core::{
+        GhCliAuthorityConfig, comment_authority_with_network,
+    };
+    let fixture = TlsFixture::new().await;
+    let proxy = ProxyFixture::new(fixture.address).await;
+    let mut network = fixture.ca_environment();
+    network.insert("HTTPS_PROXY".into(), proxy.url());
+    fixture
+        .hosted_github(network.clone())
+        .check_access("acme/project", credential(), None)
+        .await
+        .expect("hosted GitHub delivery must trust the host CA through its proxy");
+    let delivered = proxy.count();
+    assert!(delivered > 0);
+    let base = SourceForgeBaseUrl::new(format!("https://{}/service", fixture.address)).unwrap();
+    let url = format!("{base}/{REPOSITORY}/-/merge_requests/1");
+    let destination = comment_destination_at(&url, &base).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let config = GhCliAuthorityConfig::hosted(root.path().into());
+    comment_authority_with_network(config, &destination, Some(&network))
+        .unwrap()
+        .actor(credential())
+        .await
+        .expect("hosted comments must trust the host CA through its proxy");
+    assert!(proxy.count() > delivered);
 }
 
 #[tokio::test]

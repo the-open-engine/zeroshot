@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use crate::native_v2_contract::ResolvedSource;
 use crate::native_v2_delivery::transport::GitTransport;
-use crate::source_code_provider::adapters::core::{instance, network::ForgeNetwork};
+use crate::source_code_provider::adapters::core::instance;
 use crate::source_code_provider::{
     SourceCodeProviderRegistry, SourceDeliveryAuthority, SourceProfileId, SourceProviderId,
     SourceProviderRef, SourceRegistryError,
@@ -85,14 +85,9 @@ fn delivery_authority(
     let base = instance::forge_base_url(forge).map_err(|_| unavailable())?;
     let authority =
         ForgejoDeliveryAuthority::new(base, Some(transport.clone())).map_err(|_| unavailable())?;
-    let network = transport
-        .config()
-        .local_environment
-        .as_ref()
-        .map(ForgeNetwork::from_snapshot);
     Ok(Arc::new(
         authority
-            .with_network(network.unwrap_or_default())
+            .with_network(transport.forge_network())
             .map_err(|_| unavailable())?,
     ))
 }

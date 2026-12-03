@@ -1253,6 +1253,7 @@ exec /usr/bin/git "${{arguments[@]}}"
             private_directory: repository.root.path(),
             git_identity: None,
             local_environment: None,
+            forge_network: Default::default(),
             required_capabilities: crate::native_v2_delivery::DeliveryMode::Push
                 .required_capabilities(),
             operator_diagnostics: None,

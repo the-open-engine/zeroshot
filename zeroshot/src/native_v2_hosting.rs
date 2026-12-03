@@ -133,6 +133,10 @@ pub struct ProductionHostingConfig {
     pub request_ask: bool,
     /// Optional private delivery authority installed by the host, never selected by run input.
     pub delivery_validation: Option<Arc<dyn HostedDeliveryValidationFactory>>,
+    /// Proxy and CA settings (`HTTPS_PROXY`, `NO_PROXY`, `SSL_CERT_FILE`, ...) for the trusted
+    /// forge HTTP clients of delivery and comments. Empty means direct connections; the target's
+    /// own process environment is consulted only through [`process_forge_network`].
+    pub forge_network: std::collections::BTreeMap<String, String>,
     pub storage_root: PathBuf,
     pub copilot_executable: PathBuf,
     pub codex_executable: PathBuf,
@@ -822,6 +826,7 @@ impl Default for ProductionHostingConfig {
             suspension: None,
             request_ask: false,
             delivery_validation: None,
+            forge_network: std::collections::BTreeMap::new(),
             storage_root: PathBuf::from("/var/lib/zeroshot/native-v2"),
             copilot_executable: PathBuf::from("/usr/local/bin/copilot"),
             codex_executable: PathBuf::from("/usr/local/bin/codex"),
@@ -838,6 +843,16 @@ impl Default for ProductionHostingConfig {
             process_pool: HostedProcessPool::hosted_default(),
         }
     }
+}
+
+/// This process's forge proxy and CA settings, for a host whose forge HTTP follows the same
+/// environment as its Git children.
+#[must_use]
+pub fn process_forge_network() -> std::collections::BTreeMap<String, String> {
+    crate::source_code_provider::adapters::core::network::NETWORK_FIELDS
+        .iter()
+        .filter_map(|name| Some(((*name).to_owned(), std::env::var(name).ok()?)))
+        .collect()
 }
 
 /// The local/direct host runs on its current resources rather than emulating machine shapes.

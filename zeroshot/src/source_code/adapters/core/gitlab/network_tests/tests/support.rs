@@ -162,14 +162,48 @@ impl TlsFixture {
         &self,
         environment: &BTreeMap<String, String>,
     ) -> Arc<dyn SourceDeliveryAuthority> {
+        self.authority_from(Some(environment.clone()), BTreeMap::new())
+    }
+
+    /// A host supplies forge settings without a caller environment.
+    pub fn authority_from(
+        &self,
+        local_environment: Option<BTreeMap<String, String>>,
+        forge_network: BTreeMap<String, String>,
+    ) -> Arc<dyn SourceDeliveryAuthority> {
+        let forge =
+            json!({"provider": "source.gitlab", "repository": REPOSITORY, "baseUrl": self.base});
+        self.delivery(forge, local_environment, forge_network)
+    }
+
+    /// GitHub Enterprise at this server's root, reached only with the host's forge settings.
+    pub fn hosted_github(
+        &self,
+        forge_network: BTreeMap<String, String>,
+    ) -> Arc<dyn SourceDeliveryAuthority> {
+        let base = format!("https://{}", self.address);
+        let forge =
+            json!({"provider": "source.github", "repository": "acme/project", "baseUrl": base});
+        self.delivery(forge, None, forge_network)
+    }
+
+    fn delivery(
+        &self,
+        forge: Value,
+        local_environment: Option<BTreeMap<String, String>>,
+        forge_network: BTreeMap<String, String>,
+    ) -> Arc<dyn SourceDeliveryAuthority> {
         use crate::source_code_provider::adapters::core::{
             SourceDeliveryFactoryRequest, delivery_authority,
         };
+        let url = format!(
+            "{}/{}.git",
+            forge["baseUrl"].as_str().unwrap(),
+            forge["repository"].as_str().unwrap()
+        );
         let source = serde_json::from_value::<openengine_cluster_protocol::ResolvedSource>(json!({
-            "repository": REPOSITORY, "branch": "main", "revision": BASE,
-            "remote": {"url": format!("{}/{REPOSITORY}.git", self.base), "forge": {
-                "provider": "source.gitlab", "repository": REPOSITORY, "baseUrl": self.base,
-            }},
+            "repository": forge["repository"], "branch": "main", "revision": BASE,
+            "remote": {"url": url, "forge": forge},
         }))
         .unwrap();
         let root = self.ca_file.parent().unwrap();
@@ -182,7 +216,8 @@ impl TlsFixture {
                 git_program: std::path::Path::new("git"),
                 gh_program: std::path::Path::new("gh"),
                 git_identity: None,
-                local_environment: Some(environment.clone()),
+                local_environment,
+                forge_network,
                 required_capabilities: &[SourceCapability::PullRequest, SourceCapability::Merge],
                 operator_diagnostics: None,
             },

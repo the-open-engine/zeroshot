@@ -194,6 +194,7 @@ async fn prepare_target(
         memory_storage: Some(config.storage.join("active-memory").join("lessons.sqlite3")),
         storage_root: config.storage.clone(),
         operator_diagnostic_output: output,
+        forge_network: zeroshot_engine::native_v2_hosting::process_forge_network(),
         ..ProductionHostingConfig::default()
     };
     let target = Arc::new(build_production_target_authority(hosting).await?);

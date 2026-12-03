@@ -11,7 +11,9 @@ impl ProductionCapsuleAllocator {
         use crate::native_v2_comment_delivery::{
             LocalCommentPublicationStore, NativeV2CommentDeliveryConfig,
         };
-        use crate::source_code_provider::adapters::core::{GhCliAuthorityConfig, comment_authority_for};
+        use crate::source_code_provider::adapters::core::{
+            GhCliAuthorityConfig, comment_authority_with_network,
+        };
         let Some(input) = crate::native_v2_admission::admitted_comment_input(request.admitted)
             .map_err(|_| CapsuleAllocationUnavailable::Runtime)?
         else {
@@ -24,8 +26,12 @@ impl ProductionCapsuleAllocator {
             .unwrap_or(request.delivery_run_id);
         let mut config = GhCliAuthorityConfig::hosted(prepared.paths.runtime_home.clone());
         config.gh_program = self.config.gh_program.clone();
-        let authority = comment_authority_for(config, &input.destination)
-            .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
+        let authority = comment_authority_with_network(
+            config,
+            &input.destination,
+            Some(&self.config.forge_network),
+        )
+        .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
         let store = match &prepared.hosted_workspace.comment_publications {
             Some(store) => store.clone(),
             None => Arc::new(LocalCommentPublicationStore::new(

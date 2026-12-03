@@ -570,6 +570,7 @@ fn build_local_candidate_config(
                 private_directory: &runtime_home,
                 git_identity: None,
                 local_environment: Some(native_environment.clone()),
+                forge_network: Default::default(),
                 required_capabilities: &required_capabilities,
                 operator_diagnostics: None,
             },
