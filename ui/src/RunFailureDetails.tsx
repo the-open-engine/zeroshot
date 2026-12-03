@@ -104,8 +104,14 @@ export function RunFailureDetails({
   );
 }
 
-/** What a failed command printed as its error, when the record carries it under `stderr:`. */
+/**
+ * What a failed command printed as its error, when the record carries it under a `stderr` label
+ * (`stderr:` locally, `stderr (truncated=false):` from a hosted run). It ends where `stdout` begins.
+ */
 function errorOutput(message: string): string | undefined {
-  const at = message.lastIndexOf('\nstderr:');
-  return at < 0 ? undefined : message.slice(at + 8).trim() || undefined;
+  const labels = [...message.matchAll(/\nstderr[^\n:]*:/g)];
+  const last = labels.at(-1);
+  if (!last) return undefined;
+  const rest = message.slice(last.index + last[0].length);
+  return rest.split(/\nstdout[^\n:]*:/)[0].trim() || undefined;
 }

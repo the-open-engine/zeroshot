@@ -76,3 +76,21 @@ test('verifier evidence renders step names, decisions, nested paths, loop rounds
   );
   assert.equal(validFailureContext({ verifiers: Array(6).fill({ message: 'detail' }) }), false);
 });
+
+test('a failed command leads with its error output, whichever way the record labels it', () => {
+  const render = (message: string) =>
+    renderToStaticMarkup(
+      createElement(RunFailureDetails, {
+        context: { verifiers: [{ message, execution: { node: 'deliver', execution: 'id' } }] },
+        openLog: () => {},
+        hasLog: () => true,
+      })
+    );
+  const local = render('command: git add\nstdout:\n\nstderr:\nadd is blocked');
+  assert.match(local, /<p class="failure-error">add is blocked<\/p>/);
+  const hosted = render(
+    'command: gh api\nstderr (truncated=false):\ngh: query failed\nstdout (truncated=false):\n[]'
+  );
+  assert.match(hosted, /<p class="failure-error">gh: query failed<\/p>/);
+  assert.doesNotMatch(render('no command ran'), /failure-error/);
+});
