@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { humanize } from './run-history';
+import { Prose } from './Prose';
 import {
   decodeRecordedValue,
   isRecordedObject,
@@ -144,7 +145,9 @@ function Text({ value }: { value: string }) {
   const { current, last: lastPage, start, end } = recordedTextRange(value, page);
   return (
     <>
-      <div className="recorded-text">{value.slice(start, end)}</div>
+      <div className="recorded-text">
+        <Prose text={value.slice(start, end)} />
+      </div>
       {count > RECORDED_TEXT_PAGE_SIZE && (
         <Pager
           start={start}

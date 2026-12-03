@@ -125,7 +125,14 @@ function StandaloneRunsContent({ services, bootstrap, viewScope }: StandaloneRun
         setExampleError(message(error));
       }
   }
-  const { matches: filtered, lookupId } = searchRunMenu(runs, query);
+  const { matches, lookupId } = searchRunMenu(runs, query);
+  const [show, setShow] = useState<RunFilter>('all');
+  const counts = {
+    all: matches.length,
+    failed: matches.filter((run) => runFilter(run) === 'failed').length,
+    active: matches.filter((run) => runFilter(run) === 'active').length,
+  };
+  const filtered = show === 'all' ? matches : matches.filter((run) => runFilter(run) === show);
   const latest = runs.find(
     (run) => run.historyAvailable || (run.phase === 'queued' && (run.partCount ?? 1) > 1)
   );
@@ -178,6 +185,18 @@ function StandaloneRunsContent({ services, bootstrap, viewScope }: StandaloneRun
               onChange={(event) => setQuery(event.target.value)}
             />
           </form>
+          {(counts.failed > 0 || counts.active > 0) && counts.all > 1 && (
+            <div className="run-filter" role="group" aria-label="Show runs">
+              {(['all', 'active', 'failed'] as const)
+                .filter((kind) => kind === 'all' || counts[kind] > 0 || show === kind)
+                .map((kind) => (
+                  <button key={kind} aria-pressed={show === kind} onClick={() => setShow(kind)}>
+                    {kind === 'all' ? 'All' : kind === 'active' ? 'Active' : 'Failed'}
+                    <span>{counts[kind]}</span>
+                  </button>
+                ))}
+            </div>
+          )}
           <div className="run-list">
             {listError && <p className="history-inline-error">{listError}</p>}
             {lookupId ? (
@@ -299,4 +318,12 @@ function RunListItem({
 /** Example runs link to examples; everything else to this workspace's own runs. */
 function runLink(id: string, example?: boolean): string {
   return `#runs/${example ? 'example' : 'local'}/${encodeURIComponent(id)}`;
+}
+
+type RunFilter = 'all' | 'active' | 'failed';
+
+/** Which of the list's filters a run falls under: failed, still going, or neither. */
+function runFilter(run: RunSummary): RunFilter {
+  if (run.terminal?.status === 'failed') return 'failed';
+  return run.terminal ? 'all' : 'active';
 }
