@@ -2275,6 +2275,8 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   keeps wrapped commands breaking only at spaces; it does not change copied text.
 - The public documentation site is the root `mkdocs.yml`. Python API pages are generated from the
   curated SDK exports and docstrings. Do not restore a second SDK-only MkDocs site.
+- SDK documentation tests execute addressed-answer examples with `Run.request()` results from the
+  fake native bridge. The returned `InboxRequest` exposes the question ID at `request.id`.
 - Keep `docs/reference/python/*.md` out of Prettier; its Markdown formatter removes the indentation
   required by mkdocstrings directives. Rendered-symbol CI checks are the contract.
 - `docs/reference/cluster/api.md` is generated from the final OpenRPC value

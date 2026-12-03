@@ -318,7 +318,7 @@ workspace discard behavior.
 
 `await client.inbox(after=None, limit=50)` returns an `InboxPage` with requests and `next_after`.
 `question = await run.request()` reads the question, its answer contract, deadline, state,
-and request identity. Keep `question.request_id` when displaying a question to someone.
+and request identity. Keep `question.request.id` when displaying a question to someone.
 Hosted v2 requires `request_id`; serial `run.answer(answer)` is supported by local/direct targets
 and hosted v1. Address the answer by its ID so the hosted v2 gateway resolves handoffs; an optional `part_id`
 explicitly pins the mutation. A resolved question alone does not prove this caller won.
@@ -327,7 +327,7 @@ explicitly pins the mutation. A resolved question alone does not prove this call
 async def approve(run, question):
     continued = await run.answer(
         {"signals": {"decision": "approved"}, "output": {"feedback": ""}},
-        request_id=question.request_id,
+        request_id=question.request.id,
     )
     assert continued.id == run.id
     return continued

@@ -211,7 +211,7 @@ Keep `Run.id` through answers, resumes, and retries. `await run.status()` report
 `current_part_id`. Select one part with `client.get_run(run.id, part_id=part_id)`. Log and status
 events report the part that produced them. A logical watch follows part changes. Waiting raises
 `RunSuspendedError` when the current part suspends. To answer the exact question you displayed,
-use `question = await run.request()` and `await run.answer(answer, request_id=question.request_id)`.
+use `question = await run.request()` and `await run.answer(answer, request_id=question.request.id)`.
 The returned handle keeps the logical ID and records the new current part. Hosted v2 requires
 `request_id`. Local/direct targets and hosted v1 also support serial answers, retaining the last
 observed head guard so a delayed answer cannot answer a later question.
