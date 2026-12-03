@@ -480,6 +480,8 @@ for (const [version, retainedPart, lower] of [
     { timeout: 5000 },
     async (t) => {
       const queued = '0199f33f-3b44-7d21-9000-000000000033';
+      const publicStart = 1_760_722_631_492;
+      const privateStart = 1_796_275_375_212;
       const ranges = [
         { partId: retainedPart, afterCursor: `v2:${lower}`, throughCursor: `v2:${lower + 3}` },
       ];
@@ -503,11 +505,13 @@ for (const [version, retainedPart, lower] of [
       if (version === 'v2') Object.assign(retained, { historyRevision: 3, ledgerRanges: ranges });
       const exact = {
         ...definition(queued, 'suspended'),
+        createdAt: retainedPart === root ? publicStart : privateStart,
         partId: retainedPart,
         partView: true,
         parts: [retainedPart, queued],
       };
       const progress = deferred<'retained' | 'retried'>();
+      const metadataRequested = deferred<void>();
       const heldDetail = deferred<RunDetail>();
       const heldPage = deferred<HistoryPage>();
       const exactReads: string[] = [];
@@ -529,9 +533,11 @@ for (const [version, retainedPart, lower] of [
         }
         if (++detailReads === 1) return Response.json({ code: 'history_pending' }, { status: 503 });
         progress.resolve('retried');
+        metadataRequested.resolve();
         return Response.json(await heldDetail.promise);
       };
       const source = createRunHistorySource(createApiClient(base, fetcher), base, fetcher);
+      source.watch = undefined;
       source.retryDelay = (cause) =>
         cause instanceof ApiError && cause.code === 'history_pending' ? 1 : undefined;
       const { container, close } = await renderViewer(t, source);
@@ -553,6 +559,40 @@ for (const [version, retainedPart, lower] of [
           assert.ok(
             container.querySelector('[aria-label="Work"]')?.classList.contains('state-succeeded')
           );
+          await clickButton(container, 'Show details');
+          const started = () =>
+            [...container.querySelectorAll('dt')].find((label) => label.textContent === 'Started')
+              ?.nextElementSibling?.textContent;
+          assert.equal(started(), undefined, 'private detail cannot establish the public start');
+          await act(async () =>
+            heldPage.resolve({
+              ...page(queued, queued, 0, [], 0),
+              historyRevision: 3,
+              ledgerRanges: ranges,
+            })
+          );
+          await metadataRequested.promise;
+          await act(async () =>
+            heldDetail.resolve({
+              ...exact,
+              partId: queued,
+              partView: false,
+              createdAt: publicStart,
+              historyRevision: 3,
+              ledgerRanges: ranges,
+            })
+          );
+          await flushEffects();
+          assert.equal(
+            started(),
+            new Date(publicStart).toLocaleString(undefined, {
+              month: 'short',
+              day: 'numeric',
+              hour: '2-digit',
+              minute: '2-digit',
+            })
+          );
+          await clickButton(container, 'Close inspector');
         } else {
           assert.doesNotMatch(renderedText(container), /canonical surviving transcript/);
         }

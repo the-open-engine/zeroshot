@@ -73,6 +73,7 @@ async function retainedStart(source: RunHistoryReader, id: string, signal: Abort
   if (!samePart(part, page)) return;
   const detail: RunDetail = {
     ...part,
+    createdAt: undefined,
     partView: false,
     phase: 'pending',
     historyRevision: page.historyRevision,
@@ -200,6 +201,7 @@ function useHeadMetadata(
             previous?.runId === root
               ? {
                   ...previous,
+                  createdAt: detail.createdAt,
                   partId: detail.partId,
                   parts: detail.parts,
                   graph: detail.graph,
