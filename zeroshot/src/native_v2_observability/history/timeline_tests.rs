@@ -187,3 +187,222 @@ fn ranges_reject_removed_and_ambiguous_positions() {
     timeline.ranges.push(timeline.ranges[0].clone());
     assert!(!timeline.validate());
 }
+
+#[tokio::test]
+async fn definitions_keep_the_selected_start_and_recorded_launch_names_across_handoffs() {
+    let [public, retained, current] = [
+        "0199f33f-3b44-7d21-9000-000000000011",
+        "0199f33f-3b44-7d21-9000-000000000022",
+        "0199f33f-3b44-7d21-9000-000000000033",
+    ]
+    .map(RunId::new);
+    let ledger = Arc::new(FakeRunLedger::new());
+    start_ledger_run(&ledger, &current).await;
+    let service = super::super::RunHistoryService::with_sources(
+        ledger,
+        super::super::ControlCache::default(),
+        None,
+    );
+    let mut body = serde_json::to_value(service.definition(&current).await.unwrap()).unwrap();
+    body["profileName"] = json!("recorded profile");
+    body["environmentName"] = json!("recorded environment");
+    let mut timeline = RunHistoryTimeline {
+        revision: PositiveInteger::new(3).unwrap(),
+        ranges: vec![SurvivingLedgerRange {
+            part_id: retained.clone(),
+            after_cursor: Cursor::new("v2:2"),
+            through_cursor: Cursor::new("v2:4"),
+        }],
+    };
+
+    // The head may be implicit or explicitly selected. Both forms must list it exactly
+    // once, without changing the public replay origin.
+    for admitted in [false, true] {
+        if admitted {
+            timeline.ranges.push(SurvivingLedgerRange {
+                part_id: current.clone(),
+                after_cursor: initial_cursor(),
+                through_cursor: Cursor::new("v2:1"),
+            });
+        }
+        let projected = timeline
+            .definition(&public, &current, body.clone())
+            .unwrap();
+        assert_eq!(projected["runId"], public.as_str());
+        assert_eq!(projected["parts"], json!([retained, current]));
+        assert_eq!(
+            projected["history"]["initialCursor"],
+            format!("{}@v2:2", retained.as_str())
+        );
+        assert_eq!(
+            projected["history"]["cursor"],
+            format!("{}@v2:1", current.as_str())
+        );
+        assert_eq!(projected["historyRevision"], 3);
+        assert_eq!(projected["ledgerRanges"], json!(timeline.ranges));
+        for field in [
+            "graph",
+            "runtime",
+            "initialInput",
+            "profileName",
+            "environmentName",
+        ] {
+            assert_eq!(projected[field], body[field], "{field}");
+        }
+    }
+    // An authenticated body for a different head cannot be relabelled as this run's head.
+    body["runId"] = json!(retained);
+    assert!(timeline.definition(&public, &current, body).is_none());
+}
+
+fn selected_timeline() -> RunHistoryTimeline {
+    RunHistoryTimeline {
+        revision: PositiveInteger::new(2).unwrap(),
+        ranges: vec![SurvivingLedgerRange {
+            part_id: RunId::new("retained"),
+            after_cursor: Cursor::new("v2:2"),
+            through_cursor: Cursor::new("v2:4"),
+        }],
+    }
+}
+
+fn physical_page() -> HistoryPage {
+    serde_json::from_value(json!({
+        "events": (1..=6).map(|at| json!({
+            "cursor":format!("v2:{at}"), "event":{"kind":"safe_log","line":at.to_string()}
+        })).collect::<Vec<_>>(),
+        "control": (1..=6).map(|at| json!({
+            "cursor":format!("v2:{at}"), "visitId":format!("visit-{at}"),
+            "node":"work", "mapIndices":[], "state":"entered"
+        })).collect::<Vec<_>>(),
+        "nextCursor":"v2:6", "headCursor":"v2:6", "complete":true, "finished":true,
+        "observation":{"state":"incomplete","code":"runtime_unavailable"},
+        "runtimeFailure":{"atCursor":"v2:6","reason":"runtime_lost"}
+    }))
+    .unwrap()
+}
+
+#[test]
+fn invalid_selections_cannot_stamp_or_project_a_history() {
+    let valid = selected_timeline();
+    let mut invalid = vec![RunHistoryTimeline {
+        ranges: Vec::new(),
+        ..valid.clone()
+    }];
+    for (after, through) in [("invalid", "v2:4"), ("v2:2", "invalid"), ("v2:5", "v2:4")] {
+        let mut timeline = valid.clone();
+        timeline.ranges[0].after_cursor = Cursor::new(after);
+        timeline.ranges[0].through_cursor = Cursor::new(through);
+        invalid.push(timeline);
+    }
+    invalid.push(RunHistoryTimeline {
+        ranges: vec![valid.ranges[0].clone(); 65_537],
+        ..valid
+    });
+    for timeline in invalid {
+        let mut body = json!({"historyRevision":1,"ledgerRanges":[]});
+        let original = body.clone();
+        assert!(timeline.stamp(&mut body).is_none());
+        assert_eq!(body, original);
+        let run = RunId::new("retained");
+        assert!(timeline.definition(&run, &run, json!({})).is_none());
+        assert!(
+            timeline
+                .page(
+                    TimelinePageRequest {
+                        run_id: &run,
+                        current_part: &run,
+                        offset: (0, initial_cursor()),
+                        head: None,
+                    },
+                    physical_page()
+                )
+                .is_none()
+        );
+    }
+}
+
+#[test]
+fn pages_follow_selected_range_boundaries_and_preserve_only_current_terminal_state() {
+    let mut timeline = selected_timeline();
+    let public = RunId::new("public");
+    let current = RunId::new("current");
+    timeline.ranges.push(SurvivingLedgerRange {
+        part_id: current.clone(),
+        after_cursor: Cursor::new("v2:2"),
+        through_cursor: Cursor::new("v2:6"),
+    });
+    let request = |index, after| TimelinePageRequest {
+        run_id: &public,
+        current_part: &current,
+        offset: (index, Cursor::new(after)),
+        head: None,
+    };
+    let retained = timeline.page(request(0, "v2:2"), physical_page()).unwrap();
+    assert_eq!(retained["nextCursor"], "current@v2:2");
+    assert_eq!(retained["headCursor"], "current@v2:6");
+    assert_eq!(retained["finished"], false);
+    assert_eq!(retained["complete"], false);
+    assert!(retained.get("runtimeFailure").is_none());
+    assert_eq!(retained["observation"], json!({"state":"collecting"}));
+    for field in ["events", "control"] {
+        assert_eq!(
+            retained[field]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|record| record["cursor"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["v2:3", "v2:4"]
+        );
+    }
+
+    let mut partial = physical_page();
+    partial.next_cursor = Cursor::new("v2:4");
+    partial.finished = false;
+    partial.runtime_failure = None;
+    partial.observation.state = ObservationState::Complete;
+    partial.observation.code = None;
+    let partial = timeline.page(request(1, "v2:2"), partial).unwrap();
+    assert_eq!(partial["nextCursor"], "current@v2:4");
+    assert_eq!(partial["complete"], false);
+    assert_eq!(partial["observation"]["state"], "collecting");
+
+    let terminal = timeline.page(request(1, "v2:4"), physical_page()).unwrap();
+    assert_eq!(terminal["runId"], "public");
+    assert_eq!(terminal["nextCursor"], "current@v2:6");
+    assert_eq!(terminal["complete"], true);
+    assert_eq!(terminal["finished"], true);
+    assert_eq!(terminal["runtimeFailure"]["runCursor"], "current@v2:6");
+    assert_eq!(terminal["observation"]["code"], "runtime_unavailable");
+}
+
+#[test]
+fn pages_refuse_removed_positions_and_ledgers_shorter_than_the_selected_boundary() {
+    let timeline = selected_timeline();
+    let run = RunId::new("retained");
+    let request = |index, after| TimelinePageRequest {
+        run_id: &run,
+        current_part: &run,
+        offset: (index, Cursor::new(after)),
+        head: None,
+    };
+    for (index, after) in [(0, "v2:1"), (0, "v2:5"), (0, "invalid"), (1, "v2:2")] {
+        assert!(
+            timeline
+                .page(request(index, after), physical_page())
+                .is_none()
+        );
+    }
+    for (next, head) in [
+        ("invalid", "v2:6"),
+        ("v2:1", "v2:6"),
+        ("v2:4", "invalid"),
+        ("v2:4", "v2:3"),
+    ] {
+        let mut page = physical_page();
+        page.next_cursor = Cursor::new(next);
+        page.head_cursor = Cursor::new(head);
+        assert!(timeline.page(request(0, "v2:2"), page).is_none());
+    }
+}
