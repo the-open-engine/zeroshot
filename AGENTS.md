@@ -1464,8 +1464,9 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   Authenticated `RunHistoryTimeline` ranges clip discarded graph history and stamp monotonic
   `historyRevision` on list/detail/pages. Emit `history_revision` over the shared viewer stream
   even while a new execution is queued; readers cancel old pages, clear buffers and invalidate saved
-  playback on revision change. The selected logical v2 run also polls detail revisions independently
-  of archive completion, bounded streams and paginated inventory; revision resets take precedence
+  playback on revision change. The selected logical v2 run also polls detail/page revisions independently
+  of archive completion, bounded streams and paginated inventory. A readable page proves a revision
+  even when the queued definition is pending and no steps survive; revision resets take precedence
   over incremental head refreshes. Auxiliary poll failures retry without setting or clearing feed
   errors. V1 part chains alone do not establish canonical rewind boundaries.
   The implicit queued head has one empty complete/collecting page at its initial cursor, without

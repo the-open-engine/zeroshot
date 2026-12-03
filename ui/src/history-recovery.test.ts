@@ -2,7 +2,7 @@ import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { HistoryEvent, HistoryPage, RunSummary } from './run-history';
+import type { HistoryEvent, HistoryPage, RunDetail, RunSummary } from './run-history';
 import type { RunHistoryReader } from './run-history-source';
 import type { HistoryObserver } from './history-stream';
 import { historyRetryDelay } from './history-response';
@@ -15,6 +15,7 @@ import {
   flushEffects,
   installBrowser,
   renderedText,
+  showGraph,
   stubWorker,
   viewerModule,
 } from './run-history-test-support';
@@ -261,6 +262,117 @@ for (const observation of ['complete', 'collecting', 'pending'] as const) {
       container.remove();
     }
     assert.ok(fixture.detailSignals.every((signal) => signal?.aborted));
+  });
+}
+
+for (const [firstPart, delayedDefinition] of [
+  [queued, false],
+  [root, false],
+  [root, true],
+] as const) {
+  test(`C0 restart clears discarded history with an empty ${firstPart === queued ? 'queued' : 'prior'} range${delayedDefinition ? ' and a delayed retained definition' : ''}`, async (t) => {
+    stubWorker(t);
+    installBrowser(t);
+    const advancePoll = pollingTimers(t);
+    const { RunHistoryView } = await viewerModule(t);
+    const fixture = recoveryFixture();
+    const detail = fixture.source.detail;
+    const page = fixture.source.page;
+    let openDefinition!: (value: RunDetail) => void;
+    const pendingDefinition = new Promise<RunDetail>((resolve) => (openDefinition = resolve));
+    let openRetained!: () => void;
+    const pendingRetained = new Promise<void>((resolve) => (openRetained = resolve));
+    let headRead!: () => void;
+    const loadedHead = new Promise<void>((resolve) => (headRead = resolve));
+    let pendingReads = 0;
+    let revisionPages = 0;
+    fixture.source.detail = async (id, signal) => {
+      if (!fixture.state.rewound) return detail(id, signal);
+      if (++pendingReads === 1)
+        throw new ApiError(503, 'history_pending', 'Preparing restarted history');
+      return pendingDefinition;
+    };
+    fixture.source.retryDelay = (cause) =>
+      cause instanceof ApiError && cause.code === 'history_pending' ? 1 : undefined;
+    fixture.source.forPart = (part) => ({
+      ...fixture.source,
+      detail: async (id, signal) => {
+        if (delayedDefinition) await pendingRetained;
+        return { ...(await detail(id, signal)), partId: part, partView: true };
+      },
+    });
+    fixture.source.page = async (id, after, signal) => {
+      if (!fixture.state.rewound) return page(id, after, signal);
+      revisionPages++;
+      if (after === `${queued}@v2:0`) headRead();
+      return {
+        ...fixture.page(after === `${queued}@v2:0` ? queued : firstPart, 0, []),
+        ledgerRanges: [{ partId: firstPart, afterCursor: 'v2:0', throughCursor: 'v2:0' }],
+      };
+    };
+    const key = 'empty-restart-view';
+    const saved = () => JSON.parse(window.sessionStorage.getItem(key)!);
+    const container = document.createElement('div');
+    document.body.append(container);
+    const mount = createRoot(container);
+    try {
+      await act(async () =>
+        mount.render(
+          createElement(RunHistoryView, {
+            runId: root,
+            source: fixture.source,
+            workers: [],
+            viewKey: key,
+          })
+        )
+      );
+      await flushEffects();
+      assert.equal(container.querySelectorAll('[data-invocation]').length, 2);
+      const later = container.querySelectorAll<HTMLButtonElement>(
+        '[data-invocation] .story-step-head'
+      )[1];
+      await act(async () => later.click());
+      await showGraph(container);
+      await clickButton(container, 'Show details');
+      assert.equal(saved().selected, 'later');
+      assert.ok(saved().execution);
+      assert.ok(
+        container.querySelector('[aria-label="Later"]')?.classList.contains('state-failed')
+      );
+      const url = window.location.href;
+
+      fixture.state.rewound = true;
+      await advancePoll();
+      assert.ok(revisionPages, 'the new revision page was read');
+      assert.equal(container.querySelectorAll('[data-invocation]').length, 0);
+      assert.equal(container.querySelector('[aria-label="Run inspector"]') === null, true);
+      assert.equal(container.querySelector('.state-failed') === null, true);
+      assert.doesNotMatch(renderedText(container), /original transcript/);
+      assert.equal(window.location.href, url);
+
+      const restarted = await detail(root);
+      await act(async () => {
+        openDefinition({
+          ...restarted,
+          ledgerRanges: [{ partId: firstPart, afterCursor: 'v2:0', throughCursor: 'v2:0' }],
+          history: { ...restarted.history, initialCursor: `${firstPart}@v2:0` },
+        });
+        await loadedHead;
+      });
+      await flushEffects();
+      assert.ok(container.querySelector('[aria-label="Later"]')?.classList.contains('state-idle'));
+      assert.equal(saved().historyRevision, 2);
+      assert.notEqual(saved().selected, 'later');
+      assert.equal(saved().execution, '');
+      assert.equal(saved().cursor, 'v2:0');
+      assert.equal(window.location.href, url);
+      assert.doesNotMatch(renderedText(container), new RegExp(`${root}|${queued}|@v2:`));
+    } finally {
+      await act(async () => mount.unmount());
+      openDefinition(await detail(root));
+      openRetained();
+      container.remove();
+    }
   });
 }
 

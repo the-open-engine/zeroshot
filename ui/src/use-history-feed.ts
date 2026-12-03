@@ -331,15 +331,14 @@ function useHistoryRevision(
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
       try {
-        const { detail } = await readHistoryStart(
-          source,
-          id!,
-          controller.signal,
-          true,
-          () => {},
-          () => undefined
-        );
-        if (!controller.signal.aborted) acceptLatest.current(detail.historyRevision, id!);
+        let value: number | undefined;
+        try {
+          value = (await source.detail(id!, controller.signal)).historyRevision;
+        } catch (cause) {
+          if (source.retryDelay?.(cause) === undefined) throw cause;
+          value = (await source.page(id!, undefined, controller.signal)).historyRevision;
+        }
+        if (!controller.signal.aborted) acceptLatest.current(value, id!);
       } catch {
         // Auxiliary reads retry without interrupting the feed or changing its own errors.
       } finally {
