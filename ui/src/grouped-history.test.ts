@@ -388,6 +388,7 @@ test('cold open replays retained steps while the head is queued and preserves a 
       { status: 503 }
     );
   const metadataRequested = deferred<void>();
+  const retainedLoaded = deferred<void>();
   const headPage = deferred<HistoryPage>();
   const headDetail = deferred<RunDetail>();
   const first = page(
@@ -418,6 +419,7 @@ test('cold open replays retained steps while the head is queued and preserves a 
       reads.push(after);
       if (after === undefined) return reads.length === 1 ? pending() : Response.json(first);
       assert.equal(after, `${child}@v2:0`);
+      retainedLoaded.resolve();
       return Response.json(await headPage.promise);
     }
     if (searchParams.has('partId')) {
@@ -438,6 +440,7 @@ test('cold open replays retained steps while the head is queued and preserves a 
     cause instanceof ApiError && cause.code === 'history_pending' ? 1 : undefined;
   const { container, close } = await renderViewer(t, source, child);
   try {
+    await act(async () => retainedLoaded.promise);
     assert.match(renderedText(container), /retained compiler output/);
     assert.deepEqual(reads, [undefined, undefined, `${child}@v2:0`]);
     await showGraph(container);
