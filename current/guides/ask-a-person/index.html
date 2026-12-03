@@ -2284,8 +2284,10 @@ items continue. When every remaining branch is blocked, the controller saves the
 and suspends. Answering a question on a suspended run starts a successor on the retained workspace.
 Further answers can advance their branches while that successor is running.</p>
 <p>Use the request ID when answering a running graph or choosing among several open questions,
-including repeated instances of one map node. For a suspended graph with a single request,
-the existing <code>zeroshot answer RUN_ID --input answer.json</code> command still works.</p>
+including repeated instances of one map node. Hosted recovery v2 always requires <code>--request-id</code>;
+the gateway resolves that exact request across execution handoffs. For a suspended graph with a
+single request, local/direct targets and hosted v1 also accept
+<code>zeroshot answer RUN_ID --input answer.json</code> with the existing observed-part guard.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>zeroshot<span class="w"> </span>inbox<span class="w"> </span>list
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>zeroshot<span class="w"> </span>inbox<span class="w"> </span>show<span class="w"> </span>RUN_ID<span class="w"> </span>--request-id<span class="w"> </span>REQUEST_ID
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>zeroshot<span class="w"> </span>answer<span class="w"> </span>RUN_ID<span class="w"> </span>--request-id<span class="w"> </span>REQUEST_ID<span class="w"> </span>--input<span class="w"> </span>answer.json
@@ -2699,13 +2701,18 @@ The example is an ordinary custom graph; there is no built-in approval template.
 <p>For approval, change the answer's decision to <code>approved</code> and give empty feedback. An answer must
 provide every declared signal and every required output field. Unknown fields, signals and labels
 are refused as <code>invalid_request</code>, naming the path, without consuming the request. To answer the
-question you inspected, pass its <code>partId</code> to <code>zeroshot answer RUN_ID --part PART_ID --input answer.json</code>.
-If the run has advanced, the command reports the stale part. While a question is pending,
-<code>resume</code> directs you to <code>answer</code> even if you selected a checkpoint.</p>
-<p>If the next part fails or is lost, <code>zeroshot resume RUN_ID --restart</code> restarts right after the answer.
+question you inspected, pass its request ID to
+<code>zeroshot answer RUN_ID --request-id REQUEST_ID --input answer.json</code>. Hosted v2 resolves that
+request across handoffs. Add <code>--part PART_ID</code> only to pin the mutation explicitly. A resolved
+question alone does not prove this caller's answer won.</p>
+<p>Local/direct and hosted v1 retain legacy restart semantics: after a failure,
+<code>zeroshot resume RUN_ID --restart</code> restarts right after the accepted answer.
 The request stays answered, and <code>node_instance</code> agents continue their conversations from when
 the question was asked. A part lost before its starting point was recorded restarts at the root
-with new conversations and asks again.</p>
+with new conversations and asks again. Hosted v2 instead restores the original prepared root on
+<code>--restart</code>; use default resume or an explicit surviving checkpoint for continuation. Generic v2
+recovery uses a retained <code>--operation-key</code> for identical retries after a lost reply. The CLI
+discovers the deployed recovery kind; see <a href="../../reference/target-runtime/#hosted-run-wide-recovery-v2">Hosted recovery v2</a>.</p>
 <p>Every request has a deadline: <code>timeoutMs</code> from creation, 7 days when omitted, at most 30 days.
 Acceptance is strictly before the deadline. At or after it, <code>answer</code> checks expiry before content,
 records an <code>expiry</code> vector and exits 1. A suspended run starts a successor and reports its ID.
@@ -2758,7 +2765,7 @@ If the successor is still preparing after 30 seconds, retry the answer with the 
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-11-30">30 November 2026</time>
+    Last updated <time datetime="2026-12-03">3 December 2026</time>
   </span>
 
     

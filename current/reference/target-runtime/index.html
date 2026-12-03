@@ -1580,6 +1580,34 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#hosted-run-wide-recovery-v2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Hosted run-wide recovery v2
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Hosted run-wide recovery v2">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#engine-and-history-host-interfaces" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Engine and history host interfaces
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -2671,6 +2699,34 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#hosted-run-wide-recovery-v2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Hosted run-wide recovery v2
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Hosted run-wide recovery v2">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#engine-and-history-host-interfaces" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Engine and history host interfaces
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -3058,6 +3114,69 @@ when those bytes already form a complete tar. Failures before streaming use the 
 HTTP/body errors, truncated framing and cancellation remove temporary output. It does not trust a
 server filename, extract files, resume a run or receive storage keys. This is an HTTP streaming
 contract, not a new OECP method. The generated protocol schema includes its request body.</p>
+<h2 id="hosted-run-wide-recovery-v2">Hosted run-wide recovery v2<a class="headerlink" href="#hosted-run-wide-recovery-v2" title="Permanent link">&para;</a></h2>
+<p>Discover <code>extensions.hosted_workspace_recovery.kind</code> before reading recovery status, choosing a
+physical head or enumerating checkpoints. <code>openengine.hosted-workspace-recovery/v1</code> retains today's
+native payloads, per-part inventories and legacy restart behavior. The CLI identifies that mode.
+<code>openengine.hosted-workspace-recovery/v2</code> uses the same advertised routes with
+<code>HostedRunResumeParams</code> and <code>HostedRunCheckpointsResult</code>. Overall native discovery, hosted-runs and
+OECP versions stay unchanged. Missing/unknown recovery capabilities refuse recovery before writes;
+a failed or ambiguous v2 response never causes a v1 retry. Workspace export remains independent.</p>
+<p>A public <code>runId</code> is permanent. Parts identify private executions, not additional public runs.
+V2 checkpoints form one ordered, paginated inventory of surviving graph history. IDs are stable and
+never reused. Rewinding to C1 removes C2/C3 from that history; later progress can create C4 and a
+later intentional rewind can select C1 again. Removed or stale selections fail without substitution.
+Operational logs, usage and delivery receipts may retain evidence outside surviving graph state.</p>
+<p>Generic v2 recovery sends, for example:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="p">{</span>
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="w">  </span><span class="nt">"runId"</span><span class="p">:</span><span class="w"> </span><span class="s2">"R"</span><span class="p">,</span>
+<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="w">  </span><span class="nt">"operationKey"</span><span class="p">:</span><span class="w"> </span><span class="s2">"caller-retained-key"</span><span class="p">,</span>
+<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="w">  </span><span class="nt">"from"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"checkpoint"</span><span class="p">,</span><span class="w"> </span><span class="nt">"checkpointId"</span><span class="p">:</span><span class="w"> </span><span class="s2">"C1"</span><span class="w"> </span><span class="p">}</span>
+<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="p">}</span>
+</code></pre></div>
+<p>Omit <code>from</code> for server selection: latest eligible failure point or the held state of an eligible
+pause/due wait. <code>from.kind=restart</code> restores C0. Only send <code>partId</code> when explicitly pinning the
+mutation; clients never allocate <code>successorPartId</code>. Receipt lookup for the identical operation key
+and request precedes head/eligibility preconditions, including a now-stale explicit pin. A lost
+rewind reply followed by C4 and an identical retry must preserve C4. A new key is a deliberate new
+operation; reusing a key for another request is rejected. The CLI prints its generated key before
+the first write, or accepts <code>--operation-key</code>. The Python SDK requires a caller-retained
+<code>operation_key</code> on v2 and refuses omission before writing, so a lost native response cannot hide it.</p>
+<p>Addressed answers use the same route with <code>from.kind=answer</code>, <code>requestId</code>, <code>signals</code> and <code>output</code>,
+without a generic operation key. The gateway owns request resolution across handoffs, expiry,
+eligibility and the caller's winning receipt. A resolved request by itself is insufficient evidence
+that this caller's answer won. Optional explicit pins remain preconditions. Private file staging,
+runtime replacement and authenticated credential selection retain their existing contracts.
+Success receipts retain <code>runId</code>, <code>currentPartId</code> and <code>resumedFromPartId</code>; validate logical identity.
+No compatibility adapter for old clients on a v2 host is provided.</p>
+<h3 id="engine-and-history-host-interfaces">Engine and history host interfaces<a class="headerlink" href="#engine-and-history-host-interfaces" title="Permanent link">&para;</a></h3>
+<p><code>RunCheckpointStore::prepared_root</code> is C0: after original file-input staging and startup, before the
+first node. The host retains the original admitted graph, input values, workspace and mutable-input
+bytes. Root restart admits that original definition and returns <code>HostedWorkspace::workspace_prepared</code>
+with those bytes restored; the engine skips startup and original input materialization. Startup
+may be non-idempotent. Checkpoint opt-out keeps fresh-root allocation and takes zero snapshots.
+Direct/local transports keep their existing checkout overwrite safeguards.</p>
+<p>At the settled pre-node hook, <code>enter_settled</code> receives <code>SettledCheckpoint</code> with the exact inclusive
+ledger cursor, boundary and complete durable execution seed. That prefix includes structural/control
+progress. No provider is active. The host must reuse a restored selected boundary until actual graph
+progress; importing prerequisites into another physical ledger is not progress. Private forward
+snapshots for parked parallel/map branches remain private. Storage transactions, admission,
+authentication and immutable snapshot references are host responsibilities.</p>
+<p><code>native_v2_observability::history::timeline::RunHistoryTimeline</code> projects authenticated surviving
+ledger ranges. Each range includes private <code>partId</code>, exclusive <code>afterCursor</code>, inclusive
+<code>throughCursor</code>; these remain internal authorization/stream keys. Stamp the shared viewer's
+list/detail/pages with <code>historyRevision</code> and <code>ledgerRanges</code>. Increment the monotonic revision on
+rewind before the next execution starts. Send <code>event: history_revision</code> with
+<code>data: {"historyRevision":2}</code> on an open history stream even while that execution is queued.
+The shared viewer immediately aborts old reads, drops old buffers and invalidates saved playback,
+then reloads surviving ranges under the same run URL. The implicit queued head serves an empty,
+complete page with collecting observation at its initial cursor, so pagination can finish and live
+observation can attach before its ledger exists. Steps keeps original surviving transcripts;
+Graph projects only the surviving graph state. Profile/environment names remain recorded launch
+values. The interface adds no action buttons. V1 histories remain readable but their part links do
+not prove a canonical rewind boundary.</p>
+<p>These contracts are verified with frozen v1 and v2 fixtures. They do not imply that a deployed host
+advertises v2; tools must inspect the deployed discovery/tool schema.</p>
 
 
 
@@ -3078,7 +3197,7 @@ contract, not a new OECP method. The generated protocol schema includes its requ
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-12-02">2 December 2026</time>
+    Last updated <time datetime="2026-12-03">3 December 2026</time>
   </span>
 
     

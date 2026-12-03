@@ -2760,9 +2760,24 @@ latest <code>current_part_id</code>. Status events, logs, and vector entries ide
 <code>run.watch()</code> returns at a suspension. Use <code>run.watch(follow=True)</code> to follow the run across handoffs. Reconnect with the last cursor from that
 stream. <code>Run.wait()</code> and <code>Client.run()</code> raise <code>RunSuspendedError</code> with the handle and status when
 the current part suspends. <code>await run.suspend()</code> returns the status immediately.
-<code>await run.resume(part_id=status.part_id)</code> requires that part to still be current. Its returned
-handle has the same <code>id</code> and a new <code>current_part_id</code>.</p>
-<p>Read the ordered vector record with <code>await run.vectors(after=None, limit=50)</code> and a complete
+Recovery selects <code>extensions.hosted_workspace_recovery.kind</code> before reading a head. Hosted v2
+keeps one run-scoped checkpoint inventory: <code>await run.checkpoints(after=None, limit=50)</code>.
+<code>await run.resume(operation_key="my-continuation")</code> delegates failure/pause/due-wait selection to the server.
+Use <code>await run.resume(from_checkpoint="C1", operation_key="my-rewind")</code> to rewind, or
+<code>await run.resume(restart=True, operation_key="my-root")</code> to restore the original prepared root.
+Hosted v2 SDK recovery requires <code>operation_key</code>; omission fails before any recovery write. Generate
+and retain the key before calling <code>resume</code>, for example <code>key = str(uuid.uuid4())</code>. Reuse that key and
+identical arguments after a lost reply: the receipt is replayed even after further progress or a
+stale explicit pin. A new key deliberately starts another operation. Observing status does not
+silently pin hosted v2 recovery; <code>part_id=...</code> is an explicit mutation precondition.
+Local, direct (including named direct targets), and hosted v1 resumes retain the last observed
+head guard. Serial answers also retain it; addressed answers follow their request ID unless pinned.</p>
+<p>V1 deployments keep their legacy restart and per-part checkpoint semantics, identified by the CLI;
+a v2-only operation key is refused before writing. Missing/unknown capabilities and v2 failures do
+not downgrade. Local/direct recovery keeps its checkout overwrite safeguards and fresh-root behavior.
+<code>await run.export_workspace("workspace.tar", from_checkpoint="C1")</code> uses the independent export
+capability and exact selection. Removed checkpoints fail without substitution.
+Read the ordered vector record with <code>await run.vectors(after=None, limit=50)</code> and a complete
 entry with <code>await run.vector(id)</code>. Both use the client's selected target.</p>
 <p><code>await run.discard_workspace()</code> returns whether retained data was deleted. For a finished local
 run it frees the recovery lineage's checkpoints, including those of failed runs, while keeping
@@ -2772,12 +2787,14 @@ workspace discard behavior.</p>
 <h2 id="answer-a-human-request">Answer a human request<a class="headerlink" href="#answer-a-human-request" title="Permanent link">&para;</a></h2>
 <p><code>await client.inbox(after=None, limit=50)</code> returns an <code>InboxPage</code> with requests and <code>next_after</code>.
 <code>question = await run.request()</code> reads the question, its answer contract, deadline, state,
-and <code>successor_part_id</code>. Keep <code>question.part_id</code> when displaying a question to someone.
-Pass it back with the answer so that a delayed response cannot answer a later question.</p>
+and request identity. Keep <code>question.request.id</code> when displaying a question to someone.
+Hosted v2 requires <code>request_id</code>; serial <code>run.answer(answer)</code> is supported by local/direct targets
+and hosted v1. Address the answer by its ID so the hosted v2 gateway resolves handoffs; an optional <code>part_id</code>
+explicitly pins the mutation. A resolved question alone does not prove this caller won.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">approve</span><span class="p">(</span><span class="n">run</span><span class="p">,</span> <span class="n">question</span><span class="p">):</span>
 <a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>    <span class="n">continued</span> <span class="o">=</span> <span class="k">await</span> <span class="n">run</span><span class="o">.</span><span class="n">answer</span><span class="p">(</span>
 <a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a>        <span class="p">{</span><span class="s2">"signals"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"decision"</span><span class="p">:</span> <span class="s2">"approved"</span><span class="p">},</span> <span class="s2">"output"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"feedback"</span><span class="p">:</span> <span class="s2">""</span><span class="p">}},</span>
-<a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a>        <span class="n">part_id</span><span class="o">=</span><span class="n">question</span><span class="o">.</span><span class="n">part_id</span><span class="p">,</span>
+<a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a>        <span class="n">request_id</span><span class="o">=</span><span class="n">question</span><span class="o">.</span><span class="n">request</span><span class="o">.</span><span class="n">id</span><span class="p">,</span>
 <a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a>    <span class="p">)</span>
 <a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a>    <span class="k">assert</span> <span class="n">continued</span><span class="o">.</span><span class="n">id</span> <span class="o">==</span> <span class="n">run</span><span class="o">.</span><span class="n">id</span>
 <a id="__codelineno-8-7" name="__codelineno-8-7" href="#__codelineno-8-7"></a>    <span class="k">return</span> <span class="n">continued</span>
@@ -2818,7 +2835,7 @@ UTF-8 bytes and is stored as given; do not include secrets. Existing SDK error t
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-11-27">27 November 2026</time>
+    Last updated <time datetime="2026-12-03">3 December 2026</time>
   </span>
 
     

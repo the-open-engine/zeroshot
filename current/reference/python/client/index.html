@@ -2000,6 +2000,28 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#zeroshot.Run.checkpoints" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;checkpoints
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#zeroshot.Run.export_workspace" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;export_workspace
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#zeroshot.Run.vectors" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3213,6 +3235,28 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#zeroshot.Run.checkpoints" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;checkpoints
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#zeroshot.Run.export_workspace" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;export_workspace
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#zeroshot.Run.vectors" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3846,7 +3890,7 @@ completes before local controller startup or direct-target contact.</p>
 <p><span class="doc-section-title">Returns:</span></p>
     <ul>
         <li class="doc-section-item field-body">
-              <code><a class="autorefs autorefs-internal" title="              Stack(client: Client, stack_id: str) (zeroshot.client.Stack)" href="#zeroshot.Stack">Stack</a></code>
+              <code><a class="autorefs autorefs-internal" title="              Stack(client: Client, stack_id: str) (zeroshot._stack.Stack)" href="#zeroshot.Stack">Stack</a></code>
           –
           <div class="doc-md-description">
             <p>A durable stack handle bound to this client's hosted target.</p>
@@ -3915,7 +3959,7 @@ completes before local controller startup or direct-target contact.</p>
 <p><span class="doc-section-title">Returns:</span></p>
     <ul>
         <li class="doc-section-item field-body">
-              <code><a class="autorefs autorefs-internal" title="              Stack(client: Client, stack_id: str) (zeroshot.client.Stack)" href="#zeroshot.Stack">Stack</a></code>
+              <code><a class="autorefs autorefs-internal" title="              Stack(client: Client, stack_id: str) (zeroshot._stack.Stack)" href="#zeroshot.Stack">Stack</a></code>
           –
           <div class="doc-md-description">
             <p>A handle resolved lazily against this client's named hosted target.</p>
@@ -5250,7 +5294,7 @@ local outputs, logs and ledgers are outside cleanup's scope.</p>
 
 
 <h3 id="zeroshot.Run.resume" class="doc doc-heading">
-<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <code class="highlight language-python"><span class="n">resume</span><span class="p">(</span><span class="o">*</span><span class="p">,</span> <span class="n">runtime</span><span class="p">:</span> <span class="n">_Runtime</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">part_id</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Run</span></code>
+<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <code class="highlight language-python"><span class="n">resume</span><span class="p">(</span><span class="o">*</span><span class="p">,</span> <span class="n">runtime</span><span class="p">:</span> <span class="n">_Runtime</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">part_id</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">from_checkpoint</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">restart</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span> <span class="n">operation_key</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Run</span></code>
 
   <span class="doc doc-labels">
       <small class="doc doc-label doc-label-async"><code>async</code></small>
@@ -5273,7 +5317,39 @@ local outputs, logs and ledgers are outside cleanup's scope.</p>
 )
           –
           <div class="doc-md-description">
-            <p>Resume only if this part is still current. Defaults to the observed part.</p>
+            <p>Resume only if this explicitly selected part is still current.</p>
+          </div>
+        </li>
+        <li class="doc-section-item field-body">
+            <b><code>from_checkpoint</code></b>
+              (<code><span title="str">str</span> | None</code>, default:
+                  <code>None</code>
+)
+          –
+          <div class="doc-md-description">
+            <p>Restore this run-scoped checkpoint. Removed selections fail.</p>
+          </div>
+        </li>
+        <li class="doc-section-item field-body">
+            <b><code>restart</code></b>
+              (<code><span title="bool">bool</span></code>, default:
+                  <code>False</code>
+)
+          –
+          <div class="doc-md-description">
+            <p>Restore the original prepared root on hosted v2.</p>
+          </div>
+        </li>
+        <li class="doc-section-item field-body">
+            <b><code>operation_key</code></b>
+              (<code><span title="str">str</span> | None</code>, default:
+                  <code>None</code>
+)
+          –
+          <div class="doc-md-description">
+            <p>Required on hosted v2. Generate and retain it before calling resume.
+Reuse with identical arguments after a lost reply; omission refuses before writing.
+A new key intentionally starts a new recovery operation.</p>
           </div>
         </li>
         <li class="doc-section-item field-body">
@@ -5397,7 +5473,8 @@ follows the request across parts. A serial answer guards the observed part.</p>
 )
           –
           <div class="doc-md-description">
-            <p>Select the waiting branch by its inbox request ID.</p>
+            <p>Required on hosted v2; select the exact request across handoffs.
+Local/direct targets and hosted v1 also accept a guarded serial answer without it.</p>
           </div>
         </li>
         <li class="doc-section-item field-body">
@@ -5523,6 +5600,122 @@ follows the request across parts. A serial answer guards the observed part.</p>
             –
           <div class="doc-md-description">
             <p>If native output is malformed.</p>
+          </div>
+        </li>
+    </ul>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="zeroshot.Run.checkpoints" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <code class="highlight language-python"><span class="n">checkpoints</span><span class="p">(</span><span class="o">*</span><span class="p">,</span> <span class="n">after</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">limit</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">50</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">CheckpointsPage</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-async"><code>async</code></small>
+  </span>
+
+<a href="#zeroshot.Run.checkpoints" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+        <p>Read an ordered checkpoint page using the deployed recovery capability.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <ul>
+        <li class="doc-section-item field-body">
+            <b><code>after</code></b>
+              (<code><span title="str">str</span> | None</code>, default:
+                  <code>None</code>
+)
+          –
+          <div class="doc-md-description">
+            <p>Exclusive checkpoint ID. Removed selections fail without substitution.</p>
+          </div>
+        </li>
+        <li class="doc-section-item field-body">
+            <b><code>limit</code></b>
+              (<code><span title="int">int</span></code>, default:
+                  <code>50</code>
+)
+          –
+          <div class="doc-md-description">
+            <p>Page size, from 1 through 100.</p>
+          </div>
+        </li>
+    </ul>
+
+
+<p><span class="doc-section-title">Returns:</span></p>
+    <ul>
+        <li class="doc-section-item field-body">
+              <code><span title="zeroshot.checkpoints.CheckpointsPage">CheckpointsPage</span></code>
+          –
+          <div class="doc-md-description">
+            <p>A run-scoped inventory on hosted v2, or the legacy inventory on v1/local/direct.</p>
+          </div>
+        </li>
+    </ul>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="zeroshot.Run.export_workspace" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <code class="highlight language-python"><span class="n">export_workspace</span><span class="p">(</span><span class="n">output</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="n">Path</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">from_checkpoint</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Path</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-async"><code>async</code></small>
+  </span>
+
+<a href="#zeroshot.Run.export_workspace" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+        <p>Download a raw workspace tar through the independent hosted export capability.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <ul>
+        <li class="doc-section-item field-body">
+            <b><code>output</code></b>
+              (<code><span title="str">str</span> | <span title="pathlib.Path">Path</span></code>)
+          –
+          <div class="doc-md-description">
+            <p>Explicit absent destination. The native client stages it privately.</p>
+          </div>
+        </li>
+        <li class="doc-section-item field-body">
+            <b><code>from_checkpoint</code></b>
+              (<code><span title="str">str</span> | None</code>, default:
+                  <code>None</code>
+)
+          –
+          <div class="doc-md-description">
+            <p>Exact checkpoint ID, or None for the latest workspace.</p>
+          </div>
+        </li>
+    </ul>
+
+
+<p><span class="doc-section-title">Returns:</span></p>
+    <ul>
+        <li class="doc-section-item field-body">
+              <code><span title="pathlib.Path">Path</span></code>
+          –
+          <div class="doc-md-description">
+            <p>The downloaded path. No extraction or recovery operation is performed.</p>
           </div>
         </li>
     </ul>
@@ -6055,7 +6248,7 @@ Read complete text through <code>Run.vector(receipt.id)</code>.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-11-30">30 November 2026</time>
+    Last updated <time datetime="2026-12-03">3 December 2026</time>
   </span>
 
     

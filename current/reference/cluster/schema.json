@@ -2184,6 +2184,140 @@
       },
       "type": "object"
     },
+    "HostedRunCheckpointsResult": {
+      "additionalProperties": false,
+      "description": "Increasing run-scoped inventory of surviving checkpoints; IDs never change or get reused.\nRemoved `after` selections fail explicitly, rather than selecting a nearby checkpoint.",
+      "properties": {
+        "checkpoints": {
+          "items": {
+            "$ref": "#/$defs/RunCheckpoint"
+          },
+          "maxItems": 100,
+          "type": "array"
+        },
+        "nextAfter": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckpointId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "runId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "runId",
+        "checkpoints"
+      ],
+      "type": "object"
+    },
+    "HostedRunResumeParams": {
+      "additionalProperties": false,
+      "description": "Omitted `from` delegates failure/pause/due-wait selection to the gateway. Only an explicitly\nsupplied part is a precondition. Receipt lookup precedes current-head and eligibility checks:\nreplaying this exact request after a lost reply must not rewind subsequent progress again.\nAnswers are addressed by request ID and use the host's request-winner transaction.",
+      "properties": {
+        "commitCoAuthor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitIdentity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "commitIdentity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitIdentity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "connectionResolver": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TargetConnectionResolver"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "connections": {
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[^\\u0000-\\u001f\\u007f-\\u009f]+$": {
+              "$ref": "#/$defs/StaticConnectionValues"
+            }
+          },
+          "type": "object"
+        },
+        "from": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunResumeFrom"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "gitCredentials": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GitTransportCredentials"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "githubToken": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "operationKey": {
+          "maxLength": 256,
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "partId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "runId": {
+          "type": "string"
+        },
+        "runtime": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunResumeRuntime"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "runId"
+      ],
+      "type": "object"
+    },
     "InboxEntry": {
       "additionalProperties": false,
       "description": "A bounded inbox row; text, shape and answers are available only through show.",
@@ -8908,6 +9042,13 @@
     "get_response": {
       "$ref": "#/$defs/JsonRpcResponse4"
     },
+    "hosted_checkpoints_v2_response": {
+      "$ref": "#/$defs/HostedRunCheckpointsResult"
+    },
+    "hosted_resume_v2_request": {
+      "$ref": "#/$defs/HostedRunResumeParams",
+      "description": "Hosted recovery v2 HTTP payloads, independent of OECP methods and versions."
+    },
     "inbox_list_request": {
       "$ref": "#/$defs/JsonRpcRequest21"
     },
@@ -9085,6 +9226,8 @@
     }
   },
   "required": [
+    "hosted_resume_v2_request",
+    "hosted_checkpoints_v2_response",
     "run_export_workspace_request",
     "initialize_request",
     "initialize_response",
