@@ -192,8 +192,8 @@ fn ranges_reject_removed_and_ambiguous_positions() {
 async fn definitions_keep_the_selected_start_and_recorded_launch_names_across_handoffs() {
     let [public, retained, current] = [
         "0199f33f-3b44-7d21-9000-000000000011",
-        "0199f33f-3b44-7d21-9000-000000000022",
-        "0199f33f-3b44-7d21-9000-000000000033",
+        "01a23a5b-0c6c-7243-95c4-7ef84f987e93",
+        "01a23a5c-1a57-7fb1-be3e-66d605a08ff0",
     ]
     .map(RunId::new);
     let ledger = Arc::new(FakeRunLedger::new());
@@ -229,6 +229,7 @@ async fn definitions_keep_the_selected_start_and_recorded_launch_names_across_ha
             .definition(&public, &current, body.clone())
             .unwrap();
         assert_eq!(projected["runId"], public.as_str());
+        assert_eq!(projected["createdAt"], 1_760_722_631_492_u64);
         assert_eq!(projected["parts"], json!([retained, current]));
         assert_eq!(
             projected["history"]["initialCursor"],

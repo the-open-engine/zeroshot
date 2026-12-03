@@ -103,6 +103,7 @@ impl RunHistoryTimeline {
         }
         let mut value = super::parts::grouped_definition(&parts, body)?;
         value["runId"] = json!(run_id);
+        value["createdAt"] = json!(super::created_at(run_id));
         value["history"]["initialCursor"] = json!(super::parts::part_cursor(
             &self.ranges[0].part_id,
             &self.ranges[0].after_cursor
