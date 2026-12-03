@@ -469,6 +469,104 @@ test('cold open replays retained steps while the head is queued and preserves a 
   }
 });
 
+for (const [version, retainedPart, lower] of [
+  ['v2', root, 2],
+  ['v2', child, 0],
+  ['v1', root, 2],
+  ['v1', child, 0],
+] as const) {
+  test(
+    `queued ${version} retained history with ${retainedPart === root ? 'a nonzero boundary' : 'a different first part'}`,
+    { timeout: 5000 },
+    async (t) => {
+      const queued = '0199f33f-3b44-7d21-9000-000000000033';
+      const ranges = [
+        { partId: retainedPart, afterCursor: `v2:${lower}`, throughCursor: `v2:${lower + 3}` },
+      ];
+      const retained = page(
+        retainedPart,
+        queued,
+        lower,
+        [
+          { kind: 'node_started', reference: ref(retainedPart, 'work', '1') },
+          { kind: 'safe_log', execution: '1', line: 'canonical surviving transcript' },
+          {
+            kind: 'node_completed',
+            completion: {
+              reference: ref(retainedPart, 'work', '1'),
+              outcome: { status: 'succeeded' },
+            },
+          },
+        ],
+        0
+      );
+      if (version === 'v2') Object.assign(retained, { historyRevision: 3, ledgerRanges: ranges });
+      const exact = {
+        ...definition(queued, 'suspended'),
+        partId: retainedPart,
+        partView: true,
+        parts: [retainedPart, queued],
+      };
+      const progress = deferred<'retained' | 'retried'>();
+      const heldDetail = deferred<RunDetail>();
+      const heldPage = deferred<HistoryPage>();
+      const exactReads: string[] = [];
+      let detailReads = 0;
+      const base = new URL('http://localhost/ui/api/');
+      const fetcher: typeof fetch = async (url) => {
+        const { pathname, searchParams } = new URL(String(url));
+        assert.equal(pathname.replace(/\/history$/, ''), base.pathname + 'runs/' + root);
+        if (pathname.endsWith('/history')) {
+          const after = searchParams.get('after');
+          if (after === null) return Response.json(retained);
+          assert.equal(after, `${queued}@v2:0`);
+          progress.resolve('retained');
+          return Response.json(await heldPage.promise);
+        }
+        if (searchParams.has('partId')) {
+          exactReads.push(searchParams.get('partId')!);
+          return Response.json(exact);
+        }
+        if (++detailReads === 1) return Response.json({ code: 'history_pending' }, { status: 503 });
+        progress.resolve('retried');
+        return Response.json(await heldDetail.promise);
+      };
+      const source = createRunHistorySource(createApiClient(base, fetcher), base, fetcher);
+      source.retryDelay = (cause) =>
+        cause instanceof ApiError && cause.code === 'history_pending' ? 1 : undefined;
+      const { container, close } = await renderViewer(t, source);
+      const url = window.location.href;
+      try {
+        let observed: string | undefined;
+        await act(async () => {
+          observed = await progress.promise;
+        });
+        assert.equal(observed, version === 'v2' ? 'retained' : 'retried');
+        assert.deepEqual(exactReads, version === 'v2' ? [retainedPart] : []);
+        assert.equal(
+          container.querySelectorAll('[data-invocation]').length,
+          version === 'v2' ? 1 : 0
+        );
+        if (version === 'v2') {
+          assert.match(renderedText(container), /canonical surviving transcript/);
+          await showGraph(container);
+          assert.ok(
+            container.querySelector('[aria-label="Work"]')?.classList.contains('state-succeeded')
+          );
+        } else {
+          assert.doesNotMatch(renderedText(container), /canonical surviving transcript/);
+        }
+        assert.equal(window.location.href, url);
+        assert.doesNotMatch(renderedText(container), new RegExp(`${root}|${child}|${queued}|@v2:`));
+      } finally {
+        await close();
+        heldDetail.resolve(exact);
+        heldPage.resolve(page(queued, queued, 0, [], 0));
+      }
+    }
+  );
+}
+
 test('embedded Steps follows a committed handoff without a menu and preserves the original request in replay', async (t) => {
   const request = {
     id: 'ask',

@@ -56,12 +56,17 @@ async function retainedStart(source: RunHistoryReader, id: string, signal: Abort
   if (!source.forPart) return;
   const page = await source.page(id, undefined, signal);
   const { partId, currentPartId } = page;
+  const first =
+    page.historyRevision === undefined
+      ? { partId: page.runId, afterCursor: 'v2:0' }
+      : page.ledgerRanges?.[0];
   if (
     !partId ||
-    partId !== page.runId ||
+    !first ||
+    partId !== first.partId ||
     !currentPartId ||
     partId === currentPartId ||
-    page.partAfterCursor !== 'v2:0'
+    page.partAfterCursor !== first.afterCursor
   )
     return;
   const part = await source.forPart(partId).detail(id, signal);
@@ -82,7 +87,7 @@ async function retainedStart(source: RunHistoryReader, id: string, signal: Abort
     cursor: page.headCursor,
     history: {
       ...part.history,
-      initialCursor: `${partId}@v2:0`,
+      initialCursor: `${partId}@${first.afterCursor}`,
       cursor: page.headCursor,
       complete: false,
     },
