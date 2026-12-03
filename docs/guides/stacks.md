@@ -54,7 +54,62 @@ the next seven days before validating it.
 | `profile`     | A hosted profile, `user:NAME` or `org:NAME`, shared by every run                                                                       |
 | `expiresAt`   | RFC 3339 deadline for the whole stack, in the future and at most seven days away                                                       |
 | `runs`        | 1 to 64 runs keyed by name; each has an `input` matching the profile's graph input and optional `needs`, which must not form a cycle   |
-| `environment` | Optional [runtime environment](runtime-environments.md) applied to every run; omit it to let the host choose each repository's default |
+| `environment` | Optional shared [runtime environment](runtime-environments.md) inherited by runs without an override; omit it to allow host defaults |
+
+
+### Per-run environments
+
+A stack can define a shared `environment` at the top level and an
+optional `environment` for individual runs.
+
+A run-level environment **completely replaces** the shared environment.
+Definitions are not merged, including their variables, scripts, context
+repositories, and connection declarations.
+
+For example:
+
+```json
+{
+  "environment": {
+    "variables": {"CI": "true"}
+  },
+  "runs": {
+    "build": {
+      "input": {"task": "Build the project"}
+    },
+    "test": {
+      "input": {"task": "Run the tests"},
+      "needs": ["build"],
+      "environment": {}
+    },
+    "deploy": {
+      "input": {"task": "Prepare the release"},
+      "needs": ["test"],
+      "environment": {
+        "variables": {"DEPLOY": "true"}
+      }
+    }
+  }
+}
+```
+
+This excerpt illustrates environment selection; it is not a complete stack
+manifest.
+
+- `build` inherits the shared environment, including `CI`.
+- `test` explicitly selects the empty Base environment.
+- `deploy` uses only its own environment definition, including `DEPLOY`.
+  It does not inherit `CI`.
+
+If neither the run nor the stack defines an environment, selection is
+left to the host.
+
+Run environments must pass the selected runtime's validation rules.
+Hosted environments do not support `teardown`.
+
+Connection declarations identify required credential fields, not secret
+values. Keep secrets out of stack manifests and use target connections.
+
 
 The profile decides how each run is built and delivered, so it must match `delivery`:
 

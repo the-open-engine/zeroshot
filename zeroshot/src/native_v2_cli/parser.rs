@@ -317,6 +317,7 @@ The JSON manifest is strict and self-contained:
     "source": {"repository": "owner/repo", "branch": "main"},
     "profile": "org:software-change",
     "expiresAt": "<RFC3339 timestamp within 7 days>",
+    "environment": {"variables": {"CI": "true"}},
     "runs": {
       "backend": {"input": {"task": "Update the API."}},
       "integrate": {"needs": ["backend"], "input": {"task": "Run release tests."}}
@@ -325,6 +326,20 @@ The JSON manifest is strict and self-contained:
 
 Every run uses the same source and profile. Agent bindings must not declare `GH_TOKEN`; only the Git
 delivery binding may declare it. `needs` gates readiness but does not pass output between runs.
+
+ENVIRONMENT
+The optional top-level `environment` defines a shared runtime environment.
+Runs without an `environment` override inherit this definition.
+
+Each run may specify its own `environment`, which completely replaces the shared
+definition rather than merging with it. An explicit `"environment": {}` selects
+the empty Base environment for that run.
+
+If neither the run nor the stack defines an environment, the host selects
+the repository's default environment. Hosted environments do not support teardown.
+
+Do not embed credentials in the manifest; use target connections for secrets.
+See docs/guides/runtime-environments.md for more information.
 
 DELIVERY
 `delivery` is required and selects how every run lands:

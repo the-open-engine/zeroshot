@@ -13,7 +13,7 @@ use serde::Deserialize;
 use time::format_description::well_known::Rfc3339;
 use time::{Duration as TimeDuration, OffsetDateTime};
 
-use super::submission::{GitHubTokenScope, read_json, select_connections};
+use super::submission::{GitHubTokenScope, read_json};
 use super::{CliExecutionContext, write_json};
 use crate::native_v2_admission::NativeV2Admission;
 use crate::native_v2_cli::{
@@ -43,8 +43,12 @@ struct StackManifest {
 #[serde(deny_unknown_fields)]
 struct StackManifestRun {
     input: serde_json::Value,
+
     #[serde(default)]
     needs: Vec<String>,
+
+    #[serde(default)]
+    environment: Option<openengine_cluster_protocol::RuntimeEnvironment>,
 }
 
 struct ValidatedStack {
@@ -153,15 +157,59 @@ fn prepared_request(
     profile: &RunProfile,
     environment: &dyn Fn(&str) -> Option<OsString>,
 ) -> Result<PreparedStackRequest, NativeV2CliError> {
+    // Validate the shared stack environment.
     crate::native_v2_admission::validate_target_environment(manifest.environment.as_ref())
         .map_err(NativeV2CliError::InvalidRun)?;
+
     crate::native_v2_admission::validate_run_environment(
         &profile.runtime,
         manifest.environment.as_ref(),
     )
     .map_err(NativeV2CliError::InvalidRun)?;
-    let connections =
-        select_connections(&profile.runtime, manifest.environment.as_ref(), environment)?;
+
+    // Validate each explicit run-level environment.
+    // A run override replaces the shared environment entirely.
+    for run in &manifest.runs {
+        if let Some(run_environment) = run.environment.as_ref() {
+            crate::native_v2_admission::validate_target_environment(Some(run_environment))
+                .map_err(NativeV2CliError::InvalidRun)?;
+
+            crate::native_v2_admission::validate_run_environment(
+                &profile.runtime,
+                Some(run_environment),
+            )
+            .map_err(NativeV2CliError::InvalidRun)?;
+        }
+    }
+
+    // Existing shared connection selection.
+    // Per-run credential requirements still need to be addressed.
+
+    // Collect credentials for each run's effective environment.
+    // An explicit override replaces the shared environment.
+    let mut requirements: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
+
+    for run in &manifest.runs {
+        let effective_environment = run.environment.as_ref().or(manifest.environment.as_ref());
+
+        let run_requirements = openengine_cluster_protocol::run_connection_requirements(
+            &profile.runtime,
+            effective_environment,
+        );
+
+        for (key, fields) in run_requirements {
+            requirements.entry(key).or_default().extend(fields);
+        }
+    }
+
+    let connections = super::submission::select_connection_requirements(
+        requirements
+            .into_iter()
+            .map(|(key, fields)| (key, fields.into_iter().collect()))
+            .collect(),
+        environment,
+    )?;
+
     Ok(PreparedStackRequest {
         submission_key,
         title: manifest.title,
@@ -378,6 +426,7 @@ fn compile_runs(
             "runs must contain 1..={MAX_STACK_RUNS} nodes"
         )));
     }
+
     let names = raw
         .keys()
         .map(|name| {
@@ -385,17 +434,34 @@ fn compile_runs(
                 .map_err(|error| stack_usage(format!("invalid run name {name:?}: {error}")))
         })
         .collect::<Result<BTreeSet<_>, _>>()?;
+
     let mut runs = Vec::with_capacity(raw.len());
+
     for (raw_name, run) in raw {
         let name = StackRunName::new(raw_name).map_err(|error| stack_usage(error.to_string()))?;
+
         validate_derived_title(title, &name)?;
+
+        // Validate the explicit per-run environment.
+        if let Some(environment) = &run.environment {
+            environment.validate().map_err(|error| {
+                stack_usage(format!(
+                    "invalid environment for run {:?}: {error}",
+                    name.as_str()
+                ))
+            })?;
+        }
+
         let needs = compile_needs(&name, run.needs, &names)?;
+
         runs.push(StackRunRequest {
             name,
             needs,
             initial_input: run.input,
+            environment: run.environment,
         });
     }
+
     Ok(runs)
 }
 

@@ -350,6 +350,26 @@ manifest's `delivery` is required; when it is still a placeholder, ask the user 
   merges; the stack is done when every pull request is open. The profile needs exactly one `pr@2`
   delivery node, the `software-change` default.
 
+
+A stack manifest may include a top-level `environment` definition
+inherited by runs without an override, for example:
+
+`"environment": {"variables": {"CI": "true"}}`
+
+Each run may specify its own `environment`. A run-level definition
+completely replaces the shared definition; fields are not merged.
+
+Omitting a run's `environment` inherits the shared definition.
+Using `"environment": {}` inside a run explicitly selects the empty
+Base environment. If neither level specifies an environment, the
+host selects the repository's default.
+
+Do not embed credentials in manifests; use target connections for secrets.
+Hosted environments do not support `teardown`.
+
+
+See the [environment guide](https://zeroshot.sh/docs/current/guides/runtime-environments/) for more information.
+
 Agent bindings in the profile must not declare `GH_TOKEN`. Validate, show the user the printed order
 for stacked pull requests, then submit with a stable key and follow it:
 

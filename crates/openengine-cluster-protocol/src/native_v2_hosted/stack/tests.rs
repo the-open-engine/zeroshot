@@ -225,3 +225,54 @@ fn stacks_discovery_uses_its_own_strict_extension() {
     assert!(retired.stacks.is_none());
     assert!(retired.is_empty());
 }
+
+#[test]
+fn stack_submit_preserves_per_run_environment_variants() {
+    let mut manifest = submit_request();
+
+    // Shared environment.
+    manifest["environment"] = json!({
+        "variables": {
+            "SHARED": "true"
+        }
+    });
+
+    // First run omits its environment and inherits the shared one.
+    // Second run explicitly selects an empty environment.
+    manifest["runs"][1]["environment"] = json!({});
+
+    let request = serde_json::from_value::<StackSubmitRequest>(manifest.clone()).assert_value();
+
+    assert!(request.runs[0].environment.is_none());
+    assert!(request.runs[1].environment.is_some());
+
+    assert_eq!(serde_json::to_value(&request).assert_value(), manifest);
+
+    // A populated per-run environment must also survive serialization.
+    manifest["runs"][1]["environment"] = json!({
+        "variables": {
+            "CI": "true"
+        }
+    });
+
+    let request = serde_json::from_value::<StackSubmitRequest>(manifest.clone()).assert_value();
+
+    assert_eq!(serde_json::to_value(&request).assert_value(), manifest);
+}
+
+#[test]
+fn stack_submit_rejects_invalid_per_run_environments() {
+    let mut manifest = submit_request();
+
+    // Environment must be an object, not a string.
+    manifest["runs"][0]["environment"] = json!("invalid");
+
+    assert!(serde_json::from_value::<StackSubmitRequest>(manifest.clone()).is_err());
+
+    // Unknown environment fields must be rejected.
+    manifest["runs"][0]["environment"] = json!({
+        "unknownEnvironmentField": true
+    });
+
+    assert!(serde_json::from_value::<StackSubmitRequest>(manifest).is_err());
+}

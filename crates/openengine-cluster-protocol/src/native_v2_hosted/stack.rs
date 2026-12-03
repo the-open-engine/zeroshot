@@ -54,6 +54,8 @@ pub struct StackRunRequest {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub needs: Vec<StackRunName>,
     pub initial_input: serde_json::Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<crate::RuntimeEnvironment>,
 }
 
 /// Atomic stack submission. Secret values deliberately do not implement Debug.
