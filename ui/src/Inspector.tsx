@@ -296,23 +296,20 @@ export function Inspector(p: InspectorProps) {
               selectNode={p.selectNode}
             />
             {agentStep && (
-              <details className="inspector-settings" open={!binding?.model}>
-                <summary>
-                  <ChevronRight size={14} aria-hidden="true" />
-                  Settings
-                  <small>{settingsSummary(node, binding)}</small>
-                </summary>
-                <div className="inspector-settings-body">
-                  <WorkerSettings p={p} node={node} binding={binding} />
-                  <RunSettings
-                    p={p}
-                    node={node}
-                    binding={binding}
-                    delivery={delivery}
-                    graphChange={graphChange}
-                  />
-                </div>
-              </details>
+              <SettingsSection
+                key={`${node.name}-settings`}
+                open={!binding?.model}
+                summary={settingsSummary(node, binding)}
+              >
+                <WorkerSettings p={p} node={node} binding={binding} />
+                <RunSettings
+                  p={p}
+                  node={node}
+                  binding={binding}
+                  delivery={delivery}
+                  graphChange={graphChange}
+                />
+              </SettingsSection>
             )}
             {(node.kind === 'succeed' ||
               (node.kind === 'verifier' && node.worker === REQUEST_WORKER)) && (
@@ -640,5 +637,35 @@ function NameField({ name, onChange }: { name: string; onChange: (n: string) => 
         </small>
       )}
     </Field>
+  );
+}
+
+/**
+ * A step's settings: open at first while the step still needs a model, then as the author leaves
+ * it. Typing the model does not close it under the cursor.
+ */
+function SettingsSection({
+  open,
+  summary,
+  children,
+}: {
+  open: boolean;
+  summary: string;
+  children: ReactNode;
+}) {
+  const [shown, setShown] = useState(open);
+  return (
+    <details
+      className="inspector-settings"
+      open={shown}
+      onToggle={(event) => setShown(event.currentTarget.open)}
+    >
+      <summary>
+        <ChevronRight size={14} aria-hidden="true" />
+        Settings
+        <small>{summary}</small>
+      </summary>
+      <div className="inspector-settings-body">{children}</div>
+    </details>
   );
 }

@@ -68,7 +68,7 @@ export function CalledProfile({ call }: { call: CallControls }) {
         </ul>
       </section>
       <div className="call-actions">
-        <button className="button" onClick={call.toggle}>
+        <button className="button" aria-expanded={call.opened} onClick={call.toggle}>
           {call.opened ? 'Hide steps' : 'Show steps'}
         </button>
       </div>

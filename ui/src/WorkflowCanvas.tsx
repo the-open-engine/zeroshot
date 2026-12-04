@@ -554,7 +554,9 @@ function CanvasToolbar({
             <button
               className="button compact quiet-tool"
               title="What a run is given and what it returns"
-              aria-pressed={p.selected === p.document.graph.root.name && !p.inspectorHidden}
+              aria-current={
+                p.selected === p.document.graph.root.name && !p.inspectorHidden ? 'true' : undefined
+              }
               onClick={() => {
                 p.select(p.document.graph.root.name);
                 p.showInspector();

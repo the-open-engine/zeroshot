@@ -1649,7 +1649,7 @@ h2 {
   white-space: nowrap;
 }
 .button.compact.quiet-tool:hover,
-.button.compact.quiet-tool[aria-pressed='true'] {
+.button.compact.quiet-tool[aria-current='true'] {
   color: var(--ink);
   background: var(--surface);
 }

@@ -253,10 +253,29 @@ export function followDecision(
     const same = failures.find(
       (entry) => held.has(entry.node.name) || entry.names.has(route.node.name)
     );
-    return same ? [{ kind: 'all', guards: [...route.predicates, same.failure] }] : [];
+    if (!same) return [];
+    // A step taken out of the path can no longer fail on it.
+    const failure = withoutFailures(
+      same.failure,
+      (name) => same.names.has(name) && !held.has(name)
+    );
+    return failure === undefined ? [] : [{ kind: 'all', guards: [...route.predicates, failure] }];
   });
   if (!kept.length) return undefined;
   return (kept.length === 1 ? kept[0] : { kind: 'any', guards: kept }) as GuardValue;
+}
+
+/** A failure test without the parts that read the error of a step `gone` names. */
+function withoutFailures(failure: unknown, gone: (name: string) => boolean): unknown {
+  if (isObject(failure) && failure.kind === 'any') {
+    const parts = list(failure.guards)
+      .map((part) => withoutFailures(part, gone))
+      .filter((part) => part !== undefined);
+    if (parts.length < 2) return parts[0];
+    return { ...failure, guards: parts };
+  }
+  const value = isObject(failure) ? failure.value : undefined;
+  return isObject(value) && value.source === 'error' && gone(value.name) ? undefined : failure;
 }
 
 /** Lossless presentation metadata. Returned guards are the original authored values. */

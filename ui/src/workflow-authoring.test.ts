@@ -1037,6 +1037,36 @@ test('removing or moving a decision path keeps the failure check in step', () =>
   assert.deepEqual(folded(ordered), [['route', 'on_error']]);
 });
 
+test('a step taken out of a path is taken out of the failure check too', () => {
+  const before = doc(
+    sequence('root', [
+      triage(),
+      route([[ticket('billing'), 'billing_reply']]),
+      decision(
+        'on_error',
+        all(ticket('billing'), {
+          kind: 'any',
+          guards: [workerError('billing_reply'), workerError('follow_up')],
+        })
+      ),
+    ])
+  );
+  const path = findNode(before.graph.root, 'route')!.branches[0];
+  path.node = sequence('billing_path', [path.node, independent('follow_up')]);
+  assert.deepEqual(folded(before), [['route', 'on_error']]);
+
+  const removed = removeNode(before, 'billing_path', 'follow_up');
+  const kept = keepDecisionChecks(before, removed);
+  assert.deepEqual(checkOf(kept), all(ticket('billing'), workerError('billing_reply')));
+  assert.deepEqual(folded(kept), [['route', 'on_error']]);
+
+  // A step put into the path again is the server's to add: nothing here changes.
+  const added = structuredClone(kept);
+  const again = findNode(added.graph.root, 'billing_path')!;
+  again.children.push(independent('follow_up'));
+  assert.equal(keepDecisionChecks(kept, added), added);
+});
+
 test('a check the editor did not write, or one edited in the same change, is left alone', () => {
   const authored = doc(
     sequence('root', [

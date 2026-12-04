@@ -175,13 +175,17 @@ function nextPathCondition(document: Document, decision: GraphNode): GuardValue 
 
 /**
  * The failure check the editor adds after a decision repeats the decision's conditions. An edit
- * to the decision alone, a changed condition or a removed path, would leave that copy behind: the
- * check would stop covering the path and show up as a decision of its own. Here the copy follows.
+ * to the decision alone, a changed condition, a removed path or a step taken out of a path, would
+ * leave that copy behind: the check would stop covering the path, or name a step that is gone, and
+ * show up as a decision of its own. Here the copy follows.
  * A check that is not the editor's own, or that the edit changed too, is left exactly as it is.
  */
 export function keepDecisionChecks(before: Document, after: Document): Document {
+  // A path changes with its condition and with what it holds.
+  const held = (node: GraphNode | null | undefined) =>
+    node ? allNodes(node).map((inner) => inner.name) : [];
   const routes = (choice: GraphNode) =>
-    canonical([choice.branches.map((b: any) => [b.when, b.node?.name]), choice.otherwise?.name]);
+    canonical([choice.branches.map((b: any) => [b.when, held(b.node)]), held(choice.otherwise)]);
   let kept = after;
   let checks: Set<string> | undefined;
   for (const group of allNodes(after.graph.root)) {
