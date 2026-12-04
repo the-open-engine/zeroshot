@@ -339,16 +339,20 @@ impl From<workspace::ProfileRejection> for ApiError {
         }
     }
 }
+/// The most problems one refusal lists. The rest are counted in `omitted`.
+const LISTED_DIAGNOSTICS: usize = 50;
 impl IntoResponse for ApiError {
-    fn into_response(self) -> Response {
+    fn into_response(mut self) -> Response {
         if self.diagnostics.is_empty() {
             return problem(self.status, self.code, &self.message);
         }
-        let body = json!({
-            "code": self.code,
-            "message": self.message,
-            "details": {"diagnostics": self.diagnostics},
-        });
+        let omitted = self.diagnostics.len().saturating_sub(LISTED_DIAGNOSTICS);
+        self.diagnostics.truncate(LISTED_DIAGNOSTICS);
+        let mut details = json!({"diagnostics": self.diagnostics});
+        if omitted > 0 {
+            details["omitted"] = json!(omitted);
+        }
+        let body = json!({"code": self.code, "message": self.message, "details": details});
         (self.status, Json(body)).into_response()
     }
 }

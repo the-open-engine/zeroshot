@@ -383,6 +383,43 @@ async fn invalid_profile_never_enters_store() {
     assert!(!server.root.join("profiles.json").exists());
 }
 #[tokio::test]
+async fn a_refusal_lists_a_bounded_number_of_problems_and_counts_the_rest() {
+    let diagnostic = |index: usize| GraphDiagnostic {
+        severity: openengine_cluster_protocol::DiagnosticSeverity::Error,
+        code: openengine_cluster_protocol::GraphDiagnosticCode::UndefinedRead,
+        message: format!("problem {index}"),
+        path: Vec::new(),
+        related_nodes: Vec::new(),
+    };
+    let body = |count: usize| async move {
+        let error = ApiError {
+            diagnostics: (0..count).map(diagnostic).collect(),
+            ..ApiError::invalid("graph verification rejected the graph".into())
+        };
+        let response = error.into_response();
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .assert_value();
+        serde_json::from_slice::<Value>(&bytes).assert_value()
+    };
+    let many = body(LISTED_DIAGNOSTICS + 7).await;
+    let listed = many["details"]["diagnostics"].as_array().assert_value();
+    assert_eq!(listed.len(), LISTED_DIAGNOSTICS);
+    assert_eq!(listed[0]["message"], "problem 0");
+    assert_eq!(many["details"]["omitted"], 7);
+    let few = body(2).await;
+    assert_eq!(
+        few["details"]["diagnostics"]
+            .as_array()
+            .assert_value()
+            .len(),
+        2
+    );
+    assert!(few["details"].get("omitted").is_none());
+}
+
+#[tokio::test]
 async fn validation_reports_every_graph_problem_with_the_path_to_its_node() {
     let server = server().await;
     let client = reqwest::Client::new();

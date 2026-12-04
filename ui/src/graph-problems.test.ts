@@ -96,6 +96,13 @@ test('a host that lists every problem is read from the list, not from the senten
       ['writer', 'inputBindings[0]/value'],
     ]
   );
+
+  // A long list ends early and counts what it left out.
+  const cut = new ApiError(422, 'invalid_profile', reported, {
+    diagnostics: [{ severity: 'error', code: 'undefined_read', message: 'wrong', path: [] }],
+    omitted: 12,
+  });
+  assert.equal(graphProblems(cut)!.more, 12);
 });
 
 test('anything that is not a refusal by the graph check gives nothing', () => {

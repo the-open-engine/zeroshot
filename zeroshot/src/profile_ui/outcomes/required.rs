@@ -47,7 +47,7 @@ pub(in crate::workspace) fn ensure_required_output(
             // nested loop. Nothing later can see a failed source.
             if protected_errors(source_path[source_path.len() - 1]).is_ok_and(|guard| {
                 consumer_is_guarded(suffix, &guard, consumer)
-                    || fails_in_place(&source_path, &guard)
+                    || fails_in_place(&source_path[shared..], &guard)
             }) {
                 return Ok(());
             }
@@ -164,8 +164,19 @@ fn covers_errors(existing: &Guard, expected: &Guard) -> bool {
 /// A later step of the source's own sequence is a decision whose first route ends the run on
 /// every error of the source. The consumer lies outside that sequence, after the group that holds
 /// it, so it starts only once the decision has let the run go on.
-fn fails_in_place(source_path: &[&GraphNode], guard: &Guard) -> bool {
-    let [.., GraphNode::Seq(owner), source] = source_path else {
+///
+/// `scope_to_source` runs from the consumer's earlier sibling down to the source. A parallel group
+/// on that way does not qualify: the graph check keeps a value that leaves a parallel group
+/// conditional until a guard rules out that group's failure, which a decision inside one branch
+/// cannot do.
+fn fails_in_place(scope_to_source: &[&GraphNode], guard: &Guard) -> bool {
+    if scope_to_source
+        .iter()
+        .any(|node| matches!(node, GraphNode::Par(_)))
+    {
+        return false;
+    }
+    let [.., GraphNode::Seq(owner), source] = scope_to_source else {
         return false;
     };
     let children = owner.children.as_slice();

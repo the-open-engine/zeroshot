@@ -53,9 +53,9 @@ function fromText(path: string | undefined, message: string): GraphProblem {
 }
 
 /**
- * What the graph check found, read from a refused request. A host that sends the whole list is
- * read from it; any other host says the first problem in words and counts the rest, and that
- * sentence is read instead. Anything that is not a refusal by the graph check gives nothing.
+ * What the graph check found, read from a refused request. A host that sends the list is read
+ * from it, with the problems it counted past the list's end; any other host says the first
+ * problem in words and counts the rest, and that sentence is read instead. Anything that is not a refusal by the graph check gives nothing.
  */
 export function graphProblems(error: unknown): GraphProblems | undefined {
   const details = isObject(error) ? error.details : undefined;
@@ -63,7 +63,8 @@ export function graphProblems(error: unknown): GraphProblems | undefined {
   const problems = listed
     .filter((entry) => isObject(entry) && typeof entry.message === 'string')
     .map((entry) => fromPath(entry.path, entry.message));
-  if (problems.length) return { problems, more: 0 };
+  const omitted = isObject(details) && Number.isSafeInteger(details.omitted) ? details.omitted : 0;
+  if (problems.length) return { problems, more: Math.max(0, omitted) };
   const text = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
   const start = text.indexOf(REJECTED);
   if (start < 0) return undefined;

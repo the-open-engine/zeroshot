@@ -349,6 +349,51 @@ async fn run_result_reads_a_step_that_fails_in_place_whatever_group_holds_it() {
 }
 
 #[tokio::test]
+async fn a_step_that_fails_in_place_inside_a_parallel_group_is_not_taken_as_handled() {
+    let handled = || {
+        seq(
+            "handled",
+            vec![worker("author"), fails_on_error("author", worker("polish"))],
+        )
+    };
+    let beside = || seq("beside", vec![worker("other")]);
+    let parallel = || {
+        json!({
+            "kind":"par", "name":"both", "state":record(json!({})),
+            "branches":[handled(), beside()], "join":{"kind":"all"}, "promotedStatePaths":[]
+        })
+    };
+    let explicitly = "configure its existing outcome handling explicitly";
+    let shapes = [
+        (
+            "a parallel group",
+            graph(vec![parallel(), done()]),
+            explicitly,
+        ),
+        (
+            "a parallel group in a loop",
+            graph(vec![rounds("again", vec![parallel()]), done()]),
+            explicitly,
+        ),
+        (
+            "a parallel group in a stage",
+            graph(vec![seq("stage", vec![parallel()]), done()]),
+            "directly in a sequence",
+        ),
+    ];
+    for (shape, source, refusal) in shapes {
+        // The editor declines instead of returning a draft the graph check rejects.
+        let connected = author_result_to_done(source);
+        assert!(
+            connected
+                .as_ref()
+                .is_err_and(|error| error.contains(refusal)),
+            "{shape}: {connected:?}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn parallel_writers_promote_only_actual_values_and_fail_before_missing_read() {
     let par = json!({"kind":"par","name":"plans","state":record(json!({})),"branches":[worker("venue"),worker("agenda")],"promotedStatePaths":[],"join":{"kind":"all"}});
     let source = connect(
