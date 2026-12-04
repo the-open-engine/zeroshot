@@ -53,8 +53,11 @@ node inputs; the whole submission must still fit within 2 MiB.
 ## 2. Pick the agent
 
 For OpenCode Go, use the [Go runtime example](../concepts/runtimes-and-connections.md#opencode-go).
-For the CLIs below, save the matching example as `runtime.json` and replace `YOUR_MODEL_ID`
-with a model your provider accepts.
+For the CLIs below, save the matching example as `runtime.json`. Set `model` to the ID your agent
+CLI already runs with; Codex keeps it on the `model` line of `~/.codex/config.toml`. The Codex
+and Claude Code IDs below are examples, and the other tabs need `YOUR_MODEL_ID` replaced.
+`--validate-only` doesn't ask the provider whether the ID exists, so a wrong one fails when the
+run starts.
 
 === "Codex"
 
@@ -62,7 +65,7 @@ with a model your provider accepts.
     {
       "harness": "codex",
       "provider": "openai",
-      "model": "YOUR_MODEL_ID",
+      "model": "gpt-6.2-astra",
       "effort": "high"
     }
     ```
@@ -73,7 +76,7 @@ with a model your provider accepts.
     {
       "harness": "claude",
       "provider": "anthropic",
-      "model": "YOUR_MODEL_ID",
+      "model": "claude-opus-5-5",
       "effort": "high"
     }
     ```
