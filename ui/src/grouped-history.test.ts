@@ -1005,6 +1005,7 @@ test('one v2 viewer resolves a question in place and invalidates a cross-part re
   };
   let observer!: HistoryObserver;
   const queuedDetail = deferred<RunDetail>();
+  const queuedDetailRequested = deferred<void>();
   let rewound = false;
   let staleDetail = true;
   const kept = page(
@@ -1025,6 +1026,7 @@ test('one v2 viewer resolves a question in place and invalidates a cross-part re
         staleDetail = false;
         return current;
       }
+      queuedDetailRequested.resolve();
       return queuedDetail.promise;
     },
     retryDelay: () => 1,
@@ -1132,6 +1134,7 @@ test('one v2 viewer resolves a question in place and invalidates a cross-part re
       'drop old buffers before queued detail is ready'
     );
     await act(async () => oldObserver.page(oldPage));
+    await queuedDetailRequested.promise;
     await act(async () =>
       queuedDetail.resolve({
         ...current,
