@@ -54,6 +54,7 @@ fn answer_upload_release_preserves_the_accepted_lineage_until_its_claim_is_refus
             delivery_run_id: Some(origin.clone()),
             resumed_from: None,
             successor_run_id: None,
+            pending_restore: None,
         },
     )
     .assert_value();
@@ -268,6 +269,7 @@ async fn retained_input_cleanup_follows_recovery_eligibility_and_final_disposal(
                 delivery_run_id: Some(origin.clone()),
                 resumed_from: None,
                 successor_run_id: None,
+                pending_restore: None,
             },
         )
         .assert_value();

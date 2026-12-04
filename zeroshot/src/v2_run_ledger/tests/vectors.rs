@@ -57,7 +57,7 @@ async fn exercise(ledger: &dyn RunLedger) {
         .create_or_get(create(successor.as_str(), "successor", 'b'))
         .await
         .assert_value();
-    super::super::vectors::inherit(ledger, ledger, (&source, &successor), None)
+    super::super::vectors::inherit(ledger, ledger, (&source, &successor), (None, None))
         .await
         .assert_value();
     let original = super::super::vectors::list_full(
@@ -171,6 +171,7 @@ async fn released_continuation_and_new_rewind_keep_their_physical_history() {
     assert_eq!(
         vector.content,
         RunVectorContent::Continuation {
+            history_through: None,
             resumed_from: RunId::new("source"),
             checkpoint_id: None,
         }
@@ -182,7 +183,7 @@ async fn released_continuation_and_new_rewind_keep_their_physical_history() {
         &reader,
         &writer,
         (&previous, &next),
-        Some(checkpoint.clone()),
+        (Some(checkpoint.clone()), Some(Cursor::new("source@v2:0"))),
     )
     .await
     .assert_value();
@@ -203,6 +204,7 @@ async fn released_continuation_and_new_rewind_keep_their_physical_history() {
     assert_eq!(
         vector.content,
         RunVectorContent::Continuation {
+            history_through: Some(Cursor::new("source@v2:0")),
             resumed_from: previous,
             checkpoint_id: Some(checkpoint),
         }
@@ -240,7 +242,7 @@ async fn exercise_long_record(ledger: &dyn RunLedger) {
         });
     }
     ledger.append(&source, events).await.assert_value();
-    super::super::vectors::inherit(ledger, ledger, (&source, &successor), None)
+    super::super::vectors::inherit(ledger, ledger, (&source, &successor), (None, None))
         .await
         .assert_value();
     let mut inherited = Vec::new();
@@ -527,7 +529,7 @@ async fn exercise_steer(ledger: &dyn RunLedger) {
         .create_or_get(create(next.as_str(), "steer-next", 'b'))
         .await
         .assert_value();
-    super::super::vectors::inherit(ledger, ledger, (&run, &next), None)
+    super::super::vectors::inherit(ledger, ledger, (&run, &next), (None, None))
         .await
         .assert_value();
     let status = steering::status(ledger, &next).await.assert_value();

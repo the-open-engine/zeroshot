@@ -251,7 +251,8 @@ async function resume(context) {
   const successor = await terminal(context.client, request.runId);
   assert.equal(successor.currentPartId, successorPartId);
   assert.equal(successor.status.terminalResult.reason, 'fixture_failed', JSON.stringify(successor));
-  await expectLog(context.client, successorPartId, 'startup-attempt=2');
+  await expectLog(context.client, request.runId, 'startup-attempt=1');
+  assert.doesNotMatch(messages(context.client, successorPartId), /startup-attempt=/);
   for (const runId of [request.runId, successorPartId]) {
     assert.equal(messages(context.client, runId).match(/setup-per-attempt/g)?.length, 1);
   }
@@ -267,7 +268,7 @@ async function resume(context) {
   const detail = await page.json();
   assert.equal(detail.runId, request.runId);
   assert.deepEqual(detail.parts, [request.runId, successorPartId]);
-  process.stdout.write('Resume reran setup and startup around restored workspace files\n');
+  process.stdout.write('Resume reran setup and preserved the prepared workspace without startup\n');
 }
 
 async function dockerWorkload(context, image) {

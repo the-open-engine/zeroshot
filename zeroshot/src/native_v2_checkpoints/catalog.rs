@@ -17,7 +17,7 @@ pub(super) fn invalid(message: &'static str) -> CheckpointError {
     std::io::Error::new(std::io::ErrorKind::InvalidData, message).into()
 }
 
-fn point_path(directory: &Path, id: &CheckpointId) -> PathBuf {
+pub(super) fn point_path(directory: &Path, id: &CheckpointId) -> PathBuf {
     let digest = Sha256::digest(id.as_str().as_bytes());
     directory.join("points").join(format!("{digest:x}.json"))
 }
@@ -38,7 +38,7 @@ pub(super) fn read<T: DeserializeOwned>(path: &Path) -> Result<T, CheckpointErro
     serde_json::from_slice(&bytes).map_err(|_| invalid("checkpoint metadata is invalid"))
 }
 
-fn index(directory: &Path) -> Result<Vec<RunCheckpoint>, CheckpointError> {
+pub(super) fn index(directory: &Path) -> Result<Vec<RunCheckpoint>, CheckpointError> {
     match read(&directory.join("index.json")) {
         Err(CheckpointError(error)) if error.kind() == std::io::ErrorKind::NotFound => {
             Ok(Vec::new())
@@ -51,8 +51,13 @@ pub(super) fn publish(
     directory: &Path,
     boundary: ExecutionBoundary,
     snapshot: SnapshotId,
-    history: Vec<DurableExecution>,
+    history: (
+        Vec<DurableExecution>,
+        Option<openengine_cluster_protocol::Cursor>,
+    ),
 ) -> Result<(), CheckpointError> {
+    let (history, history_through) = history;
+    let entry_boundary = Some(boundary.clone());
     let mut entries = index(directory)?;
     let sequence = PositiveInteger::new(entries.len() as u64 + 1)
         .map_err(|_| invalid("checkpoint sequence is exhausted"))?;
@@ -77,6 +82,8 @@ pub(super) fn publish(
         descriptor: descriptor.clone(),
         snapshot,
         seed_format: CHECKPOINT_SEED_FORMAT,
+        history_through,
+        entry_boundary,
     };
     CheckpointSeed::new(history).write_atomic(&seed_path(directory, &descriptor.checkpoint_id))?;
     write_atomic(&point_path(directory, &descriptor.checkpoint_id), &point)?;

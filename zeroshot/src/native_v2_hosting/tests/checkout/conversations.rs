@@ -201,7 +201,7 @@ async fn direct_successor(selection: Option<bool>) {
     if !continued {
         return;
     }
-    // The lost continuation's restart starts with the conversation the continuation started with.
+    // Restart returns to the original graph entry with a fresh conversation.
     let restarted = RunId::new("conversation-restart");
     let again = fixture
         .allocator
@@ -223,10 +223,7 @@ async fn direct_successor(selection: Option<bool>) {
         again.checkpoints.as_ref().assert_value().as_ref(),
     )
     .await;
-    assert_eq!(
-        *provider.restored.lock().await,
-        [(ID.to_owned(), home, CONTENT.to_owned())]
-    );
+    assert!(provider.restored.lock().await.is_empty());
     again
         .cleanup
         .destroy_or_confirm_absent(RunRuntimeExit::ForceStopped)
@@ -283,6 +280,7 @@ impl LegacyStorage {
         *self.workspace.lock().await = Some(request.workspace.to_owned());
         let seed = self.seed.lock().await.clone();
         Ok(HostedWorkspace {
+            history_through: None,
             workspace_prepared: false,
             resumed_from: (!seed.is_empty()).then(|| RunId::new("checkout-recovery")),
             vector_seed: Vec::new(),

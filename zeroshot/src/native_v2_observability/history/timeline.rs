@@ -33,7 +33,65 @@ pub struct TimelinePageRequest<'a> {
     pub head: Option<&'a RunHistorySummary>,
 }
 
+impl SurvivingLedgerRange {
+    fn contains(&self, cursor: &Cursor) -> Option<()> {
+        let at = cursor_sequence(cursor).ok()?;
+        if crate::v2_run_ledger::cursor_for(at) != *cursor {
+            return None;
+        }
+        let bounds = cursor_sequence(&self.after_cursor).ok()?
+            ..=cursor_sequence(&self.through_cursor).ok()?;
+        bounds.contains(&at).then_some(())
+    }
+}
+
 impl RunHistoryTimeline {
+    pub(crate) fn append(
+        &mut self,
+        part: RunId,
+        head: Cursor,
+        through: Option<&Cursor>,
+    ) -> Option<()> {
+        if let Some(through) = through {
+            let (owner, cursor) = super::parts::split_cursor(through)?;
+            let at = self
+                .ranges
+                .iter()
+                .position(|range| range.part_id == owner)?;
+            let range = &mut self.ranges[at];
+            range.contains(&cursor)?;
+            range.through_cursor = cursor;
+            self.ranges.truncate(at + 1);
+            self.revision = PositiveInteger::new(self.revision.get().checked_add(1)?).ok()?;
+        }
+        self.ranges.push(SurvivingLedgerRange {
+            part_id: part,
+            after_cursor: initial_cursor(),
+            through_cursor: head,
+        });
+        Some(())
+    }
+
+    pub(crate) fn position(
+        &self,
+        addressed: &RunId,
+        after: Option<Cursor>,
+    ) -> Option<(usize, Cursor)> {
+        let (part, cursor) = match after {
+            Some(cursor) => {
+                super::parts::split_cursor(&cursor).unwrap_or_else(|| (addressed.clone(), cursor))
+            }
+            None => (
+                self.ranges.first()?.part_id.clone(),
+                self.ranges.first()?.after_cursor.clone(),
+            ),
+        };
+        let index = self.ranges.iter().position(|range| range.part_id == part)?;
+        let range = &self.ranges[index];
+        range.contains(&cursor)?;
+        Some((index, cursor))
+    }
+
     /// A queued execution has one readable empty position before its ledger exists. Keep this
     /// implicit final range shared by page projection and the service that follows its cursors.
     pub(super) fn range_at(
@@ -110,6 +168,23 @@ impl RunHistoryTimeline {
         ));
         self.stamp(&mut value)?;
         Some(value)
+    }
+
+    #[cfg(feature = "ui")]
+    pub(crate) fn projected_page(
+        &self,
+        request: TimelinePageRequest<'_>,
+        page: HistoryPage,
+    ) -> Option<RunPartsPage> {
+        let parts = self
+            .ranges
+            .iter()
+            .map(|r| r.part_id.clone())
+            .collect::<Vec<_>>();
+        let base =
+            RunPartsPage::from_part(&parts, request.offset.clone(), page.clone(), request.head)?;
+        let value = self.page(request, page)?;
+        base.with_projection(value)
     }
 
     /// Project a validated physical page, clipping it to the selected exact boundary. No nearest

@@ -18,6 +18,7 @@ fn suspension() -> RunSuspension {
 
 fn resume(from: Option<RunResumeFrom>) -> openengine_cluster_protocol::RunResumeParams {
     openengine_cluster_protocol::RunResumeParams {
+        discard_workspace_changes: None,
         runtime: None,
         part_id: RunId::new("0199f33f-3b44-7d21-9000-000000000001"),
         run_id: RunId::new("0199f33f-3b44-7d21-9000-000000000001"),
@@ -33,7 +34,7 @@ fn resume(from: Option<RunResumeFrom>) -> openengine_cluster_protocol::RunResume
 }
 
 #[test]
-fn suspended_selection_refuses_rollback_and_preserves_answer_and_wait_rules() {
+fn suspended_selection_preserves_answer_and_wait_rules() {
     let request = openengine_cluster_protocol::RunStatus::Suspended {
         suspension: suspension(),
         metadata: Default::default(),
@@ -50,20 +51,20 @@ fn suspended_selection_refuses_rollback_and_preserves_answer_and_wait_rules() {
             .to_string()
             .contains("cannot discard")
     );
+    assert!(
+        reject_suspended_selection(&request, None, false)
+            .assert_error()
+            .to_string()
+            .contains("zeroshot answer")
+    );
     for from in [
-        None,
-        Some(RunResumeFrom::Restart {}),
-        Some(RunResumeFrom::Checkpoint {
+        RunResumeFrom::Restart {},
+        RunResumeFrom::Checkpoint {
             checkpoint_id: openengine_cluster_protocol::CheckpointId::new("checkpoint")
                 .assert_value(),
-        }),
+        },
     ] {
-        assert!(
-            reject_suspended_selection(&request, from.as_ref(), false)
-                .assert_error()
-                .to_string()
-                .contains("zeroshot answer")
-        );
+        reject_suspended_selection(&request, Some(&from), false).assert_value();
     }
     for status in [
         openengine_cluster_protocol::RunStatus::Admitted {},
@@ -93,12 +94,7 @@ fn suspended_selection_refuses_rollback_and_preserves_answer_and_wait_rules() {
                 .to_string()
                 .contains("request suspension")
         );
-        assert!(
-            reject_suspended_selection(&status, Some(&RunResumeFrom::Restart {}), false)
-                .assert_error()
-                .to_string()
-                .contains("only default resume")
-        );
+        reject_suspended_selection(&status, Some(&RunResumeFrom::Restart {}), false).assert_value();
         let result = reject_suspended_selection(&status, None, false);
         if due == Some(openengine_cluster_protocol::MAX_SAFE_GENERATION) {
             assert!(result.assert_error().to_string().contains("wait is due at"));

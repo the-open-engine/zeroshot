@@ -33,6 +33,7 @@ pub(crate) fn has_local_teardown(definition: Option<&RuntimeEnvironment>) -> boo
 }
 
 pub(super) struct EnvironmentHooks {
+    recovering: bool,
     shell: HookShell,
     workspace_identity: WorkspaceIdentity,
     workspace_lease: Arc<ControllerLease>,
@@ -51,7 +52,11 @@ impl EnvironmentHooks {
         workspace_lease: Option<&Arc<ControllerLease>>,
     ) -> Option<Arc<Self>> {
         let identity = workspace_identity?;
-        let definition = bootstrap.submission.environment.as_ref()?;
+        let definition = prepared_environment(
+            bootstrap.submission.environment.as_ref()?,
+            bootstrap.predecessor.is_some(),
+        );
+        let definition = &definition;
         if [&definition.setup, &definition.startup, &definition.teardown]
             .into_iter()
             .all(|script| {
@@ -84,6 +89,7 @@ impl EnvironmentHooks {
             );
         }
         Some(Arc::new(Self {
+            recovering: bootstrap.predecessor.is_some(),
             shell,
             workspace_identity: identity.clone(),
             workspace_lease: workspace_lease?.clone(),
@@ -127,7 +133,7 @@ impl EnvironmentHooks {
             .insert("ZEROSHOT_RUN_ID".into(), request.run_id.as_str().into());
         let attempt = HookAttempt {
             shell,
-            definition: definition.clone(),
+            definition: prepared_environment(definition, self.recovering),
             progress: request.preparation.progress.clone(),
             redactions,
             workspace_identity: self.workspace_identity.clone(),
@@ -162,6 +168,14 @@ impl EnvironmentHooks {
             .map_err(|_| CapsuleCleanupUnavailable)?;
         outcome.as_ref().copied().ok_or(CapsuleCleanupUnavailable)?
     }
+}
+
+fn prepared_environment(definition: &RuntimeEnvironment, recovering: bool) -> RuntimeEnvironment {
+    let mut definition = definition.clone();
+    if recovering {
+        definition.startup = None;
+    }
+    definition
 }
 
 fn shell_environment_name(name: &str) -> bool {

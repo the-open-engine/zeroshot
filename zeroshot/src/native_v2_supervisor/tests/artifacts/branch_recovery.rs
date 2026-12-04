@@ -60,6 +60,7 @@ async fn assert_restored_workspace(directory: std::path::PathBuf, workspace: &st
     std::fs::create_dir(workspace).unwrap();
     restore(
         &CheckpointRestore {
+            restore_workspace: true,
             directory,
             selection: CheckpointRestoreSelection::Latest,
         },

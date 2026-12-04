@@ -10,7 +10,9 @@ use openengine_cluster_testkit::assertions::{AssertError, AssertValue};
 use serde_json::json;
 
 use super::*;
-use super::super::local_contract_tests::{contract_status, contract_submission, create_contract_run};
+use super::super::local_contract_tests::{
+    contract_status, contract_submission, create_contract_run, resume_params,
+};
 use crate::native_v2_candidate::test_support::{TestDirectory, full_graph, success_node};
 
 fn run_id(value: &str) -> RunId {
@@ -199,6 +201,7 @@ async fn exercise_named_run_rejections(backend: &LocalCliBackend) {
             .run_resume(
                 Some("prod"),
                 RunResumeParams {
+                    discard_workspace_changes: None,
                     runtime: None,
                     git_credentials: None,
                     commit_identity: None,
@@ -308,6 +311,7 @@ async fn exercise_absent_local_run_failures(backend: &LocalCliBackend) {
             .run_resume(
                 None,
                 RunResumeParams {
+                    discard_workspace_changes: None,
                     part_id: run_id.clone(),
                     runtime: None,
                     git_credentials: None,
@@ -429,6 +433,7 @@ async fn local_resume_rejects_an_unusable_state_root_before_observing_the_run() 
     let error = backend
         .resume_local(
             RunResumeParams {
+                discard_workspace_changes: None,
                 runtime: None,
                 git_credentials: None,
                 commit_identity: None,
@@ -468,6 +473,7 @@ async fn local_resume_rejects_a_commit_identity_or_co_author_before_touching_loc
         let error = backend
             .resume_local(
                 RunResumeParams {
+                    discard_workspace_changes: None,
                     runtime: None,
                     part_id: run_id("0199f33f-3b44-7d21-9000-000000000044").clone(),
                     run_id: run_id("0199f33f-3b44-7d21-9000-000000000044"),
@@ -544,23 +550,7 @@ async fn local_resume_reconciles_a_failed_successor_start_for_retry() {
         .assert_value();
 
     let error = backend
-        .resume_local(
-            RunResumeParams {
-                runtime: None,
-                git_credentials: None,
-                commit_identity: None,
-                commit_co_author: None,
-
-                part_id: original.clone(),
-                run_id: original.clone(),
-                successor_run_id: successor.clone(),
-                from: None,
-                connections: BTreeMap::new(),
-                connection_resolver: None,
-                github_token: None,
-            },
-            false,
-        )
+        .resume_local(resume_params(&original, &successor), false)
         .await
         .assert_error();
 
@@ -785,6 +775,7 @@ async fn legacy_git_delivery_resume_without_branch_ownership_refuses_before_any_
             let error = backend
                 .resume_local(
                     RunResumeParams {
+                        discard_workspace_changes: None,
                         runtime: None,
                         part_id: original.clone(),
                         run_id: original.clone(),

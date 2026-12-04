@@ -279,3 +279,28 @@ test('remote launch names are independent recorded text, with no catalog lookup'
     }
   }
 });
+
+test('canonical bookmark resolution is bound to the requested alias without adding replay parts', () => {
+  const resolved = {
+    ...detail('root'),
+    currentPartId: 'current',
+    parts: ['root', 'current'],
+    requestedRunId: 'discarded',
+    historyRevision: 3,
+    ledgerRanges: [{ partId: 'root', afterCursor: 'v2:0', throughCursor: 'v2:1' }],
+  };
+  assert.equal(readRunDetail(resolved, 'discarded'), resolved);
+  assert.equal(resolved.parts.includes('discarded'), false);
+  const laterStart = { ...resolved, parts: ['surviving', 'current'] };
+  assert.equal(readRunDetail(laterStart, 'discarded'), laterStart);
+  for (const invalid of [
+    { ...resolved, requestedRunId: 'another' },
+    { ...resolved, requestedRunId: undefined },
+    { ...resolved, historyRevision: undefined },
+  ]) {
+    assert.throws(
+      () => readRunDetail(invalid, 'discarded'),
+      (error: unknown) => error instanceof ApiError && error.code === 'run_identity_mismatch'
+    );
+  }
+});

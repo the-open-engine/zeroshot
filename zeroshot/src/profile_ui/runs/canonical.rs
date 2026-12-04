@@ -1,0 +1,199 @@
+//! Authenticated canonical history must retain its host-owned cuts and revisions end to end.
+use super::*;
+use axum::response::{IntoResponse, Response};
+use futures_util::StreamExt;
+use super::lineage::{BrowserParams, BrowserQuery};
+use crate::native_v2_observability::history::timeline::RunHistoryTimeline;
+
+fn validate(value: &Value) -> Result<(), ApiError> {
+    let timeline = RunHistoryTimeline {
+        revision: serde_json::from_value(value["historyRevision"].clone())
+            .map_err(|_| incompatible())?,
+        ranges: serde_json::from_value(value["ledgerRanges"].clone())
+            .map_err(|_| incompatible())?,
+    };
+    if !timeline.validate()
+        || !value["runId"]
+            .as_str()
+            .is_some_and(|id| is_canonical_uuid_v7(&RunId::new(id)))
+    {
+        return Err(incompatible());
+    }
+    Ok(())
+}
+fn query(query: BrowserParams) -> Result<BrowserQuery, ApiError> {
+    let query = query.map_err(|_| invalid_cursor())?.0;
+    Ok(query)
+}
+pub(super) async fn list(
+    remote: &RemoteRunHistory,
+    query: Result<Query<PageQuery>, axum::extract::rejection::QueryRejection>,
+) -> Result<Value, ApiError> {
+    let after = query
+        .map_err(|_| invalid_cursor())?
+        .after
+        .clone()
+        .map(parse_id)
+        .transpose()?;
+    let value: Value = remote.get(RunHistoryRequest::list(after)).await?;
+    let rows = value["runs"]
+        .as_array()
+        .filter(|rows| rows.len() <= RUN_HISTORY_LIST_PAGE_SIZE)
+        .ok_or_else(incompatible)?;
+    for row in rows {
+        if row["historyAvailable"] != false {
+            validate(row)?;
+        }
+    }
+    Ok(value)
+}
+pub(super) async fn show(
+    remote: &RemoteRunHistory,
+    id: String,
+    params: BrowserParams,
+) -> Result<Value, ApiError> {
+    let query = query(params)?;
+    if query.after.is_some() {
+        return Err(invalid_cursor());
+    }
+    let id = parse_id(id)?;
+    let mut value: Value = remote.get(RunHistoryRequest::detail(id.clone())).await?;
+    validate(&value)?;
+    value["requestedRunId"] = json!(id);
+    if let Some(part) = query.part_id {
+        return part_definition(remote, &value, part).await;
+    }
+    Ok(value)
+}
+async fn part_definition(
+    remote: &RemoteRunHistory,
+    value: &Value,
+    part: String,
+) -> Result<Value, ApiError> {
+    let part = parse_id(part)?;
+    let surviving = value["ledgerRanges"]
+        .as_array()
+        .is_some_and(|ranges| ranges.iter().any(|range| range["partId"] == part.as_str()));
+    if !surviving {
+        return Err(not_found());
+    }
+    let definition: RunDefinition = remote
+        .get(RunHistoryRequest::PartDetail { id: part.clone() })
+        .await?;
+    validate_run_definition(&definition, &part).map_err(|_| incompatible())?;
+    let mut exact = json!(definition);
+    for key in ["runId", "currentPartId", "parts"] {
+        exact[key] = value[key].clone();
+    }
+    exact["partId"] = json!(part);
+    exact["partView"] = json!(true);
+    Ok(exact)
+}
+
+pub(super) async fn page(
+    remote: &RemoteRunHistory,
+    id: String,
+    params: BrowserParams,
+) -> Result<Value, ApiError> {
+    let query = query(params)?;
+    if query.part_id.is_some() {
+        return Err(invalid_cursor());
+    }
+    read_page(remote, parse_id(id)?, query.after.map(Cursor::new)).await
+}
+async fn read_page(
+    remote: &RemoteRunHistory,
+    id: RunId,
+    after: Option<Cursor>,
+) -> Result<Value, ApiError> {
+    let value = remote
+        .get(RunHistoryRequest::TimelinePage { id, after })
+        .await?;
+    validate(&value)?;
+    Ok(value)
+}
+pub(super) async fn events(
+    remote: RemoteRunHistory,
+    request: (String, BrowserParams, HeaderMap),
+    shutdown: crate::profile_ui::server::Shutdown,
+) -> Result<Response, ApiError> {
+    let (id, params, headers) = request;
+    let id = parse_id(id)?;
+    let query = query(params)?;
+    if query.part_id.is_some() {
+        return Err(invalid_cursor());
+    }
+    let after = cursor_header_or_query(query.after, &headers)?.map(Cursor::new);
+    let first = read_page(&remote, id.clone(), after).await?;
+    let revision = first["historyRevision"].clone();
+    let feed = stream::unfold(
+        (Some(first), remote, id, None, false),
+        move |(first, remote, id, after, done)| {
+            let revision = revision.clone();
+            async move {
+                if done {
+                    return None;
+                }
+                let result = if let Some(first) = first {
+                    Ok(first)
+                } else {
+                    tokio::time::sleep(LIVE_POLL_INTERVAL).await;
+                    next_page(&remote, &id, after, &revision).await
+                };
+                let (event, next, done) = feed_event(result)?;
+                Some((Ok::<_, Infallible>(event), (None, remote, id, next, done)))
+            }
+        },
+    )
+    .take_until(async move { shutdown.cancelled().await });
+    Ok(Sse::new(feed)
+        .keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
+        .into_response())
+}
+
+fn feed_event(result: Result<Value, ApiError>) -> Option<(Event, Option<Cursor>, bool)> {
+    Some(match result {
+        Ok(value) => {
+            let cursor = Cursor::new(value["nextCursor"].as_str()?);
+            let done = value["finished"] == true
+                && value["complete"] == true
+                && value["observation"]["state"] == "complete";
+            (history_event(&cursor, &value), Some(cursor), done)
+        }
+        Err(error) => (history_error_event(error), None, true),
+    })
+}
+
+async fn next_page(
+    remote: &RemoteRunHistory,
+    id: &RunId,
+    after: Option<Cursor>,
+    revision: &Value,
+) -> Result<Value, ApiError> {
+    let detail: Value = remote.get(RunHistoryRequest::detail(id.clone())).await?;
+    require_revision(&detail, revision)?;
+    match read_page(remote, id.clone(), after).await {
+        Ok(value) => {
+            require_revision(&value, revision)?;
+            Ok(value)
+        }
+        Err(error) => {
+            // Rewind can commit between the detail read and cursor validation.
+            let current: Value = remote.get(RunHistoryRequest::detail(id.clone())).await?;
+            require_revision(&current, revision)?;
+            Err(error)
+        }
+    }
+}
+
+fn require_revision(value: &Value, revision: &Value) -> Result<(), ApiError> {
+    validate(value)?;
+    if value["historyRevision"] != *revision {
+        return Err(ApiError {
+            status: StatusCode::CONFLICT,
+            code: "history_revision",
+            message: value["historyRevision"].to_string(),
+        });
+    }
+    Ok(())
+}

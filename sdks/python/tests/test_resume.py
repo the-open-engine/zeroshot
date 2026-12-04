@@ -34,7 +34,7 @@ def test_local_state_directory_preserves_native_endpoint_spelling(
 
 
 @pytest.mark.parametrize("target_kind", ["local", "contained", "direct", "hosted"])
-def test_resume_preserves_api_defaults_without_inspecting_status(
+def test_resume_uses_native_selection_without_inspecting_status(
     target_kind: str, fake_native: Path
 ) -> None:
     async def scenario() -> None:
@@ -52,7 +52,6 @@ def test_resume_preserves_api_defaults_without_inspecting_status(
     calls = [entry["args"] for entry in read_invocations(fake_native)]
     assert not any(args[0] == "status" for args in calls)
     resume = next(args for args in calls if args[0] == "resume")
-    assert "--api-default" in resume
     assert "--restart" not in resume
 
 
@@ -96,7 +95,12 @@ def test_named_recovery_carries_observed_guard_separately_from_explicit_pins(
             await run.status()
             await run.resume(operation_key="replay")
             await run.resume(from_checkpoint="C1", operation_key="rewind")
-            await run.resume(restart=True, operation_key="restart", part_id="original")
+            await run.resume(
+                restart=True,
+                discard_workspace_changes=True,
+                operation_key="restart",
+                part_id="original",
+            )
             with pytest.raises(ValueError, match="conflict"):
                 await run.resume(restart=True, from_checkpoint="C1")
 
@@ -111,6 +115,7 @@ def test_named_recovery_carries_observed_guard_separately_from_explicit_pins(
     assert resumes[0][-2:] == ["--operation-key", "replay"]
     assert resumes[1][-4:] == ["--from-checkpoint", "C1", "--operation-key", "rewind"]
     assert "--restart" in resumes[2]
+    assert "--discard-workspace-changes" in resumes[2]
     assert resumes[2][resumes[2].index("--part") + 1] == "original"
 
 

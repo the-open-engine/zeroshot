@@ -181,7 +181,6 @@ pub(super) fn bootstrap(
     )
     .assert_value_with("exact empty environment");
     PortableControllerBootstrap {
-        managed_restart: false,
         predecessor: None,
         request_resolution: None,
         delivery_receipt: None,

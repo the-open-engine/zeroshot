@@ -85,6 +85,9 @@ fn router(state: UiState, target_history: bool) -> Router {
         .route("/ui/{*asset}", get(server::asset));
     let router = if target_history {
         router
+            .route("/native-v2/run-timeline", get(runs::list))
+            .route("/native-v2/run-timeline/{id}", get(runs::show))
+            .route("/native-v2/run-timeline/{id}/page", get(runs::history))
             .route(
                 server::TARGET_RUN_HISTORY_LIST_PATH,
                 get(runs::archive_list),

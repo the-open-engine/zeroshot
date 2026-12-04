@@ -490,6 +490,7 @@ async fn wave7_cli_contract_oecp_default_optional_authority_is_refused() {
     );
     let successor_run_id = RunId::new("run-successor");
     let resume = openengine_cluster_protocol::RunResumeParams {
+        discard_workspace_changes: None,
         runtime: None,
         git_credentials: None,
         commit_identity: None,
@@ -641,6 +642,7 @@ async fn oecp_optional_authority_defaults_are_explicit_and_fail_closed() {
             .run_resume(
                 Some("prod"),
                 openengine_cluster_protocol::RunResumeParams {
+                    discard_workspace_changes: None,
                     part_id: run_id.clone(),
                     runtime: None,
                     run_id: run_id.clone(),

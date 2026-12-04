@@ -24,6 +24,18 @@ cargo test --locked --package zeroshot --lib --features ui -- \
 cargo test --locked --package openengine-cluster-protocol --test native_v2_run --test native_v2_observation
 cargo test --locked --package openengine-cluster-protocol --lib native_v2_run::environment::tests
 
+# Recovery history and retained workspaces
+cargo test --locked --package zeroshot --features ui --test native_v2_cli_portable -- \
+  failed_loop_rewinds_across_handoffs_and_restarts_at_the_original_entry \
+  inbox_default_selects_a_surviving_answer_after_rewind_discards_a_later_question
+cargo test --locked --package zeroshot --features ui --lib -- \
+  cross_execution_rewind_keeps_the_exact_prefix_and_invalidates_open_history \
+  logical_watch_usage \
+  retained_checkpoint_resolution_restores_from_an_owner_without_a_current_catalog \
+  retained_checkpoint_owner_survives_a_successor_without_storage_metadata \
+  unavailable_legacy_rewind_does_not_hide_other_runs \
+  interrupted_retained_restore_requires_the_same_pinned_restore_after_restart
+
 # Ledger storage failures
 cargo test --locked --package zeroshot --lib --features ui -- \
   v2_run_ledger::sqlite::storage_failure_tests \
@@ -135,6 +147,7 @@ cargo test --locked --package zeroshot --bin zeroshot --features ui -- launch_na
 cargo test --locked --package zeroshot --features ui --bin zeroshot recovery_v2
 cargo test --locked --package zeroshot --features ui --lib -- \
   native_v2_observability::history::timeline::tests \
+  native_v2_observability::tests::replay::logical_subscriptions_replay_only_surviving_ranges_and_drain_suspended_predecessors \
   native_v2_cli::tests::checkpoint_tests::sdk_observed_head_guard_remains_for_local_and_named_direct_recovery
 cargo test --locked --package zeroshot --features ui --test native_v2_hosted_recovery
 cargo test --locked --package openengine-cluster-protocol --lib native_v2_hosted::recovery::tests

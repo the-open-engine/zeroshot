@@ -115,6 +115,7 @@ async fn successor_preparation_inherits_every_vector_and_only_suspended_executio
         assert_eq!(
             continuation.content,
             RunVectorContent::Continuation {
+                history_through: None,
                 checkpoint_id: None,
                 resumed_from: predecessor.clone()
             }

@@ -7,23 +7,23 @@ use openengine_cluster_protocol::{TokenUsage, WorkspaceRecovery};
 use std::collections::{HashMap, HashSet};
 use crate::native_v2_observability::lineage::{LineageError, RunLineage, split_cursor};
 use crate::v2_run_ledger::merge_usage;
-use crate::native_v2_observability::history::parts::{
-    grouped_definition, grouped_summary, RunPartsPage,
-};
+use crate::native_v2_observability::history::parts::{grouped_summary, RunPartsPage};
 
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(in crate::profile_ui) struct BrowserQuery {
-    after: Option<String>,
-    part_id: Option<String>,
+    pub(super) after: Option<String>,
+    pub(super) part_id: Option<String>,
 }
 
 struct BrowserFamily {
+    timeline: crate::native_v2_observability::history::timeline::RunHistoryTimeline,
     chain: RunLineage,
     remote_head: Option<RunHistorySummary>,
 }
 
-type BrowserParams = Result<Query<BrowserQuery>, axum::extract::rejection::QueryRejection>;
+pub(super) type BrowserParams =
+    Result<Query<BrowserQuery>, axum::extract::rejection::QueryRejection>;
 
 async fn selection(
     source: &NativeRunHistory,
@@ -37,6 +37,27 @@ async fn selection(
 }
 
 impl LocalRunHistory {
+    async fn timeline(
+        &self,
+        chain: &RunLineage,
+    ) -> Result<crate::native_v2_observability::history::timeline::RunHistoryTimeline, ApiError>
+    {
+        match &self.status {
+            Some(RuntimeStatusReader::Target(observer)) => {
+                observer.history_timeline(chain).await.map_err(ledger_error)
+            }
+            _ => crate::native_v2_cli::local::LocalCliBackend::new(
+                self.root.clone(),
+                PathBuf::new(),
+                PathBuf::new(),
+                PathBuf::new(),
+            )
+            .history_timeline(chain)
+            .await
+            .map_err(|_| unavailable()),
+        }
+    }
+
     async fn part_recovery(&self, id: RunId) -> Result<Option<WorkspaceRecovery>, ApiError> {
         match self.layout {
             LedgerLayout::Local => crate::native_v2_cli::local::LocalCliBackend::new(
@@ -76,7 +97,27 @@ impl NativeRunHistory {
 
     async fn family(&self, id: &RunId) -> Result<BrowserFamily, ApiError> {
         let catalog = self.remote_catalog();
-        let origin = if let Some(catalog) = &catalog {
+        let origin = self.remote_origin(id, catalog.as_ref()).await?;
+        let chain = catalog::resolve(self, id, origin, catalog.as_ref()).await?;
+        let remote_head =
+            catalog.and_then(|catalog| catalog.into_inner().into_head(chain.current()));
+        let timeline = match &self.0 {
+            NativeRunHistorySource::Local(local) => local.timeline(&chain).await?,
+            NativeRunHistorySource::Remote(_) => catalog::timeline(self, &chain).await?,
+        };
+        Ok(BrowserFamily {
+            timeline,
+            chain,
+            remote_head,
+        })
+    }
+
+    async fn remote_origin(
+        &self,
+        id: &RunId,
+        catalog: Option<&Catalog>,
+    ) -> Result<Option<WorkspaceRecovery>, ApiError> {
+        let origin = if let Some(catalog) = catalog {
             match self.recovery(id.clone()).await {
                 Err(error) if error.code == HistoryProblemCode::HistoryPending.as_str() => {
                     // A host can commit a queued handoff before its ledger is readable.
@@ -94,10 +135,7 @@ impl NativeRunHistory {
         } else {
             None
         };
-        let chain = catalog::resolve(self, id, origin, catalog.as_ref()).await?;
-        let remote_head =
-            catalog.and_then(|catalog| catalog.into_inner().into_head(chain.current()));
-        Ok(BrowserFamily { chain, remote_head })
+        Ok(origin)
     }
 
     fn remote_catalog(&self) -> Option<Catalog> {
@@ -134,7 +172,19 @@ impl NativeRunHistory {
                 } else {
                     catalog::head_summary(self, &current, catalog.as_ref()).await?
                 };
-                runs.push(grouped_summary(&id, count, entry));
+                let history_available = entry.history_available;
+                let mut value = grouped_summary(&id, count, entry);
+                if history_available && matches!(&self.0, NativeRunHistorySource::Local(_)) {
+                    match self.family(&id).await {
+                        Ok(family) => {
+                            family.timeline.stamp(&mut value).ok_or_else(unavailable)?;
+                        }
+                        Err(_) => {
+                            value["historyAvailable"] = json!(false);
+                        }
+                    }
+                }
+                runs.push(value);
             }
             let Some(cursor) = page.next_cursor else {
                 break;
@@ -196,7 +246,8 @@ impl NativeRunHistory {
         }
     }
 
-    async fn browser_detail(&self, family: &RunLineage) -> Result<Value, ApiError> {
+    async fn browser_detail(&self, browser: &BrowserFamily) -> Result<Value, ApiError> {
+        let family = &browser.chain;
         let head = family.current();
         let mut detail = self.physical_detail(head).await?;
         let mut total = None;
@@ -208,7 +259,10 @@ impl NativeRunHistory {
         }
         merge_usage(&mut total, detail.metadata.token_usage.as_ref()).map_err(ledger_error)?;
         detail.metadata.token_usage = total;
-        grouped_definition(family.parts(), json!(detail)).ok_or_else(unavailable)
+        browser
+            .timeline
+            .definition(family.root(), head, json!(detail))
+            .ok_or_else(unavailable)
     }
 
     async fn browser_page(
@@ -229,22 +283,56 @@ impl NativeRunHistory {
             self.describe_continuation(&mut page, previous, part)
                 .await?;
         }
-        let at_head = part == chain.current();
-        let fetched;
-        let current = if at_head && !page.finished {
-            None
-        } else if let Some(head) = known_head
-            .as_ref()
-            .or(family.remote_head.as_ref().filter(|_| !at_head))
-        {
-            Some(head)
-        } else {
-            fetched = self.part_summary(chain.current()).await?;
-            Some(&fetched)
-        };
-        RunPartsPage::from_part(chain.parts(), (position, cursor), page, current)
+        let current = self
+            .page_head(
+                family,
+                part == chain.current() && !page.finished,
+                known_head,
+            )
+            .await?;
+        let mut timeline = family.timeline.clone();
+        // The current tail can grow between family discovery and the physical page read.
+        // Earlier ranges retain their exact accepted cuts.
+        if part == chain.current() {
+            let tail = timeline.ranges.last_mut().ok_or_else(unavailable)?;
+            tail.through_cursor = page.head_cursor.clone();
+        }
+        let offset = timeline
+            .position(
+                part,
+                Some(crate::native_v2_observability::lineage::part_cursor(
+                    part, &cursor,
+                )),
+            )
+            .ok_or_else(invalid_cursor)?;
+        timeline
+            .projected_page(
+                crate::native_v2_observability::history::timeline::TimelinePageRequest {
+                    run_id: chain.root(),
+                    current_part: chain.current(),
+                    offset,
+                    head: current.as_ref(),
+                },
+                page,
+            )
             .ok_or_else(invalid_cursor)
     }
+
+    async fn page_head(
+        &self,
+        family: &BrowserFamily,
+        active_head: bool,
+        known: Option<RunHistorySummary>,
+    ) -> Result<Option<RunHistorySummary>, ApiError> {
+        if active_head {
+            return Ok(None);
+        }
+        if let Some(head) = known.or_else(|| family.remote_head.clone()) {
+            return Ok(Some(head));
+        }
+        self.part_summary(family.chain.current()).await.map(Some)
+    }
+
     async fn describe_continuation(
         &self,
         page: &mut HistoryPage,
@@ -307,27 +395,25 @@ fn exact_cursor(part: &RunId, after: Option<String>) -> Result<Option<Cursor>, A
         .transpose()
 }
 
-fn position(
+fn browser_position(
     requested: &RunId,
-    family: &RunLineage,
+    family: &BrowserFamily,
     after: Option<String>,
 ) -> Result<(RunId, Cursor), ApiError> {
-    let Some(value) = after else {
-        return Ok((family.root().clone(), initial_cursor()));
-    };
-    let supplied = Cursor::new(value);
-    let (part, cursor) = split_cursor(&supplied).unwrap_or_else(|| (requested.clone(), supplied));
-    let sequence = cursor_sequence(&cursor).map_err(ledger_error)?;
-    if !family.contains(&part) || crate::v2_run_ledger::cursor_for(sequence) != cursor {
-        return Err(invalid_cursor());
-    }
-    Ok((part, cursor))
+    let timeline = &family.timeline;
+    let (index, cursor) = timeline
+        .position(requested, after.map(Cursor::new))
+        .ok_or_else(invalid_cursor)?;
+    Ok((timeline.ranges[index].part_id.clone(), cursor))
 }
 
 pub(in crate::profile_ui) async fn list(
     State(state): State<UiState>,
     query: Result<Query<PageQuery>, axum::extract::rejection::QueryRejection>,
 ) -> Result<Json<Value>, ApiError> {
+    if let Some(remote) = state.runs.canonical_remote().await? {
+        return canonical::list(remote, query).await.map(Json);
+    }
     let after = query
         .map_err(|_| invalid_cursor())?
         .after
@@ -350,7 +436,10 @@ pub(in crate::profile_ui) async fn show(
     Path(id): Path<String>,
     query: BrowserParams,
 ) -> Result<Json<Value>, ApiError> {
-    let (_, query, family) = selection(&state.runs, id, query).await?;
+    if let Some(remote) = state.runs.canonical_remote().await? {
+        return canonical::show(remote, id, query).await.map(Json);
+    }
+    let (id, query, family) = selection(&state.runs, id, query).await?;
     if query.after.is_some() {
         return Err(invalid_cursor());
     }
@@ -361,7 +450,11 @@ pub(in crate::profile_ui) async fn show(
             value["parts"] = json!(family.chain.parts());
             Ok(Json(value))
         }
-        None => state.runs.browser_detail(&family.chain).await.map(Json),
+        None => {
+            let mut value = state.runs.browser_detail(&family).await?;
+            value["requestedRunId"] = json!(id);
+            Ok(Json(value))
+        }
     }
 }
 
@@ -370,6 +463,9 @@ pub(in crate::profile_ui) async fn history(
     Path(id): Path<String>,
     query: BrowserParams,
 ) -> Result<Json<Value>, ApiError> {
+    if let Some(remote) = state.runs.canonical_remote().await? {
+        return canonical::page(remote, id, query).await.map(Json);
+    }
     let (id, query, family) = selection(&state.runs, id, query).await?;
     if let Some(part) = query.part_id {
         let part = exact_part(&family.chain, part)?;
@@ -379,7 +475,7 @@ pub(in crate::profile_ui) async fn history(
             .await?;
         return Ok(Json(exact_value(page, &family.chain, &part)));
     }
-    let (part, cursor) = position(&id, &family.chain, query.after)?;
+    let (part, cursor) = browser_position(&id, &family, query.after)?;
     let page = state
         .runs
         .browser_page(&family, (&part, cursor), None)
@@ -393,6 +489,10 @@ pub(in crate::profile_ui) async fn events(
     query: BrowserParams,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
+    if let Some(remote) = state.runs.canonical_remote().await? {
+        return canonical::events(remote.clone(), (id, query, headers), state.shutdown.clone())
+            .await;
+    }
     let (id, query, family) = selection(&state.runs, id, query).await?;
     let after = cursor_header_or_query(query.after, &headers)?;
     if let Some(part) = query.part_id {
@@ -400,7 +500,7 @@ pub(in crate::profile_ui) async fn events(
         let cursor = exact_cursor(&part, after)?;
         return part_events(state, part, cursor, family.chain).await;
     }
-    let (part, cursor) = position(&id, &family.chain, after)?;
+    let (part, cursor) = browser_position(&id, &family, after)?;
     let first = state
         .runs
         .browser_page(&family, (&part, cursor), None)
@@ -469,6 +569,20 @@ struct BrowserFollow {
 }
 
 impl BrowserFollow {
+    fn replace_family(&mut self, current: BrowserFamily) -> Result<(), ApiError> {
+        let before = self.family.timeline.revision;
+        let after = current.timeline.revision;
+        self.family = current;
+        if before != after {
+            return Err(ApiError {
+                status: StatusCode::CONFLICT,
+                code: "history_revision",
+                message: after.get().to_string(),
+            });
+        }
+        Ok(())
+    }
+
     async fn next(&mut self) -> Option<Result<RunPartsPage, ApiError>> {
         if self.finished {
             return None;
@@ -522,6 +636,7 @@ impl BrowserFollow {
             return Ok(first);
         }
         let known_head = self.refresh_head().await?;
+        self.refresh_local_family().await?;
         let page = self
             .source
             .browser_page(&self.family, (&self.part, self.cursor.clone()), known_head)
@@ -531,7 +646,7 @@ impl BrowserFollow {
             // drains its last page. Recheck ownership before closing that stream.
             let current = self.source.family(&self.part).await?;
             if current.chain.current() != self.family.chain.current() {
-                self.family = current;
+                self.replace_family(current)?;
                 return self
                     .source
                     .browser_page(&self.family, (&self.part, self.cursor.clone()), None)
@@ -540,6 +655,14 @@ impl BrowserFollow {
         }
         Ok(page)
     }
+    async fn refresh_local_family(&mut self) -> Result<(), ApiError> {
+        if matches!(self.source.0, NativeRunHistorySource::Local(_)) {
+            let current = self.source.family(self.family.chain.root()).await?;
+            self.replace_family(current)?;
+        }
+        Ok(())
+    }
+
     async fn refresh_head(&mut self) -> Result<Option<RunHistorySummary>, ApiError> {
         if !self.at_head {
             return Ok(None);
@@ -559,7 +682,7 @@ impl BrowserFollow {
             .as_ref()
             .is_some_and(|r| r.successor_run_id.is_some())
         {
-            self.family = self.source.family(&self.part).await?;
+            self.replace_family(self.source.family(&self.part).await?)?;
         }
         Ok((self.family.chain.current() == &self.part).then_some(head))
     }

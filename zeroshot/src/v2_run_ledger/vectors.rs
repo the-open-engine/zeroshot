@@ -102,7 +102,10 @@ pub async fn inherit(
     source: &dyn RunLedger,
     destination: &dyn RunLedger,
     parts: (&RunId, &RunId),
-    checkpoint_id: Option<openengine_cluster_protocol::CheckpointId>,
+    selection: (
+        Option<openengine_cluster_protocol::CheckpointId>,
+        Option<openengine_cluster_protocol::Cursor>,
+    ),
 ) -> Result<(), RunLedgerError> {
     let (predecessor, successor) = parts;
     let mut after = None;
@@ -139,7 +142,8 @@ pub async fn inherit(
             vec![vector_event(
                 successor,
                 openengine_cluster_protocol::RunVectorContent::Continuation {
-                    checkpoint_id,
+                    checkpoint_id: selection.0,
+                    history_through: selection.1,
                     resumed_from: predecessor.clone(),
                 },
             )?],

@@ -5,6 +5,9 @@
 
 #[path = "native_v2_checkpoints/catalog.rs"]
 mod catalog;
+#[path = "native_v2_checkpoints/history.rs"]
+mod history;
+pub(crate) use history::{resolve_restore, checkpoint_history_through, surviving_checkpoints};
 #[path = "native_v2_checkpoints/filesystem.rs"]
 pub mod filesystem;
 #[path = "native_v2_checkpoints/restic.rs"]
@@ -249,6 +252,8 @@ impl RunCheckpointStore for DeliveryCheckpointStore {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct CheckpointRestore {
     pub directory: PathBuf,
+    #[serde(default = "restore_workspace_default")]
+    pub restore_workspace: bool,
     pub selection: CheckpointRestoreSelection,
 }
 
@@ -256,15 +261,20 @@ pub struct CheckpointRestore {
 #[serde(deny_unknown_fields, rename_all = "camelCase", tag = "kind")]
 pub enum CheckpointRestoreSelection {
     Latest,
+    Root,
     Continue,
     Checkpoint { checkpoint_id: CheckpointId },
+}
+
+fn restore_workspace_default() -> bool {
+    true
 }
 
 impl CheckpointRestoreSelection {
     pub(crate) fn checkpoint_id(&self) -> Option<&CheckpointId> {
         match self {
             Self::Checkpoint { checkpoint_id } => Some(checkpoint_id),
-            Self::Latest | Self::Continue => None,
+            Self::Latest | Self::Root | Self::Continue => None,
         }
     }
 }
@@ -276,6 +286,10 @@ struct RecoveryPoint {
     descriptor: RunCheckpoint,
     snapshot: SnapshotId,
     seed_format: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    history_through: Option<openengine_cluster_protocol::Cursor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    entry_boundary: Option<ExecutionBoundary>,
 }
 
 /// Restore stages are private siblings of the workspace so final replacement stays on one
@@ -565,6 +579,10 @@ impl ResticCheckpointStore {
 
     #[must_use]
     pub fn with_conversation_restore(mut self, selection: Option<CheckpointRestore>) -> Self {
+        if let Some(state) = Arc::get_mut(&mut self.state) {
+            state.get_mut().boundary =
+                history::entry_boundary(selection.as_ref(), &self.repository);
+        }
         self.conversation_restore = selection;
         self
     }
@@ -760,6 +778,31 @@ fn publish_storage_configuration(
 
 #[async_trait]
 impl RunCheckpointStore for ResticCheckpointStore {
+    async fn prepared_root(
+        &self,
+        _admitted: &crate::native_v2_contract::AdmittedRun,
+    ) -> Result<(), CheckpointError> {
+        let mut state = self.state.lock().await;
+        let snapshot = self.capture_if_changed(&mut state, &[]).await?;
+        catalog::write_atomic(&self.directory.join("root.json"), &snapshot)?;
+        // The first boundary can follow preparation-time mutations. C0 is immutable and must
+        // not become the cached pre-node checkpoint solely because both have empty history.
+        state.snapshot = None;
+        Ok(())
+    }
+
+    async fn enter_settled(&self, point: SettledCheckpoint<'_>) -> Result<(), CheckpointError> {
+        self.enter_at(
+            point.boundary,
+            point.history,
+            Some(crate::native_v2_observability::lineage::part_cursor(
+                point.run_id,
+                point.through_cursor,
+            )),
+        )
+        .await
+    }
+
     fn set_run_log(&self, run_id: RunId, ledger: Arc<dyn crate::v2_run_ledger::RunLedger>) {
         let _ = self.run_log.set((run_id, ledger));
     }
@@ -813,23 +856,7 @@ impl RunCheckpointStore for ResticCheckpointStore {
         boundary: &ExecutionBoundary,
         history: &[DurableExecution],
     ) -> Result<(), CheckpointError> {
-        let mut state = self.state.lock().await;
-        self.delivery.finish(history).await?;
-        if state.boundary.as_ref() == Some(boundary) {
-            return Ok(());
-        }
-        let snapshot = self.capture_if_changed(&mut state, history).await?;
-        let directory = self.directory.clone();
-        let boundary = boundary.clone();
-        let history = history.to_vec();
-        let recorded_boundary = boundary.clone();
-        tokio::task::spawn_blocking(move || {
-            catalog::publish(&directory, boundary, snapshot, history)
-        })
-        .await
-        .map_err(|_| catalog::invalid("checkpoint publication task failed"))??;
-        state.boundary = Some(recorded_boundary);
-        Ok(())
+        self.enter_at(boundary, history, None).await
     }
 
     async fn finish(&self, history: &[DurableExecution]) -> Result<(), CheckpointError> {
@@ -933,6 +960,7 @@ pub fn pin(selection: &CheckpointRestore) -> Result<SnapshotId, CheckpointError>
 
 fn selected_snapshot(selection: &CheckpointRestore) -> Result<SnapshotId, CheckpointError> {
     match &selection.selection {
+        CheckpointRestoreSelection::Root => catalog::read(&selection.directory.join("root.json")),
         CheckpointRestoreSelection::Latest | CheckpointRestoreSelection::Continue => {
             catalog::latest(&selection.directory)
         }
@@ -943,23 +971,18 @@ fn selected_snapshot(selection: &CheckpointRestore) -> Result<SnapshotId, Checkp
 }
 
 /// Restart imports no seed; a selected checkpoint continues from its settled prerequisites.
-fn selected_seed(selection: &CheckpointRestore) -> Result<Vec<DurableExecution>, CheckpointError> {
+pub(crate) fn selected_seed(
+    selection: &CheckpointRestore,
+) -> Result<Vec<DurableExecution>, CheckpointError> {
     match &selection.selection {
-        CheckpointRestoreSelection::Latest | CheckpointRestoreSelection::Continue => Ok(Vec::new()),
+        CheckpointRestoreSelection::Latest
+        | CheckpointRestoreSelection::Root
+        | CheckpointRestoreSelection::Continue => Ok(Vec::new()),
         CheckpointRestoreSelection::Checkpoint { checkpoint_id } => Ok(CheckpointSeed::read(
             &catalog::seed_path(&selection.directory, checkpoint_id),
         )?
         .into_executions()),
     }
-}
-
-/// A missing latest pointer is valid for workspaces retained before checkpoints existed or after
-/// capture failed. Those lineages can still restart from their retained workspace in place.
-pub(crate) fn latest_available(directory: &Path) -> Result<bool, CheckpointError> {
-    directory
-        .join("latest.json")
-        .try_exists()
-        .map_err(Into::into)
 }
 
 pub fn list(
@@ -1037,6 +1060,9 @@ pub(crate) async fn restore_with(
     workspace: &Path,
     options: RestoreOptions<'_>,
 ) -> Result<Vec<DurableExecution>, CheckpointError> {
+    if !selection.restore_workspace {
+        return selected_seed(selection);
+    }
     let RestoreOptions {
         attempt,
         stopping,
@@ -1319,17 +1345,7 @@ pub(crate) fn successor_conversations(
     own: &Path,
 ) -> Result<CheckpointRestore, CheckpointError> {
     const ORIGIN: &str = "conversation-origin.json";
-    let origin = if source.selection == CheckpointRestoreSelection::Latest {
-        match catalog::read(&source.directory.join(ORIGIN)) {
-            Ok(origin) => origin,
-            Err(CheckpointError(error)) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(source);
-            }
-            Err(error) => return Err(error),
-        }
-    } else {
-        source
-    };
+    let origin = source;
     catalog::write_atomic(&own.join(ORIGIN), &origin)?;
     Ok(origin)
 }
@@ -1339,10 +1355,44 @@ pub(crate) async fn restore_checkpoint_conversations(
     stopping: Option<tokio::sync::watch::Receiver<bool>>,
     redactions: &[String],
 ) -> Option<ConversationFiles> {
-    if selection.selection == CheckpointRestoreSelection::Latest {
+    if matches!(
+        selection.selection,
+        CheckpointRestoreSelection::Latest | CheckpointRestoreSelection::Root
+    ) {
         return None;
     }
     restore_conversations(selection, stopping, redactions)
         .await
         .unwrap_or_else(|_| Some(ConversationFiles::unrestorable()))
+}
+
+impl ResticCheckpointStore {
+    async fn enter_at(
+        &self,
+        boundary: &ExecutionBoundary,
+        history: &[DurableExecution],
+        history_through: Option<openengine_cluster_protocol::Cursor>,
+    ) -> Result<(), CheckpointError> {
+        let mut state = self.state.lock().await;
+        self.delivery.finish(history).await?;
+        if state.boundary.as_ref() == Some(boundary) {
+            if !state.initialized {
+                self.prepare_storage().await?;
+                state.initialized = true;
+            }
+            return Ok(());
+        }
+        let snapshot = self.capture_if_changed(&mut state, history).await?;
+        let directory = self.directory.clone();
+        let boundary = boundary.clone();
+        let history = history.to_vec();
+        let recorded_boundary = boundary.clone();
+        tokio::task::spawn_blocking(move || {
+            catalog::publish(&directory, boundary, snapshot, (history, history_through))
+        })
+        .await
+        .map_err(|_| catalog::invalid("checkpoint publication task failed"))??;
+        state.boundary = Some(recorded_boundary);
+        Ok(())
+    }
 }

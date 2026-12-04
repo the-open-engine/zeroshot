@@ -211,6 +211,19 @@ impl Fixture {
         serde_json::from_slice(&output.stdout).unwrap()
     }
 
+    pub(super) fn checkpoint_for_node(&self, run: &str, node: &str) -> String {
+        let points = self.json(&["checkpoints", run]);
+        points["checkpoints"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|point| point["node"] == node)
+            .unwrap()["checkpointId"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
     pub(super) fn write(&self, file: &str, value: &Value) {
         std::fs::write(self.root.path(file), serde_json::to_vec(value).unwrap()).unwrap();
     }

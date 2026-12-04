@@ -64,6 +64,39 @@ impl LocalCliBackend {
             })
     }
 
+    pub(super) fn history_ledger(
+        &self,
+        id: &RunId,
+    ) -> Result<std::sync::Arc<dyn crate::v2_run_ledger::RunLedger>, NativeV2CliError> {
+        let (paths, _guard) = self.recorded_storage(id)?;
+        Ok(std::sync::Arc::new(
+            crate::v2_run_ledger::sqlite::SqliteRunLedger::open_read_only(paths.ledger())?,
+        ))
+    }
+
+    pub(crate) async fn history_timeline(
+        &self,
+        family: &RunLineage,
+    ) -> Result<
+        crate::native_v2_observability::history::timeline::RunHistoryTimeline,
+        NativeV2CliError,
+    > {
+        family
+            .timeline(|id| async move {
+                let (paths, _guard) = self.recorded_storage(&id)?;
+                let ledger =
+                    crate::v2_run_ledger::sqlite::SqliteRunLedger::open_read_only(paths.ledger())?;
+                crate::native_v2_observability::lineage::timeline_part(&ledger, id)
+                    .await
+                    .map_err(Into::into)
+            })
+            .await
+            .map_err(|error| match error {
+                LineageError::Read(error) => error,
+                LineageError::Cycle => local_message("cycle in run recovery lineage"),
+            })
+    }
+
     pub(super) async fn select_part(
         &self,
         id: &RunId,
@@ -85,6 +118,29 @@ impl LocalCliBackend {
         }
         let selected = part.clone();
         Ok((lineage, selected))
+    }
+
+    pub(super) async fn read_history_target(
+        &self,
+        target: Option<&str>,
+        selection: (&RunId, Option<&RunId>),
+    ) -> Result<
+        (
+            RunLineage,
+            RunId,
+            Option<crate::native_v2_observability::history::timeline::RunHistoryTimeline>,
+        ),
+        NativeV2CliError,
+    > {
+        require_local(target)?;
+        let (run, part) = selection;
+        let (family, selected) = self.select_part(run, part, false).await?;
+        let timeline = if part.is_none() {
+            Some(self.history_timeline(&family).await?)
+        } else {
+            None
+        };
+        Ok((family, selected, timeline))
     }
 
     pub(super) async fn logical_status(

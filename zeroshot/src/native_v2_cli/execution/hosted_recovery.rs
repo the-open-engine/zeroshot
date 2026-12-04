@@ -8,11 +8,6 @@ pub(super) async fn resume<B: NativeV2CliBackend, W: Write>(
     context: &CliExecutionContext<'_, B>,
     output: &mut W,
 ) -> Result<CliOutcome, NativeV2CliError> {
-    if command.discard_workspace_changes {
-        return Err(NativeV2CliError::Usage(
-            "--discard-workspace-changes is only supported by local recovery".into(),
-        ));
-    }
     let runtime = prepare_resume_runtime(&command)?;
     if let Some(runtime) = &runtime {
         context
@@ -49,7 +44,16 @@ pub(super) async fn resume<B: NativeV2CliBackend, W: Write>(
     } else {
         None
     };
+    let workspace_choice = context
+        .backend
+        .resume_workspace_choice(
+            command.run.target.as_deref(),
+            command.discard_workspace_changes,
+            addressed,
+        )
+        .await?;
     let params = HostedRunResumeParams {
+        discard_workspace_changes: workspace_choice,
         run_id: command.run.run_id.clone(),
         part_id: command.run.part_id,
         operation_key,

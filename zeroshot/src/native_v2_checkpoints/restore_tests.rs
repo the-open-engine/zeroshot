@@ -165,6 +165,7 @@ async fn restore_after_restic_move_probe() {
     ] {
         let selected = matches!(selection, CheckpointRestoreSelection::Checkpoint { .. });
         let selection = CheckpointRestore {
+            restore_workspace: true,
             directory: directory.clone(),
             selection,
         };

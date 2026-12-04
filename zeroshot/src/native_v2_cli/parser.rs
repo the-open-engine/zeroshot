@@ -233,55 +233,36 @@ enum UtilityCommand {
     /// Read one page of the run vector record, or show an entry in full.
     Vectors(RunVectorsArgs),
 
-    /// Continue or rewind a run using its deployed recovery capability.
+    /// Continue or rewind a run, keeping its public ID and current workspace.
     ///
-    /// Hosted v2 keeps one public run ID and delegates default selection to the server. Select an
-    /// exact surviving checkpoint with --from-checkpoint, or restore the original prepared graph,
-    /// inputs and workspace with --restart. Restored prepared bytes skip startup. Generic recovery
-    /// prints an operation key before writing; use --operation-key with identical arguments after
-    /// a lost response, even if the head advanced. A new key deliberately starts another operation.
-    /// Only --part explicitly pins the mutation. V1 identifies its legacy semantics and refuses
-    /// v2-only keys. Missing capabilities and v2 errors never downgrade.
+    /// A failed run selects its newest surviving entry checkpoint by default. The selected node
+    /// can run again. Use --from-checkpoint for an earlier surviving entry, or --restart to begin
+    /// at the original graph entry, including after an answer, resume or rewind. A suspended run's
+    /// ordinary continuation preserves completed work; waits continue once due and requests need
+    /// an answer. List surviving entries with `zeroshot checkpoints RUN_ID`.
     ///
-    /// Local/direct and hosted v1 behavior follows:
-    /// A suspended run continues at its saved boundary without restoring files. A suspended wait
-    /// continues after its wait node, from the due time onward. Suspended runs accept no checkpoint
-    /// selection or --discard-workspace-changes. Every successor takes over the vector record.
-    /// By default, a failed run selects its newest entry checkpoint. The selected node can run
-    /// again, even when it completed before the failure. Local restores require
-    /// --discard-workspace-changes. Use --from-checkpoint to select a specific entry instead.
-    /// Use --restart to restart where the failed run started, on its retained workspace: a submitted
-    /// run at the root of its graph, a successor at the boundary it began at, so an answered
-    /// request stays answered. A local run keeps its
-    /// checkout as it is now, including files and Git state changed after the failure; a named
-    /// target restarts on the latest snapshot of its retained copy.
-    /// List available entries with `zeroshot checkpoints`. Restoring a local checkpoint replaces
-    /// the checkout and requires --discard-workspace-changes.
-    /// Files and the index return to the checkpoint; attached HEAD and branch tips are kept.
-    /// After a local history rewrite, first merge the published head into the run branch to
-    /// preserve published ancestry, or start a new run on a feature branch based on that head.
-    /// Older local Git-delivery runs without recorded branch ownership cannot resume; preserve
-    /// their workspace and start a new run from the intended attached branch or with --worktree.
-    /// The successor resolves credentials again for its effective runtime and saved environment;
-    /// make those credentials available.
+    /// Graph selection keeps the exact current workspace by default. Add --discard-workspace-changes
+    /// to restore the selected checkpoint's files, or the original prepared files with --restart.
+    /// Local restoration keeps attached HEAD, branch tips and Git configuration. In-place folders
+    /// cannot restore snapshots. An interrupted file restore must finish before another run starts.
+    /// Retained or restored prepared files skip startup. Credentials resolve freshly.
     ///
-    /// Target runs reuse the saved environment definition: setup runs before workspace restore,
-    /// then startup runs before the graph. Startup must tolerate existing workspace files.
-    /// Checkpoint continuations and suspended successors restore captured node-instance agent
-    /// conversations. Missing or unsupported conversations start new with a system log explanation.
-    /// Restarting a successor restores the conversations it started with; restarting a submitted
-    /// run, and execution-scoped agents, start new ones. Token usage starts at zero.
-    /// Services and Docker state are not restored.
-    /// In-place workspace runs always keep the original folder's current contents and cannot
-    /// restore file snapshots. Managed local runs with checkpoints disabled restart from their
-    /// original pinned inputs; suspension continues the current managed copy.
+    /// Named targets must advertise workspace preservation before a keep request can be submitted.
+    /// Unsupported choices fail before mutation. Hosted v2 recovery prints an operation key before
+    /// writing; reuse --operation-key with identical arguments after a lost reply. The Python SDK
+    /// requires a caller-retained operation_key. An explicit --part pins a mutation to its observed
+    /// head. Failed canonical requests never fall back to another history or file selection.
+    ///
+    /// Checkpoint and suspended continuations restore supported node-instance conversations;
+    /// unavailable conversations start new with a system log. Root restart starts new conversations.
+    /// Services and Docker state are not restored. Run usage includes all work across recovery.
     Resume(RunResumeArgs),
 
     /// List one page of a run's saved workspace checkpoints as JSON.
     ///
     /// Each entry restores the workspace and graph state before its named node or outer
     /// parallel/map group. Select its checkpointId with `zeroshot resume RUN_ID --from-checkpoint ID`.
-    /// Local restores also require --discard-workspace-changes and keep attached HEAD and branch tips.
+    /// Graph selection keeps current files; add --discard-workspace-changes to restore files too.
     /// When nextAfter is present, pass it as --after to fetch the next page.
     /// Local reads exit 0 and include controller.state and controller.observedAt when an unfinished
     /// run's controller is unavailable, without changing recorded state.
@@ -968,23 +949,14 @@ struct RunResumeArgs {
     /// Restore this checkpoint and continue from its saved graph boundary.
     #[arg(long, value_name = "ID", conflicts_with = "restart")]
     from_checkpoint: Option<String>,
-    /// Restore the original prepared root on hosted v2; use legacy restart behavior elsewhere.
+    /// Begin at the original graph entry, keeping current files unless discard is explicit.
     #[arg(long)]
     restart: bool,
-    /// Preserve native API resume defaults for the bundled SDK.
-    #[arg(
-        long,
-        hide = true,
-        conflicts_with_all = ["from_checkpoint", "restart", "discard_workspace_changes"]
-    )]
-    api_default: bool,
-    /// Allow a local checkpoint restore to replace the current checkout.
+    /// Restore selected checkpoint files, or original prepared files with --restart.
     ///
-    /// The checkpoint replaces tracked, staged, untracked, and ignored files and the index.
-    /// Attached HEAD, branch tips, commits, and Git configuration are kept. Restoring files does
-    /// not recover published ancestry after a history rewrite. Named targets restore their own
-    /// retained copy and do not accept this flag.
-    #[arg(long, conflicts_with = "target")]
+    /// Omission keeps the exact current workspace. Local restoration replaces tracked, staged,
+    /// untracked and ignored files and the index while keeping attached HEAD and branch tips.
+    #[arg(long)]
     discard_workspace_changes: bool,
     /// Send the GH_TOKEN from this shell with the resume.
     ///

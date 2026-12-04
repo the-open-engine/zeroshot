@@ -263,6 +263,7 @@ impl HostedWorkspaceStorage for SourceFreeStorage {
             b"hosted adapter without source",
         )?;
         Ok(HostedWorkspace {
+            history_through: None,
             workspace_prepared: false,
             resumed_from: None,
             vector_seed: vec![],
@@ -491,6 +492,7 @@ impl HostedWorkspaceStorage for Arc<PreparedRootStorage> {
             fs::write(&input, bytes)?;
         }
         Ok(HostedWorkspace {
+            history_through: None,
             workspace_prepared: restored.is_some(),
             resumed_from: None,
             vector_seed: vec![],
