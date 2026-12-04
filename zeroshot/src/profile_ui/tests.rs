@@ -383,6 +383,51 @@ async fn invalid_profile_never_enters_store() {
     assert!(!server.root.join("profiles.json").exists());
 }
 #[tokio::test]
+async fn validation_reports_every_graph_problem_with_the_path_to_its_node() {
+    let server = server().await;
+    let client = reqwest::Client::new();
+    let mut request = profile_request();
+    let root = &mut request["graph"]["root"]["children"];
+    root[0]["inputBindings"][0]["value"]["path"] = json!(["missing"]);
+    root[1]["branches"][0]["when"]["value"]["name"] = json!("ghost");
+    let validate = |document: Value| {
+        let client = client.clone();
+        let url = format!("{}/ui/api/validate", server.url);
+        async move {
+            let response = client.post(url).json(&document).send().await.assert_value();
+            assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+            response.json::<Value>().await.assert_value()
+        }
+    };
+    let problem = validate(json!({"graph": request["graph"], "runtime": request["runtime"]})).await;
+    let diagnostics = problem["details"]["diagnostics"].as_array().assert_value();
+    assert!(diagnostics.len() >= 2, "{problem}");
+    // The text still names the first problem and counts the rest; the list holds them all.
+    let message = problem["message"].as_str().assert_value();
+    assert!(message.contains(diagnostics[0]["message"].as_str().assert_value()));
+    assert!(message.contains(&format!("(and {} more diagnostic", diagnostics.len() - 1)));
+    for owner in ["worker", "worker_result"] {
+        assert!(
+            diagnostics.iter().any(|diagnostic| {
+                diagnostic["path"]
+                    .as_array()
+                    .assert_value()
+                    .iter()
+                    .rfind(|segment| segment["kind"] == "node")
+                    .is_some_and(|segment| segment["name"] == owner)
+            }),
+            "no problem at {owner}: {problem}"
+        );
+    }
+
+    // A profile refused before the graph check has a message and no list.
+    let mut unbound = profile_request();
+    unbound["runtime"]["nodes"] = json!({});
+    let problem = validate(json!({"graph": unbound["graph"], "runtime": unbound["runtime"]})).await;
+    assert_eq!(problem["code"], "invalid_profile");
+    assert!(problem.get("details").is_none(), "{problem}");
+}
+#[tokio::test]
 async fn profile_writes_require_one_matching_workspace_identity() {
     let server = server().await;
     let client = reqwest::Client::new();

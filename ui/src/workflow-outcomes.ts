@@ -44,7 +44,8 @@ function children(node: GraphNode): GraphNode[] {
         .filter(nodeLike),
       ...(nodeLike(node.otherwise) ? [node.otherwise] : []),
     ];
-  if (node.kind === 'loop' || node.kind === 'map') return nodeLike(node.body) ? [node.body] : [];
+  // A saved profile holds its steps once a run, or the editor's canvas, has filled them in.
+  if (['loop', 'map', 'profile'].includes(node.kind)) return nodeLike(node.body) ? [node.body] : [];
   return [];
 }
 
@@ -165,23 +166,19 @@ function matchingRouteSources(
   return errors.sources;
 }
 
-// Match the native Choice protection lowering exactly. Route predicates must
-// precede the error test, so controls from an unselected branch stay untouched.
-function choiceFailureGuard(
-  guard: unknown,
-  choice: GraphNode | undefined,
-  locations: Map<string, Location | undefined>
-): RecognizedGuard | undefined {
-  if (choice?.kind !== 'choice' || !isObject(guard)) return undefined;
-  const continues = (node: GraphNode): boolean =>
-    !['fail', 'succeed'].includes(node.kind) &&
-    (node.kind === 'seq' ? children(node).every(continues) : true);
-  const canonical = (value: any): string =>
-    JSON.stringify(value, (_, entry) =>
-      isObject(entry)
-        ? Object.fromEntries(Object.entries(entry).sort(([a], [b]) => a.localeCompare(b)))
-        : entry
-    );
+const continues = (node: GraphNode): boolean =>
+  !['fail', 'succeed'].includes(node.kind) &&
+  (node.kind === 'seq' ? children(node).every(continues) : true);
+const canonical = (value: any): string =>
+  JSON.stringify(value, (_, entry) =>
+    isObject(entry)
+      ? Object.fromEntries(Object.entries(entry).sort(([a], [b]) => a.localeCompare(b)))
+      : entry
+  );
+
+/** The paths of a decision that go on after it, each with the conditions that select it. */
+function continuingRoutes(choice: GraphNode | undefined): Route[] | undefined {
+  if (choice?.kind !== 'choice') return undefined;
   const routes: Route[] = [];
   const prior: unknown[] = [];
   for (const branch of list(choice.branches)) {
@@ -192,9 +189,24 @@ function choiceFailureGuard(
   }
   if (nodeLike(choice.otherwise) && continues(choice.otherwise))
     routes.push({ node: choice.otherwise, predicates: prior });
-  const terms =
-    guard.kind === 'any' && onlyKeys(guard, ['kind', 'guards']) ? list(guard.guards) : [guard];
-  if (!routes.length || terms.length !== routes.length) return undefined;
+  return routes;
+}
+
+const guardTerms = (guard: unknown): unknown[] =>
+  isObject(guard) && guard.kind === 'any' && onlyKeys(guard, ['kind', 'guards'])
+    ? list(guard.guards)
+    : [guard];
+
+// Match the native Choice protection lowering exactly. Route predicates must
+// precede the error test, so controls from an unselected branch stay untouched.
+function choiceFailureGuard(
+  guard: unknown,
+  choice: GraphNode | undefined,
+  locations: Map<string, Location | undefined>
+): RecognizedGuard | undefined {
+  const routes = continuingRoutes(choice);
+  const terms = guardTerms(guard);
+  if (!isObject(guard) || !routes?.length || terms.length !== routes.length) return undefined;
   const sources: string[] = [];
   for (const [index, route] of routes.entries()) {
     const matched = matchingRouteSources(route, terms[index], locations, canonical);
@@ -202,6 +214,49 @@ function choiceFailureGuard(
     sources.push(...matched);
   }
   return { sources: [...new Set(sources)], kinds: new Set(['worker-error']) };
+}
+
+/**
+ * The failure check after a decision repeats the decision's conditions, so that a path's failure
+ * counts only where that path ran. `guard` is that check for the decision as it `was`; the result
+ * is the same check for the decision as it is `now`: every path that is still there keeps its
+ * failures and takes its present conditions. Any other guard gives nothing.
+ */
+export function followDecision(
+  guard: unknown,
+  was: GraphNode,
+  now: GraphNode
+): GuardValue | undefined {
+  const before = continuingRoutes(was);
+  const after = continuingRoutes(now);
+  const terms = guardTerms(guard);
+  if (!before?.length || !after || terms.length !== before.length) return undefined;
+  const names = (node: GraphNode, found = new Set<string>()) => {
+    found.add(node.name);
+    children(node).forEach((child) => names(child, found));
+    return found;
+  };
+  const failures: { node: GraphNode; names: Set<string>; failure: unknown }[] = [];
+  for (const [index, route] of before.entries()) {
+    const term = terms[index];
+    const parts = isObject(term) && term.kind === 'all' ? list(term.guards) : [];
+    if (
+      parts.length !== route.predicates.length + 1 ||
+      route.predicates.some((predicate, i) => canonical(predicate) !== canonical(parts[i]))
+    )
+      return undefined;
+    failures.push({ node: route.node, names: names(route.node), failure: parts.at(-1) });
+  }
+  // A path stays the same path while it holds what it held: a step put into a group is still it.
+  const kept = after.flatMap((route) => {
+    const held = names(route.node);
+    const same = failures.find(
+      (entry) => held.has(entry.node.name) || entry.names.has(route.node.name)
+    );
+    return same ? [{ kind: 'all', guards: [...route.predicates, same.failure] }] : [];
+  });
+  if (!kept.length) return undefined;
+  return (kept.length === 1 ? kept[0] : { kind: 'any', guards: kept }) as GuardValue;
 }
 
 /** Lossless presentation metadata. Returned guards are the original authored values. */

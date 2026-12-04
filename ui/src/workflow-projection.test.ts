@@ -254,7 +254,11 @@ test('collapsed loops retain round bounds and the expanded bounded continuation 
     const expanded = projectWorkflow(document);
     const collapsed = projectWorkflow(document, new Set(['bounded_review']));
     const card = byOwner(collapsed, 'bounded_review', 'collapsed');
-    assert.match(card.detail ?? '', /Up to 10 rounds.*collapsed/);
+    // Only a loop that waits for something can end before its last round.
+    assert.match(
+      card.detail ?? '',
+      until ? /^Up to 10 rounds.*collapsed/ : /^10 rounds.*collapsed/
+    );
     if (until) assert.match(card.detail ?? '', /Stop when.*accepted/);
     const fullExit = outgoing(expanded, byOwner(expanded, 'bounded_review', 'loop-end').id).find(
       (edge) => !edge.repeat
@@ -336,12 +340,12 @@ test('maps identify separate item state, item concurrency, and empty-input bypas
   const view = projectWorkflow(doc(seq('root', [map, done('finish')])));
   assert.match(
     byOwner(view, 'each_task', 'map-start').detail ?? '',
-    /Item · task.list.*5 items at a time/
+    /Item · task.list.*5 at a time/
   );
   assert.match(view.edges.find((edge) => edge.repeat)?.label ?? '', /remaining items/);
   const serial = projectWorkflow(doc(seq('root', [{ ...map, maxItems: 1 }, done('finish')])));
   assert.ok(serial.edges.some((edge) => edge.repeat));
-  assert.match(byOwner(serial, 'each_task', 'map-start').detail ?? '', /1 item at a time/);
+  assert.match(byOwner(serial, 'each_task', 'map-start').detail ?? '', /1 at a time/);
   const bypass = view.edges.find(
     (edge) =>
       edge.source === byOwner(view, 'each_task', 'map-start').id &&
@@ -569,4 +573,24 @@ test('the groups Expand and Collapse all count are exactly those with a card, ex
     ).length;
   }
   assert.ok(excluded > 0, 'the examples include routes that fold away');
+});
+
+test('a loop with nothing to wait for says how many rounds it runs, not how many at most', () => {
+  // Neither a missing condition nor one that only watches for a failing step ends a run sooner.
+  for (const until of [undefined, error('draft')]) {
+    const loop: GraphNode = {
+      kind: 'loop',
+      name: 'passes',
+      maxIterations: 2,
+      body: seq('pass', [agent('draft')]),
+      ...(until ? { until } : {}),
+    };
+    const document = doc(seq('root', [loop, done('done')]));
+    const expanded = projectWorkflow(document);
+    const collapsed = projectWorkflow(document, new Set(['passes']));
+    assert.match(byOwner(collapsed, 'passes', 'collapsed').detail ?? '', /^2 rounds/);
+    const edges = outgoing(expanded, byOwner(expanded, 'passes', 'loop-end').id);
+    assert.equal(edges.find((edge) => edge.repeat)?.label, 'More rounds remain (of 2)');
+    assert.equal(edges.find((edge) => !edge.repeat)?.label, 'After 2 rounds');
+  }
 });

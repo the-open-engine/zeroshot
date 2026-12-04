@@ -322,7 +322,12 @@ function RunHistoryContent({
                 revealStart={revealStart}
                 revealStep={revealStep}
                 failureDetails={(context) => (
-                  <RunFailureDetails context={context} openLog={storyDiagnostic} hasLog={hasLog} />
+                  <RunFailureDetails
+                    context={context}
+                    root={document.graph.root}
+                    openLog={storyDiagnostic}
+                    hasLog={hasLog}
+                  />
                 )}
               />
             ) : (
@@ -1083,6 +1088,7 @@ function RunInspector({
                 {currentFailure.context && (
                   <RunFailureDetails
                     context={currentFailure.context}
+                    root={document.graph.root}
                     openLog={inspectDiagnostic}
                     hasLog={hasLog}
                   />
@@ -1100,6 +1106,7 @@ function RunInspector({
             {terminal?.status === 'failed' && terminal.context && (
               <RunFailureDetails
                 context={terminal.context}
+                root={document.graph.root}
                 openLog={inspectDiagnostic}
                 hasLog={hasLog}
               />

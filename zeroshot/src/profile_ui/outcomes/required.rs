@@ -42,9 +42,13 @@ pub(in crate::workspace) fn ensure_required_output(
         Err(error) => {
             // An imported complex scope may already have a valid, more precise checkpoint for
             // this source. Recognize it without rewriting or broadening that scope's policy.
-            if protected_errors(source_path[source_path.len() - 1])
-                .is_ok_and(|guard| consumer_is_guarded(suffix, &guard, consumer))
-            {
+            // The same holds when the source's own sequence ends the run on its error before the
+            // consumer can start, wherever that sequence sits: in a stage, a loop round or a
+            // nested loop. Nothing later can see a failed source.
+            if protected_errors(source_path[source_path.len() - 1]).is_ok_and(|guard| {
+                consumer_is_guarded(suffix, &guard, consumer)
+                    || fails_in_place(&source_path, &guard)
+            }) {
                 return Ok(());
             }
             return Err(error);
@@ -155,6 +159,29 @@ fn covers_errors(existing: &Guard, expected: &Guard) -> bool {
     standard_atoms(existing, &mut existing_atoms)
         && standard_atoms(expected, &mut expected_atoms)
         && expected_atoms.is_subset(&existing_atoms)
+}
+
+/// A later step of the source's own sequence is a decision whose first route ends the run on
+/// every error of the source. The consumer lies outside that sequence, after the group that holds
+/// it, so it starts only once the decision has let the run go on.
+fn fails_in_place(source_path: &[&GraphNode], guard: &Guard) -> bool {
+    let [.., GraphNode::Seq(owner), source] = source_path else {
+        return false;
+    };
+    let children = owner.children.as_slice();
+    let Some(index) = children
+        .iter()
+        .position(|child| child.name() == source.name())
+    else {
+        return false;
+    };
+    children[index + 1..].iter().any(|node| {
+        let GraphNode::Choice(choice) = node else {
+            return false;
+        };
+        let first = &choice.branches.as_slice()[0];
+        matches!(first.node, GraphNode::Fail(_)) && covers_errors(&first.when, guard)
+    })
 }
 
 fn consumer_is_guarded(suffix: &[GraphNode], guard: &Guard, consumer: &NodeName) -> bool {

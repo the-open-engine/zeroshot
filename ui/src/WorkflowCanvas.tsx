@@ -56,7 +56,8 @@ import {
   type Positions,
   REQUEST_WORKER,
 } from './domain';
-import { typeSummary } from './schema';
+import { fieldNames, typePhrase, typeSummary } from './schema';
+import { callFields, type CallFields } from './profile-calls';
 import { nodeOutputFields } from './node-data';
 import { nodePresentation, nodeIcons } from './node-presentation';
 import type { WorkerOption } from './workers';
@@ -100,6 +101,8 @@ type ActivityData = {
   expand: (name: string) => void;
   readOnly: boolean;
   observation?: WorkflowNodeObservation;
+  callFields?: (node: GraphNode) => CallFields | undefined;
+  openCall?: (name: string) => void;
   [key: string]: unknown;
 };
 
@@ -145,15 +148,7 @@ function ObservationBadge({ observation }: { observation: WorkflowNodeObservatio
   );
 }
 
-function ActivityToolbar({
-  data,
-  selected,
-  node,
-}: {
-  data: ActivityData;
-  selected: boolean;
-  node: GraphNode;
-}) {
+function ActivityToolbar({ data, selected }: { data: ActivityData; selected: boolean }) {
   const item = data.item;
   const activity = item.role === 'activity';
   const terminal = ['succeed', 'fail'].includes(item.kind);
@@ -192,14 +187,9 @@ function ActivityToolbar({
               <Columns3 size={14} />
             </button>
             <button
-              title={node.kind === 'step' ? 'Repeat until approved' : 'Repeat activity'}
+              title="Repeat activity"
               aria-label={`Repeat ${item.owner}`}
-              onClick={() =>
-                data.action?.({
-                  kind: node.kind === 'step' ? 'review' : 'repeat',
-                  owner: item.owner,
-                })
-              }
+              onClick={() => data.action?.({ kind: 'repeat', owner: item.owner })}
             >
               <Repeat2 size={14} />
             </button>
@@ -229,9 +219,14 @@ function Activity({ data, selected }: NodeProps<Node<ActivityData>>) {
   const Icon = activity ? presentation.Icon : (nodeIcons[item.kind] ?? presentation.Icon);
   const terminal = ['succeed', 'fail'].includes(item.kind);
   const junction = ['fork', 'join', 'loop-start', 'loop-end', 'map-end'].includes(item.role);
+  // A step that runs a saved profile: what it takes and returns, from the profile it names.
+  const call =
+    activity && node.kind === 'profile'
+      ? (data.callFields?.(node) ?? callFields(document, node))
+      : undefined;
   return (
     <>
-      <ActivityToolbar data={data} selected={selected} node={node} />
+      <ActivityToolbar data={data} selected={selected} />
       <div
         title={[item.label, item.detail].filter(Boolean).join(' · ')}
         aria-label={item.label}
@@ -246,6 +241,19 @@ function Activity({ data, selected }: NodeProps<Node<ActivityData>>) {
         <div className="workflow-card-heading">
           <Icon size={18} />
           <span>{activity && presentation.delivery ? presentation.label : item.label}</span>
+          {call && !node.body && data.openCall && (
+            <button
+              className="workflow-expand workflow-open-call nodrag nopan"
+              aria-label={`Expand ${item.owner}`}
+              title="Show the steps of this saved profile"
+              onClick={(e) => {
+                e.stopPropagation();
+                data.openCall?.(item.owner);
+              }}
+            >
+              Expand <ChevronRight size={13} />
+            </button>
+          )}
         </div>
         {activity && executable(node) && (
           <ActivityDetail
@@ -263,6 +271,7 @@ function Activity({ data, selected }: NodeProps<Node<ActivityData>>) {
           !junction &&
           item.role !== 'decision' && <small title={item.detail}>{item.detail}</small>}
         {activity && executable(node) && <ActivityFields node={node} />}
+        {call && <CallFieldNames fields={call} />}
         {activity && <span className="workflow-node-identity">{node.name}</span>}
         {item.role === 'collapsed' && (
           <button
@@ -312,25 +321,56 @@ function ActivityDetail({
 }
 
 function ActivityFields({ node }: { node: GraphNode }) {
+  // The card names what goes in and out; the types wait in the tooltip and the inspector.
   const outputFields = nodeOutputFields(node);
-  const outputs = outputFields.length
-    ? typeSummary({
+  const output = outputFields.length
+    ? {
         kind: 'record',
         fields: Object.fromEntries(outputFields.map((field) => [field.name, field])),
-      })
+      }
     : node.output?.kind !== 'null' && node.output?.kind
-      ? typeSummary(node.output)
-      : '';
+      ? node.output
+      : undefined;
   return (
     <div className="workflow-fields">
       {node.input?.kind && node.input.kind !== 'null' && (
         <div title={typeSummary(node.input)}>
-          <b>In</b> {typeSummary(node.input)}
+          <b>In</b> {fieldNames(node.input)}
         </div>
       )}
-      {outputs && (
-        <div title={outputs}>
-          <b>Out</b> {outputs}
+      {output && (
+        <div title={typeSummary(output)}>
+          <b>Out</b> {fieldNames(output)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The same two lines for a saved profile. An input the steps before it do not provide is marked. */
+function CallFieldNames({ fields }: { fields: CallFields }) {
+  const names = (list: CallFields['outputs']) =>
+    list.map((field) => `${field.name}: ${typePhrase(field.type).toLowerCase()}`).join(', ');
+  return (
+    <div className="workflow-fields">
+      {!!fields.inputs.length && (
+        <div title={names(fields.inputs)}>
+          <b>In</b>
+          {fields.inputs.map((field, index) => (
+            <span
+              key={field.name}
+              className={field.supplied ? undefined : 'needs-value'}
+              title={field.supplied ? undefined : 'Not provided by the steps before this one'}
+            >
+              {index ? ', ' : ''}
+              {field.name}
+            </span>
+          ))}
+        </div>
+      )}
+      {!!fields.outputs.length && (
+        <div title={names(fields.outputs)}>
+          <b>Out</b> {fields.outputs.map((field) => field.name).join(', ')}
         </div>
       )}
     </div>
@@ -442,11 +482,19 @@ function CanvasToolbar({
       onSelect: collapseAll,
     },
   ];
-  const tools = [
+  const tools: {
+    label: string;
+    title: string;
+    icon: ReactNode;
+    text?: string;
+    onSelect: () => void;
+  }[] = [
     {
       label: 'Runtime settings',
-      title: 'Runtime settings · whole graph',
-      icon: <SlidersHorizontal size={17} />,
+      title: 'Runtime settings · the harness and provider every agent runs on',
+      icon: <SlidersHorizontal size={15} />,
+      // The one tool every new profile needs, so it is named rather than left as an icon.
+      text: 'Runtime',
       onSelect: () => p.runtime?.(),
     },
     {
@@ -456,8 +504,8 @@ function CanvasToolbar({
       onSelect: () => p.json?.(),
     },
     {
-      label: 'Workflow defaults',
-      title: 'Workflow defaults',
+      label: 'How workflows behave',
+      title: 'How workflows behave',
       icon: <Info size={17} />,
       onSelect: () => p.info?.(),
     },
@@ -501,6 +549,19 @@ function CanvasToolbar({
             >
               <Plus size={15} /> <span className="add-activity-label">Add activity</span>
             </button>
+            {/* What a run is given and what it returns belong to the whole graph, which has no
+                node of its own to click. */}
+            <button
+              className="button compact quiet-tool"
+              title="What a run is given and what it returns"
+              aria-pressed={p.selected === p.document.graph.root.name && !p.inspectorHidden}
+              onClick={() => {
+                p.select(p.document.graph.root.name);
+                p.showInspector();
+              }}
+            >
+              Run inputs and result
+            </button>
             {p.toolbarStart && <div className="canvas-host-actions">{p.toolbarStart}</div>}
           </>
         )}
@@ -528,12 +589,13 @@ function CanvasToolbar({
               {tools.map((tool) => (
                 <button
                   key={tool.label}
-                  className="icon-button"
+                  className={tool.text ? 'button compact quiet-tool' : 'icon-button'}
                   title={tool.title}
                   aria-label={tool.label}
                   onClick={tool.onSelect}
                 >
                   {tool.icon}
+                  {tool.text}
                 </button>
               ))}
             </div>
@@ -622,14 +684,16 @@ function workflowEdges(
     },
     data: {
       ...edge,
-      readOnly,
+      readOnly: readOnly || !!p.locked?.has(edge.owner ?? ''),
       lane:
         (boxes.find((b) => b.region.owner === edge.owner)?.bottom ??
           Math.max(...activities.map((n) => n.position.y + dims[n.id].height))) +
         28 +
         (index % 3) * 12,
       activate: () =>
-        !readOnly && (edge.branchIndex !== undefined || edge.otherwise)
+        !readOnly &&
+        !p.locked?.has(edge.owner ?? '') &&
+        (edge.branchIndex !== undefined || edge.otherwise)
           ? p.editOutcome?.(edge)
           : edge.owner && p.select(edge.owner),
     },
@@ -660,6 +724,13 @@ type WorkflowCanvasProps = {
   deselect?: () => void;
   /** Controls a host places at the start of the toolbar when it has no header of its own. */
   toolbarStart?: ReactNode;
+  /** Steps shown inside an opened saved profile: looked at here, never edited. */
+  locked?: { has(name: string): boolean };
+  /** What a step that runs a saved profile takes and returns, read from that profile. */
+  callFields?: (node: GraphNode) => CallFields | undefined;
+  /** Shows, or hides again, the steps of the saved profile a step runs. */
+  openCall?: (name: string) => void;
+  closeCall?: (name: string) => void;
 };
 
 /**
@@ -849,8 +920,10 @@ export function WorkflowCanvas(p: WorkflowCanvasProps) {
           workers: p.workers,
           action: p.action,
           expand: groups.expand,
-          readOnly,
+          readOnly: readOnly || !!p.locked?.has(item.owner),
           observation: p.observation?.nodes[item.owner],
+          callFields: p.callFields,
+          openCall: p.openCall,
         },
       },
       dimensions(item),
@@ -881,7 +954,10 @@ export function WorkflowCanvas(p: WorkflowCanvasProps) {
           width: box.width,
           height: box.height,
           select: () => p.select(box.region.owner),
-          collapse: () => groups.collapse(box.region.owner),
+          collapse: () =>
+            box.region.kind === 'profile' && p.closeCall
+              ? p.closeCall(box.region.owner)
+              : groups.collapse(box.region.owner),
         },
       },
       { width: box.width, height: box.height },
@@ -898,7 +974,10 @@ export function WorkflowCanvas(p: WorkflowCanvasProps) {
       }),
     [layoutPositions, layoutRegions]
   );
-  const selectedNode = p.inspectorHidden ? undefined : findNode(p.document.graph.root, p.selected);
+  const selectedNode =
+    p.inspectorHidden || p.locked?.has(p.selected)
+      ? undefined
+      : findNode(p.document.graph.root, p.selected);
   return (
     <section
       className={`canvas-region workflow-canvas ${readOnly ? 'workflow-readonly' : ''}`}

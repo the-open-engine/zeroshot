@@ -85,6 +85,14 @@ export function requestStatus(request: PersonRequest, context: RequestContext, n
     .join(' · ');
 }
 
+/** A smallest valid answer file: the first allowed label of each choice and an empty output. */
+export function answerExample(request: PersonRequest): string {
+  const signals = Object.fromEntries(
+    Object.entries(request.signals).map(([field, labels]) => [field, labels[0]])
+  );
+  return JSON.stringify({ signals, output: {} });
+}
+
 /**
  * The question and its allowed answers. Who answered is not recorded, so it is never shown;
  * the chosen label is marked, the others stay quiet. The answer's own output is the
@@ -111,7 +119,12 @@ export function PersonRequestView({
         <div className="request-options">
           {fields.map(([field, labels]) => (
             <span key={field} className="request-field">
-              {fields.length > 1 && <span className="request-field-name">{humanize(field)}</span>}
+              {fields.length > 1 ? (
+                <span className="request-field-name">{humanize(field)}</span>
+              ) : (
+                // A lone option such as "Answered" would otherwise read as the request's state.
+                pending && <span className="request-field-name">Possible answers</span>
+              )}
               {labels.map((label) => {
                 const chosen = answer?.signals[field] === label;
                 return (
@@ -139,6 +152,7 @@ export function PersonRequestView({
             <code>
               zeroshot answer {runId} --request-id {request.id} --input answer.json
             </code>
+            , where answer.json holds for example <code>{answerExample(request)}</code>
           </p>
         )}
     </div>

@@ -1,16 +1,17 @@
 import {
+  type CSSProperties,
+  type ReactNode,
+  type RefObject,
+  useContext,
   useEffect,
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
-  type ReactNode,
-  type RefObject,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronRight, UserRound, X } from 'lucide-react';
+import { ChevronRight, Search, UserRound, X } from 'lucide-react';
 import type { FailureContext } from './failure-context';
-import { pathTo } from './domain';
+import { outcomeTone } from './outcome-tone';
 import { humanize, stateLabel } from './run-history';
 import { formatDuration, projectStory, type StoryEntry, type StoryStep } from './run-story';
 import { formatMoment, requestStatus } from './PersonRequestView';
@@ -25,6 +26,10 @@ import {
   useOpenSteps,
   type RunContext,
 } from './RunViewParts';
+import { Marked, TranscriptSearch } from './Transcript';
+import { plainLine } from './Prose';
+import { useSearchMarks } from './search-marks';
+import { logMatches, recordMatches, valueMatches } from './transcript-model';
 
 type Target = { node: string; invocation?: string };
 
@@ -73,10 +78,32 @@ export function RunStory({
     [entries]
   );
   const sections = useMemo(() => frameSections(entries), [entries]);
+  // One search for the whole run: every row says how often the words occur in its record, which
+  // is what it was given, what it printed and what it returned.
+  const [search, setSearch] = useState('');
+  const hits = useMemo(() => {
+    const found = new Map<string, number>();
+    if (!search.trim()) return found;
+    for (const entry of entries)
+      if (entry.kind === 'work')
+        for (const step of entry.steps) {
+          const { logs, input, outcome } = step.attempts.at(-1)!;
+          found.set(
+            step.invocation,
+            recordMatches({ logs, input, result: [outcome?.output, outcome?.diagnostic] }, search)
+          );
+        }
+    found.set(START, logMatches(run.systemLogs, search) + valueMatches(run.input, search));
+    if (run.terminal?.status === 'succeeded')
+      found.set(END, valueMatches(run.terminal.output, search));
+    return found;
+  }, [entries, run.systemLogs, run.input, run.terminal, search]);
+  const searching = search.trim().length > 0;
   const inPlace = useOpenSteps(rowForAttempt.get(execution) ?? '');
   // With room beside the list, one record at a time opens there and the list keeps its place.
   const layoutRef = useRef<HTMLDivElement>(null);
   const wide = useWide(layoutRef);
+  useSearchMarks(layoutRef, search);
   const [paneElement, setPaneElement] = useState<HTMLElement | null>(null);
   const pane = wide ? paneElement : null;
   const [focused, setFocused] = useState<string>();
@@ -108,6 +135,7 @@ export function RunStory({
           entry.steps.some(
             (step) =>
               steps.isOpen(step.invocation) ||
+              (hits.get(step.invocation) ?? 0) > 0 ||
               step.state === 'running' ||
               step.state === 'failed' ||
               (step.state === 'suspended' && !run.terminal)
@@ -137,15 +165,39 @@ export function RunStory({
     if (!row) return;
     steps.reveal(row);
     // Asking for a step outranks an earlier fold of its round, or the step would open unseen.
-    setChosen((previous) => unfoldRound(previous, sections, row));
-    return scrollToRow(listRef, row);
+    const round = sections.find((section) =>
+      section.work.some((entry) => entry.steps.some((step) => step.invocation === row))
+    );
+    if (round)
+      setChosen((previous) => {
+        if (!previous.has(round.id)) return previous;
+        const next = new Map(previous);
+        next.delete(round.id);
+        return next;
+      });
+    // Once its round has opened, so there is a row to scroll to.
+    const frame = requestAnimationFrame(() => {
+      const rows = listRef.current?.querySelectorAll<HTMLElement>('[data-invocation]') ?? [];
+      [...rows]
+        .find((element) => element.dataset.invocation === row)
+        ?.scrollIntoView?.({ block: 'start' });
+    });
+    return () => cancelAnimationFrame(frame);
   }, [revealStep?.tick]);
   const start = (
     <li className="story-entry" ref={startRef}>
       <RunBoundary
         name="Started"
-        meta={run.clock.first === undefined ? undefined : formatMoment(run.clock.first)}
-        line={firstProse(run.input)}
+        meta={
+          [
+            run.clock.first === undefined ? undefined : formatMoment(run.clock.first),
+            ...otherInputs(run.input),
+          ]
+            .filter(Boolean)
+            .join(' · ') || undefined
+        }
+        line={plainFirst(run.input)}
+        matches={searching ? hits.get(START) : undefined}
         open={steps.isOpen(START)}
         toggle={() => steps.toggle(START)}
         pane={pane}
@@ -193,7 +245,8 @@ export function RunStory({
           <RunBoundary
             state="succeeded"
             name="Completed"
-            line={firstProse(terminal.output)}
+            line={plainFirst(terminal.output) ?? returnedLine(terminal.output)}
+            matches={searching ? hits.get(END) : undefined}
             open={steps.isOpen(END)}
             toggle={() => steps.toggle(END)}
             pane={pane}
@@ -209,113 +262,194 @@ export function RunStory({
     </li>
   );
   return (
-    <section className="canvas-region run-steps-view" aria-label="Run steps">
-      <RunViewToolbar toolbarStart={toolbarStart} />
-      <div className={`run-steps-layout ${wide ? 'wide' : ''}`} ref={layoutRef}>
-        <div className="run-steps-scroll">
-          <div className="run-steps-page">
-            <RunOutcomeBar run={run} />
-            <div className="story" ref={listRef}>
-              {sections.map((section, index) => (
-                <section key={section.id} className="story-section">
-                  {section.round && index === firstRound && columns && (
-                    // One loop: its rounds read as a table, a column per step, named once here.
-                    <div className="story-round-head" style={roundGrid(columns)} aria-hidden="true">
-                      <span />
-                      <span>{section.round.loop}</span>
-                      {columns.map((column) => (
-                        <span key={column.node}>{column.label}</span>
-                      ))}
-                      <span />
-                    </div>
-                  )}
-                  {section.round && (
-                    <h3 className="story-round">
-                      <button
-                        style={columns ? roundGrid(columns) : undefined}
-                        className={columns ? 'story-round-row' : undefined}
-                        aria-expanded={!isFolded(section, index)}
-                        onClick={() =>
-                          setChosen((previous) =>
-                            new Map(previous).set(section.id, !isFolded(section, index))
-                          )
-                        }
+    <TranscriptSearch.Provider value={search}>
+      <section className="canvas-region run-steps-view" aria-label="Run steps">
+        <RunViewToolbar toolbarStart={toolbarStart} />
+        <div className={`run-steps-layout ${wide ? 'wide' : ''}`} ref={layoutRef}>
+          <div className="run-steps-scroll">
+            <div className="run-steps-page">
+              <RunOutcomeBar run={run} />
+              {run.invocations.length > 0 && (
+                <RunSearch value={search} onChange={setSearch} hits={hits} />
+              )}
+              <div
+                className={`story ${searching ? 'searching' : ''} ${sections.some((section) => section.round?.item) ? 'with-items' : ''}`}
+                ref={listRef}
+              >
+                {sections.map((section, index) => (
+                  <section key={section.id} className="story-section">
+                    {section.round && index === firstRound && columns && (
+                      // One loop: its rounds read as a table, a column per step, named once here.
+                      <div
+                        className="story-round-head"
+                        style={roundGrid(columns)}
+                        aria-hidden="true"
                       >
-                        <ChevronRight
-                          className="story-round-chevron"
-                          size={14}
-                          aria-hidden="true"
-                        />
-                        <span className="story-round-number">Round {section.round.round}</span>
-                        {columns ? (
-                          columns.map((column) => (
-                            <RoundCell
-                              key={column.node}
-                              steps={section.work
-                                .flatMap((entry) => entry.steps)
-                                .filter((step) => step.node === column.node)}
-                              run={run}
-                            />
-                          ))
-                        ) : (
-                          <>
-                            <span className="story-round-loop">{section.round.loop}</span>
-                            {isFolded(section, index) && (
-                              <span className="story-round-summary">
-                                {roundSummary(section, run)}
-                              </span>
-                            )}
-                          </>
-                        )}
-                        <span className="story-time">
-                          {roundDuration(section) !== undefined &&
-                            formatDuration(roundDuration(section)!)}
-                        </span>
-                      </button>
-                    </h3>
-                  )}
-                  <ol className="story-frame" hidden={isFolded(section, index)}>
-                    {index === 0 && start}
-                    {section.work.map((entry) => (
-                      <li key={entry.id} className="story-entry">
-                        {entry.group && <p className="story-group">{entry.group}</p>}
-                        {entry.steps.map((step) => (
-                          <StoryLine
-                            key={step.invocation}
-                            step={step}
-                            execution={execution}
-                            select={(invocation) => select({ node: step.node, invocation })}
-                            run={run}
-                            open={steps.isOpen(step.invocation)}
-                            toggle={() => {
-                              steps.toggle(step.invocation);
-                            }}
-                            pane={pane}
-                            closePane={closePane}
-                            showInGraph={(invocation) =>
-                              showInGraph({ node: step.node, invocation })
-                            }
-                          />
+                        <span />
+                        <span>{section.round.loop}</span>
+                        {columns.map((column) => (
+                          <span key={column.node}>{column.label}</span>
                         ))}
-                      </li>
-                    ))}
-                    {index === sections.length - 1 && end}
-                  </ol>
-                </section>
-              ))}
+                        <span />
+                      </div>
+                    )}
+                    {section.round && (
+                      <h3 className="story-round">
+                        <button
+                          style={columns ? roundGrid(columns) : undefined}
+                          className={columns ? 'story-round-row' : undefined}
+                          aria-expanded={!isFolded(section, index)}
+                          onClick={() =>
+                            setChosen((previous) =>
+                              new Map(previous).set(section.id, !isFolded(section, index))
+                            )
+                          }
+                        >
+                          <ChevronRight
+                            className="story-round-chevron"
+                            size={14}
+                            aria-hidden="true"
+                          />
+                          <span className="story-round-number">
+                            Round {section.round.round}
+                            {section.round.item && <small>{section.round.item}</small>}
+                          </span>
+                          {columns ? (
+                            columns.map((column) => (
+                              <RoundCell
+                                key={column.node}
+                                steps={section.work
+                                  .flatMap((entry) => entry.steps)
+                                  .filter((step) => step.node === column.node)}
+                                run={run}
+                              />
+                            ))
+                          ) : (
+                            <>
+                              <span className="story-round-loop">{section.round.loop}</span>
+                              {isFolded(section, index) && (
+                                <span className="story-round-summary">
+                                  {roundSummary(section, run)}
+                                </span>
+                              )}
+                            </>
+                          )}
+                          <span className="story-time">
+                            {roundDuration(section) !== undefined &&
+                              formatDuration(roundDuration(section)!)}
+                          </span>
+                        </button>
+                      </h3>
+                    )}
+                    <ol className="story-frame" hidden={isFolded(section, index)}>
+                      {index === 0 && start}
+                      {section.work.map((entry) => (
+                        <li key={entry.id} className="story-entry">
+                          {entry.group && <p className="story-group">{entry.group}</p>}
+                          {entry.steps.map((step) => (
+                            <StoryLine
+                              key={step.invocation}
+                              step={step}
+                              execution={execution}
+                              select={(invocation) => select({ node: step.node, invocation })}
+                              run={run}
+                              matches={searching ? hits.get(step.invocation) : undefined}
+                              open={steps.isOpen(step.invocation)}
+                              toggle={() => {
+                                steps.toggle(step.invocation);
+                              }}
+                              pane={pane}
+                              closePane={closePane}
+                              showInGraph={(invocation) =>
+                                showInGraph({ node: step.node, invocation })
+                              }
+                            />
+                          ))}
+                        </li>
+                      ))}
+                      {index === sections.length - 1 && end}
+                    </ol>
+                  </section>
+                ))}
+              </div>
+              {!run.invocations.length && (
+                <p className="run-steps-empty">No steps recorded at this point in the run.</p>
+              )}
             </div>
-            {!run.invocations.length && (
-              <p className="run-steps-empty">No steps recorded at this point in the run.</p>
-            )}
           </div>
+          {wide && (
+            <aside className="run-step-pane" aria-label="Step record" ref={setPaneElement}>
+              {!focused && <p className="run-steps-empty">Choose a step to read its record.</p>}
+            </aside>
+          )}
         </div>
-        {wide && (
-          <aside className="run-step-pane" aria-label="Step record" ref={setPaneElement}>
-            {!focused && <p className="run-steps-empty">Choose a step to read its record.</p>}
-          </aside>
+      </section>
+    </TranscriptSearch.Provider>
+  );
+}
+
+/**
+ * Search of everything the run's steps printed. Each step's line then says how often the words
+ * occur in it, and its transcript opens on them.
+ */
+function RunSearch({
+  value,
+  onChange,
+  hits,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  hits: ReadonlyMap<string, number>;
+}) {
+  const counts = [...hits.values()].filter((count) => count > 0);
+  const total = counts.reduce((sum, count) => sum + count, 0);
+  return (
+    <div className="story-search">
+      <label className="transcript-search">
+        <Search size={14} aria-hidden="true" />
+        <input
+          type="search"
+          aria-label="Search this run"
+          placeholder="Search what the steps were given, said and did"
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape' && value) {
+              event.stopPropagation();
+              onChange('');
+            }
+          }}
+        />
+        {value.trim() && (
+          <>
+            <span className="transcript-matches" role="status">
+              {total
+                ? `${total} ${total === 1 ? 'match' : 'matches'} in ${counts.length} ${counts.length === 1 ? 'row' : 'rows'}`
+                : 'No matches'}
+            </span>
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="Clear search"
+              title="Clear search"
+              onClick={() => onChange('')}
+            >
+              <X size={14} />
+            </button>
+          </>
         )}
-      </div>
-    </section>
+      </label>
+    </div>
+  );
+}
+
+/** A step's share of the run's search: how often the words occur in what it printed. */
+function MatchCount({ matches }: { matches?: number }) {
+  if (matches === undefined) return null;
+  return (
+    <span className={`story-meta story-match ${matches ? '' : 'none'}`}>
+      {matches ? `${matches} ${matches === 1 ? 'match' : 'matches'}` : 'No matches'}
+    </span>
   );
 }
 
@@ -327,11 +461,46 @@ const END = 'run:end';
  * The run's own start or end on the rail, read and opened like a step: what it was given at the
  * top, what it returned or why it failed at the bottom. With nothing more to show, it does not open.
  */
+/**
+ * What a run was given besides the sentence its Started row quotes: each other input by name,
+ * with a short value as it is and a longer one by its size, so no input goes unmentioned.
+ */
+function otherInputs(input: unknown): string[] {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return [];
+  const quoted = firstProse(input);
+  return Object.entries(input)
+    .filter(([, value]) => value !== quoted && value != null && value !== '')
+    .slice(0, 4)
+    .map(([name, value]) => {
+      const label = name.replaceAll('_', ' ');
+      if (Array.isArray(value))
+        return `${label}: ${value.length} ${value.length === 1 ? 'item' : 'items'}`;
+      if (typeof value === 'object') return label;
+      const text = String(value);
+      return `${label}: ${text.length > 40 ? `${text.slice(0, 39)}…` : text}`;
+    });
+}
+
+/** What a finished run handed back, by name, when it has no sentence of its own to show. */
+/** The first thing a value says, read as a sentence: the rows show text, not its markup. */
+function plainFirst(value: unknown): string | undefined {
+  const said = firstProse(value);
+  return said === undefined ? undefined : plainLine(said);
+}
+
+function returnedLine(output: unknown): string | undefined {
+  if (!output || typeof output !== 'object' || Array.isArray(output)) return undefined;
+  const names = Object.keys(output).map((name) => name.replaceAll('_', ' '));
+  if (!names.length) return undefined;
+  const shown = names.slice(0, 4).join(', ');
+  return `Returned ${shown}${names.length > 4 ? ` and ${names.length - 4} more` : ''}`;
+}
 function RunBoundary({
   state,
   name,
   meta,
   line,
+  matches,
   open,
   toggle,
   detail,
@@ -342,27 +511,31 @@ function RunBoundary({
   name: string;
   meta?: string;
   line?: string;
+  /** While the run is searched: how often the words occur in this record. */
+  matches?: number;
   open: boolean;
   toggle: () => void;
   detail: ReactNode;
   pane?: HTMLElement | null;
   closePane: () => void;
 }) {
+  const query = useContext(TranscriptSearch);
   const title = (
     <span className="story-title">
       <span className="story-name">{name}</span>
       {meta && <span className="story-meta">{meta}</span>}
+      <MatchCount matches={matches} />
       {detail && <ChevronRight className="story-chevron" size={14} aria-hidden="true" />}
     </span>
   );
   const text = !(open && detail && !pane) && line && (
     <span className="story-text" title={line}>
-      {line}
+      <Marked text={line} query={query} />
     </span>
   );
   return (
     <div
-      className={`story-step run-boundary state-${state ?? 'start'} ${open && detail ? 'open' : ''} ${pane ? 'in-pane' : ''}`}
+      className={`story-step run-boundary state-${state ?? 'start'} ${open && detail ? 'open' : ''} ${pane ? 'in-pane' : ''} ${matches === 0 ? 'no-match' : ''}`}
     >
       <span className="story-dot" aria-hidden="true" />
       {detail ? (
@@ -397,12 +570,30 @@ function RunBoundary({
  */
 function frameSections(entries: readonly StoryEntry[]): Section[] {
   const sections: Section[] = [{ id: 'start', work: [] }];
+  // The items of a map take turns, so one item's round is recorded in pieces between the others'.
+  // Its pieces share one section, which then reads as that item's round from start to end.
+  const itemRounds = new Map<string, Section>();
+  let current = sections[0];
   for (const entry of entries) {
     const last = sections.at(-1)!;
-    if (entry.kind === 'work') last.work.push(entry);
-    else if (entry.kind === 'continued') sections.push({ id: entry.id, handoff: entry, work: [] });
-    else if (last.handoff && !last.round && !last.work.length) last.round = entry;
-    else sections.push({ id: entry.id, round: entry, work: [] });
+    if (entry.kind === 'work') {
+      // Work outside every loop is not part of the round before it: it gets a frame of its own.
+      if (!entry.round) {
+        if (last.round) sections.push({ id: `after:${entry.id}`, work: [] });
+        current = sections.at(-1)!;
+      }
+      current.work.push(entry);
+    } else if (entry.kind === 'continued') {
+      itemRounds.clear();
+      sections.push((current = { id: entry.id, handoff: entry, work: [] }));
+    } else {
+      const key = entry.id.replace(/:\d+$/, '');
+      const known = entry.item ? itemRounds.get(key) : undefined;
+      if (known) current = known;
+      else if (last.handoff && !last.round && !last.work.length) (current = last).round = entry;
+      else sections.push((current = { id: entry.id, round: entry, work: [] }));
+      if (entry.item) itemRounds.set(key, current);
+    }
   }
   return sections;
 }
@@ -431,20 +622,21 @@ const roundGrid = (columns: readonly RoundColumn[]) =>
   ({ '--round-columns': columns.length }) as CSSProperties;
 
 /**
- * One step's place in a round: a dot and a word (ui/DESIGN.md). A verifier's verdict is the one
- * decision the graph itself defines as passed or not, so only it takes green or rust; any other
- * decision stays ink, and a step without one shows how long it worked.
+ * One step's place in a round: a dot and a word (ui/DESIGN.md). A decision takes green or rust
+ * only where the graph itself says which way is the good one (see outcomeTone): it ends the loop
+ * or keeps the run from failing. Any other decision stays ink, and a step without one shows how
+ * long it worked.
  */
 function RoundCell({ steps, run }: { steps: StoryStep[]; run: RunContext }) {
   const step = steps.at(-1);
   if (!step) return <span className="story-round-cell empty" />;
   const { state, decision } = storyStepStatus(step, run);
-  const verdict =
-    pathTo(run.document.graph.root, step.node).at(-1)?.kind === 'verifier'
-      ? step.attempts.at(-1)?.outcome?.signals?.verdict
-      : undefined;
-  const tone =
-    verdict === 'accepted' ? 'passed' : verdict === 'rejected' ? 'rejected' : `state-${state}`;
+  const graded = outcomeTone(
+    run.document.graph.root,
+    step.node,
+    step.attempts.at(-1)?.outcome?.signals
+  );
+  const tone = graded ?? `state-${state}`;
   const word =
     decision ??
     (state === 'succeeded'
@@ -483,28 +675,6 @@ function roundDuration(section: Section) {
 }
 
 type Entry<Kind extends StoryEntry['kind']> = Extract<StoryEntry, { kind: Kind }>;
-/** The reader's fold choices, without the one for the round that holds a step. */
-function unfoldRound(chosen: ReadonlyMap<string, boolean>, sections: Section[], row: string) {
-  const round = sections.find((section) =>
-    section.work.some((entry) => entry.steps.some((step) => step.invocation === row))
-  );
-  if (!round || !chosen.has(round.id)) return chosen;
-  const next = new Map(chosen);
-  next.delete(round.id);
-  return next;
-}
-
-/** Scrolls to a step's row once the next frame has drawn it, so a round that opens has the row. */
-function scrollToRow(list: RefObject<HTMLElement | null>, row: string) {
-  const frame = requestAnimationFrame(() => {
-    const rows = list.current?.querySelectorAll<HTMLElement>('[data-invocation]') ?? [];
-    [...rows]
-      .find((element) => element.dataset.invocation === row)
-      ?.scrollIntoView?.({ block: 'start' });
-  });
-  return () => cancelAnimationFrame(frame);
-}
-
 type Section = {
   id: string;
   handoff?: Entry<'continued'>;
@@ -547,6 +717,7 @@ function StoryLine({
   execution,
   select,
   run,
+  matches,
   open,
   toggle,
   showInGraph,
@@ -557,21 +728,25 @@ function StoryLine({
   execution: string;
   select: (invocation: string) => void;
   run: RunContext;
+  /** While the run is searched: how often the words occur in this step's record. */
+  matches?: number;
   open: boolean;
   toggle: () => void;
   showInGraph: (invocation: string) => void;
   pane?: HTMLElement | null;
   closePane: () => void;
 }) {
+  const query = useContext(TranscriptSearch);
   const retried = step.attempts.length > 1;
   const invocation =
     step.attempts.find((attempt) => attempt.id === execution) ?? step.attempts.at(-1)!;
   const { state, decision } = storyStepStatus(step, run);
   const shown = open && !pane;
-  // A reviewer that rejected finished its own work, but its dot says what it found.
-  const rejected =
-    pathTo(run.document.graph.root, step.node).at(-1)?.kind === 'verifier' &&
-    step.attempts.at(-1)?.outcome?.signals?.verdict === 'rejected';
+  // A step whose decision sends the loop round again, or fails the run, finished its own work,
+  // but its dot says what it decided.
+  const unmet =
+    outcomeTone(run.document.graph.root, step.node, step.attempts.at(-1)?.outcome?.signals) ===
+    'unmet';
   const detail = open && (
     <StepDetail
       key={invocation.id}
@@ -584,7 +759,7 @@ function StoryLine({
   );
   return (
     <div
-      className={`story-step state-${state} ${retried ? 'retried' : ''} ${open ? 'open' : ''} ${pane ? 'in-pane' : ''} ${rejected ? 'verdict-rejected' : ''}`}
+      className={`story-step state-${state} ${retried ? 'retried' : ''} ${open ? 'open' : ''} ${pane ? 'in-pane' : ''} ${unmet ? 'outcome-unmet' : ''} ${matches === 0 ? 'no-match' : ''}`}
       data-invocation={step.invocation}
     >
       <span className="story-dot" aria-hidden="true" />
@@ -603,6 +778,7 @@ function StoryLine({
           {step.item && <span className="story-meta">{step.item}</span>}
           {retried && <span className="story-meta">{step.attempts.length} attempts</span>}
           {state === 'running' && <span className="story-meta">In progress</span>}
+          <MatchCount matches={matches} />
           <ChevronRight className="story-chevron" size={14} aria-hidden="true" />
           {step.durationMs !== undefined && (
             <span className="story-time" title="Recorded duration at this position">
@@ -613,13 +789,15 @@ function StoryLine({
         {/* A request's question, or the step's latest output; open steps show both in full. */}
         {!shown && step.request && (
           <>
-            <span className="story-text">“{step.request.text}”</span>
+            <span className="story-text">
+              “<Marked text={step.request.text} query={query} />”
+            </span>
             <span className="story-meta">{requestStatus(step.request, run)}</span>
           </>
         )}
         {!shown && !step.request && step.line && (
           <span className="story-text" title={step.line}>
-            {step.line}
+            <Marked text={step.line} query={query} />
           </span>
         )}
       </button>
@@ -630,7 +808,7 @@ function StoryLine({
                 name={step.label}
                 decision={decision}
                 meta={step.durationMs === undefined ? undefined : formatDuration(step.durationMs)}
-                state={rejected ? 'failed' : state}
+                state={unmet ? 'failed' : state}
                 close={closePane}
               >
                 {detail}

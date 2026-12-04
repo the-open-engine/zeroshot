@@ -1,5 +1,7 @@
+import { lastMessage, latestActivity } from './transcript-model';
 import type { ControlVisit } from './control-history';
-import { pathTo, type Document, type GraphNode } from './domain';
+import { findNode, pathTo, type Document, type GraphNode } from './domain';
+import { endsEarly } from './guards';
 import {
   executionDecision,
   humanize,
@@ -44,7 +46,14 @@ export type StoryStep = {
   /** Carried over from an earlier run; its transcript and recorded times stay with that run. */
   imported?: boolean;
 };
-type RoundEntry = { kind: 'round'; id: string; round: number; loop: string };
+type RoundEntry = {
+  kind: 'round';
+  id: string;
+  round: number;
+  loop: string;
+  /** The map item the loop ran for, when each item repeats on its own. */
+  item?: string;
+};
 export type StoryEntry =
   | RoundEntry
   /** This run picked up where an earlier one paused. */
@@ -55,6 +64,8 @@ export type StoryEntry =
       state: NodeState;
       /** What kept several steps together: a parallel group or one pass over a map. */
       group?: string;
+      /** The round heading this work ran under, when it ran inside a loop. */
+      round?: string;
       steps: StoryStep[];
     };
 export type PendingHandoff = 'Queued' | 'Continuing';
@@ -65,8 +76,9 @@ type Execution = StoryStep & {
   /**
    * Innermost enclosing loop and its round, which places round dividers. `scope` is the loop's own
    * map position and outer rounds: each map item and each outer round counts its rounds afresh.
+   * `item` names the map item the loop itself ran for; items of a map inside the loop are not it.
    */
-  round?: { loop: string; number: number; scope: string };
+  round?: { loop: string; number: number; scope: string; item?: string };
   /**
    * Innermost par or map whose members run side by side, keyed by its map position and pass;
    * `lane` is the member's item of that map.
@@ -103,6 +115,7 @@ export function projectStory(
       kind: 'work',
       id,
       state: worst(steps.map((step) => step.state)),
+      ...(round ? { round: round.id } : {}),
       group:
         steps.length > 1 && container
           ? container.kind === 'map'
@@ -125,6 +138,7 @@ export function projectStory(
         id: `round:${key}:${entries.length}`,
         round: execution.round.number,
         loop: humanize(execution.round.loop),
+        item: execution.round.item,
       };
       if (round) entries.push(round);
     }
@@ -305,7 +319,7 @@ function collectAttempts(
       return {
         node: latest.node,
         label: humanize(latest.node),
-        item: itemLabel(ancestors, latest.mapIndices),
+        item: itemLabel(ancestors, latest.mapIndices, itemValue(document, latest)),
         invocation: attempts[0].id,
         state: latest.state,
         decision: executionDecision(latest),
@@ -316,7 +330,10 @@ function collectAttempts(
         attempts,
         durationMs: duration(attempts, latest, at),
         start: Math.min(...attempts.map((invocation) => invocation.start)),
-        round: loop && recordedRound(ancestors, loop, latest, controls),
+        round: loop && {
+          ...recordedRound(ancestors, loop, latest, controls)!,
+          item: loopItem(document, ancestors, loop, latest),
+        },
         together: concurrent && {
           // One pass over the group, as recorded; a member's own visit count stands in without one.
           key: JSON.stringify([
@@ -339,6 +356,15 @@ function collectAttempts(
 function stepLine(invocation: Invocation): string | undefined {
   const said = firstProse(invocation.outcome?.diagnostic) ?? firstProse(invocation.outcome?.output);
   if (said) return plainLine(said);
+  // A step that has returned without words of its own is not summed up by its last command:
+  // only what it said last stands in. A step still working shows the latest thing it did or
+  // said, named as a reader would: "Running npm test".
+  if (invocation.outcome) {
+    const closing = lastMessage(invocation.logs);
+    return closing === undefined ? undefined : plainLine(closing);
+  }
+  const doing = latestActivity(invocation.logs);
+  if (doing) return plainLine(doing);
   const printed = invocation.logs.at(-1)?.text;
   return printed === undefined ? undefined : plainLine(readRecordedResult(printed).message);
 }
@@ -375,22 +401,89 @@ function mapPrefix(ancestors: GraphNode[], group: GraphNode, invocation: Invocat
   return invocation.mapIndices.slice(0, depth);
 }
 
-function itemLabel(ancestors: GraphNode[], mapIndices: number[]) {
+/** The map item a loop ran for: the step's own item when no map sits between the two. */
+function loopItem(
+  document: Document,
+  ancestors: GraphNode[],
+  loop: GraphNode,
+  invocation: Invocation
+): string | undefined {
+  const outer = mapPrefix(ancestors, loop, invocation);
+  return outer.length === invocation.mapIndices.length
+    ? itemLabel(ancestors, outer, itemValue(document, invocation))
+    : itemLabel(ancestors.slice(0, ancestors.indexOf(loop)), outer);
+}
+
+function itemLabel(ancestors: GraphNode[], mapIndices: number[], value?: string) {
   if (!mapIndices.length) return undefined;
   const maps = ancestors.filter((node) => node.kind === 'map');
-  return mapIndices
+  const position = mapIndices
     .map((index, level) =>
       maps.length > 1
         ? `${humanize(maps[level]?.name ?? 'item')} ${index + 1}`
         : `Item ${index + 1}`
     )
     .join(' · ');
+  return value ? `${position} · ${value}` : position;
+}
+
+/**
+ * What names the item a step worked on: the first short value the step read from its map item,
+ * so a row says "Item 2 · south" rather than only its position.
+ */
+function itemValue(document: Document, invocation: Invocation): string | undefined {
+  const node = pathTo(document.graph.root, invocation.node).at(-1);
+  const input = invocation.input;
+  if (!node || !input || typeof input !== 'object') return undefined;
+  for (const binding of Array.isArray(node.inputBindings) ? node.inputBindings : []) {
+    if (binding?.value?.source !== 'item' || !Array.isArray(binding.target)) continue;
+    const value = binding.target.reduce(
+      (current: unknown, key: string) =>
+        current && typeof current === 'object'
+          ? (current as Record<string, unknown>)[key]
+          : undefined,
+      input
+    );
+    if ((typeof value === 'string' || typeof value === 'number') && String(value).length <= 48)
+      return String(value);
+  }
+  return undefined;
 }
 
 function worst(states: NodeState[]): NodeState {
   for (const state of ['running', 'failed', 'suspended', 'skipped'] as const)
     if (states.includes(state)) return state;
   return states.length ? 'succeeded' : 'idle';
+}
+
+/**
+ * Loops that ran out of rounds although the graph gives them a way to end sooner, a condition to
+ * repeat until or a step inside that completes the run: what to say after their round count. A
+ * loop that simply repeats a set number of times always ends at its limit, so it says nothing.
+ */
+function loopLimits(root: GraphNode, controls: readonly ControlVisit[]): Map<string, string> {
+  const ended = new Map<string, { visits: Set<string>; atLimit: Set<string> }>();
+  for (const visit of controls) {
+    if (visit.detail !== 'converged' && visit.detail !== 'exhausted') continue;
+    const loop = findNode(root, visit.node);
+    if (loop?.kind !== 'loop') continue;
+    if (!endsEarly(loop)) continue;
+    const counts = ended.get(loop.name) ?? { visits: new Set(), atLimit: new Set() };
+    const key = JSON.stringify([visit.mapIndices, visit.visit]);
+    counts.visits.add(key);
+    if (visit.detail === 'exhausted') counts.atLimit.add(key);
+    ended.set(loop.name, counts);
+  }
+  return new Map(
+    [...ended]
+      .filter(([, counts]) => counts.atLimit.size > 0)
+      .map(([loop, { visits, atLimit }]) => [
+        loop,
+        visits.size === 1
+          ? ', limit reached'
+          : `, limit reached ${atLimit.size} of ${visits.size} times`,
+      ])
+  );
 }
 
 /**
@@ -419,6 +512,8 @@ export function projectOutcome(
     if (round) rounds.set(round.loop, Math.max(rounds.get(round.loop) ?? 0, round.number));
   const retried = executions.filter((execution) => execution.attempts.length > 1).length;
   const failed = executions.filter((execution) => execution.state === 'failed').length;
+  // A run can complete although a loop never got what it was repeating for: say so beside it.
+  const limits = loopLimits(document.graph.root, controls);
   const running = executions.filter((execution) => execution.state === 'running');
   const asking = executions.find(
     (execution) =>
@@ -430,7 +525,7 @@ export function projectOutcome(
     executions.length ? `${executions.length} ${executions.length === 1 ? 'step' : 'steps'}` : '',
     ...[...rounds].map(
       ([loop, count]) =>
-        `${count} ${count === 1 ? 'round' : 'rounds'} of ${humanize(loop).toLowerCase()}`
+        `${count} ${count === 1 ? 'round' : 'rounds'} of ${humanize(loop).toLowerCase()}${limits.get(loop) ?? ''}`
     ),
     retried ? `${retried} retried` : '',
     failed ? `${failed} failed` : '',

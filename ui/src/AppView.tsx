@@ -37,12 +37,17 @@ import {
   removeNode,
   reorder,
   replaceNode,
+  type Document as Profile,
   type GraphNode,
 } from './domain';
 import { AppHeader } from './AppHeader';
 import { StandaloneRuns } from './StandaloneRuns';
 import { DefaultsPage } from './DefaultsPage';
 import type { AppModel } from './App';
+import { actionDescriptions, activityDescription, templateDescription } from './activity-guide';
+import { problemPlace, problemText, type GraphProblems } from './graph-problems';
+import { nodeTitle } from './workflow-projection';
+import { callFields } from './profile-calls';
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 export function AppView({ model }: { model: AppModel }) {
@@ -258,6 +263,13 @@ function AppDialogs({ model }: { model: AppModel }) {
                     </option>
                   ))}
                 </select>
+                <small aria-live="polite">
+                  {templateDescription(
+                    template === 'blank'
+                      ? undefined
+                      : bootstrap?.templates.find((t) => (t.id ?? t.name) === template)
+                  )}
+                </small>
               </Field>
               <div className="modal-actions">
                 <button type="button" className="button" onClick={closeModal}>
@@ -309,14 +321,16 @@ function AppDialogs({ model }: { model: AppModel }) {
 }
 
 function SavedProfileOptions({ names }: { names: readonly string[] }) {
-  return names.length > 0 && (
-    <optgroup label="Saved profiles">
-      {names.map((name) => (
-        <option key={name} value={`profile:${name}`}>
-          {name}
-        </option>
-      ))}
-    </optgroup>
+  return (
+    names.length > 0 && (
+      <optgroup label="Saved profiles">
+        {names.map((name) => (
+          <option key={name} value={`profile:${name}`}>
+            {name}
+          </option>
+        ))}
+      </optgroup>
+    )
   );
 }
 
@@ -333,6 +347,7 @@ function WorkflowActionContent({ model }: { model: AppModel }) {
     setModalError,
     modalError,
     applyWorkflowAction,
+    setWorkflowAction,
     busy,
     closeModal,
   } = model;
@@ -345,6 +360,29 @@ function WorkflowActionContent({ model }: { model: AppModel }) {
             applyWorkflowAction();
           }}
         >
+          {['repeat', 'review'].includes(workflowAction.kind) &&
+            doc &&
+            findNode(doc.graph.root, workflowAction.owner)?.kind === 'step' && (
+              <Field label="Repeat">
+                <select
+                  value={workflowAction.kind}
+                  onChange={(event) =>
+                    setWorkflowAction({
+                      ...workflowAction,
+                      kind: event.target.value as 'repeat' | 'review',
+                    })
+                  }
+                >
+                  <option value="repeat">A set number of times, or until an outcome</option>
+                  <option value="review">Until a reviewer approves</option>
+                </select>
+              </Field>
+            )}
+          {['parallel', 'repeat', 'review'].includes(workflowAction.kind) && (
+            <p className="body-description">
+              {actionDescriptions[workflowAction.kind as 'parallel' | 'repeat' | 'review']}
+            </p>
+          )}
           {!['parallel', 'repeat', 'review'].includes(workflowAction.kind) && (
             <Field label="Activity type">
               <select value={bodyKind} onChange={(event) => setBodyKind(event.target.value)}>
@@ -369,13 +407,19 @@ function WorkflowActionContent({ model }: { model: AppModel }) {
                   ))}
                 <SavedProfileOptions names={model.profileNames} />
                 {bootstrap?.workers
-                  ?.filter((w) => ['git_delivery', 'comment_delivery'].includes(w.runtimeKind))
+                  ?.filter((w) =>
+                    ['git_delivery', 'comment_delivery', 'request'].includes(w.runtimeKind)
+                  )
                   .map((w) => (
                     <option key={w.id} value={`worker:${w.id}`}>
                       {w.label}
                     </option>
                   ))}
               </select>
+              <small aria-live="polite">
+                {activityDescription(bodyKind, bootstrap?.workers) ??
+                  actionDescriptions[workflowAction.kind === 'next' ? 'next' : 'add']}
+              </small>
             </Field>
           )}
           {workflowAction.kind === 'parallel' &&
@@ -686,18 +730,67 @@ function JsonContent({ model }: { model: AppModel }) {
   );
 }
 
+/** Every problem the graph check found, each at the step it is about. A click opens that step. */
+function ProblemList({
+  found,
+  document,
+  open,
+}: {
+  found: GraphProblems;
+  document: Profile;
+  open: (name: string) => void;
+}) {
+  return (
+    <ul className="problem-list">
+      {found.problems.map((problem, index) => {
+        const place = problemPlace(document, problem);
+        const said = [...problem.trail, problem.part].filter(Boolean).join(' / ');
+        return (
+          <li key={index} title={said ? `${said}: ${problem.message}` : problem.message}>
+            {place ? (
+              <button className="text-button" onClick={() => open(place.name)}>
+                {place.title}
+              </button>
+            ) : (
+              problem.node && <strong>{nodeTitle(problem.node)}</strong>
+            )}
+            {!!place?.inside.length && <small>in {place.inside.join(' › ')}</small>}
+            <span>{problemText(problem)}</span>
+          </li>
+        );
+      })}
+      {found.more > 0 && (
+        <li>
+          <small>
+            {found.more} more {found.more === 1 ? 'problem' : 'problems'}. They show up here once
+            this one is fixed.
+          </small>
+        </li>
+      )}
+    </ul>
+  );
+}
+
 function ValidationDetail({
   validation,
+  document,
+  open,
   openRuntime,
   dismiss,
 }: {
-  validation: { message?: string; field?: string };
+  validation: { message?: string; field?: string; problems?: GraphProblems };
+  document: Profile;
+  open: (name: string) => void;
   openRuntime: () => void;
   dismiss: () => void;
 }) {
   return (
     <div className="validation-detail" role="alert">
-      <span>{validation.message}</span>
+      {validation.problems ? (
+        <ProblemList found={validation.problems} document={document} open={open} />
+      ) : (
+        <span>{validation.message}</span>
+      )}
       {validation.field?.startsWith('runtime') && (
         <button className="text-button" onClick={openRuntime}>
           Open runtime settings
@@ -760,7 +853,17 @@ function ProfileWorkspace({ model }: { model: AppModel }) {
     notice,
     error,
     setError,
+    calls,
+    savedCalls,
+    openedCalls,
+    openCall,
+    closeCall,
+    supplyCall,
   } = model;
+  // A step shown from inside a saved profile is inspected in that profile, where it lives.
+  const inner = calls?.inside.get(selected);
+  const innerPath = inner ? pathTo(inner.document.graph.root, inner.name) : [];
+  const frozen = () => undefined;
   const historyControls = (
     <>
       <div className="history-actions">
@@ -832,7 +935,13 @@ function ProfileWorkspace({ model }: { model: AppModel }) {
           <div className={`editor-body ${inspector ? '' : 'inspector-closed'}`}>
             <ReactFlowProvider>
               <WorkflowCanvas
-                document={doc}
+                document={calls?.document ?? doc}
+                locked={calls?.inside}
+                callFields={(call) =>
+                  callFields(calls?.document ?? doc, call, savedCalls[call.profile])
+                }
+                openCall={openCall}
+                closeCall={closeCall}
                 toolbarStart={host ? historyControls : undefined}
                 selected={selected}
                 positions={positions}
@@ -870,11 +979,24 @@ function ProfileWorkspace({ model }: { model: AppModel }) {
             {inspector && (
               <Inspector
                 key={`${documentGeneration.current}:${inspectorReset}`}
-                document={doc}
-                node={node}
-                parent={parent}
-                edit={apply}
-                updateNode={editNode}
+                document={inner ? inner.document : doc}
+                node={inner ? innerPath.at(-1) : node}
+                parent={inner ? innerPath.at(-2) : parent}
+                edit={inner ? frozen : apply}
+                updateNode={inner ? frozen : editNode}
+                locked={inner && { profile: inner.profile }}
+                call={
+                  // Nothing is said about a saved profile while it is still being read.
+                  node?.kind === 'profile' && Object.hasOwn(savedCalls, node.profile)
+                    ? {
+                        fields: callFields(doc, node, savedCalls[node.profile]),
+                        opened: openedCalls.has(node.name),
+                        toggle: () =>
+                          openedCalls.has(node.name) ? closeCall(node.name) : openCall(node.name),
+                        supply: () => supplyCall(node.name),
+                      }
+                    : undefined
+                }
                 openJson={openJson}
                 openRuntime={() => openRuntime()}
                 recentModels={savedModels}
@@ -904,7 +1026,9 @@ function ProfileWorkspace({ model }: { model: AppModel }) {
                 profileNames={model.profileNames}
                 replaceBody={bodyDialog}
                 wrapBody={wrap}
-                selectNode={reveal}
+                selectNode={
+                  inner ? (name) => reveal(selected.slice(0, -inner.name.length) + name) : reveal
+                }
                 addOtherwise={(name) => {
                   setBodyParent(name);
                   setBodyKind('step');
@@ -944,6 +1068,8 @@ function ProfileWorkspace({ model }: { model: AppModel }) {
           {issues && validation.message && (
             <ValidationDetail
               validation={validation}
+              document={doc}
+              open={reveal}
               openRuntime={() => openRuntime()}
               dismiss={() => setIssues(false)}
             />

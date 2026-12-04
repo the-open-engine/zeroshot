@@ -1,0 +1,129 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { collectionHints, inputHints } from './data-guidance';
+import type { Document, GraphNode } from './domain';
+
+const text = { kind: 'string' };
+const field = (type: unknown) => ({ type, required: true });
+const record = (fields: Record<string, unknown>) => ({ kind: 'record', fields });
+
+/** A run over `tickets`, each handled by one step inside a "For each item" group. */
+function profile(
+  items: unknown,
+  bindings: unknown[],
+  over: unknown = { source: 'state', path: ['tickets'] }
+) {
+  const state = record({ tickets: field({ kind: 'array', items }), tone: field(text) });
+  const drafter: GraphNode = {
+    kind: 'step',
+    name: 'drafter',
+    worker: 'agent.drafter@1',
+    instructions: 'Reply to the ticket.',
+    input: record(
+      Object.fromEntries((bindings as any[]).map((binding) => [binding.target[0], field(text)]))
+    ),
+    output: record({ reply: field(text) }),
+    inputBindings: bindings,
+    writeBindings: [],
+  } as GraphNode;
+  const map = {
+    kind: 'map',
+    name: 'each_ticket',
+    state,
+    ...(over ? { over } : {}),
+    maxItems: 4,
+    body: { kind: 'seq', name: 'each_ticket_body', state, children: [drafter] },
+  } as unknown as GraphNode;
+  const document = {
+    name: 'tickets',
+    graph: {
+      initialInput: state,
+      root: { kind: 'seq', name: 'run', state, children: [map] },
+    },
+    runtime: { harness: 'h', provider: 'p', nodes: { drafter: { kind: 'agent', model: 'm' } } },
+  } as unknown as Document;
+  return { document, map, drafter };
+}
+
+test('a list of plain values cannot hand its item to a step, and the hint says where to fix it', () => {
+  const { document, map, drafter } = profile(text, [
+    { target: ['ticket'], value: { source: 'state', path: ['tickets'] } },
+  ]);
+  const hints = inputHints(document, drafter);
+  assert.equal(hints.length, 2);
+  assert.equal(hints[0].tone, 'warning');
+  assert.match(hints[0].text, /Each item of this list is a text value/);
+  assert.deepEqual(hints[0].go, { node: 'run', label: 'Open run inputs' });
+  // The input that looks like "the ticket" is the whole list: said on that input.
+  assert.deepEqual(
+    { field: hints[1].field, tone: hints[1].tone },
+    { field: 'ticket', tone: 'warning' }
+  );
+  assert.match(hints[1].text, /whole list/);
+  assert.match(collectionHints(document, map)[0].text, /Each item of this list is a text value/);
+});
+
+test('items with named fields are readable; a step that reads none of them is told so', () => {
+  const items = record({ file: field(text) });
+  const unread = profile(items, [{ target: ['tone'], value: { source: 'state', path: ['tone'] } }]);
+  assert.deepEqual(
+    inputHints(unread.document, unread.drafter).map((hint) => hint.tone),
+    ['note']
+  );
+  assert.match(inputHints(unread.document, unread.drafter)[0].text, /reads nothing from the item/);
+  const read = profile(items, [{ target: ['file'], value: { source: 'item', path: ['file'] } }]);
+  assert.deepEqual(inputHints(read.document, read.drafter), []);
+  assert.deepEqual(collectionHints(read.document, read.map), []);
+});
+
+test('a group without a list sends the author to choose one first', () => {
+  const { document, map, drafter } = profile(text, [], null);
+  assert.match(collectionHints(document, map)[0].text, /Choose the list to work through/);
+  const [hint] = inputHints(document, drafter);
+  assert.deepEqual(hint.go, { node: 'each_ticket', label: 'Open each ticket' });
+});
+
+test('a step outside any group that receives nothing is pointed at its inputs', () => {
+  const state = record({ task: field(text) });
+  const worker = {
+    kind: 'step',
+    name: 'worker',
+    worker: 'agent.worker@1',
+    instructions: 'Do it.',
+    input: record({}),
+    output: record({}),
+    inputBindings: [],
+    writeBindings: [],
+  } as unknown as GraphNode;
+  const document = {
+    name: 'one',
+    graph: { initialInput: state, root: { kind: 'seq', name: 'run', state, children: [worker] } },
+    runtime: { harness: 'h', provider: 'p', nodes: { worker: { kind: 'agent', model: 'm' } } },
+  } as unknown as Document;
+  assert.match(inputHints(document, worker)[0].text, /receives nothing yet/);
+  worker.input = record({ task: field(text) });
+  worker.inputBindings = [{ target: ['task'], value: { source: 'state', path: ['task'] } }];
+  assert.deepEqual(inputHints(document, worker), []);
+});
+
+test('with no run inputs and no earlier step, the hint leads to where a run is given something', () => {
+  const state = { kind: 'record', fields: {} };
+  const worker = {
+    kind: 'step',
+    name: 'worker',
+    worker: 'agent.worker@1',
+    instructions: 'Do it.',
+    input: { kind: 'record', fields: {} },
+    output: { kind: 'record', fields: {} },
+    inputBindings: [],
+    writeBindings: [],
+  } as unknown as GraphNode;
+  const document = {
+    name: 'empty',
+    graph: { initialInput: state, root: { kind: 'seq', name: 'run', state, children: [worker] } },
+    runtime: { harness: 'h', provider: 'p', nodes: { worker: { kind: 'agent', model: 'm' } } },
+  } as unknown as Document;
+  const [hint] = inputHints(document, worker);
+  assert.match(hint.text, /nothing to receive yet/);
+  assert.deepEqual(hint.go, { node: 'run', label: 'Open run inputs' });
+});

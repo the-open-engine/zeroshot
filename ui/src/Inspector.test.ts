@@ -168,7 +168,7 @@ test('run outputs include a success reached inside a parallel branch', async (t)
   const before = structuredClone(document);
   const html = renderToStaticMarkup(createElement(Inspector, props(document, 'run')));
   assert.match(html, /aria-label="Run outputs"/);
-  assert.match(html, /report: string/);
+  assert.match(html, /early result · returns report/);
   assert.deepEqual(document, before);
 });
 

@@ -1107,9 +1107,77 @@ h2 {
   background: var(--rust);
 }
 .validation-detail > span,
+.validation-detail > .problem-list,
 .error-banner > span {
   flex: 1;
   overflow-wrap: anywhere;
+}
+.problem-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.problem-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+.problem-list .text-button,
+.problem-list strong {
+  padding: 0;
+  font-size: inherit;
+  font-weight: 600;
+}
+/* A saved profile as the step that runs it sees it. */
+.call-fields {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+.call-fields li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 10px;
+  align-items: baseline;
+  padding: 5px 0;
+}
+.call-fields li + li {
+  border-top: 1px solid var(--hairline);
+}
+.call-fields span {
+  overflow-wrap: anywhere;
+}
+.call-fields small {
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+.call-fields small.needs-value {
+  color: var(--rust);
+}
+.call-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 0;
+  border-top: 1px solid var(--hairline);
+}
+.call-locked {
+  margin: 0 0 18px;
+  padding: 12px 14px;
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  background: var(--subtle-hover);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.problem-list small {
+  color: var(--ink-muted);
+  font-size: 12px;
 }
 .validation-detail > svg,
 .error-banner > svg {
@@ -1508,4 +1576,85 @@ h2 {
 .published-file button {
   margin-inline-end: 0.5rem;
   margin-block-start: 0.5rem;
+}
+
+/* A step's settings sit folded under what it does, gets and returns: a title on the paper with
+   the current choice beside it, like the sections of a run's step record. */
+.inspector-settings {
+  border-top: 1px solid var(--hairline);
+  margin-bottom: 4px;
+}
+.inspector-settings > summary {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  padding: 13px 0;
+  cursor: pointer;
+  list-style: none;
+  font-size: 13px;
+  font-weight: 500;
+}
+.inspector-settings > summary::-webkit-details-marker {
+  display: none;
+}
+.inspector-settings > summary > svg {
+  flex-shrink: 0;
+  align-self: center;
+  color: var(--ink-muted);
+  transition: transform 0.12s ease;
+}
+.inspector-settings[open] > summary > svg {
+  transform: rotate(90deg);
+}
+.inspector-settings > summary > small {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--ink-muted);
+}
+.inspector-settings-body {
+  padding: 4px 0 2px;
+}
+.access-control {
+  margin-bottom: 19px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.access-control .access-label {
+  display: block;
+  font-size: 14px;
+  font-weight: 450;
+  margin-bottom: 4px;
+}
+.access-control p {
+  margin: 0 0 2px;
+  color: var(--ink-secondary);
+}
+.access-control .text-button {
+  font-size: 13px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* A named tool on the canvas toolbar: quieter than Add activity, which stays the one main action. */
+.button.compact.quiet-tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: transparent;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+.button.compact.quiet-tool:hover,
+.button.compact.quiet-tool[aria-pressed='true'] {
+  color: var(--ink);
+  background: var(--surface);
+}
+@container canvas (max-width: 760px) {
+  .canvas-start .quiet-tool {
+    display: none;
+  }
 }

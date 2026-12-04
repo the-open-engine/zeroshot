@@ -820,3 +820,87 @@ test('one recorded parallel pass stays together when a member skipped earlier ro
     '  Lint | Fuzz',
   ]);
 });
+
+test('a loop that ran out of rounds says so beside its count, whatever it was repeating for', () => {
+  const until = {
+    kind: 'in',
+    value: { name: 'probe', source: 'signal', field: 'state' },
+    labels: ['ready'],
+  };
+  const doc = document(
+    seq('run', map('hosts', { ...loop('poll', step('probe')), until }), loop('twice', step('tidy')))
+  );
+  const [busy, stillBusy, ready] = ['probe', 'probe', 'probe'].map((node) => ref(node));
+  const [tidy, tidyAgain] = ['tidy', 'tidy'].map((node) => ref(node));
+  const history = [
+    start(busy, 1, [0]),
+    signal(busy, 'state', 'busy'),
+    start(stillBusy, 1, [0]),
+    signal(stillBusy, 'state', 'busy'),
+    start(ready, 1, [1]),
+    signal(ready, 'state', 'ready'),
+    start(tidy),
+    complete(tidy),
+    start(tidyAgain),
+    complete(tidyAgain),
+  ].map((event, index) => ({ cursor: `v2:${index + 1}`, event }));
+  const { invocations, terminal } = projectHistory(doc, history, history.length - 1);
+  const ended = (node: string, mapIndices: number[], detail: string) => ({
+    cursor: 'v2:10',
+    node,
+    mapIndices,
+    visitId: JSON.stringify([node, mapIndices]),
+    state: 'completed' as const,
+    detail,
+    start: 0,
+    updated: 0,
+    visit: 1,
+  });
+  const facts = (controls: ReturnType<typeof ended>[]) =>
+    projectOutcome(doc, invocations, terminal, false, {}, undefined, controls).facts;
+  // One host never became ready; the loop that repeats a set number of times just ran them all.
+  assert.deepEqual(
+    facts([
+      ended('poll', [0], 'exhausted'),
+      ended('poll', [1], 'converged'),
+      ended('twice', [], 'exhausted'),
+    ]),
+    ['5 steps', '2 rounds of poll, limit reached 1 of 2 times', '2 rounds of twice']
+  );
+  assert.deepEqual(facts([ended('poll', [0], 'exhausted')]).slice(1, 2), [
+    '2 rounds of poll, limit reached',
+  ]);
+  assert.deepEqual(facts([ended('poll', [0], 'converged')]).slice(1, 2), ['2 rounds of poll']);
+});
+
+test('a round names an item only when the loop itself ran for that item', () => {
+  const rounds = (entries: StoryEntry[]) =>
+    entries.flatMap((entry) =>
+      entry.kind === 'round' ? [`${entry.round}${entry.item ? ` · ${entry.item}` : ''}`] : []
+    );
+  // Each item repeats on its own: the round is that item's.
+  const perItem = document(seq('run', map('suites', loop('rounds', step('fix'), step('check')))));
+  const [fix0, fix1] = ['fix', 'fix'].map((node) => ref(node));
+  assert.deepEqual(
+    rounds(
+      story(perItem, [start(fix0, 1, [0]), complete(fix0), start(fix1, 1, [1]), complete(fix1)])
+        .entries
+    ),
+    ['1 · Item 1', '1 · Item 2']
+  );
+  // One round covers every item: it is nobody's in particular.
+  const perRound = document(seq('run', loop('passes', map('files', step('tidy'))), step('sum')));
+  const [tidy0, tidy1, sum] = ['tidy', 'tidy', 'sum'].map((node) => ref(node));
+  const { entries } = story(perRound, [
+    start(tidy0, 1, [0]),
+    start(tidy1, 1, [1]),
+    complete(tidy0),
+    complete(tidy1),
+    start(sum),
+    complete(sum),
+  ]);
+  assert.deepEqual(rounds(entries), ['1']);
+  // The step after the loop ran in no round.
+  const last = entries.at(-1)!;
+  assert.ok(last.kind === 'work' && last.round === undefined && last.steps[0].node === 'sum');
+});

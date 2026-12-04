@@ -40,6 +40,7 @@ impl From<HistoryError> for ApiError {
             status: StatusCode::from_u16(error.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
             code: error.code.as_str(),
             message: error.message,
+            diagnostics: Vec::new(),
         }
     }
 }
@@ -607,6 +608,7 @@ fn remote_problem(status: StatusCode, body: &[u8]) -> ApiError {
         status,
         code: code.as_str(),
         message: problem.message().to_owned(),
+        diagnostics: Vec::new(),
     }
 }
 
@@ -785,6 +787,7 @@ fn incompatible() -> ApiError {
         status: StatusCode::BAD_GATEWAY,
         code: HistoryProblemCode::HistoryIncompatible.as_str(),
         message: "The target does not provide compatible run history.".to_owned(),
+        diagnostics: Vec::new(),
     }
 }
 fn runtime_unavailable() -> ApiError {

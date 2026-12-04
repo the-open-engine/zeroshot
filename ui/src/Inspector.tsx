@@ -1,6 +1,7 @@
 import { activityLabel } from './node-presentation';
 import { DecisionControls } from './DecisionControls';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { CalledProfile, LockedNotice, type CallControls } from './CalledProfile';
 import { Field } from './Field';
 import { InspectorPanel } from './InspectorPanel';
 import { InspectorHeader } from './InspectorHeader';
@@ -23,11 +24,14 @@ import { WorkerControl } from './WorkerControl';
 import { isDeliveryKind, type WorkerOption } from './workers';
 import { GuardEditor } from './GuardEditor';
 import { reviewSources } from './simple-controls';
+import { LoopStopField } from './LoopStopField';
+import { endsEarly } from './guards';
 import { ModelPicker } from './ModelPicker';
 import { modelGroups } from './models';
 import { effectiveLane } from './runtime-readiness';
 import { usePendingText } from './pending-edits';
 import { NodeDataEditor } from './NodeDataEditor';
+import { nodeInputRows } from './node-data';
 import { OutcomeSettings } from './OutcomeSettings';
 import { PublicationsEditor } from './PublicationsEditor';
 import { analyzeWorkflowOutcomes } from './workflow-outcomes';
@@ -52,7 +56,21 @@ export type InspectorProps = {
   wrapBody: (name: string) => void;
   selectNode: (name: string) => void;
   addOtherwise: (name: string) => void;
+  /** For a step that runs a saved profile: what the profile takes and returns, and its actions. */
+  call?: CallControls;
+  /** For a step shown from inside a saved profile: every setting is read-only. */
+  locked?: { profile: string };
 };
+/** Settings that are looked at, not changed, when the step belongs to a saved profile. */
+function Lockable({ locked, children }: { locked: boolean; children: ReactNode }) {
+  return locked ? (
+    <fieldset disabled className="node-data-fields">
+      {children}
+    </fieldset>
+  ) : (
+    <>{children}</>
+  );
+}
 /** What the inspector calls the selected node: the run itself, a delivery, or its kind of work. */
 function inspectorTitle(doc: Document, node: GraphNode | undefined, bindingKind?: string): string {
   if (!node) return 'Nothing selected';
@@ -62,6 +80,9 @@ function inspectorTitle(doc: Document, node: GraphNode | undefined, bindingKind?
   if (node.kind === 'choice') return 'Decision';
   if (node.kind === 'succeed') return 'Run result';
   if (node.kind === 'fail') return 'Stop outcome';
+  if (node.kind === 'map') return 'For each item';
+  if (node.kind === 'loop') return 'Repeat';
+  if (node.kind === 'par') return 'In parallel';
   return activityLabel(node.kind, bindingKind, node.worker);
 }
 
@@ -74,6 +95,9 @@ export function Inspector(p: InspectorProps) {
   }, [node?.name]);
   const binding = node ? bindingFor(doc.runtime, node.name) : undefined;
   const delivery = isDeliveryKind(binding?.kind);
+  // An agent's step is edited in reading order: what it should do, what it gets, what it returns.
+  // How it runs (worker, model, limits) is folded under that. Other workers keep their own order.
+  const agentStep = !!node && executable(node) && binding?.kind === 'agent';
   const foldedFailures = new Set(
     analyzeWorkflowOutcomes(doc)
       .policies.filter((policy) => policy.choiceName === node?.name)
@@ -95,12 +119,18 @@ export function Inspector(p: InspectorProps) {
             />
           )
         }
-        title={inspectorTitle(doc, node, binding?.kind)}
+        title={agentStep ? stepTitle(node!.name) : inspectorTitle(doc, node, binding?.kind)}
+        kind={
+          agentStep && stepTitle(node!.name) !== inspectorTitle(doc, node, binding?.kind)
+            ? inspectorTitle(doc, node, binding?.kind)
+            : undefined
+        }
         close={p.close}
       />
       <div className="inspector-scroll" ref={scroll}>
+        {p.locked && node && <LockedNotice profile={p.locked.profile} />}
         {node ? (
-          <>
+          <Lockable locked={!!p.locked}>
             <NameField
               key={node.name}
               name={node.name}
@@ -164,18 +194,31 @@ export function Inspector(p: InspectorProps) {
                 )}
               </div>
             )}
-            <ActivitySettings
-              p={p}
-              node={node}
-              binding={binding}
-              delivery={delivery}
-              graphChange={graphChange}
-            />
+            {!agentStep && <WorkerSettings p={p} node={node} binding={binding} />}
+            {/* A question to a person has no instructions: the person is shown its "text" input. */}
+            {executable(node) &&
+              !delivery &&
+              !['script', 'request'].includes(binding?.kind ?? '') && (
+                <InstructionsField
+                  node={node}
+                  guided={agentStep}
+                  onChange={(value) => graphChange('instructions', value)}
+                />
+              )}
+            {!agentStep && (
+              <RunSettings
+                p={p}
+                node={node}
+                binding={binding}
+                delivery={delivery}
+                graphChange={graphChange}
+              />
+            )}
             {node.kind === 'loop' && (
               <div className="loop-reviewers">
                 {reviewSources(node).map((name) => (
                   <button key={name} className="group-open" onClick={() => p.selectNode(name)}>
-                    Review{' '}
+                    Decided by{' '}
                     <span>
                       {name.replaceAll('_', ' ')}
                       <ChevronRight size={14} />
@@ -189,9 +232,17 @@ export function Inspector(p: InspectorProps) {
                 key={`${node.name}-rounds`}
                 node={node.name}
                 field="maxIterations"
-                label={reviewSources(node).length ? 'Maximum attempts' : 'Rounds'}
+                label={endsEarly(node) ? 'Rounds at most' : 'Rounds'}
                 value={node.maxIterations}
                 onChange={(value) => graphChange('maxIterations', value)}
+              />
+            )}
+            {node.kind === 'loop' && (
+              <LoopStopField
+                key={`${node.name}-stop`}
+                loop={node}
+                root={doc.graph.root}
+                onChange={(until) => graphChange('until', until)}
               />
             )}
             {node.kind === 'map' && (
@@ -219,6 +270,7 @@ export function Inspector(p: InspectorProps) {
                 </select>
               </Field>
             )}
+            {node.kind === 'profile' && p.call && <CalledProfile call={p.call} />}
             {node.kind === 'fail' && (
               <Field label="Failure reason">
                 <input
@@ -227,13 +279,6 @@ export function Inspector(p: InspectorProps) {
                 />
               </Field>
             )}
-            <OutcomeSettings
-              key={`${node.name}-outcomes`}
-              document={doc}
-              node={node}
-              edit={p.edit}
-              selectNode={p.selectNode}
-            />
             <NodeDataEditor
               key={`${node.name}-data`}
               document={doc}
@@ -242,6 +287,33 @@ export function Inspector(p: InspectorProps) {
               openJson={p.openJson}
               selectNode={p.selectNode}
             />
+            {/* The run itself reads in order too: what it is given, then what it returns. */}
+            <OutcomeSettings
+              key={`${node.name}-outcomes`}
+              document={doc}
+              node={node}
+              edit={p.edit}
+              selectNode={p.selectNode}
+            />
+            {agentStep && (
+              <details className="inspector-settings" open={!binding?.model}>
+                <summary>
+                  <ChevronRight size={14} aria-hidden="true" />
+                  Settings
+                  <small>{settingsSummary(node, binding)}</small>
+                </summary>
+                <div className="inspector-settings-body">
+                  <WorkerSettings p={p} node={node} binding={binding} />
+                  <RunSettings
+                    p={p}
+                    node={node}
+                    binding={binding}
+                    delivery={delivery}
+                    graphChange={graphChange}
+                  />
+                </div>
+              </details>
+            )}
             {(node.kind === 'succeed' ||
               (node.kind === 'verifier' && node.worker === REQUEST_WORKER)) && (
               <PublicationsEditor document={doc} node={node} onChange={p.updateNode} />
@@ -300,7 +372,7 @@ export function Inspector(p: InspectorProps) {
                   <Trash2 size={15} /> Remove node
                 </button>
               ))}
-          </>
+          </Lockable>
         ) : (
           <div className="inspector-empty">Select a node to edit its configuration.</div>
         )}
@@ -308,29 +380,36 @@ export function Inspector(p: InspectorProps) {
     </InspectorPanel>
   );
 }
-function ActivitySettings({
+/** "review_feedback" reads "Review feedback". */
+function stepTitle(name: string) {
+  const words = name.replaceAll('_', ' ').replaceAll('-', ' ');
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/** The folded settings in a few words: who runs the step and on which model. */
+function settingsSummary(node: GraphNode, binding: ReturnType<typeof bindingFor>) {
+  return [
+    node.kind === 'verifier' ? 'Read-only' : 'Can change files',
+    binding?.model || 'No model chosen',
+    binding?.effort ? `${binding.effort} reasoning` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+/** Who does the work, and whether it may change the workspace. */
+function WorkerSettings({
   p,
   node,
   binding,
-  delivery,
-  graphChange,
 }: {
   p: InspectorProps;
   node: GraphNode;
   binding: ReturnType<typeof bindingFor>;
-  delivery: boolean;
-  graphChange: (key: string, value: any) => void;
 }) {
   const doc = p.document;
-  const lane = effectiveLane(doc.runtime, binding);
   const [accessError, setAccessError] = useState('');
   useEffect(() => setAccessError(''), [node]);
-  const bindingChange = (key: string, value: any) => {
-    const next = clone(doc);
-    if (value === '') delete next.runtime.nodes[node.name][key];
-    else next.runtime.nodes[node.name][key] = value;
-    p.edit(next, `binding.${node.name}.${key}`);
-  };
   return (
     <>
       {executable(node) && (
@@ -343,7 +422,13 @@ function ActivitySettings({
         />
       )}
       {editableActivityRole(node, binding) && (
-        <div>
+        <div className="access-control">
+          <span className="access-label">Access</span>
+          <p>
+            {node.kind === 'step'
+              ? 'Can change files in the workspace. A Verifier is the read-only kind of step: it cannot change files, and it returns an outcome you name that decisions and loops act on.'
+              : 'Read-only: it cannot change files. It returns an outcome you name, such as accepted or rejected, or billing, shipping or other, that decisions and loops act on.'}
+          </p>
           <button
             type="button"
             className="text-button"
@@ -368,101 +453,148 @@ function ActivitySettings({
           )}
         </div>
       )}
-      {executable(node) && !delivery && (
+    </>
+  );
+}
+
+/**
+ * What the step should do. For an agent this leads the inspector, with the names of what the
+ * step receives beside it, because the instructions can only build on those.
+ */
+function InstructionsField({
+  node,
+  guided,
+  onChange,
+}: {
+  node: GraphNode;
+  guided: boolean;
+  onChange: (value: string) => void;
+}) {
+  const inputs = nodeInputRows(node).map((field) => field.name);
+  return (
+    <Field label="Instructions">
+      <textarea
+        rows={guided ? 11 : 7}
+        value={node.instructions ?? ''}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder="What should this agent do?"
+      />
+      {guided && (
+        <small className="instructions-hint">
+          {inputs.length
+            ? `It works from these instructions and its inputs: ${inputs.join(', ')}.`
+            : 'It works from these instructions alone until you give it inputs below.'}
+        </small>
+      )}
+    </Field>
+  );
+}
+
+function RunSettings({
+  p,
+  node,
+  binding,
+  delivery,
+  graphChange,
+}: {
+  p: InspectorProps;
+  node: GraphNode;
+  binding: ReturnType<typeof bindingFor>;
+  delivery: boolean;
+  graphChange: (key: string, value: any) => void;
+}) {
+  const doc = p.document;
+  const lane = effectiveLane(doc.runtime, binding);
+  const bindingChange = (key: string, value: any) => {
+    const next = clone(doc);
+    if (value === '') delete next.runtime.nodes[node.name][key];
+    else next.runtime.nodes[node.name][key] = value;
+    p.edit(next, `binding.${node.name}.${key}`);
+  };
+  if (!executable(node) || delivery) return null;
+  return (
+    <>
+      {binding?.kind === 'decision' && (
+        <DecisionControls node={node.name} binding={binding} onChange={bindingChange} />
+      )}
+      {binding?.kind === 'agent' && (
         <>
-          {binding?.kind !== 'script' && (
-            <Field label="Instructions">
-              <textarea
-                rows={7}
-                value={node.instructions ?? ''}
-                onChange={(e) => graphChange('instructions', e.target.value)}
-                placeholder="What should this agent do?"
-              />
-            </Field>
-          )}
-          {binding?.kind === 'decision' && (
-            <DecisionControls node={node.name} binding={binding} onChange={bindingChange} />
-          )}
-          {binding?.kind === 'agent' && (
-            <>
-              <ModelPicker
-                label="Model"
-                harness={lane.harness}
-                provider={lane.provider}
-                suggestions={modelGroups(
-                  doc.runtime,
-                  p.recentModels?.(lane.harness, lane.provider) ?? [],
-                  binding.model ?? '',
-                  lane
-                )}
-                value={binding.model ?? ''}
-                onChange={(value) => bindingChange('model', value)}
-                openRuntime={p.openRuntime}
-              />
-              <div className="field-row">
-                <Field label="Reasoning">
-                  <select
-                    value={binding.effort ?? ''}
-                    onChange={(e) => bindingChange('effort', e.target.value)}
-                  >
-                    <option value="">Default</option>
-                    {(p.schema?.$defs?.ReasoningEffort?.enum ?? []).map((v: string) => (
-                      <option key={v}>{v}</option>
-                    ))}
-                  </select>
-                </Field>
-                <Field label="Session">
-                  <select
-                    value={binding.sessionScope ?? 'execution'}
-                    onChange={(e) => bindingChange('sessionScope', e.target.value)}
-                  >
-                    <option value="execution">Per execution</option>
-                    <option value="node_instance">Per node</option>
-                  </select>
-                </Field>
-              </div>
-            </>
-          )}
-          <div className="field-row">
-            {node.kind === 'verifier' && editableActivityRole(node, binding) && (
-              <Field label="Attempts">
-                {[1, 2].includes(node.attempts) ? (
-                  <select
-                    value={node.attempts}
-                    onChange={(event) => graphChange('attempts', Number(event.target.value))}
-                  >
-                    <option value={1}>1</option>
-                    <option value={2}>2</option>
-                  </select>
-                ) : (
-                  <button
-                    className="text-button"
-                    aria-label="Attempts JSON"
-                    onClick={() => p.openJson(node.name)}
-                  >
-                    {String(node.attempts ?? 'JSON')} <Braces size={14} />
-                  </button>
-                )}
-              </Field>
+          <ModelPicker
+            label="Model"
+            harness={lane.harness}
+            provider={lane.provider}
+            suggestions={modelGroups(
+              doc.runtime,
+              p.recentModels?.(lane.harness, lane.provider) ?? [],
+              binding.model ?? '',
+              lane
             )}
-            <NumberField
-              key={`${node.name}-timeout`}
-              node={node.name}
-              field="timeoutMs"
-              label="Timeout (ms)"
-              value={node.timeoutMs}
-              optional
-              placeholder={node.worker === REQUEST_WORKER ? '7 days (604800000)' : 'No limit'}
-              onChange={(value) => {
-                const next = { ...node };
-                if (value === undefined) delete next.timeoutMs;
-                else next.timeoutMs = value;
-                p.updateNode(next);
-              }}
-            />
+            value={binding.model ?? ''}
+            onChange={(value) => bindingChange('model', value)}
+            openRuntime={p.openRuntime}
+          />
+          <div className="field-row">
+            <Field label="Reasoning">
+              <select
+                value={binding.effort ?? ''}
+                onChange={(e) => bindingChange('effort', e.target.value)}
+              >
+                <option value="">Default</option>
+                {(p.schema?.$defs?.ReasoningEffort?.enum ?? []).map((v: string) => (
+                  <option key={v}>{v}</option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Session">
+              <select
+                value={binding.sessionScope ?? 'execution'}
+                onChange={(e) => bindingChange('sessionScope', e.target.value)}
+              >
+                <option value="execution">Per execution</option>
+                <option value="node_instance">Per node</option>
+              </select>
+            </Field>
           </div>
         </>
       )}
+      <div className="field-row">
+        {node.kind === 'verifier' && editableActivityRole(node, binding) && (
+          <Field label="Attempts">
+            {[1, 2].includes(node.attempts) ? (
+              <select
+                value={node.attempts}
+                onChange={(event) => graphChange('attempts', Number(event.target.value))}
+              >
+                <option value={1}>1</option>
+                <option value={2}>2</option>
+              </select>
+            ) : (
+              <button
+                className="text-button"
+                aria-label="Attempts JSON"
+                onClick={() => p.openJson(node.name)}
+              >
+                {String(node.attempts ?? 'JSON')} <Braces size={14} />
+              </button>
+            )}
+          </Field>
+        )}
+        <NumberField
+          key={`${node.name}-timeout`}
+          node={node.name}
+          field="timeoutMs"
+          label="Timeout (ms)"
+          value={node.timeoutMs}
+          optional
+          placeholder={node.worker === REQUEST_WORKER ? '7 days (604800000)' : 'No limit'}
+          onChange={(value) => {
+            const next = { ...node };
+            if (value === undefined) delete next.timeoutMs;
+            else next.timeoutMs = value;
+            p.updateNode(next);
+          }}
+        />
+      </div>
     </>
   );
 }
