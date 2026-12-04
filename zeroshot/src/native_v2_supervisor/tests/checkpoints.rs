@@ -150,7 +150,7 @@ pub(super) fn completed_after(millis: u64) -> Behavior {
 #[tokio::test]
 async fn checkpoint_shutdown_stops_before_dispatch_and_preserves_a_latched_graph_failure() {
     use crate::native_v2_supervisor::checkpoints::fake_checkpoint_store;
-    for terminal_graph in [false, true] {
+    for (terminal_graph, capture_root) in [(false, false), (false, true), (true, false)] {
         let root = tempfile::tempdir().assert_value();
         let workspace = root.path().join("workspace");
         std::fs::create_dir(&workspace).assert_value();
@@ -172,6 +172,7 @@ async fn checkpoint_shutdown_stops_before_dispatch_and_preserves_a_latched_graph
             workspace,
             BTreeSet::new(),
         )
+        .with_root_capture_on_start(capture_root)
         .with_stop_request(Some(stopping));
         let supervisor = harness
             .supervisor

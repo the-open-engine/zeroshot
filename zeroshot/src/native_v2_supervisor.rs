@@ -389,7 +389,10 @@ impl NativeV2Supervisor {
                 .as_ref()
                 .filter(|s| s.capture_root_on_start())
             {
-                store.prepared_root(&stored.admitted).await?;
+                match store.prepared_root(&stored.admitted).await {
+                    Err(error) if error.was_stopped() => self.force_stop().await?,
+                    result => result?,
+                }
             }
         }
         if stored.snapshot.phase == RunPhase::Suspended {
