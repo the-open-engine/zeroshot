@@ -28,6 +28,7 @@ cargo test --locked --package openengine-cluster-protocol --lib native_v2_run::e
 cargo test --locked --package zeroshot --features ui --test native_v2_cli_portable -- \
   failed_loop_rewinds_across_handoffs_and_restarts_at_the_original_entry \
   request_suspension_rewinds_to_checkpoint_and_root_with_current_files \
+  interrupted_serial_answers_retry_without_losing_history_or_workspace \
   inbox_default_selects_a_surviving_answer_after_rewind_discards_a_later_question
 cargo test --locked --package zeroshot --features ui --lib -- \
   cross_execution_rewind_keeps_the_exact_prefix_and_invalidates_open_history \

@@ -737,6 +737,7 @@ impl NativeV2CliBackend for LocalCliBackend {
         let status = self.status_local(RunStatusParams::new(part)).await?;
         // Status does not know the graph selection yet. Preserve local workspace/ownership
         // diagnostics while the shared CLI checks answer and due-time continuation rules.
+        // An interrupted successor is reconciled by resume under the submission lock.
         if !status.workspace_recovery.recoverable
             && status.workspace_recovery.successor_run_id.is_none()
         {
@@ -744,8 +745,15 @@ impl NativeV2CliBackend for LocalCliBackend {
                 status.status,
                 openengine_cluster_protocol::RunStatus::Suspended { .. }
             );
-            self.claimable_recovery_document(&status, false, suspended)
-                .await?;
+            let recovery = self.read_resume_recovery_document(&status.run_id)?;
+            if let Some(reason) = self
+                .recovery_workspace_refusal(&status, &recovery, suspended)
+                .await?
+            {
+                return Err(NativeV2CliError::Usage(format!(
+                    "run cannot be resumed: {reason}"
+                )));
+            }
         }
         self.project_status(&lineage, status, params.part_id.is_some())
             .await
