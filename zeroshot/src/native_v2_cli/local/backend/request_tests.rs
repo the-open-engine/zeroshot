@@ -226,14 +226,7 @@ async fn suspended_run_with_output(
 #[tokio::test]
 async fn force_stopped_suspension_explains_why_resume_is_unavailable() {
     let root = TestDirectory::new("stopped-resume");
-    let workspace = root.child("workspace");
-    std::fs::create_dir(&workspace).assert_value();
-    let backend = LocalCliBackend::new(
-        root.child("state"),
-        "unused".into(),
-        workspace,
-        "git".into(),
-    );
+    let backend = request_backend(&root);
     let (_, ledger) = suspended_run(&backend, false).await;
     let run = resume(None).run_id;
     ledger
@@ -785,4 +778,49 @@ async fn file_answer_refusals_preserve_history_and_create_no_successor() {
         }
         assert_eq!(std::fs::read(original).assert_value(), b"preserve original");
     }
+}
+
+#[tokio::test]
+async fn suspended_rewinds_require_the_retained_workspace() {
+    let root = TestDirectory::new("suspended-rewind-ownership");
+    let backend = request_backend(&root);
+    let workspace = backend.current_directory.clone();
+    suspended_run(&backend, false).await;
+    let request = backend
+        .status_local(RunStatusParams::new(resume(None).run_id))
+        .await
+        .assert_value();
+    for wait in [false, true] {
+        let mut status = request.clone();
+        if wait {
+            status.status = crate::native_v2_cli::tests::support::future_wait_status();
+        }
+        backend
+            .claimable_recovery_document(&status, false, true)
+            .await
+            .assert_value();
+        backend
+            .claimable_recovery_document(&status, false, false)
+            .await
+            .assert_error();
+        std::fs::remove_dir(&workspace).assert_value();
+        let error = backend
+            .claimable_recovery_document(&status, false, true)
+            .await
+            .assert_error()
+            .to_string();
+        assert!(error.contains("no longer exists"), "{error}");
+        std::fs::create_dir(&workspace).assert_value();
+    }
+}
+
+fn request_backend(root: &TestDirectory) -> LocalCliBackend {
+    let workspace = root.child("workspace");
+    std::fs::create_dir(&workspace).assert_value();
+    LocalCliBackend::new(
+        root.child("state"),
+        "unused".into(),
+        workspace,
+        "git".into(),
+    )
 }

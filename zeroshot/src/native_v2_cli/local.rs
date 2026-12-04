@@ -1065,7 +1065,7 @@ impl LocalCliBackend {
             Err(_) => return Ok(WorkspaceRecovery::default()),
         };
         let unclaimed = self
-            .recovery_workspace_refusal(status, &document)
+            .recovery_workspace_refusal(status, &document, false)
             .await?
             .is_none();
         let request = matches!(

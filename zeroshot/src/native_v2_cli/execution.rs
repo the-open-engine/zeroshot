@@ -583,7 +583,17 @@ fn check_resume_status(
     if let CliRunStatus::Target(RunStatus::Suspended { suspension, .. }) = &status.status {
         check_suspended_resume(command, suspension, answering)?;
     }
-    if !status.workspace_recovery.recoverable && !answering {
+    let rewinding = matches!(
+        status.status,
+        CliRunStatus::Target(RunStatus::Suspended { .. })
+    ) && matches!(
+        command.from,
+        Some(
+            openengine_cluster_protocol::RunResumeFrom::Restart {}
+                | openengine_cluster_protocol::RunResumeFrom::Checkpoint { .. }
+        )
+    );
+    if !status.workspace_recovery.recoverable && !answering && !rewinding {
         return Err(NativeV2CliError::Usage(
             "run does not have a recoverable workspace".to_owned(),
         ));

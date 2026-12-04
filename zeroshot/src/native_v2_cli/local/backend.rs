@@ -278,8 +278,15 @@ impl LocalCliBackend {
             )?;
             let recoverable = status.workspace_recovery.recoverable
                 || file_inputs::request_can_resume(&status.status, params.from.as_ref());
+            let rewinding = matches!(
+                status.status,
+                openengine_cluster_protocol::RunStatus::Suspended { .. }
+            ) && matches!(
+                params.from,
+                Some(RunResumeFrom::Restart {} | RunResumeFrom::Checkpoint { .. })
+            );
             let recovery = self
-                .claimable_recovery_document(&status, recoverable)
+                .claimable_recovery_document(&status, recoverable, rewinding)
                 .await?;
             let claim = match answer_claim {
                 Some(claim) => claim,
@@ -346,16 +353,21 @@ impl LocalCliBackend {
         &self,
         status: &RunStatusResult,
         recoverable: bool,
+        rewinding: bool,
     ) -> Result<LocalRecoveryDocument, NativeV2CliError> {
         let recovery = self.read_resume_recovery_document(&status.run_id)?;
-        if !recoverable {
+        if !recoverable || rewinding {
             let reason = self
-                .recovery_workspace_refusal(status, &recovery)
-                .await?
-                .unwrap_or_else(|| "its recovery availability changed; retry resume".to_owned());
-            return Err(NativeV2CliError::Usage(format!(
-                "run cannot be resumed: {reason}"
-            )));
+                .recovery_workspace_refusal(status, &recovery, rewinding)
+                .await?;
+            if reason.is_some() || !rewinding {
+                let reason = reason.unwrap_or_else(|| {
+                    "its recovery availability changed; retry resume".to_owned()
+                });
+                return Err(NativeV2CliError::Usage(format!(
+                    "run cannot be resumed: {reason}"
+                )));
+            }
         }
         if recovery.successor_run_id.is_some() {
             return Err(NativeV2CliError::Usage(
@@ -723,19 +735,17 @@ impl NativeV2CliBackend for LocalCliBackend {
             .await?;
         self.confirm_loss_for_resume(&part).await?;
         let status = self.status_local(RunStatusParams::new(part)).await?;
-        // Preserve successor and request handling in the shared CLI. Only local refusals are
-        // expanded here, before it falls back to the remote backend's generic diagnostic.
+        // Status does not know the graph selection yet. Preserve local workspace/ownership
+        // diagnostics while the shared CLI checks answer and due-time continuation rules.
         if !status.workspace_recovery.recoverable
             && status.workspace_recovery.successor_run_id.is_none()
-            && !matches!(
-                &status.status,
-                openengine_cluster_protocol::RunStatus::Suspended {
-                    suspension: openengine_cluster_protocol::RunSuspension::Request { .. },
-                    ..
-                }
-            )
         {
-            self.claimable_recovery_document(&status, false).await?;
+            let suspended = matches!(
+                status.status,
+                openengine_cluster_protocol::RunStatus::Suspended { .. }
+            );
+            self.claimable_recovery_document(&status, false, suspended)
+                .await?;
         }
         self.project_status(&lineage, status, params.part_id.is_some())
             .await

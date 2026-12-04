@@ -560,7 +560,7 @@ async fn local_resume_reconciles_a_failed_successor_start_for_retry() {
         .await
         .assert_value();
     let restored = backend
-        .claimable_recovery_document(&status, true)
+        .claimable_recovery_document(&status, true, false)
         .await
         .assert_value();
     assert_eq!(
@@ -581,7 +581,7 @@ async fn local_resume_claimability_fails_closed_before_controller_effects() {
         true,
     );
     let unavailable = backend
-        .claimable_recovery_document(&status, false)
+        .claimable_recovery_document(&status, false, false)
         .await
         .assert_error()
         .to_string();
@@ -611,7 +611,7 @@ async fn local_resume_claimability_fails_closed_before_controller_effects() {
         .write_recovery_document(&original_run_id, &recovery)
         .assert_value();
     let claimed = backend
-        .claimable_recovery_document(&status, true)
+        .claimable_recovery_document(&status, true, false)
         .await
         .assert_error()
         .to_string();
@@ -622,7 +622,7 @@ async fn local_resume_claimability_fails_closed_before_controller_effects() {
         .write_recovery_document(&original_run_id, &recovery)
         .assert_value();
     let available = backend
-        .claimable_recovery_document(&status, true)
+        .claimable_recovery_document(&status, true, false)
         .await
         .assert_value();
     assert_eq!(available.delivery_run_id, Some(original_run_id));
@@ -653,7 +653,7 @@ async fn local_resume_claimability_fails_closed_before_controller_effects() {
         let projection = backend.workspace_recovery(&ineligible).await.assert_value();
         assert!(!projection.recoverable);
         let message = backend
-            .claimable_recovery_document(&ineligible, false)
+            .claimable_recovery_document(&ineligible, false, false)
             .await
             .assert_error()
             .to_string();
@@ -666,7 +666,7 @@ async fn local_resume_claimability_fails_closed_before_controller_effects() {
     std::fs::remove_dir(&recovery.workspace).assert_value();
     std::fs::write(&recovery.workspace, b"a file replaced the folder").assert_value();
     let message = backend
-        .claimable_recovery_document(&status, false)
+        .claimable_recovery_document(&status, false, false)
         .await
         .assert_error()
         .to_string();
@@ -687,7 +687,7 @@ async fn local_resume_claimability_fails_closed_before_controller_effects() {
             .write_recovery_document(&status.run_id, &recovery)
             .assert_value();
         let message = backend
-            .claimable_recovery_document(&status, false)
+            .claimable_recovery_document(&status, false, false)
             .await
             .assert_error()
             .to_string();
