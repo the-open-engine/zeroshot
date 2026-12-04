@@ -51,7 +51,7 @@ impl CheckoutFixture {
     ) -> Self {
         let repository = RepositoryFixture::new();
         let root = TestDirectory::new("checkout-recovery");
-        prepare_storage_root(&root.path().to_owned()).assert_value();
+        let storage_root = prepare_storage_root(&root.path().to_owned()).assert_value();
         let script = format!(
             r#"#!/bin/sh
 set -eu
@@ -74,7 +74,7 @@ exec /usr/bin/git "$@"
         let external = root.child("git-script.external");
         fs::create_dir(&external).assert_value();
         fs::write(external.join("keep"), "outside checkout").assert_value();
-        let mut config = capsule_config(root.path().to_owned());
+        let mut config = capsule_config(storage_root);
         config.git_program = program;
         config.workspace_storage = storage;
         let (output, diagnostic_receiver) = OperatorDiagnosticOutput::channel();
