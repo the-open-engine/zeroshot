@@ -332,8 +332,14 @@ impl ProviderTranscript for AntigravityTranscript {
         };
         match (self.terminal.take(), process_failure) {
             (Some(Terminal::Complete(message)), None) => {
+                let usage = self.token_usage();
                 Ok(ProviderAttempt::Complete(ProviderResult {
                     session_id,
+                    evidence: crate::native_v2_runner::TurnEvidence {
+                        output_tokens: usage.map(|usage| usage.output_tokens),
+                        final_message_bytes: message.len(),
+                        ..crate::native_v2_runner::TurnEvidence::default()
+                    },
                     message,
                 }))
             }

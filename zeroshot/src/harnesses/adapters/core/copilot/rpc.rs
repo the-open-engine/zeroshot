@@ -311,7 +311,11 @@ impl<'a> CopilotRpc<'a> {
             text,
             ProviderSchemaDialect::OpenAiStrict,
             Some(self.invocation.filepaths(&self.workspace)),
-        )?;
+        )?
+        .with_evidence(crate::native_v2_runner::TurnEvidence {
+            final_message_bytes: text.len(),
+            ..crate::native_v2_runner::TurnEvidence::default()
+        });
         if let Some(error) = response.correction_error() {
             if let Some(mut output) = provider_error_output("Copilot", &error, &self.redactions)? {
                 output.diagnostic = state

@@ -161,6 +161,29 @@ fn normalizes_worker_and_verifier_messages() {
     );
 }
 
+/// Codex reports reasoning as its own bucket beside the output counter. The receipt needs it, and
+/// the neutral output total stays the two-bucket sum the protocol already defines.
+#[test]
+fn reasoning_tokens_stay_separate_from_the_output_counter() {
+    let terminal = CodexOutput::parse(
+        br#"{"type":"thread.started","thread_id":"thread-1"}
+{"type":"item.completed","item":{"type":"agent_message","text":"done"}}
+{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":2,"reasoning_output_tokens":9}}
+"#,
+    );
+    assert_eq!(terminal.reasoning_tokens().assert_value().get(), 9);
+    assert_eq!(
+        terminal.token_usage().assert_value().output_tokens.get(),
+        2,
+        "reasoning is reported beside output, never folded into it"
+    );
+    let per_record = CodexOutput::parse(
+        br#"{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":2,"reasoning_output_tokens":4}}
+"#,
+    );
+    assert_eq!(per_record.reasoning_tokens().assert_value().get(), 4);
+}
+
 #[test]
 fn malformed_terminal_usage_is_unavailable_without_rejecting_the_turn() {
     let output = CodexOutput::parse(

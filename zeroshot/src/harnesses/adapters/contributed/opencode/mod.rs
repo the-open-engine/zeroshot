@@ -164,7 +164,7 @@ impl OpenCodeAdapter {
             initial.clone(),
             self.redactions(&invocation.environment),
         );
-        let mut response = AgentResponseState::new(initial);
+        let mut response = AgentResponseState::new_for(invocation, initial);
         loop {
             let prompt = match &self.active_memory {
                 Some(hooks) => {
@@ -181,7 +181,8 @@ impl OpenCodeAdapter {
                 &result.message,
                 turn.dialect,
                 Some(invocation.filepaths(&turn.files.workspace)),
-            )?;
+            )?
+            .with_evidence(result.evidence);
             feedback
                 .report_correction(turn.control, &answer, response.corrections_exhausted())
                 .await?;

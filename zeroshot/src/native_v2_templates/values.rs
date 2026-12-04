@@ -8,6 +8,7 @@ use openengine_cluster_protocol::{
     PolicyBinding, PolicyDefault, PolicyRef, RecordField, SeqNode, SucceedNode, WriteBinding,
 };
 
+use crate::native_v2_comment_delivery::review_scope_schema;
 use crate::native_v2_delivery::contract::{delivery_result_schema, delivery_signal_labels};
 use crate::native_v2_delivery::DeliveryMode;
 
@@ -89,6 +90,22 @@ pub(super) fn diagnostic_type() -> Result<PayloadType, BuiltinTemplateError> {
     record_type(vec![(DIAGNOSTIC_MESSAGE_FIELD, PayloadType::String, true)])
 }
 
+/// The bounded review diagnostic: an overall message plus optional per-criterion verdicts.
+pub(super) fn review_diagnostic_type() -> Result<PayloadType, BuiltinTemplateError> {
+    record_type(vec![
+        (DIAGNOSTIC_MESSAGE_FIELD, PayloadType::String, true),
+        (
+            "criteria",
+            array(record_type(vec![
+                ("id", PayloadType::String, true),
+                ("pass", PayloadType::Boolean, true),
+                ("reason", PayloadType::String, true),
+            ])?),
+            false,
+        ),
+    ])
+}
+
 pub(super) fn software_worker_input_type(
     delivery: TemplateDelivery,
 ) -> Result<PayloadType, BuiltinTemplateError> {
@@ -108,6 +125,10 @@ pub(super) fn software_input_type(
     if delivery_mode(delivery).is_some() {
         fields.push((ISSUE_NUMBER_FIELD, PayloadType::String, false));
     }
+    // Review provenance supplied by `--task-from` or a host. Plain tasks omit it: the reviewer then
+    // reports the head it can verify from its own workspace, and the receipt says so instead of
+    // inventing a revision.
+    fields.push(("reviewScope", static_value(review_scope_schema())?, false));
     record_type(fields)
 }
 
@@ -144,6 +165,10 @@ pub(super) fn review_input_type() -> Result<PayloadType, BuiltinTemplateError> {
         ("reviewResponses", review_responses_type()?, true),
         (TASK_FIELD, PayloadType::String, true),
         (DELIVERY_FEEDBACK_FIELD, PayloadType::String, true),
+        // Host-owned provenance, so a truncation receipt can name the reviewed head instead of
+        // trusting a free-text feedback string. Absent for a plain task, where the receipt reports
+        // the head as unavailable rather than guessing one.
+        ("reviewScope", static_value(review_scope_schema())?, false),
     ])
 }
 
@@ -198,6 +223,12 @@ pub(super) fn software_state(
         (
             field_name(DELIVERY_FEEDBACK_FIELD)?,
             required(PayloadType::String),
+        ),
+        // Required so every reviewer reads a defined value. A plain task gets the deterministic
+        // empty record, whose trimmed fields leave `head_revision` unknown.
+        (
+            field_name("reviewScope")?,
+            required(static_value(review_scope_schema())?),
         ),
     ]);
     if let Some(mode) = delivery_mode(delivery) {

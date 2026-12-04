@@ -4,7 +4,7 @@
 //! (`AGENTS.md`, `COVERAGE_IGNORE_REGEX` in `.github/workflows/coverage.yml`).
 
 use super::{PiTranscript, ProviderTranscript, assistant_text, parse_usage};
-use crate::native_v2_runner::LiveOutputStream;
+use crate::native_v2_runner::{LiveOutputStream, TurnOutcome};
 use crate::native_v2_capsule::provider_process::{ProviderProcessFailure, ProviderProcessFailureKind};
 use serde_json::json;
 
@@ -549,6 +549,90 @@ fn ignored_record_shapes_do_not_disturb_the_authoritative_answer() {
     assert_eq!(result.message, "settled");
     // A session record that carried no identifier must not invent one.
     assert_eq!(result.session_id, None);
+}
+
+/// Pi reports the reason it stopped in each assistant message, so an empty or length-cut reply is
+/// its own named outcome carrying the bytes it delivered, never a shape fault and never a provider
+/// failure: the contract decides what to do with the unreadable verdict.
+#[test]
+fn empty_and_length_stopped_turns_report_their_named_outcome() {
+    let settled = |stop_reason: &str, text: &str| {
+        let mut transcript = PiTranscript::new(Vec::new());
+        let message = json!({
+            "type": "message_end",
+            "message": {
+                "role": "assistant",
+                "content": [{"type": "text", "text": text}],
+                "stopReason": stop_reason,
+                "usage": {"input": 3, "output": 12, "reasoning": 5},
+            }
+        });
+        transcript.push(format!("{message}\n").as_bytes());
+        match transcript.finish(None).unwrap() {
+            super::PiAttempt::Complete(result) => result,
+            super::PiAttempt::Failed(_) => panic!("a named outcome is not a provider failure"),
+        }
+    };
+    let empty = settled("stop", "");
+    assert_eq!(empty.evidence.outcome, TurnOutcome::Empty);
+    assert_eq!(empty.message, "");
+    assert_eq!(empty.evidence.final_message_bytes, 0);
+    assert_eq!(empty.evidence.stop_reason.as_deref(), Some("stop"));
+    assert_eq!(
+        empty.evidence.output_tokens.map(|tokens| tokens.get()),
+        Some(12)
+    );
+
+    let cut = settled("length", "half a ver");
+    assert_eq!(cut.evidence.outcome, TurnOutcome::Length);
+    assert_eq!(cut.message, "half a ver");
+    assert_eq!(cut.evidence.final_message_bytes, "half a ver".len());
+    assert_eq!(cut.evidence.stop_reason.as_deref(), Some("length"));
+
+    let complete = settled("stop", "a verdict");
+    assert_eq!(complete.evidence.outcome, TurnOutcome::Complete);
+    assert_eq!(complete.evidence.final_message_bytes, "a verdict".len());
+    assert_eq!(
+        complete
+            .evidence
+            .reasoning_tokens
+            .map(|tokens| tokens.get()),
+        Some(5)
+    );
+}
+
+/// Startup noise on stderr must not turn a delivered empty or length-cut reply into a provider
+/// failure: the contract owns that outcome. A real completion failure still fails the turn.
+#[test]
+fn stderr_does_not_override_a_delivered_named_outcome() {
+    let mut transcript = PiTranscript::new(Vec::new());
+    transcript.push(
+        br#"{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":""}],"stopReason":"stop"}}
+"#,
+    );
+    assert!(transcript.is_success());
+    let noisy = ProviderProcessFailure {
+        kind: ProviderProcessFailureKind::Stderr,
+        detail: "Warning: creating session".to_owned(),
+    };
+    let super::PiAttempt::Complete(result) = transcript.finish(Some(noisy)).unwrap() else {
+        panic!("an empty reply keeps its named outcome");
+    };
+    assert_eq!(result.evidence.outcome, TurnOutcome::Empty);
+
+    let mut failed = PiTranscript::new(Vec::new());
+    failed.push(
+        br#"{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":""}],"stopReason":"length"}}
+"#,
+    );
+    let completion = ProviderProcessFailure {
+        kind: ProviderProcessFailureKind::Completion,
+        detail: "provider process timed out".to_owned(),
+    };
+    assert!(matches!(
+        failed.finish(Some(completion)).unwrap(),
+        super::PiAttempt::Failed(_)
+    ));
 }
 
 #[test]

@@ -167,7 +167,7 @@ impl PiRunState {
         Ok(Self {
             session_id,
             dialect,
-            response: AgentResponseState::new(prompt.clone()),
+            response: AgentResponseState::new_for(invocation, prompt.clone()),
             retry: ProviderFailureRetry::new("Pi", prompt, redactions),
         })
     }

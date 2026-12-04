@@ -35,6 +35,9 @@ pub(crate) use crate::native_v2_runner::LiveOutput as ProviderEmission;
 pub(crate) struct ProviderResult {
     pub(crate) session_id: Option<String>,
     pub(crate) message: String,
+    /// The lane's own account of the turn, attached to a review attempt record. Lanes without one
+    /// leave it empty rather than estimating it.
+    pub(crate) evidence: crate::native_v2_runner::TurnEvidence,
 }
 
 pub(crate) struct ProviderTurnFailure {

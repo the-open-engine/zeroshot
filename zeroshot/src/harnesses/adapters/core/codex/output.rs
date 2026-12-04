@@ -36,6 +36,9 @@ pub(super) struct CodexOutput {
     terminal: Option<CodexTerminal>,
     failure: Option<String>,
     token_usage: Option<TokenUsageDelta>,
+    /// Codex reports reasoning as its own output bucket; the receipt keeps it so a turn that spent
+    /// its limit thinking is visible as such.
+    reasoning_tokens: Option<openengine_cluster_protocol::TokenCount>,
     malformed_records: usize,
     oversized_records: usize,
     tools: ToolActivity,
@@ -158,6 +161,7 @@ impl CodexOutput {
             terminal: None,
             failure: None,
             token_usage: None,
+            reasoning_tokens: None,
             malformed_records: 0,
             oversized_records: 0,
             tools: ToolActivity::default(),
@@ -250,6 +254,10 @@ impl CodexOutput {
         self.token_usage
     }
 
+    pub(super) fn reasoning_tokens(&self) -> Option<openengine_cluster_protocol::TokenCount> {
+        self.reasoning_tokens
+    }
+
     pub(super) fn final_message(&self) -> Result<&str, NodeRunnerError> {
         self.final_message.as_deref().ok_or(NodeRunnerError::Driver)
     }
@@ -301,7 +309,7 @@ impl CodexOutput {
             }
             "error" => {
                 if event.get("usage").is_some() {
-                    self.token_usage = token_usage(event.get("usage"));
+                    self.record_usage(event.get("usage"));
                 }
                 let detail = failure_detail(event, event_type);
                 let message = detail.as_deref().map_or_else(
@@ -323,6 +331,15 @@ impl CodexOutput {
             TerminalUsage::Valid(usage) => self.token_usage = Some(usage),
             TerminalUsage::Malformed => self.token_usage = None,
         }
+        self.reasoning_tokens = terminal_reasoning_usage(event);
+    }
+
+    fn record_usage(&mut self, value: Option<&Value>) {
+        self.token_usage = token_usage(value);
+        self.reasoning_tokens = value
+            .and_then(|usage| usage.get("reasoning_output_tokens"))
+            .and_then(Value::as_u64)
+            .and_then(|value| openengine_cluster_protocol::TokenCount::new(value).ok());
     }
 
     fn accept_thread(&mut self, event: &Value) -> AcceptedLine {
@@ -447,6 +464,14 @@ fn token_usage(value: Option<&Value>) -> Option<TokenUsageDelta> {
         Some("cached_input_tokens"),
         Some("cache_write_input_tokens"),
     )
+}
+
+fn terminal_reasoning_usage(event: &Value) -> Option<openengine_cluster_protocol::TokenCount> {
+    event
+        .get("usage")
+        .and_then(|usage| usage.get("reasoning_output_tokens"))
+        .and_then(Value::as_u64)
+        .and_then(|value| openengine_cluster_protocol::TokenCount::new(value).ok())
 }
 
 fn terminal_usage(event: &Value) -> TerminalUsage {

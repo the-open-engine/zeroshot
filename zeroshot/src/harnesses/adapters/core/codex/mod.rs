@@ -292,7 +292,7 @@ impl NativeV2CodexAdapter {
         let prompt = invocation
             .agent_prompt()
             .map_err(|error| with_driver_detail(error, "Codex prompt could not be serialized"))?;
-        let mut state = CodexRunState::new(prompt, redactions);
+        let mut state = CodexRunState::new(invocation, prompt, redactions);
         loop {
             if let Some(outcome) = self
                 .advance_run(&turn, &mut state)
@@ -562,10 +562,10 @@ struct CodexRunState {
 }
 
 impl CodexRunState {
-    fn new(prompt: String, redactions: Vec<String>) -> Self {
+    fn new(invocation: &DriverInvocation, prompt: String, redactions: Vec<String>) -> Self {
         Self {
             retry: ProviderFailureRetry::new("Codex", prompt.clone(), redactions),
-            response: AgentResponseState::new(prompt),
+            response: AgentResponseState::new_for(invocation, prompt),
         }
     }
 
@@ -616,12 +616,20 @@ async fn resolve_codex_output(
         }
         return Ok(CodexTurnAdvance::ProviderFailure(failure.to_owned()));
     }
+    let final_message = output.final_message()?;
+    let evidence = crate::native_v2_runner::TurnEvidence {
+        output_tokens: output.token_usage().map(|usage| usage.output_tokens),
+        reasoning_tokens: output.reasoning_tokens(),
+        final_message_bytes: final_message.len(),
+        ..crate::native_v2_runner::TurnEvidence::default()
+    };
     let response = resolve_agent_response_with_dialect(
         &turn.invocation.response,
-        output.final_message()?,
+        final_message,
         ProviderSchemaDialect::OpenAiStrict,
         Some(turn.invocation.filepaths(turn.execution.workspace())),
-    )?;
+    )?
+    .with_evidence(evidence);
     state
         .retry
         .report_correction(

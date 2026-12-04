@@ -149,7 +149,7 @@ impl ClaudeRunState {
         Ok(Self {
             resume_id: session.resume_id.lock().await.clone(),
             retry: ProviderFailureRetry::new("Claude", prompt.clone(), redactions),
-            response: AgentResponseState::new(prompt),
+            response: AgentResponseState::new_for(invocation, prompt),
         })
     }
 

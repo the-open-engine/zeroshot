@@ -19,7 +19,7 @@ use serde_json::Value;
 use openengine_cluster_protocol::TokenCount;
 
 use crate::native_v2_contract::TokenUsageDelta;
-use crate::native_v2_runner::{LiveOutputStream, NodeRunnerError};
+use crate::native_v2_runner::{LiveOutputStream, NodeRunnerError, TurnEvidence, TurnOutcome};
 
 pub(super) use crate::native_v2_capsule::provider_process::{
     ProviderResult as PiResult, ProviderTurnFailure as PiFailure, ProviderAttempt as PiAttempt,
@@ -27,7 +27,12 @@ pub(super) use crate::native_v2_capsule::provider_process::{
 };
 
 enum Terminal {
+    /// The final assistant message settled with text the contract may judge.
     Complete(String),
+    /// The final assistant message carried no text at all, so there is nothing to judge.
+    Empty,
+    /// The provider cut the reply at its declared output limit before the verdict ended.
+    Length(String),
     Failed(String),
 }
 
@@ -44,6 +49,13 @@ pub(crate) struct PiTranscript {
     current_usage: Option<TokenUsageDelta>,
     /// Malformed counts or overflow make the turn total permanently incomplete.
     usage_invalid: bool,
+    /// Pi's own stop reason for the last assistant message, kept even when the turn settles as a
+    /// failure. A `length` stop means the provider cut the reply at its declared output limit.
+    last_stop_reason: Option<String>,
+    /// Bytes of the final assistant message Pi actually delivered, before any parsing.
+    final_message_bytes: usize,
+    /// Pi's reasoning share of the last message's output, when it reported one.
+    reasoning_tokens: Option<openengine_cluster_protocol::TokenCount>,
     output: ProviderText,
     tools: ToolActivity,
     /// Receives the text of each user message Pi puts into the conversation: the prompt, and
@@ -60,6 +72,9 @@ impl PiTranscript {
             usage: None,
             current_usage: None,
             usage_invalid: false,
+            last_stop_reason: None,
+            final_message_bytes: 0,
+            reasoning_tokens: None,
             output: ProviderText::new(&redactions),
             tools: ToolActivity::default(),
             user_messages: None,
@@ -101,10 +116,15 @@ impl ProviderTranscript for PiTranscript {
         }
     }
 
-    /// True only when the provider reported a usable answer. A failed or aborted model response is
-    /// reported in the event stream while Pi still exits zero, so exit status alone is insufficient.
+    /// True when the provider delivered a final assistant message, even an empty or length-cut one.
+    /// A failed or aborted model response is reported in the event stream while Pi still exits zero,
+    /// so exit status alone is insufficient; an empty or cut reply is a delivered answer whose
+    /// severity the response contract decides, never a missing answer whose stderr becomes fatal.
     fn is_success(&self) -> bool {
-        matches!(self.terminal, Some(Terminal::Complete(_)))
+        matches!(
+            self.terminal,
+            Some(Terminal::Complete(_) | Terminal::Empty | Terminal::Length(_))
+        )
     }
 
     fn failure_diagnostic(&self, process_detail: Option<&str>) -> Option<String> {
@@ -131,6 +151,16 @@ impl ProviderTranscript for PiTranscript {
         let _ = self.finish_stream();
         let terminal = self.terminal.take();
         let session_id = self.session_id.clone();
+        let evidence = |outcome: TurnOutcome| TurnEvidence {
+            outcome,
+            stop_reason: self.last_stop_reason.clone(),
+            output_tokens: self
+                .token_usage()
+                .map(|usage: TokenUsageDelta| usage.output_tokens),
+            reasoning_tokens: self.reasoning_tokens,
+            final_message_bytes: self.final_message_bytes,
+            ..TurnEvidence::default()
+        };
         match terminal {
             // Stderr alone may be startup noise, but failed input or completion must remain visible
             // alongside the native error. Incomplete input cannot be continued in the session.
@@ -163,6 +193,32 @@ impl ProviderTranscript for PiTranscript {
                 Ok(PiAttempt::Complete(PiResult {
                     session_id,
                     message,
+                    evidence: evidence(TurnOutcome::Complete),
+                }))
+            }
+            // An empty or length-stopped turn still delivers its final message, even an empty one:
+            // the contract decides the named outcome, and the reply's own bytes stay available for
+            // the bounded correction. Only a native failure is a provider failure.
+            Some(terminal @ (Terminal::Empty | Terminal::Length(_))) => {
+                // Stderr alone is startup noise beside a delivered message; only a failed process is
+                // fatal here, because the contract decides what an unreadable reply means.
+                if let Some(detail) = process_failure
+                    .filter(|failure| failure.kind != ProviderProcessFailureKind::Stderr)
+                {
+                    return Ok(PiAttempt::Failed(PiFailure {
+                        session_id,
+                        retryable: false,
+                        diagnostic: self.safe(&detail.detail),
+                    }));
+                }
+                let (outcome, message) = match terminal {
+                    Terminal::Length(message) => (TurnOutcome::Length, message),
+                    _ => (TurnOutcome::Empty, String::new()),
+                };
+                Ok(PiAttempt::Complete(PiResult {
+                    session_id,
+                    message,
+                    evidence: evidence(outcome),
                 }))
             }
             None => Ok(PiAttempt::Failed(PiFailure {
@@ -224,6 +280,8 @@ impl PiTranscript {
                     // The last assistant message is the node's answer, so a message that starts
                     // after one already settled must not leave that earlier text in place.
                     self.terminal = None;
+                    self.last_stop_reason = None;
+                    self.final_message_bytes = 0;
                 }
                 if role == Some("user")
                     && let Some(user_messages) = &self.user_messages
@@ -307,6 +365,12 @@ impl PiTranscript {
         // any streaming value with it before committing the message to the turn total.
         self.record_usage(message.get("usage"));
         self.commit_usage();
+        self.last_stop_reason = message
+            .get("stopReason")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        self.final_message_bytes = text.as_deref().map_or(0, str::len);
+        self.reasoning_tokens = message.get("usage").and_then(parse_reasoning_usage);
         match message.get("stopReason").and_then(Value::as_str) {
             // An error or aborted stop reason means the turn produced no usable answer, even
             // though Pi exits successfully and reports it only in the event stream.
@@ -320,10 +384,19 @@ impl PiTranscript {
             // A tool-use step is narration, never the node's answer: Pi emits one assistant
             // message per tool call, so the answer is whatever follows the last tool result.
             Some("toolUse") => {}
+            // The provider cut the reply at its declared output limit. Keep the bytes it did
+            // deliver so the contract reports the length outcome instead of a shape fault.
+            Some("length") => {
+                self.terminal = Some(Terminal::Length(text.unwrap_or_default()));
+            }
             // The last assistant message is authoritative, including when it carries no text. An
-            // empty answer is reported as such for the contract to reject, never replaced by an
-            // earlier message's text.
-            _ => self.terminal = Some(Terminal::Complete(text.unwrap_or_default())),
+            // empty answer is its own named outcome, never replaced by an earlier message's text.
+            _ => match text {
+                Some(text) if !text.is_empty() => {
+                    self.terminal = Some(Terminal::Complete(text));
+                }
+                _ => self.terminal = Some(Terminal::Empty),
+            },
         }
     }
 
@@ -393,6 +466,16 @@ fn parse_usage(value: &Value) -> Option<TokenUsageDelta> {
         cache_read_input_tokens: optional("cacheRead")?,
         cache_creation_input_tokens: optional("cacheWrite")?,
     })
+}
+
+/// Pi reports reasoning as its own usage bucket beside output. It stays out of the neutral output
+/// counter, and a malformed value leaves the receipt's reasoning count unknown.
+fn parse_reasoning_usage(value: &Value) -> Option<TokenCount> {
+    value
+        .as_object()?
+        .get("reasoning")
+        .and_then(Value::as_u64)
+        .and_then(|value| TokenCount::new(value).ok())
 }
 
 /// Live assistant text of one message, concatenated in content order.

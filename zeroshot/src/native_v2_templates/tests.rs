@@ -604,7 +604,7 @@ fn assert_review_repair_preserves_delivery_feedback(
     history: &mut Vec<DurableExecution>,
     delivery_feedback: &str,
 ) {
-    let review_input = json!({"task":"repair checkout","deliveryFeedback":delivery_feedback,"reviewResponses":[],"reviewContext":REVIEW_CONTEXT});
+    let review_input = json!({"task":"repair checkout","deliveryFeedback":delivery_feedback,"reviewResponses":[],"reviewContext":REVIEW_CONTEXT,"reviewScope":review_scope()});
     let reviews = reduce(verified, initial_input, history);
     assert_dispatch(&reviews, "acceptance", &review_input);
     assert_dispatch(&reviews, "code", &review_input);
@@ -664,7 +664,8 @@ fn assert_repaired_reviews_then_merge(
     assert_dispatched_together(&repaired, &["acceptance", "code"]);
     let review_input = json!({
         "task":"repair checkout",
-        "deliveryFeedback":delivery_feedback,"reviewResponses":[],"reviewContext":REVIEW_CONTEXT
+        "deliveryFeedback":delivery_feedback,"reviewResponses":[],"reviewContext":REVIEW_CONTEXT,
+        "reviewScope":review_scope()
     });
     assert_dispatch(&repaired, "acceptance", &review_input);
     assert_dispatch(&repaired, "code", &review_input);
@@ -776,9 +777,9 @@ async fn verified_software_template(
     let graph = template.materialize(delivery).assert_value();
     let runtime = runtime_for(template, delivery, &executable_leaves(&graph.root));
     let initial_input = if delivery == TemplateDelivery::None {
-        json!({"task":"repair checkout"})
+        json!({"task":"repair checkout","reviewScope":review_scope()})
     } else {
-        json!({"task":"repair checkout","issueNumber":"208"})
+        json!({"task":"repair checkout","issueNumber":"208","reviewScope":review_scope()})
     };
     let admitted = NativeV2Admission
         .admit(RunSubmission {
@@ -893,6 +894,171 @@ async fn pull_request_delivery_routes_a_pre_review_git_failure_to_repair() {
             "deliveryFeedback":"git push: unfamiliar failure"
         }),
     );
+}
+
+#[tokio::test]
+async fn a_truncated_review_never_hides_a_complete_rejection() {
+    let (verified, initial_input) = verified_software_template(TemplateDelivery::Push).await;
+    let history = vec![
+        settled_worker(),
+        settled_truncated_review(
+            SettledExecutionSpec {
+                execution: 2,
+                node_instance: 2,
+                node: "acceptance",
+                settled_at: 2,
+                input: default_review_input(),
+            },
+            TRUNCATED_REVIEW_REASONS[0],
+            "review_output_truncated",
+            change_manifest(),
+        ),
+        settled_review(3, "code", REJECTED_LABEL, "unsafe error handling"),
+    ];
+
+    let reduction = reduce(&verified, &initial_input, &history);
+    assert!(
+        !reduction.decisions.iter().any(|decision| matches!(
+            decision,
+            Decision::Dispatch { occurrence, .. } if occurrence.node.as_str() == DELIVERY_NODE
+        )),
+        "a complete rejection must repair before any delivery: {:?}",
+        reduction.decisions
+    );
+    assert!(reduction.decisions.iter().any(|decision| matches!(
+        decision,
+        Decision::Dispatch { occurrence, .. } if occurrence.node.as_str() == "worker"
+    )));
+}
+
+#[tokio::test]
+async fn merge_delivery_never_runs_for_an_unreadable_verdict() {
+    let (verified, initial_input) = verified_software_template(TemplateDelivery::Merge).await;
+    let history = vec![
+        settled_worker(),
+        settled_truncated_review(
+            SettledExecutionSpec {
+                execution: 2,
+                node_instance: 2,
+                node: "acceptance",
+                settled_at: 2,
+                input: default_review_input(),
+            },
+            TRUNCATED_REVIEW_REASONS[0],
+            "review_output_truncated",
+            change_manifest(),
+        ),
+        settled_review(3, "code", ACCEPTED_LABEL, "implementation sound"),
+    ];
+
+    let reduction = reduce(&verified, &initial_input, &history);
+    assert!(
+        !reduction.decisions.iter().any(|decision| matches!(
+            decision,
+            Decision::Dispatch { occurrence, .. } if occurrence.node.as_str() == DELIVERY_NODE
+        )),
+        "merge delivery must never publish an unreadable verdict: {:?}",
+        reduction.decisions
+    );
+}
+
+#[tokio::test]
+async fn a_truncated_acceptance_never_authorizes_merge_delivery() {
+    let (verified, initial_input) = verified_software_template(TemplateDelivery::Merge).await;
+    let history = vec![
+        settled_worker(),
+        settled_truncated_accepted_review(
+            SettledExecutionSpec {
+                execution: 2,
+                node_instance: 2,
+                node: "acceptance",
+                settled_at: 2,
+                input: default_review_input(),
+            },
+            TRUNCATED_REVIEW_REASONS[0],
+            "review_output_truncated",
+            change_manifest(),
+        ),
+        settled_review(3, "code", ACCEPTED_LABEL, "implementation sound"),
+    ];
+
+    let reduction = reduce(&verified, &initial_input, &history);
+    assert!(
+        !reduction.decisions.iter().any(|decision| matches!(
+            decision,
+            Decision::Dispatch { occurrence, .. } if occurrence.node.as_str() == DELIVERY_NODE
+        )),
+        "a partial accepted signal must not authorize merge: {:?}",
+        reduction.decisions
+    );
+    assert!(reduction.decisions.iter().any(|decision| matches!(
+        decision,
+        Decision::Dispatch { occurrence, .. } if occurrence.node.as_str() == "worker"
+    )));
+}
+
+/// Every named unreadable review outcome keeps the reviewed head, delivers it, and then fails under
+/// its own name, so an operator reads the same reason in the run result as in the review receipt.
+#[tokio::test]
+async fn truncated_reviews_publish_the_reviewed_head_then_fail_with_its_receipt() {
+    let (verified, initial_input) = verified_software_template(TemplateDelivery::Push).await;
+    for reason in TRUNCATED_REVIEW_REASONS {
+        let mut history = vec![
+            settled_worker(),
+            settled_truncated_review(
+                SettledExecutionSpec {
+                    execution: 2,
+                    node_instance: 2,
+                    node: "acceptance",
+                    settled_at: 2,
+                    input: default_review_input(),
+                },
+                reason,
+                "review_output",
+                change_manifest(),
+            ),
+            settled_truncated_review(
+                SettledExecutionSpec {
+                    execution: 3,
+                    node_instance: 3,
+                    node: "code",
+                    settled_at: 3,
+                    input: default_review_input(),
+                },
+                reason,
+                "review_output",
+                json!({}),
+            ),
+        ];
+
+        let delivered = reduce(&verified, &initial_input, &history);
+        assert_dispatch(&delivered, DELIVERY_NODE, &delivery_input());
+        let receipt = delivery_receipt(DeliveryMode::Push, DELIVERY_PUSHED_LABEL);
+        assert_eq!(
+            receipt["headRevision"].as_str().map(str::len),
+            Some(40),
+            "{reason}"
+        );
+        history.push(settled_delivery(
+            SettledExecutionSpec {
+                execution: 4,
+                node_instance: 4,
+                node: DELIVERY_NODE,
+                settled_at: 4,
+                input: delivery_input(),
+            },
+            DeliveryMode::Push,
+            DELIVERY_PUSHED_LABEL,
+        ));
+        assert_eq!(
+            reduce(&verified, &initial_input, &history).terminal,
+            Some(TerminalProjection::Failed {
+                context: None,
+                reason: reason.parse().assert_value()
+            }),
+            "{reason}"
+        );
+    }
 }
 
 #[tokio::test]

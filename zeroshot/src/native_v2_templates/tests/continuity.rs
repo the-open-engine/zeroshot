@@ -17,7 +17,7 @@ async fn review_and_delivery_repairs_share_the_budget_and_worker_instance() {
             let reviews = reduce(&verified, &input, &history);
             assert_dispatched_together(&reviews, &["acceptance", "code"]);
             let review_input = json!({"task":"repair checkout", "deliveryFeedback":delivery_feedback,
-                "reviewResponses":[],"reviewContext":review_context});
+                "reviewResponses":[],"reviewContext":review_context,"reviewScope":review_scope()});
             for decision in &reviews.decisions {
                 if let Decision::Dispatch { input, .. } = decision {
                     assert_eq!(

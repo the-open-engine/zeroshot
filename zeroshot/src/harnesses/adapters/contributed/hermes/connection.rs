@@ -117,7 +117,11 @@ impl<'a> HermesConnection<'a> {
                 &message,
                 dialect,
                 Some(invocation.filepaths(self.workspace)),
-            )?;
+            )?
+            .with_evidence(crate::native_v2_runner::TurnEvidence {
+                final_message_bytes: message.len(),
+                ..crate::native_v2_runner::TurnEvidence::default()
+            });
             feedback
                 .report_correction(self.control, &answer, response.corrections_exhausted())
                 .await?;
@@ -425,7 +429,7 @@ async fn send(process: &ProviderProcess, value: &Value) -> Result<(), NodeRunner
 fn response_state(invocation: &DriverInvocation) -> Result<AgentResponseState, NodeRunnerError> {
     invocation
         .agent_prompt_with_schema(ProviderSchemaDialect::Standard)
-        .map(AgentResponseState::new)
+        .map(|prompt| AgentResponseState::new_for(invocation, prompt))
         .map_err(|_| failure("Hermes prompt could not be serialized"))
 }
 

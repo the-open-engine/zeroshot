@@ -156,7 +156,7 @@ impl CopilotAdapter {
     ) -> Result<WorkerOutcome, NodeRunnerError> {
         let _turn = session.core.turn.lock().await;
         let prompt = invocation.agent_prompt()?;
-        let mut response = AgentResponseState::new(prompt);
+        let mut response = AgentResponseState::new_for(invocation, prompt);
         let mut retries = 0;
         loop {
             let result = self

@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use crate::full_v1_reducer::{Decision, DurableExecution, Reduction};
 use crate::native_v2_admission::{DeliveryPolicy, NativeV2Admission};
+use crate::native_v2_runner::NodeResponseContract;
 
 const URL: &str = "https://github.com/acme/project/pull/42";
 const INSTRUCTIONS: &str = "Focus on persistence.";
@@ -482,6 +483,53 @@ async fn a_crashed_reviewer_gets_one_retry() {
             assert_failed(&reduction, "hunt_claims_failed");
         }
     }
+}
+
+#[test]
+fn a_shipped_reviewer_keeps_a_finding_list_over_the_compact_cap() {
+    let graph = serde_json::to_value(code_review_graph(TemplateDelivery::Comment).assert_value())
+        .assert_value();
+    let mut pending = vec![&graph];
+    let mut reviewer = None;
+    while let Some(value) = pending.pop() {
+        match value {
+            Value::Object(object) => {
+                if object.get("name").and_then(Value::as_str) == Some("unit_broad_a") {
+                    reviewer = Some(object.clone());
+                }
+                pending.extend(object.values());
+            }
+            Value::Array(items) => pending.extend(items),
+            _ => {}
+        }
+    }
+    let reviewer = reviewer.assert_value();
+    let contract = NodeResponseContract::Verifier {
+        output: serde_json::from_value(reviewer["output"].clone()).assert_value(),
+        signals: serde_json::from_value(reviewer["signals"].clone()).assert_value(),
+        diagnostic: serde_json::from_value(reviewer["diagnostic"].clone()).assert_value(),
+    };
+    assert!(
+        !contract.is_bounded_review(),
+        "a specialist review publishes findings as ordinary output, not as the compact verdict"
+    );
+    let findings = (0..crate::native_v2_runner::review::MAX_REVIEW_FINDINGS + 4)
+        .map(|index| finding(&format!("src/{index}.rs"), &format!("finding {index}")))
+        .collect::<Vec<_>>();
+    let outcome = contract
+        .parse_agent_value(json!({
+            "output": { "findings": findings },
+            "signals": {},
+            "diagnostic": null
+        }))
+        .assert_value();
+    let WorkerOutcome::Verifier { output, .. } = outcome else {
+        panic!("a review verifier settles as a verifier outcome");
+    };
+    assert_eq!(
+        output["findings"].as_array().map(Vec::len),
+        Some(crate::native_v2_runner::review::MAX_REVIEW_FINDINGS + 4)
+    );
 }
 
 #[test]
