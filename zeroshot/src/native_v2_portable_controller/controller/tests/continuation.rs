@@ -97,6 +97,7 @@ async fn successor_preparation_inherits_every_vector_and_only_suspended_executio
             runs.join("successor"),
         );
         bootstrap.predecessor = Some(predecessor.clone());
+        bootstrap.delivery_run_id = predecessor.clone();
         let prepared = prepare_controller_start(&bootstrap).await.assert_value();
         let prepared_runtime = prepare_runtime(
             &prepared,
@@ -115,7 +116,8 @@ async fn successor_preparation_inherits_every_vector_and_only_suspended_executio
         assert_eq!(
             continuation.content,
             RunVectorContent::Continuation {
-                history_through: None,
+                history_through: (phase == "failed")
+                    .then(|| openengine_cluster_protocol::Cursor::new("predecessor@v2:0")),
                 checkpoint_id: None,
                 resumed_from: predecessor.clone()
             }

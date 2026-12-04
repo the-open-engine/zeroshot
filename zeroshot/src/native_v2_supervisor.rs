@@ -384,6 +384,13 @@ impl NativeV2Supervisor {
                 .append(&self.run_id, vec![RunEvent::RunStarted])
                 .await?
                 .snapshot;
+            if let Some(store) = self
+                .checkpoints
+                .as_ref()
+                .filter(|s| s.capture_root_on_start())
+            {
+                store.prepared_root(&stored.admitted).await?;
+            }
         }
         if stored.snapshot.phase == RunPhase::Suspended {
             return Err(NativeV2SupervisorError::Suspended);

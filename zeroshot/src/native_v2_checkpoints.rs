@@ -60,6 +60,11 @@ impl CheckpointError {
 /// Delivery receipt retention is independent of workspace capture and graph history.
 #[async_trait]
 pub trait RunCheckpointStore: Send + Sync {
+    /// Standalone runs capture the root under supervisor cleanup before the first dispatch.
+    fn capture_root_on_start(&self) -> bool {
+        false
+    }
+
     /// C0: original admitted graph/input and fully prepared workspace/input bytes, after startup
     /// and before any node. Hosted v2 stores retain it for the run's entire recovery lifetime.
     /// Called only for fresh preparation with snapshots enabled. Restore must return these bytes
@@ -416,6 +421,7 @@ struct CaptureState {
 
 /// Deduplicated local and direct-target storage backed by one Restic recovery-lineage repository.
 pub struct ResticCheckpointStore {
+    capture_root_on_start: bool,
     inputs: Vec<PathBuf>,
     run_log: OnceLock<(RunId, Arc<dyn crate::v2_run_ledger::RunLedger>)>,
     redactions: Vec<String>,
@@ -540,6 +546,7 @@ impl ResticCheckpointStore {
             writers,
         } = request;
         Self {
+            capture_root_on_start: false,
             inputs: Vec::new(),
             run_log: OnceLock::new(),
             redactions: Vec::new(),
@@ -574,6 +581,11 @@ impl ResticCheckpointStore {
     #[must_use]
     pub fn with_file_inputs(mut self, inputs: Vec<PathBuf>) -> Self {
         self.inputs = inputs;
+        self
+    }
+
+    pub(crate) fn with_root_capture_on_start(mut self, capture: bool) -> Self {
+        self.capture_root_on_start = capture;
         self
     }
 
@@ -778,6 +790,10 @@ fn publish_storage_configuration(
 
 #[async_trait]
 impl RunCheckpointStore for ResticCheckpointStore {
+    fn capture_root_on_start(&self) -> bool {
+        self.capture_root_on_start
+    }
+
     async fn prepared_root(
         &self,
         _admitted: &crate::native_v2_contract::AdmittedRun,

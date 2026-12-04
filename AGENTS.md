@@ -1315,7 +1315,9 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   previous recovery. The stable run ID selects earlier surviving checkpoints after handoffs.
   Keep graph selection independent of files: recovery keeps the exact current local or retained
   remote workspace by default; `--discard-workspace-changes`/SDK `discard_workspace_changes=True`
-  restores selected checkpoint files or the original prepared root. Prepared recovery skips startup.
+  restores selected checkpoint files or the original prepared root. The local supervisor captures
+  the prepared root before dispatch so checkpoint failures use normal cleanup and durable reporting.
+  Prepared recovery skips startup.
   `openengine.workspace-preservation/v1` independently admits the optional `discardWorkspaceChanges`
   field through existing discovery. Never send it unadvertised or submit a known destructive keep
   request to an older host. Canonical errors never downgrade; retries retain their request identity.

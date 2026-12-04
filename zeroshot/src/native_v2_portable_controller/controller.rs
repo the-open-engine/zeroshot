@@ -791,6 +791,7 @@ fn configure_workspace_checkpoints(
                     Vec::new()
                 }
             })
+            .with_root_capture_on_start(bootstrap.predecessor.is_none())
             .with_conversation_restore(bootstrap.checkpoint.clone())
             .with_redactions(super::process::startup_redactions(bootstrap))
             .with_stop_request(prepared.stopping.clone()),
@@ -1082,14 +1083,6 @@ impl CapsuleAllocator for SingleRunAllocator {
             .await
             .take()
             .ok_or(CapsuleAllocationUnavailable::Runtime)?;
-        if runtime.vector_seed.is_empty() {
-            if let Some(store) = &runtime.checkpoints {
-                store
-                    .prepared_root(request.admitted)
-                    .await
-                    .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
-            }
-        }
         let cleanup = match &self.hooks {
             Some(hooks) => Arc::new(HookCleanup {
                 hooks: hooks.clone(),
