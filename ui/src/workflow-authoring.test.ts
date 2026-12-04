@@ -1060,6 +1060,26 @@ test('a step taken out of a path is taken out of the failure check too', () => {
   assert.deepEqual(checkOf(kept), all(ticket('billing'), workerError('billing_reply')));
   assert.deepEqual(folded(kept), [['route', 'on_error']]);
 
+  // The last step the check tested goes: nothing is left to check, and the check goes too.
+  const unchecked = doc(
+    sequence('root', [
+      triage(),
+      route([[ticket('billing'), 'billing_reply']]),
+      decision('on_error', all(ticket('billing'), workerError('billing_reply'))),
+    ])
+  );
+  const lone = findNode(unchecked.graph.root, 'route')!.branches[0];
+  lone.node = sequence('billing_path', [lone.node, independent('follow_up')]);
+  const emptied = keepDecisionChecks(
+    unchecked,
+    removeNode(unchecked, 'billing_path', 'billing_reply')
+  );
+  assert.equal(findNode(emptied.graph.root, 'on_error'), undefined);
+  assert.deepEqual(
+    emptied.graph.root.children.map((child: GraphNode) => child.name),
+    ['triage', 'route', 'done']
+  );
+
   // A step put into the path again is the server's to add: nothing here changes.
   const added = structuredClone(kept);
   const again = findNode(added.graph.root, 'billing_path')!;

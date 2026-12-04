@@ -96,10 +96,11 @@ test('a smallest value fits its type, with only the required fields of a record'
         reason: { type: { kind: 'string' }, required: true },
         size: { type: { kind: 'enum', values: ['small', 'large'] }, required: true },
         tags: { type: { kind: 'array', items: { kind: 'string' } }, required: true },
+        report: { type: { kind: 'filepath' }, required: true },
         score: { type: { kind: 'number' }, required: false },
       },
     }),
-    { approved: false, reason: '', size: 'small', tags: [] }
+    { approved: false, reason: '', size: 'small', tags: [], report: 'file.txt' }
   );
   assert.equal(smallestValue({ kind: 'null' }), null);
   assert.equal(smallestValue({ kind: 'integer' }), 0);

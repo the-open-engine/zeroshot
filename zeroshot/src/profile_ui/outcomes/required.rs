@@ -166,14 +166,14 @@ fn covers_errors(existing: &Guard, expected: &Guard) -> bool {
 /// it, so it starts only once the decision has let the run go on.
 ///
 /// `scope_to_source` runs from the consumer's earlier sibling down to the source. A parallel group
-/// on that way does not qualify: the graph check keeps a value that leaves a parallel group
+/// around the source does not qualify: the graph check keeps a value that leaves a parallel group
 /// conditional until a guard rules out that group's failure, which a decision inside one branch
-/// cannot do.
+/// cannot do. The source may itself be a parallel group; a decision after it rules out its failure.
 fn fails_in_place(scope_to_source: &[&GraphNode], guard: &Guard) -> bool {
-    if scope_to_source
-        .iter()
-        .any(|node| matches!(node, GraphNode::Par(_)))
-    {
+    let [around @ .., _] = scope_to_source else {
+        return false;
+    };
+    if around.iter().any(|node| matches!(node, GraphNode::Par(_))) {
         return false;
     }
     let [.., GraphNode::Seq(owner), source] = scope_to_source else {

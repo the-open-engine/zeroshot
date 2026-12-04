@@ -160,8 +160,8 @@ function safeLabel(kind: unknown): string {
 }
 
 /**
- * A smallest value of a type: nothing, false, zero, empty text, the first choice, an empty list,
- * an object with only its required fields. Undefined for a type this cannot read.
+ * A smallest value of a type: nothing, false, zero, empty text, a short file name, the first
+ * choice, an empty list, an object with only its required fields. Undefined for a type this cannot read.
  */
 export function smallestValue(type: unknown): unknown {
   if (!object(type)) return undefined;
@@ -175,8 +175,10 @@ export function smallestValue(type: unknown): unknown {
     case 'number':
       return 0;
     case 'string':
-    case 'filepath':
       return '';
+    // A path may not be empty.
+    case 'filepath':
+      return 'file.txt';
     case 'enum':
       return Array.isArray(value.values) ? value.values[0] : undefined;
     case 'array':

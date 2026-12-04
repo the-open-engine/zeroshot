@@ -13,8 +13,10 @@ import type { Invocation } from './run-history';
 import { Prose } from './Prose';
 import {
   filterItems,
+  headline,
   isProblem,
   itemText,
+  longSubject,
   matchCount,
   matchSpans,
   readTranscript,
@@ -348,7 +350,7 @@ function ToolEntry({
   const subject = item.command ? item.subject : shortPath(item.subject, roots);
   // A match the one-line summary does not show is inside the call: open it.
   const hiddenMatch =
-    matchCount(itemText(item, roots), query) > matchCount(firstLineOf(subject), query);
+    matchCount(itemText(item, roots), query) > matchCount(headline(subject), query);
   const [chosen, setChosen] = useState<boolean>();
   // A new search opens the calls it matches inside, also one the reader closed before.
   useEffect(() => setChosen(undefined), [query]);
@@ -358,7 +360,7 @@ function ToolEntry({
     item.timestamp !== undefined && item.endTimestamp !== undefined
       ? Math.round((item.endTimestamp - item.timestamp) / 1000)
       : undefined;
-  const multiline = subject.includes('\n') || subject.length > 110;
+  const multiline = longSubject(subject);
   return (
     <article className={`transcript-entry entry-tool state-${item.state} ${open ? 'open' : ''}`}>
       <button
@@ -375,7 +377,7 @@ function ToolEntry({
         <span className="transcript-tool-line">
           <span className="transcript-verb">{item.verb}</span>{' '}
           <span className={item.command ? 'transcript-command' : 'transcript-subject'}>
-            <Marked text={firstLineOf(subject)} query={query} />
+            <Marked text={headline(subject)} query={query} />
             {multiline && !open && ' …'}
           </span>
         </span>
@@ -427,11 +429,6 @@ function ToolEntry({
 
 function toolDot(item: ToolItem) {
   return item.state === 'failed' ? 'failed' : item.state === 'running' ? 'running' : 'succeeded';
-}
-
-function firstLineOf(text: string) {
-  const line = text.split('\n', 1)[0];
-  return line.length > 160 ? `${line.slice(0, 160)}…` : line;
 }
 
 function Block({ label, children }: { label: string; children: ReactNode }) {

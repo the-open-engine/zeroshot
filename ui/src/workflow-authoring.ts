@@ -177,7 +177,8 @@ function nextPathCondition(document: Document, decision: GraphNode): GuardValue 
  * The failure check the editor adds after a decision repeats the decision's conditions. An edit
  * to the decision alone, a changed condition, a removed path or a step taken out of a path, would
  * leave that copy behind: the check would stop covering the path, or name a step that is gone, and
- * show up as a decision of its own. Here the copy follows.
+ * show up as a decision of its own. Here the copy follows, and a check left with no step to test
+ * goes.
  * A check that is not the editor's own, or that the edit changed too, is left exactly as it is.
  */
 export function keepDecisionChecks(before: Document, after: Document): Document {
@@ -206,9 +207,17 @@ export function keepDecisionChecks(before: Document, after: Document): Document 
       );
       if (!checks.has(canonical([was.name, check.name]))) return;
       const guard = followDecision(check.branches[0].when, was, decision);
-      if (!guard || canonical(guard) === canonical(check.branches[0].when)) return;
+      if (guard === undefined || canonical(guard) === canonical(check.branches[0].when)) return;
       if (kept === after) kept = clone(after);
-      findNode(kept.graph.root, check.name)!.branches[0].when = guard;
+      const copy = findNode(kept.graph.root, check.name)!;
+      if (guard) {
+        copy.branches[0].when = guard;
+        return;
+      }
+      // Nothing left to check: the check gives its place to what it continued with.
+      const owner = findNode(kept.graph.root, group.name)!;
+      const at = owner.children.findIndex((child: GraphNode) => child.name === check.name);
+      owner.children.splice(at, 1, ...(copy.otherwise ? [copy.otherwise] : []));
     });
   }
   return kept;

@@ -428,8 +428,19 @@ export function itemText(item: TranscriptItem, roots: readonly string[] = []): s
           ? input.fields.map(([, text]) => text)
           : [];
   const subject = item.command ? item.subject : shortPath(item.subject, roots);
-  return [subject, ...shown, item.output ?? ''].join('\n');
+  // The headline shows the subject's first line; an opened command shows a long one in full.
+  const command = item.command && longSubject(subject) ? [subject] : [];
+  return [headline(subject), ...command, ...shown, item.output ?? ''].join('\n');
 }
+
+/** A call's subject as its headline shows it: the first line, cut short. */
+export function headline(subject: string) {
+  const line = subject.split('\n', 1)[0];
+  return line.length > 160 ? `${line.slice(0, 160)}…` : line;
+}
+
+/** A subject the headline cannot show in full. */
+export const longSubject = (subject: string) => subject.includes('\n') || subject.length > 110;
 
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
 let lastPattern: { query: string; pattern: RegExp } | undefined;

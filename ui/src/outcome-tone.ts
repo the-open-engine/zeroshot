@@ -54,14 +54,19 @@ function decides(guard: any, node: string, outcomes: Outcomes, depth = 0): boole
 /** Which of a decision's ways out a step's outcomes take part in, and whether they open it. */
 type Way = { ends: 'fail' | 'succeed' | 'goes on'; met: boolean | undefined };
 
-/** Whether a condition tests a step's error or a group's ending, not only outcomes. */
-function readsFailure(guard: any, depth = 0): boolean {
+/**
+ * Whether a condition holds only when a step failed or a group ended: an outcome in it counts
+ * only together with that, as in the checks the editor writes after a decision. In
+ * `any[outcome, error]` the outcome alone is enough, so that one does not.
+ */
+function requiresFailure(guard: any, depth = 0): boolean {
   if (!guard || typeof guard !== 'object' || depth > 64) return false;
-  const selectors = [guard.value, ...(Array.isArray(guard.values) ? guard.values : [])];
-  if (selectors.some((selector) => ['error', 'group'].includes(selector?.source))) return true;
-  return [guard.guard, ...(Array.isArray(guard.guards) ? guard.guards : [])].some((inner) =>
-    readsFailure(inner, depth + 1)
-  );
+  const parts: any[] = Array.isArray(guard.guards) ? guard.guards : [];
+  if (guard.kind === 'all') return parts.some((part) => requiresFailure(part, depth + 1));
+  if (guard.kind === 'any')
+    return parts.length > 0 && parts.every((part) => requiresFailure(part, depth + 1));
+  if (guard.kind !== 'in' && guard.kind !== 'k_of_map') return false;
+  return ['error', 'group'].includes(guard.value?.source);
 }
 
 function ways(choice: GraphNode, node: string, outcomes: Outcomes): Way[] {
@@ -69,9 +74,9 @@ function ways(choice: GraphNode, node: string, outcomes: Outcomes): Way[] {
   return branches.map((branch) => {
     const kind = branch?.node?.kind;
     const ends = kind === 'fail' || kind === 'succeed' ? kind : 'goes on';
-    // A way that fails the run on an error is about that error. An outcome in its condition only
-    // says on which path the error counts, as in the checks the editor writes after a decision.
-    if (ends === 'fail' && readsFailure(branch?.when)) return { ends, met: undefined };
+    // A way that fails the run only on an error is about that error. An outcome in its condition
+    // only says on which path the error counts, as in the checks the editor writes after a decision.
+    if (ends === 'fail' && requiresFailure(branch?.when)) return { ends, met: undefined };
     return { ends, met: decides(branch?.when, node, outcomes) };
   });
 }

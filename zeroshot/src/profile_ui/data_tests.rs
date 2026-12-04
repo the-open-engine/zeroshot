@@ -349,6 +349,52 @@ async fn run_result_reads_a_step_that_fails_in_place_whatever_group_holds_it() {
 }
 
 #[tokio::test]
+async fn run_result_reads_a_parallel_group_that_a_later_decision_fails_on_error() {
+    let errors = |name: &str| {
+        json!({
+            "kind":"in", "value":{"name":name,"source":"error","field":null},
+            "labels":["crash","malformed","refusal","timeout"]
+        })
+    };
+    // Each branch returns its own field, so the group's `text` has one producer.
+    let mut other = worker("other");
+    other["output"] = record(json!({"note":{"type":{"kind":"string"},"required":true}}));
+    let handled = || {
+        vec![
+            json!({
+                "kind":"par", "name":"both", "state":record(json!({})),
+                "branches":[worker("author"), other.clone()], "join":{"kind":"all"},
+                "promotedStatePaths":[]
+            }),
+            json!({
+                "kind":"choice", "name":"both_result", "state":record(json!({})),
+                "branches":[{
+                    "when":{"kind":"any","guards":[errors("author"), errors("other")]},
+                    "node":{"kind":"fail","name":"both_failed","reason":"worker_failed"}
+                }],
+                "otherwise":worker("polish"), "promotedStatePaths":[]
+            }),
+        ]
+    };
+    let shapes = [
+        ("a stage", graph(vec![seq("stage", handled()), done()])),
+        ("a loop", graph(vec![rounds("again", handled()), done()])),
+    ];
+    for (shape, source) in shapes {
+        let connected = action(
+            source,
+            json!({
+                "kind":"connect", "target":{"node":"done","input":"text"},
+                "source":{"kind":"node_output","node":"both","channel":"out","path":["text"]}
+            }),
+        );
+        assert!(connected.is_ok(), "{shape}: {connected:?}");
+        let verified = verify(connected.assert_value()).await;
+        assert!(verified.is_ok(), "{shape}: {verified:?}");
+    }
+}
+
+#[tokio::test]
 async fn a_step_that_fails_in_place_inside_a_parallel_group_is_not_taken_as_handled() {
     let handled = || {
         seq(

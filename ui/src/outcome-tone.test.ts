@@ -213,6 +213,26 @@ test('a check that fails the run on a step error after a decision gives the rout
   );
   assert.equal(outcomeTone(root, 'triage', { kind: 'urgent' }), undefined);
   assert.equal(outcomeTone(root, 'triage', { kind: 'normal' }), undefined);
+
+  // Where the outcome alone is enough to fail the run, it keeps its tone.
+  const stop = is('check', 'state', 'stop');
+  const gate = (failure: unknown) =>
+    seq(
+      'run',
+      step('check'),
+      choice('gate', [[{ kind: 'any', guards: [stop, failure] }, fail('stopped')]], done())
+    );
+  for (const failure of [
+    errored('check'),
+    {
+      kind: 'in',
+      value: { name: 'rounds', source: 'group', field: 'terminated' },
+      labels: ['exhausted'],
+    },
+  ]) {
+    assert.equal(outcomeTone(gate(failure), 'check', { state: 'stop' }), 'unmet');
+    assert.equal(outcomeTone(gate(failure), 'check', { state: 'go' }), 'met');
+  }
 });
 
 test('the words of the built-in review templates need no special case', () => {

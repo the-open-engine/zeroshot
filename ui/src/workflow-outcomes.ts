@@ -219,14 +219,15 @@ function choiceFailureGuard(
 /**
  * The failure check after a decision repeats the decision's conditions, so that a path's failure
  * counts only where that path ran. `guard` is that check for the decision as it `was`; the result
- * is the same check for the decision as it is `now`: every path that is still there keeps its
- * failures and takes its present conditions. Any other guard gives nothing.
+ * is the same check for the decision as it is `now`: every path that is still there keeps the
+ * failures of the steps it still holds and takes its present conditions. `null` when no step the
+ * check tested is left. Any other guard gives nothing.
  */
 export function followDecision(
   guard: unknown,
   was: GraphNode,
   now: GraphNode
-): GuardValue | undefined {
+): GuardValue | null | undefined {
   const before = continuingRoutes(was);
   const after = continuingRoutes(now);
   const terms = guardTerms(guard);
@@ -248,6 +249,7 @@ export function followDecision(
     failures.push({ node: route.node, names: names(route.node), failure: parts.at(-1) });
   }
   // A path stays the same path while it holds what it held: a step put into a group is still it.
+  let emptied = 0;
   const kept = after.flatMap((route) => {
     const held = names(route.node);
     const same = failures.find(
@@ -259,9 +261,14 @@ export function followDecision(
       same.failure,
       (name) => same.names.has(name) && !held.has(name)
     );
-    return failure === undefined ? [] : [{ kind: 'all', guards: [...route.predicates, failure] }];
+    if (failure === undefined) {
+      emptied += 1;
+      return [];
+    }
+    return [{ kind: 'all', guards: [...route.predicates, failure] }];
   });
-  if (!kept.length) return undefined;
+  // Every step the check tested is gone: there is nothing left to check.
+  if (!kept.length) return emptied ? null : undefined;
   return (kept.length === 1 ? kept[0] : { kind: 'any', guards: kept }) as GuardValue;
 }
 

@@ -236,6 +236,14 @@ test('a search counts the text a transcript shows: decoded input, short paths, n
   const items = readTranscript(logs);
   // A command shows only itself: its description is not on screen, nor is the verb "Ran".
   assert.equal(itemText(items[0]), 'npm test\nok');
+  // A long subject counts as shown: its first line in the headline, all of it in a command's body.
+  const long = 'x'.repeat(200);
+  const call = { ...(items[0] as ToolItem), output: '' };
+  assert.equal(itemText({ ...call, subject: `first\nsecond` }), 'first\nfirst\nsecond\n');
+  assert.equal(
+    itemText({ ...call, command: false, input: '', subject: long }),
+    `${'x'.repeat(160)}…\n`
+  );
   assert.deepEqual(shownInput(items[0] as ToolItem), { kind: 'none' });
   assert.equal(logMatches(logs, 'unit tests'), 0);
   assert.equal(logMatches(logs, 'ran'), 0);

@@ -763,7 +763,7 @@ function ProblemList({
         <li>
           <small>
             {found.more} more {found.more === 1 ? 'problem' : 'problems'}. They show up here once
-            this one is fixed.
+            {found.problems.length === 1 ? ' this one is' : ' these are'} fixed.
           </small>
         </li>
       )}
