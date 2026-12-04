@@ -136,10 +136,25 @@ export function RunStory({
     const row = rowForAttempt.get(revealStep.invocation);
     if (!row) return;
     steps.reveal(row);
-    const rows = listRef.current?.querySelectorAll<HTMLElement>('[data-invocation]') ?? [];
-    [...rows]
-      .find((element) => element.dataset.invocation === row)
-      ?.scrollIntoView?.({ block: 'start' });
+    // Asking for a step outranks an earlier fold of its round, or the step would open unseen.
+    const round = sections.find((section) =>
+      section.work.some((entry) => entry.steps.some((step) => step.invocation === row))
+    );
+    if (round)
+      setChosen((previous) => {
+        if (!previous.has(round.id)) return previous;
+        const next = new Map(previous);
+        next.delete(round.id);
+        return next;
+      });
+    // Once its round has opened, so there is a row to scroll to.
+    const frame = requestAnimationFrame(() => {
+      const rows = listRef.current?.querySelectorAll<HTMLElement>('[data-invocation]') ?? [];
+      [...rows]
+        .find((element) => element.dataset.invocation === row)
+        ?.scrollIntoView?.({ block: 'start' });
+    });
+    return () => cancelAnimationFrame(frame);
   }, [revealStep?.tick]);
   const start = (
     <li className="story-entry" ref={startRef}>

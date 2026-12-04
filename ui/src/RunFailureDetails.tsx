@@ -2,6 +2,10 @@ import type { FailureContext, FailureDiagnostic } from './failure-context';
 import { humanize } from './run-history';
 import { Prose, readRecordedResult } from './Prose';
 
+/** A review passed when it accepted and rejected nothing; one with both signals did not. */
+const passed = (decisions: string[]) =>
+  decisions.includes('accepted') && !decisions.includes('rejected');
+
 /** Failure evidence is recorded by the runtime, never inferred from transcript ordering. */
 export function RunFailureDetails({
   context,
@@ -24,7 +28,7 @@ export function RunFailureDetails({
     ));
   const diagnostic = (entry: FailureDiagnostic, key: string) => {
     const { message, decisions } = readRecordedResult(entry.message);
-    const accepted = decisions.includes('accepted');
+    const accepted = passed(decisions);
     const error = errorOutput(message);
     const name = entry.execution && (
       <strong>
@@ -62,8 +66,7 @@ export function RunFailureDetails({
       </div>
     );
   };
-  const accepts = (entry: FailureDiagnostic) =>
-    readRecordedResult(entry.message).decisions.includes('accepted');
+  const accepts = (entry: FailureDiagnostic) => passed(readRecordedResult(entry.message).decisions);
   const reviews = [...(context.verifiers ?? [])].sort(
     (first, second) => Number(accepts(first)) - Number(accepts(second))
   );

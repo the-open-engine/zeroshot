@@ -94,3 +94,24 @@ test('a failed command leads with its error output, whichever way the record lab
   assert.match(hosted, /<p class="failure-error">gh: query failed<\/p>/);
   assert.doesNotMatch(render('no command ran'), /failure-error/);
 });
+
+test('a review that rejected is not folded as passed, even when it also accepted', () => {
+  const review = (node: string, signals: Record<string, string>) => ({
+    message: JSON.stringify({ signals, diagnostic: `${node} notes` }),
+    execution: { node, execution: node },
+  });
+  const markup = renderToStaticMarkup(
+    createElement(RunFailureDetails, {
+      context: {
+        verifiers: [
+          review('style', { verdict: 'accepted' }),
+          review('mixed', { style: 'accepted', tests: 'rejected' }),
+        ],
+      },
+      openLog: () => {},
+      hasLog: () => true,
+    })
+  );
+  assert.equal(markup.match(/failure-diagnostic passed/g)?.length, 1);
+  assert.ok(markup.indexOf('Mixed') < markup.indexOf('Style'), 'the rejecting review leads');
+});

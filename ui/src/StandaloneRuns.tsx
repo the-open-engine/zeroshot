@@ -185,7 +185,7 @@ function StandaloneRunsContent({ services, bootstrap, viewScope }: StandaloneRun
               onChange={(event) => setQuery(event.target.value)}
             />
           </form>
-          {(counts.failed > 0 || counts.active > 0) && counts.all > 1 && (
+          {(show !== 'all' || ((counts.failed > 0 || counts.active > 0) && counts.all > 1)) && (
             <div className="run-filter" role="group" aria-label="Show runs">
               {(['all', 'active', 'failed'] as const)
                 .filter((kind) => kind === 'all' || counts[kind] > 0 || show === kind)
