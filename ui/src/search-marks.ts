@@ -1,23 +1,23 @@
 import { useEffect, type RefObject } from 'react';
+import { matchSpans } from './transcript-model';
 
 const NAME = 'run-search';
 /** The transcript marks its own text; headings and counts are not what was searched. */
 const SKIPPED = '.history-transcript, summary, mark';
 
-/** Every place `needle` (lower case) occurs in the text under `root`, as ranges over that text. */
-export function matchRanges(root: ParentNode, needle: string): Range[] {
+/** Every place a search occurs in the text under `root`, as ranges over that text. */
+export function matchRanges(root: ParentNode, query: string): Range[] {
   const ranges: Range[] = [];
-  if (!needle) return ranges;
+  if (!query.trim()) return ranges;
   const walker = root.ownerDocument!.createTreeWalker(root as Node, NodeFilter.SHOW_TEXT, {
     acceptNode: (node) =>
       node.parentElement?.closest(SKIPPED) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
   });
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const text = node.nodeValue!.toLowerCase();
-    for (let at = text.indexOf(needle); at !== -1; at = text.indexOf(needle, at + needle.length)) {
+    for (const [start, end] of matchSpans(node.nodeValue!, query)) {
       const range = root.ownerDocument!.createRange();
-      range.setStart(node, at);
-      range.setEnd(node, at + needle.length);
+      range.setStart(node, start);
+      range.setEnd(node, end);
       ranges.push(range);
     }
   }
@@ -33,13 +33,12 @@ export function useSearchMarks(root: RefObject<HTMLElement | null>, query: strin
   useEffect(() => {
     const element = root.current;
     const registry = typeof CSS === 'undefined' ? undefined : CSS.highlights;
-    const needle = query.trim().toLowerCase();
-    if (!element || !registry || typeof Highlight === 'undefined' || !needle) return;
+    if (!element || !registry || typeof Highlight === 'undefined' || !query.trim()) return;
     let frame = 0;
     const mark = () => {
       frame = 0;
       const ranges = [...element.querySelectorAll('.step-section-body')].flatMap((body) =>
-        matchRanges(body, needle)
+        matchRanges(body, query)
       );
       if (ranges.length) registry.set(NAME, new Highlight(...ranges));
       else registry.delete(NAME);

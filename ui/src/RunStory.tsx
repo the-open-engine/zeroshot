@@ -29,7 +29,7 @@ import {
 import { Marked, TranscriptSearch } from './Transcript';
 import { plainLine } from './Prose';
 import { useSearchMarks } from './search-marks';
-import { logMatches, recordMatches, valueMatches } from './transcript-model';
+import { attemptMatches, logMatches, valueMatches } from './transcript-model';
 
 type Target = { node: string; invocation?: string };
 
@@ -81,22 +81,26 @@ export function RunStory({
   // One search for the whole run: every row says how often the words occur in its record, which
   // is what it was given, what it printed and what it returned.
   const [search, setSearch] = useState('');
-  const hits = useMemo(() => {
+  // A retried step counts every attempt, and opens on the latest one the words occur in.
+  const { hits, matchingAttempt } = useMemo(() => {
     const found = new Map<string, number>();
-    if (!search.trim()) return found;
+    const matchingAttempt = new Map<string, string>();
+    if (!search.trim()) return { hits: found, matchingAttempt };
     for (const entry of entries)
       if (entry.kind === 'work')
         for (const step of entry.steps) {
-          const { logs, input, outcome } = step.attempts.at(-1)!;
-          found.set(
-            step.invocation,
-            recordMatches({ logs, input, result: [outcome?.output, outcome?.diagnostic] }, search)
-          );
+          let total = 0;
+          for (const attempt of step.attempts) {
+            const count = attemptMatches(attempt, search);
+            total += count;
+            if (count) matchingAttempt.set(step.invocation, attempt.id);
+          }
+          found.set(step.invocation, total);
         }
     found.set(START, logMatches(run.systemLogs, search) + valueMatches(run.input, search));
     if (run.terminal?.status === 'succeeded')
       found.set(END, valueMatches(run.terminal.output, search));
-    return found;
+    return { hits: found, matchingAttempt };
   }, [entries, run.systemLogs, run.input, run.terminal, search]);
   const searching = search.trim().length > 0;
   const inPlace = useOpenSteps(rowForAttempt.get(execution) ?? '');
@@ -124,6 +128,8 @@ export function RunStory({
   // A long run reads as one line per round. The latest round stays open, and so does any round
   // with a step that is open, still working or failed; the reader's own choice wins over both.
   const [chosen, setChosen] = useState<ReadonlyMap<string, boolean>>(new Map());
+  // A new search opens every round it matches in, also one the reader folded before.
+  useEffect(() => setChosen((previous) => (previous.size ? new Map() : previous)), [search]);
   const lastRound = sections.reduce((last, section, index) => (section.round ? index : last), -1);
   const firstRound = sections.findIndex((section) => section.round);
   const columns = useMemo(() => roundColumns(sections), [sections]);
@@ -354,6 +360,7 @@ export function RunStory({
                               select={(invocation) => select({ node: step.node, invocation })}
                               run={run}
                               matches={searching ? hits.get(step.invocation) : undefined}
+                              matchingAttempt={matchingAttempt.get(step.invocation)}
                               open={steps.isOpen(step.invocation)}
                               toggle={() => {
                                 steps.toggle(step.invocation);
@@ -718,6 +725,7 @@ function StoryLine({
   select,
   run,
   matches,
+  matchingAttempt,
   open,
   toggle,
   showInGraph,
@@ -730,6 +738,8 @@ function StoryLine({
   run: RunContext;
   /** While the run is searched: how often the words occur in this step's record. */
   matches?: number;
+  /** While the run is searched: the latest attempt the words occur in. */
+  matchingAttempt?: string;
   open: boolean;
   toggle: () => void;
   showInGraph: (invocation: string) => void;
@@ -739,7 +749,9 @@ function StoryLine({
   const query = useContext(TranscriptSearch);
   const retried = step.attempts.length > 1;
   const invocation =
-    step.attempts.find((attempt) => attempt.id === execution) ?? step.attempts.at(-1)!;
+    step.attempts.find((attempt) => attempt.id === execution) ??
+    step.attempts.find((attempt) => attempt.id === matchingAttempt) ??
+    step.attempts.at(-1)!;
   const { state, decision } = storyStepStatus(step, run);
   const shown = open && !pane;
   // A step whose decision sends the loop round again, or fails the run, finished its own work,

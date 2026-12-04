@@ -1,6 +1,7 @@
 import { humanize, type PersonRequest } from './run-history';
 import type { PendingHandoff } from './run-story';
 import { RequestAttachments } from './PublishedFiles';
+import { smallestValue } from './schema';
 
 /** The run lists' date and time format, local time; another year is named. */
 const dateTime = new Intl.DateTimeFormat(undefined, {
@@ -85,12 +86,13 @@ export function requestStatus(request: PersonRequest, context: RequestContext, n
     .join(' · ');
 }
 
-/** A smallest valid answer file: the first allowed label of each choice and an empty output. */
+/** A smallest answer file: the first allowed label of each choice, and a smallest output. */
 export function answerExample(request: PersonRequest): string {
   const signals = Object.fromEntries(
     Object.entries(request.signals).map(([field, labels]) => [field, labels[0]])
   );
-  return JSON.stringify({ signals, output: {} });
+  const output = smallestValue(request.output);
+  return JSON.stringify({ signals, output: output === undefined ? {} : output });
 }
 
 /**

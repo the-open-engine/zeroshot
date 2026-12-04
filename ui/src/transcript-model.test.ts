@@ -1,13 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  attemptMatches,
   editedFiles,
   filterItems,
+  itemText,
+  matchCount,
+  matchSpans,
   latestActivity,
   logMatches,
   readTranscript,
   recordMatches,
   shortPath,
+  shownInput,
   toolOutcome,
   transcriptItems,
   transcriptSummary,
@@ -206,4 +211,67 @@ test('lines in no known format stay as written', () => {
     transcriptItems(odd).map((item) => (item.kind === 'note' ? item.text : item.kind)),
     ['Something tool happened: maybe', 'id=1 status=ok']
   );
+});
+
+test('a search counts the text a transcript shows: decoded input, short paths, no verbs', () => {
+  const logs = lines(
+    [
+      'system',
+      'Claude tool call: Bash id=b status=unknown\n{"command":"npm test","description":"Run the unit tests"}',
+    ],
+    ['system', 'Claude tool completed: Bash id=b status=success\nok'],
+    [
+      'system',
+      'Claude tool call: Grep id=g status=unknown\n{"pattern":"say \\"hi\\"","path":"/work/run/shop/src"}',
+    ],
+    [
+      'system',
+      'Claude tool call: Read id=r status=unknown\n{"file_path":"/work/run/shop/src/a.js"}',
+    ],
+    [
+      'system',
+      'Claude tool call: Read id=s status=unknown\n{"file_path":"/work/run/shop/src/b.js"}',
+    ]
+  );
+  const items = readTranscript(logs);
+  // A command shows only itself: its description is not on screen, nor is the verb "Ran".
+  assert.equal(itemText(items[0]), 'npm test\nok');
+  assert.deepEqual(shownInput(items[0] as ToolItem), { kind: 'none' });
+  assert.equal(logMatches(logs, 'unit tests'), 0);
+  assert.equal(logMatches(logs, 'ran'), 0);
+  // Quotes read as the reader sees them, not as the record escapes them: once on the search's
+  // line, once among its inputs.
+  assert.equal(logMatches(logs, 'say "hi"'), 2);
+  assert.equal(logMatches(logs, '\\"'), 0);
+  // Paths read from the run's folder, as shown: the files' lines say `a.js` and `b.js`, and the
+  // machine's prefix is left in the search's line and in the inputs.
+  assert.equal(itemText(items[2], ['/work/run/shop']).split('\n')[0], 'src/a.js');
+  assert.equal(logMatches(logs, 'a.js'), 2);
+  assert.equal(logMatches(logs, '/work/run'), 4);
+});
+
+test('matches are found at the same places they are marked, whatever lower case does', () => {
+  // "İ" lowers to two characters; positions still point into the text as written.
+  const text = 'İstanbul: an error, then ERROR again';
+  assert.deepEqual(
+    matchSpans(text, 'error').map(([start, end]) => text.slice(start, end)),
+    ['error', 'ERROR']
+  );
+  assert.equal(matchCount('a+b (a+b) [a+b]', 'a+b'), 3);
+  assert.equal(matchCount('path/to/x', '/to/'), 1);
+  assert.deepEqual(matchSpans('aaaa', 'aa'), [
+    [0, 2],
+    [2, 4],
+  ]);
+  assert.deepEqual(matchSpans('anything', '  '), []);
+});
+
+test('each attempt of a step is searched on its own record', () => {
+  const failed = {
+    logs: lines(['error', 'read ECONNRESET']),
+    outcome: { diagnostic: { reason: 'ECONNRESET' } },
+  };
+  const passed = { logs: lines(['output', 'All good.']), input: { retry: true }, outcome: {} };
+  assert.equal(attemptMatches(failed, 'econnreset'), 2);
+  assert.equal(attemptMatches(passed, 'econnreset'), 0);
 });

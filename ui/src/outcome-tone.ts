@@ -1,59 +1,78 @@
 import { children, pathTo, type GraphNode } from './domain';
 
-/** One "this step's outcome is one of these" test, as a condition in the graph states it. */
-type OutcomeTest = { field: string; labels: readonly string[] };
-
-/**
- * The tests of `node`'s outcomes inside a condition, however the condition combines them.
- * `undefined` when one of them is negated: read as a plain test it would say the opposite.
- */
-function outcomeTests(
-  guard: any,
-  node: string,
-  tests: OutcomeTest[] = []
-): OutcomeTest[] | undefined {
-  if (!guard || typeof guard !== 'object') return tests;
-  if (guard.kind === 'not')
-    return outcomeTests(guard.guard, node)?.length === 0 ? tests : undefined;
-  const selectors = [guard.value, ...(Array.isArray(guard.values) ? guard.values : [])];
-  for (const selector of selectors)
-    if (
-      selector?.source === 'signal' &&
-      selector.name === node &&
-      typeof selector.field === 'string' &&
-      Array.isArray(guard.labels)
-    )
-      tests.push({ field: selector.field, labels: guard.labels });
-  for (const inner of Array.isArray(guard.guards) ? guard.guards : [])
-    if (!outcomeTests(inner, node, tests)) return undefined;
-  return tests;
-}
-
 /** A step's outcomes under the names the step gave them. */
 export type Outcomes = Readonly<Record<string, unknown>>;
 
-function holds(tests: readonly OutcomeTest[], outcomes: Outcomes): boolean | undefined {
-  let seen: boolean | undefined;
-  for (const test of tests) {
-    const value = outcomes[test.field];
-    if (typeof value !== 'string') continue;
-    if (test.labels.includes(value)) return true;
-    seen = false;
+/**
+ * What a condition says about `node`'s outcomes: true or false where they settle it, `undefined`
+ * where it does not ask about them. Tests of other steps, errors and groups are left out, so `all`
+ * and `any` combine only the parts this step decided, and `not` turns its part around.
+ */
+function decides(guard: any, node: string, outcomes: Outcomes, depth = 0): boolean | undefined {
+  if (!guard || typeof guard !== 'object' || depth > 64) return undefined;
+  const test = (selector: any) => {
+    if (
+      selector?.source !== 'signal' ||
+      selector.name !== node ||
+      typeof selector.field !== 'string' ||
+      !Array.isArray(guard.labels)
+    )
+      return undefined;
+    const value = outcomes[selector.field];
+    return typeof value === 'string' ? guard.labels.includes(value) : undefined;
+  };
+  switch (guard.kind) {
+    case 'in':
+    // One item of a "for each": its own outcome counts toward the items the condition asks for.
+    case 'k_of_map':
+      return test(guard.value);
+    case 'not': {
+      const inner = decides(guard.guard, node, outcomes, depth + 1);
+      return inner === undefined ? undefined : !inner;
+    }
+    case 'all':
+    case 'any': {
+      const known = (Array.isArray(guard.guards) ? guard.guards : [])
+        .map((inner: unknown) => decides(inner, node, outcomes, depth + 1))
+        .filter((value: boolean | undefined) => value !== undefined);
+      if (!known.length) return undefined;
+      return guard.kind === 'all' ? known.every(Boolean) : known.some(Boolean);
+    }
+    case 'k_of_n': {
+      const values = Array.isArray(guard.values) ? guard.values : [];
+      const known = values.map(test).filter((value: boolean | undefined) => value !== undefined);
+      if (!known.length) return undefined;
+      const wanted = Number.isSafeInteger(guard.count) ? guard.count : values.length;
+      const yes = known.filter(Boolean).length;
+      if (yes >= wanted) return true;
+      return yes + values.length - known.length < wanted ? false : undefined;
+    }
   }
-  return seen;
+  return undefined;
 }
 
 /** Which of a decision's ways out a step's outcomes take part in, and whether they open it. */
 type Way = { ends: 'fail' | 'succeed' | 'goes on'; met: boolean | undefined };
 
+/** Whether a condition tests a step's error or a group's ending, not only outcomes. */
+function readsFailure(guard: any, depth = 0): boolean {
+  if (!guard || typeof guard !== 'object' || depth > 64) return false;
+  const selectors = [guard.value, ...(Array.isArray(guard.values) ? guard.values : [])];
+  if (selectors.some((selector) => ['error', 'group'].includes(selector?.source))) return true;
+  return [guard.guard, ...(Array.isArray(guard.guards) ? guard.guards : [])].some((inner) =>
+    readsFailure(inner, depth + 1)
+  );
+}
+
 function ways(choice: GraphNode, node: string, outcomes: Outcomes): Way[] {
   const branches: any[] = Array.isArray(choice.branches) ? choice.branches : [];
   return branches.map((branch) => {
     const kind = branch?.node?.kind;
-    return {
-      ends: kind === 'fail' || kind === 'succeed' ? kind : 'goes on',
-      met: holds(outcomeTests(branch?.when, node) ?? [], outcomes),
-    };
+    const ends = kind === 'fail' || kind === 'succeed' ? kind : 'goes on';
+    // A way that fails the run on an error is about that error. An outcome in its condition only
+    // says on which path the error counts, as in the checks the editor writes after a decision.
+    if (ends === 'fail' && readsFailure(branch?.when)) return { ends, met: undefined };
+    return { ends, met: decides(branch?.when, node, outcomes) };
   });
 }
 
@@ -75,7 +94,7 @@ export function outcomeTone(
   // The nearest loop that waits for this step's outcome says what it is waiting for.
   for (const group of pathTo(root, node).slice(0, -1).reverse()) {
     if (group.kind !== 'loop' || !group.until) continue;
-    const met = holds(outcomeTests(group.until, node) ?? [], outcomes);
+    const met = decides(group.until, node, outcomes);
     if (met !== undefined) return tone(met);
   }
   let found: boolean | undefined;

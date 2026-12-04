@@ -66,7 +66,8 @@ function blocks(text: string): ReactNode[] {
     });
 }
 
-const field = /^([A-Za-z][A-Za-z0-9_]*):\s*(.*)$/;
+// A name, a colon, then a space or nothing: `https://…` and `localhost:8080` stay text.
+const field = /^([A-Za-z][A-Za-z0-9_]*):(?:\s+(.*))?$/;
 
 /** Lines of `name: value` in a row read as a small table of facts; the rest stays a paragraph. */
 function paragraph(lines: string[], key: number): ReactNode {

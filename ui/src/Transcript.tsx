@@ -16,8 +16,10 @@ import {
   isProblem,
   itemText,
   matchCount,
+  matchSpans,
   readTranscript,
   shortPath,
+  shownInput,
   toolOutcome,
   workspaceRoots,
   type ToolItem,
@@ -62,7 +64,9 @@ export function Transcript({
 }) {
   const pageQuery = useContext(TranscriptSearch);
   const [ownQuery, setOwnQuery] = useState<string>();
-  // The page's search fills the field until the reader types here; clearing it gives it back.
+  // The page's search fills the field until the reader types here or clears it; a new search of
+  // the page fills it again.
+  useEffect(() => setOwnQuery(undefined), [pageQuery]);
   const query = ownQuery ?? pageQuery;
   const [filter, setFilter] = useState<TranscriptFilter>('all');
   const [background, setBackground] = useState(false);
@@ -86,12 +90,12 @@ export function Transcript({
   // With nothing but bookkeeping recorded (the run's own log), bookkeeping is the transcript.
   const onlyBackground = counts.background === items.length;
   const filtered = useMemo(
-    () => filterItems(items, { filter, query, background: background || onlyBackground }),
-    [items, filter, query, background, onlyBackground]
+    () => filterItems(items, { filter, query, background: background || onlyBackground, roots }),
+    [items, filter, query, background, onlyBackground, roots]
   );
   const matches = useMemo(
-    () => filtered.reduce((sum, item) => sum + matchCount(itemText(item), query), 0),
-    [filtered, query]
+    () => filtered.reduce((sum, item) => sum + matchCount(itemText(item, roots), query), 0),
+    [filtered, query, roots]
   );
   const { start, end } = transcriptRange(filtered.length, window, follow);
   const lastKey = filtered.at(-1)?.key;
@@ -342,10 +346,12 @@ function ToolEntry({
   read: () => void;
 }) {
   const subject = item.command ? item.subject : shortPath(item.subject, roots);
-  const headline = `${item.verb} ${subject}`;
   // A match the one-line summary does not show is inside the call: open it.
-  const hiddenMatch = matchCount(itemText(item), query) > matchCount(firstLineOf(headline), query);
+  const hiddenMatch =
+    matchCount(itemText(item, roots), query) > matchCount(firstLineOf(subject), query);
   const [chosen, setChosen] = useState<boolean>();
+  // A new search opens the calls it matches inside, also one the reader closed before.
+  useEffect(() => setChosen(undefined), [query]);
   const open = chosen ?? hiddenMatch;
   const outcome = toolOutcome(item);
   const seconds =
@@ -439,42 +445,29 @@ function Block({ label, children }: { label: string; children: ReactNode }) {
 
 /** An edit reads as what went out and what came in; other inputs as their named values. */
 function ToolInput({ item, query, read }: { item: ToolItem; query: string; read: () => void }) {
-  let input: Record<string, unknown> | undefined;
-  try {
-    const parsed = JSON.parse(item.input);
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) input = parsed;
-  } catch {
-    /* Shown as written below. */
-  }
-  if (!input) return <LongText text={item.input} query={query} read={read} />;
-  const before = input.old_string,
-    after = input.new_string ?? input.content;
-  if (typeof after === 'string' && (typeof before === 'string' || item.verb === 'Wrote'))
+  const input = shownInput(item);
+  if (input.kind === 'none') return null;
+  if (input.kind === 'text') return <LongText text={input.text} query={query} read={read} />;
+  if (input.kind === 'change')
     return (
       <div className="transcript-diff">
-        {typeof before === 'string' && before && (
+        {input.before && (
           <pre className="diff-removed">
-            <Marked text={before} query={query} />
+            <Marked text={input.before} query={query} />
           </pre>
         )}
         <pre className="diff-added">
-          <LongLines text={after} query={query} read={read} />
+          <LongLines text={input.after} query={query} read={read} />
         </pre>
       </div>
     );
-  const shown = Object.entries(input).filter(
-    ([, value]) => value !== undefined && value !== null && value !== ''
-  );
   return (
     <dl className="transcript-input">
-      {shown.map(([key, value]) => (
-        <div key={key}>
-          <dt>{key.replaceAll('_', ' ')}</dt>
+      {input.fields.map(([name, text]) => (
+        <div key={name}>
+          <dt>{name.replaceAll('_', ' ')}</dt>
           <dd>
-            <Marked
-              text={typeof value === 'string' ? value : JSON.stringify(value, null, 2)}
-              query={query}
-            />
+            <Marked text={text} query={query} />
           </dd>
         </div>
       ))}
@@ -498,7 +491,7 @@ function LongLines({ text, query, read }: { text: string; query: string; read: (
   const [expanded, setExpanded] = useState(false);
   const lines = useMemo(() => text.replace(/\n+$/, '').split('\n'), [text]);
   const long = lines.length > PREVIEW_LINES || text.length > PREVIEW_CHARACTERS;
-  const needle = query.trim().toLowerCase();
+  const searched = query.trim().length > 0;
   const toggle = (
     <button
       type="button"
@@ -520,15 +513,17 @@ function LongLines({ text, query, read }: { text: string; query: string; read: (
         {long && toggle}
       </>
     );
-  if (needle) {
+  if (searched) {
     // Only the matching lines, each with the line before and after it.
     const keep = new Set<number>();
     lines.forEach((line, index) => {
-      if (line.toLowerCase().includes(needle))
+      if (matchCount(line, query) > 0)
         for (const near of [index - 1, index, index + 1])
           if (near >= 0 && near < lines.length) keep.add(near);
     });
-    if (keep.size && keep.size < lines.length) {
+    // Every line is near a match (one long line, say): all of it is what the reader asked for.
+    if (keep.size === lines.length) return <Marked text={lines.join('\n')} query={query} />;
+    if (keep.size) {
       const shown = [...keep].sort((a, b) => a - b);
       return (
         <>
@@ -551,7 +546,7 @@ function LongLines({ text, query, read }: { text: string; query: string; read: (
     .slice(0, PREVIEW_CHARACTERS);
   return (
     <>
-      {preview}
+      <Marked text={preview} query={query} />
       {'\n…\n'}
       {toggle}
     </>
@@ -560,15 +555,14 @@ function LongLines({ text, query, read }: { text: string; query: string; read: (
 
 /** Text with every occurrence of the search marked. Recorded text is never read as HTML. */
 export function Marked({ text, query }: { text: string; query: string }) {
-  const needle = query.trim().toLowerCase();
-  if (!needle) return <>{text}</>;
-  const lowered = text.toLowerCase();
+  const spans = matchSpans(text, query);
+  if (!spans.length) return <>{text}</>;
   const parts: ReactNode[] = [];
   let from = 0;
-  for (let at = lowered.indexOf(needle); at !== -1; at = lowered.indexOf(needle, from)) {
-    if (at > from) parts.push(text.slice(from, at));
-    parts.push(<mark key={at}>{text.slice(at, at + needle.length)}</mark>);
-    from = at + needle.length;
+  for (const [start, end] of spans) {
+    if (start > from) parts.push(text.slice(from, start));
+    parts.push(<mark key={start}>{text.slice(start, end)}</mark>);
+    from = end;
   }
   parts.push(text.slice(from));
   return <>{parts}</>;

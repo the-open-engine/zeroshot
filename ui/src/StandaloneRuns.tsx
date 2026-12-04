@@ -208,7 +208,15 @@ function StandaloneRunsContent({ services, bootstrap, viewScope }: StandaloneRun
               !loadingList &&
               !listError &&
               !filtered.length && (
-                <p className="run-empty">{query ? 'No matching runs' : 'No runs yet'}</p>
+                <p className="run-empty">
+                  {query
+                    ? 'No matching runs'
+                    : show === 'active'
+                      ? 'No active runs'
+                      : show === 'failed'
+                        ? 'No failed runs'
+                        : 'No runs yet'}
+                </p>
               )
             )}
             {filtered.map((item) => (

@@ -373,25 +373,85 @@ export function toolOutcome(item: ToolItem): string {
   return '';
 }
 
-/** Everything a search may match in an item, as one string. */
-export function itemText(item: TranscriptItem): string {
-  return item.kind === 'tool'
-    ? [item.verb, item.subject, item.input, item.output ?? ''].join('\n')
-    : item.text;
+/** A call's input as the transcript shows it. A command's input is its subject, shown above. */
+export type ShownInput =
+  | { kind: 'none' }
+  /** Input that is not a record of named values, as written. */
+  | { kind: 'text'; text: string }
+  /** An edit: what went out and what came in. A new file has only what came in. */
+  | { kind: 'change'; before?: string; after: string }
+  /** Each named value that holds something, as text. */
+  | { kind: 'fields'; fields: [name: string, text: string][] };
+
+export function shownInput(item: ToolItem): ShownInput {
+  if (item.command || !item.input.trim()) return { kind: 'none' };
+  let input: Record<string, unknown> | undefined;
+  try {
+    const parsed = JSON.parse(item.input);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) input = parsed;
+  } catch {
+    /* Shown as written. */
+  }
+  if (!input) return { kind: 'text', text: item.input };
+  const before = input.old_string,
+    after = input.new_string ?? input.content;
+  if (typeof after === 'string' && (typeof before === 'string' || item.verb === 'Wrote'))
+    return {
+      kind: 'change',
+      before: typeof before === 'string' && before ? before : undefined,
+      after,
+    };
+  return {
+    kind: 'fields',
+    fields: Object.entries(input)
+      .filter(([, value]) => value !== undefined && value !== null && value !== '')
+      .map(([name, value]) => [
+        name,
+        typeof value === 'string' ? value : JSON.stringify(value, null, 2),
+      ]),
+  };
+}
+
+/**
+ * Everything a search may match in an item, as one string: the text the transcript shows for it,
+ * so every match counted is one a reader can find marked. Paths read from `roots`, as shown.
+ */
+export function itemText(item: TranscriptItem, roots: readonly string[] = []): string {
+  if (item.kind !== 'tool') return item.text;
+  const input = shownInput(item);
+  const shown =
+    input.kind === 'text'
+      ? [input.text]
+      : input.kind === 'change'
+        ? [input.before ?? '', input.after]
+        : input.kind === 'fields'
+          ? input.fields.map(([, text]) => text)
+          : [];
+  const subject = item.command ? item.subject : shortPath(item.subject, roots);
+  return [subject, ...shown, item.output ?? ''].join('\n');
+}
+
+const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+let lastPattern: { query: string; pattern: RegExp } | undefined;
+
+/**
+ * Where a search occurs in a text, ignoring case, as `[start, end)` positions in that same text.
+ * Counting, the transcript's marks and the record's highlights all read positions from here, so
+ * they agree even where lower case changes a text's length.
+ */
+export function matchSpans(text: string, query: string): [start: number, end: number][] {
+  const needle = query.trim();
+  if (!needle || !text) return [];
+  if (lastPattern?.query !== needle)
+    lastPattern = { query: needle, pattern: new RegExp(escaped(needle), 'giu') };
+  return Array.from(text.matchAll(lastPattern.pattern), (match) => [
+    match.index,
+    match.index + match[0].length,
+  ]);
 }
 
 export function matchCount(haystack: string, query: string): number {
-  const needle = query.trim().toLowerCase();
-  if (!needle) return 0;
-  const lowered = haystack.toLowerCase();
-  let count = 0;
-  for (
-    let at = lowered.indexOf(needle);
-    at !== -1;
-    at = lowered.indexOf(needle, at + needle.length)
-  )
-    count += 1;
-  return count;
+  return matchSpans(haystack, query).length;
 }
 
 export type TranscriptFilter = 'all' | 'messages' | 'actions' | 'problems';
@@ -405,12 +465,17 @@ export function isProblem(item: TranscriptItem) {
 
 export function filterItems(
   items: readonly TranscriptItem[],
-  options: { filter: TranscriptFilter; query: string; background: boolean }
+  options: {
+    filter: TranscriptFilter;
+    query: string;
+    background: boolean;
+    roots?: readonly string[];
+  }
 ): TranscriptItem[] {
   const query = options.query.trim();
   return items.filter((item) => {
     // A search looks through everything recorded, bookkeeping included.
-    if (query) return matchCount(itemText(item), query) > 0;
+    if (query) return matchCount(itemText(item, options.roots), query) > 0;
     if (item.kind === 'note' && item.background && !options.background) return false;
     if (options.filter === 'messages') return item.kind === 'message';
     if (options.filter === 'actions') return item.kind === 'tool';
@@ -474,7 +539,9 @@ export function readTranscript(logs: readonly LogLine[]): TranscriptItem[] {
 /** How often a search occurs in everything a step printed. */
 export function logMatches(logs: readonly LogLine[], query: string): number {
   if (!query.trim()) return 0;
-  return readTranscript(logs).reduce((sum, item) => sum + matchCount(itemText(item), query), 0);
+  const items = readTranscript(logs);
+  const roots = workspaceRoots(items);
+  return items.reduce((sum, item) => sum + matchCount(itemText(item, roots), query), 0);
 }
 
 /** How often a search occurs in a recorded value: in every text and number it holds. */
@@ -503,6 +570,24 @@ export function recordMatches(
     (repeated ? 0 : valueMatches(record.result, query))
   );
 }
+
+/** How often a search occurs in one attempt of a step: its record, with its result and notes. */
+export const attemptMatches = (
+  attempt: {
+    logs: readonly LogLine[];
+    input?: unknown;
+    outcome?: { output?: unknown; diagnostic?: unknown };
+  },
+  query: string
+) =>
+  recordMatches(
+    {
+      logs: attempt.logs,
+      input: attempt.input,
+      result: [attempt.outcome?.output, attempt.outcome?.diagnostic],
+    },
+    query
+  );
 
 const plural = (count: number, one: string, many = `${one}s`) =>
   `${count} ${count === 1 ? one : many}`;

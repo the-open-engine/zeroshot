@@ -8,7 +8,7 @@ import type { PublishedFiles as Files } from './file-workflows';
 import { RecordedValue } from './RecordedValue';
 import { RECORDED_PAGE_SIZE } from './recorded-value';
 import { Transcript, TranscriptSearch } from './Transcript';
-import { logMatches, transcriptSummary, valueMatches } from './transcript-model';
+import { attemptMatches, logMatches, transcriptSummary, valueMatches } from './transcript-model';
 import {
   executionDecision,
   humanize,
@@ -212,11 +212,16 @@ export function StepDetail({
             value={invocation.id}
             onChange={(event) => selectAttempt(event.target.value)}
           >
-            {attempts.map((attempt) => (
-              <option key={attempt.id} value={attempt.id}>
-                {attempt.attempt} · {executionDecision(attempt) ?? stateLabel(attempt.state)}
-              </option>
-            ))}
+            {attempts.map((attempt) => {
+              // While the run is searched, each attempt says how often the words occur in it.
+              const count = query.trim() ? attemptMatches(attempt, query) : 0;
+              return (
+                <option key={attempt.id} value={attempt.id}>
+                  {attempt.attempt} · {executionDecision(attempt) ?? stateLabel(attempt.state)}
+                  {count > 0 && ` · ${count} ${count === 1 ? 'match' : 'matches'}`}
+                </option>
+              );
+            })}
           </select>
         </label>
       )}
@@ -330,8 +335,19 @@ function DetailSection({
   count?: string;
   children: ReactNode;
 }) {
+  // The reader's own opening or closing holds until the run is searched for something else.
+  const query = useContext(TranscriptSearch);
+  const [chosen, setChosen] = useState<boolean>();
+  useEffect(() => setChosen(undefined), [query]);
+  const shown = chosen ?? open;
   return (
-    <details className="step-section" open={open}>
+    <details
+      className="step-section"
+      open={shown}
+      onToggle={(event) => {
+        if (event.currentTarget.open !== shown) setChosen(event.currentTarget.open);
+      }}
+    >
       <summary>
         <ChevronRight size={14} aria-hidden="true" />
         {title}

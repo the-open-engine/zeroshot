@@ -148,7 +148,7 @@ test('a route that also has a failing way keeps its other ways without a tone', 
   assert.equal(outcomeTone(root, 'triage', { kind: 'feature' }), undefined);
 });
 
-test('a negated test is not read as its opposite', () => {
+test('a negated test reads the other way round', () => {
   const root = seq(
     'run',
     loop(
@@ -158,8 +158,61 @@ test('a negated test is not read as its opposite', () => {
     ),
     done()
   );
-  assert.equal(outcomeTone(root, 'probe', { state: 'busy' }), undefined);
-  assert.equal(outcomeTone(root, 'probe', { state: 'idle' }), undefined);
+  // The loop stops once the probe is no longer busy.
+  assert.equal(outcomeTone(root, 'probe', { state: 'busy' }), 'unmet');
+  assert.equal(outcomeTone(root, 'probe', { state: 'idle' }), 'met');
+});
+
+test('every part of a combined condition counts, not just one of them', () => {
+  const both = { kind: 'all', guards: [is('review', 'code', 'ok'), is('review', 'tests', 'ok')] };
+  const root = seq('run', loop('rounds', both, seq('round', step('work'), step('review'))), done());
+  assert.equal(outcomeTone(root, 'review', { code: 'ok', tests: 'ok' }), 'met');
+  // One part fails, so the loop goes round again.
+  assert.equal(outcomeTone(root, 'review', { code: 'ok', tests: 'bad' }), 'unmet');
+
+  // The same as a gate: anything but both parts passing fails the run.
+  const gate = seq('run', step('review'), choice('gate', [[both, step('ship')]], fail('stop')));
+  assert.equal(outcomeTone(gate, 'review', { code: 'ok', tests: 'bad' }), 'unmet');
+  assert.equal(outcomeTone(gate, 'review', { code: 'ok', tests: 'ok' }), 'met');
+
+  // Two of three checks must pass.
+  const most = {
+    kind: 'k_of_n',
+    count: 2,
+    values: ['a', 'b', 'c'].map((field) => ({ name: 'review', source: 'signal', field })),
+    labels: ['ok'],
+  };
+  const vote = seq('run', loop('rounds', most, seq('round', step('review'))), done());
+  assert.equal(outcomeTone(vote, 'review', { a: 'ok', b: 'bad', c: 'ok' }), 'met');
+  assert.equal(outcomeTone(vote, 'review', { a: 'ok', b: 'bad', c: 'bad' }), 'unmet');
+
+  // Another step's part is that step's to decide: this step did its part.
+  const pair = { kind: 'all', guards: [is('left', 'state', 'ok'), is('right', 'state', 'ok')] };
+  const two = seq(
+    'run',
+    step('left'),
+    step('right'),
+    choice('gate', [[pair, step('ship')]], fail('stop'))
+  );
+  assert.equal(outcomeTone(two, 'left', { state: 'ok' }), 'met');
+  assert.equal(outcomeTone(two, 'right', { state: 'bad' }), 'unmet');
+});
+
+test('a check that fails the run on a step error after a decision gives the route no tone', () => {
+  // The editor writes such a check after a decision: "urgent and paging failed" fails the run.
+  const urgent = is('triage', 'kind', 'urgent');
+  const root = seq(
+    'run',
+    step('triage'),
+    { kind: 'choice', name: 'route', branches: [{ when: urgent, node: step('page') }] },
+    choice(
+      'on_error',
+      [[{ kind: 'all', guards: [urgent, errored('page')] }, fail('worker_failed')]],
+      seq('continuation', done())
+    )
+  );
+  assert.equal(outcomeTone(root, 'triage', { kind: 'urgent' }), undefined);
+  assert.equal(outcomeTone(root, 'triage', { kind: 'normal' }), undefined);
 });
 
 test('the words of the built-in review templates need no special case', () => {

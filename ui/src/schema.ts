@@ -158,3 +158,36 @@ function safeLabel(kind: unknown): string {
     ? typeLabels[kind].toLowerCase()
     : 'advanced';
 }
+
+/**
+ * A smallest value of a type: nothing, false, zero, empty text, the first choice, an empty list,
+ * an object with only its required fields. Undefined for a type this cannot read.
+ */
+export function smallestValue(type: unknown): unknown {
+  if (!object(type)) return undefined;
+  const value = type as Payload;
+  switch (value.kind) {
+    case 'null':
+      return null;
+    case 'boolean':
+      return false;
+    case 'integer':
+    case 'number':
+      return 0;
+    case 'string':
+    case 'filepath':
+      return '';
+    case 'enum':
+      return Array.isArray(value.values) ? value.values[0] : undefined;
+    case 'array':
+      return [];
+    case 'record': {
+      const fields: Record<string, unknown> = {};
+      for (const [name, field] of Object.entries(recordFields(value) ?? {}))
+        if (object(field) && field.required !== false) fields[name] = smallestValue(field.type);
+      return fields;
+    }
+    default:
+      return undefined;
+  }
+}
