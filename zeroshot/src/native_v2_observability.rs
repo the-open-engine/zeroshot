@@ -99,7 +99,7 @@ impl NativeV2Observability {
         family: &lineage::RunLineage,
     ) -> Result<history::timeline::RunHistoryTimeline, RunLedgerError> {
         family
-            .timeline(|id| lineage::timeline_part(self.ledger.as_ref(), id))
+            .timeline(|id| lineage::timeline_part(self.ledger.as_ref(), id, family.root()))
             .await
             .map_err(|error| match error {
                 lineage::LineageError::Read(error) => error,

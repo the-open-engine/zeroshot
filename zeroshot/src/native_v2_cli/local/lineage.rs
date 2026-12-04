@@ -86,7 +86,7 @@ impl LocalCliBackend {
                 let (paths, _guard) = self.recorded_storage(&id)?;
                 let ledger =
                     crate::v2_run_ledger::sqlite::SqliteRunLedger::open_read_only(paths.ledger())?;
-                crate::native_v2_observability::lineage::timeline_part(&ledger, id)
+                crate::native_v2_observability::lineage::timeline_part(&ledger, id, family.root())
                     .await
                     .map_err(Into::into)
             })

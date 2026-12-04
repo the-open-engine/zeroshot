@@ -262,44 +262,25 @@ mod tests;
 pub(crate) async fn timeline_part(
     ledger: &dyn crate::v2_run_ledger::RunLedger,
     id: RunId,
+    root: &RunId,
 ) -> Result<(Cursor, Option<Cursor>, bool), RunLedgerError> {
     let stored = ledger.get(&id).await?.ok_or(RunLedgerError::RunNotFound)?;
     let suspended = stored.snapshot.phase == crate::v2_run_ledger::RunPhase::Suspended;
-    let mut after = None;
-    loop {
-        let page = crate::v2_run_ledger::vectors::list_full(
-            ledger,
-            openengine_cluster_protocol::RunVectorsParams {
-                run_id: id.clone(),
-                part_id: None,
-                after,
-                limit: Some(100),
-            },
-        )
-        .await?;
-        for vector in page.vectors {
-            if vector.run_id != id {
-                continue;
-            }
-            if let openengine_cluster_protocol::RunVectorContent::Continuation {
-                history_through,
-                checkpoint_id,
-                ..
-            } = vector.content
-            {
-                return Ok((
-                    stored.snapshot.cursor,
-                    exact_cut(history_through, checkpoint_id.is_some())?,
-                    suspended,
-                ));
-            }
-        }
-        after = page.next_after;
-        if after.is_none() {
-            break;
-        }
-    }
-    Ok((stored.snapshot.cursor, None, suspended))
+    let receipt = if &id == root {
+        None
+    } else {
+        ledger.owned_continuation(&id).await?
+    };
+    let cut = match receipt.map(|vector| vector.content) {
+        Some(openengine_cluster_protocol::RunVectorContent::Continuation {
+            history_through,
+            checkpoint_id,
+            ..
+        }) => exact_cut(history_through, checkpoint_id.is_some())?,
+        Some(_) => return Err(RunLedgerError::Corrupt),
+        None => None,
+    };
+    Ok((stored.snapshot.cursor, cut, suspended))
 }
 
 fn exact_cut(through: Option<Cursor>, checkpoint: bool) -> Result<Option<Cursor>, RunLedgerError> {

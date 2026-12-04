@@ -6,6 +6,7 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 
 use crate::profile_ui::RunHistoryResponse;
+mod canonical;
 mod family;
 
 struct TargetServer {
@@ -236,12 +237,15 @@ fn ui_get(client: &reqwest::Client, server: &LocalServer, path: &str) -> reqwest
         .header(header::ORIGIN, &server.origin)
 }
 
-fn fixed_remote(value: &impl Serialize) -> NativeRunHistory {
-    NativeRunHistory::transported(Arc::new(FixedTransport {
+fn fixed_transport(value: &impl Serialize) -> FixedTransport {
+    FixedTransport {
         status: StatusCode::OK.as_u16(),
         body: Arc::new(serde_json::to_vec(value).assert_value()),
         routes: Arc::new(Mutex::new(Vec::new())),
-    }))
+    }
+}
+fn fixed_remote(value: &impl Serialize) -> NativeRunHistory {
+    NativeRunHistory::transported(Arc::new(fixed_transport(value)))
 }
 
 #[tokio::test]

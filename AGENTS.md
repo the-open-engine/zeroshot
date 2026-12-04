@@ -1239,7 +1239,10 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   pagination. Public history cursors identify a part and its local cursor. Ledgers, snapshots,
   provider execution references, checkpoint ownership and private archive exports remain per part.
   Continuation vectors keep the selected checkpoint ID on explicit rewinds. Older continuations
-  without that field retain an unknown checkpoint.
+  without that field retain an unknown checkpoint. Timeline construction skips the root's known
+  absence and reads each successor's own continuation through the ledger's immutable receipt index;
+  it must not replay earlier vector bodies before serving an indexed page. Read-only older ledgers
+  filter their existing vector index without decoding inherited entries or changing retained schema.
   Aggregate only original work and usage. Imports seed the part's replay. A live logical watch
   follows suspension, while foreground observation returns control at the current suspension.
 - Failed and suspended local and direct-target runs retain an exclusively claimable workspace for a successor
@@ -2500,7 +2503,10 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   control records without the `ui` feature. Its exported semantic validators are the single host
   boundary for definition identity/version, canonical contiguous cursors, page/control coherence,
   and the reserved `runtime_failed`/`runtime_lost` failure metadata; UI and Platform readers must reuse
-  them after wire decoding. Definitions contain bounded admission and terminal facts, never the
+  them after wire decoding. Canonical readers validate logical positions and reconstruct the complete
+  physical interval (including imports and omissions) before applying those same page checks;
+  saved graph/runtime documents remain opaque observation data. Current-head ranges use the same
+  definition/page snapshot as their exposed head cursor. Definitions contain bounded admission and terminal facts, never the
   accumulated execution snapshot; readers accept that legacy field only to strip it. Observer clones
   share its bounded projection cache.
   `profile_ui/runs.rs` supplies local filesystem/list/SSE adapters; observation never creates, repairs

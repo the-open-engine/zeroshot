@@ -99,6 +99,14 @@ async fn exercise(ledger: &dyn RunLedger) {
         matches!(&tail.vectors[0].content,RunVectorContent::Continuation{resumed_from, ..} if resumed_from==&source)
     );
     assert!(tail.next_after.is_none());
+    assert_eq!(
+        ledger.owned_continuation(&source).await.assert_value(),
+        None
+    );
+    assert_eq!(
+        ledger.owned_continuation(&successor).await.assert_value(),
+        Some(tail.vectors[0].clone())
+    );
     let entry = page.vectors[0].clone();
     assert_eq!(
         super::super::vectors::show(

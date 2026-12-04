@@ -816,3 +816,120 @@ async fn legacy_git_delivery_resume_without_branch_ownership_refuses_before_any_
         }
     }
 }
+
+#[tokio::test]
+async fn logical_vector_pages_seek_the_owning_range_and_reject_discarded_ids() {
+    use openengine_cluster_protocol::RunVectorsParams;
+    let root = TestDirectory::new("public-vector-seek");
+    let backend = local_backend(root.path());
+    let ids: Vec<_> = (0..3)
+        .map(|_| RunId::new(uuid::Uuid::now_v7().to_string()))
+        .collect();
+    let mut ledgers = Vec::new();
+    for (index, id) in ids.iter().enumerate() {
+        let submission = contract_submission(id.as_str());
+        ledgers.push(create_contract_run(&backend, id, &submission).await);
+        let recovery = serde_json::from_value(json!({
+            "submission":submission, "workspace":root.path(),
+            "resumedFrom": index.checked_sub(1).map(|i| &ids[i]),
+            "successorRunId":ids.get(index + 1),
+        }))
+        .assert_value();
+        backend
+            .write_recovery_document(id, &recovery)
+            .assert_value();
+    }
+    let source = append_vectors(&ledgers[0], &ids[0], 3).await;
+    for (index, next) in ids.iter().enumerate().skip(1) {
+        crate::v2_run_ledger::vectors::inherit(
+            &ledgers[index - 1],
+            &ledgers[index],
+            (&ids[index - 1], next),
+            (
+                None,
+                Some(crate::native_v2_observability::lineage::part_cursor(
+                    &ids[0],
+                    &crate::v2_run_ledger::cursor_for(2),
+                )),
+            ),
+        )
+        .await
+        .assert_value();
+    }
+    let own = append_vectors(&ledgers[2], &ids[2], 220).await;
+    // Discovery must skip the root before the first page; inherited copies become
+    // unreadable after that page, so subsequent public calls cannot replay them.
+    poison_vector(
+        &backend.paths(&ids[0]).assert_value().ledger(),
+        &ids[0],
+        &source[0],
+    );
+    assert!(matches!(backend.run_vectors(None, RunVectorsParams {
+        run_id:ids[0].clone(), part_id:None, after:Some(source[2].clone()), limit:None,
+    }).await, Err(NativeV2CliError::Remote { code, .. }) if code == openengine_cluster_protocol::NOT_FOUND));
+    let mut after = Some(source[1].clone());
+    let mut actual = Vec::new();
+    loop {
+        let page = backend
+            .run_vectors(
+                None,
+                RunVectorsParams {
+                    run_id: ids[0].clone(),
+                    part_id: None,
+                    after,
+                    limit: Some(100),
+                },
+            )
+            .await
+            .assert_value();
+        assert!(
+            page.vectors
+                .iter()
+                .all(|v| v.run_id == ids[0] && v.part_id == ids[2])
+        );
+        actual.extend(page.vectors.into_iter().map(|v| v.id));
+        after = page.next_after;
+        if after.is_none() {
+            break;
+        }
+        for id in &ids {
+            poison_vector(&backend.paths(id).assert_value().ledger(), id, &source[0]);
+        }
+        poison_vector(
+            &backend.paths(&ids[2]).assert_value().ledger(),
+            &ids[2],
+            &own[0],
+        );
+    }
+    assert_eq!(&actual[1..], &own);
+    assert!(!actual.contains(&source[2]));
+}
+
+fn poison_vector(path: &Path, run: &RunId, id: &openengine_cluster_protocol::VectorId) {
+    rusqlite::Connection::open(path).assert_value().execute(
+        "UPDATE v2_run_events SET event_json = json_set(event_json, '$.vector.kind', 'unreadable_old_vector')
+         WHERE run_id = ?1 AND json_extract(event_json, '$.vector.id') = ?2",
+        [run.as_str(), id.as_str()],
+    ).assert_value();
+}
+
+async fn append_vectors(
+    ledger: &dyn RunLedger,
+    run: &RunId,
+    count: usize,
+) -> Vec<openengine_cluster_protocol::VectorId> {
+    let mut ids = Vec::new();
+    for _ in 0..count {
+        let event = crate::v2_run_ledger::vector_event(
+            run,
+            openengine_cluster_protocol::RunVectorContent::SuspendRequest {},
+        )
+        .assert_value();
+        let crate::v2_run_ledger::RunEvent::Vector { vector } = &event else {
+            unreachable!()
+        };
+        ids.push(vector.id.clone());
+        ledger.append(run, vec![event]).await.assert_value();
+    }
+    ids
+}

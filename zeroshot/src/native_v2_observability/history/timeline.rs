@@ -151,7 +151,9 @@ impl RunHistoryTimeline {
         if !self.validate() {
             return None;
         }
-        let mut parts = self
+        let cursor = Cursor::new(body["cursor"].as_str()?);
+        let timeline = self.with_current_head(current_part, &cursor)?;
+        let mut parts = timeline
             .ranges
             .iter()
             .map(|range| range.part_id.clone())
@@ -163,11 +165,35 @@ impl RunHistoryTimeline {
         value["runId"] = json!(run_id);
         value["createdAt"] = json!(super::created_at(run_id));
         value["history"]["initialCursor"] = json!(super::parts::part_cursor(
-            &self.ranges[0].part_id,
-            &self.ranges[0].after_cursor
+            &timeline.ranges[0].part_id,
+            &timeline.ranges[0].after_cursor
         ));
-        self.stamp(&mut value)?;
+        timeline.stamp(&mut value)?;
         Some(value)
+    }
+
+    // Discovery and observation are separate reads. Only the uncut current tail can move;
+    // accepted predecessor boundaries remain frozen in the response.
+    fn with_current_head(&self, current: &RunId, cursor: &Cursor) -> Option<Self> {
+        let at = cursor_sequence(cursor).ok()?;
+        if crate::v2_run_ledger::cursor_for(at) != *cursor {
+            return None;
+        }
+        let mut timeline = self.clone();
+        if let Some(range) = timeline
+            .ranges
+            .last_mut()
+            .filter(|range| &range.part_id == current)
+        {
+            range.through_cursor = cursor.clone();
+        } else if at != 0 {
+            timeline.ranges.push(SurvivingLedgerRange {
+                part_id: current.clone(),
+                after_cursor: initial_cursor(),
+                through_cursor: cursor.clone(),
+            });
+        }
+        timeline.validate().then_some(timeline)
     }
 
     #[cfg(feature = "ui")]
@@ -249,18 +275,21 @@ impl RunHistoryTimeline {
                 &next_range.after_cursor
             ));
         }
-        value["headCursor"] = json!(super::parts::part_cursor(
-            current_part,
-            &head
-                .and_then(|summary| summary.cursor.clone())
-                .or_else(|| self
-                    .ranges
-                    .iter()
-                    .find(|range| &range.part_id == current_part)
-                    .map(|range| range.through_cursor.clone()))
-                .unwrap_or_else(|| Cursor::new("v2:0"))
-        ));
-        self.stamp(&mut value)?;
+        let head_cursor = if &range.part_id == current_part {
+            range.through_cursor.clone()
+        } else {
+            head.and_then(|summary| summary.cursor.clone())
+                .or_else(|| {
+                    self.ranges
+                        .iter()
+                        .find(|range| &range.part_id == current_part)
+                        .map(|range| range.through_cursor.clone())
+                })
+                .unwrap_or_else(initial_cursor)
+        };
+        let timeline = self.with_current_head(current_part, &head_cursor)?;
+        value["headCursor"] = json!(super::parts::part_cursor(current_part, &head_cursor));
+        timeline.stamp(&mut value)?;
         Some(value)
     }
 }

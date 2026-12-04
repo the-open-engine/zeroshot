@@ -30,6 +30,9 @@ cargo test --locked --package zeroshot --features ui --test native_v2_cli_portab
   inbox_default_selects_a_surviving_answer_after_rewind_discards_a_later_question
 cargo test --locked --package zeroshot --features ui --lib -- \
   cross_execution_rewind_keeps_the_exact_prefix_and_invalidates_open_history \
+  logical_vector_pages_seek_the_owning_range_and_reject_discarded_ids \
+  canonical_history_checks_definitions_and_pages_before_forwarding \
+  canonical_history_reports_a_malformed_reconnect_page_as_an_error \
   logical_watch_usage \
   retained_checkpoint_resolution_restores_from_an_owner_without_a_current_catalog \
   retained_checkpoint_owner_survives_a_successor_without_storage_metadata \

@@ -269,7 +269,11 @@ impl NativeV2PlatformController {
             };
             let timeline = family
                 .timeline(|id| {
-                    crate::native_v2_observability::lineage::timeline_part(self.ledger.as_ref(), id)
+                    crate::native_v2_observability::lineage::timeline_part(
+                        self.ledger.as_ref(),
+                        id,
+                        family.root(),
+                    )
                 })
                 .await
                 .map_err(|_| RunLedgerError::Corrupt)?;

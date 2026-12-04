@@ -19,37 +19,55 @@ where
         .validate()
         .map_err(|_| RunLedgerError::InvalidEvent("invalid vector page"))?;
     let mut selected = VectorPage::new(&params);
-    for range in &timeline.ranges {
+    let (start, after) = indexed_start(timeline, &params, &read).await?;
+    for (index, range) in timeline.ranges.iter().enumerate().skip(start) {
         let ledger = read(&range.part_id)?;
-        let mut after = None;
-        loop {
-            let page = crate::v2_run_ledger::vectors::list_full(
-                ledger.as_ref(),
-                RunVectorsParams {
-                    run_id: range.part_id.clone(),
-                    part_id: None,
-                    after,
-                    limit: Some(100),
-                },
-            )
-            .await?;
-            for vector in page.vectors {
-                if selected.push_owned(ledger.as_ref(), range, vector).await? {
-                    return selected.finish(timeline, params.run_id, true);
-                }
-            }
-            after = page.next_after;
-            if after.is_none() {
-                break;
-            }
+        let cursor = after
+            .as_ref()
+            .filter(|_| index == start)
+            .unwrap_or(&range.after_cursor)
+            .clone();
+        if selected.scan_range(ledger.as_ref(), range, cursor).await? {
+            return selected.finish(timeline, params.run_id, true);
         }
     }
     selected.finish(timeline, params.run_id, false)
 }
 
+async fn indexed_start<E, F>(
+    timeline: &RunHistoryTimeline,
+    params: &RunVectorsParams,
+    read: F,
+) -> Result<(usize, Option<openengine_cluster_protocol::Cursor>), E>
+where
+    E: From<RunLedgerError>,
+    F: Fn(&RunId) -> Result<Arc<dyn RunLedger>, E>,
+{
+    let Some(id) = params.after.as_ref() else {
+        return Ok((0, None));
+    };
+    let vector = show(
+        timeline,
+        RunVectorParams {
+            run_id: params.run_id.clone(),
+            part_id: None,
+            id: id.clone(),
+        },
+        &read,
+    )
+    .await?;
+    let index = timeline
+        .ranges
+        .iter()
+        .position(|r| r.part_id == vector.run_id)
+        .ok_or(RunLedgerError::VectorNotFound)?;
+    let cursor = read(&vector.run_id)?
+        .vector_cursor(&vector.run_id, id)
+        .await?;
+    Ok((index, Some(cursor)))
+}
+
 struct VectorPage {
-    after: Option<openengine_cluster_protocol::VectorId>,
-    found: bool,
     limit: usize,
     vectors: Vec<openengine_cluster_protocol::RunVectorSummary>,
 }
@@ -57,31 +75,53 @@ struct VectorPage {
 impl VectorPage {
     fn new(params: &RunVectorsParams) -> Self {
         Self {
-            after: params.after.clone(),
-            found: params.after.is_none(),
             limit: params.limit.unwrap_or(50) as usize,
             vectors: Vec::new(),
         }
     }
 
-    async fn push_owned(
+    async fn scan_range(
         &mut self,
         ledger: &dyn RunLedger,
         range: &SurvivingLedgerRange,
-        vector: RunVector,
+        mut cursor: openengine_cluster_protocol::Cursor,
     ) -> Result<bool, RunLedgerError> {
-        if !owned(ledger, range, &vector).await? {
-            return Ok(false);
+        let upper = crate::v2_run_ledger::cursor_sequence(&range.through_cursor)?;
+        let mut scanned = crate::v2_run_ledger::cursor_sequence(&cursor)?;
+        while scanned < upper {
+            let tail = ledger
+                .snapshot_and_tail(&range.part_id, Some(&cursor))
+                .await?;
+            let before = scanned;
+            for stored in tail.events {
+                let at = crate::v2_run_ledger::cursor_sequence(&stored.cursor)?;
+                if at > upper {
+                    break;
+                }
+                cursor = stored.cursor;
+                scanned = at;
+                if self.push_event(&range.part_id, stored.event) {
+                    return Ok(true);
+                }
+            }
+            if scanned == before {
+                return Err(RunLedgerError::Corrupt);
+            }
         }
-        Ok(self.push(vector))
+        Ok(false)
     }
 
-    /// Returns true only after observing a further surviving vector beyond this full page.
-    fn push(&mut self, vector: RunVector) -> bool {
-        if !self.found {
-            self.found = self.after.as_ref() == Some(&vector.id);
-            return false;
+    fn push_event(&mut self, part: &RunId, event: crate::v2_run_ledger::RunEvent) -> bool {
+        match event {
+            crate::v2_run_ledger::RunEvent::Vector { vector } if &vector.run_id == part => {
+                self.push(vector)
+            }
+            _ => false,
         }
+    }
+
+    /// Observe one further surviving vector before advertising another page.
+    fn push(&mut self, vector: RunVector) -> bool {
         if self.vectors.len() == self.limit {
             return true;
         }
@@ -95,9 +135,6 @@ impl VectorPage {
         run_id: RunId,
         more: bool,
     ) -> Result<RunVectorsResult, E> {
-        if !self.found {
-            return Err(RunLedgerError::VectorNotFound.into());
-        }
         let next_after = more
             .then(|| self.vectors.last().map(|v| v.id.clone()))
             .flatten();

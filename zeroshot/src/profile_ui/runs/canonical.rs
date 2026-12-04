@@ -3,23 +3,14 @@ use super::*;
 use axum::response::{IntoResponse, Response};
 use futures_util::StreamExt;
 use super::lineage::{BrowserParams, BrowserQuery};
-use crate::native_v2_observability::history::timeline::RunHistoryTimeline;
+use crate::native_v2_observability::history::{
+    validate_canonical_timeline, validate_canonical_definition, validate_canonical_page,
+};
 
 fn validate(value: &Value) -> Result<(), ApiError> {
-    let timeline = RunHistoryTimeline {
-        revision: serde_json::from_value(value["historyRevision"].clone())
-            .map_err(|_| incompatible())?,
-        ranges: serde_json::from_value(value["ledgerRanges"].clone())
-            .map_err(|_| incompatible())?,
-    };
-    if !timeline.validate()
-        || !value["runId"]
-            .as_str()
-            .is_some_and(|id| is_canonical_uuid_v7(&RunId::new(id)))
-    {
-        return Err(incompatible());
-    }
-    Ok(())
+    validate_canonical_timeline(value)
+        .map(|_| ())
+        .map_err(|_| incompatible())
 }
 fn query(query: BrowserParams) -> Result<BrowserQuery, ApiError> {
     let query = query.map_err(|_| invalid_cursor())?.0;
@@ -57,8 +48,7 @@ pub(super) async fn show(
         return Err(invalid_cursor());
     }
     let id = parse_id(id)?;
-    let mut value: Value = remote.get(RunHistoryRequest::detail(id.clone())).await?;
-    validate(&value)?;
+    let mut value = read_definition(remote, &id).await?;
     value["requestedRunId"] = json!(id);
     if let Some(part) = query.part_id {
         return part_definition(remote, &value, part).await;
@@ -101,15 +91,27 @@ pub(super) async fn page(
     }
     read_page(remote, parse_id(id)?, query.after.map(Cursor::new)).await
 }
+async fn read_definition(remote: &RemoteRunHistory, id: &RunId) -> Result<Value, ApiError> {
+    let mut value = remote.get(RunHistoryRequest::detail(id.clone())).await?;
+    validate_canonical_definition(&value).map_err(|_| incompatible())?;
+    value
+        .as_object_mut()
+        .ok_or_else(incompatible)?
+        .remove("snapshot");
+    Ok(value)
+}
 async fn read_page(
     remote: &RemoteRunHistory,
     id: RunId,
     after: Option<Cursor>,
 ) -> Result<Value, ApiError> {
     let value = remote
-        .get(RunHistoryRequest::TimelinePage { id, after })
+        .get(RunHistoryRequest::TimelinePage {
+            id: id.clone(),
+            after: after.clone(),
+        })
         .await?;
-    validate(&value)?;
+    validate_canonical_page(&value, (&id, after.as_ref())).map_err(|_| incompatible())?;
     Ok(value)
 }
 pub(super) async fn events(
@@ -140,7 +142,7 @@ pub(super) async fn events(
                     tokio::time::sleep(LIVE_POLL_INTERVAL).await;
                     next_page(&remote, &id, after, &revision).await
                 };
-                let (event, next, done) = feed_event(result)?;
+                let (event, next, done) = feed_event(result);
                 Some((Ok::<_, Infallible>(event), (None, remote, id, next, done)))
             }
         },
@@ -151,17 +153,15 @@ pub(super) async fn events(
         .into_response())
 }
 
-fn feed_event(result: Result<Value, ApiError>) -> Option<(Event, Option<Cursor>, bool)> {
-    Some(match result {
-        Ok(value) => {
-            let cursor = Cursor::new(value["nextCursor"].as_str()?);
-            let done = value["finished"] == true
-                && value["complete"] == true
-                && value["observation"]["state"] == "complete";
-            (history_event(&cursor, &value), Some(cursor), done)
-        }
-        Err(error) => (history_error_event(error), None, true),
-    })
+fn feed_event(result: Result<Value, ApiError>) -> (Event, Option<Cursor>, bool) {
+    let event = result.and_then(|value| {
+        let cursor = Cursor::new(value["nextCursor"].as_str().ok_or_else(incompatible)?);
+        let done = value["finished"] == true
+            && value["complete"] == true
+            && value["observation"]["state"] == "complete";
+        Ok((history_event(&cursor, &value), Some(cursor), done))
+    });
+    event.unwrap_or_else(|error| (history_error_event(error), None, true))
 }
 
 async fn next_page(
@@ -170,7 +170,7 @@ async fn next_page(
     after: Option<Cursor>,
     revision: &Value,
 ) -> Result<Value, ApiError> {
-    let detail: Value = remote.get(RunHistoryRequest::detail(id.clone())).await?;
+    let detail = read_definition(remote, id).await?;
     require_revision(&detail, revision)?;
     match read_page(remote, id.clone(), after).await {
         Ok(value) => {
@@ -179,7 +179,7 @@ async fn next_page(
         }
         Err(error) => {
             // Rewind can commit between the detail read and cursor validation.
-            let current: Value = remote.get(RunHistoryRequest::detail(id.clone())).await?;
+            let current = read_definition(remote, id).await?;
             require_revision(&current, revision)?;
             Err(error)
         }
