@@ -377,6 +377,15 @@ may require exactly one delivery node; zeroshot Platform quick runs require one.
 
 `ignore` skips pull-request discussion. CI, conflict, freshness, and merge-policy checks still apply.
 
+### `issue_delivery`
+
+Binds `builtin.issue-delivery.write@1`, a trusted verifier without instructions, model, lane or
+provider session. Settings are `maxIssues` (default 10, range 1–1,000), `destinations` (repository
+URLs, default source repository), and forge `connections`. Its input is `issues`, its output is
+`issues: [{url}]`, its signals are empty and its diagnostic type is null. It may execute in loops,
+maps and after delivery, and does not satisfy a required-delivery policy. See
+[Issue nodes](../guides/forge-delivery.md#issue-nodes) for the complete contract.
+
 ### `comment_delivery`
 
 This binding accepts only `kind: "comment_delivery"` and optional `connections`. It has no model,
@@ -425,7 +434,7 @@ model identifier and the reviewers need Anthropic ones.
 
 - `lane` follows the same [harness/provider admission rules](#harness-and-provider) as the run
   level. An invalid pair is rejected when the plan is admitted.
-- A `git_delivery` or `comment_delivery` binding cannot carry a `lane`.
+- A `git_delivery`, `issue_delivery` or `comment_delivery` binding cannot carry a `lane`.
 - A `lane` equal to the run-level pair is accepted, and the node runs exactly as it would without
   one. It is still a `lane` field, so the [target support](#target-support) check applies to it and
   older binaries reject it. Omit `lane` when a node should use the default lane.
@@ -555,7 +564,7 @@ runtime configuration. They are caller declarations and are never inferred from 
 identifier.
 
 The CLI applies these values to agent bindings. It uses `request`, `git_delivery` or
-`comment_delivery` bindings for the corresponding built-in worker references.
+`comment_delivery` or `issue_delivery` bindings for the corresponding built-in worker references.
 
 When selecting the built-in `software-change` template, omitted `sessionScope` defaults to
 `node_instance` for `worker` and `execution` for its reviewers. The worker retains its session

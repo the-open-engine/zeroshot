@@ -1,0 +1,96 @@
+//! One pure classifier for repository and issue URLs in the selected source instance.
+use openengine_cluster_protocol::SourceForgeIdentity;
+use super::failure;
+use crate::native_v2_runner::NodeRunnerError;
+use crate::source_code_provider::adapters::core::{
+    forge_base_url, GITHUB_PROVIDER_ID, GITLAB_PROVIDER_ID,
+};
+use crate::source_code_provider::adapters::contributed::forgejo::FORGEJO_PROVIDER_ID;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Destination {
+    pub repository: String,
+    pub repository_url: String,
+    pub issue: Option<u64>,
+}
+impl Destination {
+    pub fn issue_url(&self, number: u64, gitlab: bool) -> String {
+        format!(
+            "{}{}/issues/{number}",
+            self.repository_url,
+            if gitlab { "/-" } else { "" }
+        )
+    }
+}
+
+pub(crate) fn classify(
+    value: &str,
+    forge: &SourceForgeIdentity,
+) -> Result<Destination, NodeRunnerError> {
+    let invalid = || failure("expected a repository or issue HTTPS URL on the source forge");
+    let value = value.split(['?', '#']).next().unwrap_or_default();
+    let mut url = url::Url::parse(value).map_err(|_| invalid())?;
+    let base = forge_base_url(forge).map_err(|_| invalid())?;
+    let base = url::Url::parse(base.as_str()).map_err(|_| invalid())?;
+    if value.contains('%')
+        || value.trim() != value
+        || value.split('/').any(|part| matches!(part, "." | ".."))
+        || value.chars().any(char::is_control)
+        || value.contains('\\')
+        || url.scheme() != "https"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.origin() != base.origin()
+    {
+        return Err(invalid());
+    }
+    url.set_query(None);
+    url.set_fragment(None);
+    let path = url
+        .path()
+        .strip_prefix(base.path().trim_end_matches('/'))
+        .and_then(|p| p.strip_prefix('/'))
+        .ok_or_else(invalid)?
+        .trim_end_matches('/');
+    let parts: Vec<_> = path.split('/').collect();
+    if parts
+        .iter()
+        .any(|p| p.is_empty() || *p == "." || *p == ".." || p.contains('%'))
+    {
+        return Err(invalid());
+    }
+    let gitlab = forge.provider.as_str() == GITLAB_PROVIDER_ID;
+    let (repository, issue) = if gitlab {
+        if let Some(index) = parts.iter().position(|p| *p == "-") {
+            if index < 2 || parts.len() != index + 3 || parts[index + 1] != "issues" {
+                return Err(invalid());
+            }
+            (parts[..index].join("/"), Some(number(parts[index + 2])?))
+        } else {
+            (parts.join("/"), None)
+        }
+    } else if [GITHUB_PROVIDER_ID, FORGEJO_PROVIDER_ID].contains(&forge.provider.as_str()) {
+        match parts.as_slice() {
+            [owner, repo] => (format!("{owner}/{repo}"), None),
+            [owner, repo, "issues", id] => (format!("{owner}/{repo}"), Some(number(id)?)),
+            _ => return Err(invalid()),
+        }
+    } else {
+        return Err(failure("source forge does not support issue delivery"));
+    };
+    if repository.split('/').count() < 2 {
+        return Err(invalid());
+    }
+    Ok(Destination {
+        repository_url: format!("{}/{}", base.as_str().trim_end_matches('/'), repository),
+        repository,
+        issue,
+    })
+}
+fn number(value: &str) -> Result<u64, NodeRunnerError> {
+    value
+        .parse::<u64>()
+        .ok()
+        .filter(|n| *n > 0 && n.to_string() == value)
+        .ok_or_else(|| failure("issue number must be a positive integer"))
+}

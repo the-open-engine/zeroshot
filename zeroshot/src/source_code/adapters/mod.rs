@@ -2,6 +2,7 @@
 pub mod contributed;
 pub mod core;
 mod forge_http;
+pub(crate) mod issues;
 mod review_body;
 
 /// A contribution can advertise metadata in pure preflight and bind effects only once the engine

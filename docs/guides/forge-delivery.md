@@ -6,7 +6,8 @@ description: 'Set up GitHub, GitLab and Forgejo delivery with native CLI logins 
 
 GitHub.com, GitHub Enterprise, and GitLab use the same delivery nodes for PR/MR creation, merging,
 and issue or review comments. Self-hosted Forgejo uses them for pull request creation, required
-checks and merging, without comments; see [Forgejo](#forgejo).
+checks and merging, and issue nodes; see [Forgejo](#forgejo).
+Issue nodes support all three forges; conversation-comment delivery retains its existing support.
 
 | Service                                     | Minimum version | API credential  |
 | ------------------------------------------- | --------------- | --------------- |
@@ -371,3 +372,104 @@ because Forgejo also reports it while its own conflict check runs.
 Not supported: review comment intake and conversation resolution, automatic head updates when the
 branch rule blocks outdated branches, and merge queues. A pull request blocked only by such a rule
 waits.
+
+## Issue nodes
+
+`builtin.issue-delivery.write@1` is a trusted verifier that files issues and updates existing
+issues on the run's source forge. It uses no agent or model. Bind it with:
+
+```json
+{
+  "kind": "issue_delivery",
+  "maxIssues": 10,
+  "destinations": ["https://github.com/acme/roadmap"],
+  "connections": { "github": ["GH_TOKEN"] }
+}
+```
+
+`destinations` defaults to the source repository; an explicit empty list permits no destination.
+All destinations must be repository URLs on `source.remote.forge`'s provider and web base.
+GitHub Enterprise, GitLab subgroups and HTTPS instances installed under a path prefix are supported.
+GitLab namespace and project names such as `issues` or `commit` are accepted; `/-/` separates
+project routes from repository paths.
+Use `gitlab.GITLAB_TOKEN` or `forgejo.FORGEJO_TOKEN` for those forges. GitHub tokens need
+**Issues: write**, GitLab tokens need **api** scope (a project token reaches only its own project),
+and Forgejo tokens need **write:issue**, with access to each destination.
+
+The input has one field, `issues`, normally bound from upstream structured output or run input:
+
+```json
+{
+  "issues": [
+    {
+      "url": "https://github.com/acme/roadmap",
+      "title": "Checkout fails for large carts",
+      "body": "Steps to reproduce…",
+      "labels": ["bug"],
+      "comments": ["First note", "Second note"]
+    },
+    {
+      "url": "https://github.com/acme/roadmap/issues/123#issuecomment-9",
+      "labels": ["confirmed"],
+      "removeLabels": ["needs-triage"],
+      "comments": ["Fixed by this run."],
+      "close": true
+    }
+  ]
+}
+```
+
+A repository URL requires `title`, and accepts `body`, `labels` and `comments`. An issue URL
+accepts only `labels`, `removeLabels`, `comments` and `close`. Existing titles and bodies cannot
+be edited. Optional `null` values mean absent. Unknown fields and a label in both label lists
+are refused. GitHub and Forgejo issue paths are `/owner/repo/issues/NUMBER`; GitLab uses
+`/group/subgroup/project/-/issues/IID`. Query strings and fragments are dropped. Pull request
+and merge request URL forms are refused. Self-hosted source base URLs may include an installation
+prefix, including GitHub Enterprise; destinations include that same prefix.
+**On GitHub and Forgejo, an issue URL whose number
+belongs to a pull request acts on that pull request.**
+
+The node checks the entire list before the first write. Every local refusal identifies its entry
+and writes nothing. `maxIssues` defaults to 10 and permits 1–1,000 entries per execution. Each of
+`labels`, `removeLabels` and `comments` permits 100 items per entry. There is no separate text-size
+limit: the existing 1 MiB node-input ceiling and the forge's own limits apply. An empty list succeeds.
+
+New issues are created with their labels, then comments are posted in order. Existing issues add
+labels, remove labels, post comments in order, then close last. An entry stops at its first failure.
+Removing a label the issue does not carry and closing an already closed issue succeed. Labels
+are tried without creating label definitions or checking permissions beforehand. GitLab may create
+unknown labels as part of its issue API operation. Forgejo needs label IDs, so the node reads and
+caches each repository's label catalogue per execution; an unknown added label fails that entry
+before filing. In a live GitHub test, creating an issue with an unknown label under a token with
+repository write access also created that label. GitHub may silently drop labels the token cannot
+set; that is accepted. The node never calls a label-definition mutation endpoint itself.
+
+Not-found, gone, locked and validation refusals fail that entry and allow later entries to run.
+Long forge reasons may be abbreviated in diagnostics; this does not stop later entries.
+Every failed entry and its forge reason are recorded separately in the run log. The final error
+carries a bounded summary and points to those logs, which also list issue URLs written, including
+partial entries. Authentication rejection, rate limits, server errors and network failures stop the list.
+Continuing the run sends what remains. There is no automatic mutation retry.
+
+Confirmed issue creations and comments are recorded outside workspace rollback, per run lineage
+and logical node, across loops, mapped items and continuations. Creation identity is destination,
+title and body. Comment identity is issue, text and occurrence among identical comments in its entry.
+Repeating a created issue with extra comments sends only the new comments. Label changes and close
+are sent again. If execution stops after a write but before its record is durable, the next execution
+sends that write again: one duplicate per interruption is possible. There is no attempted state,
+hidden text marker or forge search. All issue-node writes in a run are serial; GitHub content creation
+is paced. GitLab quick-action lines in descriptions and comments are escaped so text stays literal.
+
+Output is exactly `{"issues":[{"url":"https://github.com/acme/roadmap/issues/123"}]}`: one issue
+web URL per input entry, in order. It contains no comment URLs. The schemas are exposed as
+`native_v2_issue_delivery::issue_input_schema` and `issue_result_schema`; declare no verifier
+signals and a null diagnostic. Bind `issues` from state and consume the output using ordinary
+write bindings. Strict agent output lanes normalize optional `null` fields before binding.
+Caller input keeps its authored types; the node also accepts narrower input schemas that omit
+unused optionals or type them as `null`.
+
+Issue nodes may appear anywhere an executable may appear, including loops and maps, after Git
+delivery or comment delivery, and several times in one graph. They do not modify the workspace or
+satisfy a required-delivery policy. Local and Docker targets retain the records. Other hosts must
+advertise `openengine.issue-delivery/v1` and supply durable lineage storage; unsupported hosts
+refuse before work starts.

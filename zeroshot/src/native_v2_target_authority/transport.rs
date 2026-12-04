@@ -521,6 +521,9 @@ impl NativeV2TargetServer {
         if self.target.supports_git_transport() {
             document = document.with_git_transport();
         }
+        if self.target.supports_issue_delivery() {
+            document = document.with_issue_delivery();
+        }
         if self.target.supports_comment_delivery() {
             document = document.with_comment_delivery();
         }

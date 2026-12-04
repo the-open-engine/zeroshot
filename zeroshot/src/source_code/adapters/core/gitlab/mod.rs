@@ -452,3 +452,7 @@ pub(super) fn valid_comment_permalink(
         && wire::valid_number(id)
         && url == format!("{}#note_{id}", destination.url)
 }
+
+pub(crate) fn literal_issue_body(body: &str) -> String {
+    comment::literal_body(body)
+}

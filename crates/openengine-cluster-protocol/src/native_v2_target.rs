@@ -708,10 +708,17 @@ pub struct TargetGitTransportDiscovery {
     pub kind: String,
 }
 
+pub const ISSUE_DELIVERY_KIND: &str = "openengine.issue-delivery/v1";
 pub const COMMENT_DELIVERY_KIND: &str = "openengine.comment-delivery/v1";
 pub const TASK_RESOLUTION_KIND: &str = "openengine.task-resolution/v1";
 
 /// Frozen marker; routes and future capability details belong in separate extensions.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TargetIssueDeliveryDiscovery {
+    pub kind: String,
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct TargetCommentDeliveryDiscovery {
@@ -800,6 +807,8 @@ pub struct TargetDiscoveryExtensions {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub comment_delivery: Option<TargetCommentDeliveryDiscovery>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub issue_delivery: Option<TargetIssueDeliveryDiscovery>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub task_resolution: Option<TargetTaskResolutionDiscovery>,
 }
 
@@ -859,6 +868,7 @@ impl TargetDiscoveryExtensions {
             && self.decision_models.is_none()
             && self.run_workspaces.is_none()
             && self.git_transport.is_none()
+            && self.issue_delivery.is_none()
             && self.comment_delivery.is_none()
             && self.task_resolution.is_none()
     }
@@ -901,6 +911,14 @@ impl TargetDiscoveryDocument {
     pub fn with_decision_models(mut self) -> Self {
         self.extensions.decision_models = Some(TargetDecisionModelsDiscovery {
             kind: DECISION_MODELS_KIND.to_owned(),
+        });
+        self
+    }
+
+    #[must_use]
+    pub fn with_issue_delivery(mut self) -> Self {
+        self.extensions.issue_delivery = Some(TargetIssueDeliveryDiscovery {
+            kind: ISSUE_DELIVERY_KIND.into(),
         });
         self
     }

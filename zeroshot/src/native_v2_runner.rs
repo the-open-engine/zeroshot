@@ -996,6 +996,7 @@ fn session_scope(binding: &NodeRuntimeBinding) -> Result<SessionScope, NodeRunne
         | NodeRuntimeBinding::Script { .. }
         | NodeRuntimeBinding::Decision { .. }
         | NodeRuntimeBinding::GitDelivery { .. }
+        | NodeRuntimeBinding::IssueDelivery { .. }
         | NodeRuntimeBinding::CommentDelivery { .. } => Ok(SessionScope::Execution),
     }
 }

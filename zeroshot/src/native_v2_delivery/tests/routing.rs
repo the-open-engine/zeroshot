@@ -49,6 +49,7 @@ impl SessionFactory for DeliveryLoopLane {
             NodeRuntimeBinding::Request {}
             | NodeRuntimeBinding::Script { .. }
             | NodeRuntimeBinding::Decision { .. }
+            | NodeRuntimeBinding::IssueDelivery { .. }
             | NodeRuntimeBinding::CommentDelivery { .. } => Err(NodeRunnerError::InvalidRole),
         }
     }

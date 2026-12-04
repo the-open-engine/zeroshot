@@ -78,6 +78,7 @@ pub(super) struct ControllerDescriptor {
     pub(super) git_transport: bool,
     pub(super) run_workspaces: bool,
     pub(super) comment_delivery: bool,
+    pub(super) issue_delivery: bool,
     pub(super) task_resolution: Option<Url>,
 }
 
@@ -203,6 +204,11 @@ pub(super) fn build_controller_descriptor(
         git_transport,
         run_workspaces,
         comment_delivery,
+        issue_delivery: wire
+            .extensions
+            .issue_delivery
+            .as_ref()
+            .is_some_and(|marker| marker.kind == openengine_cluster_protocol::ISSUE_DELIVERY_KIND),
         task_resolution,
     })
 }

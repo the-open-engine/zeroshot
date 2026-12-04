@@ -373,6 +373,7 @@ impl NativeV2Admission {
                 .and_then(|source| source.remote.as_ref())
                 .and_then(|remote| remote.forge.as_ref()),
         )?;
+        issue::validate_destinations(&prepared.runtime, source.as_ref())?;
         let verified = verify_submission(&prepared).await?;
 
         Ok(AdmittedRun {
@@ -574,6 +575,7 @@ async fn verify_submission(
 }
 
 mod comment;
+mod issue;
 mod source_access;
 pub use source_access::{delivery_credential_destinations, materialize_delivery_access};
 pub(crate) use comment::{resolve_comment_input_at, admitted_comment_input, comment_node};
@@ -600,6 +602,7 @@ enum RuntimeRole {
     Decision,
     GitDelivery,
     CommentDelivery,
+    IssueDelivery,
 }
 
 #[derive(Clone, Debug)]
@@ -749,6 +752,7 @@ fn runtime_role(binding: &NodeRuntimeBinding) -> RuntimeRole {
         NodeRuntimeBinding::Decision { .. } => RuntimeRole::Decision,
         NodeRuntimeBinding::GitDelivery { .. } => RuntimeRole::GitDelivery,
         NodeRuntimeBinding::CommentDelivery { .. } => RuntimeRole::CommentDelivery,
+        NodeRuntimeBinding::IssueDelivery { .. } => RuntimeRole::IssueDelivery,
     }
 }
 

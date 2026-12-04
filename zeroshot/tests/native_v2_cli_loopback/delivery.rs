@@ -314,6 +314,7 @@ impl SessionFactory for DeliveryLane {
             NodeRuntimeBinding::Request {}
             | NodeRuntimeBinding::Script { .. }
             | NodeRuntimeBinding::Decision { .. }
+            | NodeRuntimeBinding::IssueDelivery { .. }
             | NodeRuntimeBinding::CommentDelivery { .. } => Err(NodeRunnerError::InvalidRole),
             NodeRuntimeBinding::GitDelivery { .. } => {
                 SessionFactory::open(&self.delivery, invocation, environment).await
