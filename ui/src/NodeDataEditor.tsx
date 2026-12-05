@@ -238,7 +238,17 @@ export function NodeDataEditor({
           />
         )}
         {node.kind === 'profile' && (
-          <DataSection title="Outputs" raw={() => openJson(node.name)}>
+          <DataSection
+            title="Outputs"
+            raw={() => openJson(node.name)}
+            hint={
+              // Nothing is said while the host has not answered.
+              profileOutputs &&
+              (outputs.length
+                ? 'What later steps can read of the saved profile’s result. Pick one as the source of a later step’s input.'
+                : 'The saved profile returns nothing later steps can read. They see the files it changed.')
+            }
+          >
             {outputs.map((field) => (
               <span key={JSON.stringify(field.path)}>
                 {field.name} · {typeSummary(field.type)}

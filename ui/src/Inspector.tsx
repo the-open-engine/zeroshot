@@ -1,7 +1,7 @@
 import { activityLabel } from './node-presentation';
 import { DecisionControls } from './DecisionControls';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { CalledProfile, LockedNotice, type CallControls } from './CalledProfile';
+import { CalledProfile, CallSteps, LockedNotice, type CallControls } from './CalledProfile';
 import { Field } from './Field';
 import { InspectorPanel } from './InspectorPanel';
 import { InspectorHeader } from './InspectorHeader';
@@ -186,6 +186,7 @@ export function Inspector(p: InspectorProps) {
               openJson={p.openJson}
               selectNode={p.selectNode}
             />
+            {node.kind === 'profile' && p.call && <CallSteps call={p.call} />}
             {/* The run itself reads in order too: what it is given, then what it returns. */}
             <OutcomeSettings
               key={`${node.name}-outcomes`}

@@ -36,7 +36,10 @@ export type CallField = { name: string; type: unknown; required: boolean };
 export type CallFields = {
   /** What the saved profile needs to start. It takes each from the state around the call, by name. */
   inputs: (CallField & { supplied: boolean })[];
-  /** What the saved profile returns when it completes. */
+  /**
+   * What the saved profile returns when it completes, in any of its ways: the step's card names
+   * them. Which of them later steps can read is the host's to resolve (`Document.profileOutputs`).
+   */
   outputs: CallField[];
 };
 

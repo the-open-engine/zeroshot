@@ -128,6 +128,45 @@ test('Inspector presents connected Inputs and one merged Outputs section without
   assert.deepEqual(document, before);
 });
 
+test('a saved-profile step reads in order: what it takes, what later steps can read, its steps', async (t) => {
+  const Inspector = await inspector(t),
+    document = fixture();
+  (document.graph.root.children as any[]).push({
+    kind: 'profile',
+    name: 'audit',
+    profile: 'review',
+  });
+  const call = {
+    fields: {
+      inputs: [{ name: 'task', type: { kind: 'string' }, required: true, supplied: true }],
+      outputs: [{ name: 'summary', type: { kind: 'string' }, required: true }],
+    },
+    opened: false,
+    toggle: () => {},
+    supply: () => {},
+  };
+  const html = renderToStaticMarkup(
+    createElement(Inspector, { ...props(document, 'audit'), call, profileNames: ['review'] })
+  );
+  // One list of results, the host's: a second one from the saved profile said other things.
+  const sections = [...html.matchAll(/aria-label="(Inputs|Outputs)"|(Show steps)/g)].map(
+    (match) => match[1] ?? match[2]
+  );
+  assert.deepEqual(sections, ['Inputs', 'Outputs', 'Show steps']);
+  assert.match(html, /The saved profile takes these from this workflow, by name\./);
+  assert.equal(html.includes('cannot read these yet'), false);
+  // A saved profile that could not be read offers no steps to show.
+  const unread = renderToStaticMarkup(
+    createElement(Inspector, {
+      ...props(document, 'audit'),
+      call: { ...call, fields: undefined },
+      profileNames: ['review'],
+    })
+  );
+  assert.match(unread, /could not be read/);
+  assert.equal(unread.includes('Show steps'), false);
+});
+
 test('root input fields and array item schemas stay visually editable through the unified editor', async (t) => {
   const Inspector = await inspector(t),
     document = fixture();

@@ -151,6 +151,67 @@ test('the saved-profile result picker resolves schemas and sends the reference-o
   }
 });
 
+test('a saved-profile step lists what later steps can read, and says so once the host answered', async (t) => {
+  const dom = new JSDOM('<div id="root"></div>');
+  const restore = installTestGlobals({
+    window: dom.window,
+    document: dom.window.document,
+    HTMLElement: dom.window.HTMLElement,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  });
+  const server = await createViteTestServer(t);
+  const { NodeDataEditor } = await server.ssrLoadModule('/src/NodeDataEditor.tsx');
+  const { AuthoringProvider } = await server.ssrLoadModule('/src/AuthoringProvider.tsx');
+  const call: GraphNode = { kind: 'profile', name: 'replies', profile: 'ticket-replies' };
+  const document: Document = {
+    name: 'support',
+    graph: {
+      profile: 'test',
+      policy: {},
+      initialInput: { kind: 'null' },
+      root: { kind: 'seq', name: 'root', state: { kind: 'record', fields: {} }, children: [call] },
+    },
+    runtime: { harness: '', provider: '', nodes: {} },
+  };
+  const section = () =>
+    dom.window.document.querySelector('section[aria-label="Outputs"]')!.textContent ?? '';
+  const root = createRoot(dom.window.document.getElementById('root')!);
+  // The host's answer is held back first: nothing is claimed about results before it arrives.
+  let answer!: (outputs: Record<string, unknown[]>) => void;
+  const show = (outputs: Promise<Record<string, unknown[]>>) =>
+    act(async () =>
+      root.render(
+        createElement(
+          AuthoringProvider,
+          { value: { profileOutputs: () => outputs } },
+          createElement(NodeDataEditor, {
+            document: structuredClone(document),
+            node: call,
+            edit: () => {},
+            openJson: () => {},
+            selectNode: () => {},
+          })
+        )
+      )
+    );
+  try {
+    await show(new Promise((resolve) => (answer = resolve)));
+    assert.equal(section(), 'Outputs');
+    await act(async () => answer({ replies: [{ path: ['text'], type: { kind: 'string' } }] }));
+    assert.match(section(), /What later steps can read of the saved profile’s result\./);
+    assert.match(section(), /text · /);
+    await show(Promise.resolve({ replies: [] }));
+    assert.match(
+      section(),
+      /returns nothing later steps can read\. They see the files it changed\./
+    );
+  } finally {
+    await act(async () => root.unmount());
+    restore();
+    dom.window.close();
+  }
+});
+
 test('input and run-output source pickers explicitly disable every edit control while applying', async (t) => {
   const { BoundFields } = await editor(t);
   const schema = {

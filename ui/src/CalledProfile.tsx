@@ -12,7 +12,10 @@ export type CallControls = {
   supply: () => void;
 };
 
-/** A saved profile as the step that runs it sees it: what it takes, what it returns, its steps. */
+/**
+ * What a saved profile takes, as the step that runs it sees it. What later steps can read of its
+ * result is listed with the step's data, as the host resolves it; `CallSteps` comes after both.
+ */
 export function CalledProfile({ call }: { call: CallControls }) {
   const { fields } = call;
   if (!fields)
@@ -49,29 +52,6 @@ export function CalledProfile({ call }: { call: CallControls }) {
           </button>
         )}
       </section>
-      <section className="node-data-section" aria-label="Outputs">
-        <header>
-          <h3>Outputs</h3>
-        </header>
-        <p className="node-data-hint">
-          {fields.outputs.length
-            ? 'What the saved profile returns. Later steps cannot read these yet; they see the files it changed.'
-            : 'The saved profile returns no values. Later steps see the files it changed.'}
-        </p>
-        <ul className="call-fields">
-          {fields.outputs.map((field) => (
-            <li key={field.name}>
-              <span>{field.name}</span>
-              <small>{typePhrase(field.type)}</small>
-            </li>
-          ))}
-        </ul>
-      </section>
-      <div className="call-actions">
-        <button className="button" aria-expanded={call.opened} onClick={call.toggle}>
-          {call.opened ? 'Hide steps' : 'Show steps'}
-        </button>
-      </div>
     </>
   );
 }
@@ -83,5 +63,17 @@ export function LockedNotice({ profile }: { profile: string }) {
       This step belongs to the saved profile <b>{profile}</b>. It is read-only here; open{' '}
       <b>{profile}</b> from the profile list to change it.
     </p>
+  );
+}
+
+/** Shows or hides the saved profile's steps on the canvas. Nothing while they cannot be read. */
+export function CallSteps({ call }: { call: CallControls }) {
+  if (!call.fields) return null;
+  return (
+    <div className="call-actions">
+      <button className="button" aria-expanded={call.opened} onClick={call.toggle}>
+        {call.opened ? 'Hide steps' : 'Show steps'}
+      </button>
+    </div>
   );
 }
