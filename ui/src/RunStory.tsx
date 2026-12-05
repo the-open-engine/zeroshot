@@ -137,24 +137,8 @@ export function RunStory({
     if (!row) return;
     steps.reveal(row);
     // Asking for a step outranks an earlier fold of its round, or the step would open unseen.
-    const round = sections.find((section) =>
-      section.work.some((entry) => entry.steps.some((step) => step.invocation === row))
-    );
-    if (round)
-      setChosen((previous) => {
-        if (!previous.has(round.id)) return previous;
-        const next = new Map(previous);
-        next.delete(round.id);
-        return next;
-      });
-    // Once its round has opened, so there is a row to scroll to.
-    const frame = requestAnimationFrame(() => {
-      const rows = listRef.current?.querySelectorAll<HTMLElement>('[data-invocation]') ?? [];
-      [...rows]
-        .find((element) => element.dataset.invocation === row)
-        ?.scrollIntoView?.({ block: 'start' });
-    });
-    return () => cancelAnimationFrame(frame);
+    setChosen((previous) => unfoldRound(previous, sections, row));
+    return scrollToRow(listRef, row);
   }, [revealStep?.tick]);
   const start = (
     <li className="story-entry" ref={startRef}>
@@ -499,6 +483,28 @@ function roundDuration(section: Section) {
 }
 
 type Entry<Kind extends StoryEntry['kind']> = Extract<StoryEntry, { kind: Kind }>;
+/** The reader's fold choices, without the one for the round that holds a step. */
+function unfoldRound(chosen: ReadonlyMap<string, boolean>, sections: Section[], row: string) {
+  const round = sections.find((section) =>
+    section.work.some((entry) => entry.steps.some((step) => step.invocation === row))
+  );
+  if (!round || !chosen.has(round.id)) return chosen;
+  const next = new Map(chosen);
+  next.delete(round.id);
+  return next;
+}
+
+/** Scrolls to a step's row once the next frame has drawn it, so a round that opens has the row. */
+function scrollToRow(list: RefObject<HTMLElement | null>, row: string) {
+  const frame = requestAnimationFrame(() => {
+    const rows = list.current?.querySelectorAll<HTMLElement>('[data-invocation]') ?? [];
+    [...rows]
+      .find((element) => element.dataset.invocation === row)
+      ?.scrollIntoView?.({ block: 'start' });
+  });
+  return () => cancelAnimationFrame(frame);
+}
+
 type Section = {
   id: string;
   handoff?: Entry<'continued'>;
