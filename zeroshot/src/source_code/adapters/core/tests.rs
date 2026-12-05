@@ -3,6 +3,44 @@ use openengine_cluster_testkit::assertions::AssertValue;
 use serde_json::json;
 
 #[test]
+fn prefixed_github_instances_bind_to_the_selected_repository() {
+    let base = openengine_cluster_protocol::SourceForgeBaseUrl::new(
+        "https://ghe.example:8443/services/git",
+    )
+    .assert_value();
+    for (remote, valid) in [
+        (
+            "https://ghe.example:8443/services/git/team/project.git",
+            true,
+        ),
+        ("git@ghe.example:team/project.git", true),
+        ("ssh://alice@ghe.example:2222/team/project.git", true),
+        (
+            "https://ghe.example:8443/services/git-other/team/project.git",
+            false,
+        ),
+        ("https://ghe.example:8443/team/project.git", false),
+        ("https://ghe.example/services/git/team/project.git", false),
+        (
+            "https://ghe.example.evil:8443/services/git/team/project.git",
+            false,
+        ),
+        (
+            "https://ghe.example:8443/services/git/team/project/pull/1",
+            false,
+        ),
+    ] {
+        let remote = openengine_cluster_protocol::GitRemoteUrl::new(remote).assert_value();
+        let result = forge_identity_for(&remote, GITHUB_PROVIDER_ID, &base);
+        assert_eq!(result.is_ok(), valid, "{}", remote.as_str());
+        if let Ok(forge) = result {
+            assert_eq!(forge.repository.as_str(), "team/project");
+            assert_eq!(forge.base_url.as_ref(), Some(&base));
+        }
+    }
+}
+
+#[test]
 fn explicit_instances_require_matching_git_transport_and_repository() {
     for (provider, base, remote, repository, valid) in [
         (

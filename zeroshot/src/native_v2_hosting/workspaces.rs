@@ -64,6 +64,21 @@ pub struct HostedWorkspace {
 /// history and final output storage must remain independent of workspace snapshot storage.
 #[async_trait]
 pub trait HostedWorkspaceStorage: Send + Sync {
+    /// Opt in only when confirmed issue effects survive every continuation and rollback.
+    fn supports_issue_delivery(&self) -> bool {
+        false
+    }
+    /// Hosts bind this handle to the original delivery lineage, independently of workspace bytes.
+    async fn issue_publications(
+        &self,
+        _lineage: &RunId,
+    ) -> Result<
+        Option<Arc<dyn crate::native_v2_issue_delivery::IssuePublicationStore>>,
+        CheckpointError,
+    > {
+        Ok(None)
+    }
+
     /// Retain acknowledged predecessor receipts before the runtime claims its successor.
     /// Use the same lineage backend returned by `prepare`, with monotonic generation checks.
     async fn retain_delivery_state(

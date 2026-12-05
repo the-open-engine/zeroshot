@@ -603,14 +603,33 @@ fn build_local_candidate_config(
         None
     };
     if owner_scoped {
-        build_local_owner_native_v2_candidate(admitted, config, native_environment.clone())
-            .map(|runner| runner.with_file_inputs(roots.unwrap_or_default()))
-            .map_err(Into::into)
+        build_local_owner_native_v2_candidate(
+            admitted,
+            config,
+            TrustedDeliveryCapabilities {
+                issues: local_issue_delivery(
+                    admitted,
+                    &delivery_run_id,
+                    storage,
+                    native_environment,
+                )?,
+                local_git_environment: Some(native_environment.clone()),
+                ..Default::default()
+            },
+        )
+        .map(|runner| runner.with_file_inputs(roots.unwrap_or_default()))
+        .map_err(Into::into)
     } else {
         build_local_native_v2_candidate_with_authority(
             admitted,
             config,
             TrustedDeliveryCapabilities {
+                issues: local_issue_delivery(
+                    admitted,
+                    &delivery_run_id,
+                    storage,
+                    native_environment,
+                )?,
                 review_binding_recorder,
                 recovered_review,
                 token: github_token.map(Arc::<str>::from),
@@ -855,4 +874,34 @@ fn local_comment_delivery(
             state.join(format!("{}.json", delivery_run_id.as_str())),
         )),
     }))
+}
+
+fn local_issue_delivery(
+    admitted: &AdmittedRun,
+    lineage: &RunId,
+    storage: &Path,
+    environment: &BTreeMap<String, String>,
+) -> Result<Option<Arc<crate::native_v2_issue_delivery::IssueDeliveryAdapter>>, LocalCompositionError>
+{
+    use crate::native_v2_issue_delivery::{
+        has_issues, IssueDeliveryAdapter, LocalIssuePublicationStore,
+    };
+    if !has_issues(admitted) {
+        return Ok(None);
+    }
+    let root = storage
+        .parent()
+        .and_then(Path::parent)
+        .ok_or(LocalCompositionError::Storage)?
+        .join("issue-publications")
+        .join(lineage.as_str());
+    let adapter = IssueDeliveryAdapter::new(
+        admitted,
+        Arc::new(LocalIssuePublicationStore::new(root)),
+        crate::source_code_provider::adapters::core::network::ForgeNetwork::from_snapshot(
+            environment,
+        ),
+    )
+    .map_err(|_| LocalCompositionError::ResolvedSource)?;
+    Ok(Some(Arc::new(adapter)))
 }

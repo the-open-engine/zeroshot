@@ -701,6 +701,17 @@ fn require_runtime_capabilities(
     if runtime.nodes().values().any(|binding| {
         matches!(
             binding,
+            openengine_cluster_protocol::NodeRuntimeBinding::IssueDelivery { .. }
+        )
+    }) && !controller.issue_delivery
+    {
+        return Err(authority_error(
+            "target cannot retain issue delivery records (openengine.issue-delivery/v1)",
+        ));
+    }
+    if runtime.nodes().values().any(|binding| {
+        matches!(
+            binding,
             openengine_cluster_protocol::NodeRuntimeBinding::CommentDelivery { .. }
         )
     }) && !controller.comment_delivery

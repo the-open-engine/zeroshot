@@ -8,6 +8,7 @@ use crate::source_code_provider::*;
 
 mod access;
 mod api;
+pub(crate) use api::require_version;
 mod ci;
 mod comment;
 mod conversations;
@@ -451,4 +452,8 @@ pub(super) fn valid_comment_permalink(
     comment_destination_at(&destination.url, &base).as_ref() == Some(destination)
         && wire::valid_number(id)
         && url == format!("{}#note_{id}", destination.url)
+}
+
+pub(crate) fn literal_issue_body(body: &str) -> String {
+    comment::literal_body(body)
 }

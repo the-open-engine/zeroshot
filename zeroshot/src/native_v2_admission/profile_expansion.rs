@@ -285,6 +285,7 @@ fn is_builtin_worker(worker: &WorkerRef) -> bool {
         worker.as_str(),
         crate::native_v2_wait::WAIT_WORKER_REF
             | crate::native_v2_request::ASK_WORKER_REF
+            | crate::native_v2_issue_delivery::ISSUE_DELIVERY_WORKER_REF
             | crate::native_v2_comment_delivery::COMMENT_DELIVERY_WORKER_REF
     ) || crate::native_v2_delivery::DeliveryMode::from_worker(worker).is_some()
 }

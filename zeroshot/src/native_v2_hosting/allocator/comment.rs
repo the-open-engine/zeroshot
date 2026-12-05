@@ -57,3 +57,49 @@ impl ProductionCapsuleAllocator {
         }))
     }
 }
+
+impl ProductionCapsuleAllocator {
+    pub(super) async fn candidate_issue_delivery(
+        &self,
+        request: &CapsuleBuildRequest<'_>,
+        pending: &PendingCapsule<'_>,
+    ) -> Result<
+        Option<Arc<crate::native_v2_issue_delivery::IssueDeliveryAdapter>>,
+        CapsuleAllocationUnavailable,
+    > {
+        use crate::native_v2_issue_delivery::{
+            has_issues, IssueDeliveryAdapter, LocalIssuePublicationStore,
+        };
+        if !has_issues(request.admitted) {
+            return Ok(None);
+        }
+        let lineage = pending
+            .state
+            .restored_delivery_run_id
+            .get()
+            .unwrap_or(request.delivery_run_id);
+        let store = if let Some(storage) = &self.config.workspace_storage {
+            storage
+                .issue_publications(lineage)
+                .await
+                .map_err(|_| CapsuleAllocationUnavailable::Runtime)?
+                .ok_or(CapsuleAllocationUnavailable::Runtime)?
+        } else {
+            Arc::new(LocalIssuePublicationStore::new(
+                self.config
+                    .storage_root
+                    .join("issue-publications")
+                    .join(lineage.as_str()),
+            ))
+        };
+        IssueDeliveryAdapter::new(
+            request.admitted,
+            store,
+            crate::source_code_provider::adapters::core::network::ForgeNetwork::from_snapshot(
+                &self.config.forge_network,
+            ),
+        )
+        .map(|adapter| Some(Arc::new(adapter)))
+        .map_err(|_| CapsuleAllocationUnavailable::Runtime)
+    }
+}

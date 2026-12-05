@@ -200,6 +200,7 @@ pub(super) fn materialize_local_access(
                 }
                 let forge = match binding {
                     NodeRuntimeBinding::GitDelivery { .. } => source_forge(submission),
+                    NodeRuntimeBinding::IssueDelivery { .. } => None,
                     NodeRuntimeBinding::CommentDelivery { .. } => {
                         comment_forge(submission).ok().flatten()
                     }
@@ -298,7 +299,9 @@ fn binding_forge(
     binding: &NodeRuntimeBinding,
 ) -> Result<Option<SourceForgeIdentity>, NativeV2CliError> {
     match binding {
-        NodeRuntimeBinding::GitDelivery { .. } => Ok(source_forge(submission)),
+        NodeRuntimeBinding::GitDelivery { .. } | NodeRuntimeBinding::IssueDelivery { .. } => {
+            Ok(source_forge(submission))
+        }
         NodeRuntimeBinding::CommentDelivery { .. } => comment_forge(submission),
         NodeRuntimeBinding::Agent { .. }
         | NodeRuntimeBinding::Decision { .. }

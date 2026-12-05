@@ -210,6 +210,7 @@ async fn admits_authored_loop_and_parallel_verifiers_without_defaulting_effort()
             | NodeRuntimeBinding::Script { .. }
             | NodeRuntimeBinding::Decision { .. }
             | NodeRuntimeBinding::GitDelivery { .. }
+            | NodeRuntimeBinding::IssueDelivery { .. }
             | NodeRuntimeBinding::CommentDelivery { .. } => None,
         };
         let effort = effort.assert_value_with("fixture has only agent bindings");
@@ -770,3 +771,6 @@ mod requests;
 mod context;
 #[path = "tests/networks.rs"]
 mod networks_tests;
+
+#[path = "tests/issues.rs"]
+mod issues;

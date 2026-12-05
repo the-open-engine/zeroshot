@@ -50,6 +50,15 @@ For code-change graphs, ask: "How should runs deliver changes: leave them local,
 
 Propose a complete first draft using the evidence. Ask focused follow-ups only where the answer would change the graph; avoid making the user describe facts you can inspect.
 
+Issue-writing workflows can use the trusted `builtin.issue-delivery.write@1` verifier with an
+`issue_delivery` binding, without giving a forge token to an agent. Bind its `issues` list from
+upstream output or run input; it files new issues, posts comments, adds/removes labels and closes
+existing issues on the source forge (GitHub, GitLab or Forgejo). It may run inside loops/maps and
+after Git/comment delivery, and does not replace Git delivery. Explicitly select allowed repository
+`destinations`; `maxIssues` defaults to 10 per execution (1–1,000). Confirm the target advertises
+`openengine.issue-delivery/v1`; a hosted target needs durable issue records before offering it.
+See [forge delivery](https://zeroshot.sh/docs/current/guides/forge-delivery/#issue-nodes).
+
 ## Keep the graph lean
 
 Start with an implement/repair worker followed by independent review, looping on actionable feedback until the required reviewers accept. Combine responsibilities when one reviewer can cover them well; add nodes only for distinct work or verification that earns a separate pass.

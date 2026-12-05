@@ -149,7 +149,9 @@ fn validate_position(
     let is_comment =
         matches!(node, GraphNode::Verifier(v) if v.worker.as_str() == COMMENT_DELIVERY_WORKER_REF);
     if matches!(node, GraphNode::Step(_) | GraphNode::Verifier(_)) {
-        if *published {
+        if *published
+            && !matches!(node, GraphNode::Verifier(v) if v.worker.as_str() == crate::native_v2_issue_delivery::ISSUE_DELIVERY_WORKER_REF)
+        {
             return Err(invalid(
                 "comment delivery must be the final executable node",
             ));

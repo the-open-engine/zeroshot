@@ -9,7 +9,7 @@ use crate::native_v2_delivery::{command, git_auth};
 use crate::source_code_provider::{SourceDeliveryCredential, SourceGitCredential};
 
 /// A forge explains a rejection in a short body; a longer body keeps only its prefix.
-const ERROR_BODY_LIMIT: usize = 4 * 1024;
+pub(super) const ERROR_BODY_LIMIT: usize = 4 * 1024;
 
 /// The rejected response body, cut at `ERROR_BODY_LIMIT`; `true` when it was cut or unreadable.
 pub(super) async fn rejection_body(response: &mut reqwest::Response) -> (Vec<u8>, bool) {
