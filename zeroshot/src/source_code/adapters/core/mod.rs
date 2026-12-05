@@ -485,6 +485,21 @@ pub(crate) fn source_remote(source: &ResolvedSource) -> String {
     )
 }
 
+/// The remote's selected forge, or GitHub.com for a legacy source without a remote.
+pub(crate) fn source_forge(
+    source: &ResolvedSource,
+) -> Option<openengine_cluster_protocol::SourceForgeIdentity> {
+    match &source.remote {
+        Some(remote) => remote.forge.clone(),
+        None => Some(openengine_cluster_protocol::SourceForgeIdentity {
+            provider: openengine_cluster_protocol::SourceForgeProviderId::new(GITHUB_PROVIDER_ID)
+                .ok()?,
+            repository: source.repository.clone(),
+            base_url: None,
+        }),
+    }
+}
+
 fn materialization_identity(
     source: &ResolvedSource,
 ) -> Result<SourceIdentifyRepositoryRequest, SourceDeliveryFactoryError> {
