@@ -22,8 +22,9 @@ function needsDetail(page: HistoryPage, head?: string, cursor?: string) {
   );
 }
 
+/** A part a rewind discarded is no longer in `parts`; the host binds its bookmark to the run. */
 function matchesRun(run: RunDetail, id?: string) {
-  return id === run.runId || (!!id && run.parts?.includes(id));
+  return id === run.runId || (!!id && (id === run.requestedRunId || run.parts?.includes(id)));
 }
 
 function requireProgress(page: HistoryPage, after: string) {

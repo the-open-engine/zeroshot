@@ -466,7 +466,7 @@ export function historyMoments(events: readonly HistoryEvent[], pinnedIndex?: nu
   events.forEach((record, index) => {
     const { event, cursor } = record;
     if (event.kind === 'run_started') {
-      if (started) return;
+      if (started && index !== pinnedIndex) return;
       started = true;
     }
     if (quietHistoryMoment(event, index, pinnedIndex)) return;
