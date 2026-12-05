@@ -7,6 +7,7 @@ import { InspectorPanel } from './InspectorPanel';
 import { InspectorHeader } from './InspectorHeader';
 import { NodeTrail } from './NodeTrail';
 import { RunFailureDetails } from './RunFailureDetails';
+import type { FailureContext } from './failure-context';
 import { RunTimeline } from './RunTimeline';
 import {
   useRunView,
@@ -121,6 +122,13 @@ export function RunHistoryView(props: RunHistoryViewProps) {
     </RunFilesProvider>
   );
 }
+
+/** A failure's recorded evidence, read against the run's graph, with links into its log. */
+const failureEvidence =
+  (root: GraphNode, openLog: (cursor: string) => void, hasLog: (cursor: string) => boolean) =>
+  (context: FailureContext) => (
+    <RunFailureDetails context={context} root={root} openLog={openLog} hasLog={hasLog} />
+  );
 
 function RunHistoryContent({
   runId,
@@ -321,14 +329,7 @@ function RunHistoryContent({
                 toolbarStart={toggle}
                 revealStart={revealStart}
                 revealStep={revealStep}
-                failureDetails={(context) => (
-                  <RunFailureDetails
-                    context={context}
-                    root={document.graph.root}
-                    openLog={storyDiagnostic}
-                    hasLog={hasLog}
-                  />
-                )}
+                failureDetails={failureEvidence(document.graph.root, storyDiagnostic, hasLog)}
               />
             ) : (
               <ReactFlowProvider>

@@ -81,27 +81,7 @@ export function RunStory({
   // One search for the whole run: every row says how often the words occur in its record, which
   // is what it was given, what it printed and what it returned.
   const [search, setSearch] = useState('');
-  // A retried step counts every attempt, and opens on the latest one the words occur in.
-  const { hits, matchingAttempt } = useMemo(() => {
-    const found = new Map<string, number>();
-    const matchingAttempt = new Map<string, string>();
-    if (!search.trim()) return { hits: found, matchingAttempt };
-    for (const entry of entries)
-      if (entry.kind === 'work')
-        for (const step of entry.steps) {
-          let total = 0;
-          for (const attempt of step.attempts) {
-            const count = attemptMatches(attempt, search);
-            total += count;
-            if (count) matchingAttempt.set(step.invocation, attempt.id);
-          }
-          found.set(step.invocation, total);
-        }
-    found.set(START, logMatches(run.systemLogs, search) + valueMatches(run.input, search));
-    if (run.terminal?.status === 'succeeded')
-      found.set(END, valueMatches(run.terminal.output, search));
-    return { hits: found, matchingAttempt };
-  }, [entries, run.systemLogs, run.input, run.terminal, search]);
+  const { hits, matchingAttempt } = useRunMatches(entries, run, search);
   const searching = search.trim().length > 0;
   const inPlace = useOpenSteps(rowForAttempt.get(execution) ?? '');
   // With room beside the list, one record at a time opens there and the list keeps its place.
@@ -171,24 +151,8 @@ export function RunStory({
     if (!row) return;
     steps.reveal(row);
     // Asking for a step outranks an earlier fold of its round, or the step would open unseen.
-    const round = sections.find((section) =>
-      section.work.some((entry) => entry.steps.some((step) => step.invocation === row))
-    );
-    if (round)
-      setChosen((previous) => {
-        if (!previous.has(round.id)) return previous;
-        const next = new Map(previous);
-        next.delete(round.id);
-        return next;
-      });
-    // Once its round has opened, so there is a row to scroll to.
-    const frame = requestAnimationFrame(() => {
-      const rows = listRef.current?.querySelectorAll<HTMLElement>('[data-invocation]') ?? [];
-      [...rows]
-        .find((element) => element.dataset.invocation === row)
-        ?.scrollIntoView?.({ block: 'start' });
-    });
-    return () => cancelAnimationFrame(frame);
+    setChosen((previous) => unfoldRound(previous, sections, row));
+    return scrollToRow(listRef, row);
   }, [revealStep?.tick]);
   const start = (
     <li className="story-entry" ref={startRef}>
@@ -218,54 +182,15 @@ export function RunStory({
     </li>
   );
   const end = (terminal || currentFailure) && (
-    <li className="story-entry run-end">
-      {failure ? (
-        <RunBoundary
-          state="failed"
-          name="Failed"
-          line={humanize(failure.reason)}
-          open={steps.isOpen(END)}
-          toggle={() => steps.toggle(END)}
-          pane={pane}
-          closePane={closePane}
-          detail={
-            (failure !== terminal || failure.context) && (
-              <div className="step-detail">
-                {failure !== terminal ? (
-                  // Reported by the run, but past what the loaded history can replay.
-                  <section aria-label="Current run status">
-                    <p className="step-note">
-                      The run failed. This status is separate from the available recorded playback.
-                    </p>
-                    {failure.context && failureDetails(failure.context)}
-                  </section>
-                ) : (
-                  failureDetails(failure.context!)
-                )}
-              </div>
-            )
-          }
-        />
-      ) : (
-        terminal?.status === 'succeeded' && (
-          <RunBoundary
-            state="succeeded"
-            name="Completed"
-            line={plainFirst(terminal.output) ?? returnedLine(terminal.output)}
-            matches={searching ? hits.get(END) : undefined}
-            open={steps.isOpen(END)}
-            toggle={() => steps.toggle(END)}
-            pane={pane}
-            closePane={closePane}
-            detail={
-              (hasValue(terminal.output) || Object.keys(run.artifacts ?? {}).length > 0) && (
-                <RunResultDetail output={terminal.output} artifacts={run.artifacts} />
-              )
-            }
-          />
-        )
-      )}
-    </li>
+    <RunEnd
+      run={run}
+      failureDetails={failureDetails}
+      matches={searching ? hits.get(END) : undefined}
+      open={steps.isOpen(END)}
+      toggle={() => steps.toggle(END)}
+      pane={pane}
+      closePane={closePane}
+    />
   );
   return (
     <TranscriptSearch.Provider value={search}>
@@ -300,52 +225,18 @@ export function RunStory({
                       </div>
                     )}
                     {section.round && (
-                      <h3 className="story-round">
-                        <button
-                          style={columns ? roundGrid(columns) : undefined}
-                          className={columns ? 'story-round-row' : undefined}
-                          aria-expanded={!isFolded(section, index)}
-                          onClick={() =>
-                            setChosen((previous) =>
-                              new Map(previous).set(section.id, !isFolded(section, index))
-                            )
-                          }
-                        >
-                          <ChevronRight
-                            className="story-round-chevron"
-                            size={14}
-                            aria-hidden="true"
-                          />
-                          <span className="story-round-number">
-                            Round {section.round.round}
-                            {section.round.item && <small>{section.round.item}</small>}
-                          </span>
-                          {columns ? (
-                            columns.map((column) => (
-                              <RoundCell
-                                key={column.node}
-                                steps={section.work
-                                  .flatMap((entry) => entry.steps)
-                                  .filter((step) => step.node === column.node)}
-                                run={run}
-                              />
-                            ))
-                          ) : (
-                            <>
-                              <span className="story-round-loop">{section.round.loop}</span>
-                              {isFolded(section, index) && (
-                                <span className="story-round-summary">
-                                  {roundSummary(section, run)}
-                                </span>
-                              )}
-                            </>
-                          )}
-                          <span className="story-time">
-                            {roundDuration(section) !== undefined &&
-                              formatDuration(roundDuration(section)!)}
-                          </span>
-                        </button>
-                      </h3>
+                      <RoundHeading
+                        section={section}
+                        round={section.round}
+                        columns={columns}
+                        folded={isFolded(section, index)}
+                        toggle={() =>
+                          setChosen((previous) =>
+                            new Map(previous).set(section.id, !isFolded(section, index))
+                          )
+                        }
+                        run={run}
+                      />
                     )}
                     <ol className="story-frame" hidden={isFolded(section, index)}>
                       {index === 0 && start}
@@ -502,6 +393,97 @@ function returnedLine(output: unknown): string | undefined {
   const shown = names.slice(0, 4).join(', ');
   return `Returned ${shown}${names.length > 4 ? ` and ${names.length - 4} more` : ''}`;
 }
+/**
+ * How often the words occur in each row's record. A retried step counts every attempt, and opens
+ * on the latest one the words occur in.
+ */
+function useRunMatches(entries: readonly StoryEntry[], run: RunContext, search: string) {
+  return useMemo(() => {
+    const hits = new Map<string, number>();
+    const matchingAttempt = new Map<string, string>();
+    if (!search.trim()) return { hits, matchingAttempt };
+    for (const entry of entries)
+      if (entry.kind === 'work')
+        for (const step of entry.steps) {
+          let total = 0;
+          for (const attempt of step.attempts) {
+            const count = attemptMatches(attempt, search);
+            total += count;
+            if (count) matchingAttempt.set(step.invocation, attempt.id);
+          }
+          hits.set(step.invocation, total);
+        }
+    hits.set(START, logMatches(run.systemLogs, search) + valueMatches(run.input, search));
+    if (run.terminal?.status === 'succeeded')
+      hits.set(END, valueMatches(run.terminal.output, search));
+    return { hits, matchingAttempt };
+  }, [entries, run.systemLogs, run.input, run.terminal, search]);
+}
+
+/** The run's end: why it failed, with the recorded evidence, or what it returned. */
+function RunEnd({
+  run,
+  failureDetails,
+  matches,
+  ...shown
+}: {
+  run: RunContext;
+  failureDetails: (context: FailureContext) => ReactNode;
+  /** While the run is searched: how often the words occur in what it returned. */
+  matches?: number;
+  open: boolean;
+  toggle: () => void;
+  pane: HTMLElement | null;
+  closePane: () => void;
+}) {
+  const { terminal, currentFailure } = run;
+  const failure = terminal?.status === 'failed' ? terminal : currentFailure;
+  return (
+    <li className="story-entry run-end">
+      {failure ? (
+        <RunBoundary
+          state="failed"
+          name="Failed"
+          line={humanize(failure.reason)}
+          {...shown}
+          detail={
+            (failure !== terminal || failure.context) && (
+              <div className="step-detail">
+                {failure !== terminal ? (
+                  // Reported by the run, but past what the loaded history can replay.
+                  <section aria-label="Current run status">
+                    <p className="step-note">
+                      The run failed. This status is separate from the available recorded playback.
+                    </p>
+                    {failure.context && failureDetails(failure.context)}
+                  </section>
+                ) : (
+                  failureDetails(failure.context!)
+                )}
+              </div>
+            )
+          }
+        />
+      ) : (
+        terminal?.status === 'succeeded' && (
+          <RunBoundary
+            state="succeeded"
+            name="Completed"
+            line={plainFirst(terminal.output) ?? returnedLine(terminal.output)}
+            matches={matches}
+            {...shown}
+            detail={
+              (hasValue(terminal.output) || Object.keys(run.artifacts ?? {}).length > 0) && (
+                <RunResultDetail output={terminal.output} artifacts={run.artifacts} />
+              )
+            }
+          />
+        )
+      )}
+    </li>
+  );
+}
+
 function RunBoundary({
   state,
   name,
@@ -634,6 +616,58 @@ const roundGrid = (columns: readonly RoundColumn[]) =>
  * or keeps the run from failing. Any other decision stays ink, and a step without one shows how
  * long it worked.
  */
+/** A round's line: open or fold it; folded, it says in a few words what the round did. */
+function RoundHeading({
+  section,
+  round,
+  columns,
+  folded,
+  toggle,
+  run,
+}: {
+  section: Section;
+  round: Entry<'round'>;
+  columns: ReturnType<typeof roundColumns>;
+  folded: boolean;
+  toggle: () => void;
+  run: RunContext;
+}) {
+  const duration = roundDuration(section);
+  return (
+    <h3 className="story-round">
+      <button
+        style={columns ? roundGrid(columns) : undefined}
+        className={columns ? 'story-round-row' : undefined}
+        aria-expanded={!folded}
+        onClick={toggle}
+      >
+        <ChevronRight className="story-round-chevron" size={14} aria-hidden="true" />
+        <span className="story-round-number">
+          Round {round.round}
+          {round.item && <small>{round.item}</small>}
+        </span>
+        {columns ? (
+          columns.map((column) => (
+            <RoundCell
+              key={column.node}
+              steps={section.work
+                .flatMap((entry) => entry.steps)
+                .filter((step) => step.node === column.node)}
+              run={run}
+            />
+          ))
+        ) : (
+          <>
+            <span className="story-round-loop">{round.loop}</span>
+            {folded && <span className="story-round-summary">{roundSummary(section, run)}</span>}
+          </>
+        )}
+        <span className="story-time">{duration !== undefined && formatDuration(duration)}</span>
+      </button>
+    </h3>
+  );
+}
+
 function RoundCell({ steps, run }: { steps: StoryStep[]; run: RunContext }) {
   const step = steps.at(-1);
   if (!step) return <span className="story-round-cell empty" />;
@@ -682,6 +716,28 @@ function roundDuration(section: Section) {
 }
 
 type Entry<Kind extends StoryEntry['kind']> = Extract<StoryEntry, { kind: Kind }>;
+/** The reader's fold choices, without the one for the round that holds a step. */
+function unfoldRound(chosen: ReadonlyMap<string, boolean>, sections: Section[], row: string) {
+  const round = sections.find((section) =>
+    section.work.some((entry) => entry.steps.some((step) => step.invocation === row))
+  );
+  if (!round || !chosen.has(round.id)) return chosen;
+  const next = new Map(chosen);
+  next.delete(round.id);
+  return next;
+}
+
+/** Scrolls to a step's row once the next frame has drawn it, so a round that opens has the row. */
+function scrollToRow(list: RefObject<HTMLElement | null>, row: string) {
+  const frame = requestAnimationFrame(() => {
+    const rows = list.current?.querySelectorAll<HTMLElement>('[data-invocation]') ?? [];
+    [...rows]
+      .find((element) => element.dataset.invocation === row)
+      ?.scrollIntoView?.({ block: 'start' });
+  });
+  return () => cancelAnimationFrame(frame);
+}
+
 type Section = {
   id: string;
   handoff?: Entry<'continued'>;

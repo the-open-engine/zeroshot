@@ -219,6 +219,7 @@ function Activity({ data, selected }: NodeProps<Node<ActivityData>>) {
   const Icon = activity ? presentation.Icon : (nodeIcons[item.kind] ?? presentation.Icon);
   const terminal = ['succeed', 'fail'].includes(item.kind);
   const junction = ['fork', 'join', 'loop-start', 'loop-end', 'map-end'].includes(item.role);
+  const connectable = !data.readOnly && activity && !terminal;
   // A step that runs a saved profile: what it takes and returns, from the profile it names.
   const call =
     activity && node.kind === 'profile'
@@ -230,40 +231,27 @@ function Activity({ data, selected }: NodeProps<Node<ActivityData>>) {
       <div
         title={[item.label, item.detail].filter(Boolean).join(' · ')}
         aria-label={item.label}
-        className={`workflow-card ${completion ? 'is-completion' : ''} ${junction ? 'is-junction' : ''} role-${item.role} kind-${item.kind} ${selected ? 'chosen' : ''} ${data.observation ? `observed state-${data.observation.state}` : ''}`}
+        className={cardClass(item, { completion, junction, selected }, data.observation)}
       >
-        <Handle
-          type="target"
-          position={Position.Left}
-          isConnectable={!data.readOnly && activity && !terminal}
-        />
+        <Handle type="target" position={Position.Left} isConnectable={connectable} />
         {data.observation && <ObservationBadge observation={data.observation} />}
         <div className="workflow-card-heading">
           <Icon size={18} />
           <span>{activity && presentation.delivery ? presentation.label : item.label}</span>
           {call && !node.body && data.openCall && (
-            <button
-              className="workflow-expand workflow-open-call nodrag nopan"
-              aria-label={`Expand ${item.owner}`}
+            <ExpandButton
+              owner={item.owner}
+              kind="workflow-open-call"
               title="Show the steps of this saved profile"
-              onClick={(e) => {
-                e.stopPropagation();
-                data.openCall?.(item.owner);
-              }}
-            >
-              Expand <ChevronRight size={13} />
-            </button>
+              expand={data.openCall}
+            />
           )}
         </div>
         {activity && executable(node) && (
           <ActivityDetail
             detail={presentation.detail}
             readOnly={data.readOnly}
-            request={
-              data.observation?.state === 'suspended' && node.worker === REQUEST_WORKER
-                ? (data.observation.request ?? 'pending')
-                : undefined
-            }
+            request={requestStanding(node, data.observation)}
           />
         )}
         {item.detail &&
@@ -273,25 +261,63 @@ function Activity({ data, selected }: NodeProps<Node<ActivityData>>) {
         {activity && executable(node) && <ActivityFields node={node} />}
         {call && <CallFieldNames fields={call} />}
         {activity && <span className="workflow-node-identity">{node.name}</span>}
-        {item.role === 'collapsed' && (
-          <button
-            className="workflow-expand nodrag nopan"
-            aria-label={`Expand ${item.owner}`}
-            onClick={(e) => {
-              e.stopPropagation();
-              data.expand(item.owner);
-            }}
-          >
-            Expand <ChevronRight size={13} />
-          </button>
-        )}
-        <Handle
-          type="source"
-          position={Position.Right}
-          isConnectable={!data.readOnly && activity && !terminal}
-        />
+        {item.role === 'collapsed' && <ExpandButton owner={item.owner} expand={data.expand} />}
+        <Handle type="source" position={Position.Right} isConnectable={connectable} />
       </div>
     </>
+  );
+}
+
+/** The card's classes: what part of the flow it draws, whether it is chosen, how its run went. */
+function cardClass(
+  item: ActivityData['item'],
+  { completion, junction, selected }: { completion: boolean; junction: boolean; selected: boolean },
+  observation: WorkflowNodeObservation | undefined
+) {
+  return [
+    'workflow-card',
+    completion && 'is-completion',
+    junction && 'is-junction',
+    `role-${item.role}`,
+    `kind-${item.kind}`,
+    selected && 'chosen',
+    observation && `observed state-${observation.state}`,
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
+/** How a step's question to a person stands while the run waits for the answer. */
+function requestStanding(node: GraphNode, observation: WorkflowNodeObservation | undefined) {
+  return observation?.state === 'suspended' && node.worker === REQUEST_WORKER
+    ? (observation.request ?? 'pending')
+    : undefined;
+}
+
+/** Opens a folded group, or the steps of a saved profile, without choosing the card. */
+function ExpandButton({
+  owner,
+  kind,
+  title,
+  expand,
+}: {
+  owner: string;
+  kind?: string;
+  title?: string;
+  expand: (owner: string) => void;
+}) {
+  return (
+    <button
+      className={['workflow-expand', kind, 'nodrag nopan'].filter(Boolean).join(' ')}
+      aria-label={`Expand ${owner}`}
+      title={title}
+      onClick={(e) => {
+        e.stopPropagation();
+        expand(owner);
+      }}
+    >
+      Expand <ChevronRight size={13} />
+    </button>
   );
 }
 
@@ -778,15 +804,7 @@ export function WorkflowCanvas(p: WorkflowCanvasProps) {
   ]);
   // Manual positions belong to a particular visible topology; collapsing or wrapping
   // content must not reuse coordinates from a different arrangement of scopes.
-  const layoutKey = useMemo(() => {
-    let first = 2166136261,
-      second = 5381;
-    for (let index = 0; index < signature.length; index++) {
-      first = Math.imul(first ^ signature.charCodeAt(index), 16777619);
-      second = Math.imul(second, 33) ^ signature.charCodeAt(index);
-    }
-    return `workflow-layout-v2:${signature.length}:${first >>> 0}:${second >>> 0}:`;
-  }, [signature]);
+  const layoutKey = useMemo(() => layoutKeyFor(signature), [signature]);
   const positionsRef = useRef(p.positions);
   positionsRef.current = p.positions;
   const focusRef = useRef(p.focus);
@@ -1058,6 +1076,17 @@ export function WorkflowCanvas(p: WorkflowCanvasProps) {
       </div>
     </section>
   );
+}
+
+/** A short, stable key for one visible topology, under which its manual positions are kept. */
+function layoutKeyFor(signature: string) {
+  let first = 2166136261,
+    second = 5381;
+  for (let index = 0; index < signature.length; index++) {
+    first = Math.imul(first ^ signature.charCodeAt(index), 16777619);
+    second = Math.imul(second, 33) ^ signature.charCodeAt(index);
+  }
+  return `workflow-layout-v2:${signature.length}:${first >>> 0}:${second >>> 0}:`;
 }
 
 function fitRenderedLayout(

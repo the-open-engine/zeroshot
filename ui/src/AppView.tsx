@@ -803,13 +803,102 @@ function ValidationDetail({
   );
 }
 
+/** The editor's own header: the profile's name, whether it has unsaved changes, and saving. */
+function WorkspaceHeader({
+  model,
+  historyControls,
+}: {
+  model: AppModel;
+  historyControls: React.ReactNode;
+}) {
+  const { doc, dirty, pendingEdits, busy, base, saveDialog } = model;
+  return (
+    <div className="workspace-header">
+      <div className="profile-title">
+        <h1>{doc?.name || 'Untitled profile'}</h1>
+        {(dirty || pendingEdits) && (
+          <span className="unsaved" title="Unsaved changes">
+            Unsaved
+          </span>
+        )}
+      </div>
+      <div className="header-actions">
+        {historyControls}
+        <button className="button save-copy" disabled={busy} onClick={() => saveDialog(true)}>
+          Save as
+        </button>
+        <button
+          className="button primary"
+          disabled={busy || (!dirty && !pendingEdits && !!base)}
+          onClick={() => saveDialog()}
+        >
+          {busy ? <Loader2 className="spin" size={16} /> : <Check size={16} />}{' '}
+          {busy ? 'Saving' : 'Save profile'}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** Whether the profile checks out, the latest notice, and how many steps it has. */
+function StatusBar({ model }: { model: AppModel }) {
+  const { validation, issues, setIssues, notice, doc } = model;
+  return (
+    <footer className="status-bar">
+      <button
+        className={`validation ${validation.state}`}
+        onClick={() => setIssues(!issues)}
+        aria-expanded={issues}
+      >
+        {validation.state === 'checking' ? (
+          <Loader2 size={14} className="spin" />
+        ) : validation.state === 'valid' ? (
+          <Check size={14} />
+        ) : (
+          <AlertCircle size={14} />
+        )}
+        <span>
+          {validation.state === 'checking'
+            ? 'Checking profile'
+            : validation.state === 'valid'
+              ? 'Profile valid'
+              : 'Needs attention'}
+        </span>
+        {validation.state === 'invalid' && <ChevronDown size={13} />}
+      </button>
+      <span className="status-message" role="status">
+        {notice}
+      </span>
+      {doc && <span className="status-count">{activityCount(doc.graph.root)}</span>}
+    </footer>
+  );
+}
+
+function WorkspaceLoading({ loading, host }: { loading: boolean; host: boolean }) {
+  return (
+    <div className="loading-state">
+      {loading ? (
+        <>
+          <Loader2 className="spin" /> Loading profiles
+        </>
+      ) : host ? (
+        <span>Select or create a profile to start.</span>
+      ) : (
+        <>
+          <AlertCircle /> Could not open profiles.
+          <button className="button" onClick={() => window.location.reload()}>
+            Retry
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
 function ProfileWorkspace({ model }: { model: AppModel }) {
   const {
     loading,
     doc,
-    dirty,
-    base,
-    pendingEdits,
     past,
     busy,
     undo,
@@ -817,7 +906,6 @@ function ProfileWorkspace({ model }: { model: AppModel }) {
     redo,
     exportDocument,
     host,
-    saveDialog,
     inspector,
     selected,
     positions,
@@ -850,7 +938,6 @@ function ProfileWorkspace({ model }: { model: AppModel }) {
     validation,
     setIssues,
     issues,
-    notice,
     error,
     setError,
     calls,
@@ -902,36 +989,7 @@ function ProfileWorkspace({ model }: { model: AppModel }) {
         <>
           {/* A host page already shows the profile's name, its unsaved state and saving, so the
               editor's own header goes and its history controls join the canvas toolbar. */}
-          {!host && (
-            <div className="workspace-header">
-              <div className="profile-title">
-                <h1>{doc.name || 'Untitled profile'}</h1>
-                {(dirty || pendingEdits) && (
-                  <span className="unsaved" title="Unsaved changes">
-                    Unsaved
-                  </span>
-                )}
-              </div>
-              <div className="header-actions">
-                {historyControls}
-                <button
-                  className="button save-copy"
-                  disabled={busy}
-                  onClick={() => saveDialog(true)}
-                >
-                  Save as
-                </button>
-                <button
-                  className="button primary"
-                  disabled={busy || (!dirty && !pendingEdits && !!base)}
-                  onClick={() => saveDialog()}
-                >
-                  {busy ? <Loader2 className="spin" size={16} /> : <Check size={16} />}{' '}
-                  {busy ? 'Saving' : 'Save profile'}
-                </button>
-              </div>
-            </div>
-          )}
+          {!host && <WorkspaceHeader model={model} historyControls={historyControls} />}
           <div className={`editor-body ${inspector ? '' : 'inspector-closed'}`}>
             <ReactFlowProvider>
               <WorkflowCanvas
@@ -1038,33 +1096,7 @@ function ProfileWorkspace({ model }: { model: AppModel }) {
               />
             )}
           </div>
-          <footer className="status-bar">
-            <button
-              className={`validation ${validation.state}`}
-              onClick={() => setIssues(!issues)}
-              aria-expanded={issues}
-            >
-              {validation.state === 'checking' ? (
-                <Loader2 size={14} className="spin" />
-              ) : validation.state === 'valid' ? (
-                <Check size={14} />
-              ) : (
-                <AlertCircle size={14} />
-              )}
-              <span>
-                {validation.state === 'checking'
-                  ? 'Checking profile'
-                  : validation.state === 'valid'
-                    ? 'Profile valid'
-                    : 'Needs attention'}
-              </span>
-              {validation.state === 'invalid' && <ChevronDown size={13} />}
-            </button>
-            <span className="status-message" role="status">
-              {notice}
-            </span>
-            <span className="status-count">{activityCount(doc.graph.root)}</span>
-          </footer>
+          <StatusBar model={model} />
           {issues && validation.message && (
             <ValidationDetail
               validation={validation}
@@ -1076,22 +1108,7 @@ function ProfileWorkspace({ model }: { model: AppModel }) {
           )}
         </>
       ) : (
-        <div className="loading-state">
-          {loading ? (
-            <>
-              <Loader2 className="spin" /> Loading profiles
-            </>
-          ) : host ? (
-            <span>Select or create a profile to start.</span>
-          ) : (
-            <>
-              <AlertCircle /> Could not open profiles.
-              <button className="button" onClick={() => window.location.reload()}>
-                Retry
-              </button>
-            </>
-          )}
-        </div>
+        <WorkspaceLoading loading={loading} host={!!host} />
       )}
       {error && !(issues && error === validation.message) && (
         <div className="error-banner" role="alert">

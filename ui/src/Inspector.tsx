@@ -98,11 +98,6 @@ export function Inspector(p: InspectorProps) {
   // An agent's step is edited in reading order: what it should do, what it gets, what it returns.
   // How it runs (worker, model, limits) is folded under that. Other workers keep their own order.
   const agentStep = !!node && executable(node) && binding?.kind === 'agent';
-  const foldedFailures = new Set(
-    analyzeWorkflowOutcomes(doc)
-      .policies.filter((policy) => policy.choiceName === node?.name)
-      .map((policy) => policy.branchIndex)
-  );
   const graphChange = (key: string, value: any) => {
     if (node) p.updateNode({ ...node, [key]: value });
   };
@@ -139,61 +134,8 @@ export function Inspector(p: InspectorProps) {
                 numericDrafts.rename(node.name, value);
               }}
             />
-            {p.parent?.kind === 'choice' &&
-              p.parent.branches.some((b: any) => b.node.name === node.name) && (
-                <details className="schema-editor" open>
-                  <summary>Branch condition</summary>
-                  <GuardEditor
-                    key={node.name}
-                    document={doc}
-                    node={p.parent}
-                    value={p.parent.branches.find((b: any) => b.node.name === node.name).when}
-                    onChange={(when) => {
-                      const parent = p.parent!;
-                      p.edit(
-                        replaceNode(doc, parent.name, {
-                          ...parent,
-                          branches: parent.branches.map((b: any) =>
-                            b.node.name === node.name ? { ...b, when } : b
-                          ),
-                        })
-                      );
-                    }}
-                  />
-                </details>
-              )}
-            {node.kind === 'choice' && (
-              <div className="choice-branches">
-                {node.branches.map((branch: any, i: number) =>
-                  foldedFailures.has(i) ? null : (
-                    <button
-                      key={branch.node.name}
-                      className="group-open"
-                      onClick={() => p.selectNode(branch.node.name)}
-                    >
-                      Branch {i + 1}
-                      <span>
-                        {branch.node.name}
-                        <ChevronRight size={14} />
-                      </span>
-                    </button>
-                  )
-                )}
-                {node.otherwise ? (
-                  <button className="group-open" onClick={() => p.selectNode(node.otherwise.name)}>
-                    Otherwise
-                    <span>
-                      {node.otherwise.name}
-                      <ChevronRight size={14} />
-                    </span>
-                  </button>
-                ) : (
-                  <button className="text-button" onClick={() => p.addOtherwise(node.name)}>
-                    Add otherwise branch
-                  </button>
-                )}
-              </div>
-            )}
+            <BranchCondition p={p} node={node} />
+            {node.kind === 'choice' && <ChoiceBranches p={p} node={node} />}
             {!agentStep && <WorkerSettings p={p} node={node} binding={binding} />}
             {/* A question to a person has no instructions: the person is shown its "text" input. */}
             {executable(node) &&
@@ -214,37 +156,7 @@ export function Inspector(p: InspectorProps) {
                 graphChange={graphChange}
               />
             )}
-            {node.kind === 'loop' && (
-              <div className="loop-reviewers">
-                {reviewSources(node).map((name) => (
-                  <button key={name} className="group-open" onClick={() => p.selectNode(name)}>
-                    Decided by{' '}
-                    <span>
-                      {name.replaceAll('_', ' ')}
-                      <ChevronRight size={14} />
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
-            {node.kind === 'loop' && (
-              <NumberField
-                key={`${node.name}-rounds`}
-                node={node.name}
-                field="maxIterations"
-                label={endsEarly(node) ? 'Rounds at most' : 'Rounds'}
-                value={node.maxIterations}
-                onChange={(value) => graphChange('maxIterations', value)}
-              />
-            )}
-            {node.kind === 'loop' && (
-              <LoopStopField
-                key={`${node.name}-stop`}
-                loop={node}
-                root={doc.graph.root}
-                onChange={(until) => graphChange('until', until)}
-              />
-            )}
+            {node.kind === 'loop' && <LoopSettings p={p} node={node} graphChange={graphChange} />}
             {node.kind === 'map' && (
               <NumberField
                 key={`${node.name}-items`}
@@ -256,21 +168,8 @@ export function Inspector(p: InspectorProps) {
               />
             )}
             {node.kind === 'profile' && (
-              <Field label="Saved profile">
-                <select
-                  value={node.profile}
-                  onChange={(event) => graphChange('profile', event.target.value)}
-                >
-                  {!p.profileNames?.includes(node.profile) && (
-                    <option value={node.profile}>{node.profile}</option>
-                  )}
-                  {p.profileNames?.map((name) => (
-                    <option key={name}>{name}</option>
-                  ))}
-                </select>
-              </Field>
+              <ProfileSettings p={p} node={node} graphChange={graphChange} />
             )}
-            {node.kind === 'profile' && p.call && <CalledProfile call={p.call} />}
             {node.kind === 'fail' && (
               <Field label="Failure reason">
                 <input
@@ -315,60 +214,7 @@ export function Inspector(p: InspectorProps) {
               (node.kind === 'verifier' && node.worker === REQUEST_WORKER)) && (
               <PublicationsEditor document={doc} node={node} onChange={p.updateNode} />
             )}
-            {p.parent && ['seq', 'par', 'choice'].includes(p.parent.kind) && (
-              <div className="order-control">
-                <span>{p.parent.kind === 'seq' ? 'Execution order' : 'Branch order'}</span>
-                <div>
-                  <button
-                    className="icon-button"
-                    title="Move earlier"
-                    aria-label="Move earlier"
-                    disabled={
-                      children(p.parent)[0]?.name === node.name ||
-                      (p.parent.kind === 'choice' && p.parent.otherwise?.name === node.name)
-                    }
-                    onClick={() => p.move(-1)}
-                  >
-                    <ArrowUp size={16} />
-                  </button>
-                  <button
-                    className="icon-button"
-                    title="Move later"
-                    aria-label="Move later"
-                    disabled={
-                      children(p.parent).at(-1)?.name === node.name ||
-                      (p.parent.kind === 'choice' &&
-                        p.parent.branches.at(-1)?.node.name === node.name)
-                    }
-                    onClick={() => p.move(1)}
-                  >
-                    <ArrowDown size={16} />
-                  </button>
-                </div>
-              </div>
-            )}
-            <div className="section-rule" />
-            <button
-              className="icon-button"
-              title="Node JSON"
-              aria-label="Node JSON"
-              onClick={() => p.openJson(node.name)}
-            >
-              <Braces size={15} />
-            </button>
-            {node.name !== doc.graph.root.name &&
-              (p.parent && ['loop', 'map'].includes(p.parent.kind) ? (
-                <button
-                  className="text-button remove-node"
-                  onClick={() => p.replaceBody(p.parent!.name)}
-                >
-                  Replace body
-                </button>
-              ) : (
-                <button className="text-button danger remove-node" onClick={p.remove}>
-                  <Trash2 size={15} /> Remove node
-                </button>
-              ))}
+            <NodeActions p={p} node={node} />
           </Lockable>
         ) : (
           <div className="inspector-empty">Select a node to edit its configuration.</div>
@@ -377,6 +223,210 @@ export function Inspector(p: InspectorProps) {
     </InspectorPanel>
   );
 }
+type GraphChange = (key: string, value: any) => void;
+
+/** On a path of a decision: the condition that takes it. */
+function BranchCondition({ p, node }: { p: InspectorProps; node: GraphNode }) {
+  const parent = p.parent;
+  const branch =
+    parent?.kind === 'choice'
+      ? parent.branches.find((b: any) => b.node.name === node.name)
+      : undefined;
+  if (!parent || !branch) return null;
+  return (
+    <details className="schema-editor" open>
+      <summary>Branch condition</summary>
+      <GuardEditor
+        key={node.name}
+        document={p.document}
+        node={parent}
+        value={branch.when}
+        onChange={(when) =>
+          p.edit(
+            replaceNode(p.document, parent.name, {
+              ...parent,
+              branches: parent.branches.map((b: any) =>
+                b.node.name === node.name ? { ...b, when } : b
+              ),
+            })
+          )
+        }
+      />
+    </details>
+  );
+}
+
+/** A decision's paths, each opened by a click, and the path it takes otherwise. */
+function ChoiceBranches({ p, node }: { p: InspectorProps; node: GraphNode }) {
+  const foldedFailures = new Set(
+    analyzeWorkflowOutcomes(p.document)
+      .policies.filter((policy) => policy.choiceName === node.name)
+      .map((policy) => policy.branchIndex)
+  );
+  return (
+    <div className="choice-branches">
+      {node.branches.map((branch: any, i: number) =>
+        foldedFailures.has(i) ? null : (
+          <button
+            key={branch.node.name}
+            className="group-open"
+            onClick={() => p.selectNode(branch.node.name)}
+          >
+            Branch {i + 1}
+            <span>
+              {branch.node.name}
+              <ChevronRight size={14} />
+            </span>
+          </button>
+        )
+      )}
+      {node.otherwise ? (
+        <button className="group-open" onClick={() => p.selectNode(node.otherwise.name)}>
+          Otherwise
+          <span>
+            {node.otherwise.name}
+            <ChevronRight size={14} />
+          </span>
+        </button>
+      ) : (
+        <button className="text-button" onClick={() => p.addOtherwise(node.name)}>
+          Add otherwise branch
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** A repeat: the steps that decide it, how many rounds it runs, and what stops it early. */
+function LoopSettings({
+  p,
+  node,
+  graphChange,
+}: {
+  p: InspectorProps;
+  node: GraphNode;
+  graphChange: GraphChange;
+}) {
+  return (
+    <>
+      <div className="loop-reviewers">
+        {reviewSources(node).map((name) => (
+          <button key={name} className="group-open" onClick={() => p.selectNode(name)}>
+            Decided by{' '}
+            <span>
+              {name.replaceAll('_', ' ')}
+              <ChevronRight size={14} />
+            </span>
+          </button>
+        ))}
+      </div>
+      <NumberField
+        key={`${node.name}-rounds`}
+        node={node.name}
+        field="maxIterations"
+        label={endsEarly(node) ? 'Rounds at most' : 'Rounds'}
+        value={node.maxIterations}
+        onChange={(value) => graphChange('maxIterations', value)}
+      />
+      <LoopStopField
+        key={`${node.name}-stop`}
+        loop={node}
+        root={p.document.graph.root}
+        onChange={(until) => graphChange('until', until)}
+      />
+    </>
+  );
+}
+
+/** A step that runs a saved profile: which one, and what that profile takes and returns. */
+function ProfileSettings({
+  p,
+  node,
+  graphChange,
+}: {
+  p: InspectorProps;
+  node: GraphNode;
+  graphChange: GraphChange;
+}) {
+  return (
+    <>
+      <Field label="Saved profile">
+        <select
+          value={node.profile}
+          onChange={(event) => graphChange('profile', event.target.value)}
+        >
+          {!p.profileNames?.includes(node.profile) && (
+            <option value={node.profile}>{node.profile}</option>
+          )}
+          {p.profileNames?.map((name) => (
+            <option key={name}>{name}</option>
+          ))}
+        </select>
+      </Field>
+      {p.call && <CalledProfile call={p.call} />}
+    </>
+  );
+}
+
+/** Moving the node among its siblings, its JSON, and taking it out. */
+function NodeActions({ p, node }: { p: InspectorProps; node: GraphNode }) {
+  const parent = p.parent;
+  return (
+    <>
+      {parent && ['seq', 'par', 'choice'].includes(parent.kind) && (
+        <div className="order-control">
+          <span>{parent.kind === 'seq' ? 'Execution order' : 'Branch order'}</span>
+          <div>
+            <button
+              className="icon-button"
+              title="Move earlier"
+              aria-label="Move earlier"
+              disabled={
+                children(parent)[0]?.name === node.name ||
+                (parent.kind === 'choice' && parent.otherwise?.name === node.name)
+              }
+              onClick={() => p.move(-1)}
+            >
+              <ArrowUp size={16} />
+            </button>
+            <button
+              className="icon-button"
+              title="Move later"
+              aria-label="Move later"
+              disabled={
+                children(parent).at(-1)?.name === node.name ||
+                (parent.kind === 'choice' && parent.branches.at(-1)?.node.name === node.name)
+              }
+              onClick={() => p.move(1)}
+            >
+              <ArrowDown size={16} />
+            </button>
+          </div>
+        </div>
+      )}
+      <div className="section-rule" />
+      <button
+        className="icon-button"
+        title="Node JSON"
+        aria-label="Node JSON"
+        onClick={() => p.openJson(node.name)}
+      >
+        <Braces size={15} />
+      </button>
+      {node.name !== p.document.graph.root.name &&
+        (parent && ['loop', 'map'].includes(parent.kind) ? (
+          <button className="text-button remove-node" onClick={() => p.replaceBody(parent.name)}>
+            Replace body
+          </button>
+        ) : (
+          <button className="text-button danger remove-node" onClick={p.remove}>
+            <Trash2 size={15} /> Remove node
+          </button>
+        ))}
+    </>
+  );
+}
+
 /** "review_feedback" reads "Review feedback". */
 function stepTitle(name: string) {
   const words = name.replaceAll('_', ' ').replaceAll('-', ' ');
