@@ -1353,9 +1353,10 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   request to an older host. The ordinary continuation of a suspended run restores nothing, so it
   is submitted to an unadvertising host without the field on every transport. Hosted v2 reads
   status for this only for a plain resume against such a host, and never pins the observed
-  part. A plain resume that carries a caller-retained operation key is also sent while the run has
-  not finished, because it may repeat an accepted continuation; after the run finished it is refused
-  without claiming that nothing was submitted. Canonical errors never downgrade; retries retain their request identity.
+  part. Once the run is no longer suspended nothing is sent, with or without a caller-retained
+  operation key: the key may repeat an accepted continuation or be new, so the refusal of a keyed
+  request does not claim that nothing was submitted. Canonical errors never downgrade; retries
+  retain their request identity.
   Python makes an explicit local state directory absolute without resolving aliases.
   Checkpoint resume restores
   a private input snapshot and settled prerequisite executions; its selected node can run again. Checkpoint

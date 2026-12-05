@@ -154,7 +154,7 @@ async fn v2_without_workspace_preservation_continues_suspensions_and_refuses_fai
 }
 
 #[tokio::test]
-async fn v2_without_workspace_preservation_repeats_an_accepted_continuation_by_its_key() {
+async fn v2_without_workspace_preservation_never_resends_once_the_run_moved_on() {
     let phase = Arc::new(Mutex::new("suspended"));
     let reported = phase.clone();
     let target = RecordingTarget::spawn(move |request, origin, tokens| match (request.method.as_str(), request.path.as_str()) {
@@ -182,38 +182,30 @@ async fn v2_without_workspace_preservation_repeats_an_accepted_continuation_by_i
         cli(&target.origin, &args).await.unwrap()["runId"],
         "logical"
     );
-    // The reply was lost and the accepted continuation is running: the same request is sent
-    // again, so the host can return the receipt it stored for the key.
-    *phase.lock().unwrap() = "running";
-    assert_eq!(
-        cli(&target.origin, &args).await.unwrap()["runId"],
-        "logical"
-    );
-    // Without a retained key nothing could be a repeat, and a running run needs no recovery.
-    let fresh = cli(&target.origin, &["resume", "logical"])
-        .await
-        .unwrap_err();
-    assert!(fresh.contains("no recovery was submitted"), "{fresh}");
-    // Once the run has failed, an older host would restore files for a key it does not know.
-    *phase.lock().unwrap() = "failed";
-    let refused = cli(&target.origin, &args).await.unwrap_err();
-    assert!(
-        refused.contains("this request was not sent") && refused.contains("read its status"),
-        "{refused}"
-    );
-    let posts: Vec<Value> = target
+    // The reply was lost and the accepted continuation is running. The key may also be new, and
+    // an older host would restore files for it if the run failed before the request arrived:
+    // nothing is sent, and the refusal does not claim that nothing was ever submitted.
+    for moved_on in ["running", "failed"] {
+        *phase.lock().unwrap() = moved_on;
+        let refused = cli(&target.origin, &args).await.unwrap_err();
+        assert!(
+            refused.contains("this request was not sent") && refused.contains("read its status"),
+            "{moved_on}: {refused}"
+        );
+        let fresh = cli(&target.origin, &["resume", "logical"])
+            .await
+            .unwrap_err();
+        assert!(
+            fresh.contains("no recovery was submitted"),
+            "{moved_on}: {fresh}"
+        );
+    }
+    let posts = target
         .stop()
         .iter()
         .filter(|r| r.path.ends_with("/resume"))
-        .map(|r| serde_json::from_str(&r.body).unwrap())
-        .collect();
-    assert_eq!(posts.len(), 2);
-    assert_eq!(posts[0], posts[1]);
-    assert!(
-        posts[0].get("discardWorkspaceChanges").is_none(),
-        "{}",
-        posts[0]
-    );
+        .count();
+    assert_eq!(posts, 1, "only the suspended continuation was sent");
 }
 
 #[tokio::test]
