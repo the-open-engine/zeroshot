@@ -1114,6 +1114,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#issue-nodes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Issue nodes
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -2393,6 +2404,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#issue-nodes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Issue nodes
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -2416,7 +2438,8 @@
 <h1 id="github-gitlab-and-forgejo-delivery">GitHub, GitLab and Forgejo delivery<a class="headerlink" href="#github-gitlab-and-forgejo-delivery" title="Permanent link">&para;</a></h1>
 <p>GitHub.com, GitHub Enterprise, and GitLab use the same delivery nodes for PR/MR creation, merging,
 and issue or review comments. Self-hosted Forgejo uses them for pull request creation, required
-checks and merging, without comments; see <a href="#forgejo">Forgejo</a>.</p>
+checks and merging, and issue nodes; see <a href="#forgejo">Forgejo</a>.
+Issue nodes support all three forges; conversation-comment delivery retains its existing support.</p>
 <table>
 <thead>
 <tr>
@@ -2458,7 +2481,8 @@ is reported by name. Proxy credentials stay private. Relative CA paths are ancho
 directory before a delivery worktree is created.</p>
 <p>Older or unidentifiable servers fail version checks. Use a web base without a trailing slash,
 including any GitLab or Forgejo installation prefix (such as <code>https://gitlab.example/install</code>).
-GitHub uses a root web URL.</p>
+GitHub Git and conversation-comment delivery use a root web URL. Issue nodes also support Enterprise
+installation prefixes.</p>
 <h2 id="local-setup">Local setup<a class="headerlink" href="#local-setup" title="Permanent link">&para;</a></h2>
 <p>Before agents start, local <code>--pr</code> and <code>--ship</code> runs make one authenticated, read-only forge request
 to check connectivity, token acceptance, project readability and the supported server version.
@@ -2742,6 +2766,96 @@ because Forgejo also reports it while its own conflict check runs.</p>
 <p>Not supported: review comment intake and conversation resolution, automatic head updates when the
 branch rule blocks outdated branches, and merge queues. A pull request blocked only by such a rule
 waits.</p>
+<h2 id="issue-nodes">Issue nodes<a class="headerlink" href="#issue-nodes" title="Permanent link">&para;</a></h2>
+<p><code>builtin.issue-delivery.write@1</code> is a trusted verifier that files issues and updates existing
+issues on the run's source forge. It uses no agent or model. Bind it with:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="p">{</span>
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="w">  </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"issue_delivery"</span><span class="p">,</span>
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="w">  </span><span class="nt">"maxIssues"</span><span class="p">:</span><span class="w"> </span><span class="mi">10</span><span class="p">,</span>
+<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="w">  </span><span class="nt">"destinations"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"https://github.com/acme/roadmap"</span><span class="p">],</span>
+<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="w">  </span><span class="nt">"connections"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"github"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"GH_TOKEN"</span><span class="p">]</span><span class="w"> </span><span class="p">}</span>
+<a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="p">}</span>
+</code></pre></div>
+<p><code>destinations</code> defaults to the source repository; an explicit empty list permits no destination.
+All destinations must be repository URLs on <code>source.remote.forge</code>'s provider and web base.
+GitHub Enterprise, GitLab subgroups and HTTPS instances installed under a path prefix are supported.
+GitLab namespace and project names such as <code>issues</code> or <code>commit</code> are accepted; <code>/-/</code> separates
+project routes from repository paths.
+Use <code>gitlab.GITLAB_TOKEN</code> or <code>forgejo.FORGEJO_TOKEN</code> for those forges. GitHub tokens need
+<strong>Issues: write</strong>, GitLab tokens need <strong>api</strong> scope (a project token reaches only its own project),
+and Forgejo tokens need <strong>write:issue</strong>, with access to each destination.</p>
+<p>Before the first issue write, the node checks the server version using the same supported versions
+listed above. Unsupported or unidentifiable servers refuse the list without writing. This read-only
+check is cancellable and cached for the running controller; a resumed controller checks again.
+GitHub Cloud does not need Enterprise metadata. Empty lists and local input refusals make no request.</p>
+<p>The input has one field, <code>issues</code>, normally bound from upstream structured output or run input:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="p">{</span>
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="w">  </span><span class="nt">"issues"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="w">    </span><span class="p">{</span>
+<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="w">      </span><span class="nt">"url"</span><span class="p">:</span><span class="w"> </span><span class="s2">"https://github.com/acme/roadmap"</span><span class="p">,</span>
+<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="w">      </span><span class="nt">"title"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Checkout fails for large carts"</span><span class="p">,</span>
+<a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a><span class="w">      </span><span class="nt">"body"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Steps to reproduce…"</span><span class="p">,</span>
+<a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a><span class="w">      </span><span class="nt">"labels"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"bug"</span><span class="p">],</span>
+<a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a><span class="w">      </span><span class="nt">"comments"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"First note"</span><span class="p">,</span><span class="w"> </span><span class="s2">"Second note"</span><span class="p">]</span>
+<a id="__codelineno-7-9" name="__codelineno-7-9" href="#__codelineno-7-9"></a><span class="w">    </span><span class="p">},</span>
+<a id="__codelineno-7-10" name="__codelineno-7-10" href="#__codelineno-7-10"></a><span class="w">    </span><span class="p">{</span>
+<a id="__codelineno-7-11" name="__codelineno-7-11" href="#__codelineno-7-11"></a><span class="w">      </span><span class="nt">"url"</span><span class="p">:</span><span class="w"> </span><span class="s2">"https://github.com/acme/roadmap/issues/123#issuecomment-9"</span><span class="p">,</span>
+<a id="__codelineno-7-12" name="__codelineno-7-12" href="#__codelineno-7-12"></a><span class="w">      </span><span class="nt">"labels"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"confirmed"</span><span class="p">],</span>
+<a id="__codelineno-7-13" name="__codelineno-7-13" href="#__codelineno-7-13"></a><span class="w">      </span><span class="nt">"removeLabels"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"needs-triage"</span><span class="p">],</span>
+<a id="__codelineno-7-14" name="__codelineno-7-14" href="#__codelineno-7-14"></a><span class="w">      </span><span class="nt">"comments"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"Fixed by this run."</span><span class="p">],</span>
+<a id="__codelineno-7-15" name="__codelineno-7-15" href="#__codelineno-7-15"></a><span class="w">      </span><span class="nt">"close"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span>
+<a id="__codelineno-7-16" name="__codelineno-7-16" href="#__codelineno-7-16"></a><span class="w">    </span><span class="p">}</span>
+<a id="__codelineno-7-17" name="__codelineno-7-17" href="#__codelineno-7-17"></a><span class="w">  </span><span class="p">]</span>
+<a id="__codelineno-7-18" name="__codelineno-7-18" href="#__codelineno-7-18"></a><span class="p">}</span>
+</code></pre></div>
+<p>A repository URL requires <code>title</code>, and accepts <code>body</code>, <code>labels</code> and <code>comments</code>. An issue URL
+accepts only <code>labels</code>, <code>removeLabels</code>, <code>comments</code> and <code>close</code>. Existing titles and bodies cannot
+be edited. Optional <code>null</code> values mean absent. Unknown fields and a label in both label lists
+are refused. GitHub and Forgejo issue paths are <code>/owner/repo/issues/NUMBER</code>; GitLab uses
+<code>/group/subgroup/project/-/issues/IID</code>. Query strings and fragments are dropped. Pull request
+and merge request URL forms are refused. Self-hosted source base URLs may include an installation
+prefix, including GitHub Enterprise; destinations include that same prefix.
+<strong>On GitHub and Forgejo, an issue URL whose number
+belongs to a pull request acts on that pull request.</strong></p>
+<p>The node checks the entire list before the first write. Every local refusal identifies its entry
+and writes nothing. <code>maxIssues</code> defaults to 10 and permits 1–1,000 entries per execution. Each of
+<code>labels</code>, <code>removeLabels</code> and <code>comments</code> permits 100 items per entry. There is no separate text-size
+limit: the existing 1 MiB node-input ceiling and the forge's own limits apply. An empty list succeeds.</p>
+<p>New issues are created with their labels, then comments are posted in order. Existing issues add
+labels, remove labels, post comments in order, then close last. An entry stops at its first failure.
+Removing a label the issue does not carry and closing an already closed issue succeed. Labels
+are tried without creating label definitions or checking permissions beforehand. GitLab may create
+unknown labels as part of its issue API operation. Forgejo needs label IDs, so the node reads and
+caches each repository's label catalogue per execution; an unknown added label fails that entry
+before filing. In a live GitHub test, creating an issue with an unknown label under a token with
+repository write access also created that label. GitHub may silently drop labels the token cannot
+set; that is accepted. The node never calls a label-definition mutation endpoint itself.</p>
+<p>Not-found, gone, locked and validation refusals fail that entry and allow later entries to run.
+Long forge reasons may be abbreviated in diagnostics; this does not stop later entries.
+Every failed entry and its forge reason are recorded separately in the run log. The final error
+carries a bounded summary and points to those logs, which also list issue URLs written, including
+partial entries. Authentication rejection, rate limits, server errors and network failures stop the list.
+Continuing the run sends what remains. There is no automatic mutation retry.</p>
+<p>Confirmed issue creations and comments are recorded outside workspace rollback, per run lineage
+and logical node, across loops, mapped items and continuations. Creation identity is destination,
+title and body. Comment identity is issue, text and occurrence among identical comments in its entry.
+Repeating a created issue with extra comments sends only the new comments. Label changes and close
+are sent again. If execution stops after a write but before its record is durable, the next execution
+sends that write again: one duplicate per interruption is possible. There is no attempted state,
+hidden text marker or forge search. All issue-node writes in a run are serial; GitHub content creation
+is paced. GitLab quick-action lines in descriptions and comments are escaped so text stays literal.</p>
+<p>Output is exactly <code>{"issues":[{"url":"https://github.com/acme/roadmap/issues/123"}]}</code>: one issue
+web URL per input entry, in order. It contains no comment URLs. The schemas are exposed as
+<code>native_v2_issue_delivery::issue_input_schema</code> and <code>issue_result_schema</code>; declare no verifier
+signals and a null diagnostic. Bind <code>issues</code> from state and consume the output using ordinary
+write bindings. Strict agent output lanes normalize optional <code>null</code> fields before binding.
+Caller input keeps its authored types; the node also accepts narrower input schemas that omit
+unused optionals or type them as <code>null</code>.</p>
+<p>Issue nodes may appear anywhere an executable may appear, including loops and maps, after Git
+delivery or comment delivery, and several times in one graph. They do not modify the workspace or
+satisfy a required-delivery policy. Local and Docker targets retain the records. Other hosts must
+advertise <code>openengine.issue-delivery/v1</code> and supply durable lineage storage; unsupported hosts
+refuse before work starts.</p>
 
 
 
@@ -2762,7 +2876,7 @@ waits.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-11-27">27 November 2026</time>
+    Last updated <time datetime="2026-12-05">5 December 2026</time>
   </span>
 
     

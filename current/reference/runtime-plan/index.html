@@ -1929,6 +1929,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#issue_delivery" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        issue_delivery
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#comment_delivery" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2618,6 +2629,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#issue_delivery" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        issue_delivery
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#comment_delivery" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3255,6 +3277,13 @@ it, either as a <code>par</code> sibling or inside a <code>map</code> that can h
 may require exactly one delivery node; zeroshot Platform quick runs require one. See
 <a href="../../concepts/execution/#concurrent-workspace-changes">concurrent workspace changes</a>.</p>
 <p><code>ignore</code> skips pull-request discussion. CI, conflict, freshness, and merge-policy checks still apply.</p>
+<h3 id="issue_delivery"><code>issue_delivery</code><a class="headerlink" href="#issue_delivery" title="Permanent link">&para;</a></h3>
+<p>Binds <code>builtin.issue-delivery.write@1</code>, a trusted verifier without instructions, model, lane or
+provider session. Settings are <code>maxIssues</code> (default 10, range 1–1,000), <code>destinations</code> (repository
+URLs, default source repository), and forge <code>connections</code>. Its input is <code>issues</code>, its output is
+<code>issues: [{url}]</code>, its signals are empty and its diagnostic type is null. It may execute in loops,
+maps and after delivery, and does not satisfy a required-delivery policy. See
+<a href="../../guides/forge-delivery/#issue-nodes">Issue nodes</a> for the complete contract.</p>
 <h3 id="comment_delivery"><code>comment_delivery</code><a class="headerlink" href="#comment_delivery" title="Permanent link">&para;</a></h3>
 <p>This binding accepts only <code>kind: "comment_delivery"</code> and optional <code>connections</code>. It has no model,
 lane, effort, or provider session. It binds a verifier using <code>builtin.comment-delivery.post@1</code>
@@ -3295,7 +3324,7 @@ model identifier and the reviewers need Anthropic ones.</p>
 <ul>
 <li><code>lane</code> follows the same <a href="#harness-and-provider">harness/provider admission rules</a> as the run
   level. An invalid pair is rejected when the plan is admitted.</li>
-<li>A <code>git_delivery</code> or <code>comment_delivery</code> binding cannot carry a <code>lane</code>.</li>
+<li>A <code>git_delivery</code>, <code>issue_delivery</code> or <code>comment_delivery</code> binding cannot carry a <code>lane</code>.</li>
 <li>A <code>lane</code> equal to the run-level pair is accepted, and the node runs exactly as it would without
   one. It is still a <code>lane</code> field, so the <a href="#target-support">target support</a> check applies to it and
   older binaries reject it. Omit <code>lane</code> when a node should use the default lane.</li>
@@ -3471,7 +3500,7 @@ the fields of several providers.</p>
 runtime configuration. They are caller declarations and are never inferred from the model
 identifier.</p>
 <p>The CLI applies these values to agent bindings. It uses <code>request</code>, <code>git_delivery</code> or
-<code>comment_delivery</code> bindings for the corresponding built-in worker references.</p>
+<code>comment_delivery</code> or <code>issue_delivery</code> bindings for the corresponding built-in worker references.</p>
 <p>When selecting the built-in <code>software-change</code> template, omitted <code>sessionScope</code> defaults to
 <code>node_instance</code> for <code>worker</code> and <code>execution</code> for its reviewers. The worker retains its session
 through implementation and every repair; reviewers start fresh each pass. An explicit uniform
@@ -3680,7 +3709,7 @@ Named targets require <code>openengine.request-ask/v1</code>. See <a href="../..
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-12-01">1 December 2026</time>
+    Last updated <time datetime="2026-12-05">5 December 2026</time>
   </span>
 
     

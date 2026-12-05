@@ -4695,6 +4695,38 @@
             "connections": {
               "$ref": "#/$defs/DeclaredConnections"
             },
+            "destinations": {
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "kind": {
+              "const": "issue_delivery",
+              "type": "string"
+            },
+            "maxIssues": {
+              "default": 10,
+              "format": "uint16",
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "connections": {
+              "$ref": "#/$defs/DeclaredConnections"
+            },
             "kind": {
               "const": "git_delivery",
               "type": "string"
