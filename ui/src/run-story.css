@@ -756,6 +756,9 @@ a.run-handoff:hover {
 .run-step-pane > * {
   max-width: 760px;
 }
+.run-step-pane > .pane-hint:not(:only-child) {
+  display: none;
+}
 .pane-head {
   display: flex;
   align-items: center;

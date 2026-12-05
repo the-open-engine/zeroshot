@@ -10,7 +10,7 @@ import {
 } from './run-history-source';
 import { groupedControlPage } from './grouped-history';
 import { projectHistory, type HistoryEvent, type HistoryPage, type RunDetail } from './run-history';
-import { mergeRunPage, runMenuStatus, searchRunMenu } from './run-menu';
+import { mergeRunPage, runFilter, runMenuStatus, searchRunMenu } from './run-menu';
 import { projectStory } from './run-story';
 import { runDetailFixture } from './test-support';
 import {
@@ -936,6 +936,9 @@ test('the run menu reports a queued successor before native history is available
   };
   assert.equal(runMenuStatus(queued), 'Queued');
   assert.equal(runMenuStatus({ ...queued, phase: 'unavailable' }), 'History unavailable');
+  // A queued run counts as active; one whose history cannot be read is neither active nor failed.
+  assert.equal(runFilter(queued), 'active');
+  assert.equal(runFilter({ ...queued, phase: 'unavailable' }), 'all');
 });
 
 test('one v2 viewer resolves a question in place and invalidates a cross-part rewind before queued execution', async (t) => {

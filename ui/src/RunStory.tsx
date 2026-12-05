@@ -13,7 +13,15 @@ import { ChevronRight, Search, UserRound, X } from 'lucide-react';
 import type { FailureContext } from './failure-context';
 import { outcomeTone } from './outcome-tone';
 import { humanize, stateLabel } from './run-history';
-import { formatDuration, projectStory, type StoryEntry, type StoryStep } from './run-story';
+import {
+  formatDuration,
+  frameSections,
+  projectStory,
+  type Section,
+  type StoryEntry,
+  type StoryEntryOf,
+  type StoryStep,
+} from './run-story';
 import { formatMoment, requestStatus } from './PersonRequestView';
 import {
   firstProse,
@@ -277,7 +285,8 @@ export function RunStory({
           </div>
           {wide && (
             <aside className="run-step-pane" aria-label="Step record" ref={setPaneElement}>
-              {!focused && <p className="run-steps-empty">Choose a step to read its record.</p>}
+              {/* Shown while the pane holds no record, also when the open row has none to show. */}
+              <p className="run-steps-empty pane-hint">Choose a step to read its record.</p>
             </aside>
           )}
         </div>
@@ -552,41 +561,6 @@ function RunBoundary({
   );
 }
 
-/**
- * A round or a handoff titles a section; the steps after it share one frame. A round that resumes
- * right after a handoff shares its section. The first section holds the run's start, so a list
- * that opens with a round gets one without a title before it.
- */
-function frameSections(entries: readonly StoryEntry[]): Section[] {
-  const sections: Section[] = [{ id: 'start', work: [] }];
-  // The items of a map take turns, so one item's round is recorded in pieces between the others'.
-  // Its pieces share one section, which then reads as that item's round from start to end.
-  const itemRounds = new Map<string, Section>();
-  let current = sections[0];
-  for (const entry of entries) {
-    const last = sections.at(-1)!;
-    if (entry.kind === 'work') {
-      // Work outside every loop is not part of the round before it: it gets a frame of its own.
-      if (!entry.round) {
-        if (last.round) sections.push({ id: `after:${entry.id}`, work: [] });
-        current = sections.at(-1)!;
-      }
-      current.work.push(entry);
-    } else if (entry.kind === 'continued') {
-      itemRounds.clear();
-      sections.push((current = { id: entry.id, handoff: entry, work: [] }));
-    } else {
-      const key = entry.id.replace(/:\d+$/, '');
-      const known = entry.item ? itemRounds.get(key) : undefined;
-      if (known) current = known;
-      else if (last.handoff && !last.round && !last.work.length) (current = last).round = entry;
-      else sections.push((current = { id: entry.id, round: entry, work: [] }));
-      if (entry.item) itemRounds.set(key, current);
-    }
-  }
-  return sections;
-}
-
 type RoundColumn = { node: string; label: string };
 const MAX_ROUND_COLUMNS = 5;
 
@@ -610,12 +584,6 @@ function roundColumns(sections: readonly Section[]): RoundColumn[] | undefined {
 const roundGrid = (columns: readonly RoundColumn[]) =>
   ({ '--round-columns': columns.length }) as CSSProperties;
 
-/**
- * One step's place in a round: a dot and a word (ui/DESIGN.md). A decision takes green or rust
- * only where the graph itself says which way is the good one (see outcomeTone): it ends the loop
- * or keeps the run from failing. Any other decision stays ink, and a step without one shows how
- * long it worked.
- */
 /** A round's line: open or fold it; folded, it says in a few words what the round did. */
 function RoundHeading({
   section,
@@ -626,7 +594,7 @@ function RoundHeading({
   run,
 }: {
   section: Section;
-  round: Entry<'round'>;
+  round: StoryEntryOf<'round'>;
   columns: ReturnType<typeof roundColumns>;
   folded: boolean;
   toggle: () => void;
@@ -668,6 +636,12 @@ function RoundHeading({
   );
 }
 
+/**
+ * One step's place in a round: a dot and a word (ui/DESIGN.md). A decision takes green or rust
+ * only where the graph itself says which way is the good one (see outcomeTone): it ends the loop
+ * or keeps the run from failing. Any other decision stays ink, and a step without one shows how
+ * long it worked.
+ */
 function RoundCell({ steps, run }: { steps: StoryStep[]; run: RunContext }) {
   const step = steps.at(-1);
   if (!step) return <span className="story-round-cell empty" />;
@@ -715,7 +689,6 @@ function roundDuration(section: Section) {
     : undefined;
 }
 
-type Entry<Kind extends StoryEntry['kind']> = Extract<StoryEntry, { kind: Kind }>;
 /** The reader's fold choices, without the one for the round that holds a step. */
 function unfoldRound(chosen: ReadonlyMap<string, boolean>, sections: Section[], row: string) {
   const round = sections.find((section) =>
@@ -737,13 +710,6 @@ function scrollToRow(list: RefObject<HTMLElement | null>, row: string) {
   });
   return () => cancelAnimationFrame(frame);
 }
-
-type Section = {
-  id: string;
-  handoff?: Entry<'continued'>;
-  round?: Entry<'round'>;
-  work: Entry<'work'>[];
-};
 
 /** Row state and decision use the same selected terminal, handoff and deadline context. */
 function storyStepStatus(step: StoryStep, run: RunContext) {

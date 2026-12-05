@@ -53,6 +53,8 @@ type RoundEntry = {
   loop: string;
   /** The map item the loop ran for, when each item repeats on its own. */
   item?: string;
+  /** The same round in every part of the run, which a handoff can interrupt and resume. */
+  place: string;
 };
 export type StoryEntry =
   | RoundEntry
@@ -78,7 +80,7 @@ type Execution = StoryStep & {
    * map position and outer rounds: each map item and each outer round counts its rounds afresh.
    * `item` names the map item the loop itself ran for; items of a map inside the loop are not it.
    */
-  round?: { loop: string; number: number; scope: string; item?: string };
+  round?: { loop: string; number: number; scope: string; place: string; item?: string };
   /**
    * Innermost par or map whose members run side by side, keyed by its map position and pass;
    * `lane` is the member's item of that map.
@@ -139,6 +141,7 @@ export function projectStory(
         round: execution.round.number,
         loop: humanize(execution.round.loop),
         item: execution.round.item,
+        place: `${execution.round.loop}${execution.round.place}#${execution.round.number}`,
       };
       if (round) entries.push(round);
     }
@@ -231,10 +234,14 @@ function recordedRound(
 ): Execution['round'] {
   const loops = ancestors.filter((node) => node.kind === 'loop');
   const position = loops.indexOf(loop);
+  const prefix = mapPrefix(ancestors, loop, invocation);
+  // A step's own visits count afresh in each part, so a round known only from them stays in its
+  // part. The engine's visit IDs number rounds across the whole run, so those places leave it out.
   const fallback = {
     loop: loop.name,
     number: invocation.visit,
-    scope: JSON.stringify([invocation.partId, mapPrefix(ancestors, loop, invocation)]),
+    scope: JSON.stringify([invocation.partId, prefix]),
+    place: JSON.stringify([invocation.partId, prefix]),
   };
   const nearest = ancestors.at(-1);
   if (!nearest || ancestors.indexOf(nearest) <= ancestors.indexOf(loop)) return fallback;
@@ -245,6 +252,7 @@ function recordedRound(
     loop: loop.name,
     number: rounds[position],
     scope: JSON.stringify([fallback.scope, rounds.slice(0, position)]),
+    place: JSON.stringify([prefix, rounds.slice(0, position)]),
   };
 }
 
@@ -469,7 +477,9 @@ function loopLimits(root: GraphNode, controls: readonly ControlVisit[]): Map<str
     if (loop?.kind !== 'loop') continue;
     if (!endsEarly(loop)) continue;
     const counts = ended.get(loop.name) ?? { visits: new Set(), atLimit: new Set() };
-    const key = JSON.stringify([visit.mapIndices, visit.visit]);
+    // A part that continues the run reports the loops that ended before it again, under the
+    // same visit ID; the visit number counts each report.
+    const key = JSON.stringify([visit.mapIndices, visit.visitId]);
     counts.visits.add(key);
     if (visit.detail === 'exhausted') counts.atLimit.add(key);
     ended.set(loop.name, counts);
@@ -588,4 +598,54 @@ function tokens(document: Document, invocations: readonly Invocation[]) {
     maximumFractionDigits: 1,
   }).format(total);
   return `${partial ? '≥ ' : ''}${amount} tokens`;
+}
+
+export type StoryEntryOf<Kind extends StoryEntry['kind']> = Extract<StoryEntry, { kind: Kind }>;
+/** A titled part of the Steps list: the run's start, a round, or what followed a handoff. */
+export type Section = {
+  id: string;
+  handoff?: StoryEntryOf<'continued'>;
+  round?: StoryEntryOf<'round'>;
+  work: StoryEntryOf<'work'>[];
+};
+
+/**
+ * A round or a handoff titles a section; the steps after it share one frame. A round that resumes
+ * right after a handoff shares its section, or goes on in the section it started in. The first section holds the run's start, so a list
+ * that opens with a round gets one without a title before it.
+ */
+export function frameSections(entries: readonly StoryEntry[]): Section[] {
+  const sections: Section[] = [{ id: 'start', work: [] }];
+  // The items of a map take turns, so one item's round is recorded in pieces between the others'.
+  // Its pieces share one section, which then reads as that item's round from start to end.
+  const itemRounds = new Map<string, Section>();
+  let current = sections[0];
+  for (const entry of entries) {
+    const last = sections.at(-1)!;
+    if (entry.kind === 'work') {
+      // Work outside every loop is not part of the round before it: it gets a frame of its own.
+      if (!entry.round) {
+        if (last.round) sections.push({ id: `after:${entry.id}`, work: [] });
+        current = sections.at(-1)!;
+      }
+      current.work.push(entry);
+    } else if (entry.kind === 'continued') {
+      itemRounds.clear();
+      sections.push((current = { id: entry.id, handoff: entry, work: [] }));
+    } else {
+      const key = entry.id.replace(/:\d+$/, '');
+      const known = entry.item ? itemRounds.get(key) : undefined;
+      if (known) current = known;
+      else if (last.handoff && !last.round && !last.work.length) {
+        // A round the handoff interrupted goes on in its own row; another round starts the part.
+        const before = sections.at(-2);
+        if (before?.round?.place === entry.place) {
+          sections.pop();
+          current = before;
+        } else (current = last).round = entry;
+      } else sections.push((current = { id: entry.id, round: entry, work: [] }));
+      if (entry.item) itemRounds.set(key, current);
+    }
+  }
+  return sections;
 }

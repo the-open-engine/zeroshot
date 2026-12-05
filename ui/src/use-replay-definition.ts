@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { RunDetail } from './run-history';
 import type { RunHistoryReader } from './run-history-source';
 import { readHistoryWhenReady } from './history-readiness';
@@ -46,7 +46,15 @@ export function useReplayDefinition(
       });
     return () => controller.abort();
   }, [historical, root, source, cache, retryKey, run?.partId, run?.phase]);
-  const selected = recordedDefinition(run, part, historical, cache);
+  // While another part's definition loads, the last one stays shown. A resume can replace the
+  // runtime but never the graph, so the views keep their place instead of closing to "Loading run".
+  const shown = useRef<{ key: string; detail: RunDetail }>(undefined);
+  const key = `${root}:${run?.historyRevision}`;
+  const loaded = recordedDefinition(run, part, historical, cache);
+  if (loaded) shown.current = { key, detail: loaded };
+  const failed = failure !== undefined && failure.part === historical;
+  const selected =
+    loaded ?? (!failed && shown.current?.key === key ? shown.current.detail : undefined);
   const document = useMemo(
     () => selected && { name: selected.runId, graph: selected.graph, runtime: selected.runtime },
     [selected]
@@ -55,7 +63,7 @@ export function useReplayDefinition(
     document,
     artifacts: selected?.metadata?.artifacts,
     error: failure?.part === historical ? failure?.message : undefined,
-    loading: Boolean(run && !selected),
+    loading: Boolean(run && !loaded),
     retry: () => setRetry((n) => n + 1),
   };
 }

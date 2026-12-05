@@ -1,4 +1,4 @@
-import { mergeRunPage, runMenuStatus, searchRunMenu } from './run-menu';
+import { mergeRunPage, runFilter, runMenuStatus, searchRunMenu, type RunFilter } from './run-menu';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, ChevronDown, ChevronRight, RefreshCw, Search } from 'lucide-react';
 import { AppHeader } from './AppHeader';
@@ -327,12 +327,4 @@ function RunListItem({
 /** Example runs link to examples; everything else to this workspace's own runs. */
 function runLink(id: string, example?: boolean): string {
   return `#runs/${example ? 'example' : 'local'}/${encodeURIComponent(id)}`;
-}
-
-type RunFilter = 'all' | 'active' | 'failed';
-
-/** Which of the list's filters a run falls under: failed, still going, or neither. */
-function runFilter(run: RunSummary): RunFilter {
-  if (run.terminal?.status === 'failed') return 'failed';
-  return run.terminal ? 'all' : 'active';
 }

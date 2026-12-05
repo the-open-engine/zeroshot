@@ -11,6 +11,7 @@ import {
 } from './run-history';
 import {
   formatDuration,
+  frameSections,
   projectOutcome,
   projectStory,
   type StoryEntry,
@@ -871,6 +872,11 @@ test('a loop that ran out of rounds says so beside its count, whatever it was re
     '2 rounds of poll, limit reached',
   ]);
   assert.deepEqual(facts([ended('poll', [0], 'converged')]).slice(1, 2), ['2 rounds of poll']);
+  // A part that continues the run reports the loops that ended before it again, as the same visit.
+  const again = { ...ended('poll', [0], 'exhausted'), partId: 'next', visit: 2 };
+  assert.deepEqual(facts([ended('poll', [0], 'exhausted'), again]).slice(1, 2), [
+    '2 rounds of poll, limit reached',
+  ]);
 });
 
 test('a round names an item only when the loop itself ran for that item', () => {
@@ -903,4 +909,50 @@ test('a round names an item only when the loop itself ran for that item', () => 
   // The step after the loop ran in no round.
   const last = entries.at(-1)!;
   assert.ok(last.kind === 'work' && last.round === undefined && last.steps[0].node === 'sum');
+});
+
+test('a round a handoff interrupted goes on in its own row; a new round starts the next part', () => {
+  const round = (id: string, number: number, place: string) =>
+    ({ kind: 'round', id, round: number, loop: 'Rounds', place }) as const;
+  const work = (id: string): StoryEntry => ({
+    kind: 'work',
+    id,
+    state: 'succeeded',
+    round: 'Rounds',
+    steps: [],
+  });
+  const handoff = (id: string) => ({ kind: 'continued', id, from: 'first' }) as const;
+  const rows = (entries: StoryEntry[]) =>
+    frameSections(entries)
+      .filter((section) => section.round)
+      .map((section) => [section.round!.round, section.work.map((entry) => entry.id).join(' ')]);
+  assert.deepEqual(
+    rows([
+      round('a', 1, 'rounds#1'),
+      work('implement'),
+      handoff('answered'),
+      round('b', 1, 'rounds#1'),
+      work('ship'),
+      round('c', 2, 'rounds#2'),
+      work('implement again'),
+    ]),
+    [
+      [1, 'implement ship'],
+      [2, 'implement again'],
+    ]
+  );
+  // The same number counted afresh in another part is another round: it opens a row of its own.
+  assert.deepEqual(
+    rows([
+      round('a', 1, 'first#1'),
+      work('implement'),
+      handoff('answered'),
+      round('b', 1, 'next#1'),
+      work('ship'),
+    ]),
+    [
+      [1, 'implement'],
+      [1, 'ship'],
+    ]
+  );
 });
