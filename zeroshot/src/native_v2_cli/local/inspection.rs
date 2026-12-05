@@ -309,6 +309,7 @@ impl LocalCliBackend {
         &self,
         status: &RunStatusResult,
         document: &LocalRecoveryDocument,
+        rewinding: bool,
     ) -> Result<Option<String>, NativeV2CliError> {
         let failed = matches!(
             status.status,
@@ -323,7 +324,7 @@ impl LocalCliBackend {
         let suspended = match &status.status {
             openengine_cluster_protocol::RunStatus::Suspended { suspension, .. } => suspension
                 .due_at()
-                .is_none_or(|due| crate::native_v2_runner::current_timestamp() >= due),
+                .is_none_or(|due| rewinding || crate::native_v2_runner::current_timestamp() >= due),
             _ => false,
         };
         let stopped_suspension = if matches!(
@@ -376,9 +377,7 @@ impl LocalCliBackend {
                 {
                     "; make the original folder available at that path, then resume with its current contents; in-place runs never snapshot or restore the folder".to_owned()
                 } else if matches!(status.status, RunStatus::Suspended { .. }) {
-                    "; restore the original workspace at that path before resuming; \
-                     suspended runs do not support checkpoint restoration"
-                        .to_owned()
+                    "; restore the original workspace at that path before resuming".to_owned()
                 } else if document.workspace_checkpoints_enabled() {
                     format!(
                         "; to restore a checkpoint, \

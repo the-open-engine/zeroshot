@@ -418,7 +418,7 @@ async fn successor(ledger: &dyn RunLedger, source: &RunId, next: &RunId) {
         })
         .await
         .assert_value();
-    crate::v2_run_ledger::vectors::inherit(ledger, ledger, (source, next), None)
+    crate::v2_run_ledger::vectors::inherit(ledger, ledger, (source, next), (None, None))
         .await
         .assert_value();
 }

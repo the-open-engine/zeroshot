@@ -601,15 +601,12 @@ async fn request_attachments_stay_out_of_run_history_lists_pages_and_sse() {
         assert_eq!(list["runs"][0]["suspension"], definition["suspension"]);
     }
     let (authority, task) = serve_local_ui(&fixture).await;
-    let mut response = reqwest::Client::new()
-        .get(format!(
-            "http://{authority}/ui/api/runs/{}/events",
-            fixture.id.as_str()
-        ))
-        .send()
-        .await
-        .assert_value();
-    assert_eq!(response.status(), StatusCode::OK);
+    let mut response = history_stream(
+        &reqwest::Client::new(),
+        &format!("http://{authority}"),
+        &fixture.id,
+    )
+    .await;
     // The stream stays open for an answer. Read the complete initial SSE event.
     let body = tokio::time::timeout(Duration::from_secs(2), async {
         let mut bytes = Vec::new();

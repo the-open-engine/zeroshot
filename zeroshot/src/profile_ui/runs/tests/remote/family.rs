@@ -64,7 +64,10 @@ impl RunHistoryTransport for Archive {
     ) -> Result<RunHistoryResponse, RunHistoryTransportError> {
         let (status, body) = match request {
             RunHistoryRequest::List { after } => (200, self.list(after)),
-            RunHistoryRequest::Detail { ref id } | RunHistoryRequest::Page { ref id, .. } => {
+            RunHistoryRequest::Detail { ref id }
+            | RunHistoryRequest::PartDetail { ref id }
+            | RunHistoryRequest::TimelinePage { ref id, .. }
+            | RunHistoryRequest::Page { ref id, .. } => {
                 let row = self.rows.lock().assert_value().get(id).cloned();
                 match row {
                     None => (
@@ -129,7 +132,7 @@ async fn read(server: &LocalServer, path: &str) -> (StatusCode, Value) {
 }
 
 #[tokio::test]
-async fn queued_successor_is_one_run_with_readable_predecessor_history() {
+async fn queued_successor_waits_for_its_confirmed_history_boundary() {
     let (fixture, child) = suspended_with_child().await;
     let root = &fixture.id;
     let archive = Archive::from_fixture(&fixture).await;
@@ -149,35 +152,26 @@ async fn queued_successor_is_one_run_with_readable_predecessor_history() {
     assert_eq!(row["runId"], json!(root));
     assert_eq!(row["currentPartId"], json!(child));
     assert_eq!(row["phase"], "queued");
-    let mut reads = archive.list_reads.subscribe();
-    let (status, history) = read(&server, &format!("/{}/history", root.as_str())).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(history["events"].as_array().assert_value().len(), 3);
-    assert_eq!(history["nextCursor"], format!("{}@v2:0", child.as_str()));
-    assert_eq!(history["headCursor"], history["nextCursor"]);
-    assert_eq!(reads.try_recv().assert_value(), None);
-    assert!(matches!(
-        reads.try_recv(),
-        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
-    ));
-    let (status, exact) = read(
-        &server,
-        &format!("/{}?partId={}", child.as_str(), root.as_str()),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(exact["currentPartId"], json!(child));
-    assert_eq!(exact["parts"], json!([root, child]));
-    assert_eq!(exact["partView"], true);
-    assert_eq!(exact["phase"], "suspended");
-    for suffix in [
-        "".to_owned(),
-        format!("/events?after={}@v2:0", child.as_str()),
-    ] {
+    for suffix in ["", "/history", "/events"] {
         let (status, problem) = read(&server, &format!("/{}{suffix}", root.as_str())).await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(problem["code"], "history_pending");
     }
+    // A physical menu link cannot establish an unavailable queued rewind boundary. Once the
+    // execution is readable, ordinary continuation retains the predecessor's complete prefix.
+    let detail = fixture.service.physical_detail(&child).await.assert_value();
+    {
+        let mut rows = archive.rows.lock().assert_value();
+        let row = rows.get_mut(&child).assert_value();
+        row.phase = RunHistoryPhase::Finished;
+        row.history_available = true;
+        row.cursor = Some(detail.cursor);
+        row.terminal = detail.terminal.as_ref().map(Into::into);
+    }
+    let (status, history) = read(&server, &format!("/{}/history", root.as_str())).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(history["events"].as_array().assert_value().len(), 3);
+    assert_eq!(history["nextCursor"], format!("{}@v2:0", child.as_str()));
 }
 
 #[tokio::test]
@@ -268,7 +262,26 @@ async fn suspended_remote_follow_reuses_its_menu_page_and_reconnects_across_the_
 
 #[tokio::test]
 async fn remote_browser_requires_reciprocal_links_and_refuses_foreign_replay_positions() {
-    let (fixture, middle) = suspended_with_child().await;
+    let fixture = Fixture::new().await;
+    suspended(&fixture).await;
+    let middle = RunId::new(uuid::Uuid::now_v7().to_string());
+    let ledger = successor(&fixture, &middle).await;
+    ledger
+        .append(
+            &middle,
+            vec![
+                RunEvent::RunStarted,
+                RunEvent::Suspended {
+                    suspension: openengine_cluster_protocol::RunSuspension::Command {
+                        node: openengine_cluster_protocol::NodeName::new("worker").assert_value(),
+                        created_at: openengine_cluster_protocol::UnixTimestampMillis::new(15)
+                            .assert_value(),
+                    },
+                },
+            ],
+        )
+        .await
+        .assert_value();
     let root = &fixture.id;
     let last = finished_part(&fixture).await;
     let archive = Archive::from_fixture(&fixture).await;

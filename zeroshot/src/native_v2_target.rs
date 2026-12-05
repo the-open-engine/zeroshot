@@ -824,6 +824,14 @@ where
             .map_err(cli_target_error)
     }
 
+    async fn workspace_preservation(&self, name: &str) -> Result<bool, NativeV2CliError> {
+        let target = self.target(name)?;
+        self.authority
+            .workspace_preservation(&target)
+            .await
+            .map_err(|error| self.authority.redact_error(error).into_cli(&target))
+    }
+
     async fn hosted_recovery_version(
         &self,
         name: &str,

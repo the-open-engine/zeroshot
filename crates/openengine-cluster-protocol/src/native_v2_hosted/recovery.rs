@@ -22,6 +22,10 @@ pub type RecoveryOperationKey = crate::IdempotencyKey;
 #[derive(Clone, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct HostedRunResumeParams {
+    /// Keep the exact current workspace unless explicitly true. Sent only with the
+    /// openengine.workspace-preservation/v1 discovery capability.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discard_workspace_changes: Option<bool>,
     pub run_id: RunId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part_id: Option<RunId>,
@@ -63,6 +67,14 @@ impl std::fmt::Debug for HostedRunResumeParams {
 
 impl HostedRunResumeParams {
     pub fn validate(&self) -> Result<(), &'static str> {
+        if self.discard_workspace_changes == Some(true)
+            && matches!(
+                self.from,
+                Some(RunResumeFrom::Answer { .. } | RunResumeFrom::Expiry { .. })
+            )
+        {
+            return Err("answers cannot discard workspace files");
+        }
         match &self.from {
             Some(
                 RunResumeFrom::Answer {

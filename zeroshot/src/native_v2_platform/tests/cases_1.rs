@@ -62,9 +62,7 @@ impl RetainedCleanupFailureAllocator {
 impl CapsuleAllocator for RetainedCleanupFailureAllocator {
     async fn reserve_retained_workspace(
         &self,
-        _source: &RunId,
-        _successor: &RunId,
-        _selection: &crate::native_v2_supervisor::checkpoints::CheckpointRestoreSelection,
+        _request: RetainedWorkspaceReservation<'_>,
     ) -> Result<(), RetainedAllocationUnavailable> {
         self.reservation_failure
             .lock()
@@ -181,11 +179,13 @@ async fn allocator_defaults_are_explicit_fail_closed_and_side_effect_free() {
 
     assert!(
         allocator
-            .reserve_retained_workspace(
-                &source_run_id,
-                &run_id,
-                &crate::native_v2_supervisor::checkpoints::CheckpointRestoreSelection::Continue,
-            )
+            .reserve_retained_workspace(RetainedWorkspaceReservation {
+                source_run_id: &source_run_id,
+                run_id: &run_id,
+                selection:
+                    &crate::native_v2_supervisor::checkpoints::CheckpointRestoreSelection::Continue,
+                restore_workspace: false,
+            })
             .await
             .is_err()
     );
@@ -193,6 +193,7 @@ async fn allocator_defaults_are_explicit_fail_closed_and_side_effect_free() {
     assert!(matches!(
         allocator
             .allocate_from_retained(RetainedAllocationRequest {
+                restore_workspace: false,
                 preparation: test_preparation(),
                 selection:
                     crate::native_v2_supervisor::checkpoints::CheckpointRestoreSelection::Latest,
@@ -339,6 +340,7 @@ async fn failed_reservation_returns_no_resume_receipt_and_settles_preparation() 
     let result = tokio::time::timeout(
         Duration::from_secs(2),
         controller.resume(RunResumeParams {
+            discard_workspace_changes: None,
             runtime: None,
             from: None,
             part_id: source_id.clone(),
@@ -396,6 +398,7 @@ async fn wave8_cli_contract_retained_cleanup_and_discard_fail_closed_across_reco
 
     controller
         .resume(RunResumeParams {
+            discard_workspace_changes: None,
             runtime: None,
             from: None,
             part_id: source_run_id.clone(),
@@ -476,9 +479,7 @@ type CommitAttribution = (
 impl CapsuleAllocator for SourceRecoveryAllocator {
     async fn reserve_retained_workspace(
         &self,
-        _source: &RunId,
-        _successor: &RunId,
-        _selection: &crate::native_v2_supervisor::checkpoints::CheckpointRestoreSelection,
+        _request: RetainedWorkspaceReservation<'_>,
     ) -> Result<(), RetainedAllocationUnavailable> {
         Ok(())
     }
@@ -666,6 +667,7 @@ async fn assert_recoverable_source_resume(
     let successor_run_id = RunId::new("source-authorized-successor");
     controller
         .resume(RunResumeParams {
+            discard_workspace_changes: None,
             runtime: None,
             part_id: submitted.run_id.clone(),
             run_id: submitted.run_id,
@@ -873,6 +875,7 @@ async fn resume_runtime_readmits_replacement_before_allocation_and_preserves_def
             .assert_value()
             .remove("worker");
         let mut params = RunResumeParams {
+            discard_workspace_changes: None,
             runtime: Some(
                 serde_json::from_value(json!({"kind":"exact","runtime":replacement}))
                     .assert_value(),

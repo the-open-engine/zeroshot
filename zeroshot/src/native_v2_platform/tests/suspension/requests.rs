@@ -288,7 +288,7 @@ async fn host_requires_the_independent_request_opt_in() {
     assert!(harness.ledger.list().await.assert_value().is_empty());
 }
 #[tokio::test]
-async fn lost_answer_successor_restarts_after_the_answer() {
+async fn lost_answer_successor_restarts_at_the_original_request() {
     let driver = Arc::new(FakeDriver::new(Behavior::Hang));
     let (ledger, _, runtime) = runtime_parts(driver.clone());
     let store = Arc::new(SuspensionStore::default());
@@ -333,46 +333,40 @@ async fn lost_answer_successor_restarts_after_the_answer() {
         terminal(&controller, &answer.successor_run_id).await,
         TerminalResult::Failed { reason, .. } if reason.as_str() == "runtime_lost"
     ));
-    let lost = ledger
-        .get(&answer.successor_run_id)
-        .await
-        .assert_value()
-        .assert_value();
-    assert!(!lost.snapshot.execution_seed.is_empty());
-
-    // The restart begins where the lost successor began: the request stays answered.
+    // Root restart reaches the original request again and hides the discarded answer.
     store.restart.store(true, Ordering::SeqCst);
     let mut restart = resume_params(&answer.successor_run_id);
     restart.successor_run_id = RunId::new("restart");
     controller.resume(restart.clone()).await.assert_value();
-    worker_starts(2).await;
+    suspended(&controller, &restart.successor_run_id).await;
     let restarted = ledger
         .get(&restart.successor_run_id)
         .await
         .assert_value()
         .assert_value();
+    assert!(restarted.snapshot.execution_seed.is_empty());
+    assert!(restarted.snapshot.suspension.is_some());
     assert_eq!(
-        restarted.snapshot.execution_seed,
-        lost.snapshot.execution_seed
-    );
-    assert!(restarted.snapshot.suspension.is_none());
-    assert!(
         controller
             .inbox_list(InboxListParams::default())
             .await
             .assert_value()
             .requests
-            .is_empty()
+            .len(),
+        1
     );
-    let vectors = controller
-        .vectors(RunVectorsParams {
+    let vectors = ClusterBackend::run_vectors(
+        &controller,
+        &ConnectionContext::default(),
+        RunVectorsParams {
             part_id: None,
             run_id: restart.successor_run_id.clone(),
             after: None,
             limit: None,
-        })
-        .await
-        .assert_value();
+        },
+    )
+    .await
+    .assert_value();
     let count = |wanted: fn(&RunVectorSummaryContent) -> bool| {
         vectors
             .vectors
@@ -386,7 +380,7 @@ async fn lost_answer_successor_restarts_after_the_answer() {
     );
     assert_eq!(
         count(|content| matches!(content, RunVectorSummaryContent::Answer { .. })),
-        1
+        0
     );
     controller
         .force(RunForceParams::new(restart.successor_run_id))

@@ -353,7 +353,7 @@ fn local_discard_preserves_request_continuations_without_new_checkpoints() {
     loop {
         let status = fixture.json(&["status", &next]);
         if status["status"]["phase"] == "suspended" {
-            assert_eq!(status["status"]["node"], "review");
+            assert_eq!(status["status"]["node"], "approval");
             break;
         }
         assert!(
@@ -362,7 +362,8 @@ fn local_discard_preserves_request_continuations_without_new_checkpoints() {
         );
         std::thread::sleep(Duration::from_millis(30));
     }
-    let answered = answer(&next, "finish");
+    let reviewed = answer(&next, "finish");
+    let answered = answer(&reviewed, "finish");
     finished(&fixture, &answered);
     let resumed = fixture
         .command(&["resume", &answered, "--restart"])
@@ -370,7 +371,9 @@ fn local_discard_preserves_request_continuations_without_new_checkpoints() {
         .output()
         .unwrap();
     success(&resumed);
-    let final_id = receipt(&resumed);
+    let approval = receipt(&resumed);
+    let review = answer(&approval, "finish");
+    let final_id = answer(&review, "finish");
     finished(&fixture, &final_id);
     for id in [&original, &failed, &next, &answered, &final_id] {
         assert_no_checkpoints(&fixture, &original, id);
@@ -393,6 +396,7 @@ fn local_discard_reconciles_the_restore_marker_left_by_an_interrupted_launcher()
     let selected = points["checkpoints"][0]["checkpointId"].as_str().unwrap();
     let storage = fixture.root.path(&format!("state/runs/{original}"));
     let restore = CheckpointRestore {
+        restore_workspace: true,
         directory: storage.join("checkpoints"),
         selection: CheckpointRestoreSelection::Checkpoint {
             checkpoint_id: openengine_cluster_protocol::CheckpointId::new(selected).unwrap(),

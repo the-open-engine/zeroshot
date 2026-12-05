@@ -439,6 +439,7 @@ async fn wave5_cli_contract_default_backend_bounds_recovery_and_redacts_requests
             .is_err()
     );
     let resume = RunResumeParams {
+        discard_workspace_changes: None,
         runtime: None,
         git_credentials: None,
         commit_identity: None,

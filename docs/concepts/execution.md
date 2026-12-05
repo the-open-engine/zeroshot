@@ -38,8 +38,8 @@ restore an earlier version of your files.
 
 Continue a suspended in-place run with `zeroshot resume RUN_ID`. After failure, use
 `zeroshot resume RUN_ID --restart` to keep the current folder contents; in-place runs have no
-restorable entry checkpoints. Managed runs use the latest-checkpoint recovery default, with
-`--discard-workspace-changes` required before restoring a local managed copy.
+restorable entry checkpoints. Managed runs select the newest surviving checkpoint while keeping current files;
+`--discard-workspace-changes` explicitly restores files too.
 
 Use `--workspace --copy-workspace` to freeze that folder's contents and executable bits into a
 disposable managed copy. Linked worktrees and other external Git administrative pointers are refused; use in-place
@@ -51,9 +51,8 @@ and each folder keeps its name and subtree. Duplicate basenames are refused. Acc
 available when the library changes or disappears.
 
 Named Docker and hosted targets use managed placement and require workspace capability support.
-Startup runs after inputs are installed. Managed checkpoints restore the selected run copy;
-checkpoint-free local restarts rebuild the original pinned inputs when starting at the graph root.
-Successors that retain completed work keep their live files. Successful or explicitly
+Startup runs after inputs are installed. Graph recovery keeps the current managed copy. Explicit discard restores checkpoint files, or
+the original prepared files at root. Recovery skips startup over prepared files. Successful or explicitly
 stopped managed runs dispose their copy and release input pins; failed and suspended runs retain
 the inputs needed for recovery. Workspace mode uses graph memory and rejects delivery,
 Git source flags and environment context repositories.

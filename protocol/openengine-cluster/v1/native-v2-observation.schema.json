@@ -2550,6 +2550,13 @@
               ],
               "description": "Present when the operator explicitly rewound to a named checkpoint."
             },
+            "historyThrough": {
+              "description": "Exact surviving public history boundary on an accepted rewind. Omitted for append.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "kind": {
               "const": "continuation",
               "type": "string"

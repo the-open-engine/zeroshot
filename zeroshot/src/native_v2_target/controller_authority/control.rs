@@ -66,6 +66,20 @@ impl TargetHttpControlAuthority {
 
 #[async_trait]
 impl TargetControlAuthority for TargetHttpControlAuthority {
+    async fn workspace_preservation(
+        &self,
+        target: &TargetRecord,
+    ) -> Result<bool, TargetAuthorityError> {
+        let (_, wire) = self.discovery(target).await?;
+        Ok(wire
+            .extensions
+            .workspace_preservation
+            .as_ref()
+            .is_some_and(|marker| {
+                marker.kind == openengine_cluster_protocol::WORKSPACE_PRESERVATION_KIND
+            }))
+    }
+
     async fn release_staged_uploads(
         &self,
         target: &TargetRecord,

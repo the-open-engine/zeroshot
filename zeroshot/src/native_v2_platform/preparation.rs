@@ -18,6 +18,8 @@ pub(super) struct PreparationStart {
 }
 
 pub(super) struct ResumePreparation {
+    pub restore_workspace: bool,
+    pub history_through: Option<openengine_cluster_protocol::Cursor>,
     pub source_run_id: RunId,
     pub request_resolution: Option<openengine_cluster_protocol::RequestResolution>,
     pub selection: CheckpointRestoreSelection,
@@ -154,11 +156,12 @@ impl NativeV2PlatformController {
                 .map_err(|_| PreparationFailure::unavailable("runtime_unavailable"))?;
             if let Some(resume) = &start.resume {
                 self.allocator
-                    .reserve_retained_workspace(
-                        &resume.source_run_id,
-                        &start.stored.snapshot.run_id,
-                        &resume.selection,
-                    )
+                    .reserve_retained_workspace(RetainedWorkspaceReservation {
+                        source_run_id: &resume.source_run_id,
+                        run_id: &start.stored.snapshot.run_id,
+                        selection: &resume.selection,
+                        restore_workspace: resume.restore_workspace,
+                    })
                     .await
                     .map_err(retained_failure)?;
             }
@@ -219,7 +222,10 @@ impl NativeV2PlatformController {
                 self.ledger.as_ref(),
                 self.ledger.as_ref(),
                 (&resume.source_run_id, run_id),
-                resume.selection.checkpoint_id().cloned(),
+                (
+                    resume.selection.checkpoint_id().cloned(),
+                    resume.history_through.clone(),
+                ),
             )
             .await?;
             if matches!(resume.selection, CheckpointRestoreSelection::Continue) {
@@ -249,19 +255,6 @@ impl NativeV2PlatformController {
                         events.extend(log.take().map(|(_, event)| event));
                     }
                     events.push(RunEvent::PriorExecution { execution });
-                    self.ledger.append(run_id, events).await?;
-                }
-            } else if matches!(resume.selection, CheckpointRestoreSelection::Latest) {
-                let source = self
-                    .ledger
-                    .get(&resume.source_run_id)
-                    .await?
-                    .ok_or(RunLedgerError::RunNotFound)?;
-                let events: Vec<_> = crate::native_v2_supervisor::restart_history(&source.snapshot)
-                    .into_iter()
-                    .map(|execution| RunEvent::PriorExecution { execution })
-                    .collect();
-                if !events.is_empty() {
                     self.ledger.append(run_id, events).await?;
                 }
             }
@@ -318,6 +311,7 @@ impl NativeV2PlatformController {
                     commit_identity: credentials.commit_identity.as_ref(),
                     commit_co_author: credentials.commit_co_author.as_ref(),
                     preparation,
+                    restore_workspace: resume.restore_workspace,
                     selection: resume.selection.clone(),
                     source_run_id: &resume.source_run_id,
                 })

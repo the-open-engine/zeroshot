@@ -291,6 +291,10 @@ pub trait TargetConnector: Send + Sync {
             "local authorization for workspace recovery is unavailable".to_owned(),
         ))
     }
+    async fn workspace_preservation(&self, _name: &str) -> Result<bool, NativeV2CliError> {
+        Ok(false)
+    }
+
     async fn hosted_recovery_version(
         &self,
         _name: &str,

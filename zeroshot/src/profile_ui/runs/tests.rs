@@ -45,6 +45,16 @@ async fn serve_local_ui(fixture: &Fixture) -> (String, tokio::task::JoinHandle<(
     (authority, task)
 }
 
+async fn history_stream(client: &reqwest::Client, origin: &str, id: &RunId) -> reqwest::Response {
+    let response = client
+        .get(format!("{origin}/ui/api/runs/{}/events", id.as_str()))
+        .send()
+        .await
+        .assert_value();
+    assert_eq!(response.status(), StatusCode::OK);
+    response
+}
+
 fn repository_source() -> ResolvedSource {
     ResolvedSource {
         remote: None,
