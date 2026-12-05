@@ -520,6 +520,7 @@ async fn assert_direct_continuation_authorization(
     )
     .assert_value();
     let params = RunResumeParams {
+        discard_workspace_changes: None,
         runtime: None,
         part_id: fixture.run_id.clone(),
         run_id: fixture.run_id.clone(),
@@ -550,6 +551,7 @@ async fn assert_direct_continuation_authorization(
     ))
     .assert_value();
     let params = RunResumeParams {
+        discard_workspace_changes: None,
         runtime: None,
         connections: BTreeMap::from([(fixture.key.clone(), trusted_values)]),
         ..params
@@ -590,6 +592,7 @@ async fn assert_direct_recovery_rejects_resolver(
 ) {
     let resolver_successor = RunId::new("018f5e78-7f95-7c22-8d98-3f15af20c993");
     let resolver_params = RunResumeParams {
+        discard_workspace_changes: None,
         runtime: None,
         part_id: fixture.run_id.clone(),
         run_id: fixture.run_id.clone(),
@@ -646,6 +649,7 @@ async fn named_target_recovery_and_checkpoints_require_advertisement_before_dial
             .run_resume(
                 Some("prod"),
                 RunResumeParams {
+                    discard_workspace_changes: None,
                     runtime: None,
                     part_id: source_run_id.clone(),
                     run_id: source_run_id.clone(),

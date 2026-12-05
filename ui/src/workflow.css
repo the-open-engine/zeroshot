@@ -217,6 +217,13 @@
   color: var(--ink);
   padding: 0;
 }
+/* A saved profile's card is as full as an agent's, so its Expand sits beside the title. */
+.workflow-card-heading .workflow-open-call {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-weight: 400;
+  color: var(--ink-secondary);
+}
 .workflow-arranging .react-flow__nodes,
 .workflow-arranging .react-flow__edges {
   opacity: 0.4;

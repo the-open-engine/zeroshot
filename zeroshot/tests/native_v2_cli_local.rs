@@ -509,6 +509,59 @@ async fn terminated_controller_stops_agent_work_before_resume() {
         .await;
 }
 
+/// A checkpoint choice rewinds a paused run: the step that checkpoint was taken before runs
+/// again, on the files as they are now.
+#[tokio::test(flavor = "multi_thread")]
+async fn suspended_attempt_rewinds_to_a_checkpoint_with_current_files() {
+    let fixture = LocalFixture::new().with_second_worker();
+    let run_id = fixture.submit_detached("hold").await;
+    fixture.wait_running(&run_id).await;
+    let pid = fixture.ready_pid(&run_id);
+    fixture.json(&["suspend", &run_id], "hold").await;
+    fs::write(fixture.repository.join("release-turn"), b"release").assert_value();
+    let suspended = fixture.wait_suspended(&run_id).await;
+    assert_eq!(suspended["status"]["node"], "second");
+    wait_for_exit(pid).await;
+    let checkpoints = fixture.json(&["checkpoints", &run_id], "hold").await;
+    let first_step = checkpoints["checkpoints"]
+        .as_array()
+        .assert_value()
+        .iter()
+        .find(|item| item["node"] == "worker")
+        .assert_value()["checkpointId"]
+        .as_str()
+        .assert_value()
+        .to_owned();
+    fs::write(
+        fixture.repository.join("README.md"),
+        b"changed after suspension",
+    )
+    .assert_value();
+
+    let rewound = fixture
+        .json(
+            &["resume", &run_id, "--from-checkpoint", &first_step],
+            "finish",
+        )
+        .await;
+    assert_eq!(rewound["runId"], run_id);
+    let successor = rewound["currentPartId"].as_str().assert_value();
+    assert_ne!(successor, run_id);
+    fixture.wait_succeeded(successor, "finish").await;
+    // The first part ran the first step once; the rewind runs it again and then the second.
+    assert_eq!(
+        fs::read_to_string(fixture.repository.join("local-session.args"))
+            .assert_value()
+            .matches("mode=")
+            .count(),
+        3
+    );
+    assert_eq!(
+        fs::read(fixture.repository.join("README.md")).assert_value(),
+        b"changed after suspension"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn suspended_attempt_exits_continues_once_and_preserves_vector_record_and_files() {
     let fixture = LocalFixture::new().with_second_worker();
@@ -566,19 +619,6 @@ async fn suspended_attempt_exits_continues_once_and_preserves_vector_record_and_
         b"untracked after suspension",
     )
     .assert_value();
-    let selected = checkpoints["checkpoints"][0]["checkpointId"]
-        .as_str()
-        .assert_value();
-    assert!(
-        !fixture
-            .output(
-                &["resume", &run_id, "--from-checkpoint", selected],
-                "finish"
-            )
-            .await
-            .status
-            .success()
-    );
     let resumed = fixture.json(&["resume", &run_id], "finish").await;
     assert_eq!(resumed["runId"], run_id);
     let successor = resumed["currentPartId"].as_str().assert_value();

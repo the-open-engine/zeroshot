@@ -113,6 +113,13 @@ pub enum RunVectorContent {
         node: NodeName,
     },
     Continuation {
+        /// Exact surviving public history boundary on an accepted rewind. Omitted for append.
+        #[serde(
+            default,
+            rename = "historyThrough",
+            skip_serializing_if = "Option::is_none"
+        )]
+        history_through: Option<crate::Cursor>,
         /// Present when the operator explicitly rewound to a named checkpoint.
         #[serde(
             default,
@@ -369,6 +376,7 @@ impl From<RunVectorResult> for RunVectorSummary {
             RunVectorContent::Continuation {
                 resumed_from,
                 checkpoint_id,
+                ..
             } => RunVectorSummaryContent::Continuation {
                 resumed_from,
                 checkpoint_id,

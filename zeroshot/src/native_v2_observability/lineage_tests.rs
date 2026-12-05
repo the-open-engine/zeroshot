@@ -282,3 +282,121 @@ async fn corrupt_or_unreadable_links_cannot_be_reported_as_a_complete_run() {
         Err(LineageError::Read("storage unavailable"))
     ));
 }
+
+type PartRead = (Cursor, Option<Cursor>, bool);
+
+/// Answers `timeline` with each part's head, its accepted history cut and whether it suspended.
+fn part_reads(
+    parts: &[(&RunId, &str, Option<&str>, bool)],
+) -> impl Fn(RunId) -> std::future::Ready<Result<PartRead, RunLedgerError>> {
+    let parts: HashMap<RunId, PartRead> = parts
+        .iter()
+        .map(|(id, head, cut, suspended)| {
+            (
+                (*id).clone(),
+                (Cursor::new(*head), cut.map(Cursor::new), *suspended),
+            )
+        })
+        .collect();
+    move |id| ready(parts.get(&id).cloned().ok_or(RunLedgerError::RunNotFound))
+}
+
+fn surviving(
+    timeline: &crate::native_v2_observability::history::timeline::RunHistoryTimeline,
+) -> Vec<[&str; 3]> {
+    timeline
+        .ranges
+        .iter()
+        .map(|range| {
+            [
+                range.part_id.as_str(),
+                range.after_cursor.as_str(),
+                range.through_cursor.as_str(),
+            ]
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn timelines_keep_whole_parts_after_a_suspension_and_cut_at_an_accepted_rewind() {
+    let [root, middle, head] = ["root", "middle", "head"].map(RunId::new);
+    let run = RunLineage {
+        parts: vec![root.clone(), middle.clone(), head.clone()],
+    };
+
+    let appended = run
+        .timeline(part_reads(&[
+            (&root, "v2:4", None, true),
+            (&middle, "v2:6", None, true),
+            (&head, "v2:2", None, false),
+        ]))
+        .await
+        .unwrap();
+    assert_eq!(appended.revision.get(), 1);
+    assert_eq!(
+        surviving(&appended),
+        [
+            ["root", "v2:0", "v2:4"],
+            ["middle", "v2:0", "v2:6"],
+            ["head", "v2:0", "v2:2"]
+        ]
+    );
+
+    // The head rewound to the root's third record: the rest of the root and the whole middle
+    // part are discarded, whether or not the middle part suspended.
+    let rewound = run
+        .timeline(part_reads(&[
+            (&root, "v2:4", None, true),
+            (&middle, "v2:6", None, false),
+            (&head, "v2:2", Some("root@v2:3"), false),
+        ]))
+        .await
+        .unwrap();
+    assert_eq!(rewound.revision.get(), 2);
+    assert_eq!(
+        surviving(&rewound),
+        [["root", "v2:0", "v2:3"], ["head", "v2:0", "v2:2"]]
+    );
+}
+
+#[tokio::test]
+async fn timelines_refuse_parts_without_an_exact_history_boundary() {
+    let [root, head] = ["root", "head"].map(RunId::new);
+    let run = RunLineage {
+        parts: vec![root.clone(), head.clone()],
+    };
+    for (suspended, cut, expected) in [
+        // The root never suspended and the head names no cut: nothing says where history ends.
+        (
+            false,
+            None,
+            RunLedgerError::InvalidEvent("legacy recovery has no exact history boundary"),
+        ),
+        // A cut must name a surviving part and a record that part holds.
+        (true, Some("stranger@v2:1"), RunLedgerError::Corrupt),
+        (true, Some("root@v2:9"), RunLedgerError::Corrupt),
+        (true, Some("v2:1"), RunLedgerError::Corrupt),
+    ] {
+        let result = run
+            .timeline(part_reads(&[
+                (&root, "v2:4", None, suspended),
+                (&head, "v2:2", cut, false),
+            ]))
+            .await;
+        assert!(
+            matches!(&result, Err(LineageError::Read(error)) if *error == expected),
+            "cut {cut:?} gave {result:?}"
+        );
+    }
+
+    let unread = run
+        .timeline(part_reads(&[(&root, "v2:4", None, true)]))
+        .await;
+    assert!(matches!(
+        unread,
+        Err(LineageError::Read(RunLedgerError::RunNotFound))
+    ));
+}
+
+#[path = "lineage/vectors_tests.rs"]
+mod vector_views;

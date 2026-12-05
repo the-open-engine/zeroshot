@@ -166,3 +166,65 @@ impl MenuFamilies {
         }
     }
 }
+
+/// Physical v1 transport still carries exact continuation vectors for new runs. Read those
+/// receipts rather than inventing a cut from execution IDs or checkpoint labels.
+pub(super) async fn timeline(
+    source: &NativeRunHistory,
+    chain: &RunLineage,
+) -> Result<crate::native_v2_observability::history::timeline::RunHistoryTimeline, ApiError> {
+    chain
+        .timeline(|part| async move {
+            let detail = source.physical_detail(&part).await?;
+            let suspended = detail.phase == crate::v2_run_ledger::RunPhase::Suspended;
+            let head = detail.cursor;
+            let Some(previous) = chain
+                .parts()
+                .windows(2)
+                .find(|pair| pair[1] == part)
+                .map(|pair| &pair[0])
+            else {
+                return Ok((head, None, suspended));
+            };
+            let through = continuation_cut(source, &part).await?;
+            if through.is_none() && source.part_summary(previous).await?.suspension.is_none() {
+                // A legacy restart did not retain its selected prefix. Never expose its discarded
+                // suffix as ordinary history when the authoritative host cannot supply the cut.
+                return Err(incompatible());
+            }
+            Ok((head, through, suspended))
+        })
+        .await
+        .map_err(lineage_error)
+}
+
+async fn continuation_cut(
+    source: &NativeRunHistory,
+    part: &RunId,
+) -> Result<Option<Cursor>, ApiError> {
+    let mut after = initial_cursor();
+    loop {
+        let page = source.physical_page(part, Some(after.clone())).await?;
+        for envelope in page.events {
+            let vector = &envelope["event"]["vector"];
+            if vector["kind"] != "continuation" || vector["runId"] != part.as_str() {
+                continue;
+            }
+            let through = vector
+                .get("historyThrough")
+                .and_then(Value::as_str)
+                .map(Cursor::new);
+            if through.is_none() && vector.get("checkpointId").and_then(Value::as_str).is_some() {
+                return Err(incompatible());
+            }
+            return Ok(through);
+        }
+        if page.complete {
+            return Ok(None);
+        }
+        if page.next_cursor == after {
+            return Err(unavailable());
+        }
+        after = page.next_cursor;
+    }
+}

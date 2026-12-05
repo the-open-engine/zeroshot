@@ -71,6 +71,7 @@ impl ExternalStorage {
         request: HostedWorkspaceRequest<'_>,
     ) -> Result<HostedWorkspace, CheckpointError> {
         Ok(HostedWorkspace {
+            history_through: None,
             workspace_prepared: false,
             resumed_from: self.resumed_from.clone(),
             vector_seed: self.vectors.clone(),
@@ -174,6 +175,7 @@ async fn retained_external_successor_prepares_answer_bytes_for_its_writer() {
             local_root: Some(fixture.root.path()),
         })
         .unwrap();
+    files.materialize_file_inputs(&successor, false).unwrap();
     let config = Arc::make_mut(&mut fixture.config);
     config.workspace_storage = Some(Arc::new(ExternalStorage {
         file_inputs: Some((
@@ -271,6 +273,33 @@ async fn external_checkpoint_opt_out_preserves_metadata_without_creating_snapsho
             .await
             .assert_value();
     }
+}
+
+// Capsule allocation transfers hosted workspace ownership through the Linux boundary.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_point_without_a_history_boundary_is_refused_with_the_restart_it_leaves() {
+    let fixture = CheckoutFixture::new("").await;
+    let capsule = fixture.allocate().await.assert_value();
+    // `enter` records no cursor, the shape that earlier releases saved.
+    capture_checkpoint(&capsule).await;
+    let listed = fixture.checkpoints(&fixture.run_id).await;
+    let error = fixture
+        .allocator
+        .checkpoint_history_through(&fixture.run_id, &listed.checkpoints[0].checkpoint_id)
+        .await
+        .assert_error();
+    assert!(error.lacks_history_boundary(), "{error}");
+    let message = error.to_string();
+    assert!(
+        message.contains("earlier Zeroshot version") && message.contains("--restart"),
+        "{message}"
+    );
+    capsule
+        .cleanup
+        .destroy_or_confirm_absent(RunRuntimeExit::Completed)
+        .await
+        .assert_value();
 }
 
 #[tokio::test]
@@ -682,13 +711,7 @@ async fn request_workspace_with_continuation(
     config.request_ask = enabled;
     config.suspension = Some(Default::default());
     fixture.config = Arc::new(config);
-    fixture.allocator =
-        ProductionCapsuleAllocator::new(fixture.config.clone(), fixture.diagnostics.clone())
-            .assert_value()
-            .with_test_filesystem_and_source(
-                fixture._repository.remote.clone(),
-                portable_filesystem,
-            );
+    fixture.restart_allocator();
     let runtime:RuntimePlan=serde_json::from_value(json!({"harness":"codex","provider":"openai","size":"small","activeMemory":{"repository":false,"graph":false},"nodes":{"approval":{"kind":"request"}}})).assert_value();
     let mut request = submission(runtime, &fixture._repository.main_revision, "host-request");
     request.graph = serde_json::from_value(json!({

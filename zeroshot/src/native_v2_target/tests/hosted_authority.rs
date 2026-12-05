@@ -23,6 +23,9 @@ pub(super) use direct::{spawn_direct_target_authority, spawn_rejecting_direct_ta
 mod export;
 #[path = "hosted_authority/files.rs"]
 mod files;
+#[cfg(feature = "ui")]
+#[path = "hosted_authority/history_transport.rs"]
+mod history_transport;
 #[path = "hosted_authority/lost_submission_reply.rs"]
 mod lost_submission_reply;
 #[path = "hosted_authority/machine.rs"]

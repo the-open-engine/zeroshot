@@ -43,15 +43,25 @@ pub(in crate::workspace) fn ensure_required_output(
         Err(error) => {
             // An imported complex scope may already have a valid, more precise checkpoint for
             // this source. Recognize it without rewriting or broadening that scope's policy.
+            // The same holds when the source's own sequence ends the run on its error before the
+            // consumer can start, wherever that sequence sits: in a stage, a loop round or a
+            // nested loop. Nothing later can see a failed source.
+            // A source without worker errors has no failure to handle at all: a saved profile
+            // hands on its result or ends the run itself, whatever the scope around it does.
             if protected_errors(source_path[source_path.len() - 1]).is_ok_and(|guard| {
-                guard.is_some_and(|guard| consumer_is_guarded(suffix, &guard, consumer))
+                guard.is_none_or(|guard| {
+                    consumer_is_guarded(suffix, &guard, consumer)
+                        || fails_in_place(&source_path[shared..], &guard)
+                })
             }) {
                 return Ok(());
             }
             return Err(error);
         }
     };
-    if consumer_is_guarded(suffix, &guard, consumer) {
+    if consumer_is_guarded(suffix, &guard, consumer)
+        || source_is_guarded(&source_path[shared..], suffix, consumer)
+    {
         return Ok(());
     }
     let target = scope.name().clone();
@@ -156,6 +166,57 @@ fn covers_errors(existing: &Guard, expected: &Guard) -> bool {
     standard_atoms(existing, &mut existing_atoms)
         && standard_atoms(expected, &mut expected_atoms)
         && expected_atoms.is_subset(&existing_atoms)
+}
+
+/// A later step of the source's own sequence is a decision whose first route ends the run on
+/// every error of the source. The consumer lies outside that sequence, after the group that holds
+/// it, so it starts only once the decision has let the run go on.
+///
+/// `scope_to_source` runs from the consumer's earlier sibling down to the source. A parallel group
+/// around the source does not qualify: the graph check keeps a value that leaves a parallel group
+/// conditional until a guard rules out that group's failure, which a decision inside one branch
+/// cannot do. The source may itself be a parallel group; a decision after it rules out its failure.
+fn fails_in_place(scope_to_source: &[&GraphNode], guard: &Guard) -> bool {
+    let [around @ .., _] = scope_to_source else {
+        return false;
+    };
+    if around.iter().any(|node| matches!(node, GraphNode::Par(_))) {
+        return false;
+    }
+    let [.., GraphNode::Seq(owner), source] = scope_to_source else {
+        return false;
+    };
+    let children = owner.children.as_slice();
+    let Some(index) = children
+        .iter()
+        .position(|child| child.name() == source.name())
+    else {
+        return false;
+    };
+    children[index + 1..].iter().any(|node| {
+        let GraphNode::Choice(choice) = node else {
+            return false;
+        };
+        let first = &choice.branches.as_slice()[0];
+        matches!(first.node, GraphNode::Fail(_)) && covers_errors(&first.when, guard)
+    })
+}
+
+/// A decision on the consumer's way ends the run on every error of the source itself. Only the
+/// source's failure leaves its value missing; a failed neighbour in the same stage does not. A
+/// parallel group around the source does not qualify, for the reason `fails_in_place` gives.
+fn source_is_guarded(
+    scope_to_source: &[&GraphNode],
+    suffix: &[GraphNode],
+    consumer: &NodeName,
+) -> bool {
+    let [around @ .., source] = scope_to_source else {
+        return false;
+    };
+    !around.iter().any(|node| matches!(node, GraphNode::Par(_)))
+        && protected_errors(source).is_ok_and(|guard| {
+            guard.is_some_and(|guard| consumer_is_guarded(suffix, &guard, consumer))
+        })
 }
 
 fn consumer_is_guarded(suffix: &[GraphNode], guard: &Guard, consumer: &NodeName) -> bool {

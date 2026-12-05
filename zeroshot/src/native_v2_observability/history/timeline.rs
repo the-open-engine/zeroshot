@@ -33,7 +33,65 @@ pub struct TimelinePageRequest<'a> {
     pub head: Option<&'a RunHistorySummary>,
 }
 
+impl SurvivingLedgerRange {
+    fn contains(&self, cursor: &Cursor) -> Option<()> {
+        let at = cursor_sequence(cursor).ok()?;
+        if crate::v2_run_ledger::cursor_for(at) != *cursor {
+            return None;
+        }
+        let bounds = cursor_sequence(&self.after_cursor).ok()?
+            ..=cursor_sequence(&self.through_cursor).ok()?;
+        bounds.contains(&at).then_some(())
+    }
+}
+
 impl RunHistoryTimeline {
+    pub(crate) fn append(
+        &mut self,
+        part: RunId,
+        head: Cursor,
+        through: Option<&Cursor>,
+    ) -> Option<()> {
+        if let Some(through) = through {
+            let (owner, cursor) = super::parts::split_cursor(through)?;
+            let at = self
+                .ranges
+                .iter()
+                .position(|range| range.part_id == owner)?;
+            let range = &mut self.ranges[at];
+            range.contains(&cursor)?;
+            range.through_cursor = cursor;
+            self.ranges.truncate(at + 1);
+            self.revision = PositiveInteger::new(self.revision.get().checked_add(1)?).ok()?;
+        }
+        self.ranges.push(SurvivingLedgerRange {
+            part_id: part,
+            after_cursor: initial_cursor(),
+            through_cursor: head,
+        });
+        Some(())
+    }
+
+    pub(crate) fn position(
+        &self,
+        addressed: &RunId,
+        after: Option<Cursor>,
+    ) -> Option<(usize, Cursor)> {
+        let (part, cursor) = match after {
+            Some(cursor) => {
+                super::parts::split_cursor(&cursor).unwrap_or_else(|| (addressed.clone(), cursor))
+            }
+            None => (
+                self.ranges.first()?.part_id.clone(),
+                self.ranges.first()?.after_cursor.clone(),
+            ),
+        };
+        let index = self.ranges.iter().position(|range| range.part_id == part)?;
+        let range = &self.ranges[index];
+        range.contains(&cursor)?;
+        Some((index, cursor))
+    }
+
     /// A queued execution has one readable empty position before its ledger exists. Keep this
     /// implicit final range shared by page projection and the service that follows its cursors.
     pub(super) fn range_at(
@@ -93,7 +151,9 @@ impl RunHistoryTimeline {
         if !self.validate() {
             return None;
         }
-        let mut parts = self
+        let cursor = Cursor::new(body["cursor"].as_str()?);
+        let timeline = self.with_current_head(current_part, &cursor)?;
+        let mut parts = timeline
             .ranges
             .iter()
             .map(|range| range.part_id.clone())
@@ -105,11 +165,52 @@ impl RunHistoryTimeline {
         value["runId"] = json!(run_id);
         value["createdAt"] = json!(super::created_at(run_id));
         value["history"]["initialCursor"] = json!(super::parts::part_cursor(
-            &self.ranges[0].part_id,
-            &self.ranges[0].after_cursor
+            &timeline.ranges[0].part_id,
+            &timeline.ranges[0].after_cursor
         ));
-        self.stamp(&mut value)?;
+        timeline.stamp(&mut value)?;
         Some(value)
+    }
+
+    // Discovery and observation are separate reads. Only the uncut current tail can move;
+    // accepted predecessor boundaries remain frozen in the response.
+    fn with_current_head(&self, current: &RunId, cursor: &Cursor) -> Option<Self> {
+        let at = cursor_sequence(cursor).ok()?;
+        if crate::v2_run_ledger::cursor_for(at) != *cursor {
+            return None;
+        }
+        let mut timeline = self.clone();
+        if let Some(range) = timeline
+            .ranges
+            .last_mut()
+            .filter(|range| &range.part_id == current)
+        {
+            range.through_cursor = cursor.clone();
+        } else if at != 0 {
+            timeline.ranges.push(SurvivingLedgerRange {
+                part_id: current.clone(),
+                after_cursor: initial_cursor(),
+                through_cursor: cursor.clone(),
+            });
+        }
+        timeline.validate().then_some(timeline)
+    }
+
+    #[cfg(feature = "ui")]
+    pub(crate) fn projected_page(
+        &self,
+        request: TimelinePageRequest<'_>,
+        page: HistoryPage,
+    ) -> Option<RunPartsPage> {
+        let parts = self
+            .ranges
+            .iter()
+            .map(|r| r.part_id.clone())
+            .collect::<Vec<_>>();
+        let base =
+            RunPartsPage::from_part(&parts, request.offset.clone(), page.clone(), request.head)?;
+        let value = self.page(request, page)?;
+        base.with_projection(value)
     }
 
     /// Project a validated physical page, clipping it to the selected exact boundary. No nearest
@@ -174,18 +275,21 @@ impl RunHistoryTimeline {
                 &next_range.after_cursor
             ));
         }
-        value["headCursor"] = json!(super::parts::part_cursor(
-            current_part,
-            &head
-                .and_then(|summary| summary.cursor.clone())
-                .or_else(|| self
-                    .ranges
-                    .iter()
-                    .find(|range| &range.part_id == current_part)
-                    .map(|range| range.through_cursor.clone()))
-                .unwrap_or_else(|| Cursor::new("v2:0"))
-        ));
-        self.stamp(&mut value)?;
+        let head_cursor = if &range.part_id == current_part {
+            range.through_cursor.clone()
+        } else {
+            head.and_then(|summary| summary.cursor.clone())
+                .or_else(|| {
+                    self.ranges
+                        .iter()
+                        .find(|range| &range.part_id == current_part)
+                        .map(|range| range.through_cursor.clone())
+                })
+                .unwrap_or_else(initial_cursor)
+        };
+        let timeline = self.with_current_head(current_part, &head_cursor)?;
+        value["headCursor"] = json!(super::parts::part_cursor(current_part, &head_cursor));
+        timeline.stamp(&mut value)?;
         Some(value)
     }
 }

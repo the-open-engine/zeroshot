@@ -38,6 +38,7 @@ fn stage(
 }
 fn params(source: &RunId, output: Value) -> RunResumeParams {
     RunResumeParams {
+        discard_workspace_changes: None,
         run_id: source.clone(),
         part_id: source.clone(),
         successor_run_id: other_run_id(),

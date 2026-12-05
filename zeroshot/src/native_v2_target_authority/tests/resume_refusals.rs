@@ -47,9 +47,7 @@ impl CapsuleAllocator for RetainedWorkspace {
 
     async fn reserve_retained_workspace(
         &self,
-        _source_run_id: &RunId,
-        _run_id: &RunId,
-        _selection: &crate::native_v2_supervisor::checkpoints::CheckpointRestoreSelection,
+        _request: crate::native_v2_platform::RetainedWorkspaceReservation<'_>,
     ) -> Result<(), crate::native_v2_platform::RetainedAllocationUnavailable> {
         Ok(())
     }
@@ -157,6 +155,7 @@ fn resume(
     connections: openengine_cluster_protocol::RunConnectionValues,
 ) -> RunResumeParams {
     RunResumeParams {
+        discard_workspace_changes: None,
         runtime: None,
         part_id: run_id(),
         run_id: run_id(),

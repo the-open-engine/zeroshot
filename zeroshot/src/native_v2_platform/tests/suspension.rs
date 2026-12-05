@@ -32,6 +32,9 @@ use crate::native_v2_supervisor::publication_test_store::PublicationStore;
 #[path = "suspension/live_files.rs"]
 mod live_files;
 
+#[path = "suspension/rewind.rs"]
+mod rewind;
+
 #[derive(Default)]
 struct SuspensionStore {
     file_publisher: Option<Arc<dyn crate::native_v2_files::publication::RunFilePublisher>>,
@@ -189,10 +192,10 @@ impl CapsuleAllocator for SuspensionAllocator {
     }
     async fn reserve_retained_workspace(
         &self,
-        source: &RunId,
-        run_id: &RunId,
-        _selection: &CheckpointRestoreSelection,
+        request: RetainedWorkspaceReservation<'_>,
     ) -> Result<(), RetainedAllocationUnavailable> {
+        let source = request.source_run_id;
+        let run_id = request.run_id;
         let mut successors = self.successors.lock().assert_value();
         if successors.contains_key(source) {
             return Err(CapsuleAllocationUnavailable::Runtime.into());
@@ -289,6 +292,7 @@ fn wait_request() -> RunSubmitParams {
 
 fn resume_params(run: &RunId) -> RunResumeParams {
     RunResumeParams {
+        discard_workspace_changes: None,
         runtime: None,
         part_id: run.clone(),
         run_id: run.clone(),

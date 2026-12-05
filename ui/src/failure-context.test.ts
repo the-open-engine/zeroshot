@@ -95,23 +95,53 @@ test('a failed command leads with its error output, whichever way the record lab
   assert.doesNotMatch(render('no command ran'), /failure-error/);
 });
 
-test('a review that rejected is not folded as passed, even when it also accepted', () => {
-  const review = (node: string, signals: Record<string, string>) => ({
-    message: JSON.stringify({ signals, diagnostic: `${node} notes` }),
+test('a result the graph was waiting for folds away, whatever the graph calls it', () => {
+  const is = (name: string, label: string) => ({
+    kind: 'in',
+    value: { name, source: 'signal', field: 'state' },
+    labels: [label],
+  });
+  // Two checks decide in their own words; the run goes on only when both say so.
+  const root = {
+    kind: 'seq',
+    name: 'run',
+    children: [
+      { kind: 'step', name: 'tests' },
+      { kind: 'step', name: 'style' },
+      {
+        kind: 'choice',
+        name: 'gate',
+        branches: [
+          {
+            when: { kind: 'all', guards: [is('tests', 'green'), is('style', 'clean')] },
+            node: { kind: 'succeed', name: 'done' },
+          },
+        ],
+        otherwise: { kind: 'fail', name: 'stopped', reason: 'stopped' },
+      },
+    ],
+  };
+  const result = (node: string, state: string, diagnostic: string) => ({
+    message: JSON.stringify({ signals: { state }, diagnostic }),
     execution: { node, execution: node },
   });
-  const markup = renderToStaticMarkup(
-    createElement(RunFailureDetails, {
-      context: {
-        verifiers: [
-          review('style', { verdict: 'accepted' }),
-          review('mixed', { style: 'accepted', tests: 'rejected' }),
-        ],
-      },
-      openLog: () => {},
-      hasLog: () => true,
-    })
-  );
-  assert.equal(markup.match(/failure-diagnostic passed/g)?.length, 1);
-  assert.ok(markup.indexOf('Mixed') < markup.indexOf('Style'), 'the rejecting review leads');
+  const context = {
+    verifiers: [result('tests', 'green', 'all 40 pass'), result('style', 'untidy', 'line 3')],
+  };
+  const render = (graph?: typeof root) =>
+    renderToStaticMarkup(
+      createElement(RunFailureDetails, {
+        context,
+        root: graph,
+        openLog: () => {},
+        hasLog: () => false,
+      })
+    );
+  const markup = render(root);
+  // The result that stopped the run comes first and stays open; the other is one line.
+  assert.ok(markup.indexOf('Style') < markup.indexOf('Tests'));
+  assert.match(markup, /<details class="failure-diagnostic passed"><summary><strong>Tests/);
+  assert.doesNotMatch(markup, /<details class="failure-diagnostic passed"><summary><strong>Style/);
+  // Without the graph nothing is guessed from the words.
+  assert.doesNotMatch(render(), /failure-diagnostic passed/);
 });

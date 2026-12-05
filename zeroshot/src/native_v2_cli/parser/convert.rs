@@ -360,7 +360,6 @@ impl RunResumeArgs {
             runtime,
             run: self.run.into_selector()?,
             from,
-            api_default: self.api_default,
             discard_workspace_changes: self.discard_workspace_changes,
             forward_github_token: self.forward_gh_token,
         }))

@@ -53,6 +53,7 @@ impl ProductionCapsuleAllocator {
                 delivery_run_id: Some(run_id.clone()),
                 resumed_from,
                 successor_run_id,
+                pending_restore: None,
             },
         )
         .expect("test recovery metadata should be writable");

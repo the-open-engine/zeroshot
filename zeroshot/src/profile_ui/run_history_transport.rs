@@ -12,7 +12,9 @@ use crate::native_v2_observability::history::{
 pub enum RunHistoryRequest {
     List { after: Option<RunId> },
     Detail { id: RunId },
+    PartDetail { id: RunId },
     Page { id: RunId, after: Cursor },
+    TimelinePage { id: RunId, after: Option<Cursor> },
 }
 
 impl RunHistoryRequest {
@@ -39,8 +41,8 @@ impl RunHistoryRequest {
     pub const fn maximum_response_bytes(&self) -> usize {
         match self {
             Self::List { .. } => RUN_HISTORY_LIST_MAX_BYTES,
-            Self::Detail { .. } => RUN_HISTORY_DEFINITION_MAX_BYTES,
-            Self::Page { .. } => RUN_HISTORY_PAGE_MAX_BYTES,
+            Self::Detail { .. } | Self::PartDetail { .. } => RUN_HISTORY_DEFINITION_MAX_BYTES,
+            Self::Page { .. } | Self::TimelinePage { .. } => RUN_HISTORY_PAGE_MAX_BYTES,
         }
     }
 
@@ -129,6 +131,9 @@ fn malformed_response() -> RunHistoryTransportError {
 /// Server-side executor for one selected target. Implementations retain all authentication state.
 #[async_trait]
 pub trait RunHistoryTransport: Send + Sync {
+    async fn canonical(&self) -> Result<bool, RunHistoryTransportError> {
+        Ok(false)
+    }
     async fn get(
         &self,
         request: RunHistoryRequest,

@@ -1,10 +1,11 @@
 //! Native authoring services shared by standalone and hosted browser workspaces.
 //! These operations only produce drafts or validate them; they never store profiles or run graphs.
 
-use openengine_cluster_protocol::{GraphSpec, RuntimePlan};
+use openengine_cluster_protocol::{GraphDiagnostic, GraphSpec, RuntimePlan};
+use openengine_cluster_server::admission::VerificationError;
 use serde_json::{json, Value};
 
-use crate::native_v2_admission::{DeliveryPolicy, NativeV2Admission};
+use crate::native_v2_admission::{DeliveryPolicy, NativeV2Admission, NativeV2AdmissionError};
 use crate::native_v2_cli::{BuiltinGraphTemplate, TemplateDelivery};
 
 #[path = "profile_ui/catalog.rs"]
@@ -119,6 +120,26 @@ pub async fn validate_profile_with_harnesses(
     runtime: &RuntimePlan,
     harnesses: &crate::harnesses::HarnessRegistry,
 ) -> Result<(), WorkspaceError> {
+    check_profile_with_harnesses(graph, runtime, harnesses)
+        .await
+        .map_err(|rejection| rejection.error)
+}
+
+/// A profile the native checks refuse. The message names the first problem only; `diagnostics`
+/// holds every problem the graph check found, each with the path to its node.
+#[derive(Debug, thiserror::Error)]
+#[error("{error}")]
+pub struct ProfileRejection {
+    pub error: WorkspaceError,
+    pub diagnostics: Vec<GraphDiagnostic>,
+}
+
+/// [`validate_profile_with_harnesses`] for a host that shows each problem at its node.
+pub async fn check_profile_with_harnesses(
+    graph: &GraphSpec,
+    runtime: &RuntimePlan,
+    harnesses: &crate::harnesses::HarnessRegistry,
+) -> Result<(), ProfileRejection> {
     NativeV2Admission
         .validate_profile_with_context(
             graph,
@@ -129,7 +150,15 @@ pub async fn validate_profile_with_harnesses(
             ),
         )
         .await
-        .map_err(|error| WorkspaceError::invalid(error.to_string()))
+        .map_err(|error| ProfileRejection {
+            error: WorkspaceError::invalid(error.to_string()),
+            diagnostics: match error {
+                NativeV2AdmissionError::GraphVerification(VerificationError::Rejected {
+                    diagnostics,
+                }) => diagnostics,
+                _ => Vec::new(),
+            },
+        })
 }
 
 fn decode_error(error: serde_json::Error) -> WorkspaceError {

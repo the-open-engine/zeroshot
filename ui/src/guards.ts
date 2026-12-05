@@ -1,4 +1,4 @@
-import { allNodes, type Document, type GraphNode } from './domain';
+import { allNodes, children, type Document, type GraphNode } from './domain';
 
 // Presentation helpers for graph.rs Guard, ControlSelector, Join and verifier signals.
 // Rust still decides whether references are in scope and conditions are admissible.
@@ -201,3 +201,25 @@ export function appendSignalLabel(signals: Signals, name: string): Signals {
   for (let suffix = 2; labels.includes(label); suffix++) label = `label_${suffix}`;
   return { ...signals, [name]: [...labels, label] };
 }
+
+/** Whether a condition waits for something a step or group decides, not only for a failure. */
+export function awaitsOutcome(guard: any): boolean {
+  if (!guard || typeof guard !== 'object') return false;
+  const selectors = [guard.value, ...(Array.isArray(guard.values) ? guard.values : [])];
+  return (
+    selectors.some((selector) => selector && selector.source !== 'error') ||
+    awaitsOutcome(guard.guard) ||
+    (Array.isArray(guard.guards) && guard.guards.some(awaitsOutcome))
+  );
+}
+
+/**
+ * Whether a loop can end before its last round in a run where nothing fails: it repeats until
+ * something is decided, or a step inside completes the run. Any other loop runs every round.
+ */
+export function endsEarly(loop: GraphNode): boolean {
+  return awaitsOutcome(loop.until) || (!!loop.body && completesRun(loop.body));
+}
+// A saved profile's own completion ends that profile, not the loop that runs it.
+const completesRun = (node: GraphNode): boolean =>
+  node.kind === 'succeed' || (node.kind !== 'profile' && children(node).some(completesRun));

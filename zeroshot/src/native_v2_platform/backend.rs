@@ -1,7 +1,6 @@
 use super::*;
 
 mod lineage;
-use lineage::selected_part;
 
 impl NativeV2PlatformController {
     pub(super) async fn admit_resume_runtime(
@@ -231,39 +230,35 @@ impl ClusterBackend for NativeV2PlatformController {
     async fn inbox_show(
         &self,
         _context: &ConnectionContext,
-        params: openengine_cluster_protocol::InboxShowParams,
+        mut params: openengine_cluster_protocol::InboxShowParams,
     ) -> Result<openengine_cluster_protocol::InboxShowResult, BackendError> {
-        let family = self
-            .run_lineage(&params.run_id)
+        let (family, mut selected, timeline) = self
+            .read_history_target(&params.run_id, params.part_id.as_ref())
+            .await?;
+        if let Some(timeline) = timeline {
+            let (owner, id) = crate::native_v2_observability::lineage::vectors::select_request::<
+                RunLedgerError,
+                _,
+            >(&timeline, params.request_id, |_| {
+                Ok(self.ledger.clone())
+            })
+            .await
+            .map_err(|error| platform_backend_error(error.into()))?;
+            selected = owner;
+            params.request_id = Some(id);
+        }
+        let mut request = self
+            .inbox_part(
+                &selected,
+                family
+                    .successor(&selected)
+                    .map(|next| (next, family.current())),
+                params.request_id.as_ref(),
+            )
             .await
             .map_err(platform_backend_error)?;
-        let selected =
-            selected_part(&family, params.part_id.as_ref()).map_err(platform_backend_error)?;
-        for id in family
-            .parts()
-            .iter()
-            .rev()
-            .filter(|id| params.part_id.is_none() || *id == selected)
-        {
-            match self
-                .inbox_part(
-                    id,
-                    family.successor(id).map(|next| (next, family.current())),
-                    params.request_id.as_ref(),
-                )
-                .await
-            {
-                Ok(mut request) => {
-                    request.run_id = family.root().clone();
-                    return Ok(request);
-                }
-                Err(NativeV2PlatformError::Ledger(RunLedgerError::VectorNotFound)) => continue,
-                Err(error) => return Err(platform_backend_error(error)),
-            }
-        }
-        Err(platform_backend_error(
-            RunLedgerError::VectorNotFound.into(),
-        ))
+        request.run_id = family.root().clone();
+        Ok(request)
     }
 
     async fn run_vectors(
@@ -271,9 +266,21 @@ impl ClusterBackend for NativeV2PlatformController {
         _context: &ConnectionContext,
         params: openengine_cluster_protocol::RunVectorsParams,
     ) -> Result<openengine_cluster_protocol::RunVectorsResult, BackendError> {
-        let (family, run_id) = self
-            .read_target(&params.run_id, params.part_id.as_ref())
+        let (family, run_id, timeline) = self
+            .read_history_target(&params.run_id, params.part_id.as_ref())
             .await?;
+        if let Some(timeline) = timeline {
+            return crate::native_v2_observability::lineage::vectors::list::<RunLedgerError, _>(
+                &timeline,
+                openengine_cluster_protocol::RunVectorsParams {
+                    run_id: family.root().clone(),
+                    ..params
+                },
+                |_| Ok(self.ledger.clone()),
+            )
+            .await
+            .map_err(|error| platform_backend_error(error.into()));
+        }
         let mut result = self
             .vectors(openengine_cluster_protocol::RunVectorsParams { run_id, ..params })
             .await
@@ -290,9 +297,22 @@ impl ClusterBackend for NativeV2PlatformController {
         _context: &ConnectionContext,
         params: openengine_cluster_protocol::RunVectorParams,
     ) -> Result<openengine_cluster_protocol::RunVectorResult, BackendError> {
-        let (family, run_id) = self
-            .read_target(&params.run_id, params.part_id.as_ref())
+        let (family, run_id, timeline) = self
+            .read_history_target(&params.run_id, params.part_id.as_ref())
             .await?;
+        if let Some(timeline) = timeline {
+            let vector =
+                crate::native_v2_observability::lineage::vectors::show::<RunLedgerError, _>(
+                    &timeline,
+                    params,
+                    |_| Ok(self.ledger.clone()),
+                )
+                .await
+                .map_err(|error| platform_backend_error(error.into()))?;
+            let mut result = openengine_cluster_protocol::RunVectorResult::from(vector);
+            result.run_id = family.root().clone();
+            return Ok(result);
+        }
         let mut result = self
             .vector(openengine_cluster_protocol::RunVectorParams { run_id, ..params })
             .await
@@ -304,11 +324,19 @@ impl ClusterBackend for NativeV2PlatformController {
     async fn run_checkpoints(
         &self,
         _context: &ConnectionContext,
-        params: openengine_cluster_protocol::RunCheckpointsParams,
+        mut params: openengine_cluster_protocol::RunCheckpointsParams,
     ) -> Result<openengine_cluster_protocol::RunCheckpointsResult, BackendError> {
-        let (family, run_id) = self
-            .read_target(&params.run_id, params.part_id.as_ref())
+        let (family, run_id, timeline) = self
+            .read_history_target(&params.run_id, params.part_id.as_ref())
             .await?;
+        if let Some(timeline) = timeline {
+            params.run_id = family.root().clone();
+            return self
+                .allocator
+                .surviving_checkpoints(&timeline, params)
+                .await
+                .map_err(|error| platform_backend_error(error.into()));
+        }
         let mut result = self
             .checkpoints(openengine_cluster_protocol::RunCheckpointsParams { run_id, ..params })
             .await

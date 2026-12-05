@@ -92,18 +92,20 @@ impl Fixture {
         .checkpoints
     }
 
-    async fn restore(&self, checkpoint: &RunCheckpoint) -> Vec<DurableExecution> {
-        restore(
-            &CheckpointRestore {
-                directory: self.directory.clone(),
-                selection: CheckpointRestoreSelection::Checkpoint {
-                    checkpoint_id: checkpoint.checkpoint_id.clone(),
-                },
+    fn selection(&self, point: &RunCheckpoint) -> CheckpointRestore {
+        CheckpointRestore {
+            restore_workspace: true,
+            directory: self.directory.clone(),
+            selection: CheckpointRestoreSelection::Checkpoint {
+                checkpoint_id: point.checkpoint_id.clone(),
             },
-            &self.workspace,
-        )
-        .await
-        .unwrap_or_else(|error| panic!("checkpoint restore failed: {error:?}"))
+        }
+    }
+
+    async fn restore(&self, checkpoint: &RunCheckpoint) -> Vec<DurableExecution> {
+        restore(&self.selection(checkpoint), &self.workspace)
+            .await
+            .unwrap_or_else(|error| panic!("checkpoint restore failed: {error:?}"))
     }
 
     async fn input_checkpoint(&self, node: &str) -> RunCheckpoint {
@@ -114,6 +116,7 @@ impl Fixture {
     async fn restore_latest(&self) -> Vec<DurableExecution> {
         restore(
             &CheckpointRestore {
+                restore_workspace: true,
                 directory: self.directory.clone(),
                 selection: CheckpointRestoreSelection::Latest,
             },
@@ -176,7 +179,7 @@ async fn catalog_pages_exclusively_and_rejects_invalid_or_unknown_cursors() {
             &fixture.directory,
             boundary(node),
             snapshot.clone(),
-            Vec::new(),
+            (Vec::new(), None),
         )
         .assert_value();
     }
@@ -368,6 +371,7 @@ async fn restore_stages_beside_a_workspace_on_another_filesystem() {
 
     restore(
         &CheckpointRestore {
+            restore_workspace: true,
             directory,
             selection: CheckpointRestoreSelection::Checkpoint {
                 checkpoint_id: point.checkpoint_id,
@@ -593,12 +597,7 @@ async fn restore_without_a_stop_request_replaces_the_workspace_within_one_poll()
     let fixture = Fixture::new();
     let point = fixture.input_checkpoint("writer").await;
     fs::write(fixture.workspace.join("source"), "live edits").assert_value();
-    let selection = CheckpointRestore {
-        directory: fixture.directory.clone(),
-        selection: CheckpointRestoreSelection::Checkpoint {
-            checkpoint_id: point.checkpoint_id.clone(),
-        },
-    };
+    let selection = fixture.selection(&point);
     let mut restoring = std::pin::pin!(restore(&selection, &fixture.workspace));
 
     loop {
@@ -642,12 +641,7 @@ async fn unborn_git_checkpoint_restores_without_a_stop_receiver() {
         let point = fixture.input_checkpoint("writer").await;
         fs::write(fixture.workspace.join("source"), "later edits").unwrap();
         git(&["add", "source"]);
-        let selection = CheckpointRestore {
-            directory: fixture.directory.clone(),
-            selection: CheckpointRestoreSelection::Checkpoint {
-                checkpoint_id: point.checkpoint_id,
-            },
-        };
+        let selection = fixture.selection(&point);
         if attempt {
             restore_attempt(
                 &selection,
@@ -685,17 +679,9 @@ async fn failed_restore_does_not_touch_the_live_workspace_and_can_be_retried() {
     fs::write(fixture.restic_control("fail-restore"), "fail").assert_value();
 
     assert!(
-        restore(
-            &CheckpointRestore {
-                directory: fixture.directory.clone(),
-                selection: CheckpointRestoreSelection::Checkpoint {
-                    checkpoint_id: point.checkpoint_id.clone(),
-                },
-            },
-            &fixture.workspace,
-        )
-        .await
-        .is_err()
+        restore(&fixture.selection(&point), &fixture.workspace,)
+            .await
+            .is_err()
     );
     assert_eq!(fixture.source(), "live edits");
 
@@ -718,17 +704,9 @@ async fn invalid_restic_snapshot_mapping_is_rejected_before_workspace_changes() 
     fs::write(fixture.workspace.join("source"), "live edits").assert_value();
 
     assert!(
-        restore(
-            &CheckpointRestore {
-                directory: fixture.directory.clone(),
-                selection: CheckpointRestoreSelection::Checkpoint {
-                    checkpoint_id: point.checkpoint_id,
-                },
-            },
-            &fixture.workspace,
-        )
-        .await
-        .is_err()
+        restore(&fixture.selection(&point), &fixture.workspace,)
+            .await
+            .is_err()
     );
     assert_eq!(fixture.source(), "live edits");
 }
@@ -779,15 +757,7 @@ async fn storage_identity_and_snapshot_formats_fail_closed_without_losing_the_pr
         let mut incompatible = original.clone();
         incompatible["format"] = json!(STORAGE_FORMAT + 1);
         fs::write(path, serde_json::to_vec(&incompatible).assert_value()).assert_value();
-        assert!(
-            validate_selection(&CheckpointRestore {
-                directory: fixture.directory.clone(),
-                selection: CheckpointRestoreSelection::Checkpoint {
-                    checkpoint_id: point.checkpoint_id.clone(),
-                },
-            })
-            .is_err()
-        );
+        assert!(validate_selection(&fixture.selection(&point)).is_err());
     }
 
     restore_metadata();
@@ -846,6 +816,7 @@ async fn real_restic_deduplicates_incremental_stages_and_restores_the_latest_byt
     fs::write(workspace.join("large.bin"), "corrupt live workspace").assert_value();
     restore(
         &CheckpointRestore {
+            restore_workspace: true,
             directory: directory.clone(),
             selection: CheckpointRestoreSelection::Checkpoint {
                 checkpoint_id: points[1].checkpoint_id.clone(),
@@ -886,12 +857,7 @@ async fn real_restic_deduplicates_incremental_stages_and_restores_the_latest_byt
 async fn attempt_restores_own_their_stage_and_remove_only_that_stage() {
     let fixture = Fixture::new();
     let point = fixture.input_checkpoint("writer").await;
-    let selection = CheckpointRestore {
-        directory: fixture.directory.clone(),
-        selection: CheckpointRestoreSelection::Checkpoint {
-            checkpoint_id: point.checkpoint_id,
-        },
-    };
+    let selection = fixture.selection(&point);
     let owner = RunId::new(uuid::Uuid::now_v7().to_string());
     let parent = fixture.workspace.parent().assert_value().to_owned();
     let owned = parent.join(format!(".zeroshot-restore-{}", owner.as_str()));
@@ -932,12 +898,7 @@ async fn damaged_selected_seed_fails_before_the_workspace_changes() {
     )
     .assert_value();
     fs::write(fixture.workspace.join("source"), "live edits").assert_value();
-    let selection = CheckpointRestore {
-        directory: fixture.directory.clone(),
-        selection: CheckpointRestoreSelection::Checkpoint {
-            checkpoint_id: point.checkpoint_id,
-        },
-    };
+    let selection = fixture.selection(&point);
 
     assert!(pin(&selection).is_err());
     let error = restore(&selection, &fixture.workspace).await.unwrap_err();
@@ -1127,6 +1088,7 @@ async fn unrestorable_conversations_are_distinct_from_checkpoints_without_conver
         })
     };
     let continued = CheckpointRestore {
+        restore_workspace: true,
         directory: fixture.directory.clone(),
         selection: CheckpointRestoreSelection::Continue,
     };
@@ -1159,38 +1121,26 @@ async fn unrestorable_conversations_are_distinct_from_checkpoints_without_conver
     }
 }
 
-#[test]
-fn a_restart_starts_with_the_conversations_its_source_started_with() {
-    use CheckpointRestoreSelection::{Continue, Latest};
+#[tokio::test]
+async fn root_restart_does_not_inherit_an_answer_or_rewind_conversation() {
     let root = tempfile::tempdir().assert_value();
-    let restore = |run: &str, selection| CheckpointRestore {
-        directory: root.path().join(run),
-        selection,
-    };
-    let conversations = |source: &str, selection, own: &str| {
-        successor_conversations(restore(source, selection), &root.path().join(own))
-            .map(|restore| (restore.directory, restore.selection))
-    };
-    // A submitted run recorded no origin: its restart selects no conversations.
-    assert_eq!(
-        conversations("asked", Latest, "restarted").assert_value(),
-        (root.path().join("asked"), Latest)
-    );
-    // A continuation names its source. Its restart, and that restart's restart, start with the
-    // same conversations.
-    for (source, selection, own) in [
-        ("asked", Continue, "answered"),
-        ("answered", Latest, "second"),
-        ("second", Latest, "third"),
+    for selection in [
+        CheckpointRestoreSelection::Root,
+        CheckpointRestoreSelection::Latest,
     ] {
-        assert_eq!(
-            conversations(source, selection, own).assert_value(),
-            (root.path().join("asked"), Continue)
+        let restore = CheckpointRestore {
+            restore_workspace: false,
+            directory: root.path().join("answered"),
+            selection,
+        };
+        let source =
+            successor_conversations(restore, &root.path().join("restarted")).assert_value();
+        assert!(
+            restore_checkpoint_conversations(&source, None, &[])
+                .await
+                .is_none()
         );
     }
-    // A record that cannot be read is not taken for a missing one.
-    fs::write(root.path().join("third/conversation-origin.json"), "{").assert_value();
-    assert!(conversations("third", Latest, "fourth").is_err());
 }
 
 #[tokio::test]
@@ -1270,5 +1220,73 @@ async fn git_checkpoints_restore_mutable_inputs_without_staging_them() {
     assert_eq!(
         fs::read_to_string(inputs.join("data.csv")).unwrap(),
         "selected input edit"
+    );
+}
+
+#[tokio::test]
+async fn retained_checkpoint_resolution_restores_from_an_owner_without_a_current_catalog() {
+    let fixture = Fixture::new();
+    fixture
+        .store
+        .prepared_root(&crate::native_v2_runner::test_support::admitted())
+        .await
+        .assert_value();
+    let checkpoint = fixture.input_checkpoint("writer").await;
+    let missing = fixture
+        ._root
+        .path()
+        .join("failed-before-checkpoint-preparation");
+    let repository = fixture._root.path().join("repository");
+    for selection in [
+        CheckpointRestoreSelection::Root,
+        CheckpointRestoreSelection::Checkpoint {
+            checkpoint_id: checkpoint.checkpoint_id.clone(),
+        },
+    ] {
+        let selected = resolve_restore(
+            CheckpointRestore {
+                directory: missing.clone(),
+                restore_workspace: true,
+                selection,
+            },
+            &repository,
+        )
+        .assert_value();
+        assert_eq!(selected.directory, fixture.directory);
+        fs::write(fixture.workspace.join("source"), "current edit").assert_value();
+        restore(&selected, &fixture.workspace).await.assert_value();
+        assert_eq!(fixture.source(), "initial");
+        assert!(
+            !missing.exists(),
+            "resolution does not invent successor metadata"
+        );
+    }
+    // A successor's catalog is private storage. An ordinary directory can have another owner on
+    // Windows, which `write_atomic` refuses.
+    crate::execution::platform::private_directory(&missing).assert_value();
+    let mut storage: serde_json::Value =
+        catalog::read(&fixture.directory.join("storage.json")).assert_value();
+    storage["repository"] = json!(fixture._root.path().join("foreign-repository"));
+    catalog::write_atomic(&missing.join("storage.json"), &storage).assert_value();
+    let source = catalog::point_path(&fixture.directory, &checkpoint.checkpoint_id);
+    fs::create_dir(missing.join("points")).assert_value();
+    fs::copy(
+        &source,
+        catalog::point_path(&missing, &checkpoint.checkpoint_id),
+    )
+    .assert_value();
+    assert!(
+        resolve_restore(
+            CheckpointRestore {
+                directory: missing,
+                restore_workspace: false,
+                selection: CheckpointRestoreSelection::Checkpoint {
+                    checkpoint_id: checkpoint.checkpoint_id
+                },
+            },
+            &repository
+        )
+        .is_err(),
+        "a conflicting current catalog cannot select another repository"
     );
 }

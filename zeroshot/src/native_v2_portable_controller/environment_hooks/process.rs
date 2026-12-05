@@ -202,7 +202,7 @@ impl HookProcess {
     }
 }
 
-fn read_startup_status(path: &Path) -> io::Result<Option<u8>> {
+pub(super) fn read_startup_status(path: &Path) -> io::Result<Option<u8>> {
     let opened = std::fs::File::open(path);
     if opened
         .as_ref()

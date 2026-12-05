@@ -61,7 +61,8 @@ pub use contracts::{
     CapsuleAllocationRequest, CapsuleAllocationUnavailable, CapsuleAllocator, CapsuleCleanup,
     CapsulePreparation, PreparationProgress, CapsuleCleanupUnavailable, CapsuleDestroyed,
     PlatformRunReceipt, ControllerClaimUnavailable, ExclusiveControllerClaim,
-    RetainedAllocationRequest, RetainedAllocationUnavailable, RunSourceCredentials,
+    RetainedAllocationRequest, RetainedAllocationUnavailable, RetainedWorkspaceReservation,
+    RunSourceCredentials,
 };
 pub use crate::native_v2_supervisor::RunEnvironment;
 
