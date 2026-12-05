@@ -792,7 +792,8 @@ fn configure_workspace_checkpoints(
                 }
             })
             .with_root_capture_on_start(bootstrap.predecessor.is_none())
-            .with_conversation_restore(bootstrap.checkpoint.clone())
+            // Composition extracts this successor's conversations itself, exactly once.
+            .with_selected_entry(bootstrap.checkpoint.as_ref())
             .with_redactions(super::process::startup_redactions(bootstrap))
             .with_stop_request(prepared.stopping.clone()),
         ));

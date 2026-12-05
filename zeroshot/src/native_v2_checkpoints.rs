@@ -589,12 +589,20 @@ impl ResticCheckpointStore {
         self
     }
 
+    /// A successor that starts at a selected checkpoint re-enters that entry without a second
+    /// capture. Hosts that extract the selection's conversations themselves use only this.
+    #[must_use]
+    pub(crate) fn with_selected_entry(mut self, selection: Option<&CheckpointRestore>) -> Self {
+        if let Some(state) = Arc::get_mut(&mut self.state) {
+            state.get_mut().boundary = history::entry_boundary(selection, &self.repository);
+        }
+        self
+    }
+
+    /// The store extracts the selection's conversations when the supervisor initializes.
     #[must_use]
     pub fn with_conversation_restore(mut self, selection: Option<CheckpointRestore>) -> Self {
-        if let Some(state) = Arc::get_mut(&mut self.state) {
-            state.get_mut().boundary =
-                history::entry_boundary(selection.as_ref(), &self.repository);
-        }
+        self = self.with_selected_entry(selection.as_ref());
         self.conversation_restore = selection;
         self
     }
