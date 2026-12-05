@@ -10,7 +10,7 @@ use axum::{
     Json, Router,
 };
 use openengine_cluster_protocol::{
-    GraphSpec, RunProfile, RunProfileListRequest, RunProfileName, RunProfileScope,
+    GraphDiagnostic, GraphSpec, RunProfile, RunProfileListRequest, RunProfileName, RunProfileScope,
     RunProfileSelector, RunProfileSetRequest, RuntimePlan,
 };
 use serde::{Deserialize, Serialize};
@@ -86,6 +86,9 @@ fn router(state: UiState, target_history: bool) -> Router {
         .route("/ui/{*asset}", get(server::asset));
     let router = if target_history {
         router
+            .route("/native-v2/run-timeline", get(runs::list))
+            .route("/native-v2/run-timeline/{id}", get(runs::show))
+            .route("/native-v2/run-timeline/{id}/page", get(runs::history))
             .route(
                 server::TARGET_RUN_HISTORY_LIST_PATH,
                 get(runs::archive_list),
@@ -278,7 +281,7 @@ async fn save(
     match result {
         Ok(result) => envelope(result.profile),
         Err(ProfileSaveConflict::Workspace) => Err(workspace_changed()),
-        Err(ProfileSaveConflict::Revision) => Err(ApiError { status: StatusCode::CONFLICT, code:"profile_conflict", message:"This profile changed elsewhere, or the name is already taken. Reload it or save a copy with another name.".into() }),
+        Err(ProfileSaveConflict::Revision) => Err(ApiError { status: StatusCode::CONFLICT, code:"profile_conflict", message:"This profile changed elsewhere, or the name is already taken. Reload it or save a copy with another name.".into(), diagnostics: Vec::new() }),
     }
 }
 fn workspace_changed() -> ApiError {
@@ -286,6 +289,7 @@ fn workspace_changed() -> ApiError {
         status: StatusCode::CONFLICT,
         code: "workspace_changed",
         message: "This workspace changed. Reload before saving. Your draft is unchanged.".into(),
+        diagnostics: Vec::new(),
     }
 }
 fn harness_registry(state: &UiState) -> crate::harnesses::HarnessRegistry {
@@ -311,7 +315,7 @@ async fn admit(
         name.cloned(),
     )
     .await?;
-    workspace::validate_profile_with_harnesses(&graph, &runtime, &registry)
+    workspace::check_profile_with_harnesses(&graph, &runtime, &registry)
         .await
         .map_err(Into::into)
 }
@@ -347,6 +351,8 @@ struct ApiError {
     status: StatusCode,
     code: &'static str,
     message: String,
+    /// Every problem the graph check found. The message names only the first.
+    diagnostics: Vec<GraphDiagnostic>,
 }
 impl ApiError {
     fn invalid(message: String) -> Self {
@@ -354,6 +360,7 @@ impl ApiError {
             status: StatusCode::UNPROCESSABLE_ENTITY,
             code: "invalid_profile",
             message,
+            diagnostics: Vec::new(),
         }
     }
     fn internal(message: String) -> Self {
@@ -361,6 +368,7 @@ impl ApiError {
             status: StatusCode::INTERNAL_SERVER_ERROR,
             code: "profile_store_error",
             message,
+            diagnostics: Vec::new(),
         }
     }
 }
@@ -370,12 +378,33 @@ impl From<workspace::WorkspaceError> for ApiError {
             status: StatusCode::from_u16(error.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
             code: error.code,
             message: error.message,
+            diagnostics: Vec::new(),
         }
     }
 }
+impl From<workspace::ProfileRejection> for ApiError {
+    fn from(rejection: workspace::ProfileRejection) -> Self {
+        Self {
+            diagnostics: rejection.diagnostics,
+            ..rejection.error.into()
+        }
+    }
+}
+/// The most problems one refusal lists. The rest are counted in `omitted`.
+const LISTED_DIAGNOSTICS: usize = 50;
 impl IntoResponse for ApiError {
-    fn into_response(self) -> Response {
-        problem(self.status, self.code, &self.message)
+    fn into_response(mut self) -> Response {
+        if self.diagnostics.is_empty() {
+            return problem(self.status, self.code, &self.message);
+        }
+        let omitted = self.diagnostics.len().saturating_sub(LISTED_DIAGNOSTICS);
+        self.diagnostics.truncate(LISTED_DIAGNOSTICS);
+        let mut details = json!({"diagnostics": self.diagnostics});
+        if omitted > 0 {
+            details["omitted"] = json!(omitted);
+        }
+        let body = json!({"code": self.code, "message": self.message, "details": details});
+        (self.status, Json(body)).into_response()
     }
 }
 fn problem(status: StatusCode, code: &str, message: &str) -> Response {

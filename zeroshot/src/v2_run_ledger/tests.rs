@@ -851,6 +851,8 @@ async fn sqlite_rejects_unresolved_or_inconsistent_persisted_size_without_panick
     }
 }
 
+#[path = "tests/vector_reads.rs"]
+mod vector_reads;
 #[path = "tests/vectors.rs"]
 mod vector_tests;
 

@@ -1097,14 +1097,18 @@ class Run:
         part_id: str | None = None,
         from_checkpoint: str | None = None,
         restart: bool = False,
+        discard_workspace_changes: bool = False,
         operation_key: str | None = None,
     ) -> Run:
-        """Continue a suspension or restart a failed attempt, optionally replacing its runtime.
+        """Continue a suspension or recover a failed run, optionally replacing its runtime.
 
         Args:
             part_id: Resume only if this explicitly selected part is still current.
-            from_checkpoint: Restore this run-scoped checkpoint. Removed selections fail.
-            restart: Restore the original prepared root on hosted v2.
+            from_checkpoint: Continue from this run-scoped checkpoint's graph boundary.
+                Removed selections fail.
+            restart: Restart at the original graph entry.
+            discard_workspace_changes: Restore checkpoint files, or original prepared files
+                at the root. By default the current workspace is kept.
             operation_key: Required on hosted v2. Generate and retain it before calling resume.
                 Reuse with identical arguments after a lost reply; omission refuses before writing.
                 A new key intentionally starts a new recovery operation.
@@ -1141,7 +1145,7 @@ class Run:
             ),
             *(["--from-checkpoint", from_checkpoint] if from_checkpoint is not None else []),
             *(["--restart"] if restart else []),
-            *(["--api-default"] if not restart and from_checkpoint is None else []),
+            *(["--discard-workspace-changes"] if discard_workspace_changes else []),
             *(["--operation-key", operation_key] if operation_key is not None else []),
         ]
         with tempfile.TemporaryDirectory(prefix="zeroshot-resume-") as directory:

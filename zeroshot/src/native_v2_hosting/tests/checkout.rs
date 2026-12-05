@@ -2,6 +2,7 @@ mod context;
 mod conversations;
 mod delivery_recovery;
 mod file_workspaces;
+mod pending_restore;
 mod workspace_storage;
 
 use std::sync::Arc;
@@ -50,7 +51,7 @@ impl CheckoutFixture {
     ) -> Self {
         let repository = RepositoryFixture::new();
         let root = TestDirectory::new("checkout-recovery");
-        prepare_storage_root(&root.path().to_owned()).assert_value();
+        let storage_root = prepare_storage_root(&root.path().to_owned()).assert_value();
         let script = format!(
             r#"#!/bin/sh
 set -eu
@@ -73,7 +74,7 @@ exec /usr/bin/git "$@"
         let external = root.child("git-script.external");
         fs::create_dir(&external).assert_value();
         fs::write(external.join("keep"), "outside checkout").assert_value();
-        let mut config = capsule_config(root.path().to_owned());
+        let mut config = capsule_config(storage_root);
         config.git_program = program;
         config.workspace_storage = storage;
         let (output, diagnostic_receiver) = OperatorDiagnosticOutput::channel();
@@ -98,6 +99,16 @@ exec /usr/bin/git "$@"
             diagnostic_receiver,
             run_id: RunId::new("checkout-recovery"),
         }
+    }
+
+    fn restart_allocator(&mut self) {
+        self.allocator =
+            ProductionCapsuleAllocator::new(self.config.clone(), self.diagnostics.clone())
+                .assert_value()
+                .with_test_filesystem_and_source(
+                    self._repository.remote.clone(),
+                    portable_filesystem,
+                );
     }
 
     async fn allocate(&self) -> Result<AllocatedCapsule, CapsuleAllocationUnavailable> {
@@ -140,6 +151,7 @@ exec /usr/bin/git "$@"
         selection: CheckpointRestoreSelection,
     ) -> RetainedAllocationRequest<'a> {
         RetainedAllocationRequest {
+            restore_workspace: matches!(selection, CheckpointRestoreSelection::Checkpoint { .. }),
             git_credentials: None,
             commit_identity: None,
             commit_co_author: None,
@@ -460,6 +472,7 @@ async fn reconstructed_completed_successor_deletes_the_lineage_repository() {
             delivery_run_id: Some(fixture.run_id.clone()),
             resumed_from: Some(fixture.run_id.clone()),
             successor_run_id: None,
+            pending_restore: None,
         },
     )
     .assert_value();
@@ -723,6 +736,7 @@ async fn checkpoint_restore_survives_workspace_move_and_discard_removes_lineage_
     let resumed = fixture
         .allocator
         .allocate_from_retained(RetainedAllocationRequest {
+            restore_workspace: true,
             git_credentials: None,
             commit_identity: None,
             commit_co_author: None,
@@ -761,7 +775,10 @@ async fn checkpoint_restore_survives_workspace_move_and_discard_removes_lineage_
         .destroy_or_confirm_absent(RunRuntimeExit::Failed)
         .await
         .assert_value();
-    assert_eq!(fixture.checkpoints(&successor).await.checkpoints.len(), 1);
+    assert!(
+        fixture.checkpoints(&successor).await.checkpoints.is_empty(),
+        "re-entering the restored boundary reuses the checkpoint owned by its predecessor"
+    );
     assert!(
         fixture
             .allocator
@@ -1218,11 +1235,12 @@ async fn reserved_continuation_survives_restart_before_preparation_and_keeps_wor
     let successor = RunId::new("reserved-continuation");
     fixture
         .allocator
-        .reserve_retained_workspace(
-            &fixture.run_id,
-            &successor,
-            &CheckpointRestoreSelection::Continue,
-        )
+        .reserve_retained_workspace(crate::native_v2_platform::RetainedWorkspaceReservation {
+            source_run_id: &fixture.run_id,
+            run_id: &successor,
+            selection: &CheckpointRestoreSelection::Continue,
+            restore_workspace: false,
+        })
         .await
         .assert_value();
     fixture.assert_claimed_by(&successor).await;
@@ -1230,21 +1248,16 @@ async fn reserved_continuation_survives_restart_before_preparation_and_keeps_wor
     assert!(
         fixture
             .allocator
-            .reserve_retained_workspace(
-                &fixture.run_id,
-                &RunId::new("competing-continuation"),
-                &CheckpointRestoreSelection::Continue,
-            )
+            .reserve_retained_workspace(crate::native_v2_platform::RetainedWorkspaceReservation {
+                source_run_id: &fixture.run_id,
+                run_id: &RunId::new("competing-continuation"),
+                selection: &CheckpointRestoreSelection::Continue,
+                restore_workspace: false,
+            })
             .await
             .is_err()
     );
-    fixture.allocator =
-        ProductionCapsuleAllocator::new(fixture.config.clone(), fixture.diagnostics.clone())
-            .assert_value()
-            .with_test_filesystem_and_source(
-                fixture._repository.remote.clone(),
-                portable_filesystem,
-            );
+    fixture.restart_allocator();
     fixture.assert_claimed_by(&successor).await;
     let resumed = fixture
         .allocator
@@ -1308,13 +1321,7 @@ async fn suspended_workspace_survives_allocator_restart_and_continuation_restore
             .await
             .recoverable
     );
-    fixture.allocator =
-        ProductionCapsuleAllocator::new(fixture.config.clone(), fixture.diagnostics.clone())
-            .assert_value()
-            .with_test_filesystem_and_source(
-                fixture._repository.remote.clone(),
-                portable_filesystem,
-            );
+    fixture.restart_allocator();
     assert!(
         fixture
             .allocator

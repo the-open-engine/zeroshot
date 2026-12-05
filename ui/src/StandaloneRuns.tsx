@@ -1,4 +1,4 @@
-import { mergeRunPage, runMenuStatus, searchRunMenu } from './run-menu';
+import { mergeRunPage, runFilter, runMenuStatus, searchRunMenu, type RunFilter } from './run-menu';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, ChevronDown, ChevronRight, RefreshCw, Search } from 'lucide-react';
 import { AppHeader } from './AppHeader';
@@ -185,6 +185,7 @@ function StandaloneRunsContent({ services, bootstrap, viewScope }: StandaloneRun
               onChange={(event) => setQuery(event.target.value)}
             />
           </form>
+          {/* A chosen filter stays in view even when a search leaves it nothing to show. */}
           {(show !== 'all' || ((counts.failed > 0 || counts.active > 0) && counts.all > 1)) && (
             <div className="run-filter" role="group" aria-label="Show runs">
               {(['all', 'active', 'failed'] as const)
@@ -207,7 +208,15 @@ function StandaloneRunsContent({ services, bootstrap, viewScope }: StandaloneRun
               !loadingList &&
               !listError &&
               !filtered.length && (
-                <p className="run-empty">{query ? 'No matching runs' : 'No runs yet'}</p>
+                <p className="run-empty">
+                  {query
+                    ? 'No matching runs'
+                    : show === 'active'
+                      ? 'No active runs'
+                      : show === 'failed'
+                        ? 'No failed runs'
+                        : 'No runs yet'}
+                </p>
               )
             )}
             {filtered.map((item) => (
@@ -263,7 +272,7 @@ function StandaloneRunsContent({ services, bootstrap, viewScope }: StandaloneRun
           }
           source={source}
           onOpenRun={(run) => {
-            if (selection && (run.runId === selection.id || run.parts?.includes(selection.id))) {
+            if (selection) {
               const link = runLink(run.runId, selection.example);
               if (window.location.hash !== link) {
                 window.history.replaceState(null, '', link);
@@ -318,12 +327,4 @@ function RunListItem({
 /** Example runs link to examples; everything else to this workspace's own runs. */
 function runLink(id: string, example?: boolean): string {
   return `#runs/${example ? 'example' : 'local'}/${encodeURIComponent(id)}`;
-}
-
-type RunFilter = 'all' | 'active' | 'failed';
-
-/** Which of the list's filters a run falls under: failed, still going, or neither. */
-function runFilter(run: RunSummary): RunFilter {
-  if (run.terminal?.status === 'failed') return 'failed';
-  return run.terminal ? 'all' : 'active';
 }

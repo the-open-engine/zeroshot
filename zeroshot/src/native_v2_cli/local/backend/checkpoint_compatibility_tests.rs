@@ -6,6 +6,7 @@ use openengine_cluster_testkit::assertions::{AssertError, AssertValue};
 
 fn params(from: Option<RunResumeFrom>) -> openengine_cluster_protocol::RunResumeParams {
     openengine_cluster_protocol::RunResumeParams {
+        discard_workspace_changes: None,
         runtime: None,
         git_credentials: None,
         commit_identity: None,
@@ -365,14 +366,19 @@ async fn dead_controller_resume_retains_acknowledged_receipts_without_importing_
 
 /// Publishes a latest snapshot of `workspace` for the predecessor of [`params`].
 async fn publish_latest(root: &TestDirectory, backend: &LocalCliBackend, workspace: &Path) {
-    use crate::native_v2_supervisor::checkpoints::{RunCheckpointStore, fake_checkpoint_store};
-    let directory = checkpoint_directory(backend);
-    fake_checkpoint_store(
-        root.path(),
-        directory,
-        workspace.to_owned(),
-        Default::default(),
-    )
+    use crate::native_v2_supervisor::checkpoints::{
+        RunCheckpointStore, ResticCheckpointStore, ResticCheckpointStoreTestConfig,
+        restic::ResticProgram,
+    };
+    ResticCheckpointStore::with_program(ResticCheckpointStoreTestConfig {
+        directory: checkpoint_directory(backend),
+        repository: backend
+            .checkpoint_repository(&params(None).run_id)
+            .assert_value(),
+        workspace: workspace.to_owned(),
+        writers: Default::default(),
+        program: ResticProgram::fake(root.path()).assert_value(),
+    })
     .finish(&[])
     .await
     .assert_value();
@@ -396,59 +402,31 @@ async fn plain_resume_keeps_the_checkout_even_when_a_latest_snapshot_exists() {
     publish_latest(&root, &backend, &recovery.workspace).await;
     assert!(checkpoint_directory(&backend).join("latest.json").is_file());
 
-    for from in [None, Some(RunResumeFrom::Restart {})] {
-        assert!(
-            backend
-                .checkpoint_selection(&params(from.clone()), &recovery, false)
-                .assert_value()
-                .is_none()
-        );
-        // Consent without a selected checkpoint has nothing to replace.
-        let error = backend
-            .checkpoint_selection(&params(from), &recovery, true)
-            .assert_error();
-        assert!(
-            matches!(&error, NativeV2CliError::Usage(message)
-                if message.contains("--discard-workspace-changes requires --from-checkpoint")),
-            "{error}"
-        );
-    }
+    assert_kept_graph_selections(&backend, &recovery);
+    // A latest snapshot is not the original prepared root. Never substitute it.
+    assert!(
+        backend
+            .checkpoint_selection(&params(Some(RunResumeFrom::Restart {})), &recovery, true)
+            .is_err()
+    );
 }
 
 #[test]
-fn selected_checkpoint_requires_consent_before_it_is_pinned() {
+fn selected_checkpoint_is_pinned_independently_of_file_replacement() {
     let root = TestDirectory::new("lsc");
     let backend = backend(&root);
     let recovery = recovery(&root, true);
-
-    let error = backend
-        .checkpoint_selection(&params(selected_checkpoint()), &recovery, false)
-        .assert_error();
-    let NativeV2CliError::Usage(message) = &error else {
-        panic!("a rollback without consent must be a usage error: {error}");
-    };
-    for expected in [
-        "restoring checkpoint entry-1 discards this workspace's",
-        "untracked, and ignored files",
-        "and its index",
-        "attached HEAD",
-        "branches and commits are kept",
-        "zeroshot resume 0199f33f-3b44-7d21-9000-000000000001 --from-checkpoint entry-1 \
-         --discard-workspace-changes",
-    ] {
-        assert!(message.contains(expected), "{message}");
+    for discard in [false, true] {
+        let error = backend
+            .checkpoint_selection(&params(selected_checkpoint()), &recovery, discard)
+            .assert_error();
+        assert!(
+            error
+                .to_string()
+                .contains("workspace checkpoint is unavailable"),
+            "{error}"
+        );
     }
-    // A consented checkpoint is pinned before launch, so an unavailable one fails without a
-    // controller instead of falling back to the retained workspace.
-    let error = backend
-        .checkpoint_selection(&params(selected_checkpoint()), &recovery, true)
-        .assert_error();
-    assert!(
-        error
-            .to_string()
-            .contains("workspace checkpoint is unavailable"),
-        "{error}"
-    );
 }
 
 #[test]
@@ -507,6 +485,7 @@ async fn interrupted_latest_restore_completes_only_with_consent_and_its_pinned_s
     let request = params(None);
     // Earlier releases recorded this pending restore for a plain resume.
     let snapshot = pin(&CheckpointRestore {
+        restore_workspace: true,
         directory: checkpoint_directory(&backend),
         selection: CheckpointRestoreSelection::Latest,
     })
@@ -526,6 +505,7 @@ async fn interrupted_latest_restore_completes_only_with_consent_and_its_pinned_s
         .assert_value()
         .assert_value();
     assert_eq!(restore.selection, CheckpointRestoreSelection::Latest);
+    let pending = pending.assert_value();
     assert_eq!(pending.selection, CheckpointRestoreSelection::Latest);
     assert_eq!(pending.snapshot, snapshot);
     assert_eq!(pending.attempt, request.successor_run_id);
@@ -563,14 +543,7 @@ fn disabled_workspace_checkpoints_allow_restart_but_reject_snapshot_restore() {
     let root = TestDirectory::new("checkpoint-policy");
     let backend = backend(&root);
     let recovery = recovery(&root, false);
-    for from in [None, Some(RunResumeFrom::Restart {})] {
-        assert!(
-            backend
-                .checkpoint_selection(&params(from), &recovery, false)
-                .assert_value()
-                .is_none()
-        );
-    }
+    assert_kept_graph_selections(&backend, &recovery);
     for discard in [false, true] {
         let error = backend
             .checkpoint_selection(&params(selected_checkpoint()), &recovery, discard)
@@ -586,4 +559,20 @@ fn backend(root: &TestDirectory) -> LocalCliBackend {
         root.path().to_owned(),
         PathBuf::from("git"),
     )
+}
+
+fn assert_kept_graph_selections(backend: &LocalCliBackend, recovery: &LocalRecoveryDocument) {
+    assert!(
+        backend
+            .checkpoint_selection(&params(None), recovery, false)
+            .assert_value()
+            .is_none()
+    );
+    let (root, pending) = backend
+        .checkpoint_selection(&params(Some(RunResumeFrom::Restart {})), recovery, false)
+        .assert_value()
+        .assert_value();
+    assert_eq!(root.selection, CheckpointRestoreSelection::Root);
+    assert!(!root.restore_workspace);
+    assert!(pending.is_none());
 }

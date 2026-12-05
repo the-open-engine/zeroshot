@@ -62,13 +62,22 @@ async fn checkpoint_resume_checks_the_restored_certificate_once_before_agents_st
     } = checkpointed_run(&mut fixture).await;
     let checkpoint = checkpoint.as_str();
 
-    let plain = output(&fixture, &["resume", &run_id, "--restart"], &path).await;
-    assert!(
-        !plain.status.success()
-            && String::from_utf8_lossy(&plain.stderr).contains("tools/forge-ca.pem"),
-        "explicit restart must still check the retained workspace: {plain:?}"
-    );
-    assert_eq!(project_reads(&fixture), 1);
+    // Whatever graph entry it selects, a resume that keeps its files is checked by the CLI
+    // against the retained workspace, before a successor exists.
+    for kept in [
+        vec!["resume", run_id.as_str(), "--restart"],
+        vec!["resume", run_id.as_str()],
+        vec!["resume", run_id.as_str(), "--from-checkpoint", checkpoint],
+    ] {
+        let refused = output(&fixture, &kept, &path).await;
+        assert!(
+            !refused.status.success()
+                && String::from_utf8_lossy(&refused.stderr).contains("tools/forge-ca.pem"),
+            "{kept:?} must check the retained workspace: {refused:?}"
+        );
+        assert_eq!(project_reads(&fixture), 1);
+        assert_no_successor(&fixture, &run_id, &path).await;
+    }
 
     let arguments = [
         "resume",

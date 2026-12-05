@@ -514,10 +514,7 @@ where
             input_files
                 .materialize_file_inputs(
                     &bootstrap.delivery_run_id,
-                    bootstrap.checkpoint.is_none()
-                        && source.as_ref().is_none_or(|restore| {
-                            !matches!(restore.selection, CheckpointRestoreSelection::Continue)
-                        }),
+                    bootstrap.predecessor.is_none() && bootstrap.checkpoint.is_none(),
                 )
                 .map_err(PortableControllerError::Io)?;
         }
@@ -592,10 +589,8 @@ async fn seed_predecessor_history(
         .node_instance_floor
         .max(stored.snapshot.reserved_node_instance());
     let conversation_restore = if stored.snapshot.phase == crate::v2_run_ledger::RunPhase::Suspended
+        && bootstrap.checkpoint.is_none()
     {
-        if bootstrap.checkpoint.is_some() {
-            return Err(PortableControllerError::Bootstrap);
-        }
         runtime.execution_seed = match &bootstrap.request_resolution {
             Some(resolution) => {
                 crate::native_v2_supervisor::request_history(&stored.snapshot, resolution)
@@ -611,6 +606,7 @@ async fn seed_predecessor_history(
         }
         .map_err(crate::native_v2_platform::NativeV2PlatformError::from)?;
         CheckpointRestore {
+            restore_workspace: true,
             directory: root.join(predecessor.as_str()).join("checkpoints"),
             selection: CheckpointRestoreSelection::Continue,
         }
@@ -622,12 +618,13 @@ async fn seed_predecessor_history(
                 ..
             })
         ) {
-            runtime.execution_seed = crate::native_v2_supervisor::restart_history(&stored.snapshot);
+            runtime.execution_seed.clear();
         }
         bootstrap
             .checkpoint
             .clone()
             .unwrap_or_else(|| CheckpointRestore {
+                restore_workspace: true,
                 directory: root.join(predecessor.as_str()).join("checkpoints"),
                 selection: CheckpointRestoreSelection::Latest,
             })
@@ -672,6 +669,25 @@ async fn seed_predecessor_history(
     if let crate::v2_run_ledger::RunEvent::Vector { vector } = crate::v2_run_ledger::vector_event(
         &bootstrap.run_id,
         openengine_cluster_protocol::RunVectorContent::Continuation {
+            history_through: if stored.snapshot.phase == crate::v2_run_ledger::RunPhase::Suspended
+                && bootstrap.checkpoint.is_none()
+            {
+                None
+            } else if let Some(restore) = bootstrap
+                .checkpoint
+                .as_ref()
+                .filter(|restore| restore.selection.checkpoint_id().is_some())
+            {
+                Some(
+                    crate::native_v2_supervisor::checkpoints::checkpoint_history_through(restore)
+                        .map_err(|error| PortableControllerError::Restore(error.0))?,
+                )
+            } else {
+                Some(crate::native_v2_observability::lineage::part_cursor(
+                    &bootstrap.delivery_run_id,
+                    &crate::v2_run_ledger::initial_cursor(),
+                ))
+            },
             checkpoint_id: bootstrap
                 .checkpoint
                 .as_ref()
@@ -736,17 +752,25 @@ fn configure_workspace_checkpoints(
             ResticCheckpointStore, ResticCheckpointStoreRequest,
         };
 
-        let fallback = match &bootstrap.predecessor {
+        let predecessor = match &bootstrap.predecessor {
             Some(predecessor) => Some(
                 bootstrap
                     .storage
                     .parent()
                     .ok_or(PortableControllerError::DurableIdentity)?
-                    .join(predecessor.as_str())
-                    .join("checkpoints"),
+                    .join(predecessor.as_str()),
             ),
             None => None,
         };
+        let fallback = predecessor.as_ref().map(|part| part.join("checkpoints"));
+        // The first part to save the root captures it: the first part of the run, or a
+        // successor of parts that all ended before they saved one, so before any node ran.
+        let capture_root = crate::native_v2_supervisor::checkpoints::owe_prepared_root(
+            prepared.paths.storage(),
+            predecessor.as_deref(),
+            &bootstrap.checkpoint_repository,
+        )
+        .map_err(|error| PortableControllerError::Io(error.0))?;
         runtime.checkpoints = Some(Arc::new(
             ResticCheckpointStore::new_with_fallback(
                 ResticCheckpointStoreRequest {
@@ -775,6 +799,9 @@ fn configure_workspace_checkpoints(
                     Vec::new()
                 }
             })
+            .with_root_capture_on_start(capture_root)
+            // Composition extracts this successor's conversations itself, exactly once.
+            .with_selected_entry(bootstrap.checkpoint.as_ref())
             .with_redactions(super::process::startup_redactions(bootstrap))
             .with_stop_request(prepared.stopping.clone()),
         ));
@@ -799,11 +826,12 @@ async fn restore_execution_seed(
     use crate::native_v2_supervisor::checkpoints::{RestoreAttempt, RestoreOptions, restore_with};
     match &bootstrap.checkpoint {
         Some(selection) => {
-            if bootstrap
-                .submission
-                .workspace
-                .as_ref()
-                .is_some_and(|workspace| workspace.is_in_place())
+            if selection.restore_workspace
+                && bootstrap
+                    .submission
+                    .workspace
+                    .as_ref()
+                    .is_some_and(|workspace| workspace.is_in_place())
             {
                 return Err(PortableControllerError::Restore(std::io::Error::other(
                     "in-place workspaces cannot be restored; resume with the current folder contents",
@@ -826,33 +854,7 @@ async fn restore_execution_seed(
             .await
             .map_err(|error| PortableControllerError::Restore(error.0))
         }
-        None => {
-            if bootstrap.managed_restart {
-                if !bootstrap
-                    .submission
-                    .workspace
-                    .as_ref()
-                    .is_some_and(|workspace| !workspace.is_in_place())
-                {
-                    return Err(PortableControllerError::Bootstrap);
-                }
-                let state = bootstrap
-                    .storage
-                    .parent()
-                    .and_then(Path::parent)
-                    .ok_or(PortableControllerError::Bootstrap)?;
-                let files = crate::native_v2_cli::files::workspace_files(state)
-                    .map_err(|_| PortableControllerError::Bootstrap)?;
-                let origin = bootstrap.delivery_run_id.clone();
-                let workspace = bootstrap.workspace.clone();
-                // Hold both leases until an admitted replacement finishes, even if startup is
-                // cancelled. No background writer may outlive this preparation future.
-                files
-                    .restart(&origin, &workspace)
-                    .map_err(PortableControllerError::Restore)?;
-            }
-            Ok(Vec::new())
-        }
+        None => Ok(Vec::new()),
     }
 }
 

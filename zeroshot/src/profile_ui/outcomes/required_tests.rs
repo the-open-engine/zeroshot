@@ -269,3 +269,28 @@ fn invalid_required_dependency_selections_are_rejected_atomically() {
         assert_eq!(serde_json::to_value(graph).assert_value(), before);
     }
 }
+
+#[test]
+fn a_source_that_no_sequence_holds_directly_cannot_fail_in_place_and_stays_unhandled() {
+    // The stage has no failure handling of its own, and `left` is not a step of a sequence in
+    // it: no later step beside `left` could end the run on its error before `assemble` starts.
+    let repeated = json!({
+        "kind":"loop", "name":"rounds", "state":state(), "body":worker("left"),
+        "until":null, "maxIterations":2, "promotedStatePaths":[]
+    });
+    let routed = choose("gate", error("earlier"), worker("left"));
+    for (holder, kind) in [(repeated, "loop body"), (routed, "decision route")] {
+        let stage = seq("stage", vec![worker("earlier"), holder]);
+        let mut graph = graph(vec![stage, worker("assemble"), done("done")]);
+        let before = serde_json::to_value(&graph).assert_value();
+        let error = ensure(&mut graph).unwrap_err();
+        assert!(
+            error
+                .message
+                .contains("configure its existing outcome handling explicitly"),
+            "{kind}: {}",
+            error.message
+        );
+        assert_eq!(serde_json::to_value(graph).assert_value(), before, "{kind}");
+    }
+}

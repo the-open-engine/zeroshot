@@ -1,6 +1,6 @@
-//! An explicit local restart uses the checkout as it is now, so work done after a
-//! failure survives even though a latest snapshot exists. Restoring a selected checkpoint is an
-//! explicit rollback: without `--discard-workspace-changes` it is refused before anything changes.
+//! Local recovery uses the checkout as it is now, so work done after a failure survives a
+//! restart and a selected checkpoint alike. Only `--discard-workspace-changes` restores the
+//! selected checkpoint's files.
 
 use super::*;
 
@@ -41,47 +41,36 @@ async fn explicit_restart_keeps_the_work_done_after_a_failure() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn checkpoint_rollback_requires_consent_and_changes_nothing_without_it() {
+async fn checkpoint_selection_keeps_the_work_done_after_a_failure() {
     let fixture = LocalFixture::new();
     ignore_build_logs(&fixture);
-    let snapshot_index = git(&fixture.repository, &["ls-files", "--stage"]);
-    let failed = fixture.failed_run("Checkpoint rollback consent").await;
-    let checkpoint_id = fixture
-        .checkpoints(&failed)
-        .await
-        .iter()
-        .find(|checkpoint| checkpoint.assert_key("node") == "worker")
-        .assert_value_with("the failed run captured a worker checkpoint")
-        .assert_key("checkpointId")
-        .as_str()
-        .assert_value_with("checkpoint identity")
-        .to_owned();
+    let failed = fixture
+        .failed_run("Checkpoint selection keeps later work")
+        .await;
+    let checkpoint_id = worker_checkpoint(&fixture, &failed).await;
     let work = LaterWork::record(&fixture);
 
-    let refused = fixture
-        .output(
+    let resumed = fixture
+        .json(
             &["resume", &failed, "--from-checkpoint", &checkpoint_id],
             "finish",
         )
         .await;
-    let stderr = String::from_utf8_lossy(&refused.stderr);
-    let opt_in = format!(
-        "zeroshot resume {failed} --from-checkpoint {checkpoint_id} --discard-workspace-changes"
-    );
-    assert!(
-        !refused.status.success()
-            && refused.stdout.is_empty()
-            && stderr.contains(&opt_in)
-            && ["staged", "untracked", "ignored", "HEAD"]
-                .iter()
-                .all(|loss| stderr.contains(loss)),
-        "a rollback without consent must explain what it replaces and name {opt_in:?}\n\
-         stderr:\n{stderr}"
-    );
+    assert_eq!(resumed["runId"], failed);
+    let successor = resumed
+        .assert_key("currentPartId")
+        .as_str()
+        .assert_value_with("successor part identity")
+        .to_owned();
+    fixture.wait_succeeded(&successor, "finish").await;
+
     work.assert_kept(&fixture);
-    let status = fixture.json(&["status", &failed], "finish").await;
-    assert_eq!(status["currentPartId"], failed);
-    assert_eq!(status["workspaceRecovery"]["recoverable"], true);
+    let turns = fs::read_to_string(fixture.repository.join("local-session.args"))
+        .assert_value_with("local session arguments");
+    assert!(
+        turns.lines().any(|line| line == "mode=finish"),
+        "the successor did not run the selected worker again:\n{turns}"
+    );
     assert_eq!(
         fixture
             .json(&["list"], "finish")
@@ -91,8 +80,20 @@ async fn checkpoint_rollback_requires_consent_and_changes_nothing_without_it() {
             .assert_value_with("run list")
             .len(),
         1,
-        "a refused rollback created a run"
+        "selecting a checkpoint created another run"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn checkpoint_discard_restores_its_files_and_keeps_the_branch() {
+    let fixture = LocalFixture::new();
+    ignore_build_logs(&fixture);
+    let snapshot_index = git(&fixture.repository, &["ls-files", "--stage"]);
+    let failed = fixture
+        .failed_run("Checkpoint discard restores files")
+        .await;
+    let checkpoint_id = worker_checkpoint(&fixture, &failed).await;
+    let work = LaterWork::record(&fixture);
 
     let restored = fixture
         .json(
@@ -114,10 +115,7 @@ async fn checkpoint_rollback_requires_consent_and_changes_nothing_without_it() {
     fixture.wait_succeeded(&successor, "finish").await;
     let repository = &fixture.repository;
     for later in ["fix.txt", "staged.txt", "untracked.txt", IGNORED] {
-        assert!(
-            !repository.join(later).exists(),
-            "the rollback kept {later}"
-        );
+        assert!(!repository.join(later).exists(), "the discard kept {later}");
     }
     assert_eq!(
         fs::read_to_string(repository.join("seed.txt")).assert_value_with("restored seed"),
@@ -135,6 +133,19 @@ async fn checkpoint_rollback_requires_consent_and_changes_nothing_without_it() {
         git(repository, &["rev-parse", "refs/heads/feature/local"]),
         work.head
     );
+}
+
+async fn worker_checkpoint(fixture: &LocalFixture, run: &str) -> String {
+    fixture
+        .checkpoints(run)
+        .await
+        .iter()
+        .find(|checkpoint| checkpoint.assert_key("node") == "worker")
+        .assert_value_with("the failed run captured a worker checkpoint")
+        .assert_key("checkpointId")
+        .as_str()
+        .assert_value_with("checkpoint identity")
+        .to_owned()
 }
 
 fn ignore_build_logs(fixture: &LocalFixture) {

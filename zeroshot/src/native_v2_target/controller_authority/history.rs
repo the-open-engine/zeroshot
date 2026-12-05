@@ -136,21 +136,22 @@ impl TargetRunHistoryTransport {
         descriptor: &RunHistoryDescriptor,
         request: &RunHistoryRequest,
     ) -> Result<reqwest::Url, RunHistoryTransportError> {
+        validate_request_id(request)?;
         match request {
-            RunHistoryRequest::List { after } => {
-                if after.as_ref().is_some_and(|id| !is_canonical_uuid_v7(id)) {
+            RunHistoryRequest::List { after } => descriptor.list_url(after.as_ref()),
+            RunHistoryRequest::PartDetail { id } => descriptor.physical_detail_url(id),
+            RunHistoryRequest::Detail { id } => descriptor.detail_url(id),
+            RunHistoryRequest::TimelinePage { id, after } => {
+                if after
+                    .as_ref()
+                    .is_some_and(|cursor| !valid_run_cursor(cursor))
+                {
                     return Err(RunHistoryTransportError::incompatible());
                 }
-                descriptor.list_url(after.as_ref())
-            }
-            RunHistoryRequest::Detail { id } => {
-                if !is_canonical_uuid_v7(id) {
-                    return Err(RunHistoryTransportError::incompatible());
-                }
-                descriptor.detail_url(id)
+                descriptor.timeline_page_url(id, after.as_ref())
             }
             RunHistoryRequest::Page { id, after } => {
-                if !is_canonical_uuid_v7(id) || !valid_cursor(after) {
+                if !valid_cursor(after) {
                     return Err(RunHistoryTransportError::incompatible());
                 }
                 descriptor.page_url(id, after)
@@ -158,6 +159,27 @@ impl TargetRunHistoryTransport {
         }
         .map_err(incompatible)
     }
+}
+
+fn validate_request_id(request: &RunHistoryRequest) -> Result<(), RunHistoryTransportError> {
+    let id = match request {
+        RunHistoryRequest::List { after } => after.as_ref(),
+        RunHistoryRequest::PartDetail { id }
+        | RunHistoryRequest::Detail { id }
+        | RunHistoryRequest::Page { id, .. }
+        | RunHistoryRequest::TimelinePage { id, .. } => Some(id),
+    };
+    if id.is_some_and(|id| !is_canonical_uuid_v7(id)) {
+        return Err(RunHistoryTransportError::incompatible());
+    }
+    Ok(())
+}
+
+fn valid_run_cursor(cursor: &openengine_cluster_protocol::Cursor) -> bool {
+    let native = zeroshot_engine::native_v2_observability::history::parts::split_cursor(cursor)
+        .map(|(_, cursor)| cursor)
+        .unwrap_or_else(|| cursor.clone());
+    valid_cursor(&native)
 }
 
 fn valid_cursor(cursor: &openengine_cluster_protocol::Cursor) -> bool {
@@ -169,6 +191,10 @@ fn valid_cursor(cursor: &openengine_cluster_protocol::Cursor) -> bool {
 
 #[async_trait]
 impl RunHistoryTransport for TargetRunHistoryTransport {
+    async fn canonical(&self) -> Result<bool, RunHistoryTransportError> {
+        Ok(self.descriptor().await?.routes.canonical)
+    }
+
     async fn get(
         &self,
         request: RunHistoryRequest,
@@ -182,7 +208,11 @@ impl RunHistoryTransport for TargetRunHistoryTransport {
             .map_err(unavailable)?
             .header(ACCEPT, "application/json")
             .header(CACHE_CONTROL, "no-store");
-        if descriptor.routes.run_launch_names && matches!(request, RunHistoryRequest::Detail { .. })
+        if descriptor.routes.run_launch_names
+            && matches!(
+                request,
+                RunHistoryRequest::Detail { .. } | RunHistoryRequest::PartDetail { .. }
+            )
         {
             builder = builder.header(
                 openengine_cluster_protocol::RUN_LAUNCH_NAMES_HEADER,

@@ -38,10 +38,8 @@ impl fmt::Display for CheckpointId {
     }
 }
 
-/// A successor restarts a failed run where it started, or continues from a selected checkpoint or
-/// suspension. Checkpoint continuations, including suspended successors, restore captured
-/// node-instance provider conversations, and so does the restart of such a successor; the restart
-/// of a submitted run starts new ones. Suspended local/direct continuations retain workspace files.
+/// Select graph state independently of workspace files. Restart begins at the original graph
+/// entry; a checkpoint restores its exact saved prerequisites. Ordinary suspension continues.
 #[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, tag = "kind", rename_all = "snake_case")]
 pub enum RunResumeFrom {

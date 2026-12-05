@@ -449,3 +449,6 @@ mod wire_contract;
 
 #[path = "tests/cleanup.rs"]
 mod cleanup;
+
+#[path = "tests/history_reads.rs"]
+mod history_reads;

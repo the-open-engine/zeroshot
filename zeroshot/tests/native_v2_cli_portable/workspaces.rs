@@ -177,7 +177,7 @@ fn refused_managed_directory_preparation_releases_pins_before_controller_start()
 }
 
 #[test]
-fn managed_restart_restores_pinned_lane_before_executable_checks() {
+fn managed_restart_checks_the_retained_lane_before_launch() {
     for pinned in [true, false] {
         let fixture = Fixture::new().outside_workspace();
         runtime(&fixture, false);
@@ -190,39 +190,7 @@ fn managed_restart_restores_pinned_lane_before_executable_checks() {
             .push("FIXTURE_RECEIPTS".into());
         fixture.write("runtime.json", &plan);
         let tools = fixture.workspace.join("tools");
-        if pinned {
-            fs::create_dir(&tools).unwrap();
-            fs::copy(
-                fixture.root.path("bin space-é/harness.cjs"),
-                tools.join("harness.cjs"),
-            )
-            .unwrap();
-            let node = std::process::Command::new("node")
-                .args(["-p", "process.execPath"])
-                .output()
-                .unwrap();
-            success(&node);
-            let node = String::from_utf8(node.stdout).unwrap();
-            #[cfg(unix)]
-            openengine_cluster_testkit::fixture::write_executable(
-                &tools.join("codex"),
-                format!(
-                    "#!/bin/sh\nexec '{}' \"$(dirname \"$0\")/harness.cjs\" \"$@\"\n",
-                    node.trim().replace('\'', "'\\''")
-                ),
-                0o700,
-            )
-            .unwrap();
-            #[cfg(windows)]
-            fs::write(
-                tools.join("codex.cmd"),
-                format!(
-                    "@echo off\r\n\"{}\" \"%~dp0harness.cjs\" %*\r\n",
-                    node.trim()
-                ),
-            )
-            .unwrap();
-        }
+        prepare_retained_tools(&fixture, &tools, pinned);
         // Resolve only the selected tools folder, even on hosts with a real Codex installation.
         // Windows resolves executable paths before applying the child's working directory.
         let inherited_path = std::env::var_os("PATH").unwrap();
@@ -273,30 +241,21 @@ fn managed_restart_restores_pinned_lane_before_executable_checks() {
             .env("FIXTURE_RECEIPTS", &receipts)
             .output()
             .unwrap();
-        if pinned {
-            let successor = receipt(&resumed);
-            let completed = settled(&fixture, &successor, "finished");
-            assert_eq!(completed["status"]["terminalResult"]["status"], "succeeded");
-            assert_eq!(completed["workspace"], status["workspace"]);
-            assert!(fs::read(&receipts).unwrap().len() > before.len());
-            assert!(!copy.exists());
-        } else {
-            assert!(!resumed.status.success(), "{resumed:?}");
-            assert!(
-                String::from_utf8_lossy(&resumed.stderr)
-                    .contains("lane codex/openai needs the `codex` executable on PATH"),
-                "{resumed:?}"
-            );
-            assert!(!copy.join("uncheckpointed").exists());
-            assert_eq!(fs::read(&receipts).unwrap(), before);
-        }
+        assert!(!resumed.status.success(), "{resumed:?}");
+        assert!(
+            String::from_utf8_lossy(&resumed.stderr)
+                .contains("lane codex/openai needs the `codex` executable on PATH"),
+            "{resumed:?}"
+        );
+        assert!(copy.join("uncheckpointed").exists());
+        assert_eq!(fs::read(&receipts).unwrap(), before);
         assert_eq!(fs::read(fixture.workspace.join("seed")).unwrap(), b"seed");
     }
 }
 
 #[cfg(unix)]
 #[test]
-fn managed_copy_startup_executes_pinned_scripts_after_source_deletion_and_restart() {
+fn managed_copy_recovers_after_source_deletion_without_rerunning_startup() {
     for checkpoints in [false, true] {
         let fixture = Fixture::new().outside_workspace();
         runtime(&fixture, checkpoints);
@@ -337,10 +296,7 @@ fn managed_copy_startup_executes_pinned_scripts_after_source_deletion_and_restar
                 .unwrap(),
         );
         settled(&fixture, &successor, "finished");
-        assert_eq!(
-            fs::read(copy.join("startup-proof")).unwrap(),
-            b"pinned-script"
-        );
+        assert!(!copy.join("startup-proof").exists());
         assert!(input_objects(&fixture) > 0);
         let finished = receipt(
             &fixture
@@ -422,16 +378,27 @@ fn failed_managed_request_successor_keeps_files_matching_its_starting_history() 
         true
     );
     fs::write(fixture.workspace.join("seed"), b"upstream replacement").unwrap();
-    for mode in ["fail", "finish"] {
+    for (round, mode) in ["fail", "finish"].into_iter().enumerate() {
         let resumed = receipt(
             &fixture
                 .command(&["resume", &failed, "--restart"])
+                .env("FIXTURE_MODE", "finish")
+                .env("FIXTURE_RECEIPTS", &receipts)
+                .output()
+                .unwrap(),
+        );
+        let status = settled(&fixture, &resumed, "suspended");
+        assert_eq!(status["status"]["node"], "approval");
+        let answered = receipt(
+            &fixture
+                .command(&["answer", &resumed, "--input"])
+                .arg(fixture.root.path("answer.json"))
                 .env("FIXTURE_MODE", mode)
                 .env("FIXTURE_RECEIPTS", &receipts)
                 .output()
                 .unwrap(),
         );
-        let status = settled(&fixture, &resumed, "finished");
+        let status = settled(&fixture, &answered, "finished");
         if mode == "fail" {
             assert_eq!(
                 fs::read(copy.join("completed.txt")).unwrap(),
@@ -450,9 +417,9 @@ fn failed_managed_request_successor_keeps_files_matching_its_starting_history() 
                 .lines()
                 .filter(|line| *line == "completed")
                 .count(),
-            1
+            round + 2
         );
-        failed = resumed;
+        failed = answered;
     }
     assert!(!fixture.workspace.join("completed.txt").exists());
     assert_eq!(
@@ -577,8 +544,8 @@ fn managed_local_restart_reuses_pinned_root_and_only_disposes_the_copy() {
         status["workspace"]["localDirectory"],
         copy.to_str().unwrap()
     );
-    assert_eq!(fs::read(copy.join("seed")).unwrap(), b"seed");
-    assert!(!copy.join("extra").exists());
+    assert_eq!(fs::read(copy.join("seed")).unwrap(), b"worker edit");
+    assert!(copy.join("extra").exists());
     assert_eq!(
         fs::read(fixture.workspace.join("seed")).unwrap(),
         b"new upstream bytes"
@@ -1364,24 +1331,13 @@ fn failed_workspace_resume_keeps_latest_checkpoint_and_in_place_authority() {
         fs::write(workspace.join("seed"), b"later workspace edit").unwrap();
         fs::write(workspace.join("later"), b"untouched until consent").unwrap();
         let checkpoints = fixture.json(&["checkpoints", &id]);
-        let refused = fixture.command(&["resume", &id]).output().unwrap();
-        assert!(!refused.status.success());
-        let diagnostic = String::from_utf8_lossy(&refused.stderr);
         if managed {
-            let latest = checkpoints["checkpoints"]
-                .as_array()
-                .unwrap()
-                .last()
-                .unwrap();
-            assert!(
-                diagnostic.contains(latest["checkpointId"].as_str().unwrap()),
-                "{diagnostic}"
-            );
-            assert!(
-                diagnostic.contains("--discard-workspace-changes"),
-                "{diagnostic}"
-            );
+            assert!(!checkpoints["checkpoints"].as_array().unwrap().is_empty());
         } else {
+            let refused = fixture.command(&["resume", &id]).output().unwrap();
+            assert!(!refused.status.success());
+            let diagnostic = String::from_utf8_lossy(&refused.stderr);
+
             assert!(checkpoints["checkpoints"].as_array().unwrap().is_empty());
             assert!(diagnostic.contains("no entry checkpoints"), "{diagnostic}");
             assert!(diagnostic.contains("--restart"), "{diagnostic}");
@@ -1409,16 +1365,11 @@ fn failed_workspace_resume_keeps_latest_checkpoint_and_in_place_authority() {
         );
         assert!(workspace.join("later").exists());
         assert_eq!(fixture.json(&["status", &id])["currentPartId"], id);
-        let option = if managed {
-            "--discard-workspace-changes"
-        } else {
-            "--restart"
-        };
-        let resumed = fixture
-            .command(&["resume", &id, option])
-            .env("FIXTURE_MODE", "finish")
-            .output()
-            .unwrap();
+        let mut command = fixture.command(&["resume", &id]);
+        if !managed {
+            command.arg("--restart");
+        }
+        let resumed = command.env("FIXTURE_MODE", "finish").output().unwrap();
         let part = receipt(&resumed);
         let done = settled(&fixture, &part, "finished");
         assert_eq!(
@@ -1444,7 +1395,7 @@ fn failed_workspace_resume_keeps_latest_checkpoint_and_in_place_authority() {
                     .output()
                     .unwrap(),
             );
-            assert_eq!(fs::read(downloaded).unwrap(), b"seed");
+            assert_eq!(fs::read(downloaded).unwrap(), b"later workspace edit");
         } else {
             assert_eq!(artifact["kind"], "local");
             assert_eq!(
@@ -1453,5 +1404,41 @@ fn failed_workspace_resume_keeps_latest_checkpoint_and_in_place_authority() {
             );
             assert!(workspace.join("later").exists());
         }
+    }
+}
+
+fn prepare_retained_tools(fixture: &Fixture, tools: &Path, pinned: bool) {
+    if pinned {
+        fs::create_dir(tools).unwrap();
+        fs::copy(
+            fixture.root.path("bin space-é/harness.cjs"),
+            tools.join("harness.cjs"),
+        )
+        .unwrap();
+        let node = std::process::Command::new("node")
+            .args(["-p", "process.execPath"])
+            .output()
+            .unwrap();
+        success(&node);
+        let node = String::from_utf8(node.stdout).unwrap();
+        #[cfg(unix)]
+        openengine_cluster_testkit::fixture::write_executable(
+            &tools.join("codex"),
+            format!(
+                "#!/bin/sh\nexec '{}' \"$(dirname \"$0\")/harness.cjs\" \"$@\"\n",
+                node.trim().replace('\'', "'\\''")
+            ),
+            0o700,
+        )
+        .unwrap();
+        #[cfg(windows)]
+        fs::write(
+            tools.join("codex.cmd"),
+            format!(
+                "@echo off\r\n\"{}\" \"%~dp0harness.cjs\" %*\r\n",
+                node.trim()
+            ),
+        )
+        .unwrap();
     }
 }

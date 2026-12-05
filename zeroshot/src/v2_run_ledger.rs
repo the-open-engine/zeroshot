@@ -657,6 +657,15 @@ pub trait RunLedger: Send + Sync {
         id: &openengine_cluster_protocol::VectorId,
     ) -> Result<Cursor, RunLedgerError>;
 
+    /// The first continuation authored by this part, excluding inherited receipts.
+    /// Durable adapters index this immutable receipt independently of vector pagination.
+    async fn owned_continuation(
+        &self,
+        run_id: &RunId,
+    ) -> Result<Option<openengine_cluster_protocol::RunVector>, RunLedgerError> {
+        vectors::read_owned_continuation(self, run_id).await
+    }
+
     /// Bounded steering-record reads. Storage adapters should seek their steering index;
     /// the default preserves compatibility with existing ledger implementations.
     async fn steering_events(

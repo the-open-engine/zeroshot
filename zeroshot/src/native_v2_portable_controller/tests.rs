@@ -32,6 +32,8 @@ mod delivery_cleanup;
 mod primary_restart;
 
 static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(1);
+// Coverage runs these fixtures with the real Restic sidecar.
+const CHECKPOINT_RUN_TIMEOUT: Duration = Duration::from_secs(30);
 
 struct TestDirectory(PathBuf);
 
@@ -181,7 +183,6 @@ pub(super) fn bootstrap(
     )
     .assert_value_with("exact empty environment");
     PortableControllerBootstrap {
-        managed_restart: false,
         predecessor: None,
         request_resolution: None,
         delivery_receipt: None,
@@ -212,7 +213,7 @@ async fn wait_terminal(
     client: &ClusterClient<&PortableControllerTransport>,
     run_id: &RunId,
 ) -> TerminalResult {
-    tokio::time::timeout(Duration::from_secs(2), async {
+    tokio::time::timeout(CHECKPOINT_RUN_TIMEOUT, async {
         loop {
             let status = client
                 .run_status(RunStatusParams::new(run_id.clone()))
@@ -624,7 +625,7 @@ async fn local_portable_controller_admits_contributed_runtime_without_native_pro
     )
     .await
     .assert_value();
-    tokio::time::timeout(Duration::from_secs(2), async {
+    tokio::time::timeout(CHECKPOINT_RUN_TIMEOUT, async {
         loop {
             let status = controller
                 .inner

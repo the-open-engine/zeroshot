@@ -36,6 +36,11 @@ CREATE TABLE IF NOT EXISTS v2_run_events (
 CREATE INDEX IF NOT EXISTS v2_run_vector_ids
     ON v2_run_events (run_id, json_extract(event_json, '$.vector.id'), sequence)
     WHERE json_extract(event_json, '$.kind') = 'vector';
+CREATE INDEX IF NOT EXISTS v2_run_continuations
+    ON v2_run_events (run_id, sequence)
+    WHERE json_extract(event_json, '$.kind') = 'vector'
+        AND json_extract(event_json, '$.vector.kind') = 'continuation'
+        AND json_extract(event_json, '$.vector.runId') = run_id;
 CREATE INDEX IF NOT EXISTS v2_run_steering
     ON v2_run_events (run_id, sequence)
     WHERE json_extract(event_json, '$.kind') = 'vector'
@@ -52,6 +57,8 @@ const VECTOR_CURSOR_QUERY: &str = "SELECT sequence FROM v2_run_events
 const HAS_RECORDED_AT_QUERY: &str =
     "SELECT COUNT(*) FROM pragma_table_info('v2_run_events') WHERE name = 'recorded_at_ms'";
 
+#[path = "sqlite/continuation.rs"]
+mod continuation;
 #[path = "sqlite/readonly.rs"]
 mod readonly;
 #[path = "sqlite/steering.rs"]
@@ -338,6 +345,15 @@ impl RunLedger for SqliteRunLedger {
             }
         })
         .await
+    }
+
+    async fn owned_continuation(
+        &self,
+        run_id: &RunId,
+    ) -> Result<Option<openengine_cluster_protocol::RunVector>, RunLedgerError> {
+        let run_id = run_id.clone();
+        self.with_connection(move |connection| continuation::read(connection, &run_id))
+            .await
     }
 
     async fn snapshot_and_tail(

@@ -1052,7 +1052,6 @@ def test_suspension_continuation_and_vector_target_arguments(
             *route,
             *(["--forward-gh-token"] if forward else []),
             *(["--api-require-operation-key"] if target_kind == "hosted" else []),
-            "--api-default",
         ] in args
         assert [
             "vectors",

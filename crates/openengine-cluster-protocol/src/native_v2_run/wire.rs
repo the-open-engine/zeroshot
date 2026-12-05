@@ -297,6 +297,10 @@ pub struct RunSubmitResult {
 #[derive(Clone, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunResumeParams {
+    /// Keep the exact current workspace unless explicitly true. Sent only with the
+    /// openengine.workspace-preservation/v1 discovery capability.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discard_workspace_changes: Option<bool>,
     /// Complete successor runtime replacement. Omission retains the saved runtime.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime: Option<super::RunResumeRuntime>,
@@ -305,7 +309,7 @@ pub struct RunResumeParams {
     pub part_id: RunId,
     #[serde(rename = "successorPartId")]
     pub successor_run_id: RunId,
-    /// Omission preserves restarting from the latest retained workspace.
+    /// Omission continues a suspension or restarts the graph, keeping current files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<super::RunResumeFrom>,
     /// Fresh static connection values for the successor attempt.
@@ -343,7 +347,8 @@ impl RunResumeParams {
 
     /// A same-part answer has no successor to receive replacement configuration or credentials.
     pub fn has_successor_configuration(&self) -> bool {
-        self.runtime.is_some()
+        self.discard_workspace_changes == Some(true)
+            || self.runtime.is_some()
             || !self.connections.is_empty()
             || self.connection_resolver.is_some()
             || self.github_token.is_some()

@@ -1256,3 +1256,11 @@ pub(super) async fn execute_with_environment(
     )
     .await
 }
+
+pub(in crate::native_v2_cli) fn future_wait_status() -> openengine_cluster_protocol::RunStatus {
+    serde_json::from_value(json!({
+        "phase":"suspended", "reason":"wait", "node":"approval", "createdAt":1000,
+        "wait":{"dueAt":openengine_cluster_protocol::MAX_SAFE_GENERATION}
+    }))
+    .assert_value()
+}

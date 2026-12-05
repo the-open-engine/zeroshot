@@ -274,6 +274,13 @@ pub trait TargetControlAuthority: Send + Sync {
     ) -> Result<Stack, TargetAuthorityError> {
         stack_unavailable()
     }
+    async fn workspace_preservation(
+        &self,
+        _target: &TargetRecord,
+    ) -> Result<bool, TargetAuthorityError> {
+        Ok(false)
+    }
+
     async fn hosted_recovery_version(
         &self,
         _target: &TargetRecord,

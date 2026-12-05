@@ -6,7 +6,8 @@ import { createServer } from 'vite';
 import { fileURLToPath } from 'node:url';
 import type { Document, GraphNode } from './domain';
 import { freshGuard, newGuardKind } from './guards';
-import { loopStopCandidates } from './loop-stop';
+import { chosenStop, limitFails, loopStopCandidates, stopChoices, withStop } from './loop-stop';
+import { LoopStopField } from './LoopStopField';
 
 const verifier = (name: string): GraphNode => ({
   kind: 'verifier',
@@ -150,4 +151,149 @@ test('UntilEditor preserves invalid authored references for repair, seeds eligib
   } finally {
     await server.close();
   }
+});
+
+test('a loop stops on any outcome a step inside returns, and keeps its watch for failures', () => {
+  const failed = (name: string) => ({
+    kind: 'in',
+    value: { name, source: 'error', field: null },
+    labels: ['crash', 'malformed', 'refusal', 'timeout'],
+  });
+  const body = {
+    kind: 'seq',
+    name: 'round',
+    children: [
+      { kind: 'step', name: 'gather' },
+      { kind: 'verifier', name: 'judge', signals: { status: ['sure', 'need_more'] } },
+    ],
+  };
+  const plain: GraphNode = { kind: 'loop', name: 'dig', maxIterations: 3, body, until: null };
+  const sure = { node: 'judge', field: 'status', label: 'sure' };
+  assert.deepEqual(stopChoices(plain), [
+    sure,
+    { node: 'judge', field: 'status', label: 'need_more' },
+  ]);
+  assert.equal(chosenStop(plain), undefined);
+  const stopsOnSure = {
+    kind: 'in',
+    value: { name: 'judge', source: 'signal', field: 'status' },
+    labels: ['sure'],
+  };
+  assert.deepEqual(withStop(plain, sure), stopsOnSure);
+  assert.deepEqual(chosenStop({ ...plain, until: stopsOnSure }), sure);
+  assert.equal(withStop({ ...plain, until: stopsOnSure }), null);
+
+  // The editor's own watch for failing steps is not the author's choice, and outlives it.
+  const watch = { kind: 'any', guards: [failed('gather'), failed('judge')] };
+  const watched = { ...plain, until: watch };
+  assert.equal(chosenStop(watched), undefined);
+  const both = withStop(watched, sure);
+  assert.deepEqual(both, { kind: 'any', guards: [stopsOnSure, failed('gather'), failed('judge')] });
+  assert.deepEqual(chosenStop({ ...plain, until: both }), sure);
+  assert.deepEqual(withStop({ ...plain, until: both }), watch);
+  assert.deepEqual(withStop({ ...plain, until: failed('gather') }), failed('gather'));
+
+  // Anything else an author wrote is shown as theirs and not rewritten by reading it.
+  const custom = { kind: 'all', guards: [stopsOnSure, { kind: 'not', guard: failed('gather') }] };
+  assert.equal(chosenStop({ ...plain, until: custom }), 'custom');
+
+  const render = (loop: GraphNode) =>
+    renderToStaticMarkup(
+      createElement(LoopStopField, {
+        loop,
+        root: { kind: 'seq', name: 'run', children: [loop] },
+        onChange: () => {},
+      })
+    );
+  assert.match(render(plain), /Never: run every round.*Judge · status is sure.*need_more/s);
+  assert.match(
+    render({ ...plain, until: both }),
+    /<option value="[^"]*" selected="">Judge · status is sure/
+  );
+  assert.match(render({ ...plain, until: custom }), /selected="">On a custom condition/);
+  // Nothing inside decides anything yet: the control says how to get there, with no reviewer.
+  const undecided = { ...plain, body: { kind: 'step', name: 'gather' } };
+  assert.match(render(undecided), /disabled=""/);
+  assert.match(render(undecided), /Only a read-only step returns one/);
+  assert.doesNotMatch(render(undecided), /review/i);
+  const silent = { ...plain, body: { kind: 'verifier', name: 'judge', signals: {} } };
+  assert.match(render(silent), /Open Judge and use &quot;Add outcome&quot;/);
+
+  // A loop that a path inside can complete does end sooner, and says so instead of "never".
+  const leaves = {
+    ...plain,
+    body: {
+      kind: 'seq',
+      name: 'round',
+      children: [...body.children, { kind: 'succeed', name: 'ok' }],
+    },
+  };
+  assert.match(render(leaves), /selected="">When a path inside completes the run/);
+  assert.doesNotMatch(render(leaves), /Never: run every round/);
+
+  // Where running out of rounds fails the run, "never" is not offered beside a chosen outcome.
+  const strict: GraphNode = { ...plain, until: stopsOnSure };
+  const root: GraphNode = {
+    kind: 'seq',
+    name: 'run',
+    children: [
+      strict,
+      {
+        kind: 'choice',
+        name: 'after',
+        branches: [
+          {
+            when: {
+              kind: 'in',
+              value: { name: 'dig', source: 'group', field: 'terminated' },
+              labels: ['exhausted'],
+            },
+            node: { kind: 'fail', name: 'gave_up', reason: 'gave_up' },
+          },
+        ],
+        otherwise: { kind: 'succeed', name: 'done' },
+      },
+    ],
+  };
+  assert.equal(limitFails(root, strict), true);
+  assert.equal(limitFails({ kind: 'seq', name: 'run', children: [strict] }, strict), false);
+  const markup = renderToStaticMarkup(
+    createElement(LoopStopField, { loop: strict, root, onChange: () => {} })
+  );
+  assert.doesNotMatch(markup, /Never: run every round/);
+  assert.match(markup, /If the rounds run out first, the run fails/);
+
+  // A negated test reads the other way round: failing unless the rounds ran out leaves "never"
+  // as the way to avoid it, and failing unless the loop stopped early does fail at the limit.
+  const after = (root.children as GraphNode[])[1];
+  const unless = (label: string): GraphNode => ({
+    ...root,
+    children: [
+      strict,
+      {
+        ...after,
+        branches: [
+          {
+            when: {
+              kind: 'not',
+              guard: {
+                kind: 'in',
+                value: { name: 'dig', source: 'group', field: 'terminated' },
+                labels: [label],
+              },
+            },
+            node: { kind: 'fail', name: 'gave_up', reason: 'gave_up' },
+          },
+        ],
+      },
+    ],
+  });
+  assert.equal(limitFails(unless('exhausted'), strict), false);
+  assert.equal(limitFails(unless('converged'), strict), true);
+  assert.match(
+    renderToStaticMarkup(
+      createElement(LoopStopField, { loop: strict, root: unless('exhausted'), onChange: () => {} })
+    ),
+    /Never: run every round/
+  );
 });
