@@ -1135,42 +1135,60 @@ test('a retry in a later part stays in the round its step started in', () => {
   ]);
 });
 
-test('a part read on its own keeps a retried step with the work that part did', () => {
-  const doc = document(seq('run', loop('rounds', step('lint'), step('build'), step('deploy'))));
-  const lint = ref('lint', '1', 'lint');
-  const [crashed, again] = ['2', '3'].map((execution) => ref('build', execution, 'build'));
-  const deploy = ref('deploy', '4', 'deploy');
-  // Only the part that continued the run is on view. What it took over is there as copies, which
-  // come before the part's own record of its rounds.
+test('a part read on its own keeps a retried step with the group it ran in', () => {
+  const doc = document(
+    seq('run', loop('rounds', par('checks', step('build'), step('test')), step('deploy')))
+  );
+  const build = ['1', '4'].map((execution) => ref('build', execution, execution));
+  const again = ref('build', '6', '4');
+  const tests = ['2', '5'].map((execution) => ref('test', execution, execution));
+  const deploy = ['3', '7'].map((execution) => ref('deploy', execution, execution));
+  // Only the part that continued the run is on view. What it took over is there as copies, in
+  // the order the engine writes them: after the continuation, before the part's own work and
+  // before its own record of the round and the group.
   const history = inPart(
     'next',
     0,
-    carried(lint, 1, { status: 'verified' }),
-    carried(crashed, 1, crash),
     continued('first'),
+    carried(build[0], 1, { status: 'verified' }),
+    carried(tests[0], 1, { status: 'verified' }),
+    carried(deploy[0], 1, { status: 'verified' }),
+    carried(build[1], 1, crash),
+    carried(tests[1], 1, { status: 'verified' }),
     start(again, 2),
     complete(again),
-    start(deploy),
-    complete(deploy)
+    start(deploy[1]),
+    complete(deploy[1])
   );
-  const control = [
-    {
-      partId: 'next',
-      cursor: 'next@v2:3',
-      node: 'rounds_body',
-      mapIndices: [],
-      visitId: JSON.stringify(['rounds_body', [], [2]]),
-      state: 'entered' as const,
-    },
-  ];
+  const control = ['rounds_body', 'checks'].map((node) => ({
+    partId: 'next',
+    cursor: 'next@v2:7',
+    node,
+    mapIndices: [],
+    visitId: JSON.stringify([node, [], [2]]),
+    state: 'entered' as const,
+  }));
   const { invocations, handoffs, allControls } = projectHistory(
     doc,
     history,
     history.length - 1,
     control
   );
-  assert.deepEqual(roundsOf(projectStory(doc, invocations, handoffs, undefined, allControls)), [
-    [1, ['Lint 1']],
-    [2, ['Build 1,2', 'Deploy 1']],
+  const work = projectStory(doc, invocations, handoffs, undefined, allControls).flatMap((entry) =>
+    entry.kind === 'work'
+      ? [
+          entry.steps.map(
+            (step) => `${step.label} ${step.attempts.map((attempt) => attempt.attempt).join(',')}`
+          ),
+        ]
+      : []
+  );
+  // The retried build stays beside the test it ran next to, although only its retry is this
+  // part's own work.
+  assert.deepEqual(work, [
+    ['Build 1', 'Test 1'],
+    ['Deploy 1'],
+    ['Build 1,2', 'Test 1'],
+    ['Deploy 1'],
   ]);
 });

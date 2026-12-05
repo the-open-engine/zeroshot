@@ -334,8 +334,7 @@ function collectAttempts(
   return [...executions.values()]
     .map((attempts): Execution => {
       // The step stays where its first attempt ran; how it stands is its newest part's last attempt.
-      // A copy carried over from a part that is not on view is not where it ran.
-      const first = attempts.find((attempt) => !attempt.imported) ?? attempts[0];
+      const first = attempts[0];
       const newest = attempts.filter((attempt) => attempt.partId === attempts.at(-1)!.partId);
       const latest = newest.reduce((a, b) => (b.attempt >= a.attempt ? b : a));
       const ancestors = pathTo(document.graph.root, latest.node).slice(0, -1);

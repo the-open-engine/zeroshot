@@ -170,5 +170,17 @@ test('inside a group an earlier step is readable once a decision ends the run on
   assert.equal(check(failed('drafter')), undefined);
   // A decision about another step, or one that fails the run second, does not say it.
   assert.equal(check(failed('someone_else')), 'map');
+  // Nor does one about a neighbour of the draft in the same stage: the draft can still fail.
+  const aside = { ...drafter, name: 'aside', worker: 'agent.aside@1' } as GraphNode;
+  const staged = (when: unknown) => {
+    check(when);
+    body.children = [
+      { kind: 'seq', name: 'stage', children: [drafter, aside] } as GraphNode,
+      (body.children as GraphNode[])[1],
+    ];
+    return unavailableSource(document, sender, reply);
+  };
+  assert.equal(staged(failed('aside')), 'map');
+  assert.equal(staged({ kind: 'any', guards: [failed('aside'), failed('drafter')] }), undefined);
   assert.equal(check(failed('drafter'), { kind: 'seq', name: 'first', children: [] }), 'map');
 });

@@ -69,17 +69,31 @@ function requiresFailure(guard: any, depth = 0): boolean {
   return ['error', 'group'].includes(guard.value?.source);
 }
 
-/** Whether a condition asks about nothing but `node`'s outcomes, so that they alone settle it. */
-function asksOnly(guard: any, node: string, depth = 0): boolean {
-  if (!guard || typeof guard !== 'object' || depth > 64) return false;
-  if (guard.kind === 'not') return asksOnly(guard.guard, node, depth + 1);
-  if (guard.kind === 'all' || guard.kind === 'any')
-    return (
-      Array.isArray(guard.guards) &&
-      guard.guards.length > 0 &&
-      guard.guards.every((inner: unknown) => asksOnly(inner, node, depth + 1))
+/**
+ * What `node`'s outcomes alone make of a condition: true or false where nothing another step
+ * returns can change it, `undefined` otherwise. One part that holds opens an `any`, one that
+ * fails shuts an `all`, whatever their other parts ask for.
+ */
+function settles(guard: any, node: string, outcomes: Outcomes, depth = 0): boolean | undefined {
+  if (!guard || typeof guard !== 'object' || depth > 64) return undefined;
+  if (guard.kind === 'not') {
+    const inner = settles(guard.guard, node, outcomes, depth + 1);
+    return inner === undefined ? undefined : !inner;
+  }
+  if (guard.kind === 'all' || guard.kind === 'any') {
+    const parts: (boolean | undefined)[] = (Array.isArray(guard.guards) ? guard.guards : []).map(
+      (inner: unknown) => settles(inner, node, outcomes, depth + 1)
     );
-  return guard.kind === 'in' && guard.value?.source === 'signal' && guard.value.name === node;
+    const enough = guard.kind === 'any';
+    if (parts.includes(enough)) return enough;
+    return parts.length > 0 && parts.every((part) => part === !enough) ? !enough : undefined;
+  }
+  if (guard.kind !== 'in' || guard.value?.source !== 'signal' || guard.value.name !== node)
+    return undefined;
+  const value = outcomes[guard.value.field];
+  return typeof value === 'string' && Array.isArray(guard.labels)
+    ? guard.labels.includes(value)
+    : undefined;
 }
 
 function ways(choice: GraphNode, node: string, outcomes: Outcomes): Way[] {
@@ -97,7 +111,7 @@ function ways(choice: GraphNode, node: string, outcomes: Outcomes): Way[] {
     // A decision takes the first way whose condition holds. Where this step's outcomes alone
     // open one, they open none of the ways after it, whatever those ask for.
     const met = taken && asked !== undefined ? false : asked;
-    taken ||= !!asked && asksOnly(branch?.when, node);
+    taken ||= settles(branch?.when, node, outcomes) === true;
     return { ends, met };
   });
 }

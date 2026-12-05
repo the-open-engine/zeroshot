@@ -36,12 +36,12 @@ function enclosingMap(document: Document, node: GraphNode): GraphNode | undefine
     .find((ancestor) => ancestor.kind === 'map');
 }
 
-/** Whether a condition tests a failure of one of these steps. */
-function testsFailure(guard: any, steps: ReadonlySet<string>, depth = 0): boolean {
+/** Whether a condition tests a failure of this step. */
+function testsFailure(guard: any, step: string, depth = 0): boolean {
   if (!guard || typeof guard !== 'object' || depth > 64) return false;
-  if (guard.value?.source === 'error' && steps.has(guard.value.name)) return true;
+  if (guard.value?.source === 'error' && guard.value.name === step) return true;
   return [guard.guard, ...(Array.isArray(guard.guards) ? guard.guards : [])].some((inner) =>
-    testsFailure(inner, steps, depth + 1)
+    testsFailure(inner, step, depth + 1)
   );
 }
 
@@ -67,11 +67,10 @@ export function unavailableSource(
     .slice(0, shared)
     .reverse()
     .find((ancestor) => ancestor.kind === 'map' || ancestor.kind === 'par');
-  if (!group || !from[shared]) return group?.kind as 'map' | 'par' | undefined;
-  const steps = new Set(allNodes(from[shared]).map((node) => node.name));
+  if (!group) return undefined;
   const handled = to.slice(shared).some((node) => {
     const first = node.kind === 'choice' && Array.isArray(node.branches) && node.branches[0];
-    return first?.node?.kind === 'fail' && testsFailure(first.when, steps);
+    return first?.node?.kind === 'fail' && testsFailure(first.when, source.node);
   });
   return handled ? undefined : (group.kind as 'map' | 'par');
 }

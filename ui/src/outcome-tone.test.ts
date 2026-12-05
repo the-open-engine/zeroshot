@@ -173,6 +173,17 @@ test('a decision takes its first open way: a later way that fails is not reached
     guards: [is('triage', 'kind', 'question', 'unsure'), is('billing', 'state', 'paid')],
   });
   assert.equal(outcomeTone(shared, 'triage', { kind: 'unsure' }), 'unmet');
+  // One part of an "any" that holds opens the way whatever the other parts wait for, and a
+  // negated test opens it by what the outcome is not.
+  const either = route({
+    kind: 'any',
+    guards: [is('triage', 'kind', 'question', 'unsure'), is('billing', 'state', 'paid')],
+  });
+  assert.equal(outcomeTone(either, 'triage', { kind: 'unsure' }), undefined);
+  assert.equal(outcomeTone(either, 'triage', { kind: 'spam' }), 'unmet');
+  const unless = route({ kind: 'not', guard: is('triage', 'kind', 'spam') });
+  assert.equal(outcomeTone(unless, 'triage', { kind: 'unsure' }), undefined);
+  assert.equal(outcomeTone(unless, 'triage', { kind: 'spam' }), 'unmet');
   // The ways after the open one still say what the decision was waiting for: a round that goes
   // on to more work, where another outcome would have completed the run, has to come again.
   const rounds = (...first: string[]) =>
@@ -199,6 +210,28 @@ test('a decision takes its first open way: a later way that fails is not reached
   assert.equal(outcomeTone(rounds('busy'), 'probe', { state: 'ready' }), 'met');
   // Where "ready" opens the first way as well, the way that completes the run is never taken.
   assert.equal(outcomeTone(rounds('busy', 'ready'), 'probe', { state: 'ready' }), 'unmet');
+  // A later way that waits for another step says nothing about this one's outcome.
+  const others = seq(
+    'run',
+    loop(
+      'poll',
+      null,
+      seq(
+        'round',
+        step('probe'),
+        step('judge'),
+        choice(
+          'ready',
+          [
+            [is('probe', 'state', 'busy'), seq('wait', step('pause'))],
+            [is('judge', 'verdict', 'done'), done()],
+          ],
+          seq('other', step('report'))
+        )
+      )
+    )
+  );
+  assert.equal(outcomeTone(others, 'probe', { state: 'busy' }), undefined);
 });
 
 test('a negated test reads the other way round', () => {
