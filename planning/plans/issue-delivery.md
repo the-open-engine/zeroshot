@@ -260,3 +260,23 @@ unchanged. They run in the same Windows and macOS issue-module selections.
 The combined local report passes the existing quality script: 95.01% lines, 92.02% regions and
 92.02% functions, including every per-file floor. All 33 issue-module tests pass under coverage.
 Fresh merge-queue checks, including native Windows execution, remain required.
+
+## Coverage quality follow-up
+
+The next merge-queue run passed native, macOS, Opcore and image checks but failed coverage quality.
+Additional issue-node regressions exercise incomplete source identities, invalid invocations and
+missing tokens, malformed or truncated successful create replies, and a confirmed create whose
+durable log could not be written. They verify refusal before writes or safe retry without a recorded
+creation, as appropriate, across the three forges. Production code, coverage exclusions and all
+coverage floors remain unchanged. The existing macOS issue-module selector and Windows full suite
+include the new tests.
+
+Fresh local collection ran the complete default workspace, UI package and privileged root boundary
+selections with CI's test debug level 1, four test threads and one Cargo build job. The report passes
+the unchanged quality script: 95.02713% lines, 92.03863% regions and 92.07740% functions, including
+every per-file floor. All 37 issue-module tests pass under instrumentation.
+
+The default integration collection had one CLI resume deadline failure. The complete affected
+executable passed an isolated retry with one test thread: 82 passed, three ignored, with assertions
+and deadlines unchanged. Original results and profiles were retained; strict profile merging passed,
+and coverage totals match those measured before the retry. Fresh merge-queue checks remain required.
