@@ -1261,7 +1261,9 @@ async fn retained_checkpoint_resolution_restores_from_an_owner_without_a_current
             "resolution does not invent successor metadata"
         );
     }
-    fs::create_dir_all(&missing).assert_value();
+    // A successor's catalog is private storage. An ordinary directory can have another owner on
+    // Windows, which `write_atomic` refuses.
+    crate::execution::platform::private_directory(&missing).assert_value();
     let mut storage: serde_json::Value =
         catalog::read(&fixture.directory.join("storage.json")).assert_value();
     storage["repository"] = json!(fixture._root.path().join("foreign-repository"));

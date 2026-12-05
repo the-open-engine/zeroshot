@@ -24,7 +24,8 @@ cargo test --locked --package zeroshot --lib --features ui -- \
 cargo test --locked --package openengine-cluster-protocol --test native_v2_run --test native_v2_observation
 cargo test --locked --package openengine-cluster-protocol --lib native_v2_run::environment::tests
 
-# Recovery history and retained workspaces
+# Recovery history and retained workspaces. Hosted capsule allocation requires Linux, so the
+# hosted allocator's retained-workspace tests run only there.
 cargo test --locked --package zeroshot --features ui --test native_v2_cli_portable -- \
   failed_loop_rewinds_across_handoffs_and_restarts_at_the_original_entry \
   request_suspension_rewinds_to_checkpoint_and_root_with_current_files \
@@ -37,9 +38,7 @@ cargo test --locked --package zeroshot --features ui --lib -- \
   canonical_history_reports_a_malformed_reconnect_page_as_an_error \
   logical_watch_usage \
   retained_checkpoint_resolution_restores_from_an_owner_without_a_current_catalog \
-  retained_checkpoint_owner_survives_a_successor_without_storage_metadata \
-  unavailable_legacy_rewind_does_not_hide_other_runs \
-  interrupted_retained_restore_requires_the_same_pinned_restore_after_restart
+  unavailable_legacy_rewind_does_not_hide_other_runs
 
 # Ledger storage failures
 cargo test --locked --package zeroshot --lib --features ui -- \
