@@ -1,5 +1,18 @@
 use super::*;
 
+/// Successful completion schemas in this scope, excluding nested profile calls.
+#[must_use]
+pub fn profile_completion_outputs(body: &GraphNode) -> Vec<&PayloadType> {
+    match body {
+        GraphNode::Succeed(node) => vec![&node.output],
+        GraphNode::Profile(_) => Vec::new(),
+        _ => child_nodes(body)
+            .into_iter()
+            .flat_map(profile_completion_outputs)
+            .collect(),
+    }
+}
+
 pub(super) fn collect_visible_descendant_names(
     branches: &NonEmptyVec<GraphNode>,
 ) -> BTreeSet<NodeName> {

@@ -65,6 +65,32 @@ const request: DataConnectionRequest = {
   source: { node: 'acceptance', channel: 'diagnostic', path: ['message'] },
 };
 
+test('profile connection previews use independent path types and preserve complete compounds', () => {
+  const profile: GraphNode = { kind: 'profile', name: 'call', profile: 'child' };
+  const target = consumer();
+  const doc = document(seq('run', [profile, target]));
+  const compound = record({ text: field(), count: { type: { kind: 'integer' }, required: false } });
+  doc.profileOutputs = { call: [{ path: ['data', 'text'], type: string }] };
+  const nested: DataConnectionRequest = {
+    consumer: 'repair',
+    target: ['feedback'],
+    source: { node: 'call', channel: 'out', path: ['data', 'text'] },
+  };
+  assert.equal(previewDataConnection(doc, nested).canConnect, true);
+  assert.deepEqual(
+    dataProducerChoices(doc, target).map((choice) => choice.source),
+    [nested.source]
+  );
+  const parent: DataConnectionRequest = { ...nested, source: { ...nested.source, path: ['data'] } };
+  assert.equal(previewDataConnection(doc, parent).canConnect, false);
+  doc.profileOutputs.call.unshift({ path: ['data'], type: compound });
+  target.input = record({ feedback: field(compound) });
+  assert.equal(previewDataConnection(doc, parent).canConnect, true);
+  const edited = connectData(doc, parent);
+  const valueType = Object.values(edited.graph.root.state.fields)[0] as { type: unknown };
+  assert.deepEqual(valueType.type, compound);
+});
+
 test('direct connection appends a dedicated optional state field and applies one immutable edit', () => {
   const doc = document();
   const before = clone(doc);

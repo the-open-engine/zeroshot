@@ -4,6 +4,10 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { type Document, type GraphNode } from './domain';
 import { createViteTestServer } from './test-support';
+import { installTestGlobals } from './test-support';
+import { JSDOM } from 'jsdom';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
 
 async function editor(t: TestContext) {
   const server = await createViteTestServer(t);
@@ -52,6 +56,99 @@ test('failed data requests release the lock without swallowing their error', asy
     retried = true;
   });
   assert.equal(retried, true);
+});
+
+test('the saved-profile result picker resolves schemas and sends the reference-only connection', async (t) => {
+  const dom = new JSDOM('<div id="root"></div>');
+  const restore = installTestGlobals({
+    window: dom.window,
+    document: dom.window.document,
+    HTMLElement: dom.window.HTMLElement,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  });
+  const server = await createViteTestServer(t);
+  const { NodeDataEditor } = await server.ssrLoadModule('/src/NodeDataEditor.tsx');
+  const { AuthoringProvider } = await server.ssrLoadModule('/src/AuthoringProvider.tsx');
+  const schema = {
+    kind: 'record',
+    fields: { reply: { type: { kind: 'string' }, required: true } },
+  };
+  const consumer: GraphNode = {
+    kind: 'step',
+    name: 'summary',
+    input: schema,
+    output: { kind: 'null' },
+    inputBindings: [],
+    writeBindings: [],
+  };
+  const document: Document = {
+    name: 'support',
+    graph: {
+      profile: 'test',
+      policy: {},
+      initialInput: { kind: 'null' },
+      root: {
+        kind: 'seq',
+        name: 'root',
+        state: { kind: 'record', fields: {} },
+        children: [{ kind: 'profile', name: 'replies', profile: 'ticket-replies' }, consumer],
+      },
+    },
+    runtime: { harness: '', provider: '', nodes: {} },
+  };
+  const before = structuredClone(document);
+  const actions: unknown[] = [];
+  const authoring = {
+    profileOutputs: async () => ({
+      replies: [{ path: ['data', 'text'], type: { kind: 'string' } }],
+    }),
+    data: async (content: Document, action: unknown) => {
+      assert.deepEqual(content, before);
+      actions.push(action);
+      return content;
+    },
+  };
+  const root = createRoot(dom.window.document.getElementById('root')!);
+  try {
+    await act(async () =>
+      root.render(
+        createElement(
+          AuthoringProvider,
+          { value: authoring },
+          createElement(NodeDataEditor, {
+            document,
+            node: consumer,
+            edit: () => {},
+            openJson: () => {},
+            selectNode: () => {},
+          })
+        )
+      )
+    );
+    const select = dom.window.document.querySelector<HTMLSelectElement>(
+      'select[aria-label="Source for reply"]'
+    )!;
+    const option = [...select.options].find(
+      (option) => option.textContent === 'replies · data › text'
+    );
+    assert.ok(option);
+    await act(async () => {
+      select.value = option.value;
+      select.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+    });
+    assert.deepEqual(actions, [
+      {
+        kind: 'connect',
+        target: { node: 'summary', input: 'reply' },
+        source: { kind: 'node_output', node: 'replies', channel: 'out', path: ['data', 'text'] },
+      },
+    ]);
+    assert.deepEqual(document, before);
+  } finally {
+    await act(async () => root.unmount());
+    restore();
+    dom.window.close();
+  }
 });
 
 test('input and run-output source pickers explicitly disable every edit control while applying', async (t) => {

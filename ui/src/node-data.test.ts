@@ -70,6 +70,100 @@ test('one output model includes data, review details and outcomes while retainin
   assert.deepEqual(node, before);
 });
 
+test('saved profile sources use host result metadata and retain reference-only documents', () => {
+  const profile: GraphNode = {
+    kind: 'profile',
+    name: 'replies',
+    profile: 'ticket-replies',
+    writeBindings: [
+      { target: ['plan'], value: { node: 'replies', channel: 'out', path: ['reply'] } },
+    ],
+  };
+  const consumer = reader();
+  const document = doc(seq('run', [profile, consumer]));
+  assert.equal(
+    nodeDataChoices(document, consumer).some((choice) => choice.source.kind === 'node_output'),
+    false
+  );
+  document.profileOutputs = { replies: [{ path: ['reply'], type: string }] };
+  const before = structuredClone(document);
+  assert.deepEqual(
+    nodeOutputFields(profile, document.profileOutputs).map((field) => [field.name, field.channel]),
+    [['reply', 'out']]
+  );
+  const choices = nodeDataChoices(document, consumer);
+  assert.equal(
+    choices.find((choice) => choice.label === 'replies · reply')?.source.kind,
+    'node_output'
+  );
+  assert.equal(inputSourceLabel(document, consumer, 'brief'), 'replies · reply');
+  assert.equal(
+    inputSourceId(document, consumer, 'brief', choices),
+    choices.find((choice) => choice.label === 'replies · reply')!.id
+  );
+  assert.deepEqual(document, before);
+  assert.equal(profile.body, undefined);
+});
+
+test('profile result paths retain valid descendants without offering incompatible compounds', () => {
+  const call: GraphNode = {
+    kind: 'profile',
+    name: 'call',
+    profile: 'child',
+    writeBindings: [
+      { target: ['plan'], value: { node: 'call', channel: 'out', path: ['data', 'text'] } },
+    ],
+  };
+  const consumer = reader();
+  const document = doc(seq('run', [call, consumer]));
+  document.profileOutputs = { call: [{ path: ['data', 'text'], type: string }] };
+  const before = structuredClone(document);
+  const choices = nodeDataChoices(document, consumer).filter(
+    (choice) => choice.source.kind === 'node_output'
+  );
+  assert.deepEqual(
+    choices.map((choice) => choice.source),
+    [{ kind: 'node_output', node: 'call', channel: 'out', path: ['data', 'text'] }]
+  );
+  assert.equal(choices[0].label, 'call · data › text');
+  assert.equal(inputSourceLabel(document, consumer, 'brief'), 'call · data › text');
+  assert.equal(inputSourceId(document, consumer, 'brief', choices), choices[0].id);
+  const other = work('other');
+  other.output = record({ data: record({ text: string, count: { kind: 'integer' } }) });
+  const choice: GraphNode = {
+    kind: 'choice',
+    name: 'route',
+    state,
+    branches: [{ when: {}, node: call }],
+    otherwise: other,
+    promotedStatePaths: [],
+  };
+  document.graph.root = seq('run', [choice, consumer]);
+  assert.deepEqual(
+    choiceOutputFields(choice, document.profileOutputs).map((field) => field.path),
+    [['data', 'text']]
+  );
+  const common = nodeDataChoices(document, consumer).find(
+    (choice) => choice.label === 'route · data › text'
+  );
+  assert.deepEqual(common?.source, {
+    kind: 'node_output',
+    node: 'route',
+    channel: 'out',
+    path: ['data', 'text'],
+  });
+  assert.deepEqual(before.profileOutputs, document.profileOutputs);
+  const compound = record({ text: string, count: { kind: 'integer' } });
+  document.profileOutputs.call.unshift({
+    path: ['data'],
+    type: { fields: compound.fields, kind: 'record' },
+  });
+  assert.deepEqual(
+    choiceOutputFields(choice, document.profileOutputs).map((field) => field.path),
+    [['data'], ['data', 'text']]
+  );
+});
+
 test('source choices offer run inputs, earlier producers and map items but omit future/parallel peers', () => {
   const first = work('first'),
     second = work('second'),
@@ -164,6 +258,50 @@ test('choice offers its common result instead of individual alternative producer
   assert.deepEqual(choiceOutputFields(choice), []);
 });
 
+test('common choice results use saved profile schemas through sequential and mixed branches', () => {
+  const call = (name: string): GraphNode => ({
+    kind: 'profile',
+    name,
+    profile: 'child',
+    writeBindings: [{ target: ['plan'], value: { node: name, channel: 'out', path: ['plan'] } }],
+  });
+  const left = call('left'),
+    right = call('right'),
+    consumer = reader('after');
+  const choice: GraphNode = {
+    kind: 'choice',
+    name: 'route',
+    state: structuredClone(state),
+    promotedStatePaths: [['plan']],
+    branches: [{ when: {}, node: seq('branch', [left]) }],
+    otherwise: right,
+  };
+  const document = doc(seq('run', [choice, consumer]));
+  document.profileOutputs = {
+    left: [{ path: ['plan'], type: string }],
+    right: [{ path: ['plan'], type: string }],
+  };
+  const before = structuredClone(document);
+  assert.deepEqual(
+    choiceOutputFields(choice, document.profileOutputs).map((field) => field.name),
+    ['plan']
+  );
+  assert.ok(nodeDataChoices(document, consumer).some((option) => option.label === 'route · plan'));
+  assert.equal(inputSourceLabel(document, consumer, 'brief'), 'route · plan');
+  assert.equal(
+    nodeDataChoices(document, consumer).some((option) => option.label === 'left · plan'),
+    false
+  );
+  assert.deepEqual(document, before);
+  document.profileOutputs.right = [{ path: ['plan'], type: { kind: 'number' } }];
+  assert.deepEqual(choiceOutputFields(choice, document.profileOutputs), []);
+  choice.otherwise = work('ordinary');
+  assert.deepEqual(
+    choiceOutputFields(choice, document.profileOutputs).map((field) => field.name),
+    ['plan']
+  );
+});
+
 test('loop feedback labels identify the previous attempt and require authored return paths', () => {
   const writer = work('review'),
     consumer = reader('revise');
@@ -205,6 +343,27 @@ function loopFeedbackFixture() {
   const document = doc(seq('run', [loop]));
   return { document, donor, receiver, repair, body, loop };
 }
+
+test('saved profile feedback is offered as the same reusable previous-attempt input', () => {
+  const { document, receiver, body } = loopFeedbackFixture();
+  body.children[2] = {
+    kind: 'profile',
+    name: 'repair',
+    profile: 'child',
+    writeBindings: body.children[2].writeBindings,
+  };
+  document.profileOutputs = { repair: [{ path: ['plan'], type: string }] };
+  const before = structuredClone(document);
+  const choices = nodeDataChoices(document, receiver).filter(
+    (choice) => choice.source.kind === 'loop_input'
+  );
+  assert.deepEqual(
+    choices.map((choice) => choice.label),
+    ['repair · plan (previous attempt)']
+  );
+  assert.deepEqual(choices[0].source, { kind: 'loop_input', node: 'draft', path: ['brief'] });
+  assert.deepEqual(document, before);
+});
 
 test('a second consumer can select an already-authored previous-attempt input without offering arbitrary future outputs', () => {
   const { document, receiver, donor } = loopFeedbackFixture();

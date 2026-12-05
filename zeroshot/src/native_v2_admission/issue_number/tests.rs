@@ -53,6 +53,7 @@ fn profiles_pass_their_declared_fields_to_deliveries() {
         root: GraphNode::Profile(ProfileNode {
             name: NodeName::new("change").assert_value(),
             profile: RunProfileName::new("change").assert_value(),
+            write_bindings: Vec::new(),
             body: body.map(Box::new),
             initial_input,
         }),
