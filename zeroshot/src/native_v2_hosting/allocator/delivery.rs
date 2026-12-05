@@ -27,6 +27,7 @@ impl ProductionCapsuleAllocator {
         Ok(PreparedDelivery {
             delivery,
             trusted: TrustedDeliveryCapabilities {
+                issues: self.candidate_issue_delivery(request, pending).await?,
                 token: request.github_token.map(Arc::<str>::from),
                 validator,
                 ..Default::default()

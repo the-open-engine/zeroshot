@@ -412,7 +412,7 @@ async fn response_bytes(
     }
 }
 
-pub(super) fn require_version(version: &str) -> Result<(), SourceDeliveryError> {
+pub(crate) fn require_version(version: &str) -> Result<(), SourceDeliveryError> {
     let mut numbers = version.split('-').next().unwrap_or("").split('.');
     let parsed = (
         numbers.next().and_then(|v| v.parse::<u64>().ok()),

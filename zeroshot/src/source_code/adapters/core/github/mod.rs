@@ -30,6 +30,8 @@ mod access;
 mod api;
 mod comment;
 mod instance;
+pub(crate) use instance::{is_cloud, require_version};
+pub(crate) use http::api_urls;
 pub(crate) use comment::{comment_destination, comment_destination_at, validate_comment_review_scope};
 pub(super) use comment::valid_github_permalink as valid_comment_permalink;
 mod conflict;

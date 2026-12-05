@@ -544,6 +544,7 @@ fn resolved_environment_requires_exact_names_and_redacts_values() {
         | NodeRuntimeBinding::Script { .. }
         | NodeRuntimeBinding::Decision { .. }
         | NodeRuntimeBinding::GitDelivery { .. }
+        | NodeRuntimeBinding::IssueDelivery { .. }
         | NodeRuntimeBinding::CommentDelivery { .. } => None,
     };
     let connections = connections.assert_value_with("fixture binding must be an agent");

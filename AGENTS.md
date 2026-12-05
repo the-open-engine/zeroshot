@@ -830,12 +830,33 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   mutation. Pure remote identification uses each registered
   provider's `repository_from_remote` hook; CLI source selection has no separate forge catalog and
   rejects ambiguous matches and unsupported provider versions.
+- `builtin.issue-delivery.write@1` is a trusted, instruction-free verifier with an
+  `issue_delivery` binding (`maxIssues`, `destinations`, forge connections). Its forge-neutral
+  `issues` list is preflighted completely before writes; one classifier binds repository/issue
+  HTTPS URLs to the selected source forge's exact origin and installation prefix. All issue nodes
+  in a candidate share serialization and GitHub content pacing. Confirmed creations/comments
+  alone are recorded per lineage/node/content, outside workspace rollback; unrecorded effects
+  are deliberately resent. Labels/close are idempotently retried. Local/direct private record
+  files and the defaulted `HostedWorkspaceStorage::issue_publications` capability own retention.
+  Hosts without that storage refuse before allocation. Issue nodes are exempt from workspace
+  writer, final-comment and delivery-concurrency checks and never satisfy delivery policy.
+  Each failed entry has its own redacted durable diagnostic; the returned batch summary is bounded
+  and points to those logs rather than being the sole record of entry failures.
+  Issue HTTP refusals are classified from the complete response before diagnostic truncation,
+  using the same 8 MiB API response bound as successes. Diagnostics retain their 4 KiB prefix;
+  diagnostic truncation alone never turns a known entry refusal into a forge outage.
+  GitHub source identity applies owner/repository grammar after shared installation-prefix matching.
+  Nonempty, preflighted issue batches require a cancellable, cached instance-version probe before
+  writes, reusing each provider's version rules without requiring Git push permissions. GitHub
+  Cloud skips Enterprise metadata; empty batches and local refusals perform no probe.
+  Issue delivery reuses shared GitHub Cloud API routing, including `*.ghe.com`, while preserving
+  Enterprise Server installation prefixes.
 - Conversation-comment delivery uses the same source registry's optional comment authority,
   independently of Git transport and checkout. `builtin.comment-delivery.post@1` has a
   `comment_delivery` binding with no model or lane. Its required inputs are `url` and `body`,
   with optional `reviewScope`. Admission freezes destination/scope from required caller-input
   bindings; the trusted publisher rechecks them before effects. At most one publisher runs,
-  outside loops/maps, after every other execution and cleanup, with no later executable work.
+  outside loops/maps, after every other execution and cleanup, with no later executable work except issue nodes.
   Native output and review results preserve the complete `receipt` record, including absent optional
   provenance. Terminal metadata exposes the confirmed native output as `deliveryReceipt`, independently of graph output. Generic local comment graphs need no
   Git source; contained placement requirements remain unchanged.

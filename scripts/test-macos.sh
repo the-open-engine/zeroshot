@@ -138,3 +138,11 @@ cargo test --locked --package zeroshot --features ui --lib -- \
   native_v2_cli::tests::checkpoint_tests::sdk_observed_head_guard_remains_for_local_and_named_direct_recovery
 cargo test --locked --package zeroshot --features ui --test native_v2_hosted_recovery
 cargo test --locked --package openengine-cluster-protocol --lib native_v2_hosted::recovery::tests
+
+# Trusted issue effects, including portable fixture HTTP and durable repeat records.
+cargo test --locked --package zeroshot --lib --features ui -- \
+  native_v2_issue_delivery:: native_v2_admission::tests::issues \
+  source_code_provider::adapters::issues::tests::github_issue_api_routes_cloud_and_prefixed_server_instances \
+  source_code_provider::adapters::core::tests::prefixed_github_instances_bind_to_the_selected_repository \
+  native_v2_supervisor::tests::delivery_gate::issue_after_git_delivery_preserves_the_last_workspace_writer_receipt \
+  native_v2_target_authority::tests::target_without_issue_records_refuses_before_allocating_a_controller

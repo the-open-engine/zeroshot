@@ -135,6 +135,7 @@ impl RuntimePlan {
             | NodeRuntimeBinding::Script { .. }
             | NodeRuntimeBinding::Decision { .. }
             | NodeRuntimeBinding::GitDelivery { .. }
+            | NodeRuntimeBinding::IssueDelivery { .. }
             | NodeRuntimeBinding::CommentDelivery { .. } => None,
         }
     }

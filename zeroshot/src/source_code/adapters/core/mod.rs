@@ -437,9 +437,6 @@ pub(crate) fn github_repository_reference_at(
     value: &str,
     base: &openengine_cluster_protocol::SourceForgeBaseUrl,
 ) -> Option<String> {
-    if url::Url::parse(base.as_str()).ok()?.path() != "/" {
-        return None;
-    }
     let normalized = github_ssh_alias(value, base);
     let value = normalized.as_deref().unwrap_or(value);
     let repository = instance::repository_at_remote(value, base)?;

@@ -9,16 +9,17 @@ A graph is a typed program that zeroshot enforces. The built-in templates (`soft
 
 ## Steps and structure
 
-| Part                                               | What it does                                                            |
-| -------------------------------------------------- | ----------------------------------------------------------------------- |
-| [Agent step](../reference/cluster/graph.md)        | An agent does work with a typed input and output                        |
-| [Script step](../reference/runtime-plan.md#script) | A local executable runs with JSON in and out                            |
-| [Script verifier](../reference/cluster/graph.md)   | A program you own decides a signal the graph routes on                  |
-| [Ask a person](../guides/ask-a-person.md)          | The run suspends until a person answers                                 |
-| [Wait](../guides/wait.md)                          | The run pauses until a time or for a duration                           |
-| [Parallel group](../reference/cluster/graph.md)    | Branches run side by side and join by `all`, `any`, `quorum` or `first` |
-| [Map](../reference/cluster/graph.md)               | One body runs for each item of a list                                   |
-| [Loop](../reference/cluster/graph.md)              | A body repeats until a condition holds or its limit is reached          |
+| Part                                                  | What it does                                                            |
+| ----------------------------------------------------- | ----------------------------------------------------------------------- |
+| [Agent step](../reference/cluster/graph.md)           | An agent does work with a typed input and output                        |
+| [Script step](../reference/runtime-plan.md#script)    | A local executable runs with JSON in and out                            |
+| [Script verifier](../reference/cluster/graph.md)      | A program you own decides a signal the graph routes on                  |
+| [Issue node](../guides/forge-delivery.md#issue-nodes) | Files issues, posts comments, changes labels and closes issues          |
+| [Ask a person](../guides/ask-a-person.md)             | The run suspends until a person answers                                 |
+| [Wait](../guides/wait.md)                             | The run pauses until a time or for a duration                           |
+| [Parallel group](../reference/cluster/graph.md)       | Branches run side by side and join by `all`, `any`, `quorum` or `first` |
+| [Map](../reference/cluster/graph.md)                  | One body runs for each item of a list                                   |
+| [Loop](../reference/cluster/graph.md)                 | A body repeats until a condition holds or its limit is reached          |
 
 ## Running and reusing a graph
 
