@@ -72,7 +72,7 @@ pub(crate) use provider_file::{write_provider_file, write_provider_file_below};
 pub(crate) use contained::ProviderProcess;
 pub(crate) use filesystem::{
     ProviderExecution, ProviderExecutionFiles, ProviderFilesystemConfig, copy_workspace_entry,
-    copy_workspace_entry_until_stopped,
+    copy_workspace_entry_until_stopped, copy_workspace_entry_with_socket_skip,
 };
 
 const CONTINUE_PROMPT: &str = "Continue";
