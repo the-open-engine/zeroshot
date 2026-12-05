@@ -11,6 +11,10 @@ use crate::native_v2_cli::{BuiltinGraphTemplate, TemplateDelivery};
 mod catalog;
 #[path = "profile_ui/data.rs"]
 mod data;
+pub use data::data_needs_profile_results;
+#[path = "profile_ui/profile_results.rs"]
+mod profile_results;
+pub use profile_results::{data_with_resolved_profiles, profile_outputs};
 #[path = "profile_ui/outcomes.rs"]
 mod outcomes;
 #[path = "profile_ui/setup.rs"]

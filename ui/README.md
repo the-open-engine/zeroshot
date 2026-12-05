@@ -83,6 +83,21 @@ The local editor offers saved profiles when adding a workflow activity. The draf
 selected profile's name, and validation resolves the current saved graph. The source profile
 continues to have its own editor entry. A recorded run shows the resolved nodes in a collapsible
 group labeled with the source profile name.
+The input source picker offers required saved-profile completion paths through host resolution.
+`POST /ui/api/profile-outputs` accepts authored `{graph, runtime}` and returns arrays of
+`{path, type}` entries keyed by caller-visible profile node names. Each path has a complete value
+type; incompatible parent records do not hide independently compatible descendants.
+It uses the same authorized catalog snapshot
+and graph expansion rules as validation. Result discovery does not require a complete caller runtime.
+`POST data` resolves references only when the selected source needs profile results;
+its returned draft keeps references and `writeBindings`, without imported bodies or runtime nodes.
+Incomplete runtime values are preserved; validation and save still require an admitted runtime.
+Common choice results and existing previous-attempt inputs use the same profile result metadata.
+Repeat and Run in parallel preserve a profile's exposed result writes through wrapper promotions.
+`Document.profileOutputs` is transient display metadata and is excluded from saved graph/runtime
+content. Embedding hosts can use `workspace::data_needs_profile_results` to select edits requiring
+their authorized graph expansion, then supply `workspace::{profile_outputs, data_with_resolved_profiles}`;
+supplied client expansions remain invalid.
 
 Local profile lists return readable metadata in `profiles` and malformed entries in optional `problems`,
 with each entry's name, default status and diagnostic. The sidebar shows these problems alongside

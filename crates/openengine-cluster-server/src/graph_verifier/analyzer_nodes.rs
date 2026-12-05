@@ -92,16 +92,101 @@ impl<'a> Analyzer<'a> {
             );
         }
         self.validate_scope(body, initial_input);
-        if !scope_has_success(body) {
+        let outputs = profile_completion_outputs(body);
+        let writes = self.validate_profile_writes(profile, &outputs, context);
+        if outputs.is_empty() {
             return terminal_effects(&profile.name, context.node.incoming);
         }
         Effects {
             definite_nodes: BTreeSet::from([profile.name.clone()]),
+            definite_writes: writes.clone(),
+            possible_write_types: writes
+                .iter()
+                .map(|(path, write)| (path.clone(), vec![write.value_type.clone()]))
+                .collect(),
+            possible_writes: writes,
             exit_failed: context.node.incoming.failed.clone(),
             falls_through: true,
             completion: CompletionPredicate::Always,
             ..Effects::default()
         }
+    }
+
+    fn validate_profile_writes(
+        &mut self,
+        profile: &ProfileNode,
+        outputs: &[&PayloadType],
+        context: &LocatedNodeValidationContext<'_>,
+    ) -> Writes {
+        for (index, binding) in profile.write_bindings.iter().enumerate() {
+            let path = indexed_field_path(&context.path, "writeBindings", index);
+            if binding.value.node != profile.name || binding.value.channel != NodeOutputChannel::Out
+            {
+                emit_diagnostic!(
+                    self,
+                    GraphDiagnosticCode::SchemaSafety,
+                    "profile result bindings must select this profile's out channel",
+                    with_field(&path, "value"),
+                    vec![profile.name.clone()]
+                );
+            }
+            if outputs.is_empty()
+                || outputs.iter().any(|output| {
+                    !selected_output_path(output, &binding.value.path)
+                        .is_some_and(|selected| selected.definitely_present)
+                })
+            {
+                emit_diagnostic!(
+                    self,
+                    GraphDiagnosticCode::SchemaSafety,
+                    "profile result field must be required on every successful completion",
+                    with_field(&path, "value"),
+                    vec![profile.name.clone()]
+                );
+            }
+        }
+        let mut alternatives = Vec::new();
+        for output in outputs {
+            let writes = self.validate_write_bindings(
+                &profile.write_bindings,
+                &WriteBindingsValidationContext {
+                    name: &profile.name,
+                    output,
+                    incoming: context.node.incoming,
+                    state: context.node.state,
+                    map_index_targets: context.node.map_index_targets,
+                    path: &context.path,
+                },
+            );
+            alternatives.push(Effects {
+                definite_writes: writes,
+                falls_through: true,
+                completion: CompletionPredicate::Always,
+                ..Effects::default()
+            });
+        }
+        let mut writes = merge_alternatives(&alternatives).definite_writes;
+        // Incomparable result refinements can still fit the same declared state type.
+        for binding in &profile.write_bindings {
+            if writes.contains_key(&binding.target) {
+                continue;
+            }
+            let target = context
+                .node
+                .map_index_targets
+                .and_then(|targets| targets.get(&binding.target))
+                .or_else(|| path_type(context.node.state, &binding.target));
+            if let Some(target) = target {
+                writes.insert(
+                    binding.target.clone(),
+                    WriteFact {
+                        value_type: target.clone(),
+                        guaranteed_paths: guaranteed_write_paths(&binding.target, target, true),
+                    },
+                );
+            }
+        }
+        writes
     }
 
     fn validate_terminal_node(
@@ -461,14 +546,6 @@ impl<'a> Analyzer<'a> {
                 vec![group.name.clone()],
             );
         }
-    }
-}
-
-fn scope_has_success(node: &GraphNode) -> bool {
-    match node {
-        GraphNode::Succeed(_) => true,
-        GraphNode::Profile(_) => false,
-        _ => child_nodes(node).into_iter().any(scope_has_success),
     }
 }
 

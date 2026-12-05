@@ -78,6 +78,7 @@ async fn imported_comment_delivery_preserves_required_caller_inputs() {
         state: submission.graph.initial_input.clone(),
         children: NonEmptyVec::new(vec![
             GraphNode::Profile(openengine_cluster_protocol::ProfileNode {
+                write_bindings: Vec::new(),
                 name: named("publish_review"),
                 profile: openengine_cluster_protocol::RunProfileName::new("review").assert_value(),
                 body: Some(Box::new(body)),

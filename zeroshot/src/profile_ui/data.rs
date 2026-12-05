@@ -123,6 +123,36 @@ struct ExistingLoopInput<'a> {
     path: &'a [String],
 }
 
+/// Whether this edit needs host-resolved profile result contracts. Other edits stay draft-only.
+pub fn data_needs_profile_results(request: &Value) -> Result<bool, ApiError> {
+    let action = &request["action"];
+    let source = &action["source"];
+    if !matches!(action["kind"].as_str(), Some("connect" | "map_collection"))
+        || !matches!(source["kind"].as_str(), Some("node_output" | "loop_input"))
+    {
+        return Ok(false);
+    }
+    let index = index(&request["graph"])?;
+    let name = source["node"]
+        .as_str()
+        .ok_or_else(|| invalid("Node not found."))?;
+    let graph = &request["graph"];
+    if source["kind"] == "loop_input" {
+        let (_, path, _) =
+            saved_feedback_input(get(graph, &index, name)?, &field_path(&source["path"])?)?;
+        let (writer, _) = feedback_writer(graph, &index, &path)?;
+        return Ok(contains_profile(get(graph, &index, writer)?));
+    }
+    Ok(contains_profile(get(graph, &index, name)?))
+}
+
+fn contains_profile(node: &Value) -> bool {
+    node["kind"] == "profile"
+        || child_values(node)
+            .into_iter()
+            .any(|(_, child)| contains_profile(child))
+}
+
 pub(super) fn apply(request: Request) -> Result<Document, ApiError> {
     let Request {
         mut graph,
@@ -271,7 +301,7 @@ fn index_child_order(suffix: &str) -> usize {
         .unwrap_or(0)
 }
 
-fn child_values(node: &Value) -> Vec<(String, &Value)> {
+pub(super) fn child_values(node: &Value) -> Vec<(String, &Value)> {
     match node["kind"].as_str() {
         Some("seq") => node["children"]
             .as_array()
@@ -685,8 +715,16 @@ fn can_continue(node: &Value) -> bool {
 }
 
 fn producers(node: &Value, channel: Channel, path: &[String]) -> Result<Vec<Producer>, ApiError> {
-    if executable(node) {
+    if executable(node) || node["kind"] == "profile" {
         let value_type = match channel {
+            Channel::Out if node["kind"] == "profile" => {
+                let body = serde_json::from_value(node["body"].clone()).map_err(value_error)?;
+                let field = super::profile_results::profile_result_fields(&body)
+                    .into_iter()
+                    .find(|field| field.path == path)
+                    .ok_or_else(|| invalid("The selected profile result must be required and compatible on every successful completion."))?;
+                serde_json::to_value(field.value_type).map_err(value_error)?
+            }
             Channel::Out => selected_type(&node["output"], path)?,
             Channel::Diagnostic if node["kind"] == "verifier" => {
                 selected_type(&node["diagnostic"], path)?
@@ -860,7 +898,7 @@ fn produced_output_type(
 }
 
 fn guaranteed(node: &Value, names: &BTreeSet<String>) -> bool {
-    if executable(node) {
+    if executable(node) || node["kind"] == "profile" {
         return node["name"]
             .as_str()
             .is_some_and(|name| names.contains(name));

@@ -23,6 +23,26 @@ const bootstrap = () => ({
   runtimeSchema: {},
 });
 
+test('profile result discovery stays on the authorized host and sends authored content only', async () => {
+  const source = { ...document(), profileOutputs: { stale: [] } };
+  const controller = new AbortController();
+  const services = createWorkspaceServices(
+    new URL('https://example.test/mount/ui/'),
+    async (url, init) => {
+      assert.equal(String(url), 'https://example.test/mount/ui/api/profile-outputs');
+      assert.equal(init?.signal, controller.signal);
+      assert.deepEqual(JSON.parse(String(init?.body)), {
+        graph: source.graph,
+        runtime: source.runtime,
+      });
+      return Response.json({ replies: [] });
+    }
+  );
+  assert.deepEqual(await services.authoring.profileOutputs!(source, controller.signal), {
+    replies: [],
+  });
+});
+
 test('HTTP adapter preserves conflict/authentication codes and structured error details', async () => {
   for (const status of [401, 403, 409, 410, 503]) {
     const error = {

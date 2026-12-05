@@ -147,9 +147,22 @@ impl<'history> Engine<'history> {
         match result {
             Status::Terminal {
                 position,
-                projection: TerminalProjection::Succeeded { .. },
+                projection: TerminalProjection::Succeeded { output },
                 ..
             } => {
+                if !profile.write_bindings.is_empty() {
+                    apply_writes(
+                        context,
+                        WriteApplication {
+                            name: &profile.name,
+                            output: &output,
+                            signals: None,
+                            diagnostic: None,
+                            bindings: &profile.write_bindings,
+                            map_indices: traversal.map_indices,
+                        },
+                    )?;
+                }
                 self.continue_decision(&profile.name, traversal.mode);
                 Ok(Status::Continue { position })
             }
