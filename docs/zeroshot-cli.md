@@ -1557,8 +1557,9 @@ ENVIRONMENT PREPARATION
 
     Setup runs as root before checkout or workspace restore. Startup runs as the non-root
     workspace owner in the checkout before any agent starts. Workers and reviewers share the
-    prepared workspace. Hosted v2 prepared checkpoint/root restoration skips startup. Fresh
-    allocations and legacy recovery retain their hook behavior; startup must tolerate existing files.
+    prepared workspace. A resumed run skips startup once an earlier part has completed it, so
+    services it started are not running in the resumed part. A run whose earlier parts never
+    completed startup runs it again over the existing files, which it must tolerate.
 
     Install OS packages in setup, project dependencies in startup, and shared executable tools
     under $ZEROSHOT_TOOLS/bin (already on every hook and agent's PATH). Shell exports last only
@@ -2013,9 +2014,9 @@ Continue or rewind a run, keeping its public ID and current workspace.
 
 A failed run selects its newest surviving entry checkpoint by default. The selected node can run again. Use --from-checkpoint for an earlier surviving entry, or --restart to begin at the original graph entry, including after an answer, resume or rewind. A suspended run's ordinary continuation preserves completed work; waits continue once due and requests need an answer. List surviving entries with `zeroshot checkpoints RUN_ID`.
 
-Graph selection keeps the exact current workspace by default. Add --discard-workspace-changes to restore the selected checkpoint's files, or the original prepared files with --restart. Local restoration keeps attached HEAD, branch tips and Git configuration. In-place folders cannot restore snapshots. An interrupted file restore must finish before another run starts. Retained or restored prepared files skip startup. Credentials resolve freshly.
+Graph selection keeps the exact current workspace by default. Add --discard-workspace-changes to restore the selected checkpoint's files, or the original prepared files with --restart. Local restoration keeps attached HEAD, branch tips and Git configuration. In-place folders cannot restore snapshots. An interrupted file restore must finish before another run starts. Startup is skipped once an earlier part completed it. Credentials resolve freshly.
 
-Named targets must advertise workspace preservation before a keep request can be submitted. Unsupported choices fail before mutation. Hosted v2 recovery prints an operation key before writing; reuse --operation-key with identical arguments after a lost reply. The Python SDK requires a caller-retained operation_key. An explicit --part pins a mutation to its observed head. Failed canonical requests never fall back to another history or file selection.
+Named targets must advertise workspace preservation before a failed run's keep request can be submitted; continuing a suspended run needs no advertisement because it restores nothing. Unsupported choices fail before mutation. Hosted v2 recovery prints an operation key before writing; reuse --operation-key with identical arguments after a lost reply. The Python SDK requires a caller-retained operation_key. An explicit --part pins a mutation to its observed head. Failed canonical requests never fall back to another history or file selection.
 
 Checkpoint and suspended continuations restore supported node-instance conversations; unavailable conversations start new with a system log. Root restart starts new conversations. Services and Docker state are not restored. Run usage includes all work across recovery.
 
@@ -2047,7 +2048,7 @@ Options:
           [possible values: detached, contained]
 
       --from-checkpoint <ID>
-          Restore this checkpoint and continue from its saved graph boundary
+          Continue from this checkpoint's saved graph boundary, keeping current files unless discard is explicit
 
       --restart
           Begin at the original graph entry, keeping current files unless discard is explicit
@@ -2071,7 +2072,7 @@ Options:
 ```text
 List one page of a run's saved workspace checkpoints as JSON.
 
-Each entry restores the workspace and graph state before its named node or outer parallel/map group. Select its checkpointId with `zeroshot resume RUN_ID --from-checkpoint ID`. Graph selection keeps current files; add --discard-workspace-changes to restore files too. When nextAfter is present, pass it as --after to fetch the next page. Local reads exit 0 and include controller.state and controller.observedAt when an unfinished run's controller is unavailable, without changing recorded state.
+Each entry holds the graph state and the workspace as saved before its named node or outer parallel/map group. Select its checkpointId with `zeroshot resume RUN_ID --from-checkpoint ID`. Graph selection keeps current files; add --discard-workspace-changes to restore files too. When nextAfter is present, pass it as --after to fetch the next page. Local reads exit 0 and include controller.state and controller.observedAt when an unfinished run's controller is unavailable, without changing recorded state.
 
 Usage: zeroshot checkpoints [OPTIONS] <RUN_ID>
 

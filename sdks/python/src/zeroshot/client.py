@@ -1100,11 +1100,12 @@ class Run:
         discard_workspace_changes: bool = False,
         operation_key: str | None = None,
     ) -> Run:
-        """Continue a suspension or restart a failed attempt, optionally replacing its runtime.
+        """Continue a suspension or recover a failed run, optionally replacing its runtime.
 
         Args:
             part_id: Resume only if this explicitly selected part is still current.
-            from_checkpoint: Restore this run-scoped checkpoint. Removed selections fail.
+            from_checkpoint: Continue from this run-scoped checkpoint's graph boundary.
+                Removed selections fail.
             restart: Restart at the original graph entry.
             discard_workspace_changes: Restore checkpoint files, or original prepared files
                 at the root. By default the current workspace is kept.

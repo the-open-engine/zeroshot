@@ -359,7 +359,8 @@ fn check_suspended_resume(
         }
         if command.from.is_some() || command.discard_workspace_changes {
             return Err(NativeV2CliError::Usage(
-                "suspended runs accept only default resume".to_owned(),
+                "a suspended run continues with plain resume or rewinds with --restart or --from-checkpoint; --discard-workspace-changes needs a rewind"
+                    .to_owned(),
             ));
         }
     }

@@ -245,9 +245,10 @@ enum UtilityCommand {
     /// to restore the selected checkpoint's files, or the original prepared files with --restart.
     /// Local restoration keeps attached HEAD, branch tips and Git configuration. In-place folders
     /// cannot restore snapshots. An interrupted file restore must finish before another run starts.
-    /// Retained or restored prepared files skip startup. Credentials resolve freshly.
+    /// Startup is skipped once an earlier part completed it. Credentials resolve freshly.
     ///
-    /// Named targets must advertise workspace preservation before a keep request can be submitted.
+    /// Named targets must advertise workspace preservation before a failed run's keep request can
+    /// be submitted; continuing a suspended run needs no advertisement because it restores nothing.
     /// Unsupported choices fail before mutation. Hosted v2 recovery prints an operation key before
     /// writing; reuse --operation-key with identical arguments after a lost reply. The Python SDK
     /// requires a caller-retained operation_key. An explicit --part pins a mutation to its observed
@@ -260,7 +261,7 @@ enum UtilityCommand {
 
     /// List one page of a run's saved workspace checkpoints as JSON.
     ///
-    /// Each entry restores the workspace and graph state before its named node or outer
+    /// Each entry holds the graph state and the workspace as saved before its named node or outer
     /// parallel/map group. Select its checkpointId with `zeroshot resume RUN_ID --from-checkpoint ID`.
     /// Graph selection keeps current files; add --discard-workspace-changes to restore files too.
     /// When nextAfter is present, pass it as --after to fetch the next page.
@@ -686,8 +687,9 @@ ENVIRONMENT PREPARATION
 
     Setup runs as root before checkout or workspace restore. Startup runs as the non-root
     workspace owner in the checkout before any agent starts. Workers and reviewers share the
-    prepared workspace. Hosted v2 prepared checkpoint/root restoration skips startup. Fresh
-    allocations and legacy recovery retain their hook behavior; startup must tolerate existing files.
+    prepared workspace. A resumed run skips startup once an earlier part has completed it, so
+    services it started are not running in the resumed part. A run whose earlier parts never
+    completed startup runs it again over the existing files, which it must tolerate.
 
     Install OS packages in setup, project dependencies in startup, and shared executable tools
     under $ZEROSHOT_TOOLS/bin (already on every hook and agent's PATH). Shell exports last only
@@ -946,7 +948,8 @@ struct RunResumeArgs {
     #[command(flatten)]
     run: LocalLaunchArgs,
 
-    /// Restore this checkpoint and continue from its saved graph boundary.
+    /// Continue from this checkpoint's saved graph boundary, keeping current files unless
+    /// discard is explicit.
     #[arg(long, value_name = "ID", conflicts_with = "restart")]
     from_checkpoint: Option<String>,
     /// Begin at the original graph entry, keeping current files unless discard is explicit.

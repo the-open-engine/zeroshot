@@ -557,9 +557,9 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   extension key, because older clients ignore unknown extension keys but reject unknown fields
   inside a marker. `TargetDiscoveryExtensions` must keep ignoring unknown keys. Local `run`/`resume`
   and `zeroshot acp` check every lane's executable on the captured search path before launch,
-  report a missing one as a usage error, and never probe login state. Checkpoint resumes check
-  instead when the controller composes the run after restoring the selected workspace under its
-  lease, before admission; the CLI's controller startup error carries the same lane message and
+  report a missing one as a usage error, and never probe login state. Resumes that restore files
+  check instead when the controller composes the run after restoring the selected workspace under
+  its lease, before admission; the CLI's controller startup error carries the same lane message and
   no successor remains. Each `zeroshot acp` session
   checks against its own workspace when it opens and returns the error as ACP invalid params; the
   startup check also runs, but only when every search-path entry is absolute. The lookup is
@@ -1333,16 +1333,29 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   Omission retains saved runtime and authorization behavior; authorization files need no migration.
 - `openengine.workspace-checkpoints/v1` adds `run/checkpoints` and selected graph recovery.
   CLI and Python select the newest surviving entry for failed runs; no entry requires explicit
-  `--restart`. Restart always begins at the original graph entry, including after answers and
+  `--restart`. A checkpoint saved without an exact history boundary (v17.6.2 and earlier) stays
+  listed but is never selectable: choosing it, also by default, is refused with the reason and
+  `zeroshot resume RUN --restart`. A local root file discard without a saved prepared root is
+  refused the same way. Restart always begins at the original graph entry, including after answers and
   previous recovery. The stable run ID selects earlier surviving checkpoints after handoffs.
   Keep graph selection independent of files: recovery keeps the exact current local or retained
   remote workspace by default; `--discard-workspace-changes`/SDK `discard_workspace_changes=True`
-  restores selected checkpoint files or the original prepared root. The local supervisor captures
-  the prepared root before dispatch so checkpoint failures use normal cleanup and durable reporting.
-  Prepared recovery skips startup.
+  restores selected checkpoint files or the original prepared root. A hosted root file discard is
+  checked against the retained root snapshot at reservation, before the successor claims the
+  workspace; the refusal ends that successor part as failed and leaves the source resumable. The local supervisor captures the prepared root
+  before dispatch so checkpoint failures use normal cleanup and durable reporting. A part that ends
+  before the root is saved leaves the capture to its successor; once saved, no later part captures
+  or replaces it, also after a discard. Recovery skips startup only after an earlier
+  part completed it: a local successor requires its predecessor's `startup-status` record of exit 0,
+  written by startup or carried forward by a part that skipped it, and otherwise runs startup.
   `openengine.workspace-preservation/v1` independently admits the optional `discardWorkspaceChanges`
   field through existing discovery. Never send it unadvertised or submit a known destructive keep
-  request to an older host. Canonical errors never downgrade; retries retain their request identity.
+  request to an older host. The ordinary continuation of a suspended run restores nothing, so it
+  is submitted to an unadvertising host without the field on every transport. Hosted v2 reads
+  status for this only for a plain resume against such a host, and never pins the observed
+  part. A plain resume that carries a caller-retained operation key is also sent while the run has
+  not finished, because it may repeat an accepted continuation; after the run finished it is refused
+  without claiming that nothing was submitted. Canonical errors never downgrade; retries retain their request identity.
   Python makes an explicit local state directory absolute without resolving aliases.
   Checkpoint resume restores
   a private input snapshot and settled prerequisite executions; its selected node can run again. Checkpoint
@@ -1445,10 +1458,10 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   selected snapshot and records it with the successor as the attempt in the predecessor's recovery
   metadata before launch, and clears it once that successor is ready. The local stage is named
   after its attempt, so the next resume removes only that stage. The same selection must still
-  resolve to the pinned snapshot; another consented checkpoint selection replaces the record, and a
-  restart without restore consent is refused while it remains. A `Latest` record left by an older plain resume is
-  completed only with consent: `resume RUN_ID --restart --discard-workspace-changes` replays its pinned
-  snapshot. Outside that case the flag requires a selected checkpoint. Successful lineages
+  resolve to the pinned snapshot; any other selection, and any resume without restore consent, is
+  refused while the record remains and names the command that completes it. A `Latest` record left
+  by an older plain resume is completed only with consent:
+  `resume RUN_ID --restart --discard-workspace-changes` replays its pinned snapshot. Successful lineages
   delete their catalogs and repository only after durable terminal success; failed and suspended lineages retain
   both for resume. Disposable checkpoint staging cleanup is best effort after confirmed
   runtime cleanup and before observer ledger access. Copied read-only directories are made writable
@@ -1717,8 +1730,8 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   `NativeV2DeliveryConfig`, the shared transport, and workspace Git. Local resume rejects it, and
   requests without it are byte-identical.
 - Delivery pins Git from the captured search path before clearing its process environment.
-  Local run and resume check Git before starting agents. Checkpoint resume resolves Git when the
-  controller composes the restored run. GitHub API calls use the native client; native CLI login
+  Local run and resume check Git before starting agents. A resume that restores files resolves
+  Git when the controller composes the restored run. GitHub API calls use the native client; native CLI login
   resolution remains available for missing forge connections. Hosted Git uses its configured binary.
 - Local controllers may use `ZEROSHOT_GITHUB_TOKEN_FILE` for renewable trusted GitHub delivery
   authority. The private file stays outside the checkout and is reopened at delivery entry and after
@@ -2075,7 +2088,8 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   budget, emit bounded redacted run logs, and fail before agent retries. Force-stop signals
   preparation before waiting for cleanup; failed cleanup retains authority for replay/recovery.
   `ZEROSHOT_TOOLS/bin` precedes the base PATH for hooks and all agents; shell exports do not persist.
-  Startup services retain a separate run-owned process marker and stop at run cleanup. Checkpoints
+  Startup services retain a separate run-owned process marker and stop at run cleanup. A successor
+  skips startup only when an earlier part completed it and does not start those services again. Checkpoints
   retain files, graph state and supported node-instance conversations, but no services or Docker state; users reconstruct
   services idempotently and keep live database state outside file checkpoint guarantees.
   Runs with context repositories reject `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_PARAMETERS`, and
@@ -2177,8 +2191,8 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   and require explicit `--restart`, while suspended continuation still uses the current folder.
   Managed and in-place recovery retain current files independently of root or checkpoint graph
   selection. Only explicit discard restores original prepared files or a checkpoint's bytes.
-  Defer launcher executable preflight for reconstruction, as for checkpoint restore; the controller
-  validates executables after restoring under its workspace lease, before admission.
+  Defer launcher executable preflight only when files are restored; the controller validates
+  executables after restoring under its workspace lease, before admission.
   Box resume input-state inspection before constructing the large prepared run, and heap-pin
   successor startup to keep checkpoint resume within the portable suite's 1 MiB stack budget.
   Construct and box the selected public CLI command before polling it on the native stack.
@@ -2909,7 +2923,7 @@ python -m mkdocs build --strict
   changing controller-state path identity. Arbitrary host paths and redirected roots remain refused.
   Restic snapshots include these trees
   separately even in Git mode, and external `HostedWorkspaceStorage` receives `file_inputs` for the
-  same capture/restore contract. Original pins rebuild checkpoint-free restarts. Requests retain the
+  same capture/restore contract. Requests retain the
   existing checkpoint policy and host-clock, single-successor winner transaction; only the accepted
   answer is normalized into successor history. Failures/suspension/local checkpoint discard retain
   inputs; success, final recovery disposal and confirmed admission refusals release only their owners.

@@ -424,8 +424,8 @@ fn git_output(
 /// `storage` owns only provider session homes and controller state. No cleanup object is returned
 /// because the existing workspace and every mutation within it remain user-owned.
 ///
-/// Lane executables are checked first. The controller composes after any checkpoint restore and
-/// before admission, so this is the check a checkpoint resume gets, against the restored workspace.
+/// Lane executables are checked first. The controller composes after any file restore and before
+/// admission, so this is the check a restoring resume gets, against the restored workspace.
 pub fn build_local_process_candidate(
     request: LocalProcessCandidateRequest<'_>,
 ) -> Result<Arc<dyn NodeRunner>, LocalCompositionError> {

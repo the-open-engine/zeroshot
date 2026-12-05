@@ -321,7 +321,10 @@ The checkpoint restores its completed prerequisites. Its selected node can run a
 node completed before the failure. For example, a three-round review loop that reaches a terminal
 directly after round 3 can still have its last entry checkpoint before review 3. Resuming from that
 entry repeats review 3 while retaining rounds 1 and 2. If there is no entry checkpoint, the CLI
-explains that and shows the explicit restart command.
+explains that and shows the explicit restart command. Checkpoints saved by Zeroshot 17.6.2 or
+earlier stay listed, but a run cannot continue from one: `resume` says so and shows the same
+restart command. Those runs also have no saved copy of their original files, so
+`--restart --discard-workspace-changes` is refused with that explanation.
 
 To restart where the failed run began, use:
 
@@ -360,10 +363,11 @@ zeroshot resume RUN_ID --from-checkpoint CHECKPOINT_ID --discard-workspace-chang
 Add `--discard-workspace-changes` to restore checkpoint files, or combine it with `--restart`
 to restore the original prepared files. Local restoration replaces tracked, staged, untracked and
 ignored files and the index while keeping attached HEAD, branch tips and Git configuration.
-In-place folders cannot restore snapshots. Retained and restored prepared workspaces skip startup.
+In-place folders cannot restore snapshots. A resumed run skips startup once an earlier part has completed it.
 
 For a named target, add `--target NAME`. Clients negotiate workspace preservation; an unsupported
-keep request fails before mutation. Checkpoint listings cover surviving history under the stable
+keep request fails before mutation. A paused run or a due wait continues on any target, because
+continuing restores nothing. Checkpoint listings cover surviving history under the stable
 run ID, including earlier entries after a handoff. Pass `--after CHECKPOINT_ID` with `nextAfter` to
 fetch another page; discarded checkpoint cursors fail.
 
@@ -392,7 +396,8 @@ the node's attempt policy; its retry starts a new conversation. A sudden target 
 the next snapshot boundary, so the last writer may run again. Local workspaces must be idle while
 they are restored.
 
-A local checkpoint resume restores the snapshot before any agent starts. That preparation may take
+A local resume with `--discard-workspace-changes` restores the selected snapshot before any agent
+starts. That preparation may take
 up to 10 minutes. For larger workspaces or slower disks, set `ZEROSHOT_PREPARATION_TIMEOUT` to a
 whole number of seconds from 1 to 86400 before `zeroshot resume`. When a restore fails, or its
 extraction reaches that deadline, the error names the step that stopped and its elapsed time.
@@ -406,8 +411,8 @@ stays recoverable.
 A restore never changes the checkout before the complete snapshot is extracted. If a crash
 interrupts it while it replaces files, the checkout can stay partially restored. A local
 resume without restore consent is then refused until a restore completes, so no agent runs on a partial
-checkout. Repeat the interrupted command, or select another checkpoint with
-`--discard-workspace-changes`. That resume removes the interrupted staging copy beside the
+checkout. Repeat the interrupted command; the refusal names it, and another selection is refused
+until that restore completes. That resume removes the interrupted staging copy beside the
 workspace and finishes the restore before any agent runs. Earlier releases also restored the latest
 snapshot on a plain resume; complete such an interrupted restore with
 `zeroshot resume RUN_ID --restart --discard-workspace-changes`, which installs the same pinned
