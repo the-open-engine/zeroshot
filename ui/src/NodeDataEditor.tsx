@@ -398,7 +398,7 @@ function SavedProfileOutputs({
     <DataSection title="Outputs" raw={raw} hint={answered ? hint : undefined}>
       {outputs.map((field) => (
         <span key={JSON.stringify(field.path)}>
-          {field.name} · {typeSummary(field.type)}
+          {field.name} · {typePhrase(field.type)}
         </span>
       ))}
     </DataSection>

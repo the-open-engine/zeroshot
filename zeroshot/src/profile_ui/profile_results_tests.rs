@@ -736,3 +736,96 @@ async fn common_profile_choice_results_connect_and_preserve_mixed_worker_protect
             .assert_value();
     }
 }
+
+/// A saved profile hands on its result or ends the run itself, so nothing has to be handled before
+/// a later step reads that result. That also holds in a group with outcome handling of its own,
+/// for which the editor chooses nothing: an agent step there still needs its failure handled.
+#[tokio::test]
+async fn profile_result_is_readable_from_a_group_with_outcome_handling_of_its_own() {
+    let root = openengine_cluster_testkit::TemporaryDirectory::for_test("profile-scope");
+    let state = state(root.as_path().to_owned(), "https://local.example");
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        "x-zeroshot-workspace",
+        state.workspace.id.parse().assert_value(),
+    );
+    let child = result_document();
+    let _ = save(
+        State(state.clone()),
+        headers,
+        Ok(Bytes::from(child.to_string())),
+    )
+    .await
+    .assert_value();
+    let scope = &child["graph"]["initialInput"];
+    let agent = |name: &str| {
+        let mut agent = profile_request()["graph"]["root"]["children"][0].clone();
+        agent["name"] = json!(name);
+        agent["worker"] = json!(format!("agent.{name}@1"));
+        agent["output"] = child["graph"]["root"]["output"].clone();
+        agent["input"] = json!({"kind":"null"});
+        agent["inputBindings"] = json!([]);
+        agent["writeBindings"] = json!([]);
+        agent
+    };
+    // The round ends the run when the reviser fails; nothing says what a failed drafter means.
+    let handled = json!({
+        "kind":"choice","name":"reviser_result","state":scope,"promotedStatePaths":[],
+        "branches":[{
+            "when":{"kind":"in","value":{"name":"reviser","source":"error","field":null},
+                "labels":["crash","malformed","refusal","timeout"]},
+            "node":{"kind":"fail","name":"reviser_failed","reason":"worker_failed"}
+        }],
+        "otherwise":{"kind":"profile","name":"again","profile":"browser-test"}
+    });
+    let round = json!({
+        "kind":"seq","name":"round","state":scope,"promotedStatePaths":[],
+        "children":[
+            agent("drafter"),
+            {"kind":"profile","name":"call","profile":"browser-test"},
+            agent("reviser"),
+            handled
+        ]
+    });
+    let mut parent = result_parent(&child);
+    let done = parent["graph"]["root"]["children"][1].clone();
+    parent["graph"]["root"]["children"] = json!([
+        {"kind":"loop","name":"rounds","state":scope,"maxIterations":2,"promotedStatePaths":[],"body":round},
+        done
+    ]);
+    let mut runtime = child["runtime"].clone();
+    for name in ["drafter", "reviser"] {
+        runtime["nodes"][name] = json!({"kind":"agent","model":"opaque-model"});
+    }
+    let read = |node: &str| {
+        let mut request = json!({"graph":parent["graph"],"runtime":runtime});
+        request["action"] = json!({
+            "kind":"connect","target":{"node":"done","input":"result"},
+            "source":{"kind":"node_output","node":node,"channel":"out","path":["value"]}
+        });
+        data_author(State(state.clone()), Ok(Bytes::from(request.to_string())))
+    };
+    let Json(authored) = read("call").await.assert_value();
+    let mut errors = std::collections::BTreeSet::new();
+    error_sources(&authored["graph"], &mut errors);
+    assert_eq!(
+        errors,
+        std::collections::BTreeSet::from(["reviser".to_owned()]),
+        "no failure check is authored for a result that cannot fail"
+    );
+    assert_eq!(
+        authored["graph"]["root"]["children"][0]["body"]["children"][1]["writeBindings"][0]["value"],
+        json!({"node":"call","channel":"out","path":["value"]})
+    );
+    let _ = validate(State(state.clone()), Ok(Bytes::from(authored.to_string())))
+        .await
+        .assert_value();
+    let refused = read("drafter").await.err().assert_value();
+    assert!(
+        refused
+            .message
+            .contains("configure its existing outcome handling explicitly"),
+        "{}",
+        refused.message
+    );
+}

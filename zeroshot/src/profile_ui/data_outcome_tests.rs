@@ -158,6 +158,40 @@ async fn run_result_reads_a_step_that_fails_in_place_whatever_group_holds_it() {
     }
 }
 
+/// Only the read step's failure leaves its value missing. A decision after its stage that ends the
+/// run on that failure is enough, whatever its neighbours in the stage do; inside a parallel
+/// group it is not, because the group's own failure still leaves the value conditional.
+#[tokio::test]
+async fn run_result_reads_a_step_of_a_stage_whose_failure_a_later_decision_ends_the_run_on() {
+    let staged = |stage: Value| {
+        graph(vec![
+            stage,
+            fails_on_error("author", seq("after", vec![done()])),
+        ])
+    };
+    let connected = author_result_to_done(staged(seq(
+        "stage",
+        vec![worker("earlier"), worker("author")],
+    )))
+    .assert_value();
+    assert!(!connected.to_string().contains("on_error"));
+    let verified = verify(connected).await;
+    assert!(verified.is_ok(), "{verified:?}");
+
+    let parallel = json!({
+        "kind":"par", "name":"stage", "state":record(json!({})), "join":{"kind":"all"},
+        "branches":[worker("earlier"), worker("author")], "promotedStatePaths":[]
+    });
+    // Not taken as handled: the editor either authors a check for the whole group or refuses.
+    let grouped = author_result_to_done(staged(parallel));
+    assert!(
+        grouped
+            .as_ref()
+            .map_or(true, |graph| graph.to_string().contains("on_error")),
+        "{grouped:?}"
+    );
+}
+
 #[tokio::test]
 async fn run_result_reads_a_parallel_group_that_a_later_decision_fails_on_error() {
     let errors = |name: &str| {
