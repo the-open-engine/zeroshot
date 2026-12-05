@@ -93,14 +93,11 @@ async fn request_answer_preserves_live_workspace_and_does_not_replay_worker() {
         checkpoints.to_string().contains("approval"),
         "{checkpoints}"
     );
-    for args in [
-        vec!["resume", run],
-        vec!["resume", run, "--from-checkpoint", "approval"],
-    ] {
-        let refused = fixture.output(&args, "finish").await;
-        assert!(!refused.status.success());
-        assert!(String::from_utf8_lossy(&refused.stderr).contains("zeroshot answer"));
-    }
+    // An ordinary continuation needs the answer. Rewinding to a checkpoint or the graph entry is
+    // a separate choice, covered by the portable recovery tests.
+    let refused = fixture.output(&["resume", run], "finish").await;
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("zeroshot answer"));
     assert_eq!(fixture.invocation_count(), 1);
     assert_eq!(fixture.own_inbox(run).await["state"], "pending");
     fs::write(
@@ -617,12 +614,13 @@ fn two_request_fixture() -> LocalFixture {
     fixture
 }
 
-/// Restarts a run whose controller was killed. The worker that controller left behind keeps the
-/// run claimed until it exits, and `resume` is refused until then.
+/// Recovers a run whose controller was killed, from its newest surviving checkpoint. The worker
+/// that controller left behind keeps the run claimed until it exits, and `resume` is refused until
+/// then.
 async fn resume_lost(fixture: &LocalFixture, run: &str, mode: &str) -> String {
     let deadline = Instant::now() + SUSPENSION_TIMEOUT;
     loop {
-        let output = fixture.output(&["resume", run, "--restart"], mode).await;
+        let output = fixture.output(&["resume", run], mode).await;
         if output.status.success() {
             let receipt: Value = serde_json::from_slice(&output.stdout).assert_value();
             return receipt["currentPartId"].as_str().assert_value().to_owned();
@@ -646,7 +644,7 @@ fn kinds(vectors: &Value, kind: &str) -> usize {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn lost_and_failed_answer_successors_restart_after_the_answer() {
+async fn lost_and_failed_answer_successors_recover_after_the_answer() {
     let fixture = two_request_fixture();
     let rating = json!({"signals":{"score":"high"},"output":{"count":3}});
     let run = fixture.submit_detached("finish").await;
@@ -673,7 +671,7 @@ async fn lost_and_failed_answer_successors_restart_after_the_answer() {
     signal(controller, libc::SIGKILL).assert_value();
     wait_for_exit(controller).await;
 
-    // Its restart begins after the answer, and the worker then fails the run.
+    // Its recovery continues after the answer, and the worker then fails the run.
     let failed = resume_lost(&fixture, &lost, "fail").await;
     fixture
         .wait_terminal(&failed, "finish", "worker_failed")
@@ -689,8 +687,8 @@ async fn lost_and_failed_answer_successors_restart_after_the_answer() {
     assert!(worker_calls("fail") >= 1);
     assert_eq!(worker_calls("finish"), 0);
 
-    // The restart of that failed restart begins after the answer as well.
-    let restarted = fixture.json(&["resume", &failed, "--restart"], "finish").await;
+    // The recovery of that failed run continues after the answer as well.
+    let restarted = fixture.json(&["resume", &failed], "finish").await;
     let restarted = restarted["currentPartId"].as_str().assert_value();
     let status = fixture.wait_suspended(restarted).await;
     assert_eq!(status["status"]["node"], "rating");
@@ -702,7 +700,9 @@ async fn lost_and_failed_answer_successors_restart_after_the_answer() {
     let vectors = fixture.json(&["vectors", restarted], "finish").await;
     assert_eq!(kinds(&vectors, "request"), 2, "{vectors}");
     assert_eq!(kinds(&vectors, "answer"), 1, "{vectors}");
-    assert_eq!(kinds(&vectors, "continuation"), 3, "{vectors}");
+    // Both recoveries continue from the lost part's worker checkpoint, so the second one
+    // replaces the failed part in the surviving history.
+    assert_eq!(kinds(&vectors, "continuation"), 2, "{vectors}");
     let page = fixture.json(&["inbox", "list"], "finish").await;
     assert_eq!(page["requests"].as_array().assert_value().len(), 1);
     assert_eq!(page["requests"][0]["runId"], run);
@@ -723,7 +723,7 @@ async fn lost_and_failed_answer_successors_restart_after_the_answer() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_lost_answer_successor_restarts_with_the_conversation_it_started_with() {
+async fn a_lost_answer_successor_recovers_with_the_conversation_it_started_with() {
     let mut fixture = request_conversation_fixture();
     let run = fixture.submit_detached("finish").await;
     fixture.wait_suspended(&run).await;
@@ -753,7 +753,7 @@ async fn a_lost_answer_successor_restarts_with_the_conversation_it_started_with(
     fs::write(fixture.repository.join("release-conversation-2"), "").assert_value();
     conversations::new_provider_home(&mut fixture);
 
-    // Its restart begins after the answer with the conversation the lost run started with.
+    // Its recovery continues after the answer with the conversation the lost run started with.
     let restarted = resume_lost(&fixture, lost, "finish").await;
     fixture.wait_suspended(&restarted).await;
     wait_for_exit(fixture.ready_pid(&restarted)).await;

@@ -288,8 +288,7 @@ printf '%s\n' "$!" > service.pid
 printf 'startup %s\n' "$ZEROSHOT_RUN_ID" >> hook-order
 "#,
                 "teardown": r#"
-kill -0 "$(cat service.pid)"
-if test -f slow-teardown; then sleep 12; fi
+if test -f slow-teardown; then sleep 12; else kill -0 "$(cat service.pid)"; fi
 printf 'teardown %s\n' "$ZEROSHOT_RUN_ID" >> hook-order
 "#,
             }),
@@ -327,21 +326,20 @@ printf 'teardown %s\n' "$ZEROSHOT_RUN_ID" >> hook-order
         resumed_running["status"]["activeExecutions"][0]["node"],
         "second"
     );
-    let successor_service = fixture
-        .hook_file("service.pid")
-        .trim()
-        .parse()
-        .assert_value();
     let stop = Instant::now();
     fixture.force_stop_hook_run(successor).await;
     assert!(stop.elapsed() >= Duration::from_secs(12));
+    // Recovery keeps the prepared workspace and skips startup, so the successor starts no service
+    // of its own; its teardown still runs.
     assert_eq!(
         fixture.hook_file("hook-order"),
-        format!(
-            "startup {original}\nteardown {original}\nstartup {successor}\nteardown {successor}\n"
-        )
+        format!("startup {original}\nteardown {original}\nteardown {successor}\n")
     );
-    wait_for_exit(successor_service).await;
+    assert_eq!(
+        fixture.hook_file("service.pid").trim().parse::<u32>().ok(),
+        Some(original_service),
+        "the successor ran startup again"
+    );
 }
 
 #[cfg(target_os = "linux")]

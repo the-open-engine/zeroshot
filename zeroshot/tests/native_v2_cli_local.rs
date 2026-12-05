@@ -566,19 +566,6 @@ async fn suspended_attempt_exits_continues_once_and_preserves_vector_record_and_
         b"untracked after suspension",
     )
     .assert_value();
-    let selected = checkpoints["checkpoints"][0]["checkpointId"]
-        .as_str()
-        .assert_value();
-    assert!(
-        !fixture
-            .output(
-                &["resume", &run_id, "--from-checkpoint", selected],
-                "finish"
-            )
-            .await
-            .status
-            .success()
-    );
     let resumed = fixture.json(&["resume", &run_id], "finish").await;
     assert_eq!(resumed["runId"], run_id);
     let successor = resumed["currentPartId"].as_str().assert_value();

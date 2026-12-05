@@ -73,14 +73,15 @@ fn recovery_help_distinguishes_restart_from_checkpoint_continuation() {
     assert_prose(
         &resume,
         &[
-            "retained workspace",
-            "checkout as it is now",
-            "newest entry checkpoint",
+            "keeping its public id and current workspace",
+            "newest surviving entry checkpoint",
             "selected node can run again",
-            "--restart",
             "--from-checkpoint",
-            "saved graph boundary",
-            "--discard-workspace-changes",
+            "--restart to begin at the original graph entry",
+            "graph selection keeps the exact current workspace by default",
+            "--discard-workspace-changes to restore the selected checkpoint's files",
+            "original prepared files with --restart",
+            "requests need an answer",
         ],
     );
     let checkpoints = successful_stdout(&["checkpoints", "--help"]);

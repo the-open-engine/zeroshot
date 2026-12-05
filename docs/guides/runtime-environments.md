@@ -97,6 +97,8 @@ success, setup or startup failure, graph failure, force-stop, and suspension. It
 60-second deadline, and a failure is reported in the run logs while preserving the original result.
 A controller crash or machine loss can interrupt cleanup. On resume, the new attempt reuses the
 saved scripts in a fresh part of the same run, rerunning setup while retaining the prepared workspace.
+Startup does not run again: services it started ended with the earlier attempt and are not running
+in the resumed one.
 
 Docker Compose resources belong to the Docker daemon. To clean up a disposable stack, use the same
 per-run project name in both hooks:
