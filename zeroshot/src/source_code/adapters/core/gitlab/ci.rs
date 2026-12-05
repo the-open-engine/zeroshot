@@ -9,6 +9,7 @@ use wire::{Job, Pipeline};
 pub(super) struct PipelineContext<'a> {
     pub head: Option<&'a Pipeline>,
     pub project: &'a Project,
+    pub repository: &'a str,
 }
 
 pub(super) async fn include_failure_details(
@@ -23,12 +24,37 @@ pub(super) async fn include_failure_details(
     else {
         return Ok(());
     };
+    failure_details(authority, context, diagnostic, credential).await
+}
+
+/// The same enrichment for a conflicting review, requested only by delivery that accepts it.
+pub(super) async fn include_conflict_failure_details(
+    authority: &GitLabDeliveryAuthority,
+    context: PipelineContext<'_>,
+    observed: &mut SourceReviewObservation,
+    credential: SourceDeliveryCredential<'_>,
+) -> Result<(), SourceDeliveryError> {
+    let (SourceReviewState::Conflict, Some(SourceChecks::Failed { diagnostic })) =
+        (&observed.state, &mut observed.conflict_checks)
+    else {
+        return Ok(());
+    };
+    failure_details(authority, context, diagnostic, credential).await
+}
+
+async fn failure_details(
+    authority: &GitLabDeliveryAuthority,
+    context: PipelineContext<'_>,
+    diagnostic: &mut String,
+    credential: SourceDeliveryCredential<'_>,
+) -> Result<(), SourceDeliveryError> {
+    let repository = context.repository;
     let head = context.head.ok_or(SourceDeliveryError::Rejected)?;
     let id = head.id.to_string();
     let pipeline: Pipeline = authority
         .api
         .json(
-            ApiRequest::get(&["projects", &observed.repository, "pipelines", &id]),
+            ApiRequest::get(&["projects", repository, "pipelines", &id]),
             credential,
         )
         .await?;
@@ -36,7 +62,7 @@ pub(super) async fn include_failure_details(
     let mut jobs: Vec<Job> = authority
         .api
         .pages(
-            &["projects", &observed.repository, "pipelines", &id, "jobs"],
+            &["projects", repository, "pipelines", &id, "jobs"],
             credential,
         )
         .await?;
@@ -44,13 +70,7 @@ pub(super) async fn include_failure_details(
         authority
             .api
             .pages::<Job>(
-                &[
-                    "projects",
-                    &observed.repository,
-                    "pipelines",
-                    &id,
-                    "trigger_jobs",
-                ],
+                &["projects", repository, "pipelines", &id, "trigger_jobs"],
                 credential,
             )
             .await?,
@@ -106,13 +126,7 @@ pub(super) async fn include_failure_details(
         let log = match authority
             .api
             .job_log(
-                &[
-                    "projects",
-                    &observed.repository,
-                    "jobs",
-                    &job.to_string(),
-                    "trace",
-                ],
+                &["projects", repository, "jobs", &job.to_string(), "trace"],
                 credential,
             )
             .await

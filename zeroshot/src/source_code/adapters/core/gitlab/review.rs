@@ -85,6 +85,7 @@ pub(super) async fn observe(
                 super::ci::PipelineContext {
                     head: value.head_pipeline.as_ref(),
                     project: &project,
+                    repository: &receipt.repository,
                 },
                 &mut observed,
                 credential,
@@ -496,6 +497,33 @@ fn require_metadata(
     Ok(())
 }
 
+pub(super) async fn conflict_failure_details(
+    authority: &GitLabDeliveryAuthority,
+    receipt: &SourceReviewReceipt,
+    credential: SourceDeliveryCredential<'_>,
+) -> Result<Option<String>, SourceDeliveryError> {
+    let project = authority.project(&receipt.repository, credential).await?;
+    let value = authority.merge_request(receipt, credential).await?;
+    let mut observed = observation(authority, &value, (receipt, &project), credential).await?;
+    super::ci::include_conflict_failure_details(
+        authority,
+        super::ci::PipelineContext {
+            head: value.head_pipeline.as_ref(),
+            project: &project,
+            repository: &receipt.repository,
+        },
+        &mut observed,
+        credential,
+    )
+    .await?;
+    Ok(match (observed.state, observed.conflict_checks) {
+        (SourceReviewState::Conflict, Some(SourceChecks::Failed { diagnostic })) => {
+            Some(diagnostic)
+        }
+        _ => None,
+    })
+}
+
 pub(super) async fn inspect(
     authority: &GitLabDeliveryAuthority,
     receipt: &SourceReviewReceipt,
@@ -509,6 +537,7 @@ pub(super) async fn inspect(
         super::ci::PipelineContext {
             head: value.head_pipeline.as_ref(),
             project: &project,
+            repository: &receipt.repository,
         },
         &mut observed,
         credential,
@@ -597,7 +626,24 @@ async fn observation(
         _ => return Err(SourceDeliveryError::Rejected),
     };
     let handoff = approval_handoff(value, project);
-    Ok(receipt.observation_with_readiness(state, handoff, false))
+    let mut observation = receipt.observation_with_readiness(state, handoff, false);
+    if observation.state == SourceReviewState::Conflict {
+        observation.conflict_checks = Some(conflict_checks(value, project)?);
+    }
+    Ok(observation)
+}
+
+/// A head pipeline that is absent or belongs to another commit has not started for this head.
+fn conflict_checks(
+    value: &MergeRequest,
+    project: &Project,
+) -> Result<SourceChecks, SourceDeliveryError> {
+    match &value.head_pipeline {
+        Some(pipeline) if pipeline_associated(pipeline, value, project)? => {
+            pipeline_checks(value, project)
+        }
+        _ => Ok(SourceChecks::NotRequired),
+    }
 }
 
 fn pipeline_checks(

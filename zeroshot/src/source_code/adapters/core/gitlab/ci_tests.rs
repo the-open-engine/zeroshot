@@ -1106,3 +1106,49 @@ async fn optional_ci_cannot_bypass_project_review_or_captured_head_identity() {
     );
     assert_eq!(fixture.writes("/merge"), 0);
 }
+
+#[tokio::test]
+async fn conflicting_review_reads_failure_details_only_on_request() {
+    let fixture = ci_fixture(Some(json!(true)), Some("failed")).await;
+    {
+        let mut state = fixture.state.lock().unwrap();
+        state.review.as_mut().unwrap()["detailed_merge_status"] = json!("conflict");
+        state.job_pages.insert(
+            1,
+            vec![failed_job(91, "tests", "test", Some("script_failure"))],
+        );
+        state.job_logs.insert(91, b"assertion failed".to_vec());
+    }
+    let details = fixture
+        .authority
+        .conflict_failure_details(&receipt(), credential())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(details.contains("tests (stage: test) failed: script_failure"));
+    assert!(details.contains("--- GitLab job 91 log excerpt ---\nassertion failed"));
+
+    // Ordinary delivery still reports the confirmed conflict when pipeline details are unavailable.
+    fixture.response(
+        "GET",
+        "/pipelines/81",
+        (StatusCode::INTERNAL_SERVER_ERROR, json!({})),
+    );
+    let observation = fixture
+        .authority
+        .inspect_review(&receipt(), credential())
+        .await
+        .unwrap();
+    assert_eq!(observation.state, SourceReviewState::Conflict);
+    assert!(matches!(
+        observation.conflict_checks,
+        Some(SourceChecks::Failed { .. })
+    ));
+    assert!(
+        fixture
+            .authority
+            .conflict_failure_details(&receipt(), credential())
+            .await
+            .is_err()
+    );
+}

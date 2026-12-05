@@ -603,11 +603,36 @@ impl SourceDeliveryAuthority for GhCliDeliveryAuthority {
     ) -> Result<SourceReviewObservation, SourceDeliveryError> {
         let snapshot = self.policy_snapshot_with_logs(review, credential).await?;
         let head_update_required = snapshot.head_update.is_some();
-        Ok(review.observation_with_readiness(
+        let mut observation = review.observation_with_readiness(
             snapshot.state,
             snapshot.pull_request_ready,
             head_update_required,
-        ))
+        );
+        observation.conflict_checks = snapshot.conflict_checks;
+        Ok(observation)
+    }
+
+    async fn conflict_failure_details(
+        &self,
+        review: &SourceReviewReceipt,
+        credential: SourceDeliveryCredential<'_>,
+    ) -> Result<Option<String>, SourceDeliveryError> {
+        let mut snapshot = self.policy_snapshot(review, credential).await?;
+        let mut logs = Vec::new();
+        for job in &snapshot.conflict_failed_job_ids {
+            let log = job_log_excerpt(
+                self.job_log_output(&review.repository, *job, credential)
+                    .await,
+            )?;
+            logs.push((*job, log));
+        }
+        include_conflict_check_logs(&mut snapshot, &logs);
+        Ok(match (snapshot.state, snapshot.conflict_checks) {
+            (SourceReviewState::Conflict, Some(SourceChecks::Failed { diagnostic })) => {
+                Some(diagnostic)
+            }
+            _ => None,
+        })
     }
 
     async fn inspect_review_feedback(
@@ -795,7 +820,7 @@ mod source_issue;
 mod wire;
 #[cfg(test)]
 use policy::query_arguments;
-use policy::{PolicySnapshot, classify_policy, include_check_logs};
+use policy::{PolicySnapshot, classify_policy, include_check_logs, include_conflict_check_logs};
 use source_issue::{connect_source_issue, pull_request_body, refresh_pull_request_body};
 use wire::{PullRequestWire, require_review_identity, review_receipt};
 
