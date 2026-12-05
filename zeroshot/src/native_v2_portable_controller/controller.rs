@@ -752,17 +752,25 @@ fn configure_workspace_checkpoints(
             ResticCheckpointStore, ResticCheckpointStoreRequest,
         };
 
-        let fallback = match &bootstrap.predecessor {
+        let predecessor = match &bootstrap.predecessor {
             Some(predecessor) => Some(
                 bootstrap
                     .storage
                     .parent()
                     .ok_or(PortableControllerError::DurableIdentity)?
-                    .join(predecessor.as_str())
-                    .join("checkpoints"),
+                    .join(predecessor.as_str()),
             ),
             None => None,
         };
+        let fallback = predecessor.as_ref().map(|part| part.join("checkpoints"));
+        // The first part to save the root captures it: the first part of the run, or a
+        // successor of parts that all ended before they saved one, so before any node ran.
+        let capture_root = crate::native_v2_supervisor::checkpoints::owe_prepared_root(
+            prepared.paths.storage(),
+            predecessor.as_deref(),
+            &bootstrap.checkpoint_repository,
+        )
+        .map_err(|error| PortableControllerError::Io(error.0))?;
         runtime.checkpoints = Some(Arc::new(
             ResticCheckpointStore::new_with_fallback(
                 ResticCheckpointStoreRequest {
@@ -791,7 +799,7 @@ fn configure_workspace_checkpoints(
                     Vec::new()
                 }
             })
-            .with_root_capture_on_start(bootstrap.predecessor.is_none())
+            .with_root_capture_on_start(capture_root)
             // Composition extracts this successor's conversations itself, exactly once.
             .with_selected_entry(bootstrap.checkpoint.as_ref())
             .with_redactions(super::process::startup_redactions(bootstrap))

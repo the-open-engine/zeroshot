@@ -8,6 +8,9 @@ mod catalog;
 #[path = "native_v2_checkpoints/history.rs"]
 mod history;
 pub(crate) use history::{resolve_restore, checkpoint_history_through, surviving_checkpoints};
+#[path = "native_v2_checkpoints/prepared_root.rs"]
+mod prepared_root;
+pub(crate) use prepared_root::owe_prepared_root;
 #[path = "native_v2_checkpoints/filesystem.rs"]
 pub mod filesystem;
 #[path = "native_v2_checkpoints/restic.rs"]
@@ -809,6 +812,11 @@ impl RunCheckpointStore for ResticCheckpointStore {
         let mut state = self.state.lock().await;
         let snapshot = self.capture_if_changed(&mut state, &[]).await?;
         catalog::write_atomic(&self.directory.join("root.json"), &snapshot)?;
+        // Only a saved root ends the debt: a part that failed or stopped before this point
+        // dispatched no node and leaves the capture to its successor.
+        if let Some(storage) = self.directory.parent() {
+            prepared_root::settle_prepared_root(storage)?;
+        }
         // The first boundary can follow preparation-time mutations. C0 is immutable and must
         // not become the cached pre-node checkpoint solely because both have empty history.
         state.snapshot = None;

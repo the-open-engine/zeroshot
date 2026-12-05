@@ -21,6 +21,18 @@ impl LocalFixture {
         self
     }
 
+    /// Restores the checkpoints `with_hook_worker` turns off, for tests that restore files.
+    fn with_checkpoints(self) -> Self {
+        let mut runtime: Value =
+            serde_json::from_slice(&fs::read(&self.runtime).assert_value()).assert_value();
+        runtime
+            .as_object_mut()
+            .assert_value()
+            .remove("workspaceCheckpoints");
+        write_json(&self.runtime, &runtime);
+        self
+    }
+
     async fn submit_with_hooks(&self, definition: &Value) -> String {
         self.submit_with_hook_mode(definition, "finish").await
     }
@@ -222,6 +234,29 @@ printf 'teardown\n' >> hook-order
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn local_force_stop_waits_for_a_slow_teardown_that_still_reaches_the_startup_service() {
+    let fixture = LocalFixture::new().with_hook_worker("exec sleep 300");
+    let run = fixture
+        .submit_with_hooks(&json!({
+            "startup": "sleep 300 &\nprintf '%s\\n' \"$!\" > service.pid",
+            "teardown": "sleep 12\nkill -0 \"$(cat service.pid)\"\nprintf 'teardown\\n' > hook-order"
+        }))
+        .await;
+    fixture.wait_running(&run).await;
+    let service = fixture
+        .hook_file("service.pid")
+        .trim()
+        .parse()
+        .assert_value();
+    let stop = Instant::now();
+    fixture.force_stop_hook_run(&run).await;
+    assert!(stop.elapsed() >= Duration::from_secs(12));
+    // The service outlived the whole teardown and is stopped only after it.
+    assert_eq!(fixture.hook_file("hook-order"), "teardown\n");
+    wait_for_exit(service).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn local_controller_sigterm_allows_teardown_past_the_base_shutdown_limit() {
     let fixture = LocalFixture::new().with_hook_worker("exec sleep 300");
     let run = fixture
@@ -251,7 +286,10 @@ async fn local_resume_reuses_saved_hooks_with_the_new_part_identity() {
     let original = fixture
         .submit_with_hooks(&json!({
             "setup": "printf 'setup %s\\n' \"$ZEROSHOT_RUN_ID\" >> hook-order",
-            "startup": "if ! test -f startup-failed-once; then touch startup-failed-once; exit 27; fi",
+            "startup": r#"
+printf 'startup %s\n' "$ZEROSHOT_RUN_ID" >> hook-order
+if ! test -f startup-failed-once; then touch startup-failed-once; exit 27; fi
+"#,
             "teardown": "printf 'teardown %s\\n' \"$ZEROSHOT_RUN_ID\" >> hook-order"
         }))
         .await;
@@ -268,12 +306,82 @@ async fn local_resume_reuses_saved_hooks_with_the_new_part_identity() {
     let successor = receipt["currentPartId"].as_str().assert_value();
     assert_ne!(successor, original);
     fixture.wait_succeeded(&original, "finish").await;
+    // The first part's startup failed, so nothing prepared the files: the successor runs it.
     assert_eq!(
         fixture.hook_file("hook-order"),
         format!(
-            "setup {original}\nteardown {original}\nsetup {successor}\nworker\nteardown {successor}\n"
+            "setup {original}\nstartup {original}\nteardown {original}\n\
+             setup {successor}\nstartup {successor}\nworker\nteardown {successor}\n"
         )
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn local_successor_that_first_completes_startup_captures_the_prepared_root() {
+    let fixture = LocalFixture::new()
+        .with_hook_worker("printf 'worker\\n' >> hook-order\nexit 9")
+        .with_checkpoints();
+    let original = fixture
+        .submit_with_hooks(&json!({
+            "setup": "printf 'setup %s\\n' \"$ZEROSHOT_RUN_ID\" >> hook-order",
+            "startup": r#"
+printf 'startup %s\n' "$ZEROSHOT_RUN_ID" >> hook-order
+if ! test -f startup-failed-once; then touch startup-failed-once; exit 27; fi
+"#,
+        }))
+        .await;
+    fixture
+        .wait_terminal(&original, "finish", "environment_startup_failed")
+        .await;
+    wait_for_exit(fixture.ready_pid(&original)).await;
+    let root = |part: &str| fixture.run_storage(part).join("checkpoints/root.json");
+
+    let resumed = fixture
+        .json(&["resume", &original, "--restart"], "finish")
+        .await;
+    let second = resumed["currentPartId"].as_str().assert_value().to_owned();
+    fixture
+        .wait_terminal(&second, "finish", "worker_failed")
+        .await;
+    wait_for_exit(fixture.ready_pid(&second)).await;
+    assert_eq!(
+        fixture.hook_file("hook-order"),
+        format!("setup {original}\nstartup {original}\nsetup {second}\nstartup {second}\nworker\n")
+    );
+    // The second part was the first to finish startup, so it captured the prepared root.
+    assert!(!root(&original).exists());
+    let captured = fs::read(root(&second)).assert_value();
+
+    // The discard removes the second worker's line, and the third part runs no startup over the
+    // restored files.
+    let restored = fixture
+        .json(
+            &[
+                "resume",
+                &original,
+                "--restart",
+                "--discard-workspace-changes",
+            ],
+            "finish",
+        )
+        .await;
+    let third = restored["currentPartId"].as_str().assert_value().to_owned();
+    assert_ne!(third, second);
+    fixture
+        .wait_terminal(&third, "finish", "worker_failed")
+        .await;
+    wait_for_exit(fixture.ready_pid(&third)).await;
+    assert_eq!(
+        fixture.hook_file("hook-order"),
+        format!(
+            "setup {original}\nstartup {original}\nsetup {second}\nstartup {second}\n\
+             setup {third}\nworker\n"
+        )
+    );
+    // The root stays where it was captured: restoring it is not a reason to capture it again.
+    assert_eq!(fs::read(root(&second)).assert_value(), captured);
+    assert!(!root(&original).exists());
+    assert!(!root(&third).exists());
 }
 
 #[tokio::test(flavor = "multi_thread")]

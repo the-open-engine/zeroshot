@@ -218,3 +218,48 @@ async fn local_controller_accepts_steers_during_suspension_cleanup_and_after_reo
         assert!(matches!(&directions[1].content, RunVectorContent::Steer { text, .. } if text == "after-local-reopen"));
     }).await.assert_value();
 }
+
+#[tokio::test]
+async fn the_prepared_root_is_captured_by_the_first_part_that_saves_it() {
+    let root = tempfile::tempdir().assert_value();
+    let runs = private_directory(root.path(), "runs");
+    let workspace = private_directory(root.path(), "workspace");
+    let mut predecessor = None;
+    for (part, saves_root, captures) in [
+        ("first", false, true),
+        ("second", false, true),
+        ("third", true, true),
+        ("fourth", false, false),
+        ("fifth", false, false),
+    ] {
+        let mut submitted = submission(part);
+        submitted.runtime.workspace_checkpoints = true;
+        let mut bootstrap = bootstrap(
+            RunId::new(part),
+            submitted,
+            workspace.clone(),
+            runs.join(part),
+        );
+        bootstrap.predecessor = predecessor.replace(RunId::new(part));
+        bootstrap.checkpoint_repository = root.path().join("checkpoint-repositories/run");
+        let prepared = prepare_controller_start(&bootstrap).await.assert_value();
+        let runtime = configure_workspace_checkpoints(
+            &prepared,
+            &bootstrap,
+            PortableRuntime::new(Arc::new(NeverDispatched)),
+        )
+        .assert_value();
+        let checkpoints = runtime.checkpoints.as_ref().assert_value();
+        assert_eq!(checkpoints.capture_root_on_start(), captures, "{part}");
+        if saves_root {
+            checkpoints
+                .prepared_root(&test_support::admitted())
+                .await
+                .assert_value();
+            // A checkpoint discard can remove the root after nodes ran. No later part may then
+            // take the used files for the prepared ones.
+            let root = prepared.paths.storage().join("checkpoints/root.json");
+            std::fs::remove_file(root).assert_value();
+        }
+    }
+}
