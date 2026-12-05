@@ -960,6 +960,14 @@ async fn merge_delivery_never_runs_for_an_unreadable_verdict() {
         "merge delivery must never publish an unreadable verdict: {:?}",
         reduction.decisions
     );
+    assert_eq!(
+        reduction.terminal,
+        Some(TerminalProjection::Failed {
+            context: None,
+            reason: TRUNCATED_REVIEW_REASONS[0].parse().assert_value()
+        }),
+        "the merge run fails under the reviewer's own reason, not an exhausted retry"
+    );
 }
 
 #[tokio::test]
@@ -991,10 +999,66 @@ async fn a_truncated_acceptance_never_authorizes_merge_delivery() {
         "a partial accepted signal must not authorize merge: {:?}",
         reduction.decisions
     );
+    assert_eq!(
+        reduction.terminal,
+        Some(TerminalProjection::Failed {
+            context: None,
+            reason: TRUNCATED_REVIEW_REASONS[0].parse().assert_value()
+        }),
+        "a partial acceptance is a truncated verdict, not a repair request"
+    );
+    assert!(
+        !reduction.decisions.iter().any(|decision| matches!(
+            decision,
+            Decision::Dispatch { occurrence, .. } if occurrence.node.as_str() == "worker"
+        )),
+        "a truncated verdict must fail at once instead of exhausting the repair loop"
+    );
+}
+
+/// A merge run still repairs a peer's complete rejection before any terminal failure, even when the
+/// other reviewer's verdict was truncated.
+#[tokio::test]
+async fn a_truncated_merge_review_never_hides_a_complete_rejection() {
+    let (verified, initial_input) = verified_software_template(TemplateDelivery::Merge).await;
+    let history = vec![
+        settled_worker(),
+        settled_truncated_review(
+            SettledExecutionSpec {
+                execution: 2,
+                node_instance: 2,
+                node: "acceptance",
+                settled_at: 2,
+                input: default_review_input(),
+            },
+            TRUNCATED_REVIEW_REASONS[0],
+            "review_output_truncated",
+            change_manifest(),
+        ),
+        settled_review(3, "code", REJECTED_LABEL, "unsafe error handling"),
+    ];
+
+    let reduction = reduce(&verified, &initial_input, &history);
+    assert!(
+        !reduction.decisions.iter().any(|decision| matches!(
+            decision,
+            Decision::Dispatch { occurrence, .. } if occurrence.node.as_str() == DELIVERY_NODE
+        )),
+        "a complete rejection must repair before any merge delivery: {:?}",
+        reduction.decisions
+    );
     assert!(reduction.decisions.iter().any(|decision| matches!(
         decision,
         Decision::Dispatch { occurrence, .. } if occurrence.node.as_str() == "worker"
     )));
+    assert_ne!(
+        reduction
+            .terminal
+            .as_ref()
+            .map(|terminal| matches!(terminal, TerminalProjection::Failed { .. })),
+        Some(true),
+        "the repair round has not finished yet"
+    );
 }
 
 /// Every named unreadable review outcome keeps the reviewed head, delivers it, and then fails under

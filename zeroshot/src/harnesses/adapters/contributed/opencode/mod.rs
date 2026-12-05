@@ -159,12 +159,15 @@ impl OpenCodeAdapter {
     ) -> Result<WorkerOutcome, NodeRunnerError> {
         let invocation = turn.invocation;
         let initial = invocation.agent_prompt_with_schema(turn.dialect)?;
-        let mut feedback = ProviderFailureRetry::new(
-            "OpenCode",
-            initial.clone(),
-            self.redactions(&invocation.environment),
+        let redactions = self.redactions(&invocation.environment);
+        let mut feedback =
+            ProviderFailureRetry::new("OpenCode", initial.clone(), redactions.clone());
+        let mut response = AgentResponseState::new_for(
+            invocation,
+            initial,
+            Some(&turn.files.workspace),
+            redactions,
         );
-        let mut response = AgentResponseState::new_for(invocation, initial);
         loop {
             let prompt = match &self.active_memory {
                 Some(hooks) => {

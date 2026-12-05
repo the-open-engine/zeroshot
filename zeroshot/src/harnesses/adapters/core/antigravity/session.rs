@@ -112,7 +112,12 @@ impl NodeDriver for AntigravityAdapter {
         let mut state = AntigravityRunState {
             conversation: session.conversation.lock().await.clone(),
             retry: ProviderFailureRetry::new("Antigravity", prompt.clone(), redactions.clone()),
-            response: AgentResponseState::new_for(&invocation, prompt),
+            response: AgentResponseState::new_for(
+                &invocation,
+                prompt,
+                Some(&self.workspace),
+                redactions.clone(),
+            ),
         };
         loop {
             let outcome = self

@@ -96,6 +96,7 @@ impl NodeDriver for PiAdapter {
         let mut state = PiRunState::new(
             self.provider,
             &invocation,
+            &self.workspace,
             self.redactions(&invocation.environment),
         )?;
         if let Some(id) = session.id.lock().await.as_ref() {
@@ -157,6 +158,7 @@ impl PiRunState {
     fn new(
         provider: PiProvider,
         invocation: &DriverInvocation,
+        workspace: &std::path::Path,
         redactions: Vec<String>,
     ) -> Result<Self, NodeRunnerError> {
         let session_id = pi_session_id(&identity(invocation)?).map_err(|detail| {
@@ -167,7 +169,12 @@ impl PiRunState {
         Ok(Self {
             session_id,
             dialect,
-            response: AgentResponseState::new_for(invocation, prompt.clone()),
+            response: AgentResponseState::new_for(
+                invocation,
+                prompt.clone(),
+                Some(workspace),
+                redactions.clone(),
+            ),
             retry: ProviderFailureRetry::new("Pi", prompt, redactions),
         })
     }

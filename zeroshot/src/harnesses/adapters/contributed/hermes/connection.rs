@@ -95,7 +95,7 @@ impl<'a> HermesConnection<'a> {
             ))
         })?;
         let dialect = ProviderSchemaDialect::Standard;
-        let mut response = response_state(invocation)?;
+        let mut response = response_state(invocation, self.workspace, self.redactions.clone())?;
         let feedback = ProviderFailureRetry::new(
             "Hermes",
             response.prompt().to_owned(),
@@ -426,10 +426,14 @@ async fn send(process: &ProviderProcess, value: &Value) -> Result<(), NodeRunner
     Ok(())
 }
 
-fn response_state(invocation: &DriverInvocation) -> Result<AgentResponseState, NodeRunnerError> {
+fn response_state(
+    invocation: &DriverInvocation,
+    workspace: &std::path::Path,
+    redactions: Vec<String>,
+) -> Result<AgentResponseState, NodeRunnerError> {
     invocation
         .agent_prompt_with_schema(ProviderSchemaDialect::Standard)
-        .map(|prompt| AgentResponseState::new_for(invocation, prompt))
+        .map(|prompt| AgentResponseState::new_for(invocation, prompt, Some(workspace), redactions))
         .map_err(|_| failure("Hermes prompt could not be serialized"))
 }
 

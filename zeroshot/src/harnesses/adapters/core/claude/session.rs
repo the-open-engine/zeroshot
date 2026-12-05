@@ -72,6 +72,7 @@ impl NodeDriver for ClaudeAdapter {
         let mut state = ClaudeRunState::new(
             &invocation,
             session,
+            &self.workspace,
             provider_redactions(&invocation.environment, &self.local_environment),
         )
         .await?;
@@ -143,13 +144,14 @@ impl ClaudeRunState {
     async fn new(
         invocation: &DriverInvocation,
         session: &ClaudeSession,
+        workspace: &std::path::Path,
         redactions: Vec<String>,
     ) -> Result<Self, NodeRunnerError> {
         let prompt = prompt(invocation)?;
         Ok(Self {
             resume_id: session.resume_id.lock().await.clone(),
-            retry: ProviderFailureRetry::new("Claude", prompt.clone(), redactions),
-            response: AgentResponseState::new_for(invocation, prompt),
+            retry: ProviderFailureRetry::new("Claude", prompt.clone(), redactions.clone()),
+            response: AgentResponseState::new_for(invocation, prompt, Some(workspace), redactions),
         })
     }
 

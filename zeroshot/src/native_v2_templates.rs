@@ -420,7 +420,23 @@ fn finish_change(
             delivery_then_finish(state, DeliveryMode::PullRequestV2, "pull_request_delivery")
         }
         TemplateDelivery::Merge => {
-            delivery_then_finish(state, DeliveryMode::MergeV3, "merge_delivery")
+            let mut node = choice(
+                "review_truncated_before_delivery",
+                state.clone(),
+                truncation_outcome_branches_named("before_delivery_")?,
+                Some(delivery_then_finish(
+                    state,
+                    DeliveryMode::MergeV3,
+                    "merge_delivery",
+                )?),
+            )?;
+            if let GraphNode::Choice(choice) = &mut node {
+                choice.promoted_state_paths = vec![
+                    field_path(DELIVERY_FEEDBACK_FIELD)?,
+                    field_path(PHASE_FIELD)?,
+                ];
+            }
+            Ok(node)
         }
         TemplateDelivery::Comment => Err(BuiltinTemplateError::UnsupportedDelivery {
             template: "software-change",
@@ -477,6 +493,14 @@ fn finish_after_delivery(
 /// outcome instead of a generic truncation label. Reviewers cannot share a node, so one branch owner
 /// name is enough: the outcome a reviewer reported decides which of the three ends the run.
 fn truncation_outcome_branches() -> Result<Vec<ChoiceBranch>, BuiltinTemplateError> {
+    truncation_outcome_branches_named("")
+}
+
+/// The same named failure branches under distinct node names, for a choice that can enclose the
+/// delivery's own truncation choice. The terminal reason is still the reviewer's own outcome.
+fn truncation_outcome_branches_named(
+    prefix: &str,
+) -> Result<Vec<ChoiceBranch>, BuiltinTemplateError> {
     let mut branches = Vec::new();
     for reason in TRUNCATED_LABELS {
         branches.push(ChoiceBranch {
@@ -491,7 +515,7 @@ fn truncation_outcome_branches() -> Result<Vec<ChoiceBranch>, BuiltinTemplateErr
                     },
                 ])?,
             },
-            node: fail(reason, reason)?,
+            node: fail(&format!("{prefix}{reason}"), reason)?,
         });
     }
     Ok(branches)
@@ -607,10 +631,11 @@ fn truncated_signal_guard(node: &str) -> Result<Guard, BuiltinTemplateError> {
     signal_guard(node, TRUNCATED_FIELD, &TRUNCATED_LABELS)
 }
 
-/// A truncated review may still publish the reviewed head, but only outside merge delivery and
-/// only when no other reviewer returned a complete rejection that still needs repair.
-/// Truncation is fatal once delivery has preserved the reviewed head, and whenever a complete
-/// review already accepted the change.
+/// A truncated review is fatal only when no other reviewer returned a complete rejection that
+/// still needs repair. Push and pull-request delivery publish the reviewed head before this guard
+/// settles the run; merge delivery fails under the same named reason without delivering, because a
+/// truncated verdict can never authorize a merge. A complete review that already accepted the
+/// change also stays fatal, so a partial acceptance cannot hide the truncation.
 fn truncation_failure_guard() -> Result<Guard, BuiltinTemplateError> {
     Ok(Guard::All {
         guards: non_empty(vec![
@@ -622,18 +647,13 @@ fn truncation_failure_guard() -> Result<Guard, BuiltinTemplateError> {
     })
 }
 
-fn truncation_delivery_guard(delivery: TemplateDelivery) -> Result<Guard, BuiltinTemplateError> {
-    if delivery == TemplateDelivery::Merge {
-        // Merge delivery never publishes an unreadable verdict. This branch is unreachable: one
-        // signal cannot carry two different labels. The merge failure reason is the named outcome
-        // `finish_after_delivery` derives, so no delivery-specific reason is invented here.
-        return Ok(Guard::All {
-            guards: non_empty(vec![
-                signal_guard("acceptance", TRUNCATED_FIELD, &[TRUNCATED_LABELS[0]])?,
-                signal_guard("acceptance", TRUNCATED_FIELD, &["false"])?,
-            ])?,
-        });
-    }
+fn truncation_delivery_guard(_delivery: TemplateDelivery) -> Result<Guard, BuiltinTemplateError> {
+    // A merge run with a truncated review reaches `finish_change`, whose truncation choice fails
+    // under the reviewer's own reason before any merge delivery is dispatched. A peer's complete
+    // rejection still repairs first. The stub-Pi `software-change --ship` rehearsal measured the
+    // difference: run 01a246c8-1a77-7da1-9ac8-31b212d8f02d (before) ended
+    // `change_attempts_exhausted`, while run 01a246c5-bd93-72b0-aec7-e5bb378bd1ac (after) ended
+    // `review_output_empty` with no merge delivery.
     Ok(Guard::All {
         guards: non_empty(vec![
             any_truncated_reviews_guard()?,
