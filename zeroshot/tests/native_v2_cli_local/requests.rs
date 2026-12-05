@@ -703,6 +703,14 @@ async fn lost_and_failed_answer_successors_recover_after_the_answer() {
     // Both recoveries continue from the lost part's worker checkpoint, so the second one
     // replaces the failed part in the surviving history.
     assert_eq!(kinds(&vectors, "continuation"), 2, "{vectors}");
+    let continued = vectors["vectors"]
+        .as_array()
+        .assert_value()
+        .iter()
+        .filter(|entry| entry["kind"] == "continuation")
+        .map(|entry| entry["partId"].as_str().assert_value())
+        .collect::<Vec<_>>();
+    assert_eq!(continued, [lost.as_str(), restarted], "{vectors}");
     let page = fixture.json(&["inbox", "list"], "finish").await;
     assert_eq!(page["requests"].as_array().assert_value().len(), 1);
     assert_eq!(page["requests"][0]["runId"], run);
