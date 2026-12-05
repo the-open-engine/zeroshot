@@ -7,8 +7,9 @@ const none: SavedProfiles = {};
 
 /**
  * The saved profiles a draft runs, and those they run in turn, each read once. `version` is
- * anything that changes when a profile is saved: everything is then read again, and what was read
- * before stays in place until the new reading arrives.
+ * anything that changes when a profile is saved: everything the draft runs is then read again, and
+ * what was read before stays in place until the new reading arrives. What the draft does not run
+ * at that moment is dropped, so a draft that runs it later reads it as it was saved.
  */
 export function useCalledProfiles(
   store: ProfileStore,
@@ -35,7 +36,8 @@ export function useCalledProfiles(
   const key = missing.join('\n');
   useEffect(() => {
     if (!missing.length) {
-      if (stale) setRead({ version, saved });
+      // Nothing on view to read again; what an earlier draft read may have been saved since.
+      if (stale) setRead({ version, saved: none });
       return;
     }
     let live = true;
@@ -53,7 +55,8 @@ export function useCalledProfiles(
       if (live)
         setRead((previous) => ({
           version,
-          saved: { ...previous.saved, ...Object.fromEntries(entries) },
+          // Readings of one version add up; the first reading of a new version replaces them.
+          saved: { ...(stale ? none : previous.saved), ...Object.fromEntries(entries) },
         }));
     });
     return () => {
