@@ -1,5 +1,5 @@
 use openengine_cluster_protocol::IdempotencyKey;
-use openengine_cluster_testkit::assertions::AssertValue;
+use openengine_cluster_testkit::assertions::{AssertError, AssertValue};
 use serde_json::json;
 use super::*;
 
@@ -700,4 +700,26 @@ async fn tracker_snapshots_stay_with_the_target_and_the_reading_credentials() {
         uncached, None,
         "a target without a stable identity caches nothing"
     );
+}
+
+#[test]
+fn task_from_needs_a_review_or_change_input() {
+    use crate::native_v2_cli::{BuiltinGraphTemplate, TemplateDelivery};
+    use openengine_cluster_protocol::PayloadType;
+    let change = BuiltinGraphTemplate::SoftwareChange
+        .materialize(TemplateDelivery::None)
+        .assert_value();
+    let PayloadType::Record { mut fields } = change.initial_input else {
+        panic!("software-change takes a record");
+    };
+    fields.retain(|name, _| name.as_str() != "task");
+    for input in [PayloadType::String, PayloadType::Record { fields }] {
+        let error = task_shape(&input, "https://github.com/acme/api/issues/12")
+            .assert_error()
+            .to_string();
+        assert!(
+            error.contains("`url` and `context` (review) or `task` (change)"),
+            "{error}"
+        );
+    }
 }

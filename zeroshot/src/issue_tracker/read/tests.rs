@@ -200,6 +200,10 @@ async fn linear_refuses_another_workspace_errors_and_rate_limits() {
             "Linear rejected LINEAR_API_KEY",
         ),
         (
+            ok(json!({"errors": [{"message": "Authentication required", "extensions": {"code": "AUTHENTICATION_ERROR"}}]})),
+            "Linear rejected LINEAR_API_KEY",
+        ),
+        (
             (502, Vec::new(), "<html>Bad gateway</html>".to_owned()),
             "Linear returned HTTP 502 for issue ENG-42",
         ),
@@ -371,6 +375,12 @@ async fn jira_errors_name_their_cause() {
             "Jira rate limit reached; try again in 30 seconds",
         ),
         (
+            429,
+            Vec::new(),
+            false,
+            "Jira rate limit reached; try again later",
+        ),
+        (
             500,
             Vec::new(),
             false,
@@ -415,6 +425,131 @@ async fn transport_failures_name_their_kind_without_the_url() {
         .assert_error()
         .to_string();
     assert_eq!(error, "Linear could not be reached: the connection failed");
+
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .assert_value();
+    let impatient = reqwest::Client::builder()
+        .timeout(Duration::from_millis(100))
+        .build()
+        .assert_value();
+    let url = format!("http://{}", silent.local_addr().assert_value());
+    let error = send(impatient.get(url), "Jira")
+        .await
+        .map(|_| ())
+        .assert_error();
+    assert_eq!(
+        error.to_string(),
+        "Jira could not be reached: the request timed out"
+    );
+
+    let truncated = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .assert_value();
+    let url = format!("http://{}", truncated.local_addr().assert_value());
+    tokio::spawn(async move {
+        let (mut stream, _) = truncated.accept().await.assert_value();
+        let _ = stream.read(&mut [0; 8192]).await;
+        let _ = stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n{}")
+            .await;
+    });
+    let error = send(client().assert_value().get(url), "Jira")
+        .await
+        .map(|_| ())
+        .assert_error();
+    assert_eq!(
+        error.to_string(),
+        "Jira response could not be read: the request failed"
+    );
+}
+
+#[tokio::test]
+async fn oversized_responses_are_refused() {
+    let fixture = serve(Box::new(|_, _| {
+        (200, Vec::new(), "x".repeat(MAX_RESPONSE_BYTES + 1))
+    }))
+    .await;
+    let error = send(client().assert_value().get(&fixture.url), "Linear")
+        .await
+        .map(|_| ())
+        .assert_error();
+    assert_eq!(error.to_string(), "Linear response exceeds 2 MiB");
+}
+
+fn jira_shell(cloud: Option<&'static str>) -> impl Fn(&str) -> Option<OsString> {
+    move |name| match name {
+        "JIRA_EMAIL" => Some("dev@example.invalid".into()),
+        "JIRA_API_TOKEN" => Some("token".into()),
+        "JIRA_CLOUD_ID" => cloud.map(OsString::from),
+        _ => None,
+    }
+}
+
+#[tokio::test]
+async fn read_task_reads_jira_with_the_shell_credentials() {
+    let fixture = serve(Box::new(|line, _| {
+        if line.contains("tenant_info") {
+            return ok(json!({"cloudId": "another-cloud"}));
+        }
+        (404, Vec::new(), "{}".to_owned())
+    }))
+    .await;
+    let issue = IssueRef {
+        site: fixture.url.clone(),
+        ..jira_issue()
+    };
+    let error = read_task(&issue, &jira_shell(None)).await.assert_error();
+    assert_eq!(
+        error.to_string(),
+        "Jira issue PAY-412 was not found or is not visible to dev@example.invalid"
+    );
+    // With a cloud ID the site must confirm it before the gateway sees the token.
+    let error = read_task(&issue, &jira_shell(Some("cloud-1")))
+        .await
+        .assert_error();
+    assert!(
+        error
+            .to_string()
+            .starts_with("JIRA_CLOUD_ID does not belong to")
+    );
+    let requests = fixture.requests.lock().unwrap().clone();
+    assert_eq!(requests.len(), 2);
+    assert!(requests[0].starts_with("GET /rest/api/3/issue/PAY-412?"));
+    assert!(requests[1].starts_with("GET /_edge/tenant_info "));
+
+    let github = parse_issue_url("https://github.com/acme/api/issues/12").assert_value();
+    assert!(read_task(&github, &jira_shell(None)).await.is_err());
+}
+
+#[test]
+fn shell_values_are_trimmed_and_bounded() {
+    let shell = |name: &str| -> Option<OsString> {
+        match name {
+            "PADDED" => Some(" key \n".into()),
+            "BLANK" => Some("  ".into()),
+            "LONG" => Some("k".repeat(4097).into()),
+            "CONTROL" => Some("a\u{7}b".into()),
+            _ => None,
+        }
+    };
+    assert_eq!(
+        optional(&shell, "PADDED").assert_value().as_deref(),
+        Some("key")
+    );
+    assert_eq!(optional(&shell, "BLANK").assert_value(), None);
+    assert!(
+        required(&shell, "BLANK")
+            .assert_error()
+            .to_string()
+            .contains("BLANK is required")
+    );
+    for name in ["LONG", "CONTROL"] {
+        assert_eq!(
+            optional(&shell, name).assert_error().to_string(),
+            format!("{name} is malformed")
+        );
+    }
 }
 
 #[test]
