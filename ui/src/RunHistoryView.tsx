@@ -172,6 +172,7 @@ function RunHistoryContent({
         setFocus(undefined);
         setPositions({});
         setRevealStep(undefined);
+        setRevealStart(0);
       },
       onOpen: (detail, invalidated) => {
         onOpenRun?.(detail);

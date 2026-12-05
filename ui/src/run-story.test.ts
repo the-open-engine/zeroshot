@@ -912,8 +912,8 @@ test('a round names an item only when the loop itself ran for that item', () => 
 });
 
 test('a round a handoff interrupted goes on in its own row; a new round starts the next part', () => {
-  const round = (id: string, number: number, place: string) =>
-    ({ kind: 'round', id, round: number, loop: 'Rounds', place }) as const;
+  const round = (id: string, number: number, place?: string, item?: string) =>
+    ({ kind: 'round', id, round: number, loop: 'Rounds', place, item }) as const;
   const work = (id: string): StoryEntry => ({
     kind: 'work',
     id,
@@ -941,15 +941,29 @@ test('a round a handoff interrupted goes on in its own row; a new round starts t
       [2, 'implement again'],
     ]
   );
-  // The same number counted afresh in another part is another round: it opens a row of its own.
+  // Items of a map take turns; each item's round goes on in its own row after the handoff, also
+  // when the handoff is followed at once by another.
   assert.deepEqual(
     rows([
-      round('a', 1, 'first#1'),
-      work('implement'),
+      round('a', 1, 'one#1', 'one'),
+      work('implement one'),
+      round('b', 1, 'two#1', 'two'),
+      work('implement two'),
       handoff('answered'),
-      round('b', 1, 'next#1'),
-      work('ship'),
+      handoff('answered again'),
+      round('c', 1, 'two#1', 'two'),
+      work('ship two'),
+      round('d', 1, 'one#1', 'one'),
+      work('ship one'),
     ]),
+    [
+      [1, 'implement one ship one'],
+      [1, 'implement two ship two'],
+    ]
+  );
+  // A round known only from a step's own visits, which count afresh in each part, is not joined.
+  assert.deepEqual(
+    rows([round('a', 1), work('implement'), handoff('answered'), round('b', 1), work('ship')]),
     [
       [1, 'implement'],
       [1, 'ship'],
