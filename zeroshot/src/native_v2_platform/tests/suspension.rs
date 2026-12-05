@@ -32,6 +32,9 @@ use crate::native_v2_supervisor::publication_test_store::PublicationStore;
 #[path = "suspension/live_files.rs"]
 mod live_files;
 
+#[path = "suspension/rewind.rs"]
+mod rewind;
+
 #[derive(Default)]
 struct SuspensionStore {
     file_publisher: Option<Arc<dyn crate::native_v2_files::publication::RunFilePublisher>>,

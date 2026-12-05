@@ -13,7 +13,12 @@ async fn get(client: &reqwest::Client, server: &str, path: &str) -> Value {
     response.json().await.assert_value()
 }
 
-async fn recovery(fixture: &Fixture, part: &RunId, parent: Option<&RunId>, child: Option<&RunId>) {
+pub(super) async fn recovery(
+    fixture: &Fixture,
+    part: &RunId,
+    parent: Option<&RunId>,
+    child: Option<&RunId>,
+) {
     let detail = fixture
         .service
         .physical_detail(&fixture.id)
@@ -383,7 +388,7 @@ async fn grouped_diagnostic_bookmarks_reconnect_to_their_owning_part() {
     task.abort();
 }
 
-async fn rewind_fixture() -> (Fixture, RunId, SqliteRunLedger, Cursor) {
+pub(super) async fn rewind_fixture() -> (Fixture, RunId, SqliteRunLedger, Cursor) {
     let fixture = Fixture::new().await;
     fixture.start(1).await;
     fixture
@@ -428,6 +433,41 @@ async fn rewind_fixture() -> (Fixture, RunId, SqliteRunLedger, Cursor) {
     (fixture, middle, prior, cut)
 }
 
+/// Completes the rewind that `rewind_fixture` prepared: a new part replays from `cut` in the
+/// first part, which discards the first part's later events and the whole middle part.
+pub(super) async fn rewind(
+    fixture: &Fixture,
+    middle: &RunId,
+    prior: &SqliteRunLedger,
+    cut: &Cursor,
+) -> RunId {
+    let current = RunId::new(uuid::Uuid::now_v7().to_string());
+    let resumed = successor(fixture, &current).await;
+    let checkpoint =
+        openengine_cluster_protocol::CheckpointId::new("earlier-surviving-entry").assert_value();
+    crate::v2_run_ledger::vectors::inherit(
+        prior,
+        &resumed,
+        (middle, &current),
+        (
+            Some(checkpoint),
+            Some(crate::native_v2_observability::lineage::part_cursor(
+                &fixture.id,
+                cut,
+            )),
+        ),
+    )
+    .await
+    .assert_value();
+    resumed
+        .append(&current, vec![RunEvent::RunStarted, live::terminal()])
+        .await
+        .assert_value();
+    recovery(fixture, middle, Some(&fixture.id), Some(&current)).await;
+    recovery(fixture, &current, Some(middle), None).await;
+    current
+}
+
 #[tokio::test]
 async fn cross_execution_rewind_keeps_the_exact_prefix_and_invalidates_open_history() {
     let (fixture, middle, prior, cut) = rewind_fixture().await;
@@ -446,30 +486,7 @@ async fn cross_execution_rewind_keeps_the_exact_prefix_and_invalidates_open_hist
         .await
         .assert_value();
     assert!(stream.chunk().await.assert_value().is_some());
-    let current = RunId::new(uuid::Uuid::now_v7().to_string());
-    let resumed = successor(&fixture, &current).await;
-    let checkpoint =
-        openengine_cluster_protocol::CheckpointId::new("earlier-surviving-entry").assert_value();
-    crate::v2_run_ledger::vectors::inherit(
-        &prior,
-        &resumed,
-        (&middle, &current),
-        (
-            Some(checkpoint),
-            Some(crate::native_v2_observability::lineage::part_cursor(
-                &fixture.id,
-                &cut,
-            )),
-        ),
-    )
-    .await
-    .assert_value();
-    resumed
-        .append(&current, vec![RunEvent::RunStarted, live::terminal()])
-        .await
-        .assert_value();
-    recovery(&fixture, &middle, Some(&fixture.id), Some(&current)).await;
-    recovery(&fixture, &current, Some(&middle), None).await;
+    let current = rewind(&fixture, &middle, &prior, &cut).await;
     let rest = tokio::time::timeout(Duration::from_secs(5), stream.text())
         .await
         .assert_value()
