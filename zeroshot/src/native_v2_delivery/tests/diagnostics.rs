@@ -351,6 +351,7 @@ async fn resumed_delivery_reports_saved_publication_when_the_first_forge_read_fa
                 title: "Existing review".to_owned(),
                 description: "Committed work.".to_owned(),
                 source_issue: None,
+                issue_link: None,
             });
         let saved = SourceReviewReceipt {
             review_id: "17".to_owned(),

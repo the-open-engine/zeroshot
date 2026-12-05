@@ -1383,7 +1383,7 @@ Options:
           Load the graph's initial input from this JSON file
 
       --task-from <URL>
-          Resolve a GitHub issue or pull-request URL into review input before starting
+          Resolve a GitHub issue or pull-request URL, or a Jira Cloud or Linear issue URL, into the graph's initial input before starting
 
       --runtime-config <FILE>
           Load an exact secret-free runtime plan from this JSON file

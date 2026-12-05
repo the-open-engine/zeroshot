@@ -519,7 +519,6 @@ impl TemplateName {
 
 impl RunArgs {
     fn into_command(self) -> Result<NativeV2CliCommand, NativeV2CliError> {
-        validate_review_source(&self)?;
         let route = run_route(self.target, self.repository, self.branch, self.revision)?;
         let source_forge = source_forge(
             self.source_provider,
@@ -597,20 +596,6 @@ impl RunArgs {
     }
 }
 
-fn validate_review_source(args: &RunArgs) -> Result<(), NativeV2CliError> {
-    if args.task_from.is_some()
-        && (args.repository.is_some()
-            || args.source_connection.is_some()
-            || args.source_provider.is_some()
-            || args.source_base_url.is_some())
-    {
-        return Err(usage(
-            "--task-from selects its repository and does not accept source overrides",
-        ));
-    }
-    Ok(())
-}
-
 fn source_forge(
     provider: Option<String>,
     base_url: Option<String>,
@@ -639,12 +624,23 @@ fn run_input(
 ) -> Result<crate::native_v2_cli::RunInput, NativeV2CliError> {
     match (file, url) {
         (Some(path), None) => Ok(crate::native_v2_cli::RunInput::File(path)),
-        (None, Some(url)) => Ok(crate::native_v2_cli::RunInput::TaskFrom(
-            crate::native_v2_review::parse_review_url(&url)
-                .map_err(|error| usage(error.to_string()))?
-                .url,
-        )),
+        (None, Some(url)) => task_url(&url).map(crate::native_v2_cli::RunInput::TaskFrom),
         _ => Err(usage("exactly one of --input or --task-from is required")),
+    }
+}
+
+/// The canonical `--task-from` URL: a GitHub issue or pull request, or a Jira or Linear issue.
+fn task_url(url: &str) -> Result<String, NativeV2CliError> {
+    use crate::issue_tracker::{IssueTracker, IssueUrlError, parse_issue_url};
+    if let Ok(target) = crate::native_v2_review::parse_review_url(url) {
+        return Ok(target.url);
+    }
+    match parse_issue_url(url) {
+        Ok(issue) if issue.tracker != IssueTracker::GitHub => Ok(issue.url),
+        Err(error @ IssueUrlError::JiraCustomDomain) => Err(usage(error.to_string())),
+        _ => Err(usage(
+            "--task-from requires a GitHub issue or pull-request URL, or a Jira Cloud or Linear issue URL",
+        )),
     }
 }
 

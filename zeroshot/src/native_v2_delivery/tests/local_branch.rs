@@ -477,6 +477,7 @@ async fn merged_review_binding_never_confirms_unpublished_local_work() {
                     title: "previously observed review".to_owned(),
                     description: "merged before this run published".to_owned(),
                     source_issue: None,
+                    issue_link: None,
                 });
             let adapter = Arc::new(
                 NativeV2DeliveryAdapter::new(

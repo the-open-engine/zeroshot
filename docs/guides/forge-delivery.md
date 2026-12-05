@@ -155,7 +155,8 @@ connection fields their own bindings declare.
 
 ## Scope and limits
 
-GitHub.com-only features include `--task-from`, Platform repository browsing and App/OAuth setup,
+GitHub.com-only features include `--task-from` for GitHub URLs ([Jira and Linear
+issues](issue-trackers.md) work with every forge), Platform repository browsing and App/OAuth setup,
 inbound commands, and hosted [stacks](stacks.md). For GHE or GitLab comments, supply the graph input
 directly.
 

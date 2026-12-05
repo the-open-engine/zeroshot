@@ -234,6 +234,7 @@ fn request() -> SourceReviewRequest {
         title: "Fix the behavior".into(),
         description: "Preserve behavior.".into(),
         source_issue: None,
+        issue_link: None,
     }
 }
 

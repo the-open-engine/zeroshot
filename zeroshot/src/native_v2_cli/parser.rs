@@ -735,7 +735,8 @@ struct RunArgs {
     )]
     input: Option<PathBuf>,
 
-    /// Resolve a GitHub issue or pull-request URL into review input before starting.
+    /// Resolve a GitHub issue or pull-request URL, or a Jira Cloud or Linear issue URL, into the
+    /// graph's initial input before starting.
     #[arg(long, value_name = "URL", required_unless_present = "input")]
     task_from: Option<String>,
 

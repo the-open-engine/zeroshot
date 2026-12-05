@@ -13,7 +13,8 @@ use tokio::sync::OnceCell;
 use url::Position;
 
 use crate::source_code_provider::adapters::core::ci_diagnostics;
-use crate::source_code_provider::adapters::forge_http::{self, BodyFailure};
+use crate::http_body::{BodyFailure, bounded_body};
+use crate::source_code_provider::adapters::forge_http;
 use crate::source_code_provider::adapters::core::network::ForgeNetwork;
 use crate::source_code_provider::{SourceDeliveryCredential, SourceDeliveryError};
 
@@ -331,7 +332,7 @@ impl Api {
         credential: SourceDeliveryCredential<'_>,
         maximum_bytes: usize,
     ) -> Result<Vec<u8>, SourceDeliveryError> {
-        match forge_http::bounded_body(response, maximum_bytes).await {
+        match bounded_body(response, maximum_bytes).await {
             Ok(bytes) => Ok(bytes),
             Err(BodyFailure::TooLarge) => {
                 Err(self.api_error("Forgejo response exceeded its byte bound", credential))

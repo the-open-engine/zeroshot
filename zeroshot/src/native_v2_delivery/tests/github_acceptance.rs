@@ -29,6 +29,7 @@ fn review_request(source_issue: Option<u64>) -> SourceReviewRequest {
         title: "fix: repair checkout".into(),
         description: "Repair the checkout flow.".into(),
         source_issue: source_issue.map(|number| SourceDeliveryIssue { number }),
+        issue_link: None,
     }
 }
 

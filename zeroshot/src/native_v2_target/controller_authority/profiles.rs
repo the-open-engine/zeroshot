@@ -59,6 +59,10 @@ trait ProfileBody: serde::Serialize + Sync {
     fn requires_git_transport(&self) -> bool {
         false
     }
+
+    fn issue_references(&self) -> bool {
+        false
+    }
 }
 
 impl ProfileBody for RunProfileListRequest {}
@@ -67,6 +71,9 @@ impl ProfileBody for RunProfileDefaultRequest {}
 impl ProfileBody for RunProfileRunRequest {
     fn requires_workspaces(&self) -> bool {
         self.workspace.is_some()
+    }
+    fn issue_references(&self) -> bool {
+        zeroshot_engine::native_v2_admission::input_names_issue_url(&self.initial_input)
     }
     fn requires_git_transport(&self) -> bool {
         self.source
@@ -133,6 +140,7 @@ impl TargetHttpControlAuthority {
             &controller,
             RequestCapabilities {
                 run_workspaces: input.requires_workspaces(),
+                issue_references: input.issue_references(),
                 ..RequestCapabilities::default()
             },
         )?;
