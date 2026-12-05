@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { collectionHints, inputHints } from './data-guidance';
+import { collectionHints, inputHints, unavailableSource } from './data-guidance';
 import type { Document, GraphNode } from './domain';
+import type { NodeDataSource } from './node-data';
 
 const text = { kind: 'string' };
 const field = (type: unknown) => ({ type, required: true });
@@ -126,4 +127,48 @@ test('with no run inputs and no earlier step, the hint leads to where a run is g
   const [hint] = inputHints(document, worker);
   assert.match(hint.text, /nothing to receive yet/);
   assert.deepEqual(hint.go, { node: 'run', label: 'Open run inputs' });
+});
+
+test('inside a group an earlier step is readable once a decision ends the run on its failure', () => {
+  const { document, map, drafter } = profile(record({ subject: field(text) }), []);
+  const sender = { ...drafter, name: 'sender', worker: 'agent.sender@1' } as GraphNode;
+  const body = map.body as GraphNode;
+  const reply: NodeDataSource = {
+    kind: 'node_output',
+    node: 'drafter',
+    channel: 'out',
+    path: ['reply'],
+  };
+  const failed = (name: string) => ({
+    kind: 'in',
+    value: { name, source: 'error', field: null },
+    labels: ['crash', 'malformed', 'refusal', 'timeout'],
+  });
+  const check = (when: unknown, ...before: GraphNode[]) => {
+    body.children = [
+      drafter,
+      {
+        kind: 'choice',
+        name: 'drafted',
+        branches: [
+          ...before.map((node) => ({ when, node })),
+          { when, node: { kind: 'fail', name: 'stop' } },
+        ],
+        otherwise: { kind: 'seq', name: 'then', children: [sender] },
+      } as unknown as GraphNode,
+    ];
+    return unavailableSource(document, sender, reply);
+  };
+  // Side by side, the editor has no place to say what a failed draft means for the sender.
+  body.children = [drafter, sender];
+  assert.equal(unavailableSource(document, sender, reply), 'map');
+  assert.equal(
+    unavailableSource(document, sender, { kind: 'run_input', path: ['tone'] }),
+    undefined
+  );
+  // The author said it: a failed draft ends the run before the sender starts.
+  assert.equal(check(failed('drafter')), undefined);
+  // A decision about another step, or one that fails the run second, does not say it.
+  assert.equal(check(failed('someone_else')), 'map');
+  assert.equal(check(failed('drafter'), { kind: 'seq', name: 'first', children: [] }), 'map');
 });

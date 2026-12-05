@@ -36,10 +36,21 @@ function enclosingMap(document: Document, node: GraphNode): GraphNode | undefine
     .find((ancestor) => ancestor.kind === 'map');
 }
 
+/** Whether a condition tests a failure of one of these steps. */
+function testsFailure(guard: any, steps: ReadonlySet<string>, depth = 0): boolean {
+  if (!guard || typeof guard !== 'object' || depth > 64) return false;
+  if (guard.value?.source === 'error' && steps.has(guard.value.name)) return true;
+  return [guard.guard, ...(Array.isArray(guard.guards) ? guard.guards : [])].some((inner) =>
+    testsFailure(inner, steps, depth + 1)
+  );
+}
+
 /**
  * A step's output that the editor cannot hand to this step yet: both sit in the same "for each
  * item" or parallel group. A later step may only read an earlier one once a failure of the
- * earlier one is handled, and inside such a group the editor has no place to handle it.
+ * earlier one is handled, and inside such a group the editor has no place to handle it. Where the
+ * author has placed a decision between the two that ends the run on that failure, it is handled,
+ * and the server connects them as they are.
  */
 export function unavailableSource(
   document: Document,
@@ -56,7 +67,13 @@ export function unavailableSource(
     .slice(0, shared)
     .reverse()
     .find((ancestor) => ancestor.kind === 'map' || ancestor.kind === 'par');
-  return group?.kind as 'map' | 'par' | undefined;
+  if (!group || !from[shared]) return group?.kind as 'map' | 'par' | undefined;
+  const steps = new Set(allNodes(from[shared]).map((node) => node.name));
+  const handled = to.slice(shared).some((node) => {
+    const first = node.kind === 'choice' && Array.isArray(node.branches) && node.branches[0];
+    return first?.node?.kind === 'fail' && testsFailure(first.when, steps);
+  });
+  return handled ? undefined : (group.kind as 'map' | 'par');
 }
 
 /** A refusal from the server's authoring rules, said so an author can act on it. */

@@ -69,16 +69,37 @@ function requiresFailure(guard: any, depth = 0): boolean {
   return ['error', 'group'].includes(guard.value?.source);
 }
 
+/** Whether a condition asks about nothing but `node`'s outcomes, so that they alone settle it. */
+function asksOnly(guard: any, node: string, depth = 0): boolean {
+  if (!guard || typeof guard !== 'object' || depth > 64) return false;
+  if (guard.kind === 'not') return asksOnly(guard.guard, node, depth + 1);
+  if (guard.kind === 'all' || guard.kind === 'any')
+    return (
+      Array.isArray(guard.guards) &&
+      guard.guards.length > 0 &&
+      guard.guards.every((inner: unknown) => asksOnly(inner, node, depth + 1))
+    );
+  return guard.kind === 'in' && guard.value?.source === 'signal' && guard.value.name === node;
+}
+
 function ways(choice: GraphNode, node: string, outcomes: Outcomes): Way[] {
   const branches: any[] = Array.isArray(choice.branches) ? choice.branches : [];
-  return branches.map((branch) => {
+  const reached: Way[] = [];
+  for (const branch of branches) {
     const kind = branch?.node?.kind;
     const ends = kind === 'fail' || kind === 'succeed' ? kind : 'goes on';
     // A way that fails the run only on an error is about that error. An outcome in its condition
     // only says on which path the error counts, as in the checks the editor writes after a decision.
-    if (ends === 'fail' && requiresFailure(branch?.when)) return { ends, met: undefined };
-    return { ends, met: decides(branch?.when, node, outcomes) };
-  });
+    const met =
+      ends === 'fail' && requiresFailure(branch?.when)
+        ? undefined
+        : decides(branch?.when, node, outcomes);
+    reached.push({ ends, met });
+    // A decision takes the first way whose condition holds. Where this step's outcomes alone
+    // open one, the ways after it are not reached, whatever they ask for.
+    if (met && asksOnly(branch?.when, node)) break;
+  }
+  return reached;
 }
 
 /**

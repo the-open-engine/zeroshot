@@ -68,15 +68,17 @@ export function withStop(loop: GraphNode, choice?: StopChoice): GuardValue | nul
   return next.length === 0 ? null : next.length === 1 ? next[0] : { kind: 'any', guards: next };
 }
 
-function mentionsLimit(guard: unknown, loop: string): boolean {
+/** Whether a condition can hold because this loop ran out of rounds; `not` turns a test around. */
+function holdsAtLimit(guard: unknown, loop: string, negated = false): boolean {
   if (!isObject(guard)) return false;
+  if (guard.kind === 'not') return holdsAtLimit(guard.guard, loop, !negated);
+  if (Array.isArray(guard.guards))
+    return guard.guards.some((inner) => holdsAtLimit(inner, loop, negated));
   return (
-    (guard.value?.name === loop &&
-      guard.value?.source === 'group' &&
-      isStringList(guard.labels) &&
-      guard.labels.includes('exhausted')) ||
-    mentionsLimit(guard.guard, loop) ||
-    (Array.isArray(guard.guards) && guard.guards.some((inner) => mentionsLimit(inner, loop)))
+    guard.value?.name === loop &&
+    guard.value?.source === 'group' &&
+    isStringList(guard.labels) &&
+    guard.labels.includes('exhausted') !== negated
   );
 }
 
@@ -87,7 +89,7 @@ export function limitFails(root: GraphNode, loop: GraphNode): boolean {
       node.kind === 'choice' &&
       Array.isArray(node.branches) &&
       node.branches.some(
-        (branch: any) => branch?.node?.kind === 'fail' && mentionsLimit(branch.when, loop.name)
+        (branch: any) => branch?.node?.kind === 'fail' && holdsAtLimit(branch.when, loop.name)
       )
   );
 }

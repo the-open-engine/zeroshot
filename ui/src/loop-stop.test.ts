@@ -262,4 +262,38 @@ test('a loop stops on any outcome a step inside returns, and keeps its watch for
   );
   assert.doesNotMatch(markup, /Never: run every round/);
   assert.match(markup, /If the rounds run out first, the run fails/);
+
+  // A negated test reads the other way round: failing unless the rounds ran out leaves "never"
+  // as the way to avoid it, and failing unless the loop stopped early does fail at the limit.
+  const after = (root.children as GraphNode[])[1];
+  const unless = (label: string): GraphNode => ({
+    ...root,
+    children: [
+      strict,
+      {
+        ...after,
+        branches: [
+          {
+            when: {
+              kind: 'not',
+              guard: {
+                kind: 'in',
+                value: { name: 'dig', source: 'group', field: 'terminated' },
+                labels: [label],
+              },
+            },
+            node: { kind: 'fail', name: 'gave_up', reason: 'gave_up' },
+          },
+        ],
+      },
+    ],
+  });
+  assert.equal(limitFails(unless('exhausted'), strict), false);
+  assert.equal(limitFails(unless('converged'), strict), true);
+  assert.match(
+    renderToStaticMarkup(
+      createElement(LoopStopField, { loop: strict, root: unless('exhausted'), onChange: () => {} })
+    ),
+    /Never: run every round/
+  );
 });

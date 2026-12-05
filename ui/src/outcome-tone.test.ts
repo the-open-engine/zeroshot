@@ -148,6 +148,33 @@ test('a route that also has a failing way keeps its other ways without a tone', 
   assert.equal(outcomeTone(root, 'triage', { kind: 'feature' }), undefined);
 });
 
+test('a decision takes its first open way: a later way that fails is not reached', () => {
+  const route = (first: any) =>
+    seq(
+      'run',
+      step('triage'),
+      step('billing'),
+      choice(
+        'route',
+        [
+          [first, seq('reply', step('answer'))],
+          [is('triage', 'kind', 'unsure', 'spam'), fail('dropped')],
+        ],
+        seq('other', step('escalate'))
+      )
+    );
+  // "unsure" goes down the first way, so the failing way after it says nothing about it.
+  const root = route(is('triage', 'kind', 'question', 'unsure'));
+  assert.equal(outcomeTone(root, 'triage', { kind: 'unsure' }), undefined);
+  assert.equal(outcomeTone(root, 'triage', { kind: 'spam' }), 'unmet');
+  // A first way that also waits for another step may stay shut: the failing way can be reached.
+  const shared = route({
+    kind: 'all',
+    guards: [is('triage', 'kind', 'question', 'unsure'), is('billing', 'state', 'paid')],
+  });
+  assert.equal(outcomeTone(shared, 'triage', { kind: 'unsure' }), 'unmet');
+});
+
 test('a negated test reads the other way round', () => {
   const root = seq(
     'run',
