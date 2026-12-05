@@ -140,7 +140,9 @@ cargo test --locked --package zeroshot --features ui --lib -- \
   native_v2_observability::tests::publications \
   profile_ui::runs::tests::status::request_attachments profile_ui::tests::file_workflows \
   native_v2_admission::tests::requests::artifact \
-  native_v2_admission::profile_expansion::wire_contract::profile_linking
+  native_v2_admission::profile_expansion::wire_contract::profile_linking \
+  profile_ui::tests::profile_results native_v2_supervisor::tests::checkpoint_seed::
+cargo test --locked --package openengine-cluster-server --test graph_verifier_boundaries profile_calls::
 cargo test --locked --package openengine-cluster-protocol --test payload_subtyping --test canonical
 
 # Launch-name snapshots and compatible remote history

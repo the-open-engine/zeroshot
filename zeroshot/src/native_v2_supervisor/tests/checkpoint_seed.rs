@@ -161,3 +161,43 @@ async fn selected_seed_preserves_outputs_routes_and_replays_without_prior_dispat
     assert_eq!(normalized.len(), 3);
     assert!(normalized.last().assert_value().dispatch_position.get() > 201);
 }
+
+#[tokio::test]
+async fn checkpoint_seed_replays_a_frozen_profile_result_without_reexecuting_its_body() {
+    let mut graph = serde_json::to_value(prerequisite_graph()).assert_value();
+    let input = graph["initialInput"].clone();
+    let prepare = graph["root"]["children"][0].clone();
+    graph["root"]["children"][0] = json!({
+        "kind":"profile","name":"call","profile":"saved-prepare","initialInput":input,
+        "writeBindings":[{"target":["message"],"value":{"node":"call","channel":"out","path":["message"]}}],
+        "body":{"kind":"seq","name":"child","state":input,"promotedStatePaths":[],"children":[prepare,
+            {"kind":"succeed","name":"child_done","output":input,"bindings":[{"target":["message"],"value":{"source":"state","path":["message"]}}]}
+        ]}
+    });
+    let frozen = serde_json::from_slice(&serde_json::to_vec(&graph).assert_value()).assert_value();
+    let release = Arc::new(tokio::sync::Barrier::new(2));
+    let harness = harness(
+        frozen,
+        json!({"message":"original input"}),
+        FakeDriver::scripted([("consume", vec![Behavior::Together(release.clone())])]),
+    )
+    .await;
+    let history = import_prerequisites(&harness).await;
+    let drive = harness.spawn_drive();
+    record_successor_usage(&harness).await;
+    release.wait().await;
+    assert!(matches!(
+        drive.await.assert_value().assert_value(),
+        TerminalResult::Succeeded { .. }
+    ));
+    assert_eq!(harness.driver.starts("prepare"), 0);
+    assert_eq!(harness.driver.starts("review"), 0);
+    assert_eq!(harness.driver.starts("consume"), 1);
+    let tail = harness
+        .ledger
+        .snapshot_and_tail(&harness.supervisor.run_id, None)
+        .await
+        .assert_value();
+    assert_eq!(tail.snapshot.execution_seed, history);
+    assert_replay_and_accounting(&tail);
+}

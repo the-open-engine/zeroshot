@@ -10,6 +10,7 @@ import {
   type Document,
   type GraphNode,
 } from './domain';
+import { inputSourceLabel } from './node-data';
 import {
   addNext,
   addOutcome,
@@ -206,6 +207,42 @@ test('Add outcome appends one guarded branch and never replaces otherwise or pri
 });
 
 for (const kind of ['loop', 'par'] as const) {
+  test(`wrapping a saved profile in ${kind} preserves its connected result`, () => {
+    const call: GraphNode = {
+      kind: 'profile',
+      name: 'call',
+      profile: 'child',
+      writeBindings: [
+        { target: ['feedback'], value: { node: 'call', channel: 'out', path: ['message'] } },
+      ],
+    };
+    const completion = {
+      ...terminal(),
+      output: schema,
+      bindings: [{ target: ['feedback'], value: { source: 'state', path: ['feedback'] } }],
+    };
+    const source = doc(sequence('root', [call, completion]));
+    const before = structuredClone(source);
+    const next = wrapActivity(source, 'call', kind);
+    const wrapper = findNode(next.document.graph.root, next.name)!;
+    assert.deepEqual(wrapper.promotedStatePaths, [['feedback']]);
+    assert.deepEqual(wrapper.state, schema);
+    assert.deepEqual(findNode(next.document.graph.root, 'call'), call);
+    assert.deepEqual(next.document.runtime, source.runtime);
+    assert.equal(
+      inputSourceLabel(
+        {
+          ...next.document,
+          profileOutputs: { call: [{ path: ['message'], type: { kind: 'string' } }] },
+        },
+        findNode(next.document.graph.root, 'done')!,
+        'feedback'
+      ),
+      'call · message'
+    );
+    assert.deepEqual(source, before);
+  });
+
   test(`wrapping an activity in ${kind} preserves identity, runtime and exact exposed paths`, () => {
     const source = doc();
     const activity = findNode(source.graph.root, 'activity')!;

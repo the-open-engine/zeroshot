@@ -82,6 +82,7 @@ fn router(state: UiState, target_history: bool) -> Router {
         .route("/ui/api/setup", post(setup))
         .route("/ui/api/authoring", post(author))
         .route("/ui/api/data", post(data_author))
+        .route("/ui/api/profile-outputs", post(profile_outputs))
         .route("/ui/{*asset}", get(server::asset));
     let router = if target_history {
         router
@@ -145,9 +146,9 @@ async fn show(
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct ProfileDocument {
+struct ProfileDocument<R = RuntimePlan> {
     graph: GraphSpec,
-    runtime: RuntimePlan,
+    runtime: R,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -181,9 +182,68 @@ async fn author(
     Ok(Json(workspace::author(decode(bytes)?)?))
 }
 async fn data_author(
+    State(state): State<UiState>,
     bytes: Result<Bytes, axum::extract::rejection::BytesRejection>,
 ) -> Result<Json<Value>, ApiError> {
-    Ok(Json(workspace::data(decode(bytes)?)?))
+    let request: Value = decode(bytes)?;
+    if !workspace::data_needs_profile_results(&request)? {
+        return Ok(Json(workspace::data(request)?));
+    }
+    let document: ProfileDocument<Value> = serde_json::from_value(json!({
+        "graph":request["graph"],"runtime":request["runtime"]
+    }))
+    .map_err(|error| ApiError::invalid(error.to_string()))?;
+    let graph = resolve_profile_graph(&state, document.graph).await?;
+    Ok(Json(workspace::data_with_resolved_profiles(
+        request, &graph,
+    )?))
+}
+
+async fn profile_outputs(
+    State(state): State<UiState>,
+    bytes: Result<Bytes, axum::extract::rejection::BytesRejection>,
+) -> Result<Json<Value>, ApiError> {
+    let document: ProfileDocument<Value> = decode(bytes)?;
+    let graph = resolve_profile_graph(&state, document.graph).await?;
+    Ok(Json(workspace::profile_outputs(&graph)?))
+}
+
+async fn resolve_profile_graph(state: &UiState, graph: GraphSpec) -> Result<GraphSpec, ApiError> {
+    if !LocalRunProfileStore::has_imports(&graph) {
+        return Ok(graph);
+    }
+    if state.workspace.kind != "local" {
+        return Err(ApiError::invalid(
+            "Saved profile references require a local workspace.".into(),
+        ));
+    }
+    let store = state.store.clone();
+    tokio::task::spawn_blocking(move || store.expand_graph(graph))
+        .await
+        .map_err(|error| ApiError::internal(error.to_string()))?
+        .map_err(|error| ApiError::invalid(error.to_string()))
+}
+
+async fn resolve_profiles(
+    state: &UiState,
+    document: ProfileDocument,
+    name: Option<RunProfileName>,
+) -> Result<(GraphSpec, RuntimePlan), ApiError> {
+    if !LocalRunProfileStore::has_imports(&document.graph) {
+        return Ok((document.graph, document.runtime));
+    }
+    if state.workspace.kind != "local" {
+        return Err(ApiError::invalid(
+            "Saved profile references require a local workspace.".into(),
+        ));
+    }
+    let store = state.store.clone();
+    tokio::task::spawn_blocking(move || {
+        store.expand(document.graph, document.runtime, name.as_ref())
+    })
+    .await
+    .map_err(|error| ApiError::internal(error.to_string()))?
+    .map_err(|error| ApiError::invalid(error.to_string()))
 }
 async fn save(
     State(state): State<UiState>,
@@ -246,27 +306,15 @@ async fn admit(
     name: Option<&RunProfileName>,
 ) -> Result<(), ApiError> {
     let registry = harness_registry(state);
-    if !LocalRunProfileStore::has_imports(graph) {
-        return workspace::check_profile_with_harnesses(graph, runtime, &registry)
-            .await
-            .map_err(Into::into);
-    }
-    if state.workspace.kind != "local" {
-        return Err(ApiError::invalid(
-            "Saved profile references require a local workspace.".into(),
-        ));
-    }
-    let (store, graph, runtime, name) = (
-        state.store.clone(),
-        graph.clone(),
-        runtime.clone(),
+    let (graph, runtime) = resolve_profiles(
+        state,
+        ProfileDocument {
+            graph: graph.clone(),
+            runtime: runtime.clone(),
+        },
         name.cloned(),
-    );
-    let (graph, runtime) =
-        tokio::task::spawn_blocking(move || store.expand(graph, runtime, name.as_ref()))
-            .await
-            .map_err(|error| ApiError::internal(error.to_string()))?
-            .map_err(|error| ApiError::invalid(error.to_string()))?;
+    )
+    .await?;
     workspace::check_profile_with_harnesses(&graph, &runtime, &registry)
         .await
         .map_err(Into::into)

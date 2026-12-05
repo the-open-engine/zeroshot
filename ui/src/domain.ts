@@ -1,3 +1,5 @@
+import type { Payload } from './schema';
+
 // Editable wire documents remain lossless. Rust owns schema and admission; these types
 // describe the fields needed by the editor, not a second protocol implementation.
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
@@ -26,7 +28,13 @@ export type Runtime = {
   nodes: Record<string, Binding>;
   [key: string]: any;
 };
-export type Document = { name: string; graph: Graph; runtime: Runtime };
+export type Document = {
+  name: string;
+  graph: Graph;
+  runtime: Runtime;
+  /** Host-resolved result paths and complete value types; never saved with graph/runtime content. */
+  profileOutputs?: Record<string, { path: string[]; type: Payload }[]>;
+};
 export type Template = {
   name: string;
   graph: Graph;
@@ -91,6 +99,7 @@ export function pathTo(root: GraphNode, name: string): GraphNode[] {
   return [];
 }
 export const executable = (node: GraphNode) => node.kind === 'step' || node.kind === 'verifier';
+export const dataProducer = (node: GraphNode) => executable(node) || node.kind === 'profile';
 /** The built-in worker that asks a person a question and waits for the answer. */
 export const REQUEST_WORKER = 'builtin.request.ask@1';
 export function newDocument(template: Template): Document {

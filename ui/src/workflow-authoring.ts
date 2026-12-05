@@ -9,6 +9,7 @@ import {
   bindingFor,
   children,
   clone,
+  dataProducer,
   executable,
   findNode,
   isGroup,
@@ -39,7 +40,7 @@ function exposedPaths(node: GraphNode): any[] {
       throw new Error('This activity has unsupported promotions. Repair them before wrapping it.');
     return clone(node.promotedStatePaths ?? []);
   }
-  if (!executable(node)) return [];
+  if (!dataProducer(node)) return [];
   if (node.writeBindings !== undefined && !Array.isArray(node.writeBindings))
     throw new Error('This activity has unsupported writes. Repair them before wrapping it.');
   const paths = (node.writeBindings ?? []).map((binding: any) => binding?.target);

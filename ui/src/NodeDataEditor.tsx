@@ -69,6 +69,23 @@ export function NodeDataEditor({
   selectNode: (name: string) => void;
 }) {
   const authoring = useAuthoring();
+  const [profileOutputs, setProfileOutputs] = useState<Document['profileOutputs']>();
+  useEffect(() => {
+    const controller = new AbortController();
+    setProfileOutputs(undefined);
+    if (allNodes(document.graph.root).some((node) => node.kind === 'profile')) {
+      authoring
+        .profileOutputs?.(document, controller.signal)
+        .then((outputs) => {
+          if (!controller.signal.aborted) setProfileOutputs(outputs);
+        })
+        .catch((cause) => {
+          if (!controller.signal.aborted) setError((cause as Error).message);
+        });
+    }
+    return () => controller.abort();
+  }, [document.graph, document.runtime, authoring]);
+  const dataDocument = { ...document, profileOutputs };
   const root = node.name === document.graph.root.name;
   const fixed =
     isDeliveryKind(document.runtime.nodes[node.name]?.kind) ||
@@ -122,7 +139,7 @@ export function NodeDataEditor({
   const rootFields = Object.entries(recordFields(document.graph.initialInput) ?? {}).map(
     ([name, field]) => ({ name, ...field })
   );
-  const outputs = nodeOutputFields(node);
+  const outputs = nodeOutputFields(node, profileOutputs);
   return (
     <div
       className="node-data-editor"
@@ -179,7 +196,7 @@ export function NodeDataEditor({
         {executable(node) && (
           <BoundFields
             title="Inputs"
-            document={document}
+            document={dataDocument}
             node={node}
             change={change}
             rename={(before, after) =>
@@ -201,7 +218,7 @@ export function NodeDataEditor({
           >
             <label className="node-data-source-label">
               Collection
-              <CollectionSelect document={document} node={node} change={change} busy={busy} />
+              <CollectionSelect document={dataDocument} node={node} change={change} busy={busy} />
             </label>
             <Hints hints={collectionHints(document, node)} selectNode={selectNode} />
           </DataSection>
@@ -209,7 +226,7 @@ export function NodeDataEditor({
         {node.kind === 'succeed' && (
           <BoundFields
             title="Outputs"
-            document={document}
+            document={dataDocument}
             node={node}
             change={change}
             rename={(before, after) =>
@@ -219,6 +236,15 @@ export function NodeDataEditor({
             busy={busy}
             hint="What the run returns when it finishes here. Pick each value from a step that produced it."
           />
+        )}
+        {node.kind === 'profile' && (
+          <DataSection title="Outputs" raw={() => openJson(node.name)}>
+            {outputs.map((field) => (
+              <span key={JSON.stringify(field.path)}>
+                {field.name} · {typeSummary(field.type)}
+              </span>
+            ))}
+          </DataSection>
         )}
         {executable(node) && (
           <DataSection

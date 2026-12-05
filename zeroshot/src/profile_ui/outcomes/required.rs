@@ -38,7 +38,8 @@ pub(in crate::workspace) fn ensure_required_output(
         return Err(invalid("Select an earlier output."));
     }
     let guard = match protected_errors(scope) {
-        Ok(guard) => guard,
+        Ok(Some(guard)) => guard,
+        Ok(None) => return Ok(()),
         Err(error) => {
             // An imported complex scope may already have a valid, more precise checkpoint for
             // this source. Recognize it without rewriting or broadening that scope's policy.
@@ -46,8 +47,10 @@ pub(in crate::workspace) fn ensure_required_output(
             // consumer can start, wherever that sequence sits: in a stage, a loop round or a
             // nested loop. Nothing later can see a failed source.
             if protected_errors(source_path[source_path.len() - 1]).is_ok_and(|guard| {
-                consumer_is_guarded(suffix, &guard, consumer)
-                    || fails_in_place(&source_path[shared..], &guard)
+                guard.is_some_and(|guard| {
+                    consumer_is_guarded(suffix, &guard, consumer)
+                        || fails_in_place(&source_path[shared..], &guard)
+                })
             }) {
                 return Ok(());
             }

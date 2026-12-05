@@ -4,6 +4,8 @@ use openengine_cluster_testkit::assertions::AssertValue;
 
 #[path = "file_workflow_tests.rs"]
 mod file_workflows;
+#[path = "profile_results_tests.rs"]
+mod profile_results;
 
 #[test]
 fn serve_api_retains_the_local_one_argument_entry_point() {
@@ -252,9 +254,12 @@ async fn direct_authoring_and_validation_handlers_preserve_drafts_and_reject_bad
             "type":{"kind":"string"}, "required":true
         }
     });
-    let Json(authored) = data_author(Ok(Bytes::from(data_request.to_string())))
-        .await
-        .assert_value();
+    let Json(authored) = data_author(
+        State(state.clone()),
+        Ok(Bytes::from(data_request.to_string())),
+    )
+    .await
+    .assert_value();
     assert_eq!(
         authored["graph"]["initialInput"]["fields"]["request"]["type"],
         json!({"kind":"string"})

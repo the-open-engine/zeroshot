@@ -47,10 +47,34 @@ pub fn expand_profile_imports(
     mut graph: GraphSpec,
     mut runtime: RuntimePlan,
     root_name: Option<&RunProfileName>,
-    mut lookup: impl FnMut(
+    lookup: impl FnMut(
         &RunProfileName,
     ) -> Result<Option<(GraphSpec, RuntimePlan)>, ProfileExpansionError>,
 ) -> Result<(GraphSpec, RuntimePlan), ProfileExpansionError> {
+    link_profile_imports(&mut graph, Some(&mut runtime), root_name, lookup)?;
+    Ok((graph, runtime))
+}
+
+/// Resolve graph contracts for authoring without selecting or admitting a caller runtime.
+/// Catalog authorization, immutable lookup and expansion bounds match full import expansion.
+pub fn expand_profile_graph(
+    mut graph: GraphSpec,
+    lookup: impl FnMut(
+        &RunProfileName,
+    ) -> Result<Option<(GraphSpec, RuntimePlan)>, ProfileExpansionError>,
+) -> Result<GraphSpec, ProfileExpansionError> {
+    link_profile_imports(&mut graph, None, None, lookup)?;
+    Ok(graph)
+}
+
+fn link_profile_imports(
+    graph: &mut GraphSpec,
+    runtime: Option<&mut RuntimePlan>,
+    root_name: Option<&RunProfileName>,
+    mut lookup: impl FnMut(
+        &RunProfileName,
+    ) -> Result<Option<(GraphSpec, RuntimePlan)>, ProfileExpansionError>,
+) -> Result<(), ProfileExpansionError> {
     Linker {
         lookup: &mut lookup,
         policy: &graph.policy,
@@ -58,10 +82,9 @@ pub fn expand_profile_imports(
         names: BTreeSet::new(),
         imported_bytes: 0,
         networks: &mut graph.networks,
-        runtime: &mut runtime,
+        runtime,
     }
-    .link(&mut graph.root, None, 1)?;
-    Ok((graph, runtime))
+    .link(&mut graph.root, None, 1)
 }
 
 type ProfileLookup<'a> = dyn FnMut(&RunProfileName) -> Result<Option<(GraphSpec, RuntimePlan)>, ProfileExpansionError>
@@ -74,7 +97,7 @@ struct Linker<'a> {
     names: BTreeSet<NodeName>,
     imported_bytes: usize,
     networks: &'a mut BTreeMap<NodeName, SteeringNetwork>,
-    runtime: &'a mut RuntimePlan,
+    runtime: Option<&'a mut RuntimePlan>,
 }
 
 impl Linker<'_> {
@@ -163,20 +186,18 @@ impl Linker<'_> {
         namespace: &NodeName,
         mut child: RuntimePlan,
     ) -> Result<(), ProfileExpansionError> {
+        let Some(runtime) = self.runtime.as_deref_mut() else {
+            return Ok(());
+        };
         let default_lane = child.lane();
-        let parent_lane = self.runtime.lane();
+        let parent_lane = runtime.lane();
         for (node, mut binding) in std::mem::take(child.nodes_mut()) {
             if let NodeRuntimeBinding::Agent { lane, .. } = &mut binding {
                 let effective = lane.take().unwrap_or_else(|| default_lane.clone());
                 *lane = (effective != parent_lane).then_some(effective);
             }
             let node = qualified(namespace, &node)?;
-            if self
-                .runtime
-                .nodes_mut()
-                .insert(node.clone(), binding)
-                .is_some()
-            {
+            if runtime.nodes_mut().insert(node.clone(), binding).is_some() {
                 return Err(invalid(format!(
                     "duplicate expanded runtime binding {node}"
                 )));
@@ -255,7 +276,12 @@ fn qualify_node(node: &mut GraphNode, namespace: &NodeName) -> Result<(), Profil
             &mut node.name
         }
         GraphNode::Map(node) => &mut node.name,
-        GraphNode::Profile(node) => &mut node.name,
+        GraphNode::Profile(node) => {
+            for write in &mut node.write_bindings {
+                write.value.node = qualified(namespace, &write.value.node)?;
+            }
+            &mut node.name
+        }
         GraphNode::Succeed(node) => &mut node.name,
         GraphNode::Fail(node) => &mut node.name,
     };

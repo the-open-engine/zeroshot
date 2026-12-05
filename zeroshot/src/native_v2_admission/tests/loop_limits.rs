@@ -40,6 +40,7 @@ fn input_limits_reject_nonpositive_fractional_and_unsafe_values() {
 #[test]
 fn imported_loop_binds_from_the_run_initial_input() {
     let mut node = GraphNode::Profile(openengine_cluster_protocol::ProfileNode {
+        write_bindings: Vec::new(),
         name: "call".parse().unwrap(),
         profile: openengine_cluster_protocol::RunProfileName::new("child").unwrap(),
         body: Some(Box::new(parameterized_loop())),

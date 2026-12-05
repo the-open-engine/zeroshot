@@ -22,6 +22,10 @@ export type AuthoringAction =
   | { kind: 'complete'; owner: string }
   | { kind: 'protect'; node: string };
 export interface AuthoringService {
+  profileOutputs?(
+    document: ProfileContent,
+    signal?: AbortSignal
+  ): Promise<NonNullable<Document['profileOutputs']>>;
   validate(document: ProfileContent, signal?: AbortSignal): Promise<void>;
   outcome(document: Document, action: AuthoringAction, signal?: AbortSignal): Promise<Document>;
   data(document: Document, action: NodeDataAction, signal?: AbortSignal): Promise<Document>;
@@ -89,6 +93,15 @@ export function createWorkspaceServices(
       },
     },
     authoring: {
+      profileOutputs: (document, signal) =>
+        api(
+          'profile-outputs',
+          {
+            graph: document.graph,
+            runtime: document.runtime,
+          },
+          signal
+        ),
       validate: async (document, signal) => {
         await api('validate', document, signal);
       },

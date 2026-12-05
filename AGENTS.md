@@ -287,6 +287,19 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   actual history position after the inner groups apply their existing cancellation semantics.
   Child terminal payload, state and controls remain scoped, failure propagates, and the same
   reducer, workspace and execution budgets serve the whole run.
+  Optional omitted-when-empty profile `writeBindings` export only required self/`out` result fields
+  present with compatible types at every success in that profile's own scope. The actual terminating
+  completion uses ordinary state writes, map indexing and promotion; nested completions, child state,
+  controls and artifacts stay private. Linking qualifies result selectors with their reference nodes.
+  Workspace result discovery uses host-authorized expansion and returns independent required paths
+  with their complete value types. Incompatible parents never hide compatible descendants; selected
+  compound values retain optional descendants. Data authoring resolves only edits selecting profile
+  results and preserves incomplete runtime drafts.
+  Graph-only authoring uses the canonical linker's catalog, scope and bounds checks; runtime merging
+  and admission remain on validation/save/run paths. Returned drafts retain references and bindings
+  without persisting expansions. Caller routing treats profiles as atomic producers for common
+  choice results, wrapper promotions and existing loop feedback; worker error protection still
+  watches only actual workers. Older engines reject the field.
 - Restic failures retain at most 4 KiB of redacted, control-safe stderr in owner-private reports
   under the checkpoint repository's `diagnostics/`; public errors carry only a relative report
   location. Report writes run on the blocking pool after process cleanup. The awaiting future owns
