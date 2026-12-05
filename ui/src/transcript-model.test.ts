@@ -150,6 +150,18 @@ test('a step is searched in what it was given, printed and returned, a repeated 
   );
   assert.equal(recordMatches({ logs, input, result }, '500'), 4);
   assert.equal(recordMatches({ logs: logs.slice(0, 1), input, result }, '500'), 4);
+  // The harness logs a long result with its middle cut out. What the transcript no longer holds
+  // is still in the step's Result, and is found there.
+  const long = {
+    note: `Budget raised. ${'x'.repeat(40)} The ceiling is 900 EUR. ${'x'.repeat(40)} Done.`,
+  };
+  const cut = lines([
+    'system',
+    'Claude tool call: StructuredOutput id=t status=unknown\n{"note":"Budget raised. xxxx\n...[truncated]...\nxxxx Done."}',
+  ]);
+  assert.equal(recordMatches({ logs: cut, result: long }, '900'), 1);
+  assert.equal(recordMatches({ logs: cut, result: long }, 'budget'), 1);
+  assert.equal(recordMatches({ logs: cut, result: long }, 'done'), 1);
 });
 
 test('file tools name the file, edits are counted once, and an unanswered call is still running', () => {

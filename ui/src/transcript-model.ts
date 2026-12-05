@@ -566,19 +566,23 @@ export function valueMatches(value: unknown, query: string): number {
 /**
  * How often a search occurs in a step's whole record: what it was given, what it printed and
  * what it returned. A result the transcript already repeats is counted once, where it is read.
+ * The harness logs a long result with its middle cut out, so only the matches the transcript
+ * really holds are left out of the result's count.
  */
 export function recordMatches(
   record: { logs: readonly LogLine[]; input?: unknown; result?: unknown },
   query: string
 ): number {
   if (!query.trim()) return 0;
-  const repeated = readTranscript(record.logs).some(
-    (item) => item.kind === 'note' && item.returned
+  const repeated = readTranscript(record.logs).reduce(
+    (sum, item) =>
+      item.kind === 'note' && item.returned ? sum + matchCount(item.text, query) : sum,
+    0
   );
   return (
     logMatches(record.logs, query) +
     valueMatches(record.input, query) +
-    (repeated ? 0 : valueMatches(record.result, query))
+    Math.max(0, valueMatches(record.result, query) - repeated)
   );
 }
 
