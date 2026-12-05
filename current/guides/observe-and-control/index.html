@@ -3024,14 +3024,17 @@ output and fail the command. The archive is never extracted and its contents are
 <p>Failed local runs and direct targets retain their workspace. By default, the CLI selects the newest
 entry checkpoint and shows its ID:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="go">zeroshot resume RUN_ID</span>
-<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="gp"># </span>For<span class="w"> </span>a<span class="w"> </span><span class="nb">local</span><span class="w"> </span>run,<span class="w"> </span>consent<span class="w"> </span>to<span class="w"> </span>replacing<span class="w"> </span>the<span class="w"> </span>checkout:
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="gp"># </span>Restore<span class="w"> </span>the<span class="w"> </span>checkpoint<span class="w"> </span>files<span class="w"> </span>too:
 <a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="go">zeroshot resume RUN_ID --discard-workspace-changes</span>
 </code></pre></div>
 <p>The checkpoint restores its completed prerequisites. Its selected node can run again, even if that
 node completed before the failure. For example, a three-round review loop that reaches a terminal
 directly after round 3 can still have its last entry checkpoint before review 3. Resuming from that
 entry repeats review 3 while retaining rounds 1 and 2. If there is no entry checkpoint, the CLI
-explains that and shows the explicit restart command.</p>
+explains that and shows the explicit restart command. Checkpoints saved by Zeroshot 17.6.2 or
+earlier stay listed, but a run cannot continue from one: <code>resume</code> says so and shows the same
+restart command. Those runs also have no saved copy of their original files, so
+<code>--restart --discard-workspace-changes</code> is refused with that explanation.</p>
 <p>To restart where the failed run began, use:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="go">zeroshot resume RUN_ID --restart</span>
 </code></pre></div>
@@ -3042,49 +3045,42 @@ and execution environment before restoring files or starting agents; the graph, 
 delivery lineage and selected checkpoint's completed prerequisites stay the same. Credentials are
 resolved freshly. Native conversation restoration continues an existing conversation when supported,
 including after a model change, with the existing fresh-session fallback when restoration fails.</p>
-<p>With <code>--restart</code>, a run you submitted restarts at the root of its graph. A successor restarts at the point it began
-at: after the answer for the successor of an answered request, after the held node for the
-successor of a suspended run, and at the selected node for a checkpoint successor. An answered
-request therefore stays answered, also when several successors fail in a row. To run the whole
-graph from its root again, submit a new run.</p>
+<p><code>--restart</code> begins at the original graph entry, including after an answer, resume or rewind.
+It removes the superseded graph history and appends the new work under the same run ID.</p>
 <p>Confirmed Claude account/session quota exhaustion fails promptly as <code>refusal</code>, with the affected
 node, available reset information and manual-resume guidance in <code>status</code> and terminal failure
 context. Resume after provider usage becomes available; Zeroshot does not wait or resume
 automatically. A clock hint without a date or timezone stays as supplied. Codex's message-only
 usage-limit errors retain their existing crash retries; see the
 <a href="../../reference/cluster/graph/#graph-contract">native failure signals</a>.</p>
-<p>A local <code>--restart</code> uses your checkout as it is now. You can fix files after a failure and restart:
-commits, staged and unstaged edits, untracked and ignored files, the current branch, and the index
-are kept. Agents then change the checkout as in any run. Named targets restart on the latest
-snapshot of their own retained workspace.</p>
+<p>Recovery keeps the current workspace by default, including edits made after failure. Direct
+targets keep their exact retained remote workspace. Graph selection does not restore files.</p>
 <p>To select a specific entry instead of the newest one, list the available input checkpoints:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="go">zeroshot checkpoints RUN_ID</span>
 <a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="go">zeroshot resume RUN_ID --from-checkpoint CHECKPOINT_ID --discard-workspace-changes</span>
 </code></pre></div>
-<p>Restoring a local checkpoint rolls back your checkout, so it requires <code>--discard-workspace-changes</code>.
-The checkpoint replaces tracked, staged, untracked, and ignored files and the index. Without the
-flag the resume fails before it changes anything and shows the command to opt in. HEAD stays
-attached to its branch at the current tip while files and the index return to the checkpoint.
-Branches, tags, commits, Git configuration, and other worktrees are kept.</p>
-<p>For a named target, add <code>--target NAME</code> to both commands and omit <code>--discard-workspace-changes</code>:
-the target restores its own retained copy, never your checkout. Plain resume on a named target
-also selects its newest entry checkpoint. Checkpoint listings are paginated;
-use <code>--after CHECKPOINT_ID</code> with the returned <code>nextAfter</code> value to fetch the next page.</p>
-<p>A selected checkpoint restores the files from immediately before its node and the completed
-prerequisite outputs. The selected node runs again. Parallel and mapped groups have one checkpoint
+<p>Add <code>--discard-workspace-changes</code> to restore checkpoint files, or combine it with <code>--restart</code>
+to restore the original prepared files. Local restoration replaces tracked, staged, untracked and
+ignored files and the index while keeping attached HEAD, branch tips and Git configuration.
+In-place folders cannot restore snapshots. A resumed run skips startup once an earlier part has completed it.</p>
+<p>For a named target, add <code>--target NAME</code>. Clients negotiate workspace preservation; an unsupported
+keep request fails before mutation. A paused run or a due wait continues on any target, because
+continuing restores nothing. Checkpoint listings cover surviving history under the stable
+run ID, including earlier entries after a handoff. Pass <code>--after CHECKPOINT_ID</code> with <code>nextAfter</code> to
+fetch another page; discarded checkpoint cursors fail.</p>
+<p>A selected checkpoint restores completed prerequisite outputs from immediately before its node. The selected node runs again. Parallel and mapped groups have one checkpoint
 for the whole outer group, including nested groups and all mapped batches; individual concurrent
 writers do not have separate snapshots. Read-only boundaries can share the same workspace bytes.</p>
 <p>Both modes keep the original <code>runId</code> and start a new part with fresh credentials.
 Status reports the latest part as <code>currentPartId</code>. A resume receipt identifies the previous
 part as <code>resumedFromPartId</code>. An answered inbox request identifies the next part as <code>successorPartId</code>.
-Use <code>zeroshot status RUN_ID --part PART_ID</code> to inspect an earlier attempt. Each part uses the original graph, input, source, and
-delivery lineage. A selected checkpoint or the continuation of a suspended run restores each supported
-<code>node_instance</code> agent's provider conversation as it was at the checkpoint, even on another machine
-or without restoring workspace files. Restarting such a successor restores the same conversations
-again, without the turns it added before it failed. A restarted run you submitted and every
-<code>execution</code>-scoped agent start new conversations. Each part records its own token usage. Run totals include every part that performed work.</p>
-<p>The Python SDK’s <code>Run.resume()</code> keeps its existing behavior: failed runs restart where they began;
-suspended runs continue at their held boundary.</p>
+Resume and restart keep the public run ID and URL. A rewind keeps the exact history through
+its saved cursor, removes the superseded suffix and appends replay. Steps and Graph use this same
+surviving history. Checkpoint and suspended continuations restore captured <code>node_instance</code> provider
+conversations; root restart starts new conversations. Operational receipts and token accounting
+remain cumulative across all work.</p>
+<p>The Python SDK uses the same graph and workspace choices: <code>run.resume(from_checkpoint="C1")</code>
+keeps current files; pass <code>discard_workspace_changes=True</code> to restore them.</p>
 <p>Checkpoints hold raw provider transcripts and conversation files, up to 1 GiB per conversation.
 They are kept and deleted with their checkpoint, deduplicated across its lineage, and never included
 in workspace exports. Restoring replaces only that conversation's provider files, including later
@@ -3093,7 +3089,8 @@ the node starts a new conversation and the run log explains why. A failed contin
 the node's attempt policy; its retry starts a new conversation. A sudden target loss can precede
 the next snapshot boundary, so the last writer may run again. Local workspaces must be idle while
 they are restored.</p>
-<p>A local checkpoint resume restores the snapshot before any agent starts. That preparation may take
+<p>A local resume with <code>--discard-workspace-changes</code> restores the selected snapshot before any agent
+starts. That preparation may take
 up to 10 minutes. For larger workspaces or slower disks, set <code>ZEROSHOT_PREPARATION_TIMEOUT</code> to a
 whole number of seconds from 1 to 86400 before <code>zeroshot resume</code>. When a restore fails, or its
 extraction reaches that deadline, the error names the step that stopped and its elapsed time.
@@ -3106,8 +3103,8 @@ stays recoverable.</p>
 <p>A restore never changes the checkout before the complete snapshot is extracted. If a crash
 interrupts it while it replaces files, the checkout can stay partially restored. A local
 resume without restore consent is then refused until a restore completes, so no agent runs on a partial
-checkout. Repeat the interrupted command, or select another checkpoint with
-<code>--discard-workspace-changes</code>. That resume removes the interrupted staging copy beside the
+checkout. Repeat the interrupted command; the refusal names it, and another selection is refused
+until that restore completes. That resume removes the interrupted staging copy beside the
 workspace and finishes the restore before any agent runs. Earlier releases also restored the latest
 snapshot on a plain resume; complete such an interrupted restore with
 <code>zeroshot resume RUN_ID --restart --discard-workspace-changes</code>, which installs the same pinned
@@ -3160,8 +3157,7 @@ the workspace lock. A graph that finishes first keeps its ordinary result. Runni
 at the held-back node. It preserves workspace changes made after suspension and restores captured node-instance provider
 conversations from the checkpoint. Unsupported or missing conversations start new with a system log.
 A suspended wait can continue only from its reported <code>wait.dueAt</code>, and continues after the wait.
-No timer starts successors locally or on a direct target. Selected checkpoint resume and
-<code>--discard-workspace-changes</code> are refused for suspended runs. The old part stays suspended in its own history. Reading the original run ID shows the current
+No timer starts successors locally or on a direct target. An explicit checkpoint or root selection rewinds graph state instead of continuing the suspension. The old part stays suspended in its own history. Reading the original run ID shows the current
 part. Add <code>--part PART_ID</code> to pin a read, resume or answer to the part you observed. A second
 attempt to answer an earlier question then reports that the run has advanced. <code>force-stop</code> can finish an unclaimed
 suspended attempt as <code>force_stopped</code> and removes its retained checkpoints. A direct target refuses
@@ -3307,7 +3303,7 @@ outcome, inspect the run vectors before sending the message again.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-12-02">2 December 2026</time>
+    Last updated <time datetime="2026-12-05">5 December 2026</time>
   </span>
 
     

@@ -2794,7 +2794,7 @@ Recovery selects <code>extensions.hosted_workspace_recovery.kind</code> before r
 keeps one run-scoped checkpoint inventory: <code>await run.checkpoints(after=None, limit=50)</code>.
 <code>await run.resume(operation_key="my-continuation")</code> delegates failure/pause/due-wait selection to the server.
 Use <code>await run.resume(from_checkpoint="C1", operation_key="my-rewind")</code> to rewind, or
-<code>await run.resume(restart=True, operation_key="my-root")</code> to restore the original prepared root.
+<code>await run.resume(restart=True, operation_key="my-root")</code> to begin at the original graph entry.
 Hosted v2 SDK recovery requires <code>operation_key</code>; omission fails before any recovery write. Generate
 and retain the key before calling <code>resume</code>, for example <code>key = str(uuid.uuid4())</code>. Reuse that key and
 identical arguments after a lost reply: the receipt is replayed even after further progress or a
@@ -2802,9 +2802,9 @@ stale explicit pin. A new key deliberately starts another operation. Observing s
 silently pin hosted v2 recovery; <code>part_id=...</code> is an explicit mutation precondition.
 Local, direct (including named direct targets), and hosted v1 resumes retain the last observed
 head guard. Serial answers also retain it; addressed answers follow their request ID unless pinned.</p>
-<p>V1 deployments keep their legacy restart and per-part checkpoint semantics, identified by the CLI;
-a v2-only operation key is refused before writing. Missing/unknown capabilities and v2 failures do
-not downgrade. Local/direct recovery keeps its checkout overwrite safeguards and fresh-root behavior.
+<p>Recovery keeps the exact current workspace. Pass <code>discard_workspace_changes=True</code> to restore
+checkpoint files, or original prepared files with <code>restart=True</code>. Unsupported keep choices fail
+before mutation; canonical errors never trigger another recovery mode.
 <code>await run.export_workspace("workspace.tar", from_checkpoint="C1")</code> uses the independent export
 capability and exact selection. Removed checkpoints fail without substitution.
 Read the ordered vector record with <code>await run.vectors(after=None, limit=50)</code> and a complete
@@ -2865,7 +2865,7 @@ UTF-8 bytes and is stored as given; do not include secrets. Existing SDK error t
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-12-03">3 December 2026</time>
+    Last updated <time datetime="2026-12-05">5 December 2026</time>
   </span>
 
     

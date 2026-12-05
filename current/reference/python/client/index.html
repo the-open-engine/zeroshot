@@ -5324,7 +5324,7 @@ local outputs, logs and ledgers are outside cleanup's scope.</p>
 
 
 <h3 id="zeroshot.Run.resume" class="doc doc-heading">
-<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <code class="highlight language-python"><span class="n">resume</span><span class="p">(</span><span class="o">*</span><span class="p">,</span> <span class="n">runtime</span><span class="p">:</span> <span class="n">_Runtime</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">part_id</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">from_checkpoint</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">restart</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span> <span class="n">operation_key</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Run</span></code>
+<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <code class="highlight language-python"><span class="n">resume</span><span class="p">(</span><span class="o">*</span><span class="p">,</span> <span class="n">runtime</span><span class="p">:</span> <span class="n">_Runtime</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">part_id</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">from_checkpoint</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">restart</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span> <span class="n">discard_workspace_changes</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span> <span class="n">operation_key</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Run</span></code>
 
   <span class="doc doc-labels">
       <small class="doc doc-label doc-label-async"><code>async</code></small>
@@ -5335,7 +5335,7 @@ local outputs, logs and ledgers are outside cleanup's scope.</p>
 
     <div class="doc doc-contents ">
 
-        <p>Continue a suspension or restart a failed attempt, optionally replacing its runtime.</p>
+        <p>Continue a suspension or recover a failed run, optionally replacing its runtime.</p>
 
 
 <p><span class="doc-section-title">Parameters:</span></p>
@@ -5357,7 +5357,8 @@ local outputs, logs and ledgers are outside cleanup's scope.</p>
 )
           –
           <div class="doc-md-description">
-            <p>Restore this run-scoped checkpoint. Removed selections fail.</p>
+            <p>Continue from this run-scoped checkpoint's graph boundary.
+Removed selections fail.</p>
           </div>
         </li>
         <li class="doc-section-item field-body">
@@ -5367,7 +5368,18 @@ local outputs, logs and ledgers are outside cleanup's scope.</p>
 )
           –
           <div class="doc-md-description">
-            <p>Restore the original prepared root on hosted v2.</p>
+            <p>Restart at the original graph entry.</p>
+          </div>
+        </li>
+        <li class="doc-section-item field-body">
+            <b><code>discard_workspace_changes</code></b>
+              (<code><span title="bool">bool</span></code>, default:
+                  <code>False</code>
+)
+          –
+          <div class="doc-md-description">
+            <p>Restore checkpoint files, or original prepared files
+at the root. By default the current workspace is kept.</p>
           </div>
         </li>
         <li class="doc-section-item field-body">
@@ -6278,7 +6290,7 @@ Read complete text through <code>Run.vector(receipt.id)</code>.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-12-03">3 December 2026</time>
+    Last updated <time datetime="2026-12-05">5 December 2026</time>
   </span>
 
     

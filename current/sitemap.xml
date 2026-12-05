@@ -18,7 +18,7 @@
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/concepts/execution/</loc>
-         <lastmod>2026-11-26</lastmod>
+         <lastmod>2026-12-05</lastmod>
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/concepts/graphs/</loc>
@@ -70,7 +70,7 @@
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/guides/observe-and-control/</loc>
-         <lastmod>2026-12-02</lastmod>
+         <lastmod>2026-12-05</lastmod>
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/guides/planning/</loc>
@@ -86,7 +86,7 @@
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/guides/python-sdk/</loc>
-         <lastmod>2026-12-03</lastmod>
+         <lastmod>2026-12-05</lastmod>
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/guides/review-loop/</loc>
@@ -98,7 +98,7 @@
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/guides/runtime-environments/</loc>
-         <lastmod>2026-12-03</lastmod>
+         <lastmod>2026-12-05</lastmod>
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/guides/stacks/</loc>
@@ -146,7 +146,7 @@
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/reference/target-runtime/</loc>
-         <lastmod>2026-12-03</lastmod>
+         <lastmod>2026-12-05</lastmod>
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/reference/cluster/admission/</loc>
@@ -154,7 +154,7 @@
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/reference/cluster/api/</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-05</lastmod>
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/reference/cluster/data-plane/</loc>
@@ -178,18 +178,18 @@
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/reference/python/client/</loc>
-         <lastmod>2026-12-03</lastmod>
+         <lastmod>2026-12-05</lastmod>
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/reference/python/configuration/</loc>
-         <lastmod>2026-12-03</lastmod>
+         <lastmod>2026-12-05</lastmod>
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/reference/python/errors/</loc>
-         <lastmod>2026-12-03</lastmod>
+         <lastmod>2026-12-05</lastmod>
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/reference/python/results/</loc>
-         <lastmod>2026-12-03</lastmod>
+         <lastmod>2026-12-05</lastmod>
     </url>
 </urlset>

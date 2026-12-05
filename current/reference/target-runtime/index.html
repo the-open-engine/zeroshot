@@ -3146,8 +3146,8 @@ server filename, extract files, resume a run or receive storage keys. This is an
 contract, not a new OECP method. The generated protocol schema includes its request body.</p>
 <h2 id="hosted-run-wide-recovery-v2">Hosted run-wide recovery v2<a class="headerlink" href="#hosted-run-wide-recovery-v2" title="Permanent link">&para;</a></h2>
 <p>Discover <code>extensions.hosted_workspace_recovery.kind</code> before reading recovery status, choosing a
-physical head or enumerating checkpoints. <code>openengine.hosted-workspace-recovery/v1</code> retains today's
-native payloads, per-part inventories and legacy restart behavior. The CLI identifies that mode.
+physical head or enumerating checkpoints. <code>openengine.hosted-workspace-recovery/v1</code> uses native
+payloads; v2 delegates run-wide selection and operation replay to the host.
 <code>openengine.hosted-workspace-recovery/v2</code> uses the same advertised routes with
 <code>HostedRunResumeParams</code> and <code>HostedRunCheckpointsResult</code>. Overall native discovery, hosted-runs and
 OECP versions stay unchanged. Missing/unknown recovery capabilities refuse recovery before writes;
@@ -3165,7 +3165,7 @@ Operational logs, usage and delivery receipts may retain evidence outside surviv
 <a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="p">}</span>
 </code></pre></div>
 <p>Omit <code>from</code> for server selection: latest eligible failure point or the held state of an eligible
-pause/due wait. <code>from.kind=restart</code> restores C0. Only send <code>partId</code> when explicitly pinning the
+pause/due wait. <code>from.kind=restart</code> selects the original graph entry. Only send <code>partId</code> when explicitly pinning the
 mutation; clients never allocate <code>successorPartId</code>. Receipt lookup for the identical operation key
 and request precedes head/eligibility preconditions, including a now-stale explicit pin. A lost
 rewind reply followed by C4 and an identical retry must preserve C4. A new key is a deliberate new
@@ -3182,10 +3182,17 @@ No compatibility adapter for old clients on a v2 host is provided.</p>
 <h3 id="engine-and-history-host-interfaces">Engine and history host interfaces<a class="headerlink" href="#engine-and-history-host-interfaces" title="Permanent link">&para;</a></h3>
 <p><code>RunCheckpointStore::prepared_root</code> is C0: after original file-input staging and startup, before the
 first node. The host retains the original admitted graph, input values, workspace and mutable-input
-bytes. Root restart admits that original definition and returns <code>HostedWorkspace::workspace_prepared</code>
-with those bytes restored; the engine skips startup and original input materialization. Startup
-may be non-idempotent. Checkpoint opt-out keeps fresh-root allocation and takes zero snapshots.
-Direct/local transports keep their existing checkout overwrite safeguards.</p>
+bytes. Root restart admits that original definition. Recovery returns
+<code>HostedWorkspace::workspace_prepared</code> for retained or restored bytes; the engine skips startup and
+original input materialization. Checkpoint opt-out keeps the current workspace and takes zero snapshots.
+Graph selection keeps the exact current workspace unless file discard is explicit.
+<code>extensions.workspace_preservation</code> with kind <code>openengine.workspace-preservation/v1</code> admits
+<code>discardWorkspaceChanges</code> on native and hosted resume payloads. Send the field only after discovery;
+false keeps the current workspace, true restores selected files or C0 at root. Refuse an unsupported
+keep choice before mutation. <code>extensions.run_history_timeline</code>, kind <code>zeroshot.run-history-timeline/v1</code>,
+uses the existing bounded list/detail/page route-template shape for canonical envelopes. Forward
+those envelopes intact, including <code>historyRevision</code> and <code>ledgerRanges</code>; never reconstruct them
+from the physical v1 routes after a canonical error.</p>
 <p>At the settled pre-node hook, <code>enter_settled</code> receives <code>SettledCheckpoint</code> with the exact inclusive
 ledger cursor, boundary and complete durable execution seed. That prefix includes structural/control
 progress. No provider is active. The host must reuse a restored selected boundary until actual graph
@@ -3227,7 +3234,7 @@ advertises v2; tools must inspect the deployed discovery/tool schema.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-12-03">3 December 2026</time>
+    Last updated <time datetime="2026-12-05">5 December 2026</time>
   </span>
 
     

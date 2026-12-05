@@ -2518,8 +2518,8 @@ installation prefixes.</p>
 to check connectivity, token acceptance, project readability and the supported server version.
 A refusal names the forge, failed step and reason. Resume repeats this check with the resuming
 shell's captured settings. Token scopes and merge permissions are checked by the actual operations.
-Checkpoint resumes check after restoring the selected files, so delivery programs in the checkpoint
-are available before the check and before any agent starts.
+A resume that restores files (<code>--discard-workspace-changes</code>) checks after the restore, so delivery
+programs in the restored files are available before the check and before any agent starts.
 Runs without forge delivery and <code>--validate-only</code> keep their existing behavior.</p>
 <p>Local <code>--push</code>, <code>--pr</code> and <code>--ship</code> runs require a clean checkout before agents start. Commit, stash
 or remove staged, unstaged and unignored untracked changes named in the refusal. Finish or abort a
@@ -2644,10 +2644,10 @@ without a rejected ref-status line retain their existing handling.</p>
 <p>Resume starts with fresh rejection memory. Once the cause is removed,
 <a href="../observe-and-control/#restart-or-resume-a-failed-run">select the <code>deliver</code> checkpoint</a> with
 <code>zeroshot resume RUN_ID --from-checkpoint CHECKPOINT_ID</code> to retry the retained candidate without
-another agent round. Local checkpoint restores also require <code>--discard-workspace-changes</code>, which
-replaces current files and the index; preserve any later edits first. <code>zeroshot resume RUN_ID --restart</code>
-restarts from that run's entry point and can run workers and reviewers again before delivery,
-potentially changing the candidate.</p>
+another agent round. The resume keeps the current files. Add <code>--discard-workspace-changes</code> only
+to restore the checkpoint's files and index as well, which discards later edits; preserve them
+first. <code>zeroshot resume RUN_ID --restart</code> begins at the graph's entry and can run workers and
+reviewers again before delivery, potentially changing the candidate.</p>
 <p>Delivery preserves review identity across retries and confirms the integrated revision before
 reporting a merge. Comment retries reuse the original publication; captured MR scopes refuse stale
 base/head revisions. Required GitLab merge trains remain pending; synthetic merged-results
@@ -2760,8 +2760,9 @@ untracked, and ignored files. If you cannot merge the histories, keep the old wo
 inspection and start a new run on a new feature branch based on the fetched published head.
 Neither procedure requires a force-push.</p>
 <p>For a named target, use <code>zeroshot checkpoints RUN_ID --target NAME</code>, then
-<code>zeroshot resume RUN_ID --from-checkpoint CHECKPOINT_ID --target NAME</code> with a checkpoint taken
-before the rewrite. The target restores its own retained checkout; omit <code>--discard-workspace-changes</code>.</p>
+<code>zeroshot resume RUN_ID --from-checkpoint CHECKPOINT_ID --discard-workspace-changes --target NAME</code>
+with a checkpoint taken before the rewrite. The flag makes the target restore its retained checkout
+from that checkpoint; without it the rewritten checkout is kept and delivery refuses again.</p>
 <h2 id="forgejo">Forgejo<a class="headerlink" href="#forgejo" title="Permanent link">&para;</a></h2>
 <p>Forgejo is never identified automatically. Select it with <code>--source-provider source.forgejo</code> and
 <code>--source-base-url https://forge.example</code>, including the installation path when there is one, or
@@ -2808,7 +2809,8 @@ issues on the run's source forge. It uses no agent or model. Bind it with:</p>
 <a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="p">}</span>
 </code></pre></div>
 <p><code>destinations</code> defaults to the source repository; an explicit empty list permits no destination.
-All destinations must be repository URLs on <code>source.remote.forge</code>'s provider and web base.
+All destinations must be repository URLs on the source forge's provider and web base; a source
+without a remote is on GitHub.com.
 GitHub Enterprise, GitLab subgroups and HTTPS instances installed under a path prefix are supported.
 GitLab namespace and project names such as <code>issues</code> or <code>commit</code> are accepted; <code>/-/</code> separates
 project routes from repository paths.
