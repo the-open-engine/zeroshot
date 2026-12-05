@@ -111,12 +111,13 @@ impl CapsuleAllocator for RequestAllocator {
     }
     async fn reserve_retained_workspace(
         &self,
-        source: &RunId,
-        run: &RunId,
-        _: &crate::native_v2_supervisor::checkpoints::CheckpointRestoreSelection,
+        request: crate::native_v2_platform::RetainedWorkspaceReservation<'_>,
     ) -> Result<(), crate::native_v2_platform::RetainedAllocationUnavailable> {
         let mut claims = self.claims.lock().assert_value();
-        if claims.insert(source.clone(), run.clone()).is_some() {
+        if claims
+            .insert(request.source_run_id.clone(), request.run_id.clone())
+            .is_some()
+        {
             return Err(CapsuleAllocationUnavailable::Runtime.into());
         }
         Ok(())
@@ -314,6 +315,7 @@ async fn direct_request_discovery_inbox_and_expiry_resume_use_the_controller_led
         .assert_value();
     assert_eq!(show.request.text, "Approve?");
     let params = RunResumeParams {
+        discard_workspace_changes: None,
         runtime: None,
         part_id: ids[2].clone(),
         run_id: ids[2].clone(),

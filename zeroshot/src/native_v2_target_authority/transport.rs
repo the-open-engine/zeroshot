@@ -559,6 +559,10 @@ impl NativeV2TargetServer {
             .and_then(crate::profile_ui::UiService::run_history_discovery)
         {
             document = document.with_run_history(capability);
+            document.extensions.run_history_timeline = self
+                .ui
+                .as_ref()
+                .and_then(crate::profile_ui::UiService::run_history_timeline_discovery);
         }
         document
     }

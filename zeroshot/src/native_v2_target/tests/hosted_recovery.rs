@@ -36,6 +36,7 @@ async fn hosted_recovery_uses_authenticated_http_without_the_deleted_capsules_tr
             .run_resume(
                 Some("prod"),
                 RunResumeParams {
+                    discard_workspace_changes: None,
                     runtime: None,
                     part_id: run_id.clone(),
                     run_id: run_id.clone(),

@@ -73,6 +73,8 @@ export type RunDetail = Omit<RunSummary, 'cursor' | 'terminal'> & {
   profileName?: string;
   environmentName?: string;
   parts?: string[];
+  /** The authenticated host resolved this bookmark to runId; it is not a replay part. */
+  requestedRunId?: string;
   version: 1;
   projectionVersion: 1;
   cursor: string;
@@ -447,19 +449,27 @@ function continuationLabel(record: HistoryEvent): string | undefined {
 
 const quietVectors = new Set(['suspend_request', 'wait']);
 
+function quietHistoryMoment(event: HistoryEvent['event'], index: number, pinnedIndex?: number) {
+  return (
+    (['safe_log', 'token_usage_observed', 'prior_execution', 'control_position'].includes(
+      event.kind
+    ) ||
+      (event.kind === 'vector' && quietVectors.has(event.vector?.kind ?? ''))) &&
+    index !== pinnedIndex
+  );
+}
+
 /** Timeline stops are durable lifecycle facts. Logs between stops belong to the next stop. */
 export function historyMoments(events: readonly HistoryEvent[], pinnedIndex?: number): Moment[] {
   const moments: Moment[] = [{ index: -1, cursor: 'v2:0', label: 'Before the run' }];
+  let started = false;
   events.forEach((record, index) => {
     const { event, cursor } = record;
-    if (
-      (['safe_log', 'token_usage_observed', 'prior_execution', 'control_position'].includes(
-        event.kind
-      ) ||
-        (event.kind === 'vector' && quietVectors.has(event.vector?.kind ?? ''))) &&
-      index !== pinnedIndex
-    )
-      return;
+    if (event.kind === 'run_started') {
+      if (started) return;
+      started = true;
+    }
+    if (quietHistoryMoment(event, index, pinnedIndex)) return;
     moments.push({
       index,
       cursor,

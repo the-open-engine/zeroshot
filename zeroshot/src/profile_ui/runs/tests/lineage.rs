@@ -67,12 +67,7 @@ pub(super) async fn suspended(fixture: &Fixture) {
             vec![
                 RunEvent::RunStarted,
                 vector_event(&fixture.id, RunVectorContent::SuspendRequest {}).assert_value(),
-                RunEvent::Suspended {
-                    suspension: RunSuspension::Command {
-                        node: NodeName::new("worker").assert_value(),
-                        created_at: UnixTimestampMillis::new(15).assert_value(),
-                    },
-                },
+                command_suspension(),
             ],
         )
         .await
@@ -107,9 +102,14 @@ async fn logical_detail_paging_and_follow_cross_a_confirmed_local_handoff() {
         get(&client, &address, &format!("/{root}")).await["currentPartId"],
         root
     );
-    crate::v2_run_ledger::vectors::inherit(&fixture.ledger, &ledger, (&fixture.id, &child), None)
-        .await
-        .assert_value();
+    crate::v2_run_ledger::vectors::inherit(
+        &fixture.ledger,
+        &ledger,
+        (&fixture.id, &child),
+        (None, None),
+    )
+    .await
+    .assert_value();
     ledger
         .append(&child, vec![RunEvent::RunStarted, live::terminal()])
         .await
@@ -236,9 +236,14 @@ async fn checkpoint_history_preserves_its_seed_and_never_elects_an_unclaimed_fai
     let mut seed = crate::native_v2_supervisor::durable_history(&original.snapshot).assert_value();
     let failed_child = RunId::new(uuid::Uuid::now_v7().to_string());
     let rejected = successor(&fixture, &failed_child).await;
-    crate::v2_run_ledger::vectors::inherit(&fixture.ledger, &rejected, (root, &failed_child), None)
-        .await
-        .assert_value();
+    crate::v2_run_ledger::vectors::inherit(
+        &fixture.ledger,
+        &rejected,
+        (root, &failed_child),
+        (None, None),
+    )
+    .await
+    .assert_value();
     rejected
         .append(&failed_child, vec![RunEvent::RunStarted, failed])
         .await
@@ -252,7 +257,13 @@ async fn checkpoint_history_preserves_its_seed_and_never_elects_an_unclaimed_fai
         &fixture.ledger,
         &resumed,
         (root, &child),
-        Some(checkpoint),
+        (
+            Some(checkpoint),
+            Some(crate::native_v2_observability::lineage::part_cursor(
+                root,
+                &original.snapshot.cursor,
+            )),
+        ),
     )
     .await
     .assert_value();
@@ -370,4 +381,241 @@ async fn grouped_diagnostic_bookmarks_reconnect_to_their_owning_part() {
     assert_eq!(resumed["partId"], child.as_str());
     assert_eq!(resumed["events"][0]["event"]["kind"], "terminal");
     task.abort();
+}
+
+async fn rewind_fixture() -> (Fixture, RunId, SqliteRunLedger, Cursor) {
+    let fixture = Fixture::new().await;
+    fixture.start(1).await;
+    fixture
+        .ledger
+        .append(&fixture.id, vec![live::completed(&fixture, 1)])
+        .await
+        .assert_value();
+    let cut = fixture
+        .ledger
+        .get(&fixture.id)
+        .await
+        .assert_value()
+        .assert_value()
+        .snapshot
+        .cursor;
+    fixture
+        .ledger
+        .append(&fixture.id, safe_logs(1, "discarded original suffix"))
+        .await
+        .assert_value();
+    fixture
+        .ledger
+        .append(&fixture.id, vec![command_suspension()])
+        .await
+        .assert_value();
+    let middle = RunId::new(uuid::Uuid::now_v7().to_string());
+    let prior = successor(&fixture, &middle).await;
+    crate::v2_run_ledger::vectors::inherit(
+        &fixture.ledger,
+        &prior,
+        (&fixture.id, &middle),
+        (None, None),
+    )
+    .await
+    .assert_value();
+    prior
+        .append(&middle, vec![RunEvent::RunStarted, command_suspension()])
+        .await
+        .assert_value();
+    recovery(&fixture, &fixture.id, None, Some(&middle)).await;
+    recovery(&fixture, &middle, Some(&fixture.id), None).await;
+    (fixture, middle, prior, cut)
+}
+
+#[tokio::test]
+async fn cross_execution_rewind_keeps_the_exact_prefix_and_invalidates_open_history() {
+    let (fixture, middle, prior, cut) = rewind_fixture().await;
+    let (address, task) = serve_local_ui(&fixture).await;
+    let client = reqwest::Client::new();
+    let proxy = super::remote::canonical_server(&format!("http://{address}")).await;
+    let proxy_address = proxy.origin.strip_prefix("http://").assert_value();
+    let before = get(&client, &address, &format!("/{}", fixture.id.as_str())).await;
+    assert_eq!(before["historyRevision"], 1);
+    let mut stream = client
+        .get(format!(
+            "http://{address}/ui/api/runs/{}/events",
+            fixture.id.as_str()
+        ))
+        .send()
+        .await
+        .assert_value();
+    assert!(stream.chunk().await.assert_value().is_some());
+    let current = RunId::new(uuid::Uuid::now_v7().to_string());
+    let resumed = successor(&fixture, &current).await;
+    let checkpoint =
+        openengine_cluster_protocol::CheckpointId::new("earlier-surviving-entry").assert_value();
+    crate::v2_run_ledger::vectors::inherit(
+        &prior,
+        &resumed,
+        (&middle, &current),
+        (
+            Some(checkpoint),
+            Some(crate::native_v2_observability::lineage::part_cursor(
+                &fixture.id,
+                &cut,
+            )),
+        ),
+    )
+    .await
+    .assert_value();
+    resumed
+        .append(&current, vec![RunEvent::RunStarted, live::terminal()])
+        .await
+        .assert_value();
+    recovery(&fixture, &middle, Some(&fixture.id), Some(&current)).await;
+    recovery(&fixture, &current, Some(&middle), None).await;
+    let rest = tokio::time::timeout(Duration::from_secs(5), stream.text())
+        .await
+        .assert_value()
+        .assert_value();
+    assert!(
+        rest.contains("event: history_revision") && rest.contains("\"historyRevision\":2"),
+        "{rest}"
+    );
+    let detail = get(&client, &address, &format!("/{}", middle.as_str())).await;
+    assert_eq!(detail["runId"], fixture.id.as_str());
+    assert_eq!(detail["historyRevision"], 2);
+    let proxied = get(&client, proxy_address, &format!("/{}", middle.as_str())).await;
+    assert_eq!(proxied["historyRevision"], 2);
+    assert_eq!(proxied["ledgerRanges"], detail["ledgerRanges"]);
+    assert_eq!(detail["parts"], json!([fixture.id, current]));
+    for origin in [&address, proxy_address] {
+        let bookmarked = get(&client, origin, &format!("/{}", middle.as_str())).await;
+        assert_eq!(bookmarked["runId"], fixture.id.as_str());
+        assert_eq!(bookmarked["requestedRunId"], middle.as_str());
+        assert_eq!(bookmarked["parts"], detail["parts"]);
+        assert_eq!(bookmarked["ledgerRanges"], detail["ledgerRanges"]);
+    }
+    let first = get(
+        &client,
+        &address,
+        &format!("/{}/history", fixture.id.as_str()),
+    )
+    .await;
+    assert_eq!(first["partNextCursor"], cut.as_str());
+    assert_eq!(first["events"].as_array().assert_value().len(), 3);
+    assert!(!first.to_string().contains("discarded original suffix"));
+    for cursor in [
+        format!("{}@v2:4", fixture.id.as_str()),
+        format!("{}@v2:0", middle.as_str()),
+    ] {
+        for origin in [format!("http://{address}"), proxy.origin.clone()] {
+            let stale = client
+                .get(format!(
+                    "{origin}/ui/api/runs/{}/history",
+                    fixture.id.as_str()
+                ))
+                .query(&[("after", &cursor)])
+                .send()
+                .await
+                .assert_value();
+            assert_eq!(stale.status(), StatusCode::BAD_REQUEST);
+            assert_eq!(
+                stale.json::<Value>().await.assert_value()["code"],
+                "invalid_cursor"
+            );
+        }
+    }
+    assert_reopened_revision(&fixture, &middle).await;
+    task.abort();
+}
+
+async fn assert_reopened_revision(fixture: &Fixture, middle: &RunId) {
+    // Reopen after checkpoint cleanup: accepted cuts live with the durable execution receipts.
+    let reopened = crate::native_v2_cli::local::LocalCliBackend::new(
+        fixture.root.clone(),
+        PathBuf::new(),
+        PathBuf::new(),
+        PathBuf::new(),
+    );
+    let family = crate::native_v2_observability::lineage::RunLineage::resolve(middle, |id| {
+        reopened.part_recovery(id)
+    })
+    .await
+    .assert_value();
+    assert_eq!(
+        reopened
+            .history_timeline(&family)
+            .await
+            .assert_value()
+            .revision
+            .get(),
+        2
+    );
+}
+
+#[tokio::test]
+async fn unavailable_legacy_rewind_does_not_hide_other_runs() {
+    let fixture = Fixture::new().await;
+    suspended(&fixture).await;
+    let child = RunId::new(uuid::Uuid::now_v7().to_string());
+    let ledger = successor(&fixture, &child).await;
+    ledger
+        .append(
+            &child,
+            vec![
+                vector_event(
+                    &child,
+                    RunVectorContent::Continuation {
+                        resumed_from: fixture.id.clone(),
+                        checkpoint_id: Some(
+                            openengine_cluster_protocol::CheckpointId::new("legacy-point")
+                                .assert_value(),
+                        ),
+                        history_through: None,
+                    },
+                )
+                .assert_value(),
+            ],
+        )
+        .await
+        .assert_value();
+    recovery(&fixture, &fixture.id, None, Some(&child)).await;
+    recovery(&fixture, &child, Some(&fixture.id), None).await;
+    let fresh = RunId::new(uuid::Uuid::now_v7().to_string());
+    successor(&fixture, &fresh).await;
+    let (address, task) = serve_local_ui(&fixture).await;
+    let client = reqwest::Client::new();
+    let menu = get(&client, &address, "").await;
+    let rows = menu["runs"].as_array().assert_value();
+    assert_eq!(rows.len(), 2, "{menu}");
+    let legacy = rows
+        .iter()
+        .find(|row| row["runId"] == fixture.id.as_str())
+        .assert_value();
+    assert_eq!(legacy["historyAvailable"], false);
+    assert!(legacy.get("historyRevision").is_none());
+    assert_eq!(
+        get(&client, &address, &format!("/{}", fresh.as_str())).await["runId"],
+        fresh.as_str()
+    );
+    let unavailable = client
+        .get(format!(
+            "http://{address}/ui/api/runs/{}",
+            fixture.id.as_str()
+        ))
+        .send()
+        .await
+        .assert_value();
+    assert_eq!(unavailable.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        unavailable.json::<Value>().await.assert_value()["code"],
+        "history_unavailable"
+    );
+    task.abort();
+}
+
+fn command_suspension() -> RunEvent {
+    RunEvent::Suspended {
+        suspension: RunSuspension::Command {
+            node: NodeName::new("worker").assert_value(),
+            created_at: UnixTimestampMillis::new(15).assert_value(),
+        },
+    }
 }

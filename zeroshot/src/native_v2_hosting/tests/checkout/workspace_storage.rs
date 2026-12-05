@@ -71,6 +71,7 @@ impl ExternalStorage {
         request: HostedWorkspaceRequest<'_>,
     ) -> Result<HostedWorkspace, CheckpointError> {
         Ok(HostedWorkspace {
+            history_through: None,
             workspace_prepared: false,
             resumed_from: self.resumed_from.clone(),
             vector_seed: self.vectors.clone(),
@@ -174,6 +175,7 @@ async fn retained_external_successor_prepares_answer_bytes_for_its_writer() {
             local_root: Some(fixture.root.path()),
         })
         .unwrap();
+    files.materialize_file_inputs(&successor, false).unwrap();
     let config = Arc::make_mut(&mut fixture.config);
     config.workspace_storage = Some(Arc::new(ExternalStorage {
         file_inputs: Some((
@@ -682,13 +684,7 @@ async fn request_workspace_with_continuation(
     config.request_ask = enabled;
     config.suspension = Some(Default::default());
     fixture.config = Arc::new(config);
-    fixture.allocator =
-        ProductionCapsuleAllocator::new(fixture.config.clone(), fixture.diagnostics.clone())
-            .assert_value()
-            .with_test_filesystem_and_source(
-                fixture._repository.remote.clone(),
-                portable_filesystem,
-            );
+    fixture.restart_allocator();
     let runtime:RuntimePlan=serde_json::from_value(json!({"harness":"codex","provider":"openai","size":"small","activeMemory":{"repository":false,"graph":false},"nodes":{"approval":{"kind":"request"}}})).assert_value();
     let mut request = submission(runtime, &fixture._repository.main_revision, "host-request");
     request.graph = serde_json::from_value(json!({

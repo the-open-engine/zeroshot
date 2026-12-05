@@ -9,8 +9,7 @@ pub(super) async fn apply_default(
     status: &CliRunStatus,
     backend: &impl NativeV2CliBackend,
 ) -> Result<(), NativeV2CliError> {
-    if !command.api_default
-        && command.from.is_none()
+    if command.from.is_none()
         && matches!(
             status,
             CliRunStatus::Target(RunStatus::Finished {
@@ -36,7 +35,7 @@ async fn newest_checkpoint(
                 run.target.as_deref(),
                 RunCheckpointsParams {
                     run_id: run.run_id.clone(),
-                    part_id: run.part_id.clone(),
+                    part_id: None,
                     after,
                     limit: Some(openengine_cluster_protocol::MAX_CHECKPOINT_PAGE_SIZE),
                 },

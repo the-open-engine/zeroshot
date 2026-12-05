@@ -62,6 +62,10 @@ class Fixture:
                     wire["extensions"]["hosted_workspace_recovery"]["kind"] = (
                         "openengine.hosted-workspace-recovery/" + version
                     )
+                    if version == "v2":
+                        wire["extensions"]["workspace_preservation"] = {
+                            "kind": "openengine.workspace-preservation/v1"
+                        }
                     wire["extensions"]["api_key"] = {
                         "kind": "zeroshot.api-key-authentication/v1",
                         "header": "Authorization",
@@ -248,7 +252,7 @@ async def sdk(fixture):
             run = client.get_run("logical")
             await run.status()
             if fixture.version == "v1":
-                await run.resume(restart=True)
+                await run.resume(from_checkpoint="C1", discard_workspace_changes=True)
                 inventory = await run.checkpoints()
                 assert inventory.run_id == "logical"
                 assert inventory.checkpoints[0].id == "C1"
@@ -396,12 +400,17 @@ for version in ("v1", "v2"):
         if version == "v1":
             asyncio.run(sdk_legacy_observed_guards(fixture))
             fixture.requests.clear()
+            rejected = fixture.cli("resume", "logical", "--restart", success=False)
+            assert b"cannot preserve the current workspace" in rejected.stderr
+            assert not any(path.endswith("/resume") for _, path, _ in fixture.requests)
+            fixture.requests.clear()
             # Force a diagnostic read to outlive this resume and the request-log reset.
             started, release, finished = Event(), Event(), Event()
             fixture.log_gate = (started, release, finished)
-            legacy = fixture.cli("resume", "logical", "--restart")
+            fixture.cli(
+                "resume", "logical", "--from-checkpoint", "C1", "--discard-workspace-changes"
+            )
             assert started.is_set()
-            assert b"Hosted recovery v1" in legacy.stderr
             post = next(
                 body for _, path, body in fixture.requests if path.endswith("/resume")
             )
@@ -483,13 +492,16 @@ for version in ("v1", "v2"):
             posts = [
                 body for _, path, body in fixture.requests if path.endswith("/resume")
             ]
-            assert posts[0] == {"runId": "logical", "operationKey": "sdk-key"}
+            assert posts[0] == {
+                "runId": "logical", "operationKey": "sdk-key", "discardWorkspaceChanges": False
+            }
             assert posts[1]["from"] == {"kind": "checkpoint", "checkpointId": "C1"}
             assert posts[2]["partId"] == "private-new" and posts[2]["from"] == {
                 "kind": "restart"
             }
             assert posts[3] == {
                 "runId": "logical",
+                "discardWorkspaceChanges": False,
                 "from": {
                     "kind": "answer",
                     "requestId": "question",

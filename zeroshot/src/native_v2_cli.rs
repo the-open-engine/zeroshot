@@ -356,7 +356,6 @@ pub struct RunResumeCommand {
     pub run: RunSelector,
     pub from: Option<RunResumeFrom>,
     /// Preserve API omission semantics for SDK callers instead of the CLI checkpoint default.
-    pub api_default: bool,
     /// Allow a local resume to replace the user-owned checkout with a checkpoint snapshot.
     pub discard_workspace_changes: bool,
     /// Send the caller's `GH_TOKEN` with a named-target resume.
@@ -924,6 +923,15 @@ pub trait NativeV2CliBackend: Send + Sync {
         target: Option<&str>,
         params: RunStatusParams,
     ) -> Result<CliRunStatusResult, NativeV2CliError>;
+    async fn resume_workspace_choice(
+        &self,
+        _target: Option<&str>,
+        discard: bool,
+        _continuation: bool,
+    ) -> Result<Option<bool>, NativeV2CliError> {
+        Ok(Some(discard))
+    }
+
     async fn hosted_recovery_version(
         &self,
         _target: Option<&str>,

@@ -1,0 +1,194 @@
+use super::*;
+use crate::native_v2_platform::RetainedWorkspaceReservation;
+fn read_recovery(path: &Path) -> Option<HostedRecoveryDocument> {
+    serde_json::from_slice(&fs::read(path).ok()?).ok()
+}
+
+#[tokio::test]
+async fn interrupted_retained_restore_requires_the_same_pinned_restore_after_restart() {
+    let (mut fixture, failed, prefix) = interrupted_restore().await;
+    let workspace = fixture.allocator.run_path(&failed).join("workspace");
+    let aside = fixture.root.child("saved-objects");
+    let document = read_recovery(&recovery_path(fixture.root.path(), &failed)).assert_value();
+    assert!(document.recoverable);
+    let pin = document
+        .pending_restore
+        .as_ref()
+        .assert_value()
+        .snapshot
+        .clone();
+    fixture.restart_allocator();
+    let retry = RunId::new("restore-retry");
+    assert_other_recovery_refused(&fixture, &failed, &retry).await;
+    // Repointed metadata must not authorize a different immutable snapshot.
+    let path = recovery_path(fixture.root.path(), &failed);
+    let mut changed = read_recovery(&path).assert_value();
+    changed.pending_restore.as_mut().assert_value().snapshot =
+        uuid::Uuid::now_v7().to_string().try_into().assert_value();
+    write_recovery(&path, &changed).assert_value();
+    assert!(
+        fixture
+            .allocator
+            .reserve_retained_workspace(RetainedWorkspaceReservation {
+                source_run_id: &failed,
+                run_id: &retry,
+                selection: &CheckpointRestoreSelection::Root,
+                restore_workspace: true,
+            })
+            .await
+            .is_err()
+    );
+    write_recovery(&path, &document).assert_value();
+    fs::remove_file(workspace.join(".git/objects").join(&prefix)).assert_value();
+    fs::rename(&aside, workspace.join(".git/objects").join(prefix)).assert_value();
+    fixture
+        .allocator
+        .reserve_retained_workspace(RetainedWorkspaceReservation {
+            source_run_id: &failed,
+            run_id: &retry,
+            selection: &CheckpointRestoreSelection::Root,
+            restore_workspace: true,
+        })
+        .await
+        .assert_value();
+    assert_eq!(
+        read_recovery(&recovery_path(fixture.root.path(), &retry))
+            .assert_value()
+            .pending_restore
+            .assert_value()
+            .snapshot,
+        pin
+    );
+    let mut request = fixture.retained_request(&failed, &retry, CheckpointRestoreSelection::Root);
+    request.restore_workspace = true;
+    let capsule = fixture
+        .allocator
+        .allocate_from_retained(request)
+        .await
+        .assert_value();
+    assert!(
+        read_recovery(&recovery_path(fixture.root.path(), &retry))
+            .assert_value()
+            .pending_restore
+            .is_none()
+    );
+    let restored = fixture.allocator.run_path(&retry).join("workspace");
+    assert!(!restored.join("untracked.txt").exists());
+    let fsck = Command::new("/usr/bin/git")
+        .arg("-C")
+        .arg(&restored)
+        .args(["fsck", "--no-dangling"])
+        .output()
+        .assert_value();
+    assert!(fsck.status.success(), "{fsck:?}");
+    finish_checkpoints(&capsule).await;
+    capsule
+        .cleanup
+        .destroy_or_confirm_absent(RunRuntimeExit::Failed)
+        .await
+        .assert_value();
+    fixture.allocator.reconcile_test_recovery();
+    assert!(
+        read_recovery(&recovery_path(fixture.root.path(), &retry))
+            .assert_value()
+            .pending_restore
+            .is_none(),
+        "reconciliation must not restore the predecessor's cleared marker"
+    );
+    assert_keep_after_repair(&fixture, &retry).await;
+}
+
+async fn interrupted_restore() -> (CheckoutFixture, RunId, std::ffi::OsString) {
+    let fixture = CheckoutFixture::new("").await;
+    let workspace = fixture.retain_untracked_workspace().await;
+    // Stop publication after the working tree has already been replaced.
+    let objects = workspace.join(".git/objects");
+    let prefix = fs::read_dir(&objects)
+        .assert_value()
+        .map(|entry| entry.assert_value().file_name())
+        .find(|name| name.len() == 2)
+        .assert_value();
+    let aside = fixture.root.child("saved-objects");
+    fs::rename(objects.join(&prefix), &aside).assert_value();
+    fs::write(objects.join(&prefix), "not a directory").assert_value();
+    let failed = RunId::new("partial-restore");
+    let mut request =
+        fixture.retained_request(&fixture.run_id, &failed, CheckpointRestoreSelection::Root);
+    request.restore_workspace = true;
+    assert!(matches!(
+        fixture.allocator.allocate_from_retained(request).await,
+        Err(RetainedAllocationUnavailable::Settled(
+            CapsuleAllocationUnavailable::Runtime
+        ))
+    ));
+    fixture.assert_claimed_by(&failed).await;
+    let workspace = fixture.allocator.run_path(&failed).join("workspace");
+    assert!(
+        !workspace.join("untracked.txt").exists(),
+        "replacement must have started"
+    );
+    (fixture, failed, prefix)
+}
+
+async fn assert_other_recovery_refused(fixture: &CheckoutFixture, failed: &RunId, retry: &RunId) {
+    let workspace = fixture.allocator.run_path(failed).join("workspace");
+    for (selection, discard) in [
+        (CheckpointRestoreSelection::Latest, false),
+        (CheckpointRestoreSelection::Root, false),
+        (CheckpointRestoreSelection::Continue, false),
+        (
+            CheckpointRestoreSelection::Checkpoint {
+                checkpoint_id: CheckpointId::new("other-point").assert_value(),
+            },
+            true,
+        ),
+    ] {
+        assert!(
+            fixture
+                .allocator
+                .reserve_retained_workspace(RetainedWorkspaceReservation {
+                    source_run_id: failed,
+                    run_id: retry,
+                    selection: &selection,
+                    restore_workspace: discard,
+                })
+                .await
+                .is_err()
+        );
+        let mut request = fixture.retained_request(failed, retry, selection);
+        request.restore_workspace = discard;
+        assert!(
+            fixture
+                .allocator
+                .allocate_from_retained(request)
+                .await
+                .is_err()
+        );
+        assert!(workspace.exists());
+        assert!(
+            fixture
+                .allocator
+                .workspace_recovery(failed)
+                .await
+                .successor_run_id
+                .is_none()
+        );
+    }
+}
+
+async fn assert_keep_after_repair(fixture: &CheckoutFixture, retry: &RunId) {
+    // Once repaired, keeping the current workspace is available again.
+    let final_id = RunId::new("keep-after-repair");
+    let request = fixture.retained_request(retry, &final_id, CheckpointRestoreSelection::Latest);
+    let capsule = fixture
+        .allocator
+        .allocate_from_retained(request)
+        .await
+        .assert_value();
+    finish_checkpoints(&capsule).await;
+    capsule
+        .cleanup
+        .destroy_or_confirm_absent(RunRuntimeExit::Completed)
+        .await
+        .assert_value();
+}

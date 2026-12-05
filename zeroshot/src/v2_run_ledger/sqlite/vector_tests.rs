@@ -22,17 +22,22 @@ fn vector_cursor_lookup_uses_the_per_run_index() {
 }
 
 #[test]
+fn owned_continuation_lookup_seeks_only_the_receipt_index() {
+    let connection = Connection::open_in_memory().assert_value();
+    connection.execute_batch(SCHEMA).assert_value();
+    let plan = query_plan(&connection, continuation::QUERY, ["run"]);
+    assert!(
+        plan.iter()
+            .any(|line| line.contains("SEARCH v2_run_events USING INDEX v2_run_continuations")),
+        "{plan:?}"
+    );
+}
+
+#[test]
 fn steer_status_lookup_seeks_steering_index_without_scanning_other_events() {
     let connection = Connection::open_in_memory().assert_value();
     connection.execute_batch(SCHEMA).assert_value();
-    let mut statement = connection
-        .prepare(&format!("EXPLAIN QUERY PLAN {}", steering::QUERY))
-        .assert_value();
-    let plan: Vec<String> = statement
-        .query_map(params!["run", 0, 4096], |row| row.get(3))
-        .assert_value()
-        .map(|row| row.assert_value())
-        .collect();
+    let plan = query_plan(&connection, steering::QUERY, params!["run", 0, 4096]);
     assert!(
         plan.iter().any(
             |line| line.contains("SEARCH v2_run_events USING INDEX v2_run_steering")
@@ -40,4 +45,14 @@ fn steer_status_lookup_seeks_steering_index_without_scanning_other_events() {
         ),
         "{plan:?}"
     );
+}
+
+fn query_plan(connection: &Connection, query: &str, params: impl rusqlite::Params) -> Vec<String> {
+    connection
+        .prepare(&format!("EXPLAIN QUERY PLAN {query}"))
+        .assert_value()
+        .query_map(params, |row| row.get(3))
+        .assert_value()
+        .map(|row| row.assert_value())
+        .collect()
 }

@@ -42,7 +42,7 @@ pub(super) async fn execute_answer<B: NativeV2CliBackend, S: DetachSignal, W: Wr
         runtime: None,
         run,
         from: Some(from),
-        api_default: false,
+
         discard_workspace_changes: false,
         forward_github_token,
     };

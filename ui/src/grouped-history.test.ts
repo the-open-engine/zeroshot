@@ -1008,6 +1008,7 @@ test('one v2 viewer resolves a question in place and invalidates a cross-part re
   };
   let observer!: HistoryObserver;
   const queuedDetail = deferred<RunDetail>();
+  const queuedDetailRequested = deferred<void>();
   let rewound = false;
   let staleDetail = true;
   const kept = page(
@@ -1028,6 +1029,7 @@ test('one v2 viewer resolves a question in place and invalidates a cross-part re
         staleDetail = false;
         return current;
       }
+      queuedDetailRequested.resolve();
       return queuedDetail.promise;
     },
     retryDelay: () => 1,
@@ -1135,6 +1137,7 @@ test('one v2 viewer resolves a question in place and invalidates a cross-part re
       'drop old buffers before queued detail is ready'
     );
     await act(async () => oldObserver.page(oldPage));
+    await queuedDetailRequested.promise;
     await act(async () =>
       queuedDetail.resolve({
         ...current,
@@ -1370,6 +1373,100 @@ test('a handoff metadata refresh invalidates a rewind before the stream revision
     assert.match(renderedText(container), /retained transcript/);
     assert.doesNotMatch(renderedText(container), new RegExp(`${root}|${child}|${queued}|@v2:`));
     assert.equal(window.location.href, url);
+  } finally {
+    await close();
+  }
+});
+
+test('a discarded execution bookmark opens only surviving history in the mounted viewer', async (t) => {
+  const head = '0199f33f-3b44-7d21-9000-000000000033';
+  const ranges = [
+    { partId: root, afterCursor: 'v2:0', throughCursor: 'v2:3' },
+    { partId: head, afterCursor: 'v2:0', throughCursor: 'v2:3' },
+  ];
+  const retained = page(
+    root,
+    head,
+    0,
+    [
+      { kind: 'node_started', reference: ref(root, 'work', '1') },
+      { kind: 'safe_log', execution: '1', line: 'surviving bookmark transcript' },
+      {
+        kind: 'node_completed',
+        completion: {
+          reference: ref(root, 'work', '1'),
+          outcome: { status: 'succeeded' },
+        },
+      },
+    ],
+    3
+  );
+  const replay = page(
+    head,
+    head,
+    0,
+    [
+      { kind: 'node_started', reference: ref(head, 'later', '1') },
+      {
+        kind: 'node_completed',
+        completion: {
+          reference: ref(head, 'later', '1'),
+          outcome: { status: 'succeeded' },
+        },
+      },
+      terminal,
+    ],
+    3
+  );
+  const resolved = {
+    ...definition(head, 'finished'),
+    parts: [root, head],
+    requestedRunId: child,
+    historyRevision: 3,
+    ledgerRanges: ranges,
+    cursor: `${head}@v2:3`,
+    terminal: { status: 'succeeded' as const, output: null },
+    history: {
+      ...doc.history,
+      initialCursor: `${root}@v2:0`,
+      cursor: `${head}@v2:3`,
+      complete: true,
+    },
+  };
+  for (const part of [retained, replay])
+    Object.assign(part, {
+      historyRevision: 3,
+      ledgerRanges: ranges,
+      complete: part === replay,
+      finished: part === replay,
+      observation: { state: 'complete' },
+    });
+  const requested: string[] = [];
+  const base = new URL('http://localhost/ui/api/');
+  const fetcher: typeof fetch = async (url) => {
+    const { pathname, searchParams } = new URL(String(url));
+    requested.push(pathname + '?' + searchParams);
+    assert.ok(!searchParams.has('partId'), 'discarded parts never become selectable replay');
+    if (!pathname.endsWith('/history')) return Response.json(resolved);
+    const after = searchParams.get('after');
+    assert.ok(after === null || after === `${root}@v2:0` || after === `${head}@v2:0`);
+    return Response.json(after === `${head}@v2:0` ? replay : retained);
+  };
+  const source = createRunHistorySource(createApiClient(base, fetcher), base, fetcher);
+  source.watch = undefined;
+  const { container, close } = await renderViewer(t, source, child);
+  try {
+    assert.doesNotMatch(renderedText(container), /Could not open|different run|discarded/i);
+    assert.equal(container.querySelectorAll('[data-invocation]').length, 2);
+    const first = container.querySelector<HTMLButtonElement>('[data-invocation] .story-step-head')!;
+    await act(async () => first.click());
+    assert.match(renderedText(container), /surviving bookmark transcript/);
+    await showGraph(container);
+    assert.ok(
+      container.querySelector('[aria-label="Later"]')?.classList.contains('state-succeeded')
+    );
+    assert.ok(requested.some((path) => path.includes(encodeURIComponent(`${head}@v2:0`))));
+    assert.doesNotMatch(renderedText(container), new RegExp(`${root}|${child}|${head}|@v2:`));
   } finally {
     await close();
   }

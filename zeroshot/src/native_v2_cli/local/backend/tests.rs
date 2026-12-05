@@ -10,7 +10,9 @@ use openengine_cluster_testkit::assertions::{AssertError, AssertValue};
 use serde_json::json;
 
 use super::*;
-use super::super::local_contract_tests::{contract_status, contract_submission, create_contract_run};
+use super::super::local_contract_tests::{
+    contract_status, contract_submission, create_contract_run, resume_params,
+};
 use crate::native_v2_candidate::test_support::{TestDirectory, full_graph, success_node};
 
 fn run_id(value: &str) -> RunId {
@@ -199,6 +201,7 @@ async fn exercise_named_run_rejections(backend: &LocalCliBackend) {
             .run_resume(
                 Some("prod"),
                 RunResumeParams {
+                    discard_workspace_changes: None,
                     runtime: None,
                     git_credentials: None,
                     commit_identity: None,
@@ -308,6 +311,7 @@ async fn exercise_absent_local_run_failures(backend: &LocalCliBackend) {
             .run_resume(
                 None,
                 RunResumeParams {
+                    discard_workspace_changes: None,
                     part_id: run_id.clone(),
                     runtime: None,
                     git_credentials: None,
@@ -429,6 +433,7 @@ async fn local_resume_rejects_an_unusable_state_root_before_observing_the_run() 
     let error = backend
         .resume_local(
             RunResumeParams {
+                discard_workspace_changes: None,
                 runtime: None,
                 git_credentials: None,
                 commit_identity: None,
@@ -468,6 +473,7 @@ async fn local_resume_rejects_a_commit_identity_or_co_author_before_touching_loc
         let error = backend
             .resume_local(
                 RunResumeParams {
+                    discard_workspace_changes: None,
                     runtime: None,
                     part_id: run_id("0199f33f-3b44-7d21-9000-000000000044").clone(),
                     run_id: run_id("0199f33f-3b44-7d21-9000-000000000044"),
@@ -544,23 +550,7 @@ async fn local_resume_reconciles_a_failed_successor_start_for_retry() {
         .assert_value();
 
     let error = backend
-        .resume_local(
-            RunResumeParams {
-                runtime: None,
-                git_credentials: None,
-                commit_identity: None,
-                commit_co_author: None,
-
-                part_id: original.clone(),
-                run_id: original.clone(),
-                successor_run_id: successor.clone(),
-                from: None,
-                connections: BTreeMap::new(),
-                connection_resolver: None,
-                github_token: None,
-            },
-            false,
-        )
+        .resume_local(resume_params(&original, &successor), false)
         .await
         .assert_error();
 
@@ -570,7 +560,7 @@ async fn local_resume_reconciles_a_failed_successor_start_for_retry() {
         .await
         .assert_value();
     let restored = backend
-        .claimable_recovery_document(&status, true)
+        .claimable_recovery_document(&status, true, false)
         .await
         .assert_value();
     assert_eq!(
@@ -591,7 +581,7 @@ async fn local_resume_claimability_fails_closed_before_controller_effects() {
         true,
     );
     let unavailable = backend
-        .claimable_recovery_document(&status, false)
+        .claimable_recovery_document(&status, false, false)
         .await
         .assert_error()
         .to_string();
@@ -621,7 +611,7 @@ async fn local_resume_claimability_fails_closed_before_controller_effects() {
         .write_recovery_document(&original_run_id, &recovery)
         .assert_value();
     let claimed = backend
-        .claimable_recovery_document(&status, true)
+        .claimable_recovery_document(&status, true, false)
         .await
         .assert_error()
         .to_string();
@@ -632,7 +622,7 @@ async fn local_resume_claimability_fails_closed_before_controller_effects() {
         .write_recovery_document(&original_run_id, &recovery)
         .assert_value();
     let available = backend
-        .claimable_recovery_document(&status, true)
+        .claimable_recovery_document(&status, true, false)
         .await
         .assert_value();
     assert_eq!(available.delivery_run_id, Some(original_run_id));
@@ -663,7 +653,7 @@ async fn local_resume_claimability_fails_closed_before_controller_effects() {
         let projection = backend.workspace_recovery(&ineligible).await.assert_value();
         assert!(!projection.recoverable);
         let message = backend
-            .claimable_recovery_document(&ineligible, false)
+            .claimable_recovery_document(&ineligible, false, false)
             .await
             .assert_error()
             .to_string();
@@ -676,7 +666,7 @@ async fn local_resume_claimability_fails_closed_before_controller_effects() {
     std::fs::remove_dir(&recovery.workspace).assert_value();
     std::fs::write(&recovery.workspace, b"a file replaced the folder").assert_value();
     let message = backend
-        .claimable_recovery_document(&status, false)
+        .claimable_recovery_document(&status, false, false)
         .await
         .assert_error()
         .to_string();
@@ -697,7 +687,7 @@ async fn local_resume_claimability_fails_closed_before_controller_effects() {
             .write_recovery_document(&status.run_id, &recovery)
             .assert_value();
         let message = backend
-            .claimable_recovery_document(&status, false)
+            .claimable_recovery_document(&status, false, false)
             .await
             .assert_error()
             .to_string();
@@ -785,6 +775,7 @@ async fn legacy_git_delivery_resume_without_branch_ownership_refuses_before_any_
             let error = backend
                 .resume_local(
                     RunResumeParams {
+                        discard_workspace_changes: None,
                         runtime: None,
                         part_id: original.clone(),
                         run_id: original.clone(),
@@ -824,4 +815,121 @@ async fn legacy_git_delivery_resume_without_branch_ownership_refuses_before_any_
             );
         }
     }
+}
+
+#[tokio::test]
+async fn logical_vector_pages_seek_the_owning_range_and_reject_discarded_ids() {
+    use openengine_cluster_protocol::RunVectorsParams;
+    let root = TestDirectory::new("public-vector-seek");
+    let backend = local_backend(root.path());
+    let ids: Vec<_> = (0..3)
+        .map(|_| RunId::new(uuid::Uuid::now_v7().to_string()))
+        .collect();
+    let mut ledgers = Vec::new();
+    for (index, id) in ids.iter().enumerate() {
+        let submission = contract_submission(id.as_str());
+        ledgers.push(create_contract_run(&backend, id, &submission).await);
+        let recovery = serde_json::from_value(json!({
+            "submission":submission, "workspace":root.path(),
+            "resumedFrom": index.checked_sub(1).map(|i| &ids[i]),
+            "successorRunId":ids.get(index + 1),
+        }))
+        .assert_value();
+        backend
+            .write_recovery_document(id, &recovery)
+            .assert_value();
+    }
+    let source = append_vectors(&ledgers[0], &ids[0], 3).await;
+    for (index, next) in ids.iter().enumerate().skip(1) {
+        crate::v2_run_ledger::vectors::inherit(
+            &ledgers[index - 1],
+            &ledgers[index],
+            (&ids[index - 1], next),
+            (
+                None,
+                Some(crate::native_v2_observability::lineage::part_cursor(
+                    &ids[0],
+                    &crate::v2_run_ledger::cursor_for(2),
+                )),
+            ),
+        )
+        .await
+        .assert_value();
+    }
+    let own = append_vectors(&ledgers[2], &ids[2], 220).await;
+    // Discovery must skip the root before the first page; inherited copies become
+    // unreadable after that page, so subsequent public calls cannot replay them.
+    poison_vector(
+        &backend.paths(&ids[0]).assert_value().ledger(),
+        &ids[0],
+        &source[0],
+    );
+    assert!(matches!(backend.run_vectors(None, RunVectorsParams {
+        run_id:ids[0].clone(), part_id:None, after:Some(source[2].clone()), limit:None,
+    }).await, Err(NativeV2CliError::Remote { code, .. }) if code == openengine_cluster_protocol::NOT_FOUND));
+    let mut after = Some(source[1].clone());
+    let mut actual = Vec::new();
+    loop {
+        let page = backend
+            .run_vectors(
+                None,
+                RunVectorsParams {
+                    run_id: ids[0].clone(),
+                    part_id: None,
+                    after,
+                    limit: Some(100),
+                },
+            )
+            .await
+            .assert_value();
+        assert!(
+            page.vectors
+                .iter()
+                .all(|v| v.run_id == ids[0] && v.part_id == ids[2])
+        );
+        actual.extend(page.vectors.into_iter().map(|v| v.id));
+        after = page.next_after;
+        if after.is_none() {
+            break;
+        }
+        for id in &ids {
+            poison_vector(&backend.paths(id).assert_value().ledger(), id, &source[0]);
+        }
+        poison_vector(
+            &backend.paths(&ids[2]).assert_value().ledger(),
+            &ids[2],
+            &own[0],
+        );
+    }
+    assert_eq!(&actual[1..], &own);
+    assert!(!actual.contains(&source[2]));
+}
+
+fn poison_vector(path: &Path, run: &RunId, id: &openengine_cluster_protocol::VectorId) {
+    rusqlite::Connection::open(path).assert_value().execute(
+        "UPDATE v2_run_events SET event_json = json_set(event_json, '$.vector.kind', 'unreadable_old_vector')
+         WHERE run_id = ?1 AND json_extract(event_json, '$.vector.id') = ?2",
+        [run.as_str(), id.as_str()],
+    ).assert_value();
+}
+
+async fn append_vectors(
+    ledger: &dyn RunLedger,
+    run: &RunId,
+    count: usize,
+) -> Vec<openengine_cluster_protocol::VectorId> {
+    let mut ids = Vec::new();
+    for _ in 0..count {
+        let event = crate::v2_run_ledger::vector_event(
+            run,
+            openengine_cluster_protocol::RunVectorContent::SuspendRequest {},
+        )
+        .assert_value();
+        let crate::v2_run_ledger::RunEvent::Vector { vector } = &event else {
+            unreachable!()
+        };
+        ids.push(vector.id.clone());
+        ledger.append(run, vec![event]).await.assert_value();
+    }
+    ids
 }

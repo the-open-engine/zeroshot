@@ -665,6 +665,7 @@ async fn target_oecp_routes_workspace_recovery_methods_to_the_controller() {
             .expect_err("unsupported checkpoint query must be rejected"),
         client
             .run_resume(RunResumeParams {
+                discard_workspace_changes: None,
                 runtime: None,
                 part_id: run_id(),
                 run_id: run_id(),
@@ -693,6 +694,7 @@ async fn target_oecp_routes_workspace_recovery_methods_to_the_controller() {
     for from in [None, Some(RunResumeFrom::Restart {})] {
         let error = client
             .run_resume(RunResumeParams {
+                discard_workspace_changes: None,
                 runtime: None,
                 part_id: run_id(),
                 run_id: run_id(),
@@ -720,6 +722,7 @@ async fn target_oecp_routes_workspace_recovery_methods_to_the_controller() {
 
     for params in [
         RunResumeParams {
+            discard_workspace_changes: None,
             runtime: None,
             part_id: RunId::new("not-a-run-id"),
             run_id: RunId::new("not-a-run-id"),
@@ -733,6 +736,7 @@ async fn target_oecp_routes_workspace_recovery_methods_to_the_controller() {
             commit_co_author: None,
         },
         RunResumeParams {
+            discard_workspace_changes: None,
             runtime: None,
             part_id: run_id(),
             run_id: run_id(),
@@ -1076,6 +1080,7 @@ async fn assert_workspace_recovery(endpoint: &str, bearer: Option<&str>, adverti
     let errors = [
         client
             .run_resume(RunResumeParams {
+                discard_workspace_changes: None,
                 runtime: None,
                 part_id: run_id(),
                 run_id: run_id(),

@@ -2258,6 +2258,13 @@
           },
           "type": "object"
         },
+        "discardWorkspaceChanges": {
+          "description": "Keep the exact current workspace unless explicitly true. Sent only with the\nopenengine.workspace-preservation/v1 discovery capability.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "from": {
           "anyOf": [
             {
@@ -6091,7 +6098,7 @@
       "type": "object"
     },
     "RunResumeFrom": {
-      "description": "A successor restarts a failed run where it started, or continues from a selected checkpoint or\nsuspension. Checkpoint continuations, including suspended successors, restore captured\nnode-instance provider conversations, and so does the restart of such a successor; the restart\nof a submitted run starts new ones. Suspended local/direct continuations retain workspace files.",
+      "description": "Select graph state independently of workspace files. Restart begins at the original graph\nentry; a checkpoint restores its exact saved prerequisites. Ordinary suspension continues.",
       "oneOf": [
         {
           "additionalProperties": false,
@@ -6232,6 +6239,13 @@
           },
           "type": "object"
         },
+        "discardWorkspaceChanges": {
+          "description": "Keep the exact current workspace unless explicitly true. Sent only with the\nopenengine.workspace-preservation/v1 discovery capability.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "from": {
           "anyOf": [
             {
@@ -6241,7 +6255,7 @@
               "type": "null"
             }
           ],
-          "description": "Omission preserves restarting from the latest retained workspace."
+          "description": "Omission continues a suspension or restarts the graph, keeping current files."
         },
         "gitCredentials": {
           "anyOf": [
@@ -7212,6 +7226,13 @@
                 }
               ],
               "description": "Present when the operator explicitly rewound to a named checkpoint."
+            },
+            "historyThrough": {
+              "description": "Exact surviving public history boundary on an accepted rewind. Omitted for append.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "kind": {
               "const": "continuation",

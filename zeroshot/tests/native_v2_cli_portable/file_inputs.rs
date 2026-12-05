@@ -253,8 +253,25 @@ fn successful_cleanup_releases_input_directories_without_read_permissions() {
 }
 
 #[cfg(unix)]
+fn assert_unreadable_inputs_preserved(folder: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let key_root = folder.parent().unwrap();
+    assert_eq!(
+        fs::metadata(key_root).unwrap().permissions().mode() & 0o777,
+        0
+    );
+    fs::set_permissions(key_root, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(
+        fs::metadata(folder).unwrap().permissions().mode() & 0o777,
+        0
+    );
+    fs::set_permissions(folder, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(fs::read(folder.join("data.csv")).unwrap(), b"changed copy");
+}
+
+#[cfg(unix)]
 #[test]
-fn restart_prepares_authority_before_replacing_unreadable_input_directories() {
+fn restart_preserves_current_input_bytes_and_directory_permissions() {
     use std::os::unix::fs::PermissionsExt;
     let mut failures = Vec::new();
     for mode in [0o700, 0o000, 0o300] {
@@ -311,13 +328,28 @@ fn restart_prepares_authority_before_replacing_unreadable_input_directories() {
         let part = receipt(&output);
         assert_ne!(part, id);
         let status = settled(&fixture, &part, "finished");
+        if mode == 0o000 {
+            assert_eq!(
+                status["status"]["terminalResult"]["reason"],
+                "worker_failed"
+            );
+            assert_unreadable_inputs_preserved(folder);
+            continue;
+        }
         assert_eq!(
             status["status"]["terminalResult"]["status"], "succeeded",
-            "mode {mode:o}: {status}"
+            "{status}"
         );
         let result = observed(&fixture);
         for field in ["left", "right", "folder"] {
-            assert_eq!(result[field], "accepted input");
+            assert_eq!(
+                result[field],
+                if field == "folder" {
+                    "changed copy"
+                } else {
+                    "accepted input"
+                }
+            );
             assert!(!Path::new(result["paths"][field].as_str().unwrap()).exists());
         }
         assert!(fixture.root.path("ready").exists(), "successor dispatched");
@@ -982,15 +1014,10 @@ fn in_place_answer_files_survive_failed_successor_and_checkpoint_discard() {
             .unwrap(),
     );
     settled(&fixture, &id, "suspended");
-    let recovery: Value = serde_json::from_slice(
-        &fs::read(
-            fixture
-                .root
-                .path(&format!("state/runs/{id}/workspace-recovery.json")),
-        )
-        .unwrap(),
-    )
-    .unwrap();
+    let recovery_path = fixture
+        .root
+        .path(&format!("state/runs/{id}/workspace-recovery.json"));
+    let recovery: Value = serde_json::from_slice(&fs::read(recovery_path).unwrap()).unwrap();
     let current = recovery["submission"]["initialInput"]["payload"]["left"]
         .as_str()
         .unwrap();
@@ -1001,13 +1028,16 @@ fn in_place_answer_files_survive_failed_successor_and_checkpoint_discard() {
         &json!({"signals":{},"output":{"reply":"data.csv"}}),
     );
     fs::write(fixture.root.path("fail-once"), "fail").unwrap();
-    let part = receipt(
-        &fixture
-            .command(&["answer", &id, "--input"])
-            .arg(fixture.root.path("answer.json"))
-            .output()
-            .unwrap(),
-    );
+    let answer = |run: &str| {
+        receipt(
+            &fixture
+                .command(&["answer", run, "--input"])
+                .arg(fixture.root.path("answer.json"))
+                .output()
+                .unwrap(),
+        )
+    };
+    let part = answer(&id);
     await_file(&fixture.root.path("ready"));
     fs::write(&original, "user's latest edit").unwrap();
     fs::write(fixture.root.path("release"), "release").unwrap();
@@ -1025,12 +1055,12 @@ fn in_place_answer_files_survive_failed_successor_and_checkpoint_discard() {
     assert!(Path::new(first["paths"]["reply"].as_str().unwrap()).exists());
     fs::write(
         first["paths"]["left"].as_str().unwrap(),
-        "discarded input edit",
+        "current input edit",
     )
     .unwrap();
     fs::write(
         first["paths"]["reply"].as_str().unwrap(),
-        "discarded answer edit",
+        "current answer edit",
     )
     .unwrap();
     let restarted = receipt(
@@ -1039,14 +1069,21 @@ fn in_place_answer_files_survive_failed_successor_and_checkpoint_discard() {
             .output()
             .unwrap(),
     );
-    let status = settled(&fixture, &restarted, "finished");
+    let question = settled(&fixture, &restarted, "suspended");
+    assert_eq!(question["status"]["request"]["text"], "Supply a file");
+    assert_eq!(
+        fs::read(first["paths"]["reply"].as_str().unwrap()).unwrap(),
+        b"current answer edit"
+    );
+    let answered = answer(&restarted);
+    let status = settled(&fixture, &answered, "finished");
     assert_eq!(
         status["status"]["terminalResult"]["status"], "succeeded",
         "{status}"
     );
     let result = observed(&fixture);
-    assert_eq!(result["left"], "accepted input");
-    assert_eq!(result["reply"], "accepted answer");
+    assert_eq!(result["left"], "current input edit");
+    assert_eq!(result["reply"], "user's latest edit");
     assert!(!Path::new(result["paths"]["left"].as_str().unwrap()).exists());
     assert!(!Path::new(result["paths"]["reply"].as_str().unwrap()).exists());
     assert_eq!(fs::read(original).unwrap(), b"user's latest edit");

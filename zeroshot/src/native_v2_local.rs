@@ -133,7 +133,6 @@ pub enum LocalCompositionError {
 
 /// Host-assigned immutable inputs for one local controller process.
 pub struct PreparedLocalRun {
-    pub managed_restart: bool,
     pub run_id: RunId,
     pub delivery_run_id: RunId,
     pub submission: RunSubmission,
@@ -212,7 +211,6 @@ pub fn prepare_local_run(
     )?;
     let delivery_validator = take_delivery_validator(&mut native_environment, &workspace)?;
     Ok(PreparedLocalRun {
-        managed_restart: false,
         local_branch: if request.worktree.is_some()
             || !crate::native_v2_admission::delivery_capabilities(&submission.graph.root).is_empty()
         {

@@ -173,15 +173,7 @@ fn resume_runtime_replaces_both_file_forms_and_preserves_checkpoint_outputs() {
     for uniform in [false, true] {
         let fixture = fixture();
         let id = predecessor(&fixture);
-        let points = fixture.json(&["checkpoints", &id]);
-        let point = points["checkpoints"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|point| point["node"] == "worker")
-            .unwrap()["checkpointId"]
-            .as_str()
-            .unwrap();
+        let point = fixture.checkpoint_for_node(&id, "worker");
         let original: Value = serde_json::from_slice(
             &fs::read(
                 fixture
@@ -209,7 +201,7 @@ fn resume_runtime_replaces_both_file_forms_and_preserves_checkpoint_outputs() {
                 "resume",
                 &id,
                 "--from-checkpoint",
-                point,
+                &point,
                 "--discard-workspace-changes",
                 if uniform {
                     "--uniform-runtime-config"

@@ -272,7 +272,7 @@ function StandaloneRunsContent({ services, bootstrap, viewScope }: StandaloneRun
           }
           source={source}
           onOpenRun={(run) => {
-            if (selection && (run.runId === selection.id || run.parts?.includes(selection.id))) {
+            if (selection) {
               const link = runLink(run.runId, selection.example);
               if (window.location.hash !== link) {
                 window.history.replaceState(null, '', link);

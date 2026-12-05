@@ -1260,7 +1260,10 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   pagination. Public history cursors identify a part and its local cursor. Ledgers, snapshots,
   provider execution references, checkpoint ownership and private archive exports remain per part.
   Continuation vectors keep the selected checkpoint ID on explicit rewinds. Older continuations
-  without that field retain an unknown checkpoint.
+  without that field retain an unknown checkpoint. Timeline construction skips the root's known
+  absence and reads each successor's own continuation through the ledger's immutable receipt index;
+  it must not replay earlier vector bodies before serving an indexed page. Read-only older ledgers
+  filter their existing vector index without decoding inherited entries or changing retained schema.
   Aggregate only original work and usage. Imports seed the part's replay. A live logical watch
   follows suspension, while foreground observation returns control at the current suspension.
 - Failed and suspended local and direct-target runs retain an exclusively claimable workspace for a successor
@@ -1327,30 +1330,27 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   field; source connection keys remain fixed. Query and resume share effective submission and
   contained runtime preparation, so raw RPC replacements retain target policy and provider defaults.
   Omission retains saved runtime and authorization behavior; authorization files need no migration.
-- `openengine.workspace-checkpoints/v1` adds `run/checkpoints` and selected checkpoint resume to
-  retained workspace recovery. The CLI defaults failed-run resume to the newest entry checkpoint,
-  following every bounded inventory page of the resolved current part and passing its ID through
-  the existing resume API. Keep that part fixed across inventory pages and the guarded resume.
-  Local restoration requires `--discard-workspace-changes`; no entry means an explicit `--restart`
-  is required. `--restart` preserves the API's restart behavior on the retained workspace: a submitted
-  run at the graph root, a successor at the boundary it began at. Python `Run.resume()` uses the
-  private `--api-default` bridge to preserve API omission semantics without a status probe:
-  failed runs restart and suspended runs continue. Native resume owns eligibility and
-  reconciliation, including controller loss and interrupted-ledger recovery. Do not select SDK
-  resume behavior from read-only observation, which can be unavailable or stale.
-  Python makes an explicit local state directory absolute without resolving aliases; native
-  controller endpoint identity follows the CLI's state-directory path spelling.
+- `openengine.workspace-checkpoints/v1` adds `run/checkpoints` and selected graph recovery.
+  CLI and Python select the newest surviving entry for failed runs; no entry requires explicit
+  `--restart`. Restart always begins at the original graph entry, including after answers and
+  previous recovery. The stable run ID selects earlier surviving checkpoints after handoffs.
+  Keep graph selection independent of files: recovery keeps the exact current local or retained
+  remote workspace by default; `--discard-workspace-changes`/SDK `discard_workspace_changes=True`
+  restores selected checkpoint files or the original prepared root. The local supervisor captures
+  the prepared root before dispatch so checkpoint failures use normal cleanup and durable reporting.
+  Prepared recovery skips startup.
+  `openengine.workspace-preservation/v1` independently admits the optional `discardWorkspaceChanges`
+  field through existing discovery. Never send it unadvertised or submit a known destructive keep
+  request to an older host. Canonical errors never downgrade; retries retain their request identity.
+  Python makes an explicit local state directory absolute without resolving aliases.
   Checkpoint resume restores
   a private input snapshot and settled prerequisite executions; its selected node can run again. Checkpoint
   continuations, including request and other suspended successors, restore captured `node_instance`
   provider conversations. Each such successor writes `conversation-origin.json` (the source
   checkpoint directory and selection) to its checkpoint directory before preparation can fail. A
-  restart copies its source's record and restores those conversations; a source without one (a
-  submitted run) restarts with new conversations, as do `execution` sessions. An unreadable
-  record fails the start.
-  Credentials are resolved again and successor token usage starts at zero. Suspended command/wait
-  runs accept only default resume,
-  continuing at the held-back node, or after a due wait. Request suspensions require answer and
+  root restart starts new conversations. Unreadable conversation records fail preparation.
+  Credentials are resolved again and successor token usage starts at zero. Default command/wait continuation resumes the held-back node or a due wait. Explicit checkpoint
+  and root choices rewind retained suspensions independently. Request suspensions require answer and
   settle the held node with verifier output/signals or timeout in their successor. Every successor inherits the ordered vector
   record. Request input text keeps the node-input bound; its persisted question also includes the
   authored result contract, so request vectors and suspension records have a separate combined
@@ -1424,14 +1424,17 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   deletion can finish, including deletion of private conversation files.
   ACP owner sessions and Active Memory delivery sets are not carried between runs.
   Versioned execution seeds live in separate files and are read only for selected continuation.
-  Target restart restores the latest published snapshot without importing a checkpoint's seed.
-  Local restart restores nothing: the user-owned checkout keeps its files, index, HEAD and branch,
-  so work done after a failure enters the successor. Either restart begins where the failed run
-  began: it imports that run's own starting seed, which is empty for a submitted run and holds the
-  settled executions, an accepted answer included, for a successor. A selected local checkpoint is an explicit rollback that
-  requires the CLI-only `--discard-workspace-changes` (rejected with `--target`); without it resume
-  fails before credential resolution, successor claim or workspace change and names the opt-in
-  command. Rollback keeps the shared-Git restore contract below. Restore staging is a
+  Root restart imports no prior execution seed and starts new provider conversations. Checkpoint
+  continuations restore their saved seed independently of file replacement. Direct/local Restic
+  points retain the exact owner and inclusive cursor from `enter_settled`; continuation vectors
+  durably freeze accepted rewind cuts. Only committed reciprocal handoffs project them, so losing
+  preparations cannot trim history. Those receipts survive checkpoint/workspace cleanup.
+  `RunHistoryTimeline` clips the surviving ranges for UI, CLI logs and ordinary vector/inbox reads;
+  physical ledgers retain audit receipts and cumulative usage. Watch handoffs calculate usage from
+  the complete physical lineage independently of the reconnect cursor. Do not infer unavailable legacy cuts.
+  UI detail responses bind authorized bookmarks with `requestedRunId`; discarded aliases never
+  reenter surviving `parts` or ledger ranges.
+  File restoration retains the shared-Git and interrupted-restore protections below. Staging is a
   private sibling of the workspace so final replacement stays on one filesystem. A restore reads
   the selected seed and extracts and validates its complete stage before changing the workspace.
   Restic runs in a contained process tree that is confirmed stopped on failure or at the deadline.
@@ -1471,7 +1474,7 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   Hosted factories advertise checkpoints only when they implement storage and restore. Snapshot
   restore requires exclusive workspace ownership and preserves the checkout root and Git identity.
 - Hosted recovery selects the exact `extensions.hosted_workspace_recovery.kind` before status,
-  head pinning or checkpoint reads. V1 keeps native payloads and legacy restart semantics; V2
+  head pinning or checkpoint reads. V1 keeps native payloads; V2
   uses `HostedRunResumeParams` with logical identity, optional explicit pin, server-owned default
   selection and caller operation keys for generic recovery. Never allocate a v2 successor or
   downgrade a failed/ambiguous v2 request. The SDK requires a caller-retained operation key on v2
@@ -1492,7 +1495,8 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   of archive completion, bounded streams and paginated inventory. A readable page proves a revision
   even when the queued definition is pending and no steps survive; revision resets take precedence
   over incremental head refreshes. Auxiliary poll failures retry without setting or clearing feed
-  errors. V1 part chains alone do not establish canonical rewind boundaries.
+  errors. V1 part chains alone do not establish canonical rewind boundaries. The independent
+  `run_history_timeline` discovery extension selects canonical bounded envelopes end to end.
   The implicit queued head has one empty complete/collecting page at its initial cursor, without
   a ledger read; recorded ranges and noninitial positions retain their normal ledger validation.
 - Hosted workspace recovery advertises `resume`, `checkpoints`, and `discard_workspace` in the
@@ -2063,8 +2067,10 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   saved environment catalog and has no resource discovery or local environment UI. Hosted
   preparation is accepted asynchronously and owns its
   controller lease before allocation. Setup runs as root before checkout or checkpoint restore;
-  startup runs as the workspace owner in the restored checkout before graph dispatch. Both rerun
-  on each resume attempt. Hooks have fifteen-minute limits within one thirty-minute preparation
+  startup runs as the workspace owner before initial graph dispatch and is skipped over retained
+  workspaces. Target file restoration pins its immutable snapshot in recovery metadata before
+  replacement; an interruption fences keep-files and other selections until that restore completes.
+  The pin follows committed workspace ownership and clears only after successful replacement. Hooks have fifteen-minute limits within one thirty-minute preparation
   budget, emit bounded redacted run logs, and fail before agent retries. Force-stop signals
   preparation before waiting for cleanup; failed cleanup retains authority for replay/recovery.
   `ZEROSHOT_TOOLS/bin` precedes the base PATH for hooks and all agents; shell exports do not persist.
@@ -2166,10 +2172,10 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   managed roots disjoint from sources/state, and dispose only managed roots. Workspace identity
   travels with admitted definitions, status, history and recovery. In-place progress uses durable
   metadata without snapshotting, resetting or deleting the user's folder; file restore is refused.
-  Failed CLI resumes keep the latest-checkpoint default; in-place runs have no restorable entries
+  Failed CLI resumes select the latest surviving checkpoint while preserving current files; in-place runs have no restorable entries
   and require explicit `--restart`, while suspended continuation still uses the current folder.
-  Checkpoint-free fresh managed local restarts rebuild the original pins only with an empty
-  starting execution seed; successors retaining completed work keep the corresponding live copy.
+  Managed and in-place recovery retain current files independently of root or checkpoint graph
+  selection. Only explicit discard restores original prepared files or a checkpoint's bytes.
   Defer launcher executable preflight for reconstruction, as for checkpoint restore; the controller
   validates executables after restoring under its workspace lease, before admission.
   Box resume input-state inspection before constructing the large prepared run, and heap-pin
@@ -2404,8 +2410,8 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   Releases and target images embed it. Build, development, and feature checks: [ui/README.md](ui/README.md).
 - `zeroshot ui` serves local CLI profiles and ledgers at `http://127.0.0.1:4173/ui/` by default;
   `--listen` accepts loopback only. `zeroshot ui --target NAME` keeps profiles and authoring local
-  while its server discovers the target's `zeroshot.run-history/v1` bounded list/detail/page
-  routes; target coordinates and hosted credentials never enter the browser. The browser continues
+  while its server discovers the target's `zeroshot.run-history-timeline/v1` canonical list/detail/page routes when advertised and
+  retains physical `zeroshot.run-history/v1` reads for deployed hosts; target coordinates and hosted credentials never enter the browser. The browser continues
   to use only the local `/ui/api/runs` BFF. Hosted reads reuse the named target's OAuth authority
   and refresh-token custody. Direct `target serve` mounts `/ui/` on its existing listener, uses
   `--storage` for profiles/history, and advertises run history only with that UI mount. It
@@ -2520,7 +2526,10 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   control records without the `ui` feature. Its exported semantic validators are the single host
   boundary for definition identity/version, canonical contiguous cursors, page/control coherence,
   and the reserved `runtime_failed`/`runtime_lost` failure metadata; UI and Platform readers must reuse
-  them after wire decoding. Definitions contain bounded admission and terminal facts, never the
+  them after wire decoding. Canonical readers validate logical positions and reconstruct the complete
+  physical interval (including imports and omissions) before applying those same page checks;
+  saved graph/runtime documents remain opaque observation data. Current-head ranges use the same
+  definition/page snapshot as their exposed head cursor. Definitions contain bounded admission and terminal facts, never the
   accumulated execution snapshot; readers accept that legacy field only to strip it. Observer clones
   share its bounded projection cache.
   `profile_ui/runs.rs` supplies local filesystem/list/SSE adapters; observation never creates, repairs

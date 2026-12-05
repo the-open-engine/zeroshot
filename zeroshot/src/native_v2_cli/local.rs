@@ -480,7 +480,7 @@ impl LocalCliBackend {
         // Checkpoint restoration and managed reconstruction replace this workspace under the
         // controller's lease. Relative executables may exist only in the restored inputs, so the
         // controller checks lanes and delivery when composing the restored run, before admission.
-        if checkpoint.is_none() && !prepared.managed_restart {
+        if checkpoint.is_none() {
             crate::native_v2_local::check_lane_executables(
                 &prepared.submission.runtime,
                 &prepared.native_environment,
@@ -538,7 +538,6 @@ impl LocalCliBackend {
             let checkpoint_repository = self.checkpoint_repository(&prepared.delivery_run_id)?;
             let bootstrap_path = storage.join(BOOTSTRAP_FILE);
             let bootstrap = PortableControllerBootstrap {
-                managed_restart: prepared.managed_restart,
                 request_resolution,
                 predecessor: resumed_from,
                 delivery_receipt,
@@ -1066,7 +1065,7 @@ impl LocalCliBackend {
             Err(_) => return Ok(WorkspaceRecovery::default()),
         };
         let unclaimed = self
-            .recovery_workspace_refusal(status, &document)
+            .recovery_workspace_refusal(status, &document, false)
             .await?
             .is_none();
         let request = matches!(

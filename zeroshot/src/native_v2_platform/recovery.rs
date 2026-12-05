@@ -103,6 +103,7 @@ impl NativeV2PlatformController {
         input_claim: &mut Option<crate::native_v2_files::inputs::FileInputClaim>,
     ) -> Result<RunResumeResult, NativeV2PlatformError> {
         let RunResumeParams {
+            discard_workspace_changes,
             runtime,
             from,
             run_id,
@@ -160,6 +161,20 @@ impl NativeV2PlatformController {
             commit_identity,
             commit_co_author,
         })?;
+        if discard_workspace_changes == Some(true)
+            && source.snapshot.phase == crate::v2_run_ledger::RunPhase::Suspended
+            && !matches!(
+                from,
+                Some(
+                    openengine_cluster_protocol::RunResumeFrom::Restart {}
+                        | openengine_cluster_protocol::RunResumeFrom::Checkpoint { .. }
+                )
+            )
+        {
+            return Err(NativeV2PlatformError::InvalidRequest(
+                "file discard requires a checkpoint or root selection".into(),
+            ));
+        }
         // Reconcile before claiming/moving the workspace or creating a successor. A hard exit
         // may leave acknowledged ledger receipts newer than the last workspace boundary.
         if let Some(state) = source.snapshot.delivery_checkpoint()? {
@@ -178,6 +193,16 @@ impl NativeV2PlatformController {
             )
             .map_err(NativeV2PlatformError::InvalidRequest)?;
         }
+        let rewinding = matches!(
+            from,
+            Some(
+                openengine_cluster_protocol::RunResumeFrom::Restart {}
+                    | openengine_cluster_protocol::RunResumeFrom::Checkpoint { .. }
+            )
+        );
+        let history_through = self
+            .recovery_history_through(&source, from.as_ref(), rewinding)
+            .await?;
         let controller_claim = self.allocator.claim_controller(&successor_run_id).await?;
         let stored = self
             .create_resume_successor(CreateRun {
@@ -192,9 +217,13 @@ impl NativeV2PlatformController {
             secrets,
             controller_claim,
             resume: Some(ResumePreparation {
+                restore_workspace: discard_workspace_changes.unwrap_or(false),
+                history_through,
                 source_run_id: run_id.clone(),
                 request_resolution,
-                selection: if source.snapshot.phase == crate::v2_run_ledger::RunPhase::Suspended {
+                selection: if source.snapshot.phase == crate::v2_run_ledger::RunPhase::Suspended
+                    && !rewinding
+                {
                     crate::native_v2_supervisor::checkpoints::CheckpointRestoreSelection::Continue
                 } else {
                     crate::native_v2_supervisor::checkpoints::restore_selection(from.as_ref())
@@ -215,6 +244,47 @@ impl NativeV2PlatformController {
         })
     }
 
+    async fn recovery_history_through(
+        &self,
+        source: &StoredRun,
+        from: Option<&openengine_cluster_protocol::RunResumeFrom>,
+        rewinding: bool,
+    ) -> Result<Option<openengine_cluster_protocol::Cursor>, NativeV2PlatformError> {
+        let history_through = if source.snapshot.phase == crate::v2_run_ledger::RunPhase::Suspended
+            && !rewinding
+        {
+            None
+        } else {
+            let family = self.run_lineage(&source.snapshot.run_id).await?;
+            let through = match from {
+                Some(openengine_cluster_protocol::RunResumeFrom::Checkpoint { checkpoint_id }) => {
+                    self.allocator
+                        .checkpoint_history_through(&source.snapshot.run_id, checkpoint_id)
+                        .await?
+                }
+                _ => crate::native_v2_observability::lineage::part_cursor(
+                    family.root(),
+                    &crate::v2_run_ledger::initial_cursor(),
+                ),
+            };
+            let timeline = family
+                .timeline(|id| {
+                    crate::native_v2_observability::lineage::timeline_part(
+                        self.ledger.as_ref(),
+                        id,
+                        family.root(),
+                    )
+                })
+                .await
+                .map_err(|_| RunLedgerError::Corrupt)?;
+            timeline
+                .position(family.root(), Some(through.clone()))
+                .ok_or(RunLedgerError::InvalidCursor)?;
+            Some(through)
+        };
+        Ok(history_through)
+    }
+
     async fn check_suspended_selection(
         &self,
         source: &StoredRun,
@@ -225,6 +295,15 @@ impl NativeV2PlatformController {
             // A settled attempt must release its owner before the successor can claim storage.
             self.wait_runtime_settled(&source.snapshot.run_id).await;
             self.runtimes.lock().await.remove(&source.snapshot.run_id);
+            if matches!(
+                from,
+                Some(
+                    openengine_cluster_protocol::RunResumeFrom::Restart {}
+                        | openengine_cluster_protocol::RunResumeFrom::Checkpoint { .. }
+                )
+            ) {
+                return Ok(());
+            }
             if from.is_some() && !answered {
                 return Err(NativeV2PlatformError::InvalidRequest(
                     "suspended runs accept only default resume".to_owned(),
@@ -373,6 +452,15 @@ impl NativeV2PlatformController {
         from: Option<&openengine_cluster_protocol::RunResumeFrom>,
         successor_run_id: &RunId,
     ) -> Result<Option<openengine_cluster_protocol::RequestResolution>, NativeV2PlatformError> {
+        if matches!(
+            from,
+            Some(
+                openengine_cluster_protocol::RunResumeFrom::Restart {}
+                    | openengine_cluster_protocol::RunResumeFrom::Checkpoint { .. }
+            )
+        ) {
+            return Ok(None);
+        }
         let request_resolution = if let Some(suspension) = &source.snapshot.suspension {
             if matches!(
                 suspension,
