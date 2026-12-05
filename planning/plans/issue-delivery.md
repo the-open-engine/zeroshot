@@ -244,3 +244,19 @@ The GitHub endpoint-constructor regression and its endpoint fixture helper now l
 module declaration. The repository coverage workflow excludes that test-source path while retaining
 the production adapter in its totals. The macOS selector and shared regression inventory use the
 new fully qualified test name; Windows continues to run the full library suite.
+
+## Merge-queue CI repair
+
+The portable server-version tests used a Tokio TCP fixture whose listener helper was unnecessarily
+gated to Unix. The helper now compiles on Windows too; its implementation is unchanged. The existing
+Windows full-suite job and macOS issue-module selector exercise these tests.
+
+The local coverage reproduction also missed the unchanged global line and function floors. Added
+regressions cover corrupt and unreadable confirmed-write records, failed atomic commits and recovery,
+malformed Forgejo label catalogues stopping before any write, and invalid instance/network settings.
+These tests live under the coverage-excluded `tests/` path; production code and coverage policy stay
+unchanged. They run in the same Windows and macOS issue-module selections.
+
+The combined local report passes the existing quality script: 95.01% lines, 92.02% regions and
+92.02% functions, including every per-file floor. All 33 issue-module tests pass under coverage.
+Fresh merge-queue checks, including native Windows execution, remain required.

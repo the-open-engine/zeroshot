@@ -896,5 +896,6 @@ async fn cancellation_interrupts_a_stalled_forgejo_label_read_before_filing() {
     server.abort();
 }
 
+mod boundaries;
 mod failures;
 mod versions;
