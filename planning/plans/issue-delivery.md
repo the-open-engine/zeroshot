@@ -176,3 +176,71 @@ The worker total remains twenty-one closed issues and thirty comments. The compr
 Docker-target, protocol compatibility, SDK and full-suite evidence above remains retained from the
 preceding builds; it is not counted as fresh execution of this repair. The unavailable live systems
 and required merge-queue gates remain pending as listed above.
+
+## Server-version review repair
+
+Issue-only graphs do not request Git delivery capabilities, so they did not reach the existing
+delivery access/version check. Nonempty, fully preflighted issue batches now perform a cancellable
+read-only instance-version probe before label reads or writes. Successful checks are cached by the
+issue adapter; failed or interrupted checks remain retryable. New controllers, including resumes,
+check again. GitHub Cloud skips Enterprise metadata. Empty lists and local refusals remain offline.
+
+The checks reuse the GitHub, GitLab and Forgejo provider version rules without requiring repository
+push permissions. Regressions cover each minimum boundary, unknown/missing/malformed versions,
+installation prefixes, probe failures, cancellation and connection closure, retry after an upgrade,
+cached repeated execution, GitHub Cloud, and preflight/empty-list ordering. Existing issue fixtures
+answer the supported-version reads before exercising their mutation scenarios.
+
+The retained published executable reproduced the missing guard in 24 CLI controls: nonempty
+issue-only graphs wrote without a version read, including old/unknown-server cases. The repaired
+CLI passed the corresponding 24 cases: supported versions precede writes, unsupported/unknown
+versions and version-endpoint failures write nothing, and empty/local-invalid batches stay offline.
+The earlier thirty CLI refusal/path/diagnostic regressions were rerun with supported-version fixture
+responses. The eight added version tests run with the existing macOS issue-module selector and
+Windows's full library suite; native execution remains pending those CI lanes.
+
+| Current candidate live check                                                                                                            | Result                                                                                                      | Issue URLs                                                                                                                                 |
+| --------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| GitHub Cloud: create with existing label/body, two ordered comments, output consumed, close                                             | Both local runs succeeded; API state and comment order verified; issue closed                               | [339](https://github.com/the-open-engine/zeroshot-matrix-demo-20260812-3ebd/issues/339)                                                    |
+| Disposable Forgejo 17.0.2: version read before writes, two repositories, label IDs, comments, update, absent-label removal, close twice | Three local runs succeeded; one version read per controller preceded all other requests; both issues closed | `https://127.0.0.1:3102/issue-node-test/first/issues/6`, `https://127.0.0.1:3102/issue-node-test/second/issues/11` (disposable local URLs) |
+
+These checks used candidate SHA-256
+`aec1d2aba496f274a90cf3599ed5a5eba25918385a54e94b28f986395379a09f`. The worker GitHub total is now twenty-two issues and thirty-two comments,
+with every issue closed. Live GitLab/GitHub Enterprise/Platform and required merge-queue checks
+remain unverified. Earlier comprehensive GitHub/Forgejo/Docker and real OpenAI/Anthropic authoring
+checks were independently accepted on the published candidate and remain retained evidence.
+
+## Enterprise Cloud routing repair
+
+The issue adapter had independently constructed GitHub endpoints and routed `*.ghe.com` to the
+web host's Server-style `/api/v3` path. It now reuses the shared GitHub Cloud endpoint builder.
+Enterprise Server issue delivery retains installation prefixes. Issue outputs and repeat-record
+keys remain web URLs. A constructor regression checks the production endpoint without a test
+override, including Cloud ports, Server prefixes and look-alike hosts; macOS explicitly selects it,
+and Windows's full library suite includes it.
+
+A retained CLI control reproduces both Cloud failures while GitHub.com and prefixed Server
+controls succeed. The local TLS proxy exercises actual CLI create, ordered comments, add/remove
+labels and close requests, checks their host and path, and checks returned web URLs. It handles
+all traffic locally with synthetic credentials; no external request is made.
+
+All four repaired CLI routing cases passed, alongside the retained failing controls. The earlier
+54 CLI cases were rerun against this build. The candidate SHA-256 is
+`9db5e819ac3d7fa7bc4a4f7deff8cb398518362bcee6d93f401e62fe94a6b2be`.
+
+| Current candidate live check                                            | Result                                                                                                           | Issue URL                                                                               |
+| ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| GitHub.com: a missing issue followed by closing an already-closed issue | The first entry failed with 404, the second was written; API state confirmed closed; no issue or comment created | [339](https://github.com/the-open-engine/zeroshot-matrix-demo-20260812-3ebd/issues/339) |
+
+The worker total remains twenty-two closed GitHub issues and thirty-two comments. The preceding
+comprehensive GitHub, two-repository Forgejo, real OpenAI/Anthropic, Docker and broad-suite evidence
+remains retained; it is not counted as fresh execution on this routing repair. Live Enterprise
+Cloud/Server, GitLab and Platform, plus required merge-queue gates, remain unverified.
+
+## Coverage-source review repair
+
+The GitHub endpoint-constructor regression and its endpoint fixture helper now live in
+`source_code/adapters/issues/tests.rs`. The production module contains only the conditional
+module declaration. The repository coverage workflow excludes that test-source path while retaining
+the production adapter in its totals. The macOS selector and shared regression inventory use the
+new fully qualified test name; Windows continues to run the full library suite.

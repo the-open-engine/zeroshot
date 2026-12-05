@@ -48,6 +48,25 @@ fn adapter(provider: &str, store: Arc<dyn IssuePublicationStore>) -> IssueDelive
         serial: Mutex::new(None),
     }
 }
+async fn serve_supported(
+    listener: tokio::net::TcpListener,
+    provider: &'static str,
+    handler: impl Fn(http_fixture::Request) -> http_fixture::Response + Send + Sync + 'static,
+) {
+    let (path, version) = match provider {
+        "source.github" => ("/meta", json!({"installed_version":"3.22.2"})),
+        "source.gitlab" => ("/version", json!({"version":"19.5.1-ee"})),
+        _ => ("/version", json!({"version":"17.0.2"})),
+    };
+    http_fixture::serve(listener, move |request| {
+        if request.method == Method::GET && request.uri.path().ends_with(path) {
+            Json(version.clone()).into_response()
+        } else {
+            handler(request)
+        }
+    })
+    .await;
+}
 #[test]
 fn every_local_refusal_preflights_the_complete_list() {
     let adapter = adapter("source.github", Arc::new(Store::default()));
@@ -288,7 +307,7 @@ impl Drop for Fixture {
         self.task.abort();
     }
 }
-async fn fixture(provider: &str, store: Arc<dyn IssuePublicationStore>) -> Fixture {
+async fn fixture(provider: &'static str, store: Arc<dyn IssuePublicationStore>) -> Fixture {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = format!("http://{}/", listener.local_addr().unwrap());
     let calls = Calls::default();
@@ -299,7 +318,7 @@ async fn fixture(provider: &str, store: Arc<dyn IssuePublicationStore>) -> Fixtu
     let message = Arc::new(StdMutex::new("fixture refusal".to_owned()));
     let refusal = message.clone();
     let gitlab = provider == "source.gitlab";
-    let task = tokio::spawn(http_fixture::serve(listener, move |request| {
+    let task = tokio::spawn(serve_supported(listener, provider, move |request| {
         let body = if request.body.is_empty() {
             Value::Null
         } else {
@@ -651,25 +670,29 @@ async fn forgejo_labels_paginate_and_cache_each_repository_independently() {
     let origin = format!("http://{}/", listener.local_addr().unwrap());
     let reads = Arc::new(AtomicUsize::new(0));
     let captured = reads.clone();
-    let task = tokio::spawn(http_fixture::serve(listener, move |request| {
-        let second = request.uri.path().contains("/other/");
-        if request.method == Method::GET {
-            captured.fetch_add(1, Ordering::SeqCst);
-            if request
-                .uri
-                .query_pairs()
-                .any(|(k, v)| k == "page" && v == "1")
-            {
-                return Json(json!([{"id":1,"name":"unrelated"}]))
-                    .into_response()
-                    .header("Link", "<https://untrusted.example/ignored>; rel=\"next\"");
+    let task = tokio::spawn(serve_supported(
+        listener,
+        "source.forgejo",
+        move |request| {
+            let second = request.uri.path().contains("/other/");
+            if request.method == Method::GET {
+                captured.fetch_add(1, Ordering::SeqCst);
+                if request
+                    .uri
+                    .query_pairs()
+                    .any(|(k, v)| k == "page" && v == "1")
+                {
+                    return Json(json!([{"id":1,"name":"unrelated"}]))
+                        .into_response()
+                        .header("Link", "<https://untrusted.example/ignored>; rel=\"next\"");
+                }
+                return Json(json!([{"id":if second{52}else{42},"name":"bug"}])).into_response();
             }
-            return Json(json!([{"id":if second{52}else{42},"name":"bug"}])).into_response();
-        }
-        let body: Value = serde_json::from_slice(&request.body).unwrap();
-        assert_eq!(body["labels"], json!([if second { 52 } else { 42 }]));
-        Json(json!({"number":3})).into_response()
-    }));
+            let body: Value = serde_json::from_slice(&request.body).unwrap();
+            assert_eq!(body["labels"], json!([if second { 52 } else { 42 }]));
+            Json(json!({"number":3})).into_response()
+        },
+    ));
     let mut adapter = adapter("source.forgejo", Arc::new(Store::default()));
     adapter.api = adapter.api.with_test_endpoint(&origin);
     let mut invocation=invocation(&adapter,json!({"issues":[{"url":REPO,"title":"one","labels":["bug"]},{"url":REPO,"title":"two","labels":["bug"]},{"url":"https://forge.example/prefix/acme/other","title":"three","labels":["bug"]}]})).await;
@@ -776,7 +799,7 @@ async fn supervise_submission(
 async fn forge_echo_and_rendering_do_not_impose_a_smaller_text_limit() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = format!("http://{}/", listener.local_addr().unwrap());
-    let task = tokio::spawn(http_fixture::serve(listener, |request| {
+    let task = tokio::spawn(serve_supported(listener, "source.gitlab", |request| {
         let body: Value = serde_json::from_slice(&request.body).unwrap();
         assert_eq!(body["description"].as_str().unwrap().len(), 500_000);
         Json(json!({"iid":1,"description":body["description"],"description_html":"x".repeat(1_500_000)})).into_response()
@@ -800,7 +823,7 @@ async fn network_failure_stops_the_list_and_a_later_execution_finishes_it() {
     let fail = unavailable.clone();
     let count = Arc::new(AtomicUsize::new(0));
     let requests = count.clone();
-    let task = tokio::spawn(http_fixture::serve(listener, move |_| {
+    let task = tokio::spawn(serve_supported(listener, "source.gitlab", move |_| {
         requests.fetch_add(1, Ordering::SeqCst);
         if fail.load(Ordering::SeqCst) {
             return http_fixture::Response::disconnected();
@@ -836,19 +859,19 @@ async fn retained_records_cannot_redirect_writes_outside_the_entry_destination()
 
 #[tokio::test]
 async fn cancellation_interrupts_a_stalled_forgejo_label_read_before_filing() {
-    use tokio::io::AsyncBufReadExt;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = format!("http://{}/", listener.local_addr().unwrap());
-    let (seen, ready) = tokio::sync::oneshot::channel();
-    let server = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut stream = tokio::io::BufReader::new(stream);
-        let mut line = String::new();
-        stream.read_line(&mut line).await.unwrap();
-        assert!(line.starts_with("GET /repos/acme/project/labels?"));
-        seen.send(()).unwrap();
-        std::future::pending::<()>().await;
-    });
+    let seen = Arc::new(tokio::sync::Notify::new());
+    let ready = seen.clone();
+    let server = tokio::spawn(serve_supported(
+        listener,
+        "source.forgejo",
+        move |request| {
+            assert_eq!(request.uri.path(), "/repos/acme/project/labels");
+            seen.notify_one();
+            http_fixture::Response::stall_until_disconnect(Arc::new(tokio::sync::Notify::new()))
+        },
+    ));
     let mut adapter = adapter("source.forgejo", Arc::new(Store::default()));
     adapter.api = adapter.api.with_test_endpoint(&origin);
     let invocation = invocation(
@@ -862,7 +885,7 @@ async fn cancellation_interrupts_a_stalled_forgejo_label_read_before_filing() {
     tokio::pin!(execution);
     tokio::select! {
         _=&mut execution=>panic!("execution completed before the stalled label read"),
-        ready=ready=>ready.unwrap(),
+        _=ready.notified()=>{},
     }
     cancel.send_replace(true);
     let error = tokio::time::timeout(Duration::from_secs(1), execution)
@@ -874,3 +897,4 @@ async fn cancellation_interrupts_a_stalled_forgejo_label_read_before_filing() {
 }
 
 mod failures;
+mod versions;

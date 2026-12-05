@@ -846,6 +846,11 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   using the same 8 MiB API response bound as successes. Diagnostics retain their 4 KiB prefix;
   diagnostic truncation alone never turns a known entry refusal into a forge outage.
   GitHub source identity applies owner/repository grammar after shared installation-prefix matching.
+  Nonempty, preflighted issue batches require a cancellable, cached instance-version probe before
+  writes, reusing each provider's version rules without requiring Git push permissions. GitHub
+  Cloud skips Enterprise metadata; empty batches and local refusals perform no probe.
+  Issue delivery reuses shared GitHub Cloud API routing, including `*.ghe.com`, while preserving
+  Enterprise Server installation prefixes.
 - Conversation-comment delivery uses the same source registry's optional comment authority,
   independently of Git transport and checkout. `builtin.comment-delivery.post@1` has a
   `comment_delivery` binding with no model or lane. Its required inputs are `url` and `body`,

@@ -8,6 +8,7 @@ use crate::source_code_provider::*;
 
 mod access;
 mod api;
+pub(crate) use api::require_version;
 mod ci;
 mod comment;
 mod conversations;

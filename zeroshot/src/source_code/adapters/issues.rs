@@ -25,6 +25,8 @@ pub(crate) struct IssueApi {
     endpoint: Url,
     provider: String,
     network: ForgeNetwork,
+    cloud_github: bool,
+    verified: tokio::sync::OnceCell<()>,
 }
 #[derive(Debug)]
 pub(crate) struct IssueFailure {
@@ -45,17 +47,20 @@ impl IssueApi {
     pub fn new(forge: &SourceForgeIdentity, network: ForgeNetwork) -> Result<Self, String> {
         let base = forge_base_url(forge).map_err(|e| e.to_string())?;
         let provider = forge.provider.as_str().to_owned();
-        let suffix = match provider.as_str() {
-            GITHUB_PROVIDER_ID if base.as_str().trim_end_matches('/') == "https://github.com" => "",
-            GITHUB_PROVIDER_ID => "/api/v3",
-            GITLAB_PROVIDER_ID => "/api/v4",
-            super::contributed::forgejo::FORGEJO_PROVIDER_ID => "/api/v1",
+        let cloud_github = provider == GITHUB_PROVIDER_ID && super::core::github::is_cloud(&base);
+        let endpoint = match provider.as_str() {
+            GITHUB_PROVIDER_ID if cloud_github => super::core::github::api_urls(&base)
+                .map_err(|e| e.to_string())?
+                .0
+                .as_str()
+                .trim_end_matches('/')
+                .to_owned(),
+            GITHUB_PROVIDER_ID => format!("{}/api/v3", base.as_str().trim_end_matches('/')),
+            GITLAB_PROVIDER_ID => format!("{}/api/v4", base.as_str().trim_end_matches('/')),
+            super::contributed::forgejo::FORGEJO_PROVIDER_ID => {
+                format!("{}/api/v1", base.as_str().trim_end_matches('/'))
+            }
             _ => return Err("source forge does not support issue delivery".into()),
-        };
-        let endpoint = if suffix.is_empty() {
-            "https://api.github.com".to_owned()
-        } else {
-            format!("{}{suffix}", base.as_str().trim_end_matches('/'))
         };
         let client = network
             .client(
@@ -71,7 +76,42 @@ impl IssueApi {
             endpoint: Url::parse(&endpoint).map_err(|_| "invalid issue API base")?,
             provider,
             network,
+            cloud_github,
+            verified: tokio::sync::OnceCell::new(),
         })
+    }
+    pub async fn require_supported(&self, token: &str) -> Result<(), IssueFailure> {
+        if self.cloud_github {
+            return Ok(());
+        }
+        self.verified
+            .get_or_try_init(|| async {
+                let path = [if self.github() { "meta" } else { "version" }.to_owned()];
+                let response = self
+                    .request(IssueRequest {
+                        method: Method::GET,
+                        path: &path,
+                        body: None,
+                        token,
+                    })
+                    .await?;
+                let field = if self.github() {
+                    "installed_version"
+                } else {
+                    "version"
+                };
+                let version = response[field].as_str().unwrap_or_default();
+                let result = if self.github() {
+                    super::core::github::require_version(version)
+                } else if self.gitlab() {
+                    super::core::gitlab::require_version(version)
+                } else {
+                    super::contributed::forgejo::require_version(version)
+                };
+                result.map_err(|error| IssueFailure::unavailable(error.to_string()))
+            })
+            .await
+            .map(|_| ())
     }
     pub fn gitlab(&self) -> bool {
         self.provider == GITLAB_PROVIDER_ID
@@ -263,6 +303,8 @@ impl IssueApi {
             endpoint: self.endpoint.clone(),
             provider: self.provider.clone(),
             network: self.network.clone(),
+            cloud_github: self.cloud_github,
+            verified: self.verified.clone(),
         };
         api.endpoint
             .query_pairs_mut()
@@ -295,11 +337,4 @@ impl IssueApi {
 }
 
 #[cfg(test)]
-impl IssueApi {
-    pub(crate) fn with_test_endpoint(mut self, origin: &str) -> Self {
-        let url = Url::parse(origin).unwrap();
-        assert_eq!(url.host_str(), Some("127.0.0.1"));
-        self.endpoint = url;
-        self
-    }
-}
+mod tests;

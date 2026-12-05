@@ -27,7 +27,8 @@ directory before a delivery worktree is created.
 
 Older or unidentifiable servers fail version checks. Use a web base without a trailing slash,
 including any GitLab or Forgejo installation prefix (such as `https://gitlab.example/install`).
-GitHub uses a root web URL.
+GitHub Git and conversation-comment delivery use a root web URL. Issue nodes also support Enterprise
+installation prefixes.
 
 ## Local setup
 
@@ -395,6 +396,11 @@ project routes from repository paths.
 Use `gitlab.GITLAB_TOKEN` or `forgejo.FORGEJO_TOKEN` for those forges. GitHub tokens need
 **Issues: write**, GitLab tokens need **api** scope (a project token reaches only its own project),
 and Forgejo tokens need **write:issue**, with access to each destination.
+
+Before the first issue write, the node checks the server version using the same supported versions
+listed above. Unsupported or unidentifiable servers refuse the list without writing. This read-only
+check is cancellable and cached for the running controller; a resumed controller checks again.
+GitHub Cloud does not need Enterprise metadata. Empty lists and local input refusals make no request.
 
 The input has one field, `issues`, normally bound from upstream structured output or run input:
 

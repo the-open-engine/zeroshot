@@ -132,14 +132,22 @@ impl IssueDeliveryAdapter {
             _=cancelled(control)=>return Err(NodeRunnerError::Cancelled),
             guard=self.serial.lock()=>guard,
         };
-        let mut labels = BTreeMap::new();
-        let mut output = Vec::new();
-        let mut failures = Vec::new();
         let secrets = invocation
             .environment
             .iter()
             .map(|(_, value)| value.to_owned())
             .collect::<Vec<_>>();
+        tokio::select! { biased;
+            _=cancelled(control)=>return Err(NodeRunnerError::Cancelled),
+            result=self.api.require_supported(token)=>result.map_err(|error| failure(
+                crate::native_v2_delivery::command::redact(&format!(
+                    "issue delivery forge unusable: server version check failed: {}", error.message
+                ), &secrets)
+            ))?,
+        }
+        let mut labels = BTreeMap::new();
+        let mut output = Vec::new();
+        let mut failures = Vec::new();
         for (index, (entry, destination)) in entries.iter().enumerate() {
             let result = self
                 .write_entry(EntryWrite {

@@ -49,7 +49,7 @@ async fn incomplete_entry_refusals_stop_even_after_diagnostic_capture_is_full() 
                 let origin = format!("http://{}/", listener.local_addr().unwrap());
                 let calls = Arc::new(AtomicUsize::new(0));
                 let requests = calls.clone();
-                let server = tokio::spawn(http_fixture::serve(listener, move |_| {
+                let server = tokio::spawn(serve_supported(listener, provider, move |_| {
                     requests.fetch_add(1, Ordering::SeqCst);
                     let body = serde_json::to_vec(&json!({"message":format!(
                         "Issue is locked fixture-token {}", "x".repeat(length)
@@ -124,7 +124,7 @@ async fn forbidden_refusals_use_complete_protocol_before_diagnostic_truncation()
                 let origin = format!("http://{}/", listener.local_addr().unwrap());
                 let calls = Arc::new(AtomicUsize::new(0));
                 let requests = calls.clone();
-                let server = tokio::spawn(http_fixture::serve(listener, move |request| {
+                let server = tokio::spawn(serve_supported(listener, provider, move |request| {
                     requests.fetch_add(1, Ordering::SeqCst);
                     if request.uri.path().contains("/issues/9/") {
                         http_fixture::Response::raw(body.clone()).status(StatusCode::FORBIDDEN)
@@ -303,7 +303,7 @@ async fn gitlab_resource_forbidden_continues_but_authentication_and_rate_limits_
         let origin = format!("http://{}/", listener.local_addr().unwrap());
         let calls = Arc::new(AtomicUsize::new(0));
         let requests = calls.clone();
-        let server = tokio::spawn(http_fixture::serve(listener, move |request| {
+        let server = tokio::spawn(serve_supported(listener, provider, move |request| {
             requests.fetch_add(1, Ordering::SeqCst);
             assert!(
                 request
