@@ -442,7 +442,8 @@ async fn real_reconciliation_refuses_lost_local_anchor_with_checkpoint_recovery(
         format!("branch {}", history.published.head_branch),
         format!("local head {}", history.repository.base),
         "zeroshot checkpoints RUN_ID".to_owned(),
-        "zeroshot resume RUN_ID --from-checkpoint CHECKPOINT_ID".to_owned(),
+        "zeroshot resume RUN_ID --from-checkpoint CHECKPOINT_ID --discard-workspace-changes"
+            .to_owned(),
         "checkpoint taken before the rewrite".to_owned(),
     ] {
         assert!(diagnostic.contains(&expected), "{diagnostic}");

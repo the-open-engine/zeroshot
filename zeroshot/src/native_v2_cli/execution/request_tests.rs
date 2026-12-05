@@ -409,7 +409,7 @@ async fn default_resume_of_a_request_names_the_successor_before_answer() {
                     run_id: RunId::new("original"),
                 },
                 from: None,
-                api_default: false,
+
                 discard_workspace_changes: false,
                 forward_github_token: false,
             },
@@ -696,4 +696,57 @@ async fn an_addressed_answer_preserves_its_files_when_preparation_exhausts_the_r
     assert!((2..40).contains(&backend.status_reads.lock().unwrap().len()));
     assert!(backend.resumes.lock().unwrap().is_empty());
     assert!(backend.rejected_answers.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn suspended_rewinds_keep_default_resume_and_ownership_guards() {
+    let backend = RequestBackend::new(false, false);
+    let request = backend
+        .run_status(Some("remote"), RunStatusParams::new(RunId::new("original")))
+        .await
+        .unwrap();
+    for wait in [false, true] {
+        let mut status = request.clone();
+        if wait {
+            status.status =
+                CliRunStatus::Target(crate::native_v2_cli::tests::support::future_wait_status());
+        }
+        for selection in [None, Some("--restart"), Some("--from-checkpoint")] {
+            let mut args = vec!["resume", "original", "--target", "remote"];
+            if let Some(flag) = selection {
+                args.push(flag);
+                if flag == "--from-checkpoint" {
+                    args.push("entry");
+                }
+            }
+            let NativeV2CliCommand::Resume(command) = crate::native_v2_cli::parse_native_v2_args(
+                args.into_iter().map(std::ffi::OsString::from),
+            )
+            .unwrap() else {
+                panic!("resume command")
+            };
+            let result = check_resume_status(&command, &status, false);
+            if selection.is_none() {
+                let error = result.unwrap_err().to_string();
+                assert!(
+                    error.contains(if wait {
+                        "wait is due at"
+                    } else {
+                        "zeroshot answer"
+                    }),
+                    "{error}"
+                );
+            } else {
+                result.unwrap();
+                let mut claimed = status.clone();
+                claimed.workspace_recovery.successor_run_id = Some(RunId::new("claimed"));
+                assert!(check_resume_status(&command, &claimed, false).is_err());
+                let mut stale = status.clone();
+                stale.current_part_id = RunId::new("new-part");
+                let mut pinned = command.clone();
+                pinned.run.part_id = Some(RunId::new("original"));
+                assert!(check_resume_status(&pinned, &stale, false).is_err());
+            }
+        }
+    }
 }

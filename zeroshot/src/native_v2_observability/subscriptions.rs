@@ -20,8 +20,17 @@ impl RunWatchSubscription {
             .ledger
             .snapshot_and_tail(&self.run_id, Some(&self.scanned_through))
             .await?;
+        let mut tail = tail;
+        clip_tail(self.follow.as_ref(), &self.run_id, &mut tail)?;
         self.enqueue(&tail.events)?;
-        replay_progress(&self.runtime, &tail, &mut self.scanned_through)
+        replay_progress(
+            &self.runtime,
+            &tail,
+            &mut self.scanned_through,
+            self.follow
+                .as_ref()
+                .and_then(|scope| scope.through(&self.run_id)),
+        )
     }
 }
 
@@ -42,6 +51,8 @@ impl RunLogsSubscription {
             .ledger
             .snapshot_and_tail(&self.run_id, Some(&self.scanned_through))
             .await?;
+        let mut tail = tail;
+        clip_tail(self.follow.as_ref(), &self.run_id, &mut tail)?;
         for stored in &tail.events {
             if let Some(notification) = log_notification(
                 &self.subscription_id,
@@ -52,8 +63,28 @@ impl RunLogsSubscription {
                 self.pending.push_back(notification);
             }
         }
-        replay_progress(&self.runtime, &tail, &mut self.scanned_through)
+        replay_progress(
+            &self.runtime,
+            &tail,
+            &mut self.scanned_through,
+            self.follow
+                .as_ref()
+                .and_then(|scope| scope.through(&self.run_id)),
+        )
     }
+}
+
+pub(super) fn clip_tail(
+    scope: Option<&RunFollow>,
+    part: &RunId,
+    tail: &mut crate::v2_run_ledger::SnapshotAndTail,
+) -> Result<(), NativeV2ObservationError> {
+    if let Some(through) = scope.and_then(|scope| scope.through(part)) {
+        let upper = cursor_sequence(through)?;
+        tail.events
+            .retain(|record| cursor_sequence(&record.cursor).is_ok_and(|at| at <= upper));
+    }
+    Ok(())
 }
 
 struct ReplayProgress {
@@ -66,12 +97,14 @@ fn replay_progress(
     runtime: &RuntimeObservation,
     tail: &crate::v2_run_ledger::SnapshotAndTail,
     scanned_through: &mut Cursor,
+    through: Option<&Cursor>,
 ) -> Result<ReplayProgress, NativeV2ObservationError> {
     if let Some(last) = tail.events.last() {
         *scanned_through = last.cursor.clone();
     }
-    let caught_up = *scanned_through == tail.snapshot.cursor;
-    let finished = runtime.observe_finished(&tail.snapshot)? && caught_up;
+    let caught_up = scanned_through == through.unwrap_or(&tail.snapshot.cursor);
+    let physically_finished = runtime.observe_finished(&tail.snapshot)?;
+    let finished = (through.is_some() || physically_finished) && caught_up;
     Ok(ReplayProgress {
         caught_up,
         finished,

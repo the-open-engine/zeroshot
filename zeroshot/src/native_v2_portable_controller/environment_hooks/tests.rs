@@ -102,6 +102,25 @@ impl Fixture {
         request
     }
 
+    /// Makes this part the successor of `part`, whose storage holds `record` as startup status.
+    fn resume_from(&mut self, part: &str, record: Option<&str>) {
+        let storage = self.bootstrap.storage.parent().assert_value().join(part);
+        fs::create_dir_all(&storage).assert_value();
+        if let Some(record) = record {
+            fs::write(storage.join(STARTUP_STATUS), record).assert_value();
+        }
+        self.bootstrap.predecessor = Some(RunId::new(part));
+    }
+
+    async fn prepare_and_clean_up(&self) {
+        let hooks = self.hooks();
+        hooks
+            .prepare(&self.request(Default::default()), self.loss.subscribe())
+            .await
+            .assert_value();
+        hooks.cleanup().await.assert_value();
+    }
+
     fn read(&self, file: &str) -> String {
         fs::read_to_string(self.bootstrap.workspace.join(file)).assert_value()
     }
@@ -206,6 +225,56 @@ printf 'registry %s\n' "$REGISTRY_TOKEN"
     assert_eq!(*inner.0.lock().assert_value(), [RunRuntimeExit::Completed]);
     assert_eq!(fixture.read("order"), "setup\nstartup\nteardown\n");
     assert_reaped(&fixture.read("service.pid")).await;
+}
+
+#[tokio::test]
+async fn a_successor_skips_startup_only_after_an_earlier_part_completed_it() {
+    let definition = json!({
+        "setup": "printf 'setup\\n' >> order",
+        "startup": "printf 'startup\\n' >> order",
+    });
+    // A missing, failed or unreadable record never stands for prepared files.
+    for record in [None, Some("27\n"), Some("0"), Some("done\n")] {
+        let mut fixture = Fixture::new(definition.clone()).await;
+        fixture.resume_from("earlier-part", record);
+        fixture.prepare_and_clean_up().await;
+        assert_eq!(fixture.read("order"), "setup\nstartup\n", "{record:?}");
+    }
+
+    let mut fixture = Fixture::new(definition).await;
+    fixture.resume_from("earlier-part", Some("0\n"));
+    let own = fixture.bootstrap.storage.clone();
+    assert!(!own.join(STARTUP_STATUS).exists());
+    let hooks = fixture.hooks();
+    // The fact is carried forward when the hooks are composed, before the part is admitted.
+    assert_eq!(
+        fs::read_to_string(own.join(STARTUP_STATUS)).assert_value(),
+        "0\n"
+    );
+    hooks
+        .prepare(
+            &fixture.request(Default::default()),
+            fixture.loss.subscribe(),
+        )
+        .await
+        .assert_value();
+    hooks.cleanup().await.assert_value();
+    assert_eq!(fixture.read("order"), "setup\n");
+
+    // The next part reads only its own predecessor, which itself skipped startup.
+    let carried = own
+        .file_name()
+        .and_then(|name| name.to_str())
+        .assert_value();
+    fixture.bootstrap.storage = own.with_file_name("later-part");
+    fs::create_dir(&fixture.bootstrap.storage).assert_value();
+    fixture.resume_from(carried, None);
+    fixture.prepare_and_clean_up().await;
+    assert_eq!(fixture.read("order"), "setup\nsetup\n");
+    assert_eq!(
+        fs::read_to_string(fixture.bootstrap.storage.join(STARTUP_STATUS)).assert_value(),
+        "0\n"
+    );
 }
 
 #[tokio::test]

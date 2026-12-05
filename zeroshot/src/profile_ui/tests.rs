@@ -388,6 +388,88 @@ async fn invalid_profile_never_enters_store() {
     assert!(!server.root.join("profiles.json").exists());
 }
 #[tokio::test]
+async fn a_refusal_lists_a_bounded_number_of_problems_and_counts_the_rest() {
+    let diagnostic = |index: usize| GraphDiagnostic {
+        severity: openengine_cluster_protocol::DiagnosticSeverity::Error,
+        code: openengine_cluster_protocol::GraphDiagnosticCode::UndefinedRead,
+        message: format!("problem {index}"),
+        path: Vec::new(),
+        related_nodes: Vec::new(),
+    };
+    let body = |count: usize| async move {
+        let error = ApiError {
+            diagnostics: (0..count).map(diagnostic).collect(),
+            ..ApiError::invalid("graph verification rejected the graph".into())
+        };
+        let response = error.into_response();
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .assert_value();
+        serde_json::from_slice::<Value>(&bytes).assert_value()
+    };
+    let many = body(LISTED_DIAGNOSTICS + 7).await;
+    let listed = many["details"]["diagnostics"].as_array().assert_value();
+    assert_eq!(listed.len(), LISTED_DIAGNOSTICS);
+    assert_eq!(listed[0]["message"], "problem 0");
+    assert_eq!(many["details"]["omitted"], 7);
+    let few = body(2).await;
+    assert_eq!(
+        few["details"]["diagnostics"]
+            .as_array()
+            .assert_value()
+            .len(),
+        2
+    );
+    assert!(few["details"].get("omitted").is_none());
+}
+
+#[tokio::test]
+async fn validation_reports_every_graph_problem_with_the_path_to_its_node() {
+    let server = server().await;
+    let client = reqwest::Client::new();
+    let mut request = profile_request();
+    let root = &mut request["graph"]["root"]["children"];
+    root[0]["inputBindings"][0]["value"]["path"] = json!(["missing"]);
+    root[1]["branches"][0]["when"]["value"]["name"] = json!("ghost");
+    let validate = |document: Value| {
+        let client = client.clone();
+        let url = format!("{}/ui/api/validate", server.url);
+        async move {
+            let response = client.post(url).json(&document).send().await.assert_value();
+            assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+            response.json::<Value>().await.assert_value()
+        }
+    };
+    let problem = validate(json!({"graph": request["graph"], "runtime": request["runtime"]})).await;
+    let diagnostics = problem["details"]["diagnostics"].as_array().assert_value();
+    assert!(diagnostics.len() >= 2, "{problem}");
+    // The text still names the first problem and counts the rest; the list holds them all.
+    let message = problem["message"].as_str().assert_value();
+    assert!(message.contains(diagnostics[0]["message"].as_str().assert_value()));
+    assert!(message.contains(&format!("(and {} more diagnostic", diagnostics.len() - 1)));
+    for owner in ["worker", "worker_result"] {
+        assert!(
+            diagnostics.iter().any(|diagnostic| {
+                diagnostic["path"]
+                    .as_array()
+                    .assert_value()
+                    .iter()
+                    .rfind(|segment| segment["kind"] == "node")
+                    .is_some_and(|segment| segment["name"] == owner)
+            }),
+            "no problem at {owner}: {problem}"
+        );
+    }
+
+    // A profile refused before the graph check has a message and no list.
+    let mut unbound = profile_request();
+    unbound["runtime"]["nodes"] = json!({});
+    let problem = validate(json!({"graph": unbound["graph"], "runtime": unbound["runtime"]})).await;
+    assert_eq!(problem["code"], "invalid_profile");
+    assert!(problem.get("details").is_none(), "{problem}");
+}
+#[tokio::test]
 async fn profile_writes_require_one_matching_workspace_identity() {
     let server = server().await;
     let client = reqwest::Client::new();

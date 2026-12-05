@@ -17,7 +17,10 @@ pub(crate) mod status;
 pub mod timeline;
 mod wire;
 pub use control::ControlRecord;
-pub use contract::{validate_history_page, validate_run_definition, RunHistoryContractError};
+pub use contract::{
+    validate_history_page, validate_run_definition, RunHistoryContractError,
+    validate_canonical_definition, validate_canonical_page, validate_canonical_timeline,
+};
 pub use status::RuntimeFailure;
 pub use wire::{
     HistoryMetadata, HistoryPage, HistoryProblemCode, Observation, ObservationState, RunDefinition,

@@ -35,6 +35,23 @@ fn contract_backend(root: &Path) -> LocalCliBackend {
     )
 }
 
+pub(super) fn resume_params(original: &RunId, successor: &RunId) -> RunResumeParams {
+    RunResumeParams {
+        discard_workspace_changes: None,
+        runtime: None,
+        git_credentials: None,
+        commit_identity: None,
+        commit_co_author: None,
+        part_id: original.clone(),
+        run_id: original.clone(),
+        successor_run_id: successor.clone(),
+        from: None,
+        connections: BTreeMap::new(),
+        connection_resolver: None,
+        github_token: None,
+    }
+}
+
 pub(super) fn contract_submission(key: &str) -> RunSubmission {
     serde_json::from_value(json!({
         "title": "Local storage contract",
@@ -147,7 +164,6 @@ pub(super) fn prepared_local_run(
     workspace: PathBuf,
 ) -> PreparedLocalRun {
     PreparedLocalRun {
-        managed_restart: false,
         local_branch: None,
         invoking_workspace: None,
         request_digest: None,
@@ -553,6 +569,7 @@ async fn lane_preflight_checks_the_retained_workspace_only_without_checkpoint_re
 
         let checkpoint = restoring.then(|| {
             crate::native_v2_supervisor::checkpoints::CheckpointRestore {
+                restore_workspace: true,
                 directory: root.child("selected-snapshot"),
                 selection:
                     crate::native_v2_supervisor::checkpoints::CheckpointRestoreSelection::Latest,
@@ -621,24 +638,7 @@ async fn local_bootstrap_and_resume_failures_leave_recoverable_state() {
         .write_recovery_document(&original, &recovery)
         .assert_value();
     let error = backend
-        .start_local_successor(
-            RunResumeParams {
-                runtime: None,
-                git_credentials: None,
-                commit_identity: None,
-                commit_co_author: None,
-
-                part_id: original.clone(),
-                run_id: original.clone(),
-                successor_run_id: successor.clone(),
-                from: None,
-                connections: BTreeMap::new(),
-                connection_resolver: None,
-                github_token: None,
-            },
-            recovery,
-            false,
-        )
+        .start_local_successor(resume_params(&original, &successor), recovery, false)
         .await
         .unwrap_err();
     assert!(matches!(error, NativeV2CliError::Local(_)));

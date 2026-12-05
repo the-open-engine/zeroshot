@@ -134,6 +134,7 @@ mod tests {
         assert!(matches!(
             current.content,
             openengine_cluster_protocol::RunVectorContent::Continuation {
+                history_through: None,
                 checkpoint_id: None,
                 ..
             }

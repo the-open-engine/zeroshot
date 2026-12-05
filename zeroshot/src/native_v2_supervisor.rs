@@ -384,6 +384,16 @@ impl NativeV2Supervisor {
                 .append(&self.run_id, vec![RunEvent::RunStarted])
                 .await?
                 .snapshot;
+            if let Some(store) = self
+                .checkpoints
+                .as_ref()
+                .filter(|s| s.capture_root_on_start())
+            {
+                match store.prepared_root(&stored.admitted).await {
+                    Err(error) if error.was_stopped() => self.force_stop().await?,
+                    result => result?,
+                }
+            }
         }
         if stored.snapshot.phase == RunPhase::Suspended {
             return Err(NativeV2SupervisorError::Suspended);
@@ -970,7 +980,6 @@ mod runtime;
 // Read-only observation shares the supervisor's exact ledger-to-reducer normalization.
 pub(crate) use runtime::{
     request_history, continuation_history, durable_history, next_execution, next_node_instance_for,
-    restart_history,
 };
 pub use environment::{RunEnvironment, RunEnvironmentError};
 pub(crate) use environment::{ConnectionResolutionError, DynamicConnectionPlan, RunConnectionResolver};

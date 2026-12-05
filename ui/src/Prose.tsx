@@ -66,7 +66,8 @@ function blocks(text: string): ReactNode[] {
     });
 }
 
-const field = /^([A-Za-z][A-Za-z0-9_]*):\s*(.*)$/;
+// A name, a colon, then a space or nothing: `https://…` and `localhost:8080` stay text.
+const field = /^([A-Za-z][A-Za-z0-9_]*):(?:\s+(.*))?$/;
 
 /** Lines of `name: value` in a row read as a small table of facts; the rest stays a paragraph. */
 function paragraph(lines: string[], key: number): ReactNode {
@@ -156,7 +157,12 @@ export function firstProse(value: unknown): string | undefined {
  * A step's recorded result when it was printed as one JSON line: what it said, and what it
  * decided. Anything that is not such a record is returned as it was written.
  */
-export function readRecordedResult(text: string): { message: string; decisions: string[] } {
+export function readRecordedResult(text: string): {
+  message: string;
+  decisions: string[];
+  /** The decisions under the names the step gave them. */
+  signals: Record<string, string>;
+} {
   const trimmed = text.trim();
   if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
     try {
@@ -166,16 +172,15 @@ export function readRecordedResult(text: string): { message: string; decisions: 
         signals?: unknown;
       };
       const message = firstProse(record.diagnostic) ?? firstProse(record.output);
-      const signals =
-        record.signals && typeof record.signals === 'object' ? Object.values(record.signals) : [];
-      if (message)
-        return {
-          message,
-          decisions: signals.filter((signal): signal is string => typeof signal === 'string'),
-        };
+      const signals = Object.fromEntries(
+        Object.entries(
+          record.signals && typeof record.signals === 'object' ? record.signals : {}
+        ).filter((signal): signal is [string, string] => typeof signal[1] === 'string')
+      );
+      if (message) return { message, decisions: Object.values(signals), signals };
     } catch {
       // Not a recorded result; shown as written.
     }
   }
-  return { message: text, decisions: [] };
+  return { message: text, decisions: [], signals: {} };
 }

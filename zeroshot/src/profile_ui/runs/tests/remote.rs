@@ -6,6 +6,7 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 
 use crate::profile_ui::RunHistoryResponse;
+mod canonical;
 mod family;
 
 struct TargetServer {
@@ -51,8 +52,8 @@ async fn target_server(fixture: &Fixture) -> TargetServer {
     }
 }
 
-struct LocalServer {
-    origin: String,
+pub(super) struct LocalServer {
+    pub(super) origin: String,
     root: PathBuf,
     task: tokio::task::JoinHandle<()>,
 }
@@ -62,6 +63,12 @@ impl Drop for LocalServer {
         self.task.abort();
         let _ = std::fs::remove_dir_all(&self.root);
     }
+}
+
+pub(super) async fn canonical_server(target_origin: &str) -> LocalServer {
+    let mut transport = HttpRunHistoryTransport::new(target_origin);
+    transport.canonical = true;
+    local_server_with_runs(NativeRunHistory::transported(Arc::new(transport))).await
 }
 
 async fn local_server(target_origin: &str) -> LocalServer {
@@ -99,6 +106,7 @@ struct FixedTransport {
 }
 
 struct HttpRunHistoryTransport {
+    canonical: bool,
     origin: Url,
     client: reqwest::Client,
 }
@@ -112,6 +120,7 @@ struct ScriptedTransport {
 impl HttpRunHistoryTransport {
     fn new(origin: &str) -> Self {
         Self {
+            canonical: false,
             origin: Url::parse(&format!("{origin}/")).assert_value(),
             client: reqwest::Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
@@ -126,13 +135,24 @@ impl HttpRunHistoryTransport {
                 "native-v2/run-history".to_owned(),
                 after.as_ref().map(RunId::as_str),
             ),
-            RunHistoryRequest::Detail { id } => {
+            RunHistoryRequest::Detail { id } | RunHistoryRequest::PartDetail { id } => {
                 (format!("native-v2/run-history/{}", id.as_str()), None)
             }
+            RunHistoryRequest::TimelinePage { id, after } => (
+                format!("native-v2/run-timeline/{}/page", id.as_str()),
+                after.as_ref().map(Cursor::as_str),
+            ),
             RunHistoryRequest::Page { id, after } => (
                 format!("native-v2/run-history/{}/page", id.as_str()),
                 Some(after.as_str()),
             ),
+        };
+        let path = if self.canonical {
+            path.replace("native-v2/run-history", "ui/api/runs")
+                .replace("native-v2/run-timeline", "ui/api/runs")
+                .replace("/page", "/history")
+        } else {
+            path
         };
         let mut url = self.origin.join(&path).assert_value();
         if let Some(after) = after {
@@ -144,6 +164,9 @@ impl HttpRunHistoryTransport {
 
 #[async_trait::async_trait]
 impl RunHistoryTransport for HttpRunHistoryTransport {
+    async fn canonical(&self) -> Result<bool, RunHistoryTransportError> {
+        Ok(self.canonical)
+    }
     async fn get(
         &self,
         request: RunHistoryRequest,
@@ -176,7 +199,14 @@ impl RunHistoryTransport for FixedTransport {
                     .map(|after| format!("?after={}", after.as_str()))
                     .unwrap_or_default()
             ),
-            RunHistoryRequest::Detail { id } => format!("detail:{}", id.as_str()),
+            RunHistoryRequest::Detail { id } | RunHistoryRequest::PartDetail { id } => {
+                format!("detail:{}", id.as_str())
+            }
+            RunHistoryRequest::TimelinePage { id, after } => format!(
+                "timeline:{}?after={}",
+                id.as_str(),
+                after.as_ref().map(Cursor::as_str).unwrap_or_default()
+            ),
             RunHistoryRequest::Page { id, after } => {
                 format!("page:{}?after={}", id.as_str(), after.as_str())
             }
@@ -207,12 +237,15 @@ fn ui_get(client: &reqwest::Client, server: &LocalServer, path: &str) -> reqwest
         .header(header::ORIGIN, &server.origin)
 }
 
-fn fixed_remote(value: &impl Serialize) -> NativeRunHistory {
-    NativeRunHistory::transported(Arc::new(FixedTransport {
+fn fixed_transport(value: &impl Serialize) -> FixedTransport {
+    FixedTransport {
         status: StatusCode::OK.as_u16(),
         body: Arc::new(serde_json::to_vec(value).assert_value()),
         routes: Arc::new(Mutex::new(Vec::new())),
-    }))
+    }
+}
+fn fixed_remote(value: &impl Serialize) -> NativeRunHistory {
+    NativeRunHistory::transported(Arc::new(fixed_transport(value)))
 }
 
 #[tokio::test]

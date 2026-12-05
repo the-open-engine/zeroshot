@@ -123,6 +123,20 @@ impl UiService {
         self.history_discovery.clone()
     }
 
+    pub(crate) fn run_history_timeline_discovery(&self) -> Option<TargetRunHistoryDiscovery> {
+        self.history_discovery
+            .as_ref()
+            .map(|physical| TargetRunHistoryDiscovery {
+                kind: openengine_cluster_protocol::RUN_HISTORY_TIMELINE_KIND.into(),
+                base_url: physical.base_url.clone(),
+                route_templates: TargetRunHistoryRoutes {
+                    list: "/native-v2/run-timeline{?after}".into(),
+                    detail: "/native-v2/run-timeline/{run_id}".into(),
+                    page: "/native-v2/run-timeline/{run_id}/page{?after}".into(),
+                },
+            })
+    }
+
     pub(crate) fn accepts_profile_headers(&self, headers: &HeaderMap) -> bool {
         self.origin.accepts(headers)
     }

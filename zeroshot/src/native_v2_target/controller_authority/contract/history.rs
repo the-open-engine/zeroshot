@@ -9,6 +9,8 @@ use crate::native_v2_target::TargetAuthorityError;
 
 #[derive(Clone)]
 pub(crate) struct RunHistoryDescriptor {
+    pub(crate) canonical: bool,
+    physical_detail: Option<(Url, HistoryRoute)>,
     pub(crate) run_launch_names: bool,
     base_url: Url,
     list: HistoryRoute,
@@ -23,6 +25,25 @@ struct HistoryRoute {
 }
 
 impl RunHistoryDescriptor {
+    pub(crate) fn physical_detail_url(&self, run_id: &RunId) -> Result<Url, TargetAuthorityError> {
+        let (base, route) = self
+            .physical_detail
+            .as_ref()
+            .ok_or_else(|| incompatible("physical definition capability"))?;
+        route.expand(base, Some(run_id), None)
+    }
+    pub(crate) fn timeline_page_url(
+        &self,
+        run_id: &RunId,
+        after: Option<&Cursor>,
+    ) -> Result<Url, TargetAuthorityError> {
+        if !self.canonical {
+            return Err(incompatible("timeline capability"));
+        }
+        self.page
+            .expand(&self.base_url, Some(run_id), after.map(Cursor::as_str))
+    }
+
     pub(crate) fn list_url(&self, after: Option<&RunId>) -> Result<Url, TargetAuthorityError> {
         self.list
             .expand(&self.base_url, None, after.map(RunId::as_str))
@@ -80,15 +101,37 @@ pub(crate) fn build_run_history_descriptor(
     origin: &Url,
     extensions: &TargetDiscoveryExtensions,
 ) -> Result<RunHistoryDescriptor, TargetAuthorityError> {
+    let canonical = extensions.run_history_timeline.is_some();
     let wire = extensions
-        .run_history
+        .run_history_timeline
         .as_ref()
+        .or(extensions.run_history.as_ref())
         .ok_or_else(|| incompatible("capability"))?;
-    if wire.kind != RUN_HISTORY_KIND {
+    if wire.kind
+        != if canonical {
+            openengine_cluster_protocol::RUN_HISTORY_TIMELINE_KIND
+        } else {
+            RUN_HISTORY_KIND
+        }
+    {
         return Err(incompatible("capability kind"));
     }
     let base_url = capability_base_url(origin, &wire.base_url)?;
     Ok(RunHistoryDescriptor {
+        canonical,
+        physical_detail: extensions
+            .run_history
+            .as_ref()
+            .map(|physical| {
+                if physical.kind != RUN_HISTORY_KIND {
+                    return Err(incompatible("physical capability"));
+                }
+                Ok((
+                    capability_base_url(origin, &physical.base_url)?,
+                    compile_route(&physical.route_templates.detail, true, false)?,
+                ))
+            })
+            .transpose()?,
         run_launch_names: extensions
             .run_launch_names
             .as_ref()

@@ -33,14 +33,19 @@ pub(crate) async fn check_forge_access(
     .await
 }
 
-/// Checkpoint restores resolve executables only after restoration under the controller lease.
+/// File restores resolve executables only after restoration under the controller lease. A start
+/// that keeps its workspace, whatever graph entry it selects, was checked by the invoking CLI.
 /// The controller's stop request cancels the forge read. A stopped check is refused
 /// even when the forge answered.
 pub(crate) async fn check_restored_forge_access(
     bootstrap: &crate::native_v2_portable_controller::PortableControllerBootstrap,
     stopping: Option<tokio::sync::watch::Receiver<bool>>,
 ) -> Result<(), LocalCompositionError> {
-    if bootstrap.checkpoint.is_none() {
+    if !bootstrap
+        .checkpoint
+        .as_ref()
+        .is_some_and(|restore| restore.restore_workspace)
+    {
         return Ok(());
     }
     check_access(

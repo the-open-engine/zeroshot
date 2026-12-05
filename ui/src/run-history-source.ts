@@ -76,9 +76,13 @@ export function readRunDetail(
   if (
     detail.runId !== requestedRunId &&
     !(
-      detail.parts?.[0] === detail.runId &&
       detail.parts?.at(-1) === detail.currentPartId &&
-      detail.parts?.includes(requestedRunId)
+      ((detail.parts?.[0] === detail.runId && detail.parts?.includes(requestedRunId)) ||
+        (detail.requestedRunId === requestedRunId &&
+          detail.historyRevision !== undefined &&
+          typeof detail.runId === 'string' &&
+          detail.runId.length > 0 &&
+          typeof detail.currentPartId === 'string'))
     )
   )
     throw new ApiError(

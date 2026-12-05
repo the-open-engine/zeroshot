@@ -2,13 +2,15 @@ import { isDeliveryKind } from './workers';
 import { useEffect, useRef, useState } from 'react';
 import { Braces, Plus, Trash2 } from 'lucide-react';
 import { useAuthoring } from './AuthoringProvider';
-import { allNodes, executable, type Document, type GraphNode } from './domain';
+import { allNodes, dataProducer, executable, type Document, type GraphNode } from './domain';
 import { usePendingText } from './pending-edits';
 import {
   editableFieldType,
   freshType,
   recordFields,
+  typeChoiceLabels,
   typeLabels,
+  typePhrase,
   typeSummary,
   type Payload,
 } from './schema';
@@ -24,8 +26,16 @@ import {
   renameInputField,
   uniqueDataField,
   type NodeDataAction,
+  type NodeDataChoice,
   type NodeOutputField,
 } from './node-data';
+import {
+  collectionHints,
+  explainRefusal,
+  inputHints,
+  unavailableSource,
+  type DataHint,
+} from './data-guidance';
 import './node-data.css';
 
 /** Two input events may arrive before React paints the disabled state. */
@@ -59,29 +69,14 @@ export function NodeDataEditor({
   selectNode: (name: string) => void;
 }) {
   const authoring = useAuthoring();
-  const [profileOutputs, setProfileOutputs] = useState<Document['profileOutputs']>();
-  useEffect(() => {
-    const controller = new AbortController();
-    setProfileOutputs(undefined);
-    if (allNodes(document.graph.root).some((node) => node.kind === 'profile')) {
-      authoring
-        .profileOutputs?.(document, controller.signal)
-        .then((outputs) => {
-          if (!controller.signal.aborted) setProfileOutputs(outputs);
-        })
-        .catch((cause) => {
-          if (!controller.signal.aborted) setError((cause as Error).message);
-        });
-    }
-    return () => controller.abort();
-  }, [document.graph, document.runtime, authoring]);
+  const [busy, setBusy] = useState(false),
+    [error, setError] = useState('');
+  const profileOutputs = useProfileOutputs(document);
   const dataDocument = { ...document, profileOutputs };
   const root = node.name === document.graph.root.name;
   const fixed =
     isDeliveryKind(document.runtime.nodes[node.name]?.kind) ||
     document.runtime.nodes[node.name]?.kind === 'request';
-  const [busy, setBusy] = useState(false),
-    [error, setError] = useState('');
   usePendingText(busy);
   const current = useRef(document),
     mounted = useRef(true),
@@ -118,9 +113,14 @@ export function NodeDataEditor({
         }
       });
     } catch (cause) {
-      if (mounted.current) setError((cause as Error).message);
+      if (mounted.current) setError(explainRefusal((cause as Error).message));
     }
   }
+  // A refusal is shown where the author is looking, not below the fold of a long panel.
+  const refusal = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (error) refusal.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [error]);
   const rootFields = Object.entries(recordFields(document.graph.initialInput) ?? {}).map(
     ([name, field]) => ({ name, ...field })
   );
@@ -133,7 +133,11 @@ export function NodeDataEditor({
     >
       <fieldset disabled={busy} className="node-data-fields">
         {root && (
-          <DataSection title="Inputs" raw={() => openJson('graph')}>
+          <DataSection
+            title="Inputs"
+            hint="What someone provides when they start a run. Steps pick these up as their inputs."
+            raw={() => openJson('graph')}
+          >
             {rootFields.map((field) => (
               <DeclaredField
                 key={field.name}
@@ -154,7 +158,7 @@ export function NodeDataEditor({
             ))}
             {!recordFields(document.graph.initialInput) &&
               document.graph.initialInput?.kind !== 'null' && (
-                <span className="node-data-type">{typeSummary(document.graph.initialInput)}</span>
+                <span className="node-data-type">{typePhrase(document.graph.initialInput)}</span>
               )}
             {(recordFields(document.graph.initialInput) ||
               document.graph.initialInput?.kind === 'null') && (
@@ -186,14 +190,22 @@ export function NodeDataEditor({
             raw={() => openJson(node.name)}
             fixed={fixed}
             busy={busy}
+            hint="What this step is given when it starts. Its instructions can refer to each input by name."
+            hints={inputHints(dataDocument, node)}
+            selectNode={selectNode}
           />
         )}
         {node.kind === 'map' && (
-          <DataSection title="Inputs" raw={() => openJson(node.name)}>
+          <DataSection
+            title="Inputs"
+            hint="The list this group works through. The steps inside run once for every item."
+            raw={() => openJson(node.name)}
+          >
             <label className="node-data-source-label">
               Collection
               <CollectionSelect document={dataDocument} node={node} change={change} busy={busy} />
             </label>
+            <Hints hints={collectionHints(dataDocument, node)} selectNode={selectNode} />
           </DataSection>
         )}
         {node.kind === 'succeed' && (
@@ -207,19 +219,26 @@ export function NodeDataEditor({
             }
             raw={() => openJson(node.name)}
             busy={busy}
+            hint="What the run returns when it finishes here. Pick each value from a step that produced it."
           />
         )}
         {node.kind === 'profile' && (
-          <DataSection title="Outputs" raw={() => openJson(node.name)}>
-            {outputs.map((field) => (
-              <span key={JSON.stringify(field.path)}>
-                {field.name} · {typeSummary(field.type)}
-              </span>
-            ))}
-          </DataSection>
+          <SavedProfileOutputs
+            outputs={outputs}
+            answered={!!profileOutputs && Object.hasOwn(profileOutputs, node.name)}
+            raw={() => openJson(node.name)}
+          />
         )}
         {executable(node) && (
-          <DataSection title="Outputs" raw={() => openJson(node.name)}>
+          <DataSection
+            title="Outputs"
+            hint={
+              fixed
+                ? undefined
+                : 'What this step hands on. Later steps and the run result can use each output by name.'
+            }
+            raw={() => openJson(node.name)}
+          >
             {outputs.map((field) => (
               <DeclaredField
                 key={`${field.channel}:${field.name}`}
@@ -234,7 +253,7 @@ export function NodeDataEditor({
             {['output', ...(node.kind === 'verifier' ? ['diagnostic'] : [])].map((channel) =>
               !recordFields(node[channel]) && node[channel]?.kind !== 'null' && node[channel] ? (
                 <span key={channel} className="node-data-type">
-                  {typeSummary(node[channel])}
+                  {typePhrase(node[channel])}
                 </span>
               ) : null
             )}
@@ -280,11 +299,15 @@ export function NodeDataEditor({
           </DataSection>
         )}
         {!root && ['seq', 'choice', 'par', 'loop', 'map'].includes(node.kind) && (
-          <DataSection title="Outputs" raw={() => openJson(node.name)}>
+          <DataSection
+            title="Outputs"
+            hint="What the steps inside hand on. Open a step to change its outputs."
+            raw={() => openJson(node.name)}
+          >
             {allNodes(node)
-              .filter(executable)
+              .filter(dataProducer)
               .flatMap((child) =>
-                nodeOutputFields(child).map((field) => (
+                nodeOutputFields(child, profileOutputs).map((field) => (
                   <button
                     key={`${child.name}:${field.channel}:${field.name}`}
                     className="node-data-child"
@@ -293,9 +316,7 @@ export function NodeDataEditor({
                     <span>
                       {child.name} · {field.name}
                     </span>
-                    <small>
-                      {field.channel === 'signal' ? 'Outcome' : typeSummary(field.type)}
-                    </small>
+                    <small>{field.channel === 'signal' ? 'Outcome' : typePhrase(field.type)}</small>
                   </button>
                 ))
               )}
@@ -308,7 +329,7 @@ export function NodeDataEditor({
         </p>
       )}
       {error && (
-        <p className="error-text" role="alert">
+        <p className="error-text" role="alert" ref={refusal}>
           {error}
         </p>
       )}
@@ -316,12 +337,83 @@ export function NodeDataEditor({
   );
 }
 
+/** The saved profile each saved-profile step of a draft calls, by step. */
+const callsOf = (document: Document) =>
+  Object.fromEntries(
+    allNodes(document.graph.root)
+      .filter((node) => node.kind === 'profile')
+      .map((node) => [node.name, node.profile as unknown])
+  );
+
+/**
+ * What the host resolved of the saved profiles this draft calls; unset until it answered.
+ *
+ * The read follows the draft and is not something the author did, so a read that fails raises
+ * nothing: the host cannot read a draft that is not whole yet, such as one with a group still
+ * without steps. What it said of a step before holds while that step calls the same saved
+ * profile, also across such a draft.
+ */
+function useProfileOutputs(document: Document): Document['profileOutputs'] {
+  const authoring = useAuthoring();
+  const [read, setRead] = useState<{
+    outputs: NonNullable<Document['profileOutputs']>;
+    calls: Record<string, unknown>;
+  }>();
+  const calls = callsOf(document);
+  useEffect(() => {
+    if (!Object.keys(calls).length) return setRead(undefined);
+    const controller = new AbortController();
+    authoring
+      .profileOutputs?.(document, controller.signal)
+      .then((outputs) => {
+        if (!controller.signal.aborted) setRead({ outputs, calls });
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [document.graph, document.runtime, authoring]);
+  if (!read) return undefined;
+  return Object.fromEntries(
+    Object.entries(read.outputs).filter(
+      ([step]) => Object.hasOwn(calls, step) && calls[step] === read.calls[step]
+    )
+  );
+}
+
+/** A saved-profile step's results are the saved profile's own: they are listed, not edited. */
+function SavedProfileOutputs({
+  outputs,
+  answered,
+  raw,
+}: {
+  outputs: NodeOutputField[];
+  /** Nothing is said about the list while the host has not answered. */
+  answered: boolean;
+  raw: () => void;
+}) {
+  // A result the profile returns in only some of the ways it completes is not there every time.
+  const hint = outputs.length
+    ? 'What later steps can read: the results the saved profile returns every time it completes. Pick one as the source of a later step’s input.'
+    : 'Later steps can read no result of the saved profile: it returns none every time it completes. They see the files it changed.';
+  return (
+    <DataSection title="Outputs" raw={raw} hint={answered ? hint : undefined}>
+      {outputs.map((field) => (
+        <span key={JSON.stringify(field.path)}>
+          {field.name} · {typePhrase(field.type)}
+        </span>
+      ))}
+    </DataSection>
+  );
+}
+
 function DataSection({
   title,
+  hint,
   raw,
   children,
 }: {
   title: string;
+  /** One plain sentence on what belongs in the section. */
+  hint?: string;
   raw: () => void;
   children: React.ReactNode;
 }) {
@@ -338,8 +430,80 @@ function DataSection({
           <Braces size={14} />
         </button>
       </header>
+      {hint && <p className="node-data-hint">{hint}</p>}
       {children}
     </section>
+  );
+}
+
+/** Pointers about the data as it is wired now; a warning is something that will surprise a run. */
+function Hints({
+  hints,
+  selectNode,
+}: {
+  hints: readonly DataHint[];
+  selectNode?: (name: string) => void;
+}) {
+  return (
+    <>
+      {hints.map((hint) => (
+        <p key={hint.text} className={`node-data-guidance ${hint.tone}`} role="note">
+          {hint.text}
+          {hint.go && selectNode && (
+            <>
+              {' '}
+              <button
+                type="button"
+                className="text-button"
+                onClick={() => selectNode(hint.go!.node)}
+              >
+                {hint.go.label}
+              </button>
+            </>
+          )}
+        </p>
+      ))}
+    </>
+  );
+}
+
+const SOURCE_GROUPS: [NodeDataChoice['source']['kind'], string][] = [
+  ['map_item', 'The current item'],
+  ['run_input', 'Run inputs'],
+  ['node_output', 'Earlier steps'],
+  ['loop_input', 'From the previous round'],
+];
+
+/** Sources grouped by where the value comes from, so a long list reads as a few short ones. */
+function SourceOptions({
+  choices,
+  document,
+  node,
+}: {
+  choices: readonly NodeDataChoice[];
+  document: Document;
+  node: GraphNode;
+}) {
+  return (
+    <>
+      {SOURCE_GROUPS.map(([kind, label]) => {
+        const group = choices.filter((choice) => choice.source.kind === kind);
+        return group.length ? (
+          <optgroup key={kind} label={label}>
+            {group.map((choice) => {
+              // Offered so the author sees it exists, but not as something that will work.
+              const blocked = unavailableSource(document, node, choice.source);
+              return (
+                <option key={choice.id} value={choice.id} disabled={!!blocked}>
+                  {choice.label}
+                  {blocked && ' · not available in this group yet'}
+                </option>
+              );
+            })}
+          </optgroup>
+        ) : null;
+      })}
+    </>
   );
 }
 
@@ -352,6 +516,9 @@ export function BoundFields({
   raw,
   fixed = false,
   busy = false,
+  hint,
+  hints = [],
+  selectNode,
 }: {
   title: 'Inputs' | 'Outputs';
   document: Document;
@@ -361,13 +528,17 @@ export function BoundFields({
   raw: () => void;
   fixed?: boolean;
   busy?: boolean;
+  hint?: string;
+  hints?: readonly DataHint[];
+  selectNode?: (name: string) => void;
 }) {
   const choices = nodeDataChoices(document, node),
     rows = nodeInputRows(node);
   const input = title === 'Inputs';
   const schema = node.kind === 'succeed' ? node.output : node.input;
   return (
-    <DataSection title={title} raw={raw}>
+    <DataSection title={title} hint={hint} raw={raw}>
+      <Hints hints={hints.filter((entry) => !entry.field)} selectNode={selectNode} />
       {rows.map((field) => {
         const selected = inputSourceId(document, node, field.name, choices);
         return (
@@ -379,7 +550,7 @@ export function BoundFields({
                 commit={(value) => rename(field.name, value)}
                 disabled={fixed || busy}
               />
-              <span className="node-data-type">{typeSummary(field.type)}</span>
+              <span className="node-data-type">{typePhrase(field.type)}</span>
               {!fixed && (
                 <button
                   className="icon-button"
@@ -411,21 +582,21 @@ export function BoundFields({
                   });
               }}
             >
-              <option value="">Choose source</option>
+              <option value="">Choose where it comes from</option>
               {selected && !choices.some((choice) => choice.id === selected) && (
                 <option value={selected}>{inputSourceLabel(document, node, field.name)}</option>
               )}
-              {choices.map((choice) => (
-                <option key={choice.id} value={choice.id}>
-                  {choice.label}
-                </option>
-              ))}
+              <SourceOptions choices={choices} document={document} node={node} />
             </select>
+            <Hints
+              hints={hints.filter((entry) => entry.field === field.name)}
+              selectNode={selectNode}
+            />
           </div>
         );
       })}
       {!recordFields(schema) && schema?.kind !== 'null' && (
-        <span className="node-data-type">{typeSummary(schema)}</span>
+        <span className="node-data-type">{typePhrase(schema)}</span>
       )}
       {!fixed && (recordFields(schema) || schema?.kind === 'null' || schema === undefined) && (
         <select
@@ -447,11 +618,7 @@ export function BoundFields({
           }}
         >
           <option value="">+ Add {input ? 'input' : 'output'}</option>
-          {choices.map((choice) => (
-            <option key={choice.id} value={choice.id}>
-              {choice.label}
-            </option>
-          ))}
+          <SourceOptions choices={choices} document={document} node={node} />
         </select>
       )}
     </DataSection>
@@ -629,7 +796,7 @@ function TypeSelect({
       {['string', 'filepath', 'boolean', 'integer', 'number', 'enum', 'array', 'null'].map(
         (kind) => (
           <option key={kind} value={kind}>
-            {typeLabels[kind]}
+            {typeChoiceLabels[kind] ?? typeLabels[kind]}
           </option>
         )
       )}
@@ -674,7 +841,7 @@ function TypeDetails({
           ) && <option value={type.items.kind}>{typeSummary(type.items)}</option>}
           {['string', 'filepath', 'boolean', 'integer', 'number', 'record', 'null'].map((kind) => (
             <option key={kind} value={kind}>
-              {typeLabels[kind]}
+              {typeChoiceLabels[kind] ?? typeLabels[kind]}
             </option>
           ))}
         </select>

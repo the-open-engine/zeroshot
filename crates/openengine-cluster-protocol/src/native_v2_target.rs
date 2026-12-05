@@ -41,6 +41,8 @@ pub const RUN_LAUNCH_NAMES_KIND: &str = "openengine.run-launch-names/v1";
 /// Exact opt-in to launch-name fields on a v1 history definition response.
 pub const RUN_LAUNCH_NAMES_HEADER: &str = "x-zeroshot-run-launch-names";
 pub const RUN_HISTORY_KIND: &str = "zeroshot.run-history/v1";
+pub const RUN_HISTORY_TIMELINE_KIND: &str = "zeroshot.run-history-timeline/v1";
+pub const WORKSPACE_PRESERVATION_KIND: &str = "openengine.workspace-preservation/v1";
 pub const CONNECTIONS_KIND: &str = "zeroshot.connections/v1";
 pub const STATIC_CONNECTION_KIND: &str = "static";
 /// A GitHub App installation whose repository-scoped token is minted by the hosted target.
@@ -752,6 +754,10 @@ pub struct TargetRunLaunchNamesDiscovery {
 #[serde(default, rename_all = "snake_case")]
 pub struct TargetDiscoveryExtensions {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub workspace_preservation: Option<TargetWorkspaceRecoveryDiscovery>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run_history_timeline: Option<TargetRunHistoryDiscovery>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub run_launch_names: Option<TargetRunLaunchNamesDiscovery>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub run_workspaces: Option<crate::RunWorkspacesDiscovery>,
@@ -850,11 +856,17 @@ impl TargetDiscoveryExtensions {
             && self.files.is_none()
             && self.api_key.is_none()
             && self.hosted_runs.is_none()
-            && self.run_history.is_none()
+            && self.history_extensions_empty()
             && self.stacks.is_none()
             && self.connections.is_none()
             && self.run_profiles.is_none()
             && self.controller_extensions_empty()
+    }
+
+    const fn history_extensions_empty(&self) -> bool {
+        self.run_history.is_none()
+            && self.run_history_timeline.is_none()
+            && self.workspace_preservation.is_none()
     }
 
     const fn controller_extensions_empty(&self) -> bool {
@@ -1018,6 +1030,9 @@ impl TargetDiscoveryDocument {
     #[must_use]
     pub fn with_workspace_recovery(mut self) -> Self {
         if !matches!(self.authentication, TargetAuthentication::HostedOauth) {
+            self.extensions.workspace_preservation = Some(TargetWorkspaceRecoveryDiscovery {
+                kind: WORKSPACE_PRESERVATION_KIND.to_owned(),
+            });
             self.extensions.workspace_recovery = Some(TargetWorkspaceRecoveryDiscovery {
                 kind: WORKSPACE_RECOVERY_KIND.to_owned(),
             });

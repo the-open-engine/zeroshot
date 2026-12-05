@@ -133,7 +133,6 @@ pub enum LocalCompositionError {
 
 /// Host-assigned immutable inputs for one local controller process.
 pub struct PreparedLocalRun {
-    pub managed_restart: bool,
     pub run_id: RunId,
     pub delivery_run_id: RunId,
     pub submission: RunSubmission,
@@ -212,7 +211,6 @@ pub fn prepare_local_run(
     )?;
     let delivery_validator = take_delivery_validator(&mut native_environment, &workspace)?;
     Ok(PreparedLocalRun {
-        managed_restart: false,
         local_branch: if request.worktree.is_some()
             || !crate::native_v2_admission::delivery_capabilities(&submission.graph.root).is_empty()
         {
@@ -426,8 +424,8 @@ fn git_output(
 /// `storage` owns only provider session homes and controller state. No cleanup object is returned
 /// because the existing workspace and every mutation within it remain user-owned.
 ///
-/// Lane executables are checked first. The controller composes after any checkpoint restore and
-/// before admission, so this is the check a checkpoint resume gets, against the restored workspace.
+/// Lane executables are checked first. The controller composes after any file restore and before
+/// admission, so this is the check a restoring resume gets, against the restored workspace.
 pub fn build_local_process_candidate(
     request: LocalProcessCandidateRequest<'_>,
 ) -> Result<Arc<dyn NodeRunner>, LocalCompositionError> {

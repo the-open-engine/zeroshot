@@ -1,5 +1,5 @@
 use super::*;
-use super::super::lineage::{successor, suspended};
+use super::super::lineage::{rewind, rewind_fixture, successor, suspended};
 use std::collections::BTreeMap;
 
 /// The discovered archive always serves physical history. A hosted summary can exist
@@ -64,7 +64,10 @@ impl RunHistoryTransport for Archive {
     ) -> Result<RunHistoryResponse, RunHistoryTransportError> {
         let (status, body) = match request {
             RunHistoryRequest::List { after } => (200, self.list(after)),
-            RunHistoryRequest::Detail { ref id } | RunHistoryRequest::Page { ref id, .. } => {
+            RunHistoryRequest::Detail { ref id }
+            | RunHistoryRequest::PartDetail { ref id }
+            | RunHistoryRequest::TimelinePage { ref id, .. }
+            | RunHistoryRequest::Page { ref id, .. } => {
                 let row = self.rows.lock().assert_value().get(id).cloned();
                 match row {
                     None => (
@@ -129,7 +132,7 @@ async fn read(server: &LocalServer, path: &str) -> (StatusCode, Value) {
 }
 
 #[tokio::test]
-async fn queued_successor_is_one_run_with_readable_predecessor_history() {
+async fn queued_successor_waits_for_its_confirmed_history_boundary() {
     let (fixture, child) = suspended_with_child().await;
     let root = &fixture.id;
     let archive = Archive::from_fixture(&fixture).await;
@@ -149,35 +152,26 @@ async fn queued_successor_is_one_run_with_readable_predecessor_history() {
     assert_eq!(row["runId"], json!(root));
     assert_eq!(row["currentPartId"], json!(child));
     assert_eq!(row["phase"], "queued");
-    let mut reads = archive.list_reads.subscribe();
-    let (status, history) = read(&server, &format!("/{}/history", root.as_str())).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(history["events"].as_array().assert_value().len(), 3);
-    assert_eq!(history["nextCursor"], format!("{}@v2:0", child.as_str()));
-    assert_eq!(history["headCursor"], history["nextCursor"]);
-    assert_eq!(reads.try_recv().assert_value(), None);
-    assert!(matches!(
-        reads.try_recv(),
-        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
-    ));
-    let (status, exact) = read(
-        &server,
-        &format!("/{}?partId={}", child.as_str(), root.as_str()),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(exact["currentPartId"], json!(child));
-    assert_eq!(exact["parts"], json!([root, child]));
-    assert_eq!(exact["partView"], true);
-    assert_eq!(exact["phase"], "suspended");
-    for suffix in [
-        "".to_owned(),
-        format!("/events?after={}@v2:0", child.as_str()),
-    ] {
+    for suffix in ["", "/history", "/events"] {
         let (status, problem) = read(&server, &format!("/{}{suffix}", root.as_str())).await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(problem["code"], "history_pending");
     }
+    // A physical menu link cannot establish an unavailable queued rewind boundary. Once the
+    // execution is readable, ordinary continuation retains the predecessor's complete prefix.
+    let detail = fixture.service.physical_detail(&child).await.assert_value();
+    {
+        let mut rows = archive.rows.lock().assert_value();
+        let row = rows.get_mut(&child).assert_value();
+        row.phase = RunHistoryPhase::Finished;
+        row.history_available = true;
+        row.cursor = Some(detail.cursor);
+        row.terminal = detail.terminal.as_ref().map(Into::into);
+    }
+    let (status, history) = read(&server, &format!("/{}/history", root.as_str())).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(history["events"].as_array().assert_value().len(), 3);
+    assert_eq!(history["nextCursor"], format!("{}@v2:0", child.as_str()));
 }
 
 #[tokio::test]
@@ -268,7 +262,26 @@ async fn suspended_remote_follow_reuses_its_menu_page_and_reconnects_across_the_
 
 #[tokio::test]
 async fn remote_browser_requires_reciprocal_links_and_refuses_foreign_replay_positions() {
-    let (fixture, middle) = suspended_with_child().await;
+    let fixture = Fixture::new().await;
+    suspended(&fixture).await;
+    let middle = RunId::new(uuid::Uuid::now_v7().to_string());
+    let ledger = successor(&fixture, &middle).await;
+    ledger
+        .append(
+            &middle,
+            vec![
+                RunEvent::RunStarted,
+                RunEvent::Suspended {
+                    suspension: openengine_cluster_protocol::RunSuspension::Command {
+                        node: openengine_cluster_protocol::NodeName::new("worker").assert_value(),
+                        created_at: openengine_cluster_protocol::UnixTimestampMillis::new(15)
+                            .assert_value(),
+                    },
+                },
+            ],
+        )
+        .await
+        .assert_value();
     let root = &fixture.id;
     let last = finished_part(&fixture).await;
     let archive = Archive::from_fixture(&fixture).await;
@@ -341,4 +354,175 @@ async fn remote_browser_requires_reciprocal_links_and_refuses_foreign_replay_pos
     let (status, problem) = read(&server, &run).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(problem["code"], "history_unavailable");
+}
+
+/// A finished part that continues the fixture's run. Its continuation receipt names the given
+/// checkpoint and surviving history boundary and is recorded after the `earlier` events.
+async fn continued_part(
+    fixture: &Fixture,
+    earlier: Vec<RunEvent>,
+    checkpoint: Option<&str>,
+    history_through: Option<Cursor>,
+) -> RunId {
+    let id = RunId::new(uuid::Uuid::now_v7().to_string());
+    let ledger = successor(fixture, &id).await;
+    if !earlier.is_empty() {
+        ledger.append(&id, earlier).await.assert_value();
+    }
+    let checkpoint =
+        checkpoint.map(|name| openengine_cluster_protocol::CheckpointId::new(name).assert_value());
+    crate::v2_run_ledger::vectors::inherit(
+        &fixture.ledger,
+        &ledger,
+        (&fixture.id, &id),
+        (checkpoint, history_through),
+    )
+    .await
+    .assert_value();
+    ledger
+        .append(&id, vec![RunEvent::RunStarted, live::terminal()])
+        .await
+        .assert_value();
+    id
+}
+
+fn through(part: &RunId, cursor: &str) -> Cursor {
+    crate::native_v2_observability::lineage::part_cursor(part, &Cursor::new(cursor))
+}
+
+#[tokio::test]
+async fn remote_parts_follow_their_continuation_receipts_across_a_rewind() {
+    let (fixture, middle, prior, cut) = rewind_fixture().await;
+    let root = fixture.id.clone();
+    let run = format!("/{}", root.as_str());
+
+    // A plain continuation appends: both parts survive whole.
+    let appended = Archive::from_fixture(&fixture).await;
+    appended.handoff(&root, &middle);
+    let (status, before) = read(&appended.serve().await, &run).await;
+    assert_eq!(status, StatusCode::OK, "{before}");
+    assert_eq!(before["historyRevision"], 1);
+    assert_eq!(before["parts"], json!([root, middle]));
+    let head = fixture.service.physical_detail(&root).await.assert_value();
+    assert_eq!(
+        before["ledgerRanges"][0]["throughCursor"],
+        json!(head.cursor)
+    );
+
+    // A receipt with a boundary cuts the first part there and discards the middle part.
+    let current = rewind(&fixture, &middle, &prior, &cut).await;
+    let archive = Archive::from_fixture(&fixture).await;
+    archive.handoff(&root, &middle);
+    archive.handoff(&middle, &current);
+    let server = archive.serve().await;
+    let (status, after) = read(&server, &run).await;
+    assert_eq!(status, StatusCode::OK, "{after}");
+    assert_eq!(after["historyRevision"], 2);
+    assert_eq!(after["parts"], json!([root, current]));
+    let ranges = after["ledgerRanges"].as_array().assert_value();
+    assert_eq!(ranges.len(), 2, "{after}");
+    assert_eq!(ranges[0]["partId"], json!(root));
+    assert_eq!(ranges[0]["throughCursor"], json!(cut));
+    assert_eq!(ranges[1]["partId"], json!(current));
+    let (_, page) = read(&server, &format!("{run}/history")).await;
+    assert_eq!(page["partNextCursor"], json!(cut));
+    assert!(!page.to_string().contains("discarded original suffix"));
+    // The menu still groups all three executions under the original submission.
+    let rows = menu(&server).await;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0]["runId"], json!(root));
+    assert_eq!(rows[0]["currentPartId"], json!(current));
+    assert_eq!(rows[0]["partCount"], 3);
+}
+
+#[tokio::test]
+async fn a_continuation_receipt_beyond_a_parts_first_page_still_fixes_the_cut() {
+    let fixture = Fixture::new().await;
+    suspended(&fixture).await;
+    let root = fixture.id.clone();
+    // Engine lines recorded for a part before any node runs can fill its first page.
+    let earlier = (0..MAX_REPLAY_EVENTS)
+        .map(|index| RunEvent::SafeLog {
+            diagnostic: None,
+            execution: None,
+            timestamp: UnixTimestampMillis::new(index as u64 + 1).assert_value(),
+            stream: SafeLogStream::System,
+            line: SafeLogLine::new(format!("preparation line {index}")).assert_value(),
+        })
+        .collect();
+    let child = continued_part(
+        &fixture,
+        earlier,
+        Some("kept-entry"),
+        Some(through(&root, "v2:1")),
+    )
+    .await;
+    let archive = Archive::from_fixture(&fixture).await;
+    archive.handoff(&root, &child);
+    let (status, detail) = read(&archive.serve().await, &format!("/{}", root.as_str())).await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    assert_eq!(detail["historyRevision"], 2);
+    assert_eq!(detail["ledgerRanges"][0]["partId"], json!(root));
+    assert_eq!(detail["ledgerRanges"][0]["throughCursor"], "v2:1");
+}
+
+#[tokio::test]
+async fn remote_parts_without_an_exact_history_boundary_are_refused_not_guessed() {
+    // A failed run restarted by an engine that recorded no continuation receipt.
+    let restarted = Fixture::new().await;
+    restarted.start(1).await;
+    let failed = RunEvent::Terminal {
+        result: TerminalResult::Failed {
+            reason: openengine_cluster_protocol::EnumLabel::new("execution_failed").assert_value(),
+            context: None,
+        },
+    };
+    restarted
+        .ledger
+        .append(&restarted.id, vec![live::completed(&restarted, 1), failed])
+        .await
+        .assert_value();
+    let unrecorded = finished_part(&restarted).await;
+
+    // A checkpoint selection saved without the boundary it kept.
+    let legacy = Fixture::new().await;
+    suspended(&legacy).await;
+    let unbounded = continued_part(&legacy, Vec::new(), Some("legacy-point"), None).await;
+
+    // A boundary beyond the history that the first part has.
+    let outside = Fixture::new().await;
+    suspended(&outside).await;
+    let beyond = through(&outside.id, "v2:99");
+    let misplaced = continued_part(&outside, Vec::new(), Some("lost-point"), Some(beyond)).await;
+
+    for (fixture, child, status, code) in [
+        (
+            &restarted,
+            &unrecorded,
+            StatusCode::BAD_GATEWAY,
+            "history_incompatible",
+        ),
+        (
+            &legacy,
+            &unbounded,
+            StatusCode::BAD_GATEWAY,
+            "history_incompatible",
+        ),
+        (
+            &outside,
+            &misplaced,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "history_unavailable",
+        ),
+    ] {
+        let archive = Archive::from_fixture(fixture).await;
+        archive.handoff(&fixture.id, child);
+        let server = archive.serve().await;
+        for suffix in ["", "/history", "/events"] {
+            let path = format!("/{}{suffix}", fixture.id.as_str());
+            let (received, problem) = read(&server, &path).await;
+            assert_eq!(received, status, "{path}: {problem}");
+            assert_eq!(problem["code"], code, "{path}");
+        }
+    }
 }
