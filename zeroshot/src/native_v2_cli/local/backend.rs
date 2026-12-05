@@ -428,7 +428,11 @@ impl LocalCliBackend {
             self.retain_predecessor_delivery(&params.run_id, &recovery)
                 .await?;
         }
-        if checkpoint.is_none() {
+        // Graph selection alone keeps the files this check reads; only file restoration defers it.
+        if !checkpoint
+            .as_ref()
+            .is_some_and(|restore| restore.restore_workspace)
+        {
             // Remote I/O runs under the recovery claim only, outside the shared submission lock.
             crate::native_v2_local::check_forge_access(&prepared, &self.state_root)
                 .await

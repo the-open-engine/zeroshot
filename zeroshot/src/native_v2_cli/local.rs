@@ -477,10 +477,13 @@ impl LocalCliBackend {
         let (resumed_from, request_resolution) = continuation
             .map(|(run, resolution)| (Some(run), resolution))
             .unwrap_or_default();
-        // Checkpoint restoration and managed reconstruction replace this workspace under the
-        // controller's lease. Relative executables may exist only in the restored inputs, so the
-        // controller checks lanes and delivery when composing the restored run, before admission.
-        if checkpoint.is_none() {
+        // File restoration replaces this workspace under the controller's lease. Relative
+        // executables may exist only in the restored inputs, so the controller checks lanes and
+        // delivery when composing the restored run, before admission.
+        if !checkpoint
+            .as_ref()
+            .is_some_and(|restore| restore.restore_workspace)
+        {
             crate::native_v2_local::check_lane_executables(
                 &prepared.submission.runtime,
                 &prepared.native_environment,
