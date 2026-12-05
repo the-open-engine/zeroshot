@@ -83,7 +83,15 @@ type Execution = StoryStep & {
    * map position and outer rounds: each map item and each outer round counts its rounds afresh.
    * `item` names the map item the loop itself ran for; items of a map inside the loop are not it.
    */
-  round?: { loop: string; number: number; scope: string; place?: string; item?: string };
+  round?: {
+    loop: string;
+    number: number;
+    scope: string;
+    place?: string;
+    item?: string;
+    /** The round as a later part counts it, when the step's retry ran there. */
+    later?: { number: number; scope: string };
+  };
   /**
    * Innermost par or map whose members run side by side, keyed by its map position and pass;
    * `lane` is the member's item of that map.
@@ -218,10 +226,13 @@ function loopRounds(executions: Execution[]): Execution[] {
   const current = new Map<string, number>();
   for (const execution of executions) {
     if (!execution.round) continue;
-    const { loop, number, scope } = execution.round;
+    const { loop, number, scope, later } = execution.round;
     const round = Math.max(number, current.get(loop + scope) ?? 1);
     current.set(loop + scope, round);
     execution.round = { ...execution.round, number: round };
+    // A retry that ran in a later part holds that part's later work in its round as well.
+    if (later)
+      current.set(loop + later.scope, Math.max(later.number, current.get(loop + later.scope) ?? 1));
   }
   return executions;
 }
@@ -323,7 +334,8 @@ function collectAttempts(
   return [...executions.values()]
     .map((attempts): Execution => {
       // The step stays where its first attempt ran; how it stands is its newest part's last attempt.
-      const first = attempts[0];
+      // A copy carried over from a part that is not on view is not where it ran.
+      const first = attempts.find((attempt) => !attempt.imported) ?? attempts[0];
       const newest = attempts.filter((attempt) => attempt.partId === attempts.at(-1)!.partId);
       const latest = newest.reduce((a, b) => (b.attempt >= a.attempt ? b : a));
       const ancestors = pathTo(document.graph.root, latest.node).slice(0, -1);
@@ -348,6 +360,9 @@ function collectAttempts(
         round: loop && {
           ...recordedRound(ancestors, loop, first, controls)!,
           item: loopItem(document, ancestors, loop, first),
+          ...(latest.partId !== first.partId
+            ? { later: recordedRound(ancestors, loop, latest, controls) }
+            : {}),
         },
         together: concurrent && {
           // One pass over the group, as recorded; a member's own visit count stands in without one.

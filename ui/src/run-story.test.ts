@@ -1079,10 +1079,24 @@ test('a step the next part runs from its first attempt is a step of its own', ()
   assert.deepEqual(outcome.facts.slice(0, 2), ['2 steps', '1 failed']);
 });
 
+/** The rounds of a story with the steps in each, as a reader sees them. */
+const roundsOf = (entries: ReturnType<typeof projectStory>) =>
+  frameSections(entries)
+    .filter((section) => section.round)
+    .map((section) => [
+      section.round!.round,
+      section.work
+        .flatMap((entry) => entry.steps)
+        .map(
+          (step) => `${step.label} ${step.attempts.map((attempt) => attempt.attempt).join(',')}`
+        ),
+    ]);
+
 test('a retry in a later part stays in the round its step started in', () => {
-  const doc = document(seq('run', loop('rounds', step('lint'), step('build'))));
+  const doc = document(seq('run', loop('rounds', step('lint'), step('build'), step('deploy'))));
   const lint = ['1', '3'].map((execution) => ref('lint', execution, 'lint'));
   const [one, two, again] = ['2', '4', '5'].map((execution) => ref('build', execution, 'build'));
+  const deploy = ref('deploy', '6', 'deploy');
   const history = [
     ...inPart(
       'first',
@@ -1105,23 +1119,58 @@ test('a retry in a later part stays in the round its step started in', () => {
       carried(two, 1, crash),
       continued('first'),
       start(again, 2),
-      complete(again)
+      complete(again),
+      start(deploy),
+      complete(deploy)
     ),
   ];
   const { invocations, handoffs } = projectHistory(doc, history, history.length - 1);
-  const rounds = frameSections(projectStory(doc, invocations, handoffs))
-    .filter((section) => section.round)
-    .map((section) => [
-      section.round!.round,
-      section.work
-        .flatMap((entry) => entry.steps)
-        .map(
-          (step) => `${step.label} ${step.attempts.map((attempt) => attempt.attempt).join(',')}`
-        ),
-    ]);
   // The retried build stays beside the lint of its round, not in a second round 2 of its own.
-  assert.deepEqual(rounds, [
+  // What the next part runs after the retry is in that round too, although it ran for the first
+  // time: without the engine's numbering, the retry is what says how far the loop had come.
+  assert.deepEqual(roundsOf(projectStory(doc, invocations, handoffs)), [
     [1, ['Lint 1', 'Build 1']],
     [2, ['Lint 1', 'Build 1,2']],
+    [2, ['Deploy 1']],
+  ]);
+});
+
+test('a part read on its own keeps a retried step with the work that part did', () => {
+  const doc = document(seq('run', loop('rounds', step('lint'), step('build'), step('deploy'))));
+  const lint = ref('lint', '1', 'lint');
+  const [crashed, again] = ['2', '3'].map((execution) => ref('build', execution, 'build'));
+  const deploy = ref('deploy', '4', 'deploy');
+  // Only the part that continued the run is on view. What it took over is there as copies, which
+  // come before the part's own record of its rounds.
+  const history = inPart(
+    'next',
+    0,
+    carried(lint, 1, { status: 'verified' }),
+    carried(crashed, 1, crash),
+    continued('first'),
+    start(again, 2),
+    complete(again),
+    start(deploy),
+    complete(deploy)
+  );
+  const control = [
+    {
+      partId: 'next',
+      cursor: 'next@v2:3',
+      node: 'rounds_body',
+      mapIndices: [],
+      visitId: JSON.stringify(['rounds_body', [], [2]]),
+      state: 'entered' as const,
+    },
+  ];
+  const { invocations, handoffs, allControls } = projectHistory(
+    doc,
+    history,
+    history.length - 1,
+    control
+  );
+  assert.deepEqual(roundsOf(projectStory(doc, invocations, handoffs, undefined, allControls)), [
+    [1, ['Lint 1']],
+    [2, ['Build 1,2', 'Deploy 1']],
   ]);
 });
