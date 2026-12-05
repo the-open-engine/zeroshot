@@ -18,6 +18,7 @@ import {
   transcriptSummary,
   valueMatches,
   workspaceRoots,
+  worthSearching,
   type LogLine,
   type ToolItem,
 } from './transcript-model';
@@ -131,6 +132,27 @@ test('a search looks through everything recorded, bookkeeping and tool results i
   assert.equal(logMatches(codex, 'discount'), 3);
   assert.equal(logMatches(codex, '  '), 0);
   assert.equal(logMatches(codex, 'no such words'), 0);
+});
+
+test('a transcript offers its search once it holds more than a glance takes in', () => {
+  const brief = transcriptItems(lines(['output', 'Done.'], ['error', 'One test failed.']));
+  assert.equal(worthSearching(brief), false);
+  // A single entry can be a whole report, and a call with a long result is one entry too.
+  const report = transcriptItems(lines(['output', 'The discount is applied twice. '.repeat(50)]));
+  assert.equal(report.length, 1);
+  assert.equal(worthSearching(report), true);
+  const call = transcriptItems(
+    lines(
+      ['system', 'Claude tool call: Bash id=t1 status=running\n{"command":"npm test"}'],
+      [
+        'system',
+        `Claude tool completed: Bash id=t1 status=completed\n${'ok 1 - passes\n'.repeat(120)}`,
+      ]
+    )
+  );
+  assert.equal(call.length, 1);
+  assert.equal(worthSearching(call), true);
+  assert.equal(worthSearching(transcriptItems(codex)), true);
 });
 
 test('a step is searched in what it was given, printed and returned, a repeated result once', () => {

@@ -24,6 +24,7 @@ import {
   shownInput,
   toolOutcome,
   workspaceRoots,
+  worthSearching,
   type ToolItem,
   type TranscriptFilter,
   type TranscriptItem,
@@ -80,6 +81,7 @@ export function Transcript({
   const scrollBox = useRef<HTMLDivElement>(null);
   const items = useMemo(() => readTranscript(logs), [logs]);
   const roots = useMemo(() => workspaceRoots(items), [items]);
+  const long = useMemo(() => worthSearching(items, roots), [items, roots]);
   const counts = useMemo(
     () => ({
       messages: items.filter((item) => item.kind === 'message').length,
@@ -123,7 +125,7 @@ export function Transcript({
   const rewind = () =>
     setWindow((current) => ({ ...current, start: 0, count: TRANSCRIPT_PAGE_SIZE }));
   const searching = query.trim().length > 0;
-  const searchable = items.length > 3 || searching;
+  const searchable = searching || long;
   const filters = FILTERS.filter(
     (entry) => entry.id === 'all' || counts[entry.id as 'messages' | 'actions' | 'problems'] > 0
   );

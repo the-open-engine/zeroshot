@@ -433,6 +433,17 @@ export function itemText(item: TranscriptItem, roots: readonly string[] = []): s
   return [headline(subject), ...command, ...shown, item.output ?? ''].join('\n');
 }
 
+/** Up to this many entries holding at most this much text are read at a glance, not searched. */
+const GLANCE_ENTRIES = 3;
+const GLANCE_TEXT = 1200;
+
+/** Whether a transcript holds more than a glance takes in: many entries, or a few long ones. */
+export function worthSearching(items: readonly TranscriptItem[], roots: readonly string[] = []) {
+  if (items.length > GLANCE_ENTRIES) return true;
+  let length = 0;
+  return items.some((item) => (length += itemText(item, roots).length) > GLANCE_TEXT);
+}
+
 /** A call's subject as its headline shows it: the first line, cut short. */
 export function headline(subject: string) {
   const line = subject.split('\n', 1)[0];
