@@ -66,18 +66,7 @@ async fn supported_versions_precede_writes_and_are_cached_with_installation_pref
         };
         let version_path = format!("/{suffix}{route}");
         let server = tokio::spawn(http_fixture::serve(listener, move |request| {
-            assert_eq!(
-                request.headers[if provider == "source.gitlab" {
-                    "private-token"
-                } else {
-                    "authorization"
-                }],
-                if provider == "source.gitlab" {
-                    "fixture-token"
-                } else {
-                    "Bearer fixture-token"
-                }
-            );
+            assert_eq!(request.headers["authorization"], "Bearer fixture-token");
             received
                 .lock()
                 .unwrap()

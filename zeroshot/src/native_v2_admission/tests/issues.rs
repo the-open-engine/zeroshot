@@ -210,6 +210,26 @@ fn uniform_agent_connections_do_not_replace_issue_forge_connections() {
 }
 
 #[tokio::test]
+async fn a_source_without_a_remote_files_on_github_com() {
+    for (destination, accepted) in [
+        (None, true),
+        (Some("https://github.com/acme/roadmap"), true),
+        (Some("https://forge.example/acme/roadmap"), false),
+    ] {
+        let mut runtime = runtime(&["issues"]);
+        if let Some(NodeRuntimeBinding::IssueDelivery { destinations, .. }) =
+            runtime.nodes_mut().get_mut(&named("issues"))
+        {
+            *destinations = destination.map(|url| vec![url.to_owned()]);
+        }
+        let graph = issue_graph(vec![issue_node("issues"), succeed("done")]);
+        let mut submission = issue_submission(graph, runtime);
+        submission.source.as_mut().unwrap().remote = None;
+        assert_eq!(NativeV2Admission.admit(submission).await.is_ok(), accepted);
+    }
+}
+
+#[tokio::test]
 async fn gitlab_route_words_are_admitted_as_repository_and_subgroup_names() {
     for repository in [
         "acme/issues",

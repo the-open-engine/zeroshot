@@ -166,12 +166,9 @@ impl IssueApi {
             .client
             .request(method, url)
             .header("User-Agent", "zeroshot")
-            .header("Accept", "application/json");
-        request = if self.gitlab() {
-            request.header("PRIVATE-TOKEN", token)
-        } else {
-            request.bearer_auth(token)
-        };
+            .header("Accept", "application/json")
+            // Not PRIVATE-TOKEN: credential proxies substitute only standard auth headers.
+            .bearer_auth(token);
         if let Some(body) = body {
             request = request.json(&body);
         }
