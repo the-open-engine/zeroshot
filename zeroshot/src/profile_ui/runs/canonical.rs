@@ -129,8 +129,8 @@ pub(super) async fn events(
     let first = read_page(&remote, id.clone(), after).await?;
     let revision = first["historyRevision"].clone();
     let feed = stream::unfold(
-        (Some(first), remote, id, None, false),
-        move |(first, remote, id, after, done)| {
+        (Some(first), remote, id, None, None, false),
+        move |(first, remote, id, after, mut sent, done)| {
             let revision = revision.clone();
             async move {
                 if done {
@@ -139,11 +139,11 @@ pub(super) async fn events(
                 let result = if let Some(first) = first {
                     Ok(first)
                 } else {
-                    tokio::time::sleep(LIVE_POLL_INTERVAL).await;
-                    next_page(&remote, &id, after, &revision).await
+                    next_change(&remote, (&id, after), &mut sent, &revision).await
                 };
                 let (event, next, done) = feed_event(result);
-                Some((Ok::<_, Infallible>(event), (None, remote, id, next, done)))
+                let state = (None, remote, id, next, sent, done);
+                Some((Ok::<_, Infallible>(event), state))
             }
         },
     )
@@ -164,18 +164,42 @@ fn feed_event(result: Result<Value, ApiError>) -> (Event, Option<Cursor>, bool) 
     event.unwrap_or_else(|error| (history_error_event(error), None, true))
 }
 
+/// Polls until the run differs from what the browser was last sent. A definition and a page
+/// that both equal the last ones sent hold nothing new at this position, so they are not sent
+/// again and the wait before the next poll doubles, as for other remote runs.
+async fn next_change(
+    remote: &RemoteRunHistory,
+    position: (&RunId, Option<Cursor>),
+    sent: &mut Option<(Value, Value)>,
+    revision: &Value,
+) -> Result<Value, ApiError> {
+    let (id, after) = position;
+    let mut wait = LIVE_POLL_INTERVAL;
+    loop {
+        tokio::time::sleep(wait).await;
+        let polled = next_page(remote, id, after.clone(), revision).await?;
+        if sent.as_ref() != Some(&polled) {
+            let page = polled.1.clone();
+            *sent = Some(polled);
+            return Ok(page);
+        }
+        wait = wait.saturating_mul(2).min(REMOTE_LIVE_POLL_MAX_INTERVAL);
+    }
+}
+
+/// The run's definition and its page after `after`, both at the feed's history revision.
 async fn next_page(
     remote: &RemoteRunHistory,
     id: &RunId,
     after: Option<Cursor>,
     revision: &Value,
-) -> Result<Value, ApiError> {
+) -> Result<(Value, Value), ApiError> {
     let detail = read_definition(remote, id).await?;
     require_revision(&detail, revision)?;
     match read_page(remote, id.clone(), after).await {
         Ok(value) => {
             require_revision(&value, revision)?;
-            Ok(value)
+            Ok((detail, value))
         }
         Err(error) => {
             // Rewind can commit between the detail read and cursor validation.

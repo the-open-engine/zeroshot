@@ -736,11 +736,7 @@ fn history_error_event(error: ApiError) -> Event {
             .data(json!({"historyRevision":error.message.parse::<u64>().ok()}).to_string());
     }
     Event::default()
-        .event(if error.code == "history_revision" {
-            "history_revision"
-        } else {
-            "history_error"
-        })
+        .event("history_error")
         .data(json!({"code":error.code,"message":error.message}).to_string())
 }
 
