@@ -182,5 +182,22 @@ test('inside a group an earlier step is readable once a decision ends the run on
   };
   assert.equal(staged(failed('aside')), 'map');
   assert.equal(staged({ kind: 'any', guards: [failed('aside'), failed('drafter')] }), undefined);
+  // A decision's result exists once the step on the path it took has not failed: a check on
+  // every path's step handles it, as the one the editor writes after a decision does.
+  const routed = (when: unknown) => {
+    check(when);
+    body.children = [
+      {
+        kind: 'choice',
+        name: 'route',
+        branches: [{ when: failed('nobody'), node: drafter }],
+        otherwise: aside,
+      } as unknown as GraphNode,
+      (body.children as GraphNode[])[1],
+    ];
+    return unavailableSource(document, sender, { ...reply, node: 'route' });
+  };
+  assert.equal(routed({ kind: 'any', guards: [failed('aside'), failed('drafter')] }), undefined);
+  assert.equal(routed(failed('drafter')), 'map');
   assert.equal(check(failed('drafter'), { kind: 'seq', name: 'first', children: [] }), 'map');
 });

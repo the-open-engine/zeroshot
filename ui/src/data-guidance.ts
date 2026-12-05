@@ -68,9 +68,18 @@ export function unavailableSource(
     .reverse()
     .find((ancestor) => ancestor.kind === 'map' || ancestor.kind === 'par');
   if (!group) return undefined;
+  // What can fail before the value exists: the step itself, or every step inside a decision or
+  // a group whose result this is. A check on a neighbour says nothing about them.
+  const steps = allNodes(from.at(-1)!)
+    .filter(executable)
+    .map((node) => node.name);
   const handled = to.slice(shared).some((node) => {
     const first = node.kind === 'choice' && Array.isArray(node.branches) && node.branches[0];
-    return first?.node?.kind === 'fail' && testsFailure(first.when, source.node);
+    return (
+      first?.node?.kind === 'fail' &&
+      steps.length > 0 &&
+      steps.every((step) => testsFailure(first.when, step))
+    );
   });
   return handled ? undefined : (group.kind as 'map' | 'par');
 }
