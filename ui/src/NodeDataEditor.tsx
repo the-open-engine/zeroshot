@@ -69,29 +69,14 @@ export function NodeDataEditor({
   selectNode: (name: string) => void;
 }) {
   const authoring = useAuthoring();
-  const [profileOutputs, setProfileOutputs] = useState<Document['profileOutputs']>();
-  useEffect(() => {
-    const controller = new AbortController();
-    setProfileOutputs(undefined);
-    if (allNodes(document.graph.root).some((node) => node.kind === 'profile')) {
-      authoring
-        .profileOutputs?.(document, controller.signal)
-        .then((outputs) => {
-          if (!controller.signal.aborted) setProfileOutputs(outputs);
-        })
-        .catch((cause) => {
-          if (!controller.signal.aborted) setError((cause as Error).message);
-        });
-    }
-    return () => controller.abort();
-  }, [document.graph, document.runtime, authoring]);
+  const [busy, setBusy] = useState(false),
+    [error, setError] = useState('');
+  const profileOutputs = useProfileOutputs(document, setError);
   const dataDocument = { ...document, profileOutputs };
   const root = node.name === document.graph.root.name;
   const fixed =
     isDeliveryKind(document.runtime.nodes[node.name]?.kind) ||
     document.runtime.nodes[node.name]?.kind === 'request';
-  const [busy, setBusy] = useState(false),
-    [error, setError] = useState('');
   usePendingText(busy);
   const current = useRef(document),
     mounted = useRef(true),
@@ -238,23 +223,11 @@ export function NodeDataEditor({
           />
         )}
         {node.kind === 'profile' && (
-          <DataSection
-            title="Outputs"
+          <SavedProfileOutputs
+            outputs={outputs}
+            answered={Boolean(profileOutputs)}
             raw={() => openJson(node.name)}
-            hint={
-              // Nothing is said while the host has not answered.
-              profileOutputs &&
-              (outputs.length
-                ? 'What later steps can read of the saved profile’s result. Pick one as the source of a later step’s input.'
-                : 'The saved profile returns nothing later steps can read. They see the files it changed.')
-            }
-          >
-            {outputs.map((field) => (
-              <span key={JSON.stringify(field.path)}>
-                {field.name} · {typeSummary(field.type)}
-              </span>
-            ))}
-          </DataSection>
+          />
         )}
         {executable(node) && (
           <DataSection
@@ -361,6 +334,53 @@ export function NodeDataEditor({
         </p>
       )}
     </div>
+  );
+}
+
+/** What the host resolved of the saved profiles this draft calls; unset until it answered. */
+function useProfileOutputs(document: Document, refuse: (message: string) => void) {
+  const authoring = useAuthoring();
+  const [profileOutputs, setProfileOutputs] = useState<Document['profileOutputs']>();
+  useEffect(() => {
+    const controller = new AbortController();
+    setProfileOutputs(undefined);
+    if (allNodes(document.graph.root).some((node) => node.kind === 'profile')) {
+      authoring
+        .profileOutputs?.(document, controller.signal)
+        .then((outputs) => {
+          if (!controller.signal.aborted) setProfileOutputs(outputs);
+        })
+        .catch((cause) => {
+          if (!controller.signal.aborted) refuse((cause as Error).message);
+        });
+    }
+    return () => controller.abort();
+  }, [document.graph, document.runtime, authoring]);
+  return profileOutputs;
+}
+
+/** A saved-profile step's results are the saved profile's own: they are listed, not edited. */
+function SavedProfileOutputs({
+  outputs,
+  answered,
+  raw,
+}: {
+  outputs: NodeOutputField[];
+  /** Nothing is said about the list while the host has not answered. */
+  answered: boolean;
+  raw: () => void;
+}) {
+  const hint = outputs.length
+    ? 'What later steps can read of the saved profile’s result. Pick one as the source of a later step’s input.'
+    : 'The saved profile returns nothing later steps can read. They see the files it changed.';
+  return (
+    <DataSection title="Outputs" raw={raw} hint={answered ? hint : undefined}>
+      {outputs.map((field) => (
+        <span key={JSON.stringify(field.path)}>
+          {field.name} · {typeSummary(field.type)}
+        </span>
+      ))}
+    </DataSection>
   );
 }
 

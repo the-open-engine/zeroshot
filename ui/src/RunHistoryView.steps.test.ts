@@ -625,6 +625,44 @@ test('an earlier attempt selected in Graph opens its grouped Steps row and stays
   });
 });
 
+async function searchRun(container: HTMLElement, words: string) {
+  const field = container.querySelector<HTMLInputElement>('input[aria-label="Search this run"]');
+  assert.ok(field);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(
+      field,
+      words
+    );
+    field.dispatchEvent(new window.Event('input', { bubbles: true }));
+  });
+}
+
+test('a search that only an earlier attempt holds opens that attempt, and the reader can still pick another', async (t) => {
+  await withRetriedSteps(t, async ({ container }) => {
+    await openReview(container);
+    const detail = () => container.querySelector('.story-step.open .step-detail')!.textContent!;
+    assert.match(detail(), /Second transcript/, 'a retried step opens on its latest attempt');
+    await searchRun(container, 'First transcript');
+    assert.match(container.querySelector('button.story-step-head')!.textContent!, /1 match/);
+    assertFirstAttempt(container);
+    const selector = container.querySelector<HTMLSelectElement>('select[aria-label="Attempt"]');
+    assert.ok(selector);
+    assert.equal(selector.value, 'attempt-17');
+    // The words stay; the reader looks at the attempt without them.
+    await act(async () => {
+      selector.value = 'attempt-91';
+      selector.dispatchEvent(new window.Event('change', { bubbles: true }));
+    });
+    assert.match(detail(), /Second input/);
+    assert.match(detail(), /Nothing in this transcript matches “First transcript”/);
+    assert.doesNotMatch(detail(), /First input/);
+    // Words that both attempts hold leave the chosen attempt alone.
+    await searchRun(container, 'transcript');
+    assert.match(container.querySelector('button.story-step-head')!.textContent!, /2 matches/);
+    assert.match(detail(), /Second transcript/);
+  });
+});
+
 test('a live retry keeps the existing row open with its selected attempt and keeps following', async (t) => {
   await withRetriedSteps(
     t,

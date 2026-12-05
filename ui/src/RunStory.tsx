@@ -72,24 +72,30 @@ export function RunStory({
     () => projectStory(run.document, run.invocations, run.handoffs, run.clock.at, run.controls),
     [run.document, run.invocations, run.handoffs, run.clock.at, run.controls]
   );
-  const rowForAttempt = useMemo(
+  const stepForAttempt = useMemo(
     () =>
       new Map(
         entries.flatMap((entry) =>
           entry.kind === 'work'
             ? entry.steps.flatMap((step) =>
-                step.attempts.map((attempt) => [attempt.id, step.invocation] as const)
+                step.attempts.map((attempt) => [attempt.id, step] as const)
               )
             : []
         )
       ),
     [entries]
   );
+  const rowForAttempt = { get: (attempt: string) => stepForAttempt.get(attempt)?.invocation };
   const sections = useMemo(() => frameSections(entries), [entries]);
   // One search for the whole run: every row says how often the words occur in its record, which
   // is what it was given, what it printed and what it returned.
   const [search, setSearch] = useState('');
-  const { hits, matchingAttempt } = useRunMatches(entries, run, search);
+  const { hits, matchingAttempt, matched } = useRunMatches(entries, run, search);
+  useSearchedAttempt(search, stepForAttempt.get(execution), execution, {
+    latest: matchingAttempt,
+    matched,
+    select,
+  });
   const searching = search.trim().length > 0;
   const inPlace = useOpenSteps(rowForAttempt.get(execution) ?? '');
   // With room beside the list, one record at a time opens there and the list keeps its place.
@@ -410,7 +416,8 @@ function useRunMatches(entries: readonly StoryEntry[], run: RunContext, search: 
   return useMemo(() => {
     const hits = new Map<string, number>();
     const matchingAttempt = new Map<string, string>();
-    if (!search.trim()) return { hits, matchingAttempt };
+    const matched = new Set<string>();
+    if (!search.trim()) return { hits, matchingAttempt, matched };
     for (const entry of entries)
       if (entry.kind === 'work')
         for (const step of entry.steps) {
@@ -419,14 +426,38 @@ function useRunMatches(entries: readonly StoryEntry[], run: RunContext, search: 
             const count = attemptMatches(attempt, search);
             total += count;
             if (count) matchingAttempt.set(step.invocation, attempt.id);
+            if (count) matched.add(attempt.id);
           }
           hits.set(step.invocation, total);
         }
     hits.set(START, logMatches(run.systemLogs, search) + valueMatches(run.input, search));
     if (run.terminal?.status === 'succeeded')
       hits.set(END, valueMatches(run.terminal.output, search));
-    return { hits, matchingAttempt };
+    return { hits, matchingAttempt, matched };
   }, [entries, run.systemLogs, run.input, run.terminal, search]);
+}
+
+/**
+ * A row counts the words in every attempt of its step, so its open record has to show an attempt
+ * they occur in. New words move the selected attempt to the latest one that holds them when the
+ * selected one does not. Only a change of the words does: the reader can still pick any attempt
+ * while searching.
+ */
+function useSearchedAttempt(
+  search: string,
+  step: StoryStep | undefined,
+  execution: string,
+  found: {
+    latest: ReadonlyMap<string, string>;
+    matched: ReadonlySet<string>;
+    select: (target: Target) => void;
+  }
+) {
+  useEffect(() => {
+    const latest = step && found.latest.get(step.invocation);
+    if (latest && !found.matched.has(execution))
+      found.select({ node: step.node, invocation: latest });
+  }, [search]);
 }
 
 /** The run's end: why it failed, with the recorded evidence, or what it returned. */
