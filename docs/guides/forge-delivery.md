@@ -391,7 +391,8 @@ issues on the run's source forge. It uses no agent or model. Bind it with:
 ```
 
 `destinations` defaults to the source repository; an explicit empty list permits no destination.
-All destinations must be repository URLs on `source.remote.forge`'s provider and web base.
+All destinations must be repository URLs on the source forge's provider and web base; a source
+without a remote is on GitHub.com.
 GitHub Enterprise, GitLab subgroups and HTTPS instances installed under a path prefix are supported.
 GitLab namespace and project names such as `issues` or `commit` are accepted; `/-/` separates
 project routes from repository paths.

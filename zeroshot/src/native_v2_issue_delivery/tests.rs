@@ -325,14 +325,7 @@ async fn fixture(provider: &'static str, store: Arc<dyn IssuePublicationStore>) 
             serde_json::from_slice(&request.body).unwrap()
         };
         let path = request.uri.path().to_owned();
-        let token = request
-            .headers
-            .get("authorization")
-            .or_else(|| request.headers.get("private-token"))
-            .unwrap()
-            .to_str()
-            .unwrap();
-        assert!(token.ends_with("fixture-token"));
+        assert_eq!(request.headers["authorization"], "Bearer fixture-token");
         retained
             .lock()
             .unwrap()
