@@ -421,7 +421,8 @@ impl LocalCliBackend {
         let (checkpoint, restore) = self
             .checkpoint_selection(&params, &recovery, discard_workspace_changes)?
             .unzip();
-        self.validate_checkpoint_history(&params.run_id, checkpoint.as_ref())
+        let interrupted = recovery.pending_restore.is_some();
+        self.validate_checkpoint_history(&params.run_id, checkpoint.as_ref(), interrupted)
             .await?;
         let prepared = self.prepare_successor(&params, &recovery).await?;
         if params.runtime.is_some() {
@@ -1366,7 +1367,7 @@ fn reject_suspended_selection(
         }
         if from.is_some() || discard {
             return Err(local_message(
-                "suspended runs accept only default resume without --discard-workspace-changes",
+                "a suspended run continues with plain resume or rewinds with --restart or --from-checkpoint; --discard-workspace-changes needs a rewind",
             ));
         }
         if let Some(due) = suspension.due_at()

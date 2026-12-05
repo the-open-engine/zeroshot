@@ -1,3 +1,6 @@
+// Retaining a workspace allocates a capsule, and hosted worker containment exists only on Linux.
+#![cfg(target_os = "linux")]
+
 use super::*;
 use crate::native_v2_platform::RetainedWorkspaceReservation;
 fn read_recovery(path: &Path) -> Option<HostedRecoveryDocument> {
@@ -96,6 +99,64 @@ async fn interrupted_retained_restore_requires_the_same_pinned_restore_after_res
         "reconciliation must not restore the predecessor's cleared marker"
     );
     assert_keep_after_repair(&fixture, &retry).await;
+}
+
+#[tokio::test]
+async fn root_file_discard_without_a_prepared_root_is_refused_before_the_workspace_is_claimed() {
+    let fixture = CheckoutFixture::new("").await;
+    let workspace = fixture.retain_untracked_workspace().await;
+    // A run retained by a release that did not capture the prepared root has no root snapshot.
+    fs::remove_file(checkpoint_directory(fixture.root.path(), &fixture.run_id).join("root.json"))
+        .assert_value();
+    let successor = RunId::new("root-discard");
+    assert!(
+        fixture
+            .allocator
+            .reserve_retained_workspace(RetainedWorkspaceReservation {
+                source_run_id: &fixture.run_id,
+                run_id: &successor,
+                selection: &CheckpointRestoreSelection::Latest,
+                restore_workspace: true,
+            })
+            .await
+            .is_err()
+    );
+    let mut request = fixture.retained_request(
+        &fixture.run_id,
+        &successor,
+        CheckpointRestoreSelection::Latest,
+    );
+    request.restore_workspace = true;
+    assert!(
+        fixture
+            .allocator
+            .allocate_from_retained(request)
+            .await
+            .is_err()
+    );
+    let recovery = fixture.allocator.workspace_recovery(&fixture.run_id).await;
+    assert!(
+        recovery.recoverable,
+        "the refusal must not claim the source"
+    );
+    assert!(recovery.successor_run_id.is_none());
+    assert_eq!(
+        fs::read_to_string(workspace.join("untracked.txt")).assert_value(),
+        "resume me\n"
+    );
+    assert!(!fixture.allocator.run_path(&successor).exists());
+    // Keeping the current files installs no snapshot and stays available.
+    fixture
+        .allocator
+        .reserve_retained_workspace(RetainedWorkspaceReservation {
+            source_run_id: &fixture.run_id,
+            run_id: &successor,
+            selection: &CheckpointRestoreSelection::Latest,
+            restore_workspace: false,
+        })
+        .await
+        .assert_value();
+    fixture.assert_claimed_by(&successor).await;
 }
 
 async fn interrupted_restore() -> (CheckoutFixture, RunId, std::ffi::OsString) {

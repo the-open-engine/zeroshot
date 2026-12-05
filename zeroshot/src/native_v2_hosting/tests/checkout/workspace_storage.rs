@@ -275,6 +275,33 @@ async fn external_checkpoint_opt_out_preserves_metadata_without_creating_snapsho
     }
 }
 
+// Capsule allocation transfers hosted workspace ownership through the Linux boundary.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_point_without_a_history_boundary_is_refused_with_the_restart_it_leaves() {
+    let fixture = CheckoutFixture::new("").await;
+    let capsule = fixture.allocate().await.assert_value();
+    // `enter` records no cursor, the shape that earlier releases saved.
+    capture_checkpoint(&capsule).await;
+    let listed = fixture.checkpoints(&fixture.run_id).await;
+    let error = fixture
+        .allocator
+        .checkpoint_history_through(&fixture.run_id, &listed.checkpoints[0].checkpoint_id)
+        .await
+        .assert_error();
+    assert!(error.lacks_history_boundary(), "{error}");
+    let message = error.to_string();
+    assert!(
+        message.contains("earlier Zeroshot version") && message.contains("--restart"),
+        "{message}"
+    );
+    capsule
+        .cleanup
+        .destroy_or_confirm_absent(RunRuntimeExit::Completed)
+        .await
+        .assert_value();
+}
+
 #[tokio::test]
 async fn external_workspace_restore_precedes_dispatch_and_preserves_delivery_lineage() {
     let fixture = CheckoutFixture::with_workspace_storage(

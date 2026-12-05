@@ -1,6 +1,45 @@
 //! Resolve only snapshots in the retained run's existing checkpoint repository.
 use super::*;
 
+/// Recovery data that this run never recorded. Earlier releases saved checkpoints without an
+/// exact history boundary and kept no prepared root. Such points stay listed and retained as
+/// before, but the missing data is never inferred: these refusals name the restart at the
+/// original graph entry, which needs neither.
+#[derive(Clone, Copy, Debug, Eq, Error, PartialEq)]
+enum Unrecorded {
+    #[error(
+        "checkpoint was saved by an earlier Zeroshot version, which recorded no exact history boundary; restart the run with --restart"
+    )]
+    HistoryBoundary,
+    #[error(
+        "the run has no saved copy of its original prepared files; restart it with --restart alone to keep the current files"
+    )]
+    PreparedRoot,
+}
+
+impl From<Unrecorded> for CheckpointError {
+    fn from(missing: Unrecorded) -> Self {
+        std::io::Error::new(std::io::ErrorKind::InvalidData, missing).into()
+    }
+}
+
+impl CheckpointError {
+    fn unrecorded(&self) -> Option<Unrecorded> {
+        self.0.get_ref()?.downcast_ref().copied()
+    }
+
+    /// The selected point has no exact history boundary, so no run can continue from it.
+    pub(crate) fn lacks_history_boundary(&self) -> bool {
+        self.unrecorded() == Some(Unrecorded::HistoryBoundary)
+    }
+
+    /// No catalog in the lineage holds the prepared root that a file discard at the graph
+    /// entry installs.
+    pub(crate) fn lacks_prepared_root(&self) -> bool {
+        self.unrecorded() == Some(Unrecorded::PreparedRoot)
+    }
+}
+
 pub(crate) fn resolve_restore(
     mut restore: CheckpointRestore,
     repository: &Path,
@@ -18,7 +57,10 @@ pub(crate) fn resolve_restore(
             found = Some(directory);
         }
     }
-    restore.directory = found.ok_or_else(|| catalog::invalid("checkpoint is unavailable"))?;
+    restore.directory = found.ok_or_else(|| match restore.selection {
+        CheckpointRestoreSelection::Root => Unrecorded::PreparedRoot.into(),
+        _ => catalog::invalid("checkpoint is unavailable"),
+    })?;
     Ok(restore)
 }
 
@@ -40,7 +82,7 @@ pub(crate) fn checkpoint_history_through(
     };
     catalog::point(&restore.directory, checkpoint_id)?
         .history_through
-        .ok_or_else(|| catalog::invalid("checkpoint has no exact history boundary"))
+        .ok_or_else(|| Unrecorded::HistoryBoundary.into())
 }
 
 pub(crate) fn surviving_checkpoints(

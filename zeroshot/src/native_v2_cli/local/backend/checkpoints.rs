@@ -83,6 +83,48 @@ pub(super) fn restore_command(run_id: &RunId, selection: &CheckpointRestoreSelec
     )
 }
 
+/// A point saved without an exact history boundary stays listed, but its cut is never inferred.
+/// The refusal says why and names the recovery that needs no boundary. While an interrupted
+/// restore of that point is pending, every other selection is fenced, so the only way on is the
+/// version that started the restore; naming the restart there would send the reader in a circle.
+fn earlier_version_refusal(
+    run_id: &RunId,
+    restore: &CheckpointRestore,
+    error: crate::native_v2_supervisor::checkpoints::CheckpointError,
+    interrupted: bool,
+) -> NativeV2CliError {
+    match restore.selection.checkpoint_id() {
+        Some(checkpoint) if error.lacks_history_boundary() && interrupted => {
+            NativeV2CliError::Usage(format!(
+                "an interrupted file restore of checkpoint {0} is still pending, and that checkpoint was saved by an earlier Zeroshot version, which did not record where the run's history stood at that point. This version can neither continue from it nor set the restore aside; finish it with the version that started it (v17.6.2 or earlier: `zeroshot resume {1} --from-checkpoint {0}`)",
+                checkpoint.as_str(),
+                run_id.as_str()
+            ))
+        }
+        Some(checkpoint) if error.lacks_history_boundary() => NativeV2CliError::Usage(format!(
+            "checkpoint {} was saved by an earlier Zeroshot version, which did not record where the run's history stood at that point, so the run cannot continue from it; to restart where it began, run `zeroshot resume {} --restart`",
+            checkpoint.as_str(),
+            run_id.as_str()
+        )),
+        _ => local_error(error),
+    }
+}
+
+/// A file discard at the graph entry installs the prepared root. Without one, only the restart
+/// that keeps the current files remains.
+fn unsaved_root_refusal(
+    run_id: &RunId,
+    error: crate::native_v2_supervisor::checkpoints::CheckpointError,
+) -> NativeV2CliError {
+    if !error.lacks_prepared_root() {
+        return local_error(error);
+    }
+    NativeV2CliError::Usage(format!(
+        "this run has no saved copy of its original prepared files, so --discard-workspace-changes has nothing to restore; runs started by an earlier Zeroshot version, or stopped before their first step, never saved one. To restart where it began with the current files, run `zeroshot resume {} --restart`",
+        run_id.as_str()
+    ))
+}
+
 impl LocalCliBackend {
     /// Selects the restore for a successor and pins the snapshot it installs. After an
     /// interrupted restore, the same selection must still resolve to its pinned snapshot.
@@ -114,7 +156,7 @@ impl LocalCliBackend {
             .and_then(|id| self.checkpoint_repository(&id))
             .and_then(|repository| {
                 crate::native_v2_supervisor::checkpoints::resolve_restore(restore, &repository)
-                    .map_err(local_error)
+                    .map_err(|error| unsaved_root_refusal(&params.run_id, error))
             })?;
         let snapshot =
             crate::native_v2_supervisor::checkpoints::pin(&restore).map_err(local_error)?;
@@ -138,6 +180,7 @@ impl LocalCliBackend {
         &self,
         id: &RunId,
         checkpoint: Option<&CheckpointRestore>,
+        interrupted: bool,
     ) -> Result<(), NativeV2CliError> {
         if let Some(restore) =
             checkpoint.filter(|restore| restore.selection.checkpoint_id().is_some())
@@ -146,7 +189,9 @@ impl LocalCliBackend {
             let timeline = self.history_timeline(&family).await?;
             let through =
                 crate::native_v2_supervisor::checkpoints::checkpoint_history_through(restore)
-                    .map_err(local_error)?;
+                    .map_err(|error| {
+                        earlier_version_refusal(family.root(), restore, error, interrupted)
+                    })?;
             timeline
                 .position(family.root(), Some(through))
                 .ok_or(crate::v2_run_ledger::RunLedgerError::InvalidCursor)?;

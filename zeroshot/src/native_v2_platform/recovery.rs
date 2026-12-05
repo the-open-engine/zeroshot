@@ -260,7 +260,8 @@ impl NativeV2PlatformController {
                 Some(openengine_cluster_protocol::RunResumeFrom::Checkpoint { checkpoint_id }) => {
                     self.allocator
                         .checkpoint_history_through(&source.snapshot.run_id, checkpoint_id)
-                        .await?
+                        .await
+                        .map_err(history_boundary_refusal)?
                 }
                 _ => crate::native_v2_observability::lineage::part_cursor(
                     family.root(),
@@ -306,7 +307,8 @@ impl NativeV2PlatformController {
             }
             if from.is_some() && !answered {
                 return Err(NativeV2PlatformError::InvalidRequest(
-                    "suspended runs accept only default resume".to_owned(),
+                    "suspended runs accept default resume, restart or a checkpoint selection"
+                        .to_owned(),
                 ));
             }
             if !answered
@@ -603,5 +605,17 @@ impl NativeV2PlatformController {
             CreateRunOutcome::Created(stored) => Ok(stored),
             CreateRunOutcome::Existing(_) => Err(RunLedgerError::RunIdConflict.into()),
         }
+    }
+}
+
+/// A point without an exact history boundary cannot be continued from. The caller can act on
+/// that refusal by restarting at the graph entry, so it is not reported as an internal failure.
+fn history_boundary_refusal(
+    error: crate::native_v2_supervisor::checkpoints::CheckpointError,
+) -> NativeV2PlatformError {
+    if error.lacks_history_boundary() {
+        NativeV2PlatformError::InvalidRequest(error.0.to_string())
+    } else {
+        error.into()
     }
 }

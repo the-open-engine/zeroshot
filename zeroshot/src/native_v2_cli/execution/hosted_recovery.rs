@@ -44,14 +44,7 @@ pub(super) async fn resume<B: NativeV2CliBackend, W: Write>(
     } else {
         None
     };
-    let workspace_choice = context
-        .backend
-        .resume_workspace_choice(
-            command.run.target.as_deref(),
-            command.discard_workspace_changes,
-            addressed,
-        )
-        .await?;
+    let workspace_choice = workspace_choice(&command, context, addressed).await?;
     let params = HostedRunResumeParams {
         discard_workspace_changes: workspace_choice,
         run_id: command.run.run_id.clone(),
@@ -86,4 +79,55 @@ pub(super) async fn resume<B: NativeV2CliBackend, W: Write>(
     }
     write_json(output, &result)?;
     Ok(CliOutcome::Completed)
+}
+
+/// A host without workspace preservation would restore files on a failed run's resume, so a
+/// keep request stays refused there. Continuing a suspension restores nothing on any host.
+/// Status is read only after the connector's refusal, and only for a plain resume: on every
+/// other path the gateway alone resolves the head, as the module contract requires.
+///
+/// A caller-retained operation key may repeat a continuation the host already accepted, whose
+/// run has since moved on. While the run has not finished, such a host starts nothing new for
+/// the key and can only return the accepted receipt, so the request is still sent.
+async fn workspace_choice<B: NativeV2CliBackend>(
+    command: &RunResumeCommand,
+    context: &CliExecutionContext<'_, B>,
+    addressed: bool,
+) -> Result<Option<bool>, NativeV2CliError> {
+    let target = command.run.target.as_deref();
+    let discard = command.discard_workspace_changes;
+    let refusal = match context
+        .backend
+        .resume_workspace_choice(target, discard, addressed)
+        .await
+    {
+        Err(refusal @ NativeV2CliError::Usage(_)) if command.from.is_none() => refusal,
+        choice => return choice,
+    };
+    let status = context
+        .backend
+        .run_status(
+            target,
+            RunStatusParams {
+                run_id: command.run.run_id.clone(),
+                part_id: command.run.part_id.clone(),
+            },
+        )
+        .await?;
+    let finished = matches!(
+        &status.status,
+        CliRunStatus::Target(RunStatus::Finished { .. })
+    );
+    let replay = command.operation_key.is_some() && !finished;
+    if !replay && !safe_workspace_continuation(command, &status.status, addressed) {
+        return Err(match &command.operation_key {
+            // An earlier request with this key may have been accepted before the run ended.
+            Some(_) => NativeV2CliError::Usage("target cannot preserve the current workspace during recovery; this request was not sent. If an earlier request with this operation key was accepted, the run has already continued: read its status".into()),
+            None => refusal,
+        });
+    }
+    context
+        .backend
+        .resume_workspace_choice(target, discard, true)
+        .await
 }

@@ -566,13 +566,15 @@ impl ProductionCapsuleAllocator {
         (selection, restore_workspace): (&CheckpointRestoreSelection, bool),
     ) -> Result<(), CapsuleAllocationUnavailable> {
         self.validate_pending_restore(source_run_id, (selection, restore_workspace))?;
-        if matches!(
-            selection,
-            CheckpointRestoreSelection::Latest | CheckpointRestoreSelection::Continue
-        ) {
-            return Ok(());
-        }
-        self.validate_retained_checkpoint(source_run_id, selection.clone())
+        let selection = match selection {
+            CheckpointRestoreSelection::Continue => return Ok(()),
+            // Keeping the current files installs nothing. A file discard at the graph entry
+            // installs the prepared root, which a run without that snapshot cannot provide.
+            CheckpointRestoreSelection::Latest if !restore_workspace => return Ok(()),
+            CheckpointRestoreSelection::Latest => CheckpointRestoreSelection::Root,
+            selection => selection.clone(),
+        };
+        self.validate_retained_checkpoint(source_run_id, selection)
     }
 
     pub(super) fn validate_pending_restore(

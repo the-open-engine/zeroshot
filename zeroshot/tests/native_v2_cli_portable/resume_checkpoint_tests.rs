@@ -198,6 +198,138 @@ fn checkpointless_failed_resume_explains_explicit_restart_and_keeps_later_work()
 }
 
 #[test]
+fn earlier_version_checkpoints_stay_listed_and_each_refusal_names_the_restart() {
+    let fixture = Fixture::new().outside_workspace();
+    let started = fixture.run("fail", true);
+    success(&started);
+    let started: Value = serde_json::from_slice(&started.stdout).unwrap();
+    let id = started["runId"].as_str().unwrap();
+    wait_finished(&fixture, id, "failed");
+    let storage = fixture.root.path(&format!("state/runs/{id}"));
+    crate::inspection::wait_released(&storage);
+    // The previous release saved points without a history boundary and kept no prepared root.
+    let mut saved = 0;
+    for entry in fs::read_dir(storage.join("checkpoints/points")).unwrap() {
+        let path = entry.unwrap().path();
+        let mut point: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let fields = point.as_object_mut().unwrap();
+        assert!(fields.remove("historyThrough").is_some());
+        fields.remove("entryBoundary");
+        fs::write(&path, serde_json::to_vec(&point).unwrap()).unwrap();
+        saved += 1;
+    }
+    assert!(saved > 0);
+    fs::remove_file(storage.join("checkpoints/root.json")).unwrap();
+    fs::write(fixture.workspace.join("later-edit"), "keep").unwrap();
+
+    let listed = fixture.json(&["checkpoints", id]);
+    let listed = listed["checkpoints"].as_array().unwrap();
+    assert_eq!(listed.len(), saved, "earlier points stay listed");
+    let newest = listed.last().unwrap()["checkpointId"].as_str().unwrap();
+    let restart = format!("`zeroshot resume {id} --restart`");
+    let refusal = |selection: &[&str]| {
+        let refused = fixture
+            .command(&["resume", id])
+            .args(selection)
+            .output()
+            .unwrap();
+        assert!(!refused.status.success(), "{selection:?}");
+        let stderr = String::from_utf8_lossy(&refused.stderr).into_owned();
+        assert!(stderr.contains(&restart), "{selection:?}: {stderr}");
+        stderr
+    };
+    let selections: [&[&str]; 3] = [
+        &[],
+        &["--from-checkpoint", newest],
+        &["--from-checkpoint", newest, "--discard-workspace-changes"],
+    ];
+    for selection in selections {
+        let stderr = refusal(selection);
+        assert!(
+            stderr.contains(&format!(
+                "checkpoint {newest} was saved by an earlier Zeroshot version"
+            )),
+            "{selection:?}: {stderr}"
+        );
+    }
+    let stderr = refusal(&["--restart", "--discard-workspace-changes"]);
+    assert!(
+        stderr.contains("no saved copy of its original prepared files"),
+        "{stderr}"
+    );
+    assert_interrupted_earlier_restore_names_its_version(&fixture, id, newest);
+    // Every refusal precedes mutation: same part, same points, same files.
+    assert_eq!(fixture.json(&["status", id])["currentPartId"], id);
+    assert_eq!(
+        fixture.json(&["checkpoints", id])["checkpoints"]
+            .as_array()
+            .unwrap()
+            .len(),
+        saved
+    );
+    let resumed = fixture
+        .command(&["resume", id, "--restart"])
+        .env("FIXTURE_MODE", "finish")
+        .output()
+        .unwrap();
+    success(&resumed);
+    let resumed: Value = serde_json::from_slice(&resumed.stdout).unwrap();
+    wait_finished(&fixture, resumed["runId"].as_str().unwrap(), "succeeded");
+    assert_eq!(
+        fs::read_to_string(fixture.workspace.join("later-edit")).unwrap(),
+        "keep"
+    );
+}
+
+/// An earlier version can leave a restore of such a point interrupted. Its own command is then
+/// the only one the fence admits, and this version cannot finish it: the refusal must say so
+/// instead of naming the restart, which the fence refuses in turn.
+fn assert_interrupted_earlier_restore_names_its_version(fixture: &Fixture, id: &str, point: &str) {
+    use zeroshot_engine::native_v2_supervisor::checkpoints::{
+        self, CheckpointRestore, CheckpointRestoreSelection,
+    };
+    let storage = fixture.root.path(&format!("state/runs/{id}"));
+    let restore = CheckpointRestore {
+        restore_workspace: true,
+        directory: storage.join("checkpoints"),
+        selection: CheckpointRestoreSelection::Checkpoint {
+            checkpoint_id: openengine_cluster_protocol::CheckpointId::new(point).unwrap(),
+        },
+    };
+    let snapshot = checkpoints::pin(&restore).unwrap();
+    let path = storage.join("workspace-recovery.json");
+    let original = fs::read(&path).unwrap();
+    let mut recovery: Value = serde_json::from_slice(&original).unwrap();
+    recovery["pendingRestore"] = json!({
+        "selection": restore.selection, "snapshot": snapshot, "attempt": id,
+    });
+    fs::write(&path, serde_json::to_vec(&recovery).unwrap()).unwrap();
+    let restart = fixture
+        .command(&["resume", id, "--restart"])
+        .output()
+        .unwrap();
+    assert!(!restart.status.success());
+    let repeat = format!("resume {id} --from-checkpoint {point}");
+    let stderr = String::from_utf8_lossy(&restart.stderr).into_owned();
+    assert!(stderr.contains(&repeat), "{stderr}");
+    let repeated = fixture
+        .command(&["resume", id, "--from-checkpoint", point])
+        .arg("--discard-workspace-changes")
+        .output()
+        .unwrap();
+    assert!(!repeated.status.success());
+    let stderr = String::from_utf8_lossy(&repeated.stderr).into_owned();
+    assert!(
+        stderr.contains("interrupted file restore")
+            && stderr.contains("v17.6.2 or earlier")
+            && stderr.contains(&repeat)
+            && !stderr.contains("--restart"),
+        "{stderr}"
+    );
+    fs::write(&path, original).unwrap();
+}
+
+#[test]
 fn suspended_resume_keeps_completed_history_and_current_checkout_without_consent() {
     assert_suspended_resume(false, false);
 }
