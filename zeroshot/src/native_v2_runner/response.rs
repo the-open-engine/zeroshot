@@ -1,4 +1,8 @@
-use std::{collections::BTreeMap, fmt, path::Path};
+use std::{
+    collections::BTreeMap,
+    fmt,
+    path::{Path, PathBuf},
+};
 
 use openengine_cluster_protocol::{
     EnumLabel, FieldName, NodeInstructions, NonEmptyEnumSet, PayloadType, TokenCount, WorkerOutcome,
@@ -595,8 +599,20 @@ impl AgentResponse {
 struct ReviewState {
     contract: NodeResponseContract,
     head_revision: Option<String>,
+    /// The checkout the reviewer read, used only when the input declares no review scope.
+    workspace: Option<PathBuf>,
+    /// The lane's own credentials, redacted from every stored or emitted rejection detail.
+    redactions: Vec<String>,
     reduced_input: String,
     records: Vec<review::AttemptRecord>,
+}
+
+/// Test-only review provenance, grouped so the constructor keeps a small parameter list.
+#[cfg(test)]
+pub(crate) struct ReviewProvenance<'a> {
+    pub(crate) head_revision: Option<String>,
+    pub(crate) workspace: Option<&'a Path>,
+    pub(crate) redactions: Vec<String>,
 }
 
 pub(crate) struct AgentResponseState {
@@ -607,7 +623,15 @@ pub(crate) struct AgentResponseState {
 
 impl AgentResponseState {
     /// Builds response state that also owns the bounded review retry ladder and its receipt.
-    pub(crate) fn new_for(invocation: &super::DriverInvocation, prompt: String) -> Self {
+    ///
+    /// The workspace and the lane's credential set travel with the state because a rejected
+    /// provider reply is recorded inside this turn, before delivery could name either.
+    pub(crate) fn new_for(
+        invocation: &super::DriverInvocation,
+        prompt: String,
+        workspace: Option<&Path>,
+        redactions: Vec<String>,
+    ) -> Self {
         Self {
             prompt,
             corrections: 0,
@@ -617,6 +641,10 @@ impl AgentResponseState {
                 .then(|| ReviewState {
                     contract: invocation.response.clone(),
                     head_revision: review::head_revision(&invocation.node.input),
+                    workspace: workspace.map(Path::to_owned),
+                    redactions: crate::native_v2_capsule::provider_process::redaction_values(
+                        redactions.iter().map(String::as_str),
+                    ),
                     reduced_input: review::reduced_input_json(&invocation.node.input),
                     records: Vec::new(),
                 }),
@@ -626,16 +654,20 @@ impl AgentResponseState {
     #[cfg(test)]
     pub(crate) fn new_review(
         contract: NodeResponseContract,
-        head_revision: Option<String>,
         input: &Value,
         prompt: String,
+        provenance: ReviewProvenance<'_>,
     ) -> Self {
         Self {
             prompt,
             corrections: 0,
             review: Some(ReviewState {
                 contract,
-                head_revision,
+                head_revision: provenance.head_revision,
+                workspace: provenance.workspace.map(Path::to_owned),
+                redactions: crate::native_v2_capsule::provider_process::redaction_values(
+                    provenance.redactions.iter().map(String::as_str),
+                ),
                 reduced_input: review::reduced_input_json(input),
                 records: Vec::new(),
             }),
@@ -668,7 +700,8 @@ impl AgentResponseState {
                 ..
             } if self.corrections_exhausted() => {
                 if let Some(review) = &mut self.review {
-                    let (reason, detail) = review_rejection(&diagnostic, &evidence);
+                    let (reason, detail) =
+                        review_rejection(&diagnostic, &evidence, &review.redactions);
                     review.records.push(review::AttemptRecord::new(
                         1 + MAX_OUTPUT_CORRECTIONS,
                         reason,
@@ -689,11 +722,15 @@ impl AgentResponseState {
                         // contract with no truncation signal settles as malformed instead, so it
                         // must not first log a receipt for a delivery it cannot report.
                         if let Some(outcome) = synthesized {
-                            let receipt = review::truncation_receipt(
-                                &json!({review::HEAD_REVISION_FIELD: review.head_revision}),
-                                reason,
-                                &review.records,
-                            );
+                            let (head, source) = match review.head_revision.clone() {
+                                Some(head) => (Some(head), "reviewScope"),
+                                None => (
+                                    review::workspace_revision(review.workspace.as_deref()).await,
+                                    "workspace",
+                                ),
+                            };
+                            let receipt =
+                                review::truncation_receipt(head, source, reason, &review.records);
                             control
                                 .emit(LiveOutput::new(
                                     LiveOutputStream::Output,
@@ -722,7 +759,8 @@ impl AgentResponseState {
             } => {
                 self.corrections += 1;
                 if let Some(review) = &mut self.review {
-                    let (reason, detail) = review_rejection(&diagnostic, &evidence);
+                    let (reason, detail) =
+                        review_rejection(&diagnostic, &evidence, &review.redactions);
                     let attempt = self.corrections;
                     let ladder = review::attempt_after(attempt, reason);
                     review.records.push(review::AttemptRecord::new(
@@ -780,6 +818,7 @@ fn review_attempt_notice(
 fn review_rejection(
     diagnostic: &NodeResponseError,
     evidence: &TurnEvidence,
+    redactions: &[String],
 ) -> (&'static str, String) {
     let reason = match evidence.outcome {
         TurnOutcome::Length => review::LENGTH_REASON,
@@ -801,7 +840,10 @@ fn review_rejection(
             }
         }
     };
-    (reason, review::correction_detail(reason, diagnostic))
+    (
+        reason,
+        review::correction_detail(reason, diagnostic, redactions),
+    )
 }
 
 /// The truncation label a contract actually declares. Fresh templates offer the three named

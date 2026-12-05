@@ -1841,9 +1841,13 @@ async fn a_review_contract_without_a_truncation_signal_logs_no_receipt() {
         crate::native_v2_runner::test_support::control_with_capacity(8);
     let mut state = AgentResponseState::new_review(
         contract.clone(),
-        Some("0123456789abcdef".to_owned()),
         &json!({"diff": "x"}),
         "Review the change.".to_owned(),
+        super::ReviewProvenance {
+            head_revision: Some("0123456789abcdef".to_owned()),
+            workspace: None,
+            redactions: Vec::new(),
+        },
     );
     for attempt in 0..3 {
         let correction = super::resolve_agent_response(&contract, "")
@@ -1943,9 +1947,13 @@ async fn each_named_review_outcome_keeps_the_head_and_reports_its_evidence() {
             crate::native_v2_runner::test_support::control_with_capacity(8);
         let mut state = AgentResponseState::new_review(
             contract.clone(),
-            Some("0123456789abcdef".to_owned()),
             &json!({"diff": "x".repeat(40_000)}),
             "Review the change.".to_owned(),
+            super::ReviewProvenance {
+                head_revision: Some("0123456789abcdef".to_owned()),
+                workspace: None,
+                redactions: Vec::new(),
+            },
         );
         let correction = super::resolve_agent_response(&contract, response)
             .assert_value()
@@ -2105,7 +2113,7 @@ fn a_lane_reporting_only_max_tokens_names_a_length_cut() {
     };
     assert_eq!(evidence.outcome, super::TurnOutcome::Length);
     assert_eq!(
-        super::review_rejection(&NodeResponseError::new("cut".to_owned()), &evidence).0,
+        super::review_rejection(&NodeResponseError::new("cut".to_owned()), &evidence, &[]).0,
         review::LENGTH_REASON
     );
 }
@@ -2149,9 +2157,13 @@ async fn a_review_without_provenance_reports_the_head_as_unavailable() {
         crate::native_v2_runner::test_support::control_with_capacity(8);
     let mut state = AgentResponseState::new_review(
         contract.clone(),
-        None,
         &json!({"diff": "small"}),
         "Review the change.".to_owned(),
+        super::ReviewProvenance {
+            head_revision: None,
+            workspace: None,
+            redactions: Vec::new(),
+        },
     );
     let evidence = super::TurnEvidence {
         outcome: super::TurnOutcome::Empty,
@@ -2204,6 +2216,212 @@ async fn a_review_without_provenance_reports_the_head_as_unavailable() {
     assert_eq!(review_receipt["attempts"], json!(3));
 }
 
+/// A plain task with a committed checkout names the revision the reviewer actually read, not a
+/// delivery revision: the receipt is written before delivery can manufacture its own commit.
+#[tokio::test]
+async fn a_review_without_a_declared_scope_names_the_workspace_head() {
+    use crate::native_v2_candidate::test_support::{TestGitRepository, git_output};
+
+    let repository = TestGitRepository::candidate();
+    let expected = git_output(
+        &repository.workspace,
+        &["rev-parse", "--verify", "HEAD^{commit}"],
+    );
+    let contract = bounded_review_contract();
+    let (_cancel, control, mut durable) =
+        crate::native_v2_runner::test_support::control_with_capacity(8);
+    let mut state = AgentResponseState::new_review(
+        contract.clone(),
+        &json!({"diff": "small"}),
+        "Review the change.".to_owned(),
+        super::ReviewProvenance {
+            head_revision: None,
+            workspace: Some(&repository.workspace),
+            redactions: Vec::new(),
+        },
+    );
+    let evidence = super::TurnEvidence {
+        outcome: super::TurnOutcome::Empty,
+        ..super::TurnEvidence::default()
+    };
+    for _ in 0..2 {
+        let correction = super::resolve_agent_response(&contract, "")
+            .assert_value()
+            .with_evidence(evidence.clone());
+        assert!(
+            state
+                .accept("fixture", &control, correction)
+                .await
+                .assert_value()
+                .is_none()
+        );
+    }
+    let correction = super::resolve_agent_response(&contract, "")
+        .assert_value()
+        .with_evidence(evidence);
+    state
+        .accept("fixture", &control, correction)
+        .await
+        .assert_value()
+        .assert_value();
+    for _ in 0..2 {
+        durable.recv().await.assert_value();
+    }
+    let receipt = match durable.recv().await.assert_value() {
+        crate::native_v2_runner::DurableNodeEvent::Output { output, .. } => output.text,
+        other => panic!("expected the review receipt: {other:?}"),
+    };
+    let receipt: Value = serde_json::from_str(
+        receipt
+            .strip_prefix("review_receipt ")
+            .expect("the receipt is announced with its prefix"),
+    )
+    .assert_value();
+    let review_receipt = &receipt["reviewReceipt"];
+    assert_eq!(review_receipt["headRevision"], json!(expected));
+    assert_eq!(review_receipt["headSource"], json!("workspace"));
+    assert_eq!(review_receipt["reason"], json!(review::EMPTY_REASON));
+}
+
+/// An unborn checkout has no commit to name; the receipt still reports the workspace source and
+/// the run still fails with its named review outcome.
+#[tokio::test]
+async fn a_review_of_an_unborn_checkout_reports_no_head() {
+    use crate::native_v2_candidate::test_support::{TestDirectory, git};
+
+    let directory = TestDirectory::new("unborn-review");
+    git(directory.path(), &["init"]);
+    let contract = bounded_review_contract();
+    let (_cancel, control, mut durable) =
+        crate::native_v2_runner::test_support::control_with_capacity(8);
+    let mut state = AgentResponseState::new_review(
+        contract.clone(),
+        &json!({"diff": "small"}),
+        "Review the change.".to_owned(),
+        super::ReviewProvenance {
+            head_revision: None,
+            workspace: Some(directory.path()),
+            redactions: Vec::new(),
+        },
+    );
+    let evidence = super::TurnEvidence {
+        outcome: super::TurnOutcome::Empty,
+        ..super::TurnEvidence::default()
+    };
+    for _ in 0..2 {
+        let correction = super::resolve_agent_response(&contract, "")
+            .assert_value()
+            .with_evidence(evidence.clone());
+        assert!(
+            state
+                .accept("fixture", &control, correction)
+                .await
+                .assert_value()
+                .is_none()
+        );
+    }
+    let correction = super::resolve_agent_response(&contract, "")
+        .assert_value()
+        .with_evidence(evidence);
+    let outcome = state
+        .accept("fixture", &control, correction)
+        .await
+        .assert_value()
+        .assert_value();
+    assert!(matches!(outcome, WorkerOutcome::Verifier { .. }));
+    for _ in 0..2 {
+        durable.recv().await.assert_value();
+    }
+    let receipt = match durable.recv().await.assert_value() {
+        crate::native_v2_runner::DurableNodeEvent::Output { output, .. } => output.text,
+        other => panic!("expected the review receipt: {other:?}"),
+    };
+    let receipt: Value = serde_json::from_str(
+        receipt
+            .strip_prefix("review_receipt ")
+            .expect("the receipt is announced with its prefix"),
+    )
+    .assert_value();
+    let review_receipt = &receipt["reviewReceipt"];
+    assert_eq!(review_receipt["headRevision"], json!(null));
+    assert_eq!(review_receipt["headSource"], json!("workspace"));
+    assert_eq!(review_receipt["reason"], json!(review::EMPTY_REASON));
+}
+
+/// A rejected reply that echoes a lane credential is redacted before the attempt detail is stored
+/// or the receipt is emitted, while the named reason and provider byte counts stay unchanged.
+#[tokio::test]
+async fn a_rejected_reply_is_redacted_in_the_receipt() {
+    let token = "sk-live-rejected-reply-token-0123456789";
+    let body = format!("{{\"response\":\"{token}\"");
+    let contract = bounded_review_contract();
+    let (_cancel, control, mut durable) =
+        crate::native_v2_runner::test_support::control_with_capacity(8);
+    let mut state = AgentResponseState::new_review(
+        contract.clone(),
+        &json!({"diff": "small"}),
+        "Review the change.".to_owned(),
+        super::ReviewProvenance {
+            head_revision: Some("0123456789abcdef".to_owned()),
+            workspace: None,
+            redactions: vec![token.to_owned()],
+        },
+    );
+    let evidence = super::TurnEvidence {
+        outcome: super::TurnOutcome::Empty,
+        ..super::TurnEvidence::default()
+    };
+    for _ in 0..2 {
+        let correction = super::resolve_agent_response(&contract, &body)
+            .assert_value()
+            .with_evidence(evidence.clone());
+        assert!(
+            state
+                .accept("fixture", &control, correction)
+                .await
+                .assert_value()
+                .is_none()
+        );
+    }
+    let correction = super::resolve_agent_response(&contract, &body)
+        .assert_value()
+        .with_evidence(evidence);
+    state
+        .accept("fixture", &control, correction)
+        .await
+        .assert_value()
+        .assert_value();
+    for _ in 0..2 {
+        durable.recv().await.assert_value();
+    }
+    let receipt = match durable.recv().await.assert_value() {
+        crate::native_v2_runner::DurableNodeEvent::Output { output, .. } => output.text,
+        other => panic!("expected the review receipt: {other:?}"),
+    };
+    assert!(
+        !receipt.contains(token),
+        "the emitted receipt leaked a token"
+    );
+    let parsed: Value = serde_json::from_str(
+        receipt
+            .strip_prefix("review_receipt ")
+            .expect("the receipt is announced with its prefix"),
+    )
+    .assert_value();
+    let review_receipt = &parsed["reviewReceipt"];
+    assert_eq!(review_receipt["reason"], json!(review::EMPTY_REASON));
+    assert_eq!(review_receipt["attempts"], json!(3));
+    let records = review_receipt["records"].as_array().assert_value();
+    assert_eq!(records.len(), 3);
+    for record in records {
+        let detail = record["detail"].as_str().assert_value();
+        assert!(!detail.contains(token), "the stored detail leaked a token");
+        assert!(detail.contains("[REDACTED]"), "{detail}");
+        assert_eq!(record["reason"], json!(review::EMPTY_REASON));
+        assert_eq!(record["finalMessageBytes"], json!(body.len()));
+    }
+}
+
 /// A shape fault that is not a truncated turn stays the ordinary malformed outcome.
 #[tokio::test]
 async fn a_review_shape_fault_stays_malformed_after_the_correction_budget() {
@@ -2212,9 +2430,13 @@ async fn a_review_shape_fault_stays_malformed_after_the_correction_budget() {
         crate::native_v2_runner::test_support::control_with_capacity(8);
     let mut state = AgentResponseState::new_review(
         contract.clone(),
-        None,
         &json!({"diff": "small"}),
         "Review the change.".to_owned(),
+        super::ReviewProvenance {
+            head_revision: None,
+            workspace: None,
+            redactions: Vec::new(),
+        },
     );
     for _ in 0..2 {
         let correction = super::resolve_agent_response(&contract, "{\"response\":1}")
@@ -2294,9 +2516,13 @@ fn an_exhausted_review_ladder_keeps_the_head_and_never_nulls_the_output() {
     let contract = bounded_review_contract();
     let state = AgentResponseState::new_review(
         contract.clone(),
-        Some("0123456789abcdef".to_owned()),
         &json!({"diff": "x".repeat(200_000)}),
         "full input".to_owned(),
+        super::ReviewProvenance {
+            head_revision: Some("0123456789abcdef".to_owned()),
+            workspace: None,
+            redactions: Vec::new(),
+        },
     );
     assert!(state.review.is_some());
     assert_eq!(
@@ -2355,7 +2581,8 @@ fn an_exhausted_review_ladder_keeps_the_head_and_never_nulls_the_output() {
         "first attempt".to_owned(),
     )];
     let receipt = review::truncation_receipt(
-        &json!({ review::HEAD_REVISION_FIELD: "0123456789abcdef" }),
+        Some("0123456789abcdef".to_owned()),
+        "reviewScope",
         review::LENGTH_REASON,
         &records,
     );

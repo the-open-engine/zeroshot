@@ -8,6 +8,8 @@
 //! offending field instead of restating the whole object. The runtime never charges a review turn a
 //! budget of its own: a caller-declared output limit is passed through unchanged.
 
+use std::{path::Path, time::Duration};
+
 use openengine_cluster_protocol::{PayloadType, TokenCount};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -948,15 +950,16 @@ fn has_field(payload: &PayloadType, wanted: &str) -> bool {
 ///
 /// `headRevision` is host-authored provenance, and it is `null` only when the run supplied none (a
 /// plain task, or a host that did not resolve a review scope). The reviewer then verified whatever
-/// head its own workspace held; `headSource` says which of the two the receipt describes, so an
-/// absent revision is reported rather than mistaken for an empty or unknown commit id.
-pub(crate) fn truncation_receipt(input: &Value, reason: &str, records: &[AttemptRecord]) -> Value {
-    let head = head_revision(input);
-    let source = if head.is_some() {
-        "reviewScope"
-    } else {
-        "workspace"
-    };
+/// head its own workspace held, which `workspace_revision` reads. `headSource` says which of the
+/// two the receipt describes, so an absent revision is reported rather than mistaken for an empty
+/// or unknown commit id. Delivery never manufactures this revision: the receipt is written inside
+/// the review turn, before a delivery commit exists.
+pub(crate) fn truncation_receipt(
+    head: Option<String>,
+    source: &str,
+    reason: &str,
+    records: &[AttemptRecord],
+) -> Value {
     json!({
         "reviewReceipt": {
             HEAD_REVISION_FIELD: head,
@@ -968,14 +971,56 @@ pub(crate) fn truncation_receipt(input: &Value, reason: &str, records: &[Attempt
     })
 }
 
-/// One bounded attempt record for an exhausted review receipt.
-pub(crate) fn correction_detail(reason: &str, diagnostic: &super::NodeResponseError) -> String {
+/// One bounded attempt record for an exhausted review receipt, with the lane's own credentials
+/// removed before the rejected reply is stored or emitted.
+pub(crate) fn correction_detail(
+    reason: &str,
+    diagnostic: &super::NodeResponseError,
+    redactions: &[String],
+) -> String {
     let mut detail = format!("{reason}: {}", diagnostic.diagnostic());
     if let Some(rejected) = diagnostic.rejected() {
         detail.push_str("; rejected reply: ");
         detail.push_str(rejected);
     }
-    detail
+    crate::native_v2_capsule::provider_process::safe_provider_text(&detail, redactions)
+}
+
+/// Reads the checkout's committed `HEAD` for a review whose input declared no review scope.
+///
+/// The review receipt is emitted before delivery, so a delivery commit cannot be named here. This
+/// is the revision the reviewer actually read. Every failure — no workspace, an unborn repository,
+/// an error, a timeout, or a non-hex answer — is unavailable provenance, never a run failure.
+pub(crate) async fn workspace_revision(workspace: Option<&Path>) -> Option<String> {
+    let workspace = workspace?;
+    let mut command = tokio::process::Command::new("git");
+    command
+        .arg("-c")
+        .arg(format!("safe.directory={}", workspace.display()))
+        .arg("-C")
+        .arg(workspace)
+        .arg("rev-parse")
+        .arg("--verify")
+        .arg("HEAD^{commit}")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true);
+    let output = tokio::time::timeout(Duration::from_secs(10), command.output())
+        .await
+        .ok()?
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let revision = String::from_utf8(output.stdout).ok()?;
+    let revision = revision.trim();
+    if !matches!(revision.len(), 40 | 64) || !revision.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return None;
+    }
+    Some(revision.to_owned())
 }
 
 /// Reads the reviewed head revision from explicit, host-owned review-input fields only.

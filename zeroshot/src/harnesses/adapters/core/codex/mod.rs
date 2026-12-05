@@ -292,7 +292,7 @@ impl NativeV2CodexAdapter {
         let prompt = invocation
             .agent_prompt()
             .map_err(|error| with_driver_detail(error, "Codex prompt could not be serialized"))?;
-        let mut state = CodexRunState::new(invocation, prompt, redactions);
+        let mut state = CodexRunState::new(invocation, prompt, &self.config.workspace, redactions);
         loop {
             if let Some(outcome) = self
                 .advance_run(&turn, &mut state)
@@ -562,10 +562,15 @@ struct CodexRunState {
 }
 
 impl CodexRunState {
-    fn new(invocation: &DriverInvocation, prompt: String, redactions: Vec<String>) -> Self {
+    fn new(
+        invocation: &DriverInvocation,
+        prompt: String,
+        workspace: &std::path::Path,
+        redactions: Vec<String>,
+    ) -> Self {
         Self {
-            retry: ProviderFailureRetry::new("Codex", prompt.clone(), redactions),
-            response: AgentResponseState::new_for(invocation, prompt),
+            retry: ProviderFailureRetry::new("Codex", prompt.clone(), redactions.clone()),
+            response: AgentResponseState::new_for(invocation, prompt, Some(workspace), redactions),
         }
     }
 

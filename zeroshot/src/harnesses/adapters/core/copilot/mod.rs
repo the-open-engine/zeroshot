@@ -156,7 +156,21 @@ impl CopilotAdapter {
     ) -> Result<WorkerOutcome, NodeRunnerError> {
         let _turn = session.core.turn.lock().await;
         let prompt = invocation.agent_prompt()?;
-        let mut response = AgentResponseState::new_for(invocation, prompt);
+        let authentication = self.authentication(&invocation.environment)?;
+        let local_provider = self.provider_configuration(
+            &invocation.environment,
+            &authentication,
+            command::agent_model(invocation)?,
+        )?;
+        let mut base_redactions =
+            self.provider_redactions(&invocation.environment, local_provider.as_ref());
+        base_redactions.extend(self.local_token.iter().cloned());
+        let mut response = AgentResponseState::new_for(
+            invocation,
+            prompt,
+            Some(&self.config.workspace),
+            base_redactions.clone(),
+        );
         let mut retries = 0;
         loop {
             let result = self
@@ -166,6 +180,7 @@ impl CopilotAdapter {
                     CopilotAttempt {
                         session,
                         response: &mut response,
+                        redactions: &base_redactions,
                     },
                 )
                 .await;
@@ -211,8 +226,7 @@ impl CopilotAdapter {
         control: &DriverControl,
         turn: CopilotAttempt<'_>,
     ) -> FinishedRpc {
-        let mut redactions = self.provider_redactions(&invocation.environment, None);
-        redactions.extend(self.local_token.iter().cloned());
+        let mut redactions = turn.redactions.to_vec();
         let mut result = async {
             turn.session
                 .core
@@ -344,6 +358,7 @@ impl CopilotAdapter {
 struct CopilotAttempt<'a> {
     session: &'a CopilotSession,
     response: &'a mut AgentResponseState,
+    redactions: &'a [String],
 }
 
 async fn wait_for_grammar_retry(
