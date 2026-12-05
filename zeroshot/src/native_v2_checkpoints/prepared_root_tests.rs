@@ -20,7 +20,9 @@ impl Lineage {
 
     fn part(&self, name: &str) -> PathBuf {
         let storage = self.root.path().join("runs").join(name);
-        fs::create_dir_all(&storage).assert_value();
+        // As the supervisor creates it: on Windows an ordinary directory of an elevated user
+        // belongs to Administrators, and private state refuses to live in it.
+        crate::execution::platform::private_directory(&storage).assert_value();
         storage
     }
 
