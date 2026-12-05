@@ -37,8 +37,9 @@ export type CallFields = {
   /** What the saved profile needs to start. It takes each from the state around the call, by name. */
   inputs: (CallField & { supplied: boolean })[];
   /**
-   * What the saved profile returns when it completes, in any of its ways: the step's card names
-   * them. Which of them later steps can read is the host's to resolve (`Document.profileOutputs`).
+   * What the saved profile returns every time it completes, whichever way it ends: the step's card
+   * names them. A result only some of its completions return is not there for a later step. Which
+   * paths later steps can read, and their types, the host resolves (`Document.profileOutputs`).
    */
   outputs: CallField[];
 };
@@ -66,16 +67,15 @@ export function callFields(
   const body = call.body ?? saved?.graph.root;
   if (!isObject(body)) return undefined;
   const around = recordFields(bindingContext(document, call).state) ?? {};
-  const outputs = new Map<string, CallField>();
-  for (const completion of completions(body as GraphNode))
-    for (const field of fieldsOf(completion.output))
-      if (!outputs.has(field.name)) outputs.set(field.name, field);
+  const ends = completions(body as GraphNode).map((completion) => fieldsOf(completion.output));
+  const always = (name: string) =>
+    ends.every((fields) => fields.some((field) => field.name === name && field.required));
   return {
     inputs: fieldsOf(call.initialInput ?? saved?.graph.initialInput).map((field) => ({
       ...field,
       supplied: Object.hasOwn(around, field.name),
     })),
-    outputs: [...outputs.values()],
+    outputs: (ends[0] ?? []).filter((field) => always(field.name)),
   };
 }
 

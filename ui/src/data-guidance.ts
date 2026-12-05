@@ -68,6 +68,9 @@ export function unavailableSource(
     .reverse()
     .find((ancestor) => ancestor.kind === 'map' || ancestor.kind === 'par');
   if (!group) return undefined;
+  // Nothing an agent does comes before the value: a saved profile hands on its result or ends the
+  // run itself, so there is no failure to handle and the server connects the two as they are.
+  if (!allNodes(from[shared] ?? from.at(-1)!).some(executable)) return undefined;
   // What can fail before the value exists: the step itself, or every step inside a decision or
   // a group whose result this is. A check on a neighbour says nothing about them.
   const steps = allNodes(from.at(-1)!)

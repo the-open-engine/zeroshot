@@ -1017,6 +1017,65 @@ test('the failure check after a decision follows the conditions of the decision'
   assert.equal(keepDecisionChecks(before, renamed), renamed);
 });
 
+test('a path that only calls a saved profile has no failure to check, and the check stays the decision’s own', () => {
+  // As the server writes it: one term for the path that holds an agent step, none for the call.
+  const called = (): Document => {
+    const source = doc(
+      sequence('root', [
+        triage(),
+        route([
+          [ticket('billing'), 'billing_call'],
+          [ticket('shipping'), 'shipping_reply'],
+        ]),
+        decision(
+          'on_error',
+          all(not(ticket('billing')), ticket('shipping'), workerError('shipping_reply'))
+        ),
+      ])
+    );
+    findNode(source.graph.root, 'route')!.branches[0].node = {
+      kind: 'profile',
+      name: 'billing_call',
+      profile: 'billing',
+    };
+    return source;
+  };
+  const before = called();
+  assert.deepEqual(folded(before), [['route', 'on_error']]);
+
+  // Either path's condition changes: the check asks the same questions as the decision again.
+  const edited = structuredClone(before);
+  const paths = findNode(edited.graph.root, 'route')!.branches;
+  paths[0].when = ticket('other');
+  assert.deepEqual(
+    checkOf(keepDecisionChecks(before, edited)),
+    all(not(ticket('other')), ticket('shipping'), workerError('shipping_reply'))
+  );
+  paths[1].when = ticket('billing');
+  const kept = keepDecisionChecks(before, edited);
+  assert.deepEqual(
+    checkOf(kept),
+    all(not(ticket('other')), ticket('billing'), workerError('shipping_reply'))
+  );
+  assert.deepEqual(folded(kept), [['route', 'on_error']]);
+
+  // The call goes: the remaining path is asked first.
+  const alone = keepDecisionChecks(before, removeNode(before, 'route', 'billing_call'));
+  assert.deepEqual(checkOf(alone), all(ticket('shipping'), workerError('shipping_reply')));
+  assert.deepEqual(folded(alone), [['route', 'on_error']]);
+
+  // A term for the call would not be the server's: such a check is not the editor's to fold.
+  const foreign = called();
+  findNode(foreign.graph.root, 'on_error')!.branches[0].when = {
+    kind: 'any',
+    guards: [
+      all(ticket('billing'), workerError('billing_call')),
+      all(not(ticket('billing')), ticket('shipping'), workerError('shipping_reply')),
+    ],
+  };
+  assert.deepEqual(folded(foreign), []);
+});
+
 test('removing or moving a decision path keeps the failure check in step', () => {
   const before = doc(
     sequence('root', [

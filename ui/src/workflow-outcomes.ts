@@ -192,6 +192,16 @@ function continuingRoutes(choice: GraphNode | undefined): Route[] | undefined {
   return routes;
 }
 
+const holdsAgent = (node: GraphNode): boolean =>
+  node.kind === 'step' || node.kind === 'verifier' || children(node).some(holdsAgent);
+/**
+ * The paths a failure check asks about. A path that holds no agent step has no failure to ask
+ * about: a saved profile it calls hands on its result or ends the run itself. The server writes no
+ * term for such a path.
+ */
+const failingRoutes = (choice: GraphNode | undefined) =>
+  continuingRoutes(choice)?.filter((route) => holdsAgent(route.node));
+
 const guardTerms = (guard: unknown): unknown[] =>
   isObject(guard) && guard.kind === 'any' && onlyKeys(guard, ['kind', 'guards'])
     ? list(guard.guards)
@@ -204,7 +214,7 @@ function choiceFailureGuard(
   choice: GraphNode | undefined,
   locations: Map<string, Location | undefined>
 ): RecognizedGuard | undefined {
-  const routes = continuingRoutes(choice);
+  const routes = failingRoutes(choice);
   const terms = guardTerms(guard);
   if (!isObject(guard) || !routes?.length || terms.length !== routes.length) return undefined;
   const sources: string[] = [];
@@ -228,7 +238,7 @@ export function followDecision(
   was: GraphNode,
   now: GraphNode
 ): GuardValue | null | undefined {
-  const before = continuingRoutes(was);
+  const before = failingRoutes(was);
   const after = continuingRoutes(now);
   const terms = guardTerms(guard);
   if (!before?.length || !after || terms.length !== before.length) return undefined;

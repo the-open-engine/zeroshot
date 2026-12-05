@@ -50,6 +50,14 @@ test("the check's sentence gives the node, the part of it and how many problems 
     more: 0,
   });
   assert.equal(problemText({ trail: [], message: 'anything else' }), 'anything else');
+  // A result binding the form cannot take back: the text says where the way out is.
+  assert.match(
+    problemText({
+      trail: [],
+      message: 'profile result field must be required on every successful completion',
+    }),
+    /does not return every time it completes.*"Outputs JSON".*"writeBindings"/
+  );
 });
 
 test('a host that lists every problem is read from the list, not from the sentence', () => {

@@ -84,6 +84,8 @@ export function graphProblems(error: unknown): GraphProblems | undefined {
 const plainly: Record<string, string> = {
   "caller state cannot supply the profile's initialInput":
     'This saved profile needs inputs that the steps before it do not provide.',
+  'profile result field must be required on every successful completion':
+    'This step passes on a result that the saved profile does not return every time it completes. The editor cannot take that connection back yet: open "Outputs JSON" on this step and delete its entry under "writeBindings".',
   'choice branches do not cover every legal control assignment':
     'This decision has no path for some outcomes. Add an "Otherwise" path.',
   'selector path is not definitely defined on every reaching path':

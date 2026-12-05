@@ -198,13 +198,112 @@ test('a saved-profile step lists what later steps can read, and says so once the
     await show(new Promise((resolve) => (answer = resolve)));
     assert.equal(section(), 'Outputs');
     await act(async () => answer({ replies: [{ path: ['text'], type: { kind: 'string' } }] }));
-    assert.match(section(), /What later steps can read of the saved profile’s result\./);
+    assert.match(
+      section(),
+      /What later steps can read: the results the saved profile returns every time/
+    );
     assert.match(section(), /text · /);
     await show(Promise.resolve({ replies: [] }));
     assert.match(
       section(),
-      /returns nothing later steps can read\. They see the files it changed\./
+      /Later steps can read no result of the saved profile.* They see the files it changed\./
     );
+  } finally {
+    await act(async () => root.unmount());
+    restore();
+    dom.window.close();
+  }
+});
+
+test('a draft the host cannot read yet raises nothing and keeps what was read of a saved profile', async (t) => {
+  const dom = new JSDOM('<div id="root"></div>');
+  const restore = installTestGlobals({
+    window: dom.window,
+    document: dom.window.document,
+    HTMLElement: dom.window.HTMLElement,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  });
+  const server = await createViteTestServer(t);
+  const { NodeDataEditor } = await server.ssrLoadModule('/src/NodeDataEditor.tsx');
+  const { AuthoringProvider } = await server.ssrLoadModule('/src/AuthoringProvider.tsx');
+  const state = { kind: 'record', fields: {} };
+  const consumer: GraphNode = {
+    kind: 'step',
+    name: 'summary',
+    input: { kind: 'record', fields: { reply: { type: { kind: 'string' }, required: true } } },
+    output: { kind: 'null' },
+    inputBindings: [],
+    writeBindings: [],
+  };
+  const draft = (profile: string, ...more: GraphNode[]): Document => ({
+    name: 'support',
+    graph: {
+      profile: 'test',
+      policy: {},
+      initialInput: { kind: 'null' },
+      root: {
+        kind: 'seq',
+        name: 'root',
+        state,
+        children: [{ kind: 'profile', name: 'replies', profile }, consumer, ...more],
+      },
+    },
+    runtime: { harness: '', provider: '', nodes: {} },
+  });
+  const page = dom.window.document;
+  const root = createRoot(page.getElementById('root')!);
+  const show = (document: Document, node: GraphNode, profileOutputs: () => Promise<unknown>) =>
+    act(async () =>
+      root.render(
+        createElement(
+          AuthoringProvider,
+          { value: { profileOutputs } },
+          createElement(NodeDataEditor, {
+            document,
+            node,
+            edit: () => {},
+            openJson: () => {},
+            selectNode: () => {},
+          })
+        )
+      )
+    );
+  const offered = () =>
+    [...page.querySelectorAll<HTMLOptionElement>('select[aria-label="Source for reply"] option')]
+      .map((option) => option.textContent)
+      .filter((label) => label?.startsWith('replies'));
+  const unreadable = async () => {
+    throw new Error('Invalid profile JSON: a non-empty list is empty');
+  };
+  try {
+    await show(draft('ticket-replies'), consumer, async () => ({
+      replies: [{ path: ['text'], type: { kind: 'string' } }],
+    }));
+    assert.deepEqual(offered(), ['replies · text']);
+    // The saved profile's results are something to receive: a step that takes nothing yet is
+    // told to add an input, not sent to the run inputs.
+    const idle = { ...consumer, name: 'idle', input: state } as GraphNode;
+    await show(draft('ticket-replies', idle), idle, async () => ({
+      replies: [{ path: ['text'], type: { kind: 'string' } }],
+    }));
+    const notes = [...page.querySelectorAll('[role="note"]')].map((note) => note.textContent);
+    assert.equal(notes.length, 1);
+    assert.match(notes[0]!, /This step receives nothing yet\. Add an input/);
+
+    // A group still without steps: the host cannot read the draft. Nobody did anything wrong.
+    const group = { kind: 'choice', name: 'route', state, branches: [] } as GraphNode;
+    await show(draft('ticket-replies', group), consumer, unreadable);
+    assert.equal(page.querySelector('[role="alert"]')?.textContent, undefined);
+    assert.deepEqual(offered(), ['replies · text']);
+    await show(draft('ticket-replies', group), group, unreadable);
+    assert.equal(page.querySelector('[role="alert"]')?.textContent, undefined);
+
+    // The step now calls another saved profile: what was read of the first one says nothing.
+    await show(draft('ticket-notes', group), consumer, unreadable);
+    assert.deepEqual(offered(), []);
+    const call = draft('ticket-notes', group).graph.root.children[0];
+    await show(draft('ticket-notes', group), call, unreadable);
+    assert.equal(page.querySelector('section[aria-label="Outputs"]')!.textContent, 'Outputs');
   } finally {
     await act(async () => root.unmount());
     restore();

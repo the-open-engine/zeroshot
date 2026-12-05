@@ -96,7 +96,7 @@ const workflow = () =>
     { build: { kind: 'agent', model: 'model-b' } }
   );
 
-test('a call takes the inputs of its saved profile and returns what the profile completes with', () => {
+test('a call takes the inputs of its saved profile and returns what the profile always completes with', () => {
   const draft = workflow();
   const node = allNodes(draft.graph.root).find((entry) => entry.name === 'profile')!;
   assert.deepEqual(calledProfiles(draft.graph.root), ['review']);
@@ -105,11 +105,8 @@ test('a call takes the inputs of its saved profile and returns what the profile 
       { name: 'task', type: { kind: 'string' }, required: true, supplied: true },
       { name: 'branch', type: { kind: 'string' }, required: true, supplied: false },
     ],
-    // Every way the profile can complete counts once; "summary" is not listed twice.
-    outputs: [
-      { name: 'summary', type: { kind: 'string' }, required: true },
-      { name: 'reason', type: { kind: 'string' }, required: true },
-    ],
+    // Only what every way of completing returns: a later step cannot count on "reason".
+    outputs: [{ name: 'summary', type: { kind: 'string' }, required: true }],
   });
   // Nothing to show while the saved profile is unread, or when it cannot be read.
   assert.equal(callFields(draft, node, undefined), undefined);

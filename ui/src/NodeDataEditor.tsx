@@ -2,7 +2,7 @@ import { isDeliveryKind } from './workers';
 import { useEffect, useRef, useState } from 'react';
 import { Braces, Plus, Trash2 } from 'lucide-react';
 import { useAuthoring } from './AuthoringProvider';
-import { allNodes, executable, type Document, type GraphNode } from './domain';
+import { allNodes, dataProducer, executable, type Document, type GraphNode } from './domain';
 import { usePendingText } from './pending-edits';
 import {
   editableFieldType,
@@ -71,7 +71,7 @@ export function NodeDataEditor({
   const authoring = useAuthoring();
   const [busy, setBusy] = useState(false),
     [error, setError] = useState('');
-  const profileOutputs = useProfileOutputs(document, setError);
+  const profileOutputs = useProfileOutputs(document);
   const dataDocument = { ...document, profileOutputs };
   const root = node.name === document.graph.root.name;
   const fixed =
@@ -191,7 +191,7 @@ export function NodeDataEditor({
             fixed={fixed}
             busy={busy}
             hint="What this step is given when it starts. Its instructions can refer to each input by name."
-            hints={inputHints(document, node)}
+            hints={inputHints(dataDocument, node)}
             selectNode={selectNode}
           />
         )}
@@ -205,7 +205,7 @@ export function NodeDataEditor({
               Collection
               <CollectionSelect document={dataDocument} node={node} change={change} busy={busy} />
             </label>
-            <Hints hints={collectionHints(document, node)} selectNode={selectNode} />
+            <Hints hints={collectionHints(dataDocument, node)} selectNode={selectNode} />
           </DataSection>
         )}
         {node.kind === 'succeed' && (
@@ -225,7 +225,7 @@ export function NodeDataEditor({
         {node.kind === 'profile' && (
           <SavedProfileOutputs
             outputs={outputs}
-            answered={Boolean(profileOutputs)}
+            answered={!!profileOutputs && Object.hasOwn(profileOutputs, node.name)}
             raw={() => openJson(node.name)}
           />
         )}
@@ -305,9 +305,9 @@ export function NodeDataEditor({
             raw={() => openJson(node.name)}
           >
             {allNodes(node)
-              .filter(executable)
+              .filter(dataProducer)
               .flatMap((child) =>
-                nodeOutputFields(child).map((field) => (
+                nodeOutputFields(child, profileOutputs).map((field) => (
                   <button
                     key={`${child.name}:${field.channel}:${field.name}`}
                     className="node-data-child"
@@ -337,26 +337,46 @@ export function NodeDataEditor({
   );
 }
 
-/** What the host resolved of the saved profiles this draft calls; unset until it answered. */
-function useProfileOutputs(document: Document, refuse: (message: string) => void) {
+/** The saved profile each saved-profile step of a draft calls, by step. */
+const callsOf = (document: Document) =>
+  Object.fromEntries(
+    allNodes(document.graph.root)
+      .filter((node) => node.kind === 'profile')
+      .map((node) => [node.name, node.profile as unknown])
+  );
+
+/**
+ * What the host resolved of the saved profiles this draft calls; unset until it answered.
+ *
+ * The read follows the draft and is not something the author did, so a read that fails raises
+ * nothing: the host cannot read a draft that is not whole yet, such as one with a group still
+ * without steps. What it said of a step before holds while that step calls the same saved
+ * profile, also across such a draft.
+ */
+function useProfileOutputs(document: Document): Document['profileOutputs'] {
   const authoring = useAuthoring();
-  const [profileOutputs, setProfileOutputs] = useState<Document['profileOutputs']>();
+  const [read, setRead] = useState<{
+    outputs: NonNullable<Document['profileOutputs']>;
+    calls: Record<string, unknown>;
+  }>();
+  const calls = callsOf(document);
   useEffect(() => {
+    if (!Object.keys(calls).length) return setRead(undefined);
     const controller = new AbortController();
-    setProfileOutputs(undefined);
-    if (allNodes(document.graph.root).some((node) => node.kind === 'profile')) {
-      authoring
-        .profileOutputs?.(document, controller.signal)
-        .then((outputs) => {
-          if (!controller.signal.aborted) setProfileOutputs(outputs);
-        })
-        .catch((cause) => {
-          if (!controller.signal.aborted) refuse((cause as Error).message);
-        });
-    }
+    authoring
+      .profileOutputs?.(document, controller.signal)
+      .then((outputs) => {
+        if (!controller.signal.aborted) setRead({ outputs, calls });
+      })
+      .catch(() => {});
     return () => controller.abort();
   }, [document.graph, document.runtime, authoring]);
-  return profileOutputs;
+  if (!read) return undefined;
+  return Object.fromEntries(
+    Object.entries(read.outputs).filter(
+      ([step]) => Object.hasOwn(calls, step) && calls[step] === read.calls[step]
+    )
+  );
 }
 
 /** A saved-profile step's results are the saved profile's own: they are listed, not edited. */
@@ -370,9 +390,10 @@ function SavedProfileOutputs({
   answered: boolean;
   raw: () => void;
 }) {
+  // A result the profile returns in only some of the ways it completes is not there every time.
   const hint = outputs.length
-    ? 'What later steps can read of the saved profile’s result. Pick one as the source of a later step’s input.'
-    : 'The saved profile returns nothing later steps can read. They see the files it changed.';
+    ? 'What later steps can read: the results the saved profile returns every time it completes. Pick one as the source of a later step’s input.'
+    : 'Later steps can read no result of the saved profile: it returns none every time it completes. They see the files it changed.';
   return (
     <DataSection title="Outputs" raw={raw} hint={answered ? hint : undefined}>
       {outputs.map((field) => (

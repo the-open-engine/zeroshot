@@ -201,3 +201,57 @@ test('inside a group an earlier step is readable once a decision ends the run on
   assert.equal(routed(failed('drafter')), 'map');
   assert.equal(check(failed('drafter'), { kind: 'seq', name: 'first', children: [] }), 'map');
 });
+
+test('inside a group a saved profile’s result is readable: nothing an agent does can fail before it', () => {
+  const { document, map, drafter } = profile(record({ subject: field(text) }), []);
+  const body = map.body as GraphNode;
+  const call = { kind: 'profile', name: 'lookup', profile: 'ticket-lookup' } as GraphNode;
+  const customer: NodeDataSource = {
+    kind: 'node_output',
+    node: 'lookup',
+    channel: 'out',
+    path: ['customer'],
+  };
+  const resolved = {
+    ...document,
+    profileOutputs: { lookup: [{ path: ['customer'], type: text }] },
+  };
+  body.children = [call, drafter];
+  assert.equal(unavailableSource(resolved, drafter, customer), undefined);
+  assert.deepEqual(
+    inputHints(resolved, drafter).filter((hint) => /cannot be connected yet/.test(hint.text)),
+    []
+  );
+  // In one stage with an agent step, that step can fail before the reader starts: the server
+  // asks for the stage's failure to be handled, which the editor cannot do inside the group.
+  const aside = { ...drafter, name: 'aside', worker: 'agent.aside@1' } as GraphNode;
+  body.children = [{ kind: 'seq', name: 'stage', children: [call, aside] } as GraphNode, drafter];
+  assert.equal(unavailableSource(resolved, drafter, customer), 'map');
+});
+
+test('a saved profile’s results are something to receive, also where a run is given nothing', () => {
+  const state = { kind: 'record', fields: {} };
+  const worker = {
+    kind: 'step',
+    name: 'worker',
+    worker: 'agent.worker@1',
+    instructions: 'Do it.',
+    input: state,
+    output: state,
+    inputBindings: [],
+    writeBindings: [],
+  } as unknown as GraphNode;
+  const call = { kind: 'profile', name: 'lookup', profile: 'ticket-lookup' } as GraphNode;
+  const document = {
+    name: 'empty',
+    graph: {
+      initialInput: state,
+      root: { kind: 'seq', name: 'run', state, children: [call, worker] },
+    },
+    runtime: { harness: 'h', provider: 'p', nodes: { worker: { kind: 'agent', model: 'm' } } },
+    profileOutputs: { lookup: [{ path: ['customer'], type: text }] },
+  } as unknown as Document;
+  const [hint] = inputHints(document, worker);
+  assert.match(hint.text, /receives nothing yet\. Add an input/);
+  assert.equal(hint.go, undefined);
+});
