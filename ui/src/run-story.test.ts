@@ -970,3 +970,158 @@ test('a round a handoff interrupted goes on in its own row; a new round starts t
     ]
   );
 });
+
+/** One part of a continued run, as a host sends it: every event names its part and its time. */
+const inPart = (partId: string, from: number, ...events: HistoryEvent['event'][]) =>
+  events.map((event, index) => ({
+    partId,
+    cursor: `${partId}@v2:${index + 1}`,
+    recordedAt: from + 1_000 * index,
+    event,
+  }));
+/** A settled execution of the earlier part, carried into the part that continues the run. */
+const carried = (reference: Reference, attempt: number, outcome: Outcome) =>
+  ({
+    kind: 'prior_execution',
+    execution: {
+      execution: reference.execution,
+      node_instance: reference.nodeInstance,
+      occurrence: { node: reference.node, mapIndices: [] },
+      attempt,
+      input: null,
+      state: { Settled: { outcome } },
+    },
+  }) as unknown as HistoryEvent['event'];
+const continued = (from: string): HistoryEvent['event'] => ({
+  kind: 'vector',
+  vector: { kind: 'continuation', id: `after-${from}`, resumedFrom: from },
+});
+const crash: Outcome = { status: 'error', code: 'crash' };
+const partStory = (doc: Document, history: ReturnType<typeof inPart>) => {
+  const { invocations, terminal, handoffs, clock } = projectHistory(
+    doc,
+    history,
+    history.length - 1
+  );
+  const steps = projectStory(doc, invocations, handoffs, clock.at).flatMap((entry) =>
+    entry.kind === 'work' ? entry.steps : []
+  );
+  return {
+    steps,
+    rows: steps.map(
+      (step) =>
+        `${step.label} ${step.state} ${step.attempts.map((attempt) => attempt.attempt).join(',')}`
+    ),
+    outcome: projectOutcome(doc, invocations, terminal, false, clock),
+  };
+};
+
+test('a step retried after the run continued in a new part is one step with all its attempts', () => {
+  const doc = document(seq('run', step('build')));
+  // The engine keeps a step's node instance for its retries and gives each attempt an execution.
+  const [first, second, again] = ['1', '2', '3'].map((execution) => ref('build', execution, '1'));
+  const failed = { kind: 'terminal', result: { status: 'failed', reason: 'unhandled' } } as const;
+  const done = { kind: 'terminal', result: { status: 'succeeded', output: null } } as const;
+  // A resume restores the checkpoint before the last attempt: the part that continues the run
+  // carries the first attempt over and makes the second again.
+  const resumed = inPart(
+    'next',
+    3_600_000,
+    carried(first, 1, crash),
+    continued('first'),
+    start(again, 2),
+    complete(again),
+    done
+  );
+  // The host has removed what the resume replaced: the first part ends at the restored checkpoint.
+  const surviving = partStory(doc, [
+    ...inPart('first', 0, start(first), complete(first, crash)),
+    ...resumed,
+  ]);
+  assert.deepEqual(surviving.rows, ['Build succeeded 1,2']);
+  assert.equal(surviving.outcome.text, 'Run completed');
+  assert.deepEqual(surviving.outcome.facts.slice(0, 2), ['1 step', '1 retried']);
+  // One second for the crash and one for the retry; the hour until the resume is no work.
+  assert.equal(surviving.steps[0].durationMs, 2_000);
+  // A host that keeps the replaced attempt shows it with the others; the step stands as it ended.
+  const physical = partStory(doc, [
+    ...inPart(
+      'first',
+      0,
+      start(first),
+      complete(first, crash),
+      start(second, 2),
+      complete(second, crash),
+      failed
+    ),
+    ...resumed,
+  ]);
+  assert.deepEqual(physical.rows, ['Build succeeded 1,2,2']);
+  assert.deepEqual(physical.outcome.facts.slice(0, 2), ['1 step', '1 retried']);
+});
+
+test('a step the next part runs from its first attempt is a step of its own', () => {
+  const doc = document(seq('run', step('build')));
+  const [first, anew] = ['1', '1'].map((execution) => ref('build', execution, '1'));
+  // Restored before the step's first attempt, nothing of it is carried over: the next part
+  // starts it afresh, and only a host that removes replaced work drops the failed one.
+  const { rows, outcome } = partStory(doc, [
+    ...inPart('first', 0, start(first), complete(first, crash), {
+      kind: 'terminal',
+      result: { status: 'failed', reason: 'unhandled' },
+    }),
+    ...inPart('next', 3_600_000, continued('first'), start(anew), complete(anew), {
+      kind: 'terminal',
+      result: { status: 'succeeded', output: null },
+    }),
+  ]);
+  assert.deepEqual(rows, ['Build failed 1', 'Build succeeded 1']);
+  assert.deepEqual(outcome.facts.slice(0, 2), ['2 steps', '1 failed']);
+});
+
+test('a retry in a later part stays in the round its step started in', () => {
+  const doc = document(seq('run', loop('rounds', step('lint'), step('build'))));
+  const lint = ['1', '3'].map((execution) => ref('lint', execution, 'lint'));
+  const [one, two, again] = ['2', '4', '5'].map((execution) => ref('build', execution, 'build'));
+  const history = [
+    ...inPart(
+      'first',
+      0,
+      start(lint[0]),
+      complete(lint[0]),
+      start(one),
+      complete(one),
+      start(lint[1]),
+      complete(lint[1]),
+      start(two),
+      complete(two, crash)
+    ),
+    ...inPart(
+      'next',
+      3_600_000,
+      carried(lint[0], 1, { status: 'verified' }),
+      carried(one, 1, { status: 'verified' }),
+      carried(lint[1], 1, { status: 'verified' }),
+      carried(two, 1, crash),
+      continued('first'),
+      start(again, 2),
+      complete(again)
+    ),
+  ];
+  const { invocations, handoffs } = projectHistory(doc, history, history.length - 1);
+  const rounds = frameSections(projectStory(doc, invocations, handoffs))
+    .filter((section) => section.round)
+    .map((section) => [
+      section.round!.round,
+      section.work
+        .flatMap((entry) => entry.steps)
+        .map(
+          (step) => `${step.label} ${step.attempts.map((attempt) => attempt.attempt).join(',')}`
+        ),
+    ]);
+  // The retried build stays beside the lint of its round, not in a second round 2 of its own.
+  assert.deepEqual(rounds, [
+    [1, ['Lint 1', 'Build 1']],
+    [2, ['Lint 1', 'Build 1,2']],
+  ]);
+});

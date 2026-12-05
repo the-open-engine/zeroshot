@@ -208,6 +208,8 @@ export type Invocation = {
   node: string;
   instance: string;
   attempt: number;
+  /** The attempt this one retries, which can have run in an earlier part of the run. */
+  retries?: ExecutionId;
   mapIndices: number[];
   visit: number;
   start: number;
@@ -886,6 +888,8 @@ function startInvocation(
     state: 'running',
     logs: [],
   };
+  // A part that continues the run carries the earlier attempt over; the retry is of the original.
+  if (retry) invocation.retries = (projection.origins.get(previous) ?? previous).id;
   latestVisit.set(scope, invocation);
   references.set(id, start.reference);
   byId.set(id, invocation);

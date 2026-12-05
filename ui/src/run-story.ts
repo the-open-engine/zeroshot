@@ -310,18 +310,22 @@ function collectAttempts(
   at?: number
 ): Execution[] {
   const executions = new Map<string, Invocation[]>();
+  // A retry is of the same step as the attempt it retries, also when the run continued in a new
+  // part between the two: the step then reads as one row with all its attempts.
+  const steps = new Map<string, string>();
   for (const invocation of invocations) {
-    const key = JSON.stringify([
-      invocation.partId,
-      invocation.node,
-      invocation.visit,
-      invocation.mapIndices,
-    ]);
+    const key =
+      (invocation.retries ? steps.get(invocation.retries) : undefined) ??
+      JSON.stringify([invocation.partId, invocation.node, invocation.visit, invocation.mapIndices]);
+    steps.set(invocation.id, key);
     executions.set(key, [...(executions.get(key) ?? []), invocation]);
   }
   return [...executions.values()]
     .map((attempts): Execution => {
-      const latest = attempts.reduce((a, b) => (b.attempt >= a.attempt ? b : a));
+      // The step stays where its first attempt ran; how it stands is its newest part's last attempt.
+      const first = attempts[0];
+      const newest = attempts.filter((attempt) => attempt.partId === attempts.at(-1)!.partId);
+      const latest = newest.reduce((a, b) => (b.attempt >= a.attempt ? b : a));
       const ancestors = pathTo(document.graph.root, latest.node).slice(0, -1);
       const loop = [...ancestors].reverse().find((node) => node.kind === 'loop');
       const concurrent = [...ancestors]
@@ -342,16 +346,16 @@ function collectAttempts(
         durationMs: duration(attempts, latest, at),
         start: Math.min(...attempts.map((invocation) => invocation.start)),
         round: loop && {
-          ...recordedRound(ancestors, loop, latest, controls)!,
-          item: loopItem(document, ancestors, loop, latest),
+          ...recordedRound(ancestors, loop, first, controls)!,
+          item: loopItem(document, ancestors, loop, first),
         },
         together: concurrent && {
           // One pass over the group, as recorded; a member's own visit count stands in without one.
           key: JSON.stringify([
-            latest.partId,
+            first.partId,
             concurrent.name,
-            mapPrefix(ancestors, concurrent, latest),
-            recordedPass(ancestors, concurrent, latest, controls) ?? latest.visit,
+            mapPrefix(ancestors, concurrent, first),
+            recordedPass(ancestors, concurrent, first, controls) ?? first.visit,
           ]),
           node: concurrent,
           lane:
@@ -381,14 +385,25 @@ function stepLine(invocation: Invocation): string | undefined {
 }
 
 function duration(attempts: readonly Invocation[], latest: Invocation, at?: number) {
-  const started = attempts[0].startedAt;
-  if (started === undefined || attempts.some((attempt) => attempt.imported)) return undefined;
+  if (attempts[0].startedAt === undefined || attempts.some((attempt) => attempt.imported))
+    return undefined;
   const ended =
     latest.endedAt ??
     (latest.state === 'running' || (latest.state === 'suspended' && latest.end === undefined)
       ? at
       : undefined);
-  return ended === undefined ? undefined : Math.max(0, ended - started);
+  if (ended === undefined) return undefined;
+  // From the first attempt to the end of the last. Attempts made before the run continued in a
+  // new part count the time each took: the pause between the parts is no work.
+  const current = attempts.find((attempt) => attempt.partId === latest.partId)!;
+  const earlier = attempts
+    .filter((attempt) => attempt.partId !== latest.partId)
+    .reduce(
+      (sum, { startedAt, endedAt }) =>
+        sum + (startedAt === undefined || endedAt === undefined ? 0 : endedAt - startedAt),
+      0
+    );
+  return Math.max(0, earlier + ended - (current.startedAt ?? ended));
 }
 
 /** A compact duration for a step or a run: "<1s", "45s", "2m 05s", "1h 05m". */
