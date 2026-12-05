@@ -578,6 +578,7 @@ impl BrowserFollow {
                 status: StatusCode::CONFLICT,
                 code: "history_revision",
                 message: after.get().to_string(),
+                diagnostics: Vec::new(),
             });
         }
         Ok(())

@@ -193,6 +193,7 @@ fn require_revision(value: &Value, revision: &Value) -> Result<(), ApiError> {
             status: StatusCode::CONFLICT,
             code: "history_revision",
             message: value["historyRevision"].to_string(),
+            diagnostics: Vec::new(),
         });
     }
     Ok(())
