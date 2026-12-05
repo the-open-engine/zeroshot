@@ -503,6 +503,7 @@ impl NativeV2TargetServer {
             .with_run_launch_names()
             .with_node_runtime_lanes()
             .with_decision_models()
+            .with_issue_references()
             .with_steering();
         if self.files.is_some() {
             document.extensions.files = Some(openengine_cluster_protocol::TargetFilesDiscovery {

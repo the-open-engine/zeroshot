@@ -4,7 +4,6 @@ use std::fmt::Debug;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::{json, Value};
-use zeroshot_engine::issue_provider::*;
 use zeroshot_engine::source_code_provider::*;
 
 fn digest(character: char) -> String {
@@ -100,49 +99,11 @@ fn merge_receipt() -> SourceMergeReceipt {
     .assert_value()
 }
 
-fn issue_reference() -> IssueProviderRef {
-    IssueProviderRef::new(IssueProviderId::new("issue.linear").assert_value(), 1).assert_value()
-}
-
-fn issue_profile() -> IssueProfileId {
-    IssueProfileId::new("production").assert_value()
-}
-
-fn resolved_issue() -> ResolvedIssue {
-    ResolvedIssue::new(
-        issue_reference(),
-        issue_profile(),
-        (
-            IssueAccountId::new("open-engine-linear").assert_value(),
-            IssueId::new("ENG-1").assert_value(),
-        ),
-        (
-            IssueState::Open,
-            vec![IssuePublicUrl::new("https://linear.app/issue/ENG-1").assert_value()],
-        ),
-    )
-    .assert_value()
-}
-
-fn close_request() -> IssueCloseRequest {
-    IssueCloseRequest::new(
-        resolved_issue(),
-        IssueCredentialHandleId::new("linear-lease").assert_value(),
-        (
-            IssueOperationId::new("close-ENG-1").assert_value(),
-            IssueOperationFingerprint::new(digest('b')).assert_value(),
-        ),
-        merge_receipt(),
-    )
-    .assert_value()
-}
-
 #[test]
 fn fingerprints_and_digests_are_exact_lowercase_hex() {
     for value in [digest('0'), digest('a'), digest('f')] {
         round_trip(&SourceOperationFingerprint::new(value.clone()).assert_value());
-        round_trip(&SourceContentDigest::new(value.clone()).assert_value());
-        round_trip(&IssueOperationFingerprint::new(value).assert_value());
+        round_trip(&SourceContentDigest::new(value).assert_value());
     }
     for invalid in [
         "a".repeat(63),
@@ -153,12 +114,10 @@ fn fingerprints_and_digests_are_exact_lowercase_hex() {
     ] {
         assert!(SourceOperationFingerprint::new(invalid.clone()).is_err());
         assert!(SourceContentDigest::new(invalid.clone()).is_err());
-        assert!(IssueOperationFingerprint::new(invalid.clone()).is_err());
         assert!(
             serde_json::from_value::<SourceOperationFingerprint>(json!(invalid.clone())).is_err()
         );
-        assert!(serde_json::from_value::<SourceContentDigest>(json!(invalid.clone())).is_err());
-        assert!(serde_json::from_value::<IssueOperationFingerprint>(json!(invalid)).is_err());
+        assert!(serde_json::from_value::<SourceContentDigest>(json!(invalid)).is_err());
     }
 }
 
@@ -175,21 +134,6 @@ fn bounded_provider_failure_evidence_round_trips() {
             &SourceProviderFailure::new(
                 code,
                 SourceFailureMessage::new("bounded source failure evidence").assert_value(),
-            )
-            .assert_value(),
-        );
-    }
-    for code in [
-        IssueProviderFailureCode::Unavailable,
-        IssueProviderFailureCode::Unauthorized,
-        IssueProviderFailureCode::InvalidRequest,
-        IssueProviderFailureCode::Conflict,
-        IssueProviderFailureCode::Indeterminate,
-    ] {
-        round_trip(
-            &IssueProviderFailure::new(
-                code,
-                IssueFailureMessage::new("bounded issue failure evidence").assert_value(),
             )
             .assert_value(),
         );

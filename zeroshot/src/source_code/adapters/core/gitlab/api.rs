@@ -6,7 +6,8 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tokio::sync::OnceCell;
 use url::Position;
-use crate::source_code_provider::adapters::forge_http::{self, BodyFailure};
+use crate::http_body::{BodyFailure, bounded_body};
+use crate::source_code_provider::adapters::forge_http;
 use crate::source_code_provider::{SourceDeliveryCredential, SourceDeliveryError};
 use super::wire::ServerMetadata;
 use super::super::ci_diagnostics::{JobLog, MAX_JOB_LOG_BYTES, job_log_tail};
@@ -397,7 +398,7 @@ async fn response_bytes(
     maximum_bytes: usize,
     network: &super::super::network::ForgeNetwork,
 ) -> Result<Vec<u8>, SourceDeliveryError> {
-    match forge_http::bounded_body(response, maximum_bytes).await {
+    match bounded_body(response, maximum_bytes).await {
         Ok(bytes) => Ok(bytes),
         Err(BodyFailure::TooLarge) => Err(SourceDeliveryError::api(
             None,

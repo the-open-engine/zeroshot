@@ -9,6 +9,13 @@ fn no_environment(_: &str) -> Option<OsString> {
     None
 }
 
+fn review_of(input: super::super::SubmissionInput) -> Option<PreparedReview> {
+    Some(PreparedReview {
+        initial_input: input.initial_input?,
+        source: input.review_source?,
+    })
+}
+
 fn identity() -> SnapshotIdentity {
     SnapshotIdentity {
         request: ReviewResolutionRequest {
@@ -29,27 +36,30 @@ async fn retry_cache_reuses_exact_source_and_refuses_changed_authored_configurat
     let cache = ReviewCache::open_at(directory.path().join("cache"), digest.clone(), identity())
         .await
         .assert_value();
-    assert!(cache.read().assert_value().is_none());
+    assert!(cache.read::<PreparedReview>().assert_value().is_none());
     cache.write(&prepared()).assert_value();
     drop(cache);
     let cache = ReviewCache::open_at(directory.path().join("cache"), digest.clone(), identity())
         .await
         .assert_value();
-    assert_eq!(cache.read().assert_value().assert_value(), prepared());
+    assert_eq!(
+        cache.read::<PreparedReview>().assert_value().assert_value(),
+        prepared()
+    );
     drop(cache);
     let mut changed = identity();
     changed.authored_digest = "changed-runtime-or-title".into();
     let cache = ReviewCache::open_at(directory.path().join("cache"), digest.clone(), changed)
         .await
         .assert_value();
-    assert!(cache.read().is_err());
+    assert!(cache.read::<PreparedReview>().is_err());
     drop(cache);
     let mut changed = identity();
     changed.request.url = "https://github.com/acme/project/issues/43".into();
     let cache = ReviewCache::open_at(directory.path().join("cache"), digest, changed)
         .await
         .assert_value();
-    assert!(cache.read().is_err());
+    assert!(cache.read::<PreparedReview>().is_err());
 }
 
 #[test]
@@ -213,7 +223,8 @@ async fn local_review_checks_head_and_tracked_files_without_changing_the_worktre
         .await
         .assert_value();
     let input = super::super::SubmissionInput {
-        review: Some(snapshot),
+        initial_input: Some(snapshot.initial_input),
+        review_source: Some(snapshot.source),
         environment: None,
     };
     let mut params =
@@ -279,7 +290,7 @@ async fn cached_local_source_cannot_follow_a_later_head() {
     let cache = ReviewCache::open_at(cache_dir.path().join("cache"), "local".into(), identity())
         .await
         .assert_value();
-    let mut saved = cache.read().assert_value().assert_value();
+    let mut saved = cache.read::<PreparedReview>().assert_value().assert_value();
     let error = local_snapshot(&run, &mut saved, true).await.unwrap_err();
     assert!(error.to_string().contains("HEAD changed"));
     assert_eq!(saved.source.revision, original);
@@ -306,7 +317,10 @@ async fn retry_cache_keeps_its_snapshot_when_a_new_value_exceeds_the_bound() {
         std::fs::read(&cache.destination).assert_value(),
         original_bytes
     );
-    assert_eq!(cache.read().assert_value(), Some(original));
+    assert_eq!(
+        cache.read::<PreparedReview>().assert_value(),
+        Some(original)
+    );
     assert_eq!(std::fs::read_dir(&cache.root).assert_value().count(), 2);
 }
 
@@ -393,7 +407,7 @@ async fn failed_preparation_leaves_the_submission_key_available_for_a_valid_retr
             .await
             .is_err()
     );
-    assert!(cache.read().assert_value().is_none());
+    assert!(cache.read::<PreparedReview>().assert_value().is_none());
     let backend = crate::native_v2_cli::tests::support::FakeBackend::with_review(prepared());
     let snapshot = cache
         .prepare(
@@ -407,7 +421,10 @@ async fn failed_preparation_leaves_the_submission_key_available_for_a_valid_retr
         .await
         .assert_value();
     assert_eq!(snapshot, prepared());
-    assert_eq!(cache.read().assert_value(), Some(snapshot));
+    assert_eq!(
+        cache.read::<PreparedReview>().assert_value(),
+        Some(snapshot)
+    );
 }
 
 #[cfg(unix)]
@@ -422,7 +439,7 @@ async fn cache_files_cannot_redirect_reads_or_locks_to_another_file() {
         .await
         .assert_value();
     symlink(&external, &cache.destination).assert_value();
-    assert!(cache.read().is_err());
+    assert!(cache.read::<PreparedReview>().is_err());
     drop(cache);
     std::fs::remove_file(cache_root.join("symlink.lock")).assert_value();
     symlink(&external, cache_root.join("symlink.lock")).assert_value();
@@ -451,7 +468,8 @@ async fn local_preparation_refuses_unborn_checkout_and_absent_admitted_source() 
         profile,
         |_| None,
         super::super::SubmissionInput {
-            review: Some(snapshot),
+            initial_input: Some(snapshot.initial_input),
+            review_source: Some(snapshot.source),
             environment: None,
         },
     )
@@ -495,8 +513,8 @@ async fn local_submission_reuses_frozen_input_and_refuses_changed_intent_before_
     let backend = crate::native_v2_cli::tests::support::FakeBackend::with_review(prepared());
     let original = resolve(&run, &profile, &backend, &no_environment)
         .await
+        .map(review_of)
         .assert_value()
-        .review
         .assert_value();
     assert_eq!(backend.calls().len(), 1);
     assert_eq!(
@@ -509,8 +527,8 @@ async fn local_submission_reuses_frozen_input_and_refuses_changed_intent_before_
     assert_eq!(
         resolve(&run, &profile, &backend, &no_environment)
             .await
-            .assert_value()
-            .review,
+            .map(review_of)
+            .assert_value(),
         Some(original)
     );
     assert!(backend.calls().is_empty());
@@ -542,8 +560,8 @@ async fn ordinary_input_skips_metadata_and_unavailable_cache_authority_is_not_in
     assert!(
         resolve(&run, &profile, &backend, &no_environment)
             .await
+            .map(review_of)
             .assert_value()
-            .review
             .is_none()
     );
     assert!(backend.calls().is_empty());
@@ -552,8 +570,8 @@ async fn ordinary_input_skips_metadata_and_unavailable_cache_authority_is_not_in
     assert_eq!(
         resolve(&run, &profile, &backend, &no_environment)
             .await
-            .assert_value()
-            .review,
+            .map(review_of)
+            .assert_value(),
         Some(prepared())
     );
     assert_eq!(backend.calls().len(), 1);
@@ -598,4 +616,88 @@ async fn failed_cache_commit_preserves_the_destination_and_removes_temporary_sta
     assert!(cache.write(&prepared()).is_err());
     assert_eq!(std::fs::read_to_string(sentinel).assert_value(), "preserve");
     assert_eq!(std::fs::read_dir(&cache.root).assert_value().count(), 2);
+}
+
+#[tokio::test]
+async fn change_retries_send_the_first_prepared_input() {
+    use crate::native_v2_cli::tests::support::FakeBackend;
+    let (_, profile) = run_and_profile();
+    let url = "https://github.com/acme/project/issues/42";
+    let change = ChangeRequest {
+        target: Some("platform"),
+        url,
+        issue_number: true,
+        access: ReviewResolutionAccess {
+            runtime: &profile.runtime,
+            github_token: None,
+        },
+        available: &no_environment,
+    };
+    let directory = tempfile::tempdir().assert_value();
+    let key = IdempotencyKey::new("change").assert_value();
+    let digest = cache_key("platform-login-one", &key).assert_value();
+    let open = || ReviewCache::open_at(directory.path().join("cache"), digest.clone(), identity());
+    let backend = FakeBackend::with_review(prepared());
+    let first = open()
+        .await
+        .assert_value()
+        .prepare_change(&backend, change)
+        .await
+        .assert_value();
+    let task =
+        crate::issue_tracker::read::github_task("Proposal", "Assess this", url).assert_value();
+    assert_eq!(first, json!({"task": task, "issueNumber": url}));
+    let unused = FakeBackend::default();
+    let retried = open()
+        .await
+        .assert_value()
+        .prepare_change(&unused, change)
+        .await
+        .assert_value();
+    assert_eq!(retried, first);
+    assert!(
+        unused.calls().is_empty(),
+        "a retry must not read the issue again"
+    );
+}
+
+#[tokio::test]
+async fn tracker_snapshots_stay_with_the_target_and_the_reading_credentials() {
+    use crate::native_v2_cli::tests::support::FakeBackend;
+    let backend = FakeBackend::with_cache_namespaces();
+    let linear = |key: &'static str| {
+        move |name: &str| (name == "LINEAR_API_KEY").then(|| OsString::from(key))
+    };
+    let namespace = |target, key| {
+        let backend = backend.clone();
+        async move {
+            tracker_namespace(&backend, target, &linear(key))
+                .await
+                .assert_value()
+        }
+    };
+    let first = namespace(Some("platform"), "lin_one").await;
+    assert!(
+        first
+            .as_deref()
+            .is_some_and(|value| value.starts_with("tracker:platform|"))
+    );
+    assert_ne!(first, namespace(Some("platform"), "lin_two").await);
+    assert_ne!(first, namespace(Some("staging"), "lin_one").await);
+    assert_eq!(first, namespace(Some("platform"), "lin_one").await);
+    assert_eq!(
+        namespace(None, "lin_one").await.as_deref(),
+        Some("tracker:local")
+    );
+    let uncached = tracker_namespace(
+        &FakeBackend::default(),
+        Some("platform"),
+        &linear("lin_one"),
+    )
+    .await
+    .assert_value();
+    assert_eq!(
+        uncached, None,
+        "a target without a stable identity caches nothing"
+    );
 }

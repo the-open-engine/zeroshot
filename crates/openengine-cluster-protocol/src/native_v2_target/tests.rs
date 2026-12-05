@@ -487,6 +487,21 @@ fn decision_capability_has_its_own_strict_marker_and_preserves_unknown_extension
     );
 }
 
+#[test]
+fn issue_reference_capability_has_its_own_strict_marker() {
+    let document =
+        TargetDiscoveryDocument::direct(TargetAuthentication::None).with_issue_references();
+    assert!(!document.extensions.is_empty());
+    let value = serde_json::to_value(document).unwrap();
+    assert_eq!(
+        value["extensions"]["issue_references"],
+        serde_json::json!({"kind":ISSUE_REFERENCES_KIND})
+    );
+    let mut changed = value;
+    changed["extensions"]["issue_references"]["unexpected"] = serde_json::json!(true);
+    assert!(serde_json::from_value::<TargetDiscoveryDocument>(changed).is_err());
+}
+
 fn size_descriptor(id: &str, description: &str) -> RunSizeDescriptor {
     RunSizeDescriptor::new(crate::RunSize::new(id).assert_value(), description).assert_value()
 }

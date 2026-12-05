@@ -867,8 +867,15 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   refuses. Lost responses reconcile exact marker, target, author and body hash; unresolved
   publication never authorizes another blind POST. Comment credentials remain private to the
   native adapter. Source-less receipts omit `sourceRevision`.
-- `--task-from` prepares a review before graph dispatch, resolving an issue/PR URL into ordinary
-  `url`/`context` input and exact source. Workers have no mandatory `task` field. Review context
+- `--task-from` prepares input before graph dispatch, shaped by the graph's initial input. A review
+  graph (`url`/`context`) gets a GitHub issue/PR resolved into ordinary `url`/`context` input and
+  exact source. A change graph (`task`) gets a GitHub, Jira Cloud or Linear issue as quoted `task`
+  text (Jira/Linear read locally with `LINEAR_API_KEY` or `JIRA_EMAIL`/`JIRA_API_TOKEN`, comments
+  only by authors who may edit the issue) plus its canonical URL in `issueNumber` when declared; the
+  source follows the ordinary rules. `issueNumber` accepts empty, a canonical number or an issue
+  URL: a number or same-repository GitHub.com URL keeps `Closes #n` and the issue comment, Jira keys
+  lead the PR title, Linear adds `Fixes KEY`, others add `Issue: <url>`. Targets receive URL values
+  only when they advertise `openengine.issue-references/v1`. Review context
   always includes `reviewScope`: empty for an issue, complete base/head identity for a PR.
   `issue-review` retains the basic issue-proposal report. `pr-review` requires complete PR scope
   and `linkedIssues` captured from a bounded GitHub GraphQL snapshot, including manual and keyword

@@ -56,6 +56,7 @@ fn review_request(target: &DeliveryTarget, title: &str, description: &str) -> So
         title: title.to_owned(),
         description: description.to_owned(),
         source_issue: None,
+        issue_link: None,
     }
 }
 
