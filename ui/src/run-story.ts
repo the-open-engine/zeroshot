@@ -11,6 +11,7 @@ import {
   type RunTerminal,
   type RunSummary,
 } from './run-history';
+import { firstProse, plainLine, readRecordedResult } from './Prose';
 
 /**
  * The story view reads a run in recorded order: what each step did and decided, with steps that
@@ -26,7 +27,10 @@ export type StoryStep = {
   invocation: string;
   state: NodeState;
   decision?: string;
-  /** The step's latest recorded output line, which usually says what it did. */
+  /**
+   * What the step said it did or found: its own recorded explanation, then its result, and only
+   * then its last printed line, which is often a tool's bookkeeping.
+   */
   line?: string;
   /** Recorded attempts in history order, available for inspection within this row. */
   attempts: Invocation[];
@@ -306,7 +310,7 @@ function collectAttempts(
         state: latest.state,
         decision: executionDecision(latest),
         // A request's own words are its question, shown with the step rather than as output.
-        line: latest.request ? undefined : latest.logs.at(-1)?.text,
+        line: latest.request ? undefined : stepLine(latest),
         request: latest.request,
         imported: latest.imported,
         attempts,
@@ -330,6 +334,13 @@ function collectAttempts(
       };
     })
     .sort((a, b) => a.start - b.start);
+}
+
+function stepLine(invocation: Invocation): string | undefined {
+  const said = firstProse(invocation.outcome?.diagnostic) ?? firstProse(invocation.outcome?.output);
+  if (said) return plainLine(said);
+  const printed = invocation.logs.at(-1)?.text;
+  return printed === undefined ? undefined : plainLine(readRecordedResult(printed).message);
 }
 
 function duration(attempts: readonly Invocation[], latest: Invocation, at?: number) {

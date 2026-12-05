@@ -524,3 +524,380 @@ a.run-handoff:hover {
 .story-step-head:focus-visible {
   outline-offset: 0;
 }
+
+/* One left edge for the whole page: markers (the run's dot, step dots, round chevrons, the handoff
+   arrow) share a gutter, and every line of text starts at the same x. */
+.run-outcome {
+  position: relative;
+  padding-left: 42px;
+}
+.run-outcome-text::before {
+  position: absolute;
+  left: 19px;
+  top: 8px;
+  transform: none;
+}
+.story-handoff {
+  margin-left: 18px;
+  gap: 11px;
+}
+
+/* Rounds read as a table: a row per round, a column per step, each cell a dot and a word. The
+   row is the control that opens the round's steps under it. */
+.story-round-head,
+.story-round > button {
+  display: grid;
+  grid-template-columns: 22px 92px repeat(var(--round-columns, 1), minmax(0, 1fr)) 64px;
+  align-items: center;
+  column-gap: 0;
+}
+.story-round-head {
+  margin: 22px 0 2px 12px;
+  padding: 0 8px 7px;
+  border-bottom: 1px solid var(--hairline);
+  font-size: 13px;
+  color: var(--ink-muted);
+}
+.story-round {
+  margin: 0 0 0 12px;
+}
+.story-round > button {
+  width: 100%;
+  padding: 7px 8px;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  transition: background-color 150ms;
+}
+.story-round > button:not(.story-round-row) {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.story-round > button:hover {
+  background: var(--subtle-hover);
+}
+.story-round > button[aria-expanded='true'] {
+  background: var(--selected);
+}
+/* Optically centred on the rail's dots, which sit 3px left of the chevron's own box. */
+.story-round-chevron {
+  position: relative;
+  left: -3px;
+  color: var(--ink-muted);
+  transition: transform 150ms;
+}
+.story-round > button[aria-expanded='true'] .story-round-chevron {
+  transform: rotate(90deg);
+}
+.story-round .story-round-number {
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+.story-round .story-round-loop,
+.story-round .story-round-summary {
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--ink-secondary);
+}
+.story-round .story-round-summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.story-round .story-round-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.story-round .story-round-cell.quiet {
+  color: var(--ink-muted);
+}
+.story-round .story-round-cell small {
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+.story-round-dot {
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ink-muted);
+}
+.story-round-cell.quiet .story-round-dot {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--ink-muted);
+}
+.story-round-cell.passed .story-round-dot {
+  background: var(--ok-green);
+}
+.story-round-cell.rejected,
+.story-round-cell.state-failed {
+  color: var(--rust);
+}
+.story-round-cell.rejected .story-round-dot,
+.story-round-cell.state-failed .story-round-dot {
+  background: var(--rust);
+}
+.story-round-cell.state-running .story-round-dot,
+.story-round-cell.state-suspended .story-round-dot {
+  background: var(--amber);
+}
+.story-round .story-time {
+  margin: 0;
+  padding: 0;
+  justify-self: end;
+  font-size: 13px;
+  font-weight: 400;
+}
+/* An open round's steps sit under its row, with air before the next row. */
+.story-round + .story-frame:not([hidden]) {
+  margin-top: 6px;
+  margin-bottom: 14px;
+}
+
+/* Recorded prose as its author wrote it: headings, lists, bold and code spans. Quiet, on a
+   reading measure; code is set apart by its face alone, so a paragraph full of names stays calm. */
+.prose {
+  max-width: 76ch;
+  font-size: 14px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.prose > * {
+  margin: 0;
+}
+.prose > * + * {
+  margin-top: 8px;
+}
+.prose p {
+  white-space: pre-wrap;
+}
+.prose h4 {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.prose > * + h4 {
+  margin-top: 16px;
+}
+.prose ul,
+.prose ol {
+  padding-left: 20px;
+}
+.prose li + li {
+  margin-top: 4px;
+}
+.prose code {
+  padding: 0 2px;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+}
+.prose pre {
+  padding: 10px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: 4px;
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.failure-diagnostic .prose {
+  margin: 4px 0 8px;
+  font-size: 13px;
+}
+.failure-diagnostic .failure-decision {
+  margin-left: 8px;
+  font-weight: 400;
+  color: var(--ink-secondary);
+}
+.failure-diagnostic .failure-decision::before {
+  content: '·';
+  margin-right: 8px;
+  color: var(--ink-muted);
+}
+
+/* With room beside the list, a step's record opens there: the list keeps its place and the page
+   is used across its width. Below that width the record opens in place, as before. */
+.run-steps-layout {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.run-steps-layout > .run-steps-scroll {
+  flex: 1 1 auto;
+}
+.run-steps-layout.wide > .run-steps-scroll {
+  flex: 0 1 820px;
+  min-width: 620px;
+}
+.run-step-pane {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow-y: auto;
+  border-left: 1px solid var(--hairline);
+  padding: 24px 32px 40px;
+}
+.run-step-pane > * {
+  max-width: 760px;
+}
+.pane-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0 0 14px;
+  padding: 0 0 14px;
+  border-bottom: 1px solid var(--hairline);
+}
+.pane-head .story-dot {
+  position: static;
+  flex-shrink: 0;
+}
+.pane-head h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+.pane-head .pane-meta {
+  flex: 1;
+  min-width: 0;
+  color: var(--ink-secondary);
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pane-head h3 + .icon-button {
+  margin-left: auto;
+}
+.run-step-pane .step-detail {
+  margin: 0;
+}
+.story-step.in-pane.open .story-chevron {
+  transform: none;
+}
+
+/* Why a run stopped: the limit it hit, then each result as a line on the paper, the one that
+   blocked it first. Its error output leads; the full record stays one click away. */
+.run-steps-view .run-failure-details {
+  border: 0;
+  padding: 0;
+}
+.run-steps-view .run-failure-details h3 {
+  margin: 20px 0 0;
+  font-size: 13px;
+}
+.failure-limit {
+  margin: 0;
+  font-size: 14px;
+}
+.run-steps-view .failure-diagnostic {
+  margin: 0;
+  border: 0;
+  border-bottom: 1px solid var(--hairline);
+  border-radius: 0;
+  background: none;
+  padding: 12px 0 12px 15px;
+  font-size: 13px;
+}
+.run-steps-view .failure-diagnostic::before {
+  left: 0;
+  top: 19px;
+}
+.run-steps-view .failure-diagnostic.passed::before {
+  background: var(--ok-green);
+}
+.failure-diagnostic > summary,
+.failure-record > summary {
+  cursor: pointer;
+  list-style: none;
+}
+.failure-diagnostic > summary::-webkit-details-marker,
+.failure-record > summary::-webkit-details-marker {
+  display: none;
+}
+.failure-diagnostic > summary::after,
+.failure-record > summary::after {
+  content: '›';
+  display: inline-block;
+  margin-left: 8px;
+  color: var(--ink-muted);
+}
+.failure-diagnostic[open] > summary::after,
+.failure-record[open] > summary::after {
+  transform: rotate(90deg);
+}
+.failure-error {
+  margin: 6px 0 8px;
+  max-width: 76ch;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--ink);
+}
+.failure-record > summary {
+  color: var(--ink-secondary);
+  font-size: 12px;
+}
+.failure-record {
+  margin-bottom: 8px;
+}
+
+/* `name: value` lines as facts: names in one quiet column, values aligned beside them. */
+.prose-part > * + * {
+  margin-top: 8px;
+}
+.prose p,
+.prose dl {
+  margin: 0;
+}
+.prose dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 3px 16px;
+}
+.prose dl > div {
+  display: contents;
+}
+.prose dt {
+  color: var(--ink-secondary);
+}
+.prose dd {
+  margin: 0;
+}
+.prose-none {
+  color: var(--ink-muted);
+}
+.pane-head.state-failed .story-dot {
+  background: var(--rust);
+}
+.pane-head.state-succeeded .story-dot {
+  background: var(--ok-green);
+}
+.pane-head {
+  min-height: 21px;
+}
+.pane-head .icon-button {
+  margin: -6px -6px -6px auto;
+}
+.run-step-pane .failure-limit,
+.run-step-pane .run-failure-details h3 {
+  padding-left: 15px;
+}
+.story-step.verdict-rejected > .story-dot {
+  background: var(--rust);
+}
+.pane-head .story-decision {
+  margin-left: 8px;
+  font-weight: 400;
+}

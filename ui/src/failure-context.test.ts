@@ -36,7 +36,7 @@ test('unhandled worker cause is visible as the primary failure', () => {
   assert.match(markup, /worker.*unhandled.*crash/);
 });
 
-test('verifier evidence renders literal graph names, nested paths, loop rounds and retained cursors', () => {
+test('verifier evidence renders step names, decisions, nested paths, loop rounds and retained cursors', () => {
   const context = {
     verifiers: [
       {
@@ -51,10 +51,12 @@ test('verifier evidence renders literal graph names, nested paths, loop rounds a
   const markup = renderToStaticMarkup(
     createElement(RunFailureDetails, { context, openLog: () => {}, hasLog: () => true })
   );
-  assert.match(markup, /Recorded verifier results/);
-  assert.match(markup, /assessor\[1\]\[2\]/);
-  assert.match(markup, /refinement\[1\]/);
-  assert.match(markup, /3.*completed iterations/);
+  assert.match(markup, /Last results/);
+  assert.match(markup, /Assessor\[1\]\[2\]/);
+  assert.match(markup, /Revise/);
+  assert.match(markup, /missing test/);
+  assert.match(markup, /Refinement\[1\]/);
+  assert.match(markup, /limit of 3 rounds/);
   assert.match(markup, /View log/);
   assert.doesNotMatch(markup, /Recorded failures/);
   assert.throws(() => validateFailureContext(context, 'v2:6'));
@@ -73,4 +75,43 @@ test('verifier evidence renders literal graph names, nested paths, loop rounds a
     false
   );
   assert.equal(validFailureContext({ verifiers: Array(6).fill({ message: 'detail' }) }), false);
+});
+
+test('a failed command leads with its error output, whichever way the record labels it', () => {
+  const render = (message: string) =>
+    renderToStaticMarkup(
+      createElement(RunFailureDetails, {
+        context: { verifiers: [{ message, execution: { node: 'deliver', execution: 'id' } }] },
+        openLog: () => {},
+        hasLog: () => true,
+      })
+    );
+  const local = render('command: git add\nstdout:\n\nstderr:\nadd is blocked');
+  assert.match(local, /<p class="failure-error">add is blocked<\/p>/);
+  const hosted = render(
+    'command: gh api\nstderr (truncated=false):\ngh: query failed\nstdout (truncated=false):\n[]'
+  );
+  assert.match(hosted, /<p class="failure-error">gh: query failed<\/p>/);
+  assert.doesNotMatch(render('no command ran'), /failure-error/);
+});
+
+test('a review that rejected is not folded as passed, even when it also accepted', () => {
+  const review = (node: string, signals: Record<string, string>) => ({
+    message: JSON.stringify({ signals, diagnostic: `${node} notes` }),
+    execution: { node, execution: node },
+  });
+  const markup = renderToStaticMarkup(
+    createElement(RunFailureDetails, {
+      context: {
+        verifiers: [
+          review('style', { verdict: 'accepted' }),
+          review('mixed', { style: 'accepted', tests: 'rejected' }),
+        ],
+      },
+      openLog: () => {},
+      hasLog: () => true,
+    })
+  );
+  assert.equal(markup.match(/failure-diagnostic passed/g)?.length, 1);
+  assert.ok(markup.indexOf('Mixed') < markup.indexOf('Style'), 'the rejecting review leads');
 });

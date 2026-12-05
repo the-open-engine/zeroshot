@@ -873,3 +873,46 @@
     height: 16px;
   }
 }
+
+/* The track, with a small mark wherever the run came back to its first step. */
+.timeline-track {
+  grid-area: track;
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.timeline-mark {
+  position: absolute;
+  top: 50%;
+  left: calc(5px + (100% - 10px) * var(--at));
+  width: 1px;
+  height: 9px;
+  margin-top: -4.5px;
+  background: var(--ink-secondary);
+  pointer-events: none;
+}
+
+/* Which runs the list shows: plain words with their counts, the chosen one in ink. */
+.run-filter {
+  display: flex;
+  gap: 14px;
+  margin: -8px 10px 10px;
+}
+.run-filter button {
+  padding: 2px 0;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+.run-filter button:hover {
+  color: var(--ink-secondary);
+}
+.run-filter button[aria-pressed='true'] {
+  color: var(--ink);
+  font-weight: 600;
+}
+.run-filter button span {
+  margin-left: 5px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-muted);
+}

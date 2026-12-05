@@ -19,6 +19,7 @@ import {
   type RunDetail,
 } from './run-history';
 import { projectOutcome, type PendingHandoff } from './run-story';
+import { firstProse, Prose } from './Prose';
 import './run-story.css';
 
 /** What the Steps view needs about the run itself, beyond its executions. */
@@ -166,20 +167,12 @@ export function RunResultDetail({ output, artifacts }: { output: unknown; artifa
   );
 }
 
-/** A record's first sentence-like text, which usually says what it is about. */
-export function firstProse(value: unknown): string | undefined {
-  if (typeof value === 'string') return value.trim() || undefined;
-  if (value && typeof value === 'object' && !Array.isArray(value))
-    return Object.values(value).find(
-      (field): field is string => typeof field === 'string' && /\s/.test(field.trim())
-    );
-  return undefined;
-}
+export { firstProse };
 
 /**
- * One step's record, opened under it, in the order it happened: what the step was given (Input, or
- * a person's question), what it printed while working (Transcript), what it returned (Result), and
- * its own explanation when that adds anything (Notes). Each section is a title on the paper over
+ * One step's record, opened under it, answer first: what it decided, its own explanation (Notes)
+ * and what it returned (Result), then what it was given (Input, or a person's question) and what
+ * it printed while working (Transcript), which stay folded once the step has returned. Each section is a title on the paper over
  * framed rows, as on Platform's item pages; its state and decision are already on its line.
  */
 export function StepDetail({
@@ -199,6 +192,8 @@ export function StepDetail({
   const failure = outcome?.status === 'error' ? outcome : undefined;
   const said = new Set(invocation.logs.map((log) => log.text.trim()));
   const notes = hasValue(outcome?.diagnostic) && !repeats(outcome!.diagnostic, said);
+  // Once a step has returned, its result leads and what led to it stays folded until asked for.
+  const settled = hasValue(outcome?.output) || notes;
   return (
     <div className="step-detail">
       {attempts.length > 1 && (
@@ -217,30 +212,15 @@ export function StepDetail({
           </select>
         </label>
       )}
-      {invocation.request ? (
-        <PersonRequestView
-          request={invocation.request}
-          runId={run.runId}
-          context={{ ...run, waiting: run.waiting && invocation.state === 'suspended' }}
-        />
-      ) : (
-        hasValue(invocation.input) && (
-          <DetailSection title="Input" hint={fieldNames(invocation.input)}>
-            <Facts value={invocation.input} />
-          </DetailSection>
-        )
-      )}
-      {invocation.logs.length > 0 ? (
-        <DetailSection title="Transcript" count={lines(invocation.logs.length)}>
-          <Transcript logs={invocation.logs} follow={run.following} titled={false} />
+      {/* What the step said comes first: it is what a reader opens the step for. Its decision is
+          already on its line. */}
+      {notes && (
+        <DetailSection title="Notes" hint={fieldNames(outcome!.diagnostic)}>
+          <Facts value={outcome!.diagnostic} />
         </DetailSection>
-      ) : null}
-      {/* The failure's code is already the step's decision; only a further reason is new. */}
-      {failure?.reason && failure.reason !== 'declared_failure' && (
-        <p className="step-failure">{humanize(failure.reason)}</p>
       )}
-      {invocation.reason && <p className="step-note">Stopped: {humanize(invocation.reason)}</p>}
-      {hasValue(outcome?.signals) && (
+      {/* One decision is already on the step's line; several are named here beside their values. */}
+      {Object.keys(outcome?.signals ?? {}).length > 1 && (
         <DetailSection title="Signals" hint={fieldNames(outcome!.signals)}>
           <Facts value={outcome!.signals} />
         </DetailSection>
@@ -253,13 +233,31 @@ export function StepDetail({
           <Facts value={outcome!.output} />
         </DetailSection>
       )}
-      {notes && (
-        <DetailSection title="Notes" hint={fieldNames(outcome!.diagnostic)}>
-          <Facts value={outcome!.diagnostic} />
-        </DetailSection>
+      {/* The failure's code is already the step's decision; only a further reason is new. */}
+      {failure?.reason && failure.reason !== 'declared_failure' && (
+        <p className="step-failure">{humanize(failure.reason)}</p>
       )}
+      {invocation.reason && <p className="step-note">Stopped: {humanize(invocation.reason)}</p>}
+      {invocation.request ? (
+        <PersonRequestView
+          request={invocation.request}
+          runId={run.runId}
+          context={{ ...run, waiting: run.waiting && invocation.state === 'suspended' }}
+        />
+      ) : (
+        hasValue(invocation.input) && (
+          <DetailSection title="Input" hint={fieldNames(invocation.input)} open={!settled}>
+            <Facts value={invocation.input} />
+          </DetailSection>
+        )
+      )}
+      {invocation.logs.length > 0 ? (
+        <DetailSection title="Transcript" count={lines(invocation.logs.length)} open={!settled}>
+          <Transcript logs={invocation.logs} follow={run.following} titled={false} />
+        </DetailSection>
+      ) : null}
       {invocation.usage && Object.keys(invocation.usage).length > 0 && (
-        <DetailSection title="Usage" hint={tokenTotal(invocation.usage)}>
+        <DetailSection title="Usage" hint={tokenTotal(invocation.usage)} open={false}>
           <Facts value={tokenFacts(invocation.usage)} />
         </DetailSection>
       )}
@@ -291,9 +289,12 @@ function DetailSection({
   title,
   hint,
   count,
+  open = true,
   children,
 }: {
   title: string;
+  /** Folded sections keep their hint visible, so the reader knows what opening them shows. */
+  open?: boolean;
   /** What is inside, shown only while the section is folded. */
   hint?: string;
   /** How much is inside, shown always. */
@@ -301,7 +302,7 @@ function DetailSection({
   children: ReactNode;
 }) {
   return (
-    <details className="step-section" open>
+    <details className="step-section" open={open}>
       <summary>
         <ChevronRight size={14} aria-hidden="true" />
         {title}
@@ -353,6 +354,9 @@ const identifier = (value: string) => value.length <= 80 && !/\s/.test(value);
 
 /** A flat record as framed rows: a name column beside each value (Platform's framed rows). */
 function Facts({ value }: { value: unknown }) {
+  // A record that is one piece of prose is read as prose, without a frame or a name column.
+  const sole = soleProse(value);
+  if (sole) return <Prose text={sole} />;
   // A record too large for one page goes to the recorded-value view, which pages its fields.
   if (
     !value ||
@@ -379,7 +383,7 @@ function Facts({ value }: { value: unknown }) {
               ) : identifier(field) ? (
                 <code title={field}>{field}</code>
               ) : (
-                <span className="step-prose">{field}</span>
+                <Prose text={field} />
               )
             ) : typeof field === 'number' || typeof field === 'boolean' ? (
               <code>{String(field)}</code>
@@ -393,6 +397,18 @@ function Facts({ value }: { value: unknown }) {
       ))}
     </dl>
   );
+}
+
+function soleProse(value: unknown): string | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const fields = Object.values(value);
+  const [only] = fields;
+  return fields.length === 1 &&
+    typeof only === 'string' &&
+    only.length <= INLINE_TEXT * 20 &&
+    /\s/.test(only.trim())
+    ? only
+    : undefined;
 }
 
 /** Rows opened by the reader, plus whichever execution is selected from elsewhere. */
