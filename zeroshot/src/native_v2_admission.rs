@@ -576,6 +576,8 @@ async fn verify_submission(
 
 mod comment;
 mod issue;
+mod issue_number;
+pub use issue_number::{carries_issue_url, input_names_issue_url};
 mod source_access;
 pub use source_access::{delivery_credential_destinations, materialize_delivery_access};
 pub(crate) use comment::{resolve_comment_input_at, admitted_comment_input, comment_node};

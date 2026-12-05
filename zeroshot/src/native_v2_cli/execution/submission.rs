@@ -33,14 +33,17 @@ pub(super) use profiles::{load_profile, require_supported_placement, validate_pr
 use profiles::{ResolvedRunProfile, materialize_profile, resolve_run_profile};
 
 struct SubmissionInput {
-    review: Option<crate::native_v2_review::PreparedReview>,
+    /// Input prepared from `--task-from`. A review also fixes its source; a change does not.
+    initial_input: Option<serde_json::Value>,
+    review_source: Option<openengine_cluster_protocol::ResolvedSource>,
     environment: Option<openengine_cluster_protocol::RuntimeEnvironment>,
 }
 
 impl SubmissionInput {
     fn capture(run: &RunCommand) -> Result<Self, NativeV2CliError> {
         Ok(Self {
-            review: None,
+            initial_input: None,
+            review_source: None,
             environment: read_run_environment(&run.environment)?,
         })
     }
@@ -193,7 +196,15 @@ where
     };
     materialize_provider_access(&mut resolved.runtime, placement)
         .map_err(|error| NativeV2CliError::Usage(error.to_string()))?;
-    let initial_input = resolved_initial_input(&run.input, input.review.as_ref())?;
+    let initial_input = match (input.initial_input, &run.input) {
+        (Some(prepared), _) => prepared,
+        (None, super::super::RunInput::File(path)) => read_json("input", path)?,
+        (None, super::super::RunInput::TaskFrom(_)) => {
+            return Err(NativeV2CliError::Usage(
+                "--task-from input was not resolved".to_owned(),
+            ));
+        }
+    };
     let profile = resolved.remote_selector.take();
     let intent = prepare_intent(run, resolved, initial_input, input.environment)?;
     if run.target.is_none() {
@@ -214,10 +225,12 @@ where
         worktree: run.worktree,
         context_sources: Vec::new(),
         source_connection: run.source_connection.clone(),
-        source: input.review.map(|review| super::super::NamedRunSource {
-            resolved: review.source,
-            dirty: false,
-        }),
+        source: input
+            .review_source
+            .map(|resolved| super::super::NamedRunSource {
+                resolved,
+                dirty: false,
+            }),
         profile,
     })
 }
@@ -252,8 +265,9 @@ where
     // Every value sent to the controller is read through this one environment.
     let outbound =
         GitHubTokenScope::new(run.target.is_some(), run.forward_github_token).outbound(&available);
+    let review = input.review_source.is_some();
     let mut params = prepare_submission_with_environment(run, resolved, &outbound, input)?;
-    if run.target.is_none() && matches!(run.input, super::super::RunInput::TaskFrom(_)) {
+    if run.target.is_none() && review {
         review_input::validate_local(&mut params).await?;
     }
     // Only a saved selector can delegate expansion/admission to the host. A local validation
@@ -318,19 +332,6 @@ where
         .connections
         .extend(select_connection_requirements(missing, available)?);
     Ok(())
-}
-
-fn resolved_initial_input(
-    input: &super::super::RunInput,
-    review: Option<&crate::native_v2_review::PreparedReview>,
-) -> Result<serde_json::Value, NativeV2CliError> {
-    match (input, review) {
-        (super::super::RunInput::File(path), _) => read_json("input", path),
-        (super::super::RunInput::TaskFrom(_), Some(review)) => Ok(review.initial_input.clone()),
-        _ => Err(NativeV2CliError::Usage(
-            "review input was not resolved".to_owned(),
-        )),
-    }
 }
 
 /// Token for local `ls-remote` calls that pin source and context branches.

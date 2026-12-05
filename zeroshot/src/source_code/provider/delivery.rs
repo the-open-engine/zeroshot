@@ -158,6 +158,9 @@ pub struct SourceReviewRequest {
     pub title: String,
     pub description: String,
     pub source_issue: Option<SourceDeliveryIssue>,
+    /// Delivery-generated lines linking an issue outside `source_issue`, placed after the
+    /// description in the generated section, for example `Closes acme/api#12` or `Issue: <url>`.
+    pub issue_link: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -325,6 +328,11 @@ pub trait SourceDeliveryAuthority: Send + Sync {
     /// Pure provider-owned formatting before a generated title becomes a delivery commit message.
     fn prepare_commit_message(&self, title: &str) -> String {
         title.to_owned()
+    }
+
+    /// Whether a review on this forge can close a GitHub.com issue with `Closes owner/repo#n`.
+    fn links_github_com_issues(&self) -> bool {
+        false
     }
 
     /// Pure presentation of a review already bound to this scoped authority.

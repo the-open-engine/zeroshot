@@ -106,6 +106,18 @@ impl TargetHttpControlAuthority {
         target: &TargetRecord,
         body: &StackSubmitRequest,
     ) -> Result<Stack, TargetAuthorityError> {
+        if body.runs.iter().any(|run| {
+            zeroshot_engine::native_v2_admission::input_names_issue_url(&run.initial_input)
+        }) {
+            let (_, controller) = self.descriptors(target).await?;
+            super::super::require_request_capabilities(
+                &controller,
+                super::super::RequestCapabilities {
+                    issue_references: true,
+                    ..super::super::RequestCapabilities::default()
+                },
+            )?;
+        }
         self.execute_stack_with_access(target, StackHttpOperation::Submit(body))
             .await
     }

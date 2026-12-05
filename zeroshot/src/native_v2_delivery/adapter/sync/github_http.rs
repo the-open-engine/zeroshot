@@ -83,6 +83,7 @@ async fn sync_after_broken_reply(fault: Fault) -> Vec<Method> {
         title: "fix: confirm delivered metadata".into(),
         description: "Review this change.".into(),
         source_issue: None,
+        issue_link: None,
         known_review: None,
         include_terminal_reviews: true,
     };

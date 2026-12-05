@@ -626,6 +626,15 @@ pub struct TargetDecisionModelsDiscovery {
     pub kind: String,
 }
 
+pub const ISSUE_REFERENCES_KIND: &str = "openengine.issue-references/v1";
+
+/// Delivery links an issue named by URL in `issueNumber`: GitHub, Jira Cloud or Linear.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TargetIssueReferencesDiscovery {
+    pub kind: String,
+}
+
 pub const SAVED_PROFILE_IMPORTS_KIND: &str = "openengine.saved-profile-imports/v1";
 
 /// Host-owned snapshot expansion through the existing saved-profile run operation.
@@ -803,6 +812,8 @@ pub struct TargetDiscoveryExtensions {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub decision_models: Option<TargetDecisionModelsDiscovery>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub issue_references: Option<TargetIssueReferencesDiscovery>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub git_transport: Option<TargetGitTransportDiscovery>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub comment_delivery: Option<TargetCommentDeliveryDiscovery>,
@@ -866,6 +877,7 @@ impl TargetDiscoveryExtensions {
             && self.runtime_harnesses.is_none()
             && self.run_size_catalog.is_none()
             && self.decision_models.is_none()
+            && self.issue_references.is_none()
             && self.run_workspaces.is_none()
             && self.git_transport.is_none()
             && self.issue_delivery.is_none()
@@ -911,6 +923,15 @@ impl TargetDiscoveryDocument {
     pub fn with_decision_models(mut self) -> Self {
         self.extensions.decision_models = Some(TargetDecisionModelsDiscovery {
             kind: DECISION_MODELS_KIND.to_owned(),
+        });
+        self
+    }
+
+    /// Advertises issue URLs in delivery `issueNumber`.
+    #[must_use]
+    pub fn with_issue_references(mut self) -> Self {
+        self.extensions.issue_references = Some(TargetIssueReferencesDiscovery {
+            kind: ISSUE_REFERENCES_KIND.to_owned(),
         });
         self
     }

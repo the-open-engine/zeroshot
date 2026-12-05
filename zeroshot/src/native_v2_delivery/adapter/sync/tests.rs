@@ -184,6 +184,7 @@ fn gitlab_sync(
         title: "Delivery".to_owned(),
         description: "Preserve behavior.".to_owned(),
         source_issue: None,
+        issue_link: None,
     };
     let adapter = NativeV2DeliveryAdapter::new(
         NativeV2DeliveryConfig {

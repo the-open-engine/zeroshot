@@ -5,15 +5,11 @@ fn provider_ids_enforce_every_exact_boundary_and_syntax() {
     for length in [63, 64] {
         let value = "a".repeat(length);
         assert!(SourceProviderId::new(value.clone()).is_ok());
-        assert!(IssueProviderId::new(value.clone()).is_ok());
         assert!(serde_json::from_value::<SourceProviderId>(json!(value.clone())).is_ok());
-        assert!(serde_json::from_value::<IssueProviderId>(json!(value)).is_ok());
     }
     let above = "a".repeat(65);
     assert!(SourceProviderId::new(above.clone()).is_err());
-    assert!(IssueProviderId::new(above.clone()).is_err());
     assert!(serde_json::from_value::<SourceProviderId>(json!(above.clone())).is_err());
-    assert!(serde_json::from_value::<IssueProviderId>(json!(above)).is_err());
     for invalid in [
         "",
         ".source",
@@ -22,12 +18,9 @@ fn provider_ids_enforce_every_exact_boundary_and_syntax() {
         "source\ngithub",
     ] {
         assert!(SourceProviderId::new(invalid).is_err(), "{invalid:?}");
-        assert!(IssueProviderId::new(invalid).is_err(), "{invalid:?}");
         assert!(serde_json::from_value::<SourceProviderId>(json!(invalid)).is_err());
-        assert!(serde_json::from_value::<IssueProviderId>(json!(invalid)).is_err());
     }
     round_trip(&SourceProviderId::new("source.github").assert_value());
-    round_trip(&IssueProviderId::new("issue.linear").assert_value());
 }
 
 #[test]
@@ -36,10 +29,6 @@ fn profile_account_credential_and_operation_ids_enforce_128_character_bound() {
     assert_text_bounds!(SourceAccountId, 128);
     assert_text_bounds!(SourceCredentialHandleId, 128);
     assert_text_bounds!(SourceOperationId, 128);
-    assert_text_bounds!(IssueProfileId, 128);
-    assert_text_bounds!(IssueAccountId, 128);
-    assert_text_bounds!(IssueCredentialHandleId, 128);
-    assert_text_bounds!(IssueOperationId, 128);
     assert!(SourceProfileId::new("é".repeat(128)).is_ok());
     assert!(SourceProfileId::new("é".repeat(129)).is_err());
 }
@@ -50,16 +39,13 @@ fn external_identities_enforce_256_character_bound() {
     assert_text_bounds!(SourceRepositoryId, 256);
     assert_text_bounds!(SourceRevisionId, 256);
     assert_text_bounds!(SourceBranchId, 256);
-    assert_text_bounds!(IssueReference, 256);
-    assert_text_bounds!(IssueId, 256);
-    assert!(IssueId::new("é".repeat(256)).is_ok());
-    assert!(IssueId::new("é".repeat(257)).is_err());
+    assert!(SourceRepositoryId::new("é".repeat(256)).is_ok());
+    assert!(SourceRepositoryId::new("é".repeat(257)).is_err());
 }
 
 #[test]
 fn public_urls_enforce_2048_byte_bound() {
     assert_text_bounds!(SourcePublicUrl, 2_048);
-    assert_text_bounds!(IssuePublicUrl, 2_048);
     assert!(SourcePublicUrl::new("é".repeat(1_024)).is_ok());
     assert!(SourcePublicUrl::new(format!("{}x", "é".repeat(1_024))).is_err());
 }
@@ -246,24 +232,6 @@ fn descriptors_and_all_closed_capabilities_round_trip() {
             .capabilities(),
         &source_capabilities
     );
-
-    let issue_capabilities = BTreeSet::from([IssueCapability::Read, IssueCapability::Close]);
-    let issue_descriptor = IssueProviderDescriptor::new(
-        issue_reference(),
-        BTreeMap::from([(
-            issue_profile(),
-            IssueProfileDescriptor::new(issue_capabilities.clone(), BTreeSet::new()).assert_value(),
-        )]),
-    )
-    .assert_value();
-    round_trip(&issue_descriptor);
-    assert_eq!(
-        issue_descriptor
-            .profile(&issue_profile())
-            .assert_value()
-            .capabilities(),
-        &issue_capabilities
-    );
 }
 
 #[test]
@@ -413,8 +381,5 @@ fn source_operations_inspections_and_receipts_round_trip() {
         round_trip(&inspection);
     }
 }
-
-#[path = "cases/issue_cases.rs"]
-mod issue_cases;
 
 use openengine_cluster_testkit::assertions::{AssertValue};

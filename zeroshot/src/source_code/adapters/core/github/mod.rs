@@ -546,6 +546,11 @@ impl SourceDeliveryAuthority for GhCliDeliveryAuthority {
         Some("GH_TOKEN")
     }
 
+    fn links_github_com_issues(&self) -> bool {
+        url::Url::parse(self.base_url.as_str())
+            .is_ok_and(|url| url.host_str() == Some("github.com"))
+    }
+
     async fn observe_delivery(
         &self,
         request: SourceDeliveryRead<'_>,
@@ -817,6 +822,7 @@ pub(super) fn test_review_request() -> SourceReviewRequest {
         title: "fix: repair checkout".to_owned(),
         description: "Repair the checkout flow.".to_owned(),
         source_issue: None,
+        issue_link: None,
     }
 }
 
