@@ -1042,6 +1042,12 @@ test('a path that only calls a saved profile has no failure to check, and the ch
   };
   const before = called();
   assert.deepEqual(folded(before), [['route', 'on_error']]);
+  // Its steps shown in place are the saved profile's, not the decision's: nothing changes.
+  const opened = called();
+  findNode(opened.graph.root, 'billing_call')!.body = sequence('billing_steps', [
+    independent('billing_writer'),
+  ]);
+  assert.deepEqual(folded(opened), [['route', 'on_error']]);
 
   // Either path's condition changes: the check asks the same questions as the decision again.
   const edited = structuredClone(before);

@@ -192,8 +192,11 @@ function continuingRoutes(choice: GraphNode | undefined): Route[] | undefined {
   return routes;
 }
 
+// The steps of a saved profile, once filled in, are not the caller's: their errors stay inside it.
 const holdsAgent = (node: GraphNode): boolean =>
-  node.kind === 'step' || node.kind === 'verifier' || children(node).some(holdsAgent);
+  node.kind === 'step' ||
+  node.kind === 'verifier' ||
+  (node.kind !== 'profile' && children(node).some(holdsAgent));
 /**
  * The paths a failure check asks about. A path that holds no agent step has no failure to ask
  * about: a saved profile it calls hands on its result or ends the run itself. The server writes no

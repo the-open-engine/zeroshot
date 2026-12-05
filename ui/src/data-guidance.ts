@@ -1,5 +1,5 @@
 import { bindingContext } from './bindings';
-import { allNodes, executable, pathTo, type Document, type GraphNode } from './domain';
+import { allNodes, children, executable, pathTo, type Document, type GraphNode } from './domain';
 import { nodeDataChoices, nodeInputRows, type NodeDataSource } from './node-data';
 import { recordFields } from './schema';
 
@@ -36,6 +36,17 @@ function enclosingMap(document: Document, node: GraphNode): GraphNode | undefine
     .find((ancestor) => ancestor.kind === 'map');
 }
 
+/**
+ * The agent steps whose failure a caller sees. The steps of a saved profile, when they are filled
+ * in, are the saved profile's: their errors stay inside it.
+ */
+const agentSteps = (node: GraphNode): string[] =>
+  node.kind === 'profile'
+    ? []
+    : executable(node)
+      ? [node.name]
+      : children(node).flatMap(agentSteps);
+
 /** Whether a condition tests a failure of this step. */
 function testsFailure(guard: any, step: string, depth = 0): boolean {
   if (!guard || typeof guard !== 'object' || depth > 64) return false;
@@ -70,12 +81,10 @@ export function unavailableSource(
   if (!group) return undefined;
   // Nothing an agent does comes before the value: a saved profile hands on its result or ends the
   // run itself, so there is no failure to handle and the server connects the two as they are.
-  if (!allNodes(from[shared] ?? from.at(-1)!).some(executable)) return undefined;
+  if (!agentSteps(from[shared] ?? from.at(-1)!).length) return undefined;
   // What can fail before the value exists: the step itself, or every step inside a decision or
   // a group whose result this is. A check on a neighbour says nothing about them.
-  const steps = allNodes(from.at(-1)!)
-    .filter(executable)
-    .map((node) => node.name);
+  const steps = agentSteps(from.at(-1)!);
   const handled = to.slice(shared).some((node) => {
     const first = node.kind === 'choice' && Array.isArray(node.branches) && node.branches[0];
     return (

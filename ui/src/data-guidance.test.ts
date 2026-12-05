@@ -218,6 +218,9 @@ test('inside a group a saved profile’s result is readable: nothing an agent do
   };
   body.children = [call, drafter];
   assert.equal(unavailableSource(resolved, drafter, customer), undefined);
+  // Its steps, once shown in place, are the saved profile's own: they do not change that.
+  call.body = { kind: 'seq', name: 'lookup_steps', children: [{ ...drafter, name: 'inner' }] };
+  assert.equal(unavailableSource(resolved, drafter, customer), undefined);
   assert.deepEqual(
     inputHints(resolved, drafter).filter((hint) => /cannot be connected yet/.test(hint.text)),
     []
