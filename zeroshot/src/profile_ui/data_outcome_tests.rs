@@ -159,8 +159,8 @@ async fn run_result_reads_a_step_that_fails_in_place_whatever_group_holds_it() {
 }
 
 /// Only the read step's failure leaves its value missing. A decision after its stage that ends the
-/// run on that failure is enough, whatever its neighbours in the stage do; inside a parallel
-/// group it is not, because the group's own failure still leaves the value conditional.
+/// run on that failure is enough, whatever its neighbours in the stage do. Around a parallel group
+/// the rule stays on the safe side and does not take such a decision as enough.
 #[tokio::test]
 async fn run_result_reads_a_step_of_a_stage_whose_failure_a_later_decision_ends_the_run_on() {
     let staged = |stage: Value| {

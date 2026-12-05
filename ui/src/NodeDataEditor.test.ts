@@ -258,7 +258,9 @@ test('a draft the host cannot read yet raises nothing and keeps what was read of
         createElement(
           AuthoringProvider,
           { value: { profileOutputs } },
+          // As in the inspector: another step opens a new panel.
           createElement(NodeDataEditor, {
+            key: node.name,
             document,
             node,
             edit: () => {},
@@ -295,6 +297,18 @@ test('a draft the host cannot read yet raises nothing and keeps what was read of
     await show(draft('ticket-replies', group), consumer, unreadable);
     assert.equal(page.querySelector('[role="alert"]')?.textContent, undefined);
     assert.deepEqual(offered(), ['replies · text']);
+    // Connecting it needs the same reading of the draft: the editor says what to do first.
+    const select = page.querySelector<HTMLSelectElement>('select[aria-label="Source for reply"]')!;
+    await act(async () => {
+      select.value = [...select.options].find(
+        (option) => option.textContent === 'replies · text'
+      )!.value;
+      select.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+    });
+    assert.match(
+      page.querySelector('[role="alert"]')?.textContent ?? '',
+      /can be connected once the profile is complete\. Give every group a step first/
+    );
     await show(draft('ticket-replies', group), group, unreadable);
     assert.equal(page.querySelector('[role="alert"]')?.textContent, undefined);
 

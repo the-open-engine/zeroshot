@@ -111,6 +111,30 @@ test('a call takes the inputs of its saved profile and returns what the profile 
   // Nothing to show while the saved profile is unread, or when it cannot be read.
   assert.equal(callFields(draft, node, undefined), undefined);
   assert.equal(callFields(draft, node, null), undefined);
+  // A result whose type differs between completions is not one later steps can read either.
+  const clash = document(
+    'clash',
+    record(),
+    seq('run', record(), [
+      step('reviewer', 'verifier'),
+      {
+        kind: 'choice',
+        name: 'verdict',
+        branches: [{ when: {}, node: done('scored', { score: { type: { kind: 'integer' } } }) }],
+        otherwise: done('graded', { score: text, grade: text }),
+      },
+    ])
+  );
+  assert.deepEqual(callFields(draft, node, clash)?.outputs, []);
+  const widened = structuredClone(clash);
+  (widened.graph.root as any).children[1].otherwise.output.fields.score = {
+    type: { kind: 'number' },
+    required: true,
+  };
+  assert.deepEqual(
+    callFields(draft, node, widened)?.outputs.map((field) => field.name),
+    ['score']
+  );
   // A profile that runs another returns its own result, not the other's.
   const outer = document('top', record({ task: text }), call('outer', 'audit'));
   assert.deepEqual(callFields(outer, outer.graph.root, audit)?.outputs, []);

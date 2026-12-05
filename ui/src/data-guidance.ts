@@ -81,7 +81,12 @@ export function unavailableSource(
   if (!group) return undefined;
   // Nothing an agent does comes before the value: a saved profile hands on its result or ends the
   // run itself, so there is no failure to handle and the server connects the two as they are.
-  if (!agentSteps(from[shared] ?? from.at(-1)!).length) return undefined;
+  // Not through a parallel group or a decision inside the group, as on the server.
+  if (
+    !agentSteps(from[shared] ?? from.at(-1)!).length &&
+    !from.slice(shared, -1).some((node) => node.kind === 'par' || node.kind === 'choice')
+  )
+    return undefined;
   // What can fail before the value exists: the step itself, or every step inside a decision or
   // a group whose result this is. A check on a neighbour says nothing about them.
   const steps = agentSteps(from.at(-1)!);

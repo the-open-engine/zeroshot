@@ -2,7 +2,14 @@ import { isDeliveryKind } from './workers';
 import { useEffect, useRef, useState } from 'react';
 import { Braces, Plus, Trash2 } from 'lucide-react';
 import { useAuthoring } from './AuthoringProvider';
-import { allNodes, dataProducer, executable, type Document, type GraphNode } from './domain';
+import {
+  allNodes,
+  dataProducer,
+  executable,
+  findNode,
+  type Document,
+  type GraphNode,
+} from './domain';
 import { usePendingText } from './pending-edits';
 import {
   editableFieldType,
@@ -71,7 +78,7 @@ export function NodeDataEditor({
   const authoring = useAuthoring();
   const [busy, setBusy] = useState(false),
     [error, setError] = useState('');
-  const profileOutputs = useProfileOutputs(document);
+  const { outputs: profileOutputs, unreadable } = useProfileOutputs(document);
   const dataDocument = { ...document, profileOutputs };
   const root = node.name === document.graph.root.name;
   const fixed =
@@ -97,6 +104,10 @@ export function NodeDataEditor({
     }
   }
   async function change(action: NodeDataAction) {
+    if (unreadable && connectsSavedProfile(document, action))
+      return setError(
+        'A saved profile’s result can be connected once the profile is complete. Give every group a step first, then connect it.'
+      );
     try {
       await withDataEditLock(pending, async () => {
         setBusy(true);
@@ -337,6 +348,12 @@ export function NodeDataEditor({
   );
 }
 
+/** Whether an edit connects the result of a saved-profile step. */
+const connectsSavedProfile = (document: Document, action: NodeDataAction) =>
+  action.kind === 'connect' &&
+  action.source.kind === 'node_output' &&
+  findNode(document.graph.root, action.source.node)?.kind === 'profile';
+
 /** The saved profile each saved-profile step of a draft calls, by step. */
 const callsOf = (document: Document) =>
   Object.fromEntries(
@@ -345,38 +362,51 @@ const callsOf = (document: Document) =>
       .map((node) => [node.name, node.profile as unknown])
   );
 
+type ProfileRead = {
+  outputs: NonNullable<Document['profileOutputs']>;
+  calls: Record<string, unknown>;
+};
+/** The last answer for each draft: the panel opens again on every step, and starts from it. */
+const lastRead = new Map<string, ProfileRead>();
+
 /**
  * What the host resolved of the saved profiles this draft calls; unset until it answered.
  *
  * The read follows the draft and is not something the author did, so a read that fails raises
  * nothing: the host cannot read a draft that is not whole yet, such as one with a group still
- * without steps. What it said of a step before holds while that step calls the same saved
- * profile, also across such a draft.
+ * without steps. It says only that the draft is `unreadable`, because connecting a saved
+ * profile's result needs the same reading. What the host said of a step before holds while that
+ * step calls the same saved profile, also across such a draft.
  */
-function useProfileOutputs(document: Document): Document['profileOutputs'] {
+function useProfileOutputs(document: Document) {
   const authoring = useAuthoring();
-  const [read, setRead] = useState<{
-    outputs: NonNullable<Document['profileOutputs']>;
-    calls: Record<string, unknown>;
-  }>();
+  const [read, setRead] = useState(() => lastRead.get(document.name));
+  const [unreadable, setUnreadable] = useState(false);
   const calls = callsOf(document);
   useEffect(() => {
+    setUnreadable(false);
     if (!Object.keys(calls).length) return setRead(undefined);
     const controller = new AbortController();
     authoring
       .profileOutputs?.(document, controller.signal)
       .then((outputs) => {
-        if (!controller.signal.aborted) setRead({ outputs, calls });
+        if (controller.signal.aborted) return;
+        lastRead.set(document.name, { outputs, calls });
+        setRead({ outputs, calls });
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!controller.signal.aborted) setUnreadable(true);
+      });
     return () => controller.abort();
   }, [document.graph, document.runtime, authoring]);
-  if (!read) return undefined;
-  return Object.fromEntries(
-    Object.entries(read.outputs).filter(
-      ([step]) => Object.hasOwn(calls, step) && calls[step] === read.calls[step]
-    )
-  );
+  const outputs =
+    read &&
+    Object.fromEntries(
+      Object.entries(read.outputs).filter(
+        ([step]) => Object.hasOwn(calls, step) && calls[step] === read.calls[step]
+      )
+    );
+  return { outputs, unreadable };
 }
 
 /** A saved-profile step's results are the saved profile's own: they are listed, not edited. */
@@ -393,7 +423,7 @@ function SavedProfileOutputs({
   // A result the profile returns in only some of the ways it completes is not there every time.
   const hint = outputs.length
     ? 'What later steps can read: the results the saved profile returns every time it completes. Pick one as the source of a later step’s input.'
-    : 'Later steps can read no result of the saved profile: it returns none every time it completes. They see the files it changed.';
+    : 'Later steps can read no result of the saved profile: it has no named result that it returns every time it completes. They see the files it changed.';
   return (
     <DataSection title="Outputs" raw={raw} hint={answered ? hint : undefined}>
       {outputs.map((field) => (

@@ -51,6 +51,29 @@ const fieldsOf = (payload: unknown): CallField[] =>
     required: !isObject(field) || field.required !== false,
   }));
 
+const numeric = new Set(['integer', 'number']);
+/**
+ * Whether two completions return a value of one type under a name, as the host decides what a
+ * later step can read: records by the fields they share, lists by their items, a choice of labels
+ * whatever its labels, a whole number with any number. Anything else needs the same kind.
+ */
+function compatible(a: unknown, b: unknown, depth = 0): boolean {
+  if (!isObject(a) || !isObject(b) || depth > 32) return false;
+  if (a.kind !== b.kind) return numeric.has(a.kind as string) && numeric.has(b.kind as string);
+  if (a.kind === 'array') return compatible(a.items, b.items, depth + 1);
+  if (a.kind !== 'record') return true;
+  const theirs = recordFields(b) ?? {};
+  return Object.entries(recordFields(a) ?? {}).every(
+    ([name, field]) =>
+      !Object.hasOwn(theirs, name) ||
+      compatible(
+        isObject(field) ? field.type : undefined,
+        isObject(theirs[name]) ? theirs[name].type : undefined,
+        depth + 1
+      )
+  );
+}
+
 /** A profile's own completions; those of a profile it runs in turn end only that one. */
 const completions = (node: GraphNode): GraphNode[] =>
   node.kind === 'succeed' ? [node] : isCall(node) ? [] : children(node).flatMap(completions);
@@ -69,7 +92,14 @@ export function callFields(
   const around = recordFields(bindingContext(document, call).state) ?? {};
   const ends = completions(body as GraphNode).map((completion) => fieldsOf(completion.output));
   const always = (name: string) =>
-    ends.every((fields) => fields.some((field) => field.name === name && field.required));
+    ends.every((fields) =>
+      fields.some(
+        (field) =>
+          field.name === name &&
+          field.required &&
+          compatible(field.type, ends[0].find((first) => first.name === name)?.type)
+      )
+    );
   return {
     inputs: fieldsOf(call.initialInput ?? saved?.graph.initialInput).map((field) => ({
       ...field,

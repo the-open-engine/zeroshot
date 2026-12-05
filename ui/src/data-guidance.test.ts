@@ -225,6 +225,20 @@ test('inside a group a saved profile’s result is readable: nothing an agent do
     inputHints(resolved, drafter).filter((hint) => /cannot be connected yet/.test(hint.text)),
     []
   );
+  // Beside a path that can end the run in a parallel group, or on one path of a decision, the
+  // value may not be there: the server does not take it as handled either.
+  const ends = {
+    kind: 'choice',
+    name: 'gate',
+    branches: [{ when: {}, node: { kind: 'fail', name: 'stop' } }],
+    otherwise: { kind: 'profile', name: 'noop', profile: 'noop' },
+  } as unknown as GraphNode;
+  const checks = { kind: 'par', name: 'checks', branches: [ends, call] } as unknown as GraphNode;
+  body.children = [checks, drafter];
+  assert.equal(unavailableSource(resolved, drafter, customer), 'map');
+  const route = { kind: 'choice', name: 'route', branches: [{ when: {}, node: call }] };
+  body.children = [route as unknown as GraphNode, drafter];
+  assert.equal(unavailableSource(resolved, drafter, customer), 'map');
   // In one stage with an agent step, that step can fail before the reader starts: the server
   // asks for the stage's failure to be handled, which the editor cannot do inside the group.
   const aside = { ...drafter, name: 'aside', worker: 'agent.aside@1' } as GraphNode;
