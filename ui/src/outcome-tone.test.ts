@@ -173,6 +173,32 @@ test('a decision takes its first open way: a later way that fails is not reached
     guards: [is('triage', 'kind', 'question', 'unsure'), is('billing', 'state', 'paid')],
   });
   assert.equal(outcomeTone(shared, 'triage', { kind: 'unsure' }), 'unmet');
+  // The ways after the open one still say what the decision was waiting for: a round that goes
+  // on to more work, where another outcome would have completed the run, has to come again.
+  const rounds = (...first: string[]) =>
+    seq(
+      'run',
+      loop(
+        'poll',
+        null,
+        seq(
+          'round',
+          step('probe'),
+          choice(
+            'ready',
+            [
+              [is('probe', 'state', ...first), seq('wait', step('pause'))],
+              [is('probe', 'state', 'ready'), done()],
+            ],
+            seq('other', step('report'))
+          )
+        )
+      )
+    );
+  assert.equal(outcomeTone(rounds('busy'), 'probe', { state: 'busy' }), 'unmet');
+  assert.equal(outcomeTone(rounds('busy'), 'probe', { state: 'ready' }), 'met');
+  // Where "ready" opens the first way as well, the way that completes the run is never taken.
+  assert.equal(outcomeTone(rounds('busy', 'ready'), 'probe', { state: 'ready' }), 'unmet');
 });
 
 test('a negated test reads the other way round', () => {

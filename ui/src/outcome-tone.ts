@@ -84,22 +84,22 @@ function asksOnly(guard: any, node: string, depth = 0): boolean {
 
 function ways(choice: GraphNode, node: string, outcomes: Outcomes): Way[] {
   const branches: any[] = Array.isArray(choice.branches) ? choice.branches : [];
-  const reached: Way[] = [];
-  for (const branch of branches) {
+  let taken = false;
+  return branches.map((branch) => {
     const kind = branch?.node?.kind;
     const ends = kind === 'fail' || kind === 'succeed' ? kind : 'goes on';
     // A way that fails the run only on an error is about that error. An outcome in its condition
     // only says on which path the error counts, as in the checks the editor writes after a decision.
-    const met =
+    const asked =
       ends === 'fail' && requiresFailure(branch?.when)
         ? undefined
         : decides(branch?.when, node, outcomes);
-    reached.push({ ends, met });
     // A decision takes the first way whose condition holds. Where this step's outcomes alone
-    // open one, the ways after it are not reached, whatever they ask for.
-    if (met && asksOnly(branch?.when, node)) break;
-  }
-  return reached;
+    // open one, they open none of the ways after it, whatever those ask for.
+    const met = taken && asked !== undefined ? false : asked;
+    taken ||= !!asked && asksOnly(branch?.when, node);
+    return { ends, met };
+  });
 }
 
 /**
