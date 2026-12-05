@@ -1530,7 +1530,7 @@ RUNTIME CONFIGURATION
 
     The run-level harness and provider are the default lane. An agent binding may add
     "lane": {"harness": "claude", "provider": "anthropic"} to run that node on another accepted
-    pair; git_delivery and comment_delivery bindings cannot. --uniform-runtime-config applies one lane to every agent
+    pair; git_delivery, comment_delivery and issue_delivery bindings cannot. --uniform-runtime-config applies one lane to every agent
     node. Named targets must advertise per-node lane support (openengine.node-runtime-lanes/v1), and
     targets advertise enabled pairs through openengine.runtime-harnesses/v1. A local run first checks
     that each registered lane's executable is on PATH.

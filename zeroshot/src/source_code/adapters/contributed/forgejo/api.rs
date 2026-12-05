@@ -504,7 +504,7 @@ fn loopback_host(host: &str) -> bool {
         .is_ok_and(|address| address.is_loopback())
 }
 
-pub(super) fn require_version(version: &str) -> Result<(), SourceDeliveryError> {
+pub(crate) fn require_version(version: &str) -> Result<(), SourceDeliveryError> {
     let core = version.split(['+', '-']).next().unwrap_or("");
     let mut parts = core.split('.');
     let parsed = (

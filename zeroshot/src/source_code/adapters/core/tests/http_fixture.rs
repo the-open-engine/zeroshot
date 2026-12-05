@@ -3,10 +3,8 @@ use std::sync::Arc;
 use reqwest::{Method, StatusCode, Url, header::HeaderMap};
 use serde::Serialize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-#[cfg(unix)]
 use tokio::net::TcpListener;
 
-#[cfg(unix)]
 pub(crate) async fn loopback() -> (TcpListener, String) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = format!("http://{}/", listener.local_addr().unwrap());

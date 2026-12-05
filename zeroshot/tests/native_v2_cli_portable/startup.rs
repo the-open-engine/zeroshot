@@ -42,6 +42,76 @@ fn run_directories(fixture: &Fixture) -> BTreeSet<OsString> {
 }
 
 #[test]
+fn github_enterprise_issue_graphs_execute_with_root_and_prefixed_source_bases() {
+    for base in ["https://ghe.example", "https://ghe.example/services/git"] {
+        let fixture = Fixture::new();
+        let repository = format!("{base}/acme/project");
+        success(
+            &std::process::Command::new("git")
+                .current_dir(&fixture.workspace)
+                .args(["remote", "set-url", "origin", &format!("{repository}.git")])
+                .output()
+                .unwrap(),
+        );
+        let payload = json!({"kind":"record","fields":{"issues":{"required":true,"type":{
+            "kind":"array","items":{"kind":"record","fields":{
+                "url":{"required":true,"type":{"kind":"string"}}
+            }}
+        }}}});
+        fixture.write("graph.json", &json!({
+            "profile":"openengine.graph.full/v1","initialInput":payload,
+            "policy":{"policy":"policy.native-v2@1","default":"deny"},
+            "root":{"kind":"seq","name":"root","state":payload,"promotedStatePaths":[],"children":[
+                {"kind":"verifier","name":"publish","worker":"builtin.issue-delivery.write@1",
+                    "input":payload,"output":payload,"signals":{},"diagnostic":{"kind":"null"},"attempts":1,
+                    "inputBindings":[{"target":["issues"],"value":{"source":"state","path":["issues"]}}],
+                    "writeBindings":[{"target":["issues"],"value":{"node":"publish","channel":"out","path":["issues"]}}]},
+                {"kind":"succeed","name":"done","output":payload,
+                    "bindings":[{"target":["issues"],"value":{"source":"state","path":["issues"]}}]}
+            ]}
+        }));
+        fixture.write("input.json", &json!({"issues":[]}));
+        fixture.write("runtime.json", &json!({
+            "harness":"codex","provider":"openai","workspaceCheckpoints":false,
+            "activeMemory":{"repository":false,"graph":false},"globalAgents":{"postmortem":{"enabled":false}},
+            "nodes":{"publish":{"kind":"issue_delivery","destinations":[repository],"connections":{"github":["GH_TOKEN"]}}}
+        }));
+        let output = fixture
+            .run_command("finish", true)
+            .args([
+                "--source-provider",
+                "source.github",
+                "--source-base-url",
+                base,
+                "--no-environment",
+            ])
+            .env("GH_TOKEN", "fixture-token")
+            .output()
+            .unwrap();
+        success(&output);
+        let receipt: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let id = receipt["runId"].as_str().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(120);
+        loop {
+            let status = fixture.json(&["status", id]);
+            if status["status"]["phase"] == "finished" {
+                assert_eq!(
+                    status["status"]["terminalResult"]["status"], "succeeded",
+                    "{base}: {status}"
+                );
+                assert_eq!(
+                    status["status"]["terminalResult"]["output"],
+                    json!({"issues":[]})
+                );
+                break;
+            }
+            assert!(Instant::now() < deadline, "{base}: {status}");
+            std::thread::sleep(Duration::from_millis(30));
+        }
+    }
+}
+
+#[test]
 fn busy_workspace_refusal_removes_only_the_new_run_directory() {
     let fixture = Fixture::new();
     let (id, _) = fixture.start_blocked();

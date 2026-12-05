@@ -105,6 +105,10 @@ pub trait TargetControllerFactory: Send + Sync {
         None
     }
 
+    fn supports_issue_delivery(&self) -> bool {
+        false
+    }
+
     fn supports_comment_delivery(&self) -> bool {
         false
     }
@@ -225,6 +229,10 @@ impl NativeV2TargetAuthority {
         self.factory.runtime_harnesses()
     }
 
+    fn supports_issue_delivery(&self) -> bool {
+        self.factory.supports_issue_delivery()
+    }
+
     fn supports_comment_delivery(&self) -> bool {
         self.factory.supports_comment_delivery()
     }
@@ -328,6 +336,7 @@ impl NativeV2TargetAuthority {
                 "this target does not support disabling workspace checkpoints",
             ));
         }
+        require_issue_records(&request, self.factory.supports_issue_delivery())?;
         // The target factory's durable retry preflight, mutable source resolution, and ledger
         // create must be one host turn. Otherwise two identical retries can resolve different
         // branch heads and turn the losing retry into a false submission conflict.
@@ -343,6 +352,25 @@ impl NativeV2TargetAuthority {
             current_part_id: family.current().clone(),
         })
     }
+}
+
+pub(crate) fn require_issue_records(
+    request: &TargetRunRequest,
+    supported: bool,
+) -> Result<(), TargetAuthorityError> {
+    if !supported
+        && request.submission.runtime.nodes().values().any(|binding| {
+            matches!(
+                binding,
+                openengine_cluster_protocol::NodeRuntimeBinding::IssueDelivery { .. }
+            )
+        })
+    {
+        return Err(TargetAuthorityError::invalid(
+            "target cannot retain issue delivery records (openengine.issue-delivery/v1)",
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
