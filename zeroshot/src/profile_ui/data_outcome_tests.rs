@@ -234,7 +234,7 @@ async fn a_step_that_fails_in_place_inside_a_parallel_group_is_not_taken_as_hand
         (
             "a parallel group in a stage",
             graph(vec![seq("stage", vec![parallel()]), done()]),
-            "directly in a sequence",
+            explicitly,
         ),
     ];
     for (shape, source, refusal) in shapes {

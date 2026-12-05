@@ -285,7 +285,9 @@ fn a_source_that_no_sequence_holds_directly_cannot_fail_in_place_and_stays_unhan
         let before = serde_json::to_value(&graph).assert_value();
         let error = ensure(&mut graph).unwrap_err();
         assert!(
-            error.message.contains("directly in a sequence"),
+            error
+                .message
+                .contains("configure its existing outcome handling explicitly"),
             "{kind}: {}",
             error.message
         );
