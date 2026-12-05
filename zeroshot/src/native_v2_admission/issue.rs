@@ -38,10 +38,9 @@ pub(super) fn validate_destinations(
     for binding in runtime.nodes().values() {
         if let NodeRuntimeBinding::IssueDelivery { destinations, .. } = binding {
             let forge = source
-                .and_then(|s| s.remote.as_ref())
-                .and_then(|r| r.forge.as_ref())
-                .ok_or_else(|| invalid("issue delivery requires source.remote.forge"))?;
-            crate::native_v2_issue_delivery::allowed_destinations(forge, destinations.as_deref())
+                .and_then(crate::source_code_provider::adapters::core::source_forge)
+                .ok_or_else(|| invalid("issue delivery requires a source forge"))?;
+            crate::native_v2_issue_delivery::allowed_destinations(&forge, destinations.as_deref())
                 .map_err(|e| invalid(e.to_string()))?;
         }
     }

@@ -145,23 +145,21 @@ fn adapter_construction_requires_a_complete_source_forge() {
         .unwrap();
         assert_eq!(adapter.forge, forge(provider));
     }
-    let complete = admitted.source.clone();
-    for missing in 0..3 {
-        admitted.source = complete.clone();
-        match missing {
-            0 => admitted.source = None,
-            1 => admitted.source.as_mut().unwrap().remote = None,
-            _ => {
-                admitted
-                    .source
-                    .as_mut()
-                    .unwrap()
-                    .remote
-                    .as_mut()
-                    .unwrap()
-                    .forge = None
-            }
-        }
+    let mut no_forge = admitted.source.clone();
+    no_forge.as_mut().unwrap().remote.as_mut().unwrap().forge = None;
+    admitted.source.as_mut().unwrap().remote = None;
+    let adapter = IssueDeliveryAdapter::new(
+        &admitted,
+        Arc::new(Store::default()),
+        ForgeNetwork::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        serde_json::to_value(&adapter.forge).unwrap(),
+        json!({"provider":"source.github","repository":"acme/project"})
+    );
+    for source in [None, no_forge] {
+        admitted.source = source;
         let error = IssueDeliveryAdapter::new(
             &admitted,
             Arc::new(Store::default()),
@@ -169,7 +167,7 @@ fn adapter_construction_requires_a_complete_source_forge() {
         )
         .err()
         .unwrap();
-        assert!(error.to_string().contains("requires source.remote.forge"));
+        assert!(error.to_string().contains("requires a source forge"));
     }
 }
 

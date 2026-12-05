@@ -305,16 +305,7 @@ async fn gitlab_resource_forbidden_continues_but_authentication_and_rate_limits_
         let requests = calls.clone();
         let server = tokio::spawn(serve_supported(listener, provider, move |request| {
             requests.fetch_add(1, Ordering::SeqCst);
-            assert!(
-                request
-                    .headers
-                    .get("private-token")
-                    .or_else(|| request.headers.get("authorization"))
-                    .unwrap()
-                    .to_str()
-                    .unwrap()
-                    .ends_with(token)
-            );
+            assert_eq!(request.headers["authorization"], format!("Bearer {token}"));
             if request.uri.path().contains("/issues/9/") {
                 let mut response =
                     (StatusCode::from_u16(status).unwrap(), Json(body.clone())).into_response();
