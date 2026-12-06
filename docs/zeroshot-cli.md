@@ -1557,9 +1557,8 @@ ENVIRONMENT PREPARATION
 
     Setup runs as root before checkout or workspace restore. Startup runs as the non-root
     workspace owner in the checkout before any agent starts. Workers and reviewers share the
-    prepared workspace. A resumed run skips startup once an earlier part has completed it, so
-    services it started are not running in the resumed part. A run whose earlier parts never
-    completed startup runs it again over the existing files, which it must tolerate.
+    prepared workspace. Every attempt, including a resumed one, runs setup and startup again;
+    startup must tolerate files an earlier attempt prepared.
 
     Install OS packages in setup, project dependencies in startup, and shared executable tools
     under $ZEROSHOT_TOOLS/bin (already on every hook and agent's PATH). Shell exports last only
@@ -2014,7 +2013,7 @@ Continue or rewind a run, keeping its public ID and current workspace.
 
 A failed run selects its newest surviving entry checkpoint by default. The selected node can run again. Use --from-checkpoint for an earlier surviving entry, or --restart to begin at the original graph entry, including after an answer, resume or rewind. A suspended run's ordinary continuation preserves completed work; waits continue once due and requests need an answer. List surviving entries with `zeroshot checkpoints RUN_ID`.
 
-Graph selection keeps the exact current workspace by default. Add --discard-workspace-changes to restore the selected checkpoint's files, or the original prepared files with --restart. Local restoration keeps attached HEAD, branch tips and Git configuration. In-place folders cannot restore snapshots. An interrupted file restore must finish before another run starts. Startup is skipped once an earlier part completed it. Credentials resolve freshly.
+Graph selection keeps the exact current workspace by default. Add --discard-workspace-changes to restore the selected checkpoint's files, or the original prepared files with --restart. Local restoration keeps attached HEAD, branch tips and Git configuration. In-place folders cannot restore snapshots. An interrupted file restore must finish before another run starts. Every part runs setup and startup again. Credentials resolve freshly.
 
 Named targets must advertise workspace preservation before a failed run's keep request can be submitted; continuing a suspended run needs no advertisement because it restores nothing. Unsupported choices fail before mutation. Hosted v2 recovery prints an operation key before writing; reuse --operation-key with identical arguments after a lost reply. The Python SDK requires a caller-retained operation_key. An explicit --part pins a mutation to its observed head. Failed canonical requests never fall back to another history or file selection.
 

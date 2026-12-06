@@ -4,7 +4,6 @@ mod process;
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 mod tests;
 
-use std::path::Path;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -26,8 +25,6 @@ use process::{HookProcess, HookShell, StartupStatus};
 
 const PREPARATION_PHASE_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 pub(crate) const TEARDOWN_TIMEOUT: Duration = Duration::from_secs(60);
-/// The startup wrapper stores the script's exit status under this name in the part's storage.
-const STARTUP_STATUS: &str = "startup-status";
 
 pub(crate) fn has_local_teardown(definition: Option<&RuntimeEnvironment>) -> bool {
     definition
@@ -36,7 +33,6 @@ pub(crate) fn has_local_teardown(definition: Option<&RuntimeEnvironment>) -> boo
 }
 
 pub(super) struct EnvironmentHooks {
-    startup_completed: bool,
     shell: HookShell,
     workspace_identity: WorkspaceIdentity,
     workspace_lease: Arc<ControllerLease>,
@@ -55,10 +51,7 @@ impl EnvironmentHooks {
         workspace_lease: Option<&Arc<ControllerLease>>,
     ) -> Option<Arc<Self>> {
         let identity = workspace_identity?;
-        let authored = bootstrap.submission.environment.as_ref()?;
-        let readiness = bootstrap.storage.join(STARTUP_STATUS);
-        let startup_completed = earlier_startup_completed(bootstrap, &readiness);
-        let definition = &prepared_environment(authored, startup_completed);
+        let definition = bootstrap.submission.environment.as_ref()?;
         if [&definition.setup, &definition.startup, &definition.teardown]
             .into_iter()
             .all(|script| {
@@ -71,7 +64,7 @@ impl EnvironmentHooks {
         }
         let mut shell = HookShell {
             workspace: bootstrap.workspace.clone(),
-            readiness,
+            readiness: bootstrap.storage.join("startup-status"),
             environment: bootstrap
                 .native_environment
                 .iter()
@@ -91,7 +84,6 @@ impl EnvironmentHooks {
             );
         }
         Some(Arc::new(Self {
-            startup_completed,
             shell,
             workspace_identity: identity.clone(),
             workspace_lease: workspace_lease?.clone(),
@@ -135,7 +127,7 @@ impl EnvironmentHooks {
             .insert("ZEROSHOT_RUN_ID".into(), request.run_id.as_str().into());
         let attempt = HookAttempt {
             shell,
-            definition: prepared_environment(definition, self.startup_completed),
+            definition: definition.clone(),
             progress: request.preparation.progress.clone(),
             redactions,
             workspace_identity: self.workspace_identity.clone(),
@@ -170,32 +162,6 @@ impl EnvironmentHooks {
             .map_err(|_| CapsuleCleanupUnavailable)?;
         outcome.as_ref().copied().ok_or(CapsuleCleanupUnavailable)?
     }
-}
-
-/// A successor skips startup only over files that a completed startup prepared. The evidence is
-/// its predecessor's record: the exit status stored by that part's startup wrapper, or the same
-/// status carried forward by a predecessor that skipped startup itself. The successor copies a
-/// zero status into its own storage before it is admitted, so the next part finds it with the
-/// same single lookup. A missing, failed or unreadable record runs startup, and so does a record
-/// that this part cannot carry forward.
-fn earlier_startup_completed(bootstrap: &PortableControllerBootstrap, own: &Path) -> bool {
-    let record = bootstrap.predecessor.as_ref().and_then(|predecessor| {
-        let parts = bootstrap.storage.parent()?;
-        Some(parts.join(predecessor.as_str()).join(STARTUP_STATUS))
-    });
-    record.is_some_and(|record| matches!(process::read_startup_status(&record), Ok(Some(0))))
-        && std::fs::write(own, "0\n").is_ok()
-}
-
-fn prepared_environment(
-    definition: &RuntimeEnvironment,
-    startup_completed: bool,
-) -> RuntimeEnvironment {
-    let mut definition = definition.clone();
-    if startup_completed {
-        definition.startup = None;
-    }
-    definition
 }
 
 fn shell_environment_name(name: &str) -> bool {

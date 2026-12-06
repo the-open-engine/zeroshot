@@ -43,8 +43,7 @@ to discover additional secrets in your shell.
 For a delivery-free file run, select `--workspace`. Locally, setup and startup run in the selected
 in-place folder or the prepared managed workspace. On targets, setup runs in the run root before
 workspace inputs are materialized; startup runs in the workspace after the inputs are ready. An
-empty environment is supported; workspace mode refuses `contextRepositories`. Recovery keeps the current folder or managed workspace by default and skips startup once
-an earlier attempt has completed it. Explicit file restoration requires checkpoint support and discard consent. See
+empty environment is supported; workspace mode refuses `contextRepositories`. Recovery keeps the current folder or managed workspace by default. Explicit file restoration requires checkpoint support and discard consent. See
 [File workspaces](../concepts/execution.md#file-workspaces) for placement and cleanup behavior.
 
 ## Read-only context repositories
@@ -83,25 +82,23 @@ Runs without context repositories receive no `ZEROSHOT_CONTEXT`.
 
 ## Local scripts and services
 
-On Linux and macOS, pass a JSON file with `--environment FILE` to a local run. On initial preparation, zeroshot runs `setup` and then `startup` in the final checkout. Both run as the invoking user before the graph starts. Hooks receive the local shell's
+On Linux and macOS, pass a JSON file with `--environment FILE` to a local run. In every attempt,
+zeroshot runs `setup` and then `startup` in the final checkout. Both run as the invoking user
+before the graph starts. Hooks receive the local shell's
 basic environment, public `variables`, declared hook `connections`, and `ZEROSHOT_RUN_ID`.
 Install harness prerequisites before submitting the run. Each preparation script has 15 minutes
 within the run's preparation budget.
 
 Start native background services in `startup` and wait for readiness before the script exits.
 The service processes belong to the run and survive agent steps. Keep them in the startup
-process tree. Run cleanup stops them after the optional `teardown` script. They end with their
-attempt: a paused, answered or resumed run continues in a new attempt that does not run a completed
-startup again, so these services are not running there.
+process tree. Run cleanup stops them after the optional `teardown` script.
 
 Local `teardown` runs once per attempt after environment preparation begins. It runs after
 success, setup or startup failure, graph failure, force-stop, and suspension. It gets a separate
 60-second deadline, and a failure is reported in the run logs while preserving the original result.
 A controller crash or machine loss can interrupt cleanup. On resume, the new attempt reuses the
-saved scripts in a fresh part of the same run, rerunning setup while retaining the workspace.
-Once an earlier attempt has completed startup, it does not run again: services it started ended with
-that attempt and are not running in the resumed one. A local run whose earlier attempts all failed
-before or during startup runs it again on resume.
+saved scripts in a fresh part of the same run and runs setup and startup again in the retained
+workspace. Startup must tolerate the files an earlier attempt prepared.
 
 Docker Compose resources belong to the Docker daemon. To clean up a disposable stack, use the same
 per-run project name in both hooks:
@@ -114,9 +111,8 @@ per-run project name in both hooks:
 ```
 
 Use the same Compose file and settings in both hooks. Use project-scoped volumes for this example.
-Omit `--volumes` to retain data, and use distinct host ports when parallel attempts publish ports.
-A stack that teardown brought down stays down in a resumed attempt, because a completed startup does
-not run again.
+`$ZEROSHOT_RUN_ID` names the attempt, so each attempt starts its own stack with empty volumes. Use
+distinct host ports when parallel attempts publish ports.
 
 ## Example: pinned Node and npm dependencies
 
@@ -150,8 +146,7 @@ node --version
 ```
 
 Save the workspace preparation as `startup.sh`. `npm ci` rebuilds `node_modules` from the lockfile,
-so it is safe to run again over existing files, as happens when an earlier attempt did not complete
-startup:
+so it is safe to run again over existing files in each attempt:
 
 ```bash
 set -euo pipefail
@@ -202,7 +197,8 @@ suppress Debian package service autostart. Parallel graph branches share mutable
 and graphs must coordinate concurrent writes.
 
 Setup prepares the execution environment before recovery. Recovery reuses prepared workspace and
-mutable-input bytes and skips startup once an earlier attempt has completed it. Checkpoint and suspended
+mutable-input bytes, then runs startup again, so services come back in every attempt. Startup must
+tolerate files and inputs an earlier attempt prepared. Checkpoint and suspended
 continuations restore supported node-instance agent conversations. Root restart starts new
 conversations. Running services, Docker images or volumes, and database transactions are not restored.
 A background process may change files while a checkpoint is captured; use application-managed

@@ -363,7 +363,7 @@ zeroshot resume RUN_ID --from-checkpoint CHECKPOINT_ID --discard-workspace-chang
 Add `--discard-workspace-changes` to restore checkpoint files, or combine it with `--restart`
 to restore the original prepared files. Local restoration replaces tracked, staged, untracked and
 ignored files and the index while keeping attached HEAD, branch tips and Git configuration.
-In-place folders cannot restore snapshots. A resumed run skips startup once an earlier part has completed it.
+In-place folders cannot restore snapshots.
 
 For a named target, add `--target NAME`. Clients negotiate workspace preservation; an unsupported
 keep request fails before mutation. A paused run or a due wait continues on any target, because

@@ -24,9 +24,9 @@ function fixture(t, { lateClose, duplicateSetup = false }) {
         subscriptions.push(params);
         record(part, 'setup-per-attempt');
         if (part === successor) {
+          record(part, 'startup-attempt=2');
           if (duplicateSetup) record(part, 'setup-per-attempt');
         }
-        if (part === root) record(part, 'startup-attempt=1');
         return {};
       }
       case 'run/status':

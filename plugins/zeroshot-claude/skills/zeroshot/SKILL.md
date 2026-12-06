@@ -263,7 +263,7 @@ and hook connections.
 
 Setup runs as root before checkout or restoration, so it cannot read repository files. Startup
 runs as the workspace user in the checkout; workers and reviewers share its dependencies and
-services. Recovery keeps the current workspace by default and skips startup over prepared files.
+services. Recovery keeps the current workspace by default and runs setup and startup again.
 Graph selection is independent of files; explicit discard restores checkpoint files or the original
 prepared files at root. Checkpoint continuations restore supported provider conversations; root
 restart starts new ones. Running services are not restored.

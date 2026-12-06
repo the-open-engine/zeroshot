@@ -398,34 +398,35 @@ impl ProductionCapsuleAllocator {
                 redactions: &redactions,
             })
             .await?;
+        let restored = hosted_workspace.workspace_prepared || request.retained_restore.is_some();
         self.prepare_file_inputs(
             request,
             &state,
             workspace::FileInputPreparation {
                 process_pool: active_process_pool,
-                restored: hosted_workspace.workspace_prepared || request.retained_restore.is_some(),
+                restored,
             },
         )?;
         self.install_context_sources(request, &filesystem, active_process_pool)
             .await?;
-        if !hosted_workspace.workspace_prepared && request.retained_restore.is_none() {
-            self.run_environment_hook(
-                request,
-                &filesystem,
-                HookContext {
-                    state: &state,
-                    process_pool: active_process_pool,
-                    phase: HookPhase::Startup,
-                },
-            )
-            .await?;
-            if request.admitted.runtime.workspace_checkpoints {
-                hosted_workspace
-                    .checkpoints
-                    .prepared_root(request.admitted)
-                    .await
-                    .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
-            }
+        // Every attempt runs startup, also over kept or restored files: the services it starts end
+        // with their attempt. Only a first attempt captures the prepared root.
+        self.run_environment_hook(
+            request,
+            &filesystem,
+            HookContext {
+                state: &state,
+                process_pool: active_process_pool,
+                phase: HookPhase::Startup,
+            },
+        )
+        .await?;
+        if !restored && request.admitted.runtime.workspace_checkpoints {
+            hosted_workspace
+                .checkpoints
+                .prepared_root(request.admitted)
+                .await
+                .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
         }
         let hosted_workspace = HostedWorkspace {
             execution_seed: if request.retained_restore.is_some() {

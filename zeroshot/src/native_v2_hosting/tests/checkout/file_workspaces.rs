@@ -510,16 +510,16 @@ impl HostedWorkspaceStorage for Arc<PreparedRootStorage> {
 }
 
 #[tokio::test]
-async fn root_c0_captures_mutating_startup_once_and_restores_prepared_inputs() {
+async fn root_c0_captures_mutating_startup_once_and_runs_it_again_over_restored_bytes() {
     if unsafe { libc::geteuid() } == 0 {
         exercise_prepared_root(false).await;
     }
 }
 
 #[tokio::test]
-async fn c0_restore_skips_startup_and_preserves_mutable_input() {
-    // A fixture host restores C0. Any attempted startup fails on unprivileged hosts too,
-    // so this exercises the engine's restore path without silently skipping its assertion.
+async fn c0_restore_keeps_prepared_bytes_and_inputs_without_a_second_capture() {
+    // A fixture host restores C0. Unprivileged hosts cannot run hooks, so this restore has none,
+    // which still exercises the engine's restore path on every host.
     exercise_prepared_root(true).await;
 }
 
@@ -545,7 +545,7 @@ async fn exercise_prepared_root(restored: bool) {
     fixture.admitted.initial_input = frozen.value.clone();
     fixture.admitted.graph.initial_input = openengine_cluster_protocol::PayloadType::Filepath;
     *storage.input.lock().unwrap() = input.clone();
-    fixture.admitted.environment = Some(serde_json::from_value(json!({
+    fixture.admitted.environment = (!restored).then(|| serde_json::from_value(json!({
         "startup":"printf startup >> prepared; find \"$ZEROSHOT_INPUTS\" -type f -exec sh -c 'printf prepared >> \"$1\"' sh {} \\;"
     })).unwrap());
     Arc::make_mut(&mut fixture.config).workspace_files = Some(files);
@@ -573,6 +573,12 @@ async fn exercise_prepared_root(restored: bool) {
         .join("workspace");
     assert_eq!(fs::read(workspace.join("prepared")).unwrap(), b"startup");
     assert_eq!(fs::read(&input).unwrap(), b"original-inputprepared");
+    // Startup runs on every attempt, also over the restored prepared bytes.
+    let (again, inputs_again): (&[u8], &[u8]) = if restored {
+        (b"startup", b"original-inputprepared")
+    } else {
+        (b"startupstartup", b"original-inputpreparedprepared")
+    };
     fs::write(workspace.join("prepared"), "worker-edited").unwrap();
     fs::write(&input, "worker-edited-input").unwrap();
     capsule
@@ -584,8 +590,8 @@ async fn exercise_prepared_root(restored: bool) {
     // One allocator admits each physical execution once. Model a host reopening the saved root.
     rebuild(&mut fixture);
     let capsule = fixture.allocate().await.unwrap();
-    assert_eq!(fs::read(workspace.join("prepared")).unwrap(), b"startup");
-    assert_eq!(fs::read(&input).unwrap(), b"original-inputprepared");
+    assert_eq!(fs::read(workspace.join("prepared")).unwrap(), again);
+    assert_eq!(fs::read(&input).unwrap(), inputs_again);
     assert_eq!(storage.saved.lock().unwrap().as_ref().unwrap().2, initial);
     assert_eq!(
         storage.captures.load(std::sync::atomic::Ordering::SeqCst),

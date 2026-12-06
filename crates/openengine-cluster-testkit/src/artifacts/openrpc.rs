@@ -493,8 +493,7 @@ fn run_resume_method() -> Value {
             Restart begins at the original graph entry, including after an answer or previous recovery. Omission \
             continues a suspension or restarts a failed run. Recovery keeps the current workspace; \
             discardWorkspaceChanges explicitly restores checkpoint files or the original prepared root. Send that \
-            field only with workspace_preservation (openengine.workspace-preservation/v1). Prepared recovery skips \
-            startup. Graph, input, source and delivery metadata remain fixed. Optional runtime replaces the saved \
+            field only with workspace_preservation (openengine.workspace-preservation/v1). Graph, input, source and delivery metadata remain fixed. Optional runtime replaces the saved \
             runtime after ordinary admission and requires resume_runtime (openengine.resume-runtime/v1). \
             Credentials are resolved again. Checkpoint and suspended continuations restore captured node-instance \
             conversations; root restart starts new ones. Request continuation requires answer with signals and \

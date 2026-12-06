@@ -1365,9 +1365,7 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   workspace; the refusal ends that successor part as failed and leaves the source resumable. The local supervisor captures the prepared root
   before dispatch so checkpoint failures use normal cleanup and durable reporting. A part that ends
   before the root is saved leaves the capture to its successor; once saved, no later part captures
-  or replaces it, also after a discard. Recovery skips startup only after an earlier
-  part completed it: a local successor requires its predecessor's `startup-status` record of exit 0,
-  written by startup or carried forward by a part that skipped it, and otherwise runs startup.
+  or replaces it, also after a discard.
   `openengine.workspace-preservation/v1` independently admits the optional `discardWorkspaceChanges`
   field through existing discovery. Never send it unadvertised or submit a known destructive keep
   request to an older host. The ordinary continuation of a suspended run restores nothing, so it
@@ -1521,7 +1519,7 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   receipt, independently of generic operation replay. Export remains a separate capability.
   `RunCheckpointStore::prepared_root` captures C0 after inputs/startup; restored prepared workspace
   and mutable-input bytes set `HostedWorkspace::workspace_prepared` to skip rematerialization and
-  startup. Opt-out retains fresh allocation without snapshots. `enter_settled` supplies the exact
+  the C0 capture. Opt-out retains fresh allocation without snapshots. `enter_settled` supplies the exact
   pre-node ledger cursor, including controls; hosts reuse a restored boundary until graph progress.
   Authenticated `RunHistoryTimeline` ranges clip discarded graph history and stamp monotonic
   `historyRevision` on list/detail/pages. Emit `history_revision` over the shared viewer stream
@@ -2102,15 +2100,14 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   saved environment catalog and has no resource discovery or local environment UI. Hosted
   preparation is accepted asynchronously and owns its
   controller lease before allocation. Setup runs as root before checkout or checkpoint restore;
-  startup runs as the workspace owner before initial graph dispatch and is skipped over retained
-  workspaces. Target file restoration pins its immutable snapshot in recovery metadata before
+  startup runs as the workspace owner in the checkout before graph dispatch. Both rerun on each
+  attempt. Target file restoration pins its immutable snapshot in recovery metadata before
   replacement; an interruption fences keep-files and other selections until that restore completes.
   The pin follows committed workspace ownership and clears only after successful replacement. Hooks have fifteen-minute limits within one thirty-minute preparation
   budget, emit bounded redacted run logs, and fail before agent retries. Force-stop signals
   preparation before waiting for cleanup; failed cleanup retains authority for replay/recovery.
   `ZEROSHOT_TOOLS/bin` precedes the base PATH for hooks and all agents; shell exports do not persist.
-  Startup services retain a separate run-owned process marker and stop at run cleanup. A successor
-  skips startup only when an earlier part completed it and does not start those services again. Checkpoints
+  Startup services retain a separate run-owned process marker and stop at run cleanup. Checkpoints
   retain files, graph state and supported node-instance conversations, but no services or Docker state; users reconstruct
   services idempotently and keep live database state outside file checkpoint guarantees.
   Runs with context repositories reject `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_PARAMETERS`, and
