@@ -255,7 +255,7 @@ fn managed_restart_checks_the_retained_lane_before_launch() {
 
 #[cfg(unix)]
 #[test]
-fn managed_copy_recovers_after_source_deletion_without_rerunning_startup() {
+fn managed_copy_startup_executes_pinned_scripts_after_source_deletion_and_restart() {
     for checkpoints in [false, true] {
         let fixture = Fixture::new().outside_workspace();
         runtime(&fixture, checkpoints);
@@ -296,7 +296,10 @@ fn managed_copy_recovers_after_source_deletion_without_rerunning_startup() {
                 .unwrap(),
         );
         settled(&fixture, &successor, "finished");
-        assert!(!copy.join("startup-proof").exists());
+        assert_eq!(
+            fs::read(copy.join("startup-proof")).unwrap(),
+            b"pinned-script"
+        );
         assert!(input_objects(&fixture) > 0);
         let finished = receipt(
             &fixture

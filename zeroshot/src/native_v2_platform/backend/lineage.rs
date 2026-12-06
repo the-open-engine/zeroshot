@@ -142,6 +142,7 @@ impl NativeV2PlatformController {
         &self,
         run: &RunId,
         selected: Option<&RunId>,
+        unrecorded: crate::native_v2_observability::lineage::UnrecordedCut,
     ) -> Result<
         (
             RunLineage,
@@ -154,7 +155,7 @@ impl NativeV2PlatformController {
         let timeline = if selected.is_none() {
             Some(
                 self.observability
-                    .history_timeline(&family)
+                    .history_timeline(&family, unrecorded)
                     .await
                     .map_err(|error| platform_backend_error(error.into()))?,
             )

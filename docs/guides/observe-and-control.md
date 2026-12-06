@@ -324,7 +324,9 @@ entry repeats review 3 while retaining rounds 1 and 2. If there is no entry chec
 explains that and shows the explicit restart command. Checkpoints saved by Zeroshot 17.6.2 or
 earlier stay listed, but a run cannot continue from one: `resume` says so and shows the same
 restart command. Those runs also have no saved copy of their original files, so
-`--restart --discard-workspace-changes` is refused with that explanation.
+`--restart --discard-workspace-changes` is refused with that explanation. A run that those
+versions restarted after a failure or rewound to a checkpoint shows each part's full history in
+order, and its checkpoints cannot be listed or selected for the whole run.
 
 To restart where the failed run began, use:
 
@@ -363,7 +365,7 @@ zeroshot resume RUN_ID --from-checkpoint CHECKPOINT_ID --discard-workspace-chang
 Add `--discard-workspace-changes` to restore checkpoint files, or combine it with `--restart`
 to restore the original prepared files. Local restoration replaces tracked, staged, untracked and
 ignored files and the index while keeping attached HEAD, branch tips and Git configuration.
-In-place folders cannot restore snapshots. A resumed run skips startup once an earlier part has completed it.
+In-place folders cannot restore snapshots.
 
 For a named target, add `--target NAME`. Clients negotiate workspace preservation; an unsupported
 keep request fails before mutation. A paused run or a due wait continues on any target, because

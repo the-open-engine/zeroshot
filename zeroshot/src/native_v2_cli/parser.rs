@@ -245,7 +245,7 @@ enum UtilityCommand {
     /// to restore the selected checkpoint's files, or the original prepared files with --restart.
     /// Local restoration keeps attached HEAD, branch tips and Git configuration. In-place folders
     /// cannot restore snapshots. An interrupted file restore must finish before another run starts.
-    /// Startup is skipped once an earlier part completed it. Credentials resolve freshly.
+    /// Every part runs setup and startup again. Credentials resolve freshly.
     ///
     /// Named targets must advertise workspace preservation before a failed run's keep request can
     /// be submitted; continuing a suspended run needs no advertisement because it restores nothing.
@@ -687,9 +687,8 @@ ENVIRONMENT PREPARATION
 
     Setup runs as root before checkout or workspace restore. Startup runs as the non-root
     workspace owner in the checkout before any agent starts. Workers and reviewers share the
-    prepared workspace. A resumed run skips startup once an earlier part has completed it, so
-    services it started are not running in the resumed part. A run whose earlier parts never
-    completed startup runs it again over the existing files, which it must tolerate.
+    prepared workspace. Every attempt, including a resumed one, runs setup and startup again;
+    startup must tolerate files an earlier attempt prepared.
 
     Install OS packages in setup, project dependencies in startup, and shared executable tools
     under $ZEROSHOT_TOOLS/bin (already on every hook and agent's PATH). Shell exports last only

@@ -186,7 +186,9 @@ impl LocalCliBackend {
             checkpoint.filter(|restore| restore.selection.checkpoint_id().is_some())
         {
             let family = self.lineage(id).await?;
-            let timeline = self.history_timeline(&family).await?;
+            let timeline = self
+                .history_timeline(&family, UnrecordedCut::Refuse)
+                .await?;
             let through =
                 crate::native_v2_supervisor::checkpoints::checkpoint_history_through(restore)
                     .map_err(|error| {

@@ -52,7 +52,7 @@ available when the library changes or disappears.
 
 Named Docker and hosted targets use managed placement and require workspace capability support.
 Startup runs after inputs are installed. Graph recovery keeps the current managed copy. Explicit discard restores checkpoint files, or
-the original prepared files at root. Recovery skips startup over prepared files. Successful or explicitly
+the original prepared files at root. Successful or explicitly
 stopped managed runs dispose their copy and release input pins; failed and suspended runs retain
 the inputs needed for recovery. Workspace mode uses graph memory and rejects delivery,
 Git source flags and environment context repositories.

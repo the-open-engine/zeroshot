@@ -5,7 +5,7 @@ use catalog::{Catalog, RemoteCatalog};
 use axum::response::{IntoResponse, Response};
 use openengine_cluster_protocol::{TokenUsage, WorkspaceRecovery};
 use std::collections::{HashMap, HashSet};
-use crate::native_v2_observability::lineage::{LineageError, RunLineage, split_cursor};
+use crate::native_v2_observability::lineage::{LineageError, RunLineage, UnrecordedCut, split_cursor};
 use crate::v2_run_ledger::merge_usage;
 use crate::native_v2_observability::history::parts::{grouped_summary, RunPartsPage};
 
@@ -43,16 +43,17 @@ impl LocalRunHistory {
     ) -> Result<crate::native_v2_observability::history::timeline::RunHistoryTimeline, ApiError>
     {
         match &self.status {
-            Some(RuntimeStatusReader::Target(observer)) => {
-                observer.history_timeline(chain).await.map_err(ledger_error)
-            }
+            Some(RuntimeStatusReader::Target(observer)) => observer
+                .history_timeline(chain, UnrecordedCut::Append)
+                .await
+                .map_err(ledger_error),
             _ => crate::native_v2_cli::local::LocalCliBackend::new(
                 self.root.clone(),
                 PathBuf::new(),
                 PathBuf::new(),
                 PathBuf::new(),
             )
-            .history_timeline(chain)
+            .history_timeline(chain, UnrecordedCut::Append)
             .await
             .map_err(|_| unavailable()),
         }

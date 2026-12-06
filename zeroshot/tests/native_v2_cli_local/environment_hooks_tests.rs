@@ -234,29 +234,6 @@ printf 'teardown\n' >> hook-order
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn local_force_stop_waits_for_a_slow_teardown_that_still_reaches_the_startup_service() {
-    let fixture = LocalFixture::new().with_hook_worker("exec sleep 300");
-    let run = fixture
-        .submit_with_hooks(&json!({
-            "startup": "sleep 300 &\nprintf '%s\\n' \"$!\" > service.pid",
-            "teardown": "sleep 12\nkill -0 \"$(cat service.pid)\"\nprintf 'teardown\\n' > hook-order"
-        }))
-        .await;
-    fixture.wait_running(&run).await;
-    let service = fixture
-        .hook_file("service.pid")
-        .trim()
-        .parse()
-        .assert_value();
-    let stop = Instant::now();
-    fixture.force_stop_hook_run(&run).await;
-    assert!(stop.elapsed() >= Duration::from_secs(12));
-    // The service outlived the whole teardown and is stopped only after it.
-    assert_eq!(fixture.hook_file("hook-order"), "teardown\n");
-    wait_for_exit(service).await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn local_controller_sigterm_allows_teardown_past_the_base_shutdown_limit() {
     let fixture = LocalFixture::new().with_hook_worker("exec sleep 300");
     let run = fixture
@@ -306,7 +283,7 @@ if ! test -f startup-failed-once; then touch startup-failed-once; exit 27; fi
     let successor = receipt["currentPartId"].as_str().assert_value();
     assert_ne!(successor, original);
     fixture.wait_succeeded(&original, "finish").await;
-    // The first part's startup failed, so nothing prepared the files: the successor runs it.
+    // Every part runs setup and startup again.
     assert_eq!(
         fixture.hook_file("hook-order"),
         format!(
@@ -352,7 +329,7 @@ if ! test -f startup-failed-once; then touch startup-failed-once; exit 27; fi
     assert!(!root(&original).exists());
     let captured = fs::read(root(&second)).assert_value();
 
-    // The discard removes the second worker's line, and the third part runs no startup over the
+    // The discard removes the second worker's line, and the third part runs startup again over the
     // restored files.
     let restored = fixture
         .json(
@@ -375,7 +352,7 @@ if ! test -f startup-failed-once; then touch startup-failed-once; exit 27; fi
         fixture.hook_file("hook-order"),
         format!(
             "setup {original}\nstartup {original}\nsetup {second}\nstartup {second}\n\
-             setup {third}\nworker\n"
+             setup {third}\nstartup {third}\nworker\n"
         )
     );
     // The root stays where it was captured: restoring it is not a reason to capture it again.
@@ -396,7 +373,8 @@ printf '%s\n' "$!" > service.pid
 printf 'startup %s\n' "$ZEROSHOT_RUN_ID" >> hook-order
 "#,
                 "teardown": r#"
-if test -f slow-teardown; then sleep 12; else kill -0 "$(cat service.pid)"; fi
+kill -0 "$(cat service.pid)"
+if test -f slow-teardown; then sleep 12; fi
 printf 'teardown %s\n' "$ZEROSHOT_RUN_ID" >> hook-order
 "#,
             }),
@@ -434,20 +412,22 @@ printf 'teardown %s\n' "$ZEROSHOT_RUN_ID" >> hook-order
         resumed_running["status"]["activeExecutions"][0]["node"],
         "second"
     );
+    let successor_service = fixture
+        .hook_file("service.pid")
+        .trim()
+        .parse()
+        .assert_value();
     let stop = Instant::now();
     fixture.force_stop_hook_run(successor).await;
     assert!(stop.elapsed() >= Duration::from_secs(12));
-    // Recovery keeps the prepared workspace and skips startup, so the successor starts no service
-    // of its own; its teardown still runs.
+    // The successor runs startup again, so its own service is up until its teardown.
     assert_eq!(
         fixture.hook_file("hook-order"),
-        format!("startup {original}\nteardown {original}\nteardown {successor}\n")
+        format!(
+            "startup {original}\nteardown {original}\nstartup {successor}\nteardown {successor}\n"
+        )
     );
-    assert_eq!(
-        fixture.hook_file("service.pid").trim().parse::<u32>().ok(),
-        Some(original_service),
-        "the successor ran startup again"
-    );
+    wait_for_exit(successor_service).await;
 }
 
 #[cfg(target_os = "linux")]

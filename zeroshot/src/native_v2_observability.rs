@@ -97,9 +97,12 @@ impl NativeV2Observability {
     pub(crate) async fn history_timeline(
         &self,
         family: &lineage::RunLineage,
+        unrecorded: lineage::UnrecordedCut,
     ) -> Result<history::timeline::RunHistoryTimeline, RunLedgerError> {
         family
-            .timeline(|id| lineage::timeline_part(self.ledger.as_ref(), id, family.root()))
+            .timeline(unrecorded, |id| {
+                lineage::timeline_part(self.ledger.as_ref(), id, family.root(), unrecorded)
+            })
             .await
             .map_err(|error| match error {
                 lineage::LineageError::Read(error) => error,

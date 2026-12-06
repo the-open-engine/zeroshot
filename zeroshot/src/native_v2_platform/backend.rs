@@ -1,4 +1,5 @@
 use super::*;
+use crate::native_v2_observability::lineage::UnrecordedCut;
 
 mod lineage;
 
@@ -233,7 +234,11 @@ impl ClusterBackend for NativeV2PlatformController {
         mut params: openengine_cluster_protocol::InboxShowParams,
     ) -> Result<openengine_cluster_protocol::InboxShowResult, BackendError> {
         let (family, mut selected, timeline) = self
-            .read_history_target(&params.run_id, params.part_id.as_ref())
+            .read_history_target(
+                &params.run_id,
+                params.part_id.as_ref(),
+                UnrecordedCut::Append,
+            )
             .await?;
         if let Some(timeline) = timeline {
             let (owner, id) = crate::native_v2_observability::lineage::vectors::select_request::<
@@ -267,7 +272,11 @@ impl ClusterBackend for NativeV2PlatformController {
         params: openengine_cluster_protocol::RunVectorsParams,
     ) -> Result<openengine_cluster_protocol::RunVectorsResult, BackendError> {
         let (family, run_id, timeline) = self
-            .read_history_target(&params.run_id, params.part_id.as_ref())
+            .read_history_target(
+                &params.run_id,
+                params.part_id.as_ref(),
+                UnrecordedCut::Append,
+            )
             .await?;
         if let Some(timeline) = timeline {
             return crate::native_v2_observability::lineage::vectors::list::<RunLedgerError, _>(
@@ -298,7 +307,11 @@ impl ClusterBackend for NativeV2PlatformController {
         params: openengine_cluster_protocol::RunVectorParams,
     ) -> Result<openengine_cluster_protocol::RunVectorResult, BackendError> {
         let (family, run_id, timeline) = self
-            .read_history_target(&params.run_id, params.part_id.as_ref())
+            .read_history_target(
+                &params.run_id,
+                params.part_id.as_ref(),
+                UnrecordedCut::Append,
+            )
             .await?;
         if let Some(timeline) = timeline {
             let vector =
@@ -327,7 +340,11 @@ impl ClusterBackend for NativeV2PlatformController {
         mut params: openengine_cluster_protocol::RunCheckpointsParams,
     ) -> Result<openengine_cluster_protocol::RunCheckpointsResult, BackendError> {
         let (family, run_id, timeline) = self
-            .read_history_target(&params.run_id, params.part_id.as_ref())
+            .read_history_target(
+                &params.run_id,
+                params.part_id.as_ref(),
+                UnrecordedCut::Refuse,
+            )
             .await?;
         if let Some(timeline) = timeline {
             params.run_id = family.root().clone();

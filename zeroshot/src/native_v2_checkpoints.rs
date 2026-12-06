@@ -71,7 +71,7 @@ pub trait RunCheckpointStore: Send + Sync {
     /// C0: original admitted graph/input and fully prepared workspace/input bytes, after startup
     /// and before any node. Hosted v2 stores retain it for the run's entire recovery lifetime.
     /// Called only for fresh preparation with snapshots enabled. Restore must return these bytes
-    /// as already prepared, so startup and mutable-input materialization are not repeated.
+    /// as already prepared, so mutable-input materialization is not repeated. Startup runs again.
     async fn prepared_root(
         &self,
         _admitted: &crate::native_v2_contract::AdmittedRun,

@@ -1,7 +1,7 @@
 //! Bridge separate local controller transports using the cursors issued by logical reads.
 use super::*;
 use super::super::{CliSubscription, CliSubscriptionItem};
-use crate::native_v2_observability::lineage::{part_cursor, RunLineage, StreamSelection};
+use crate::native_v2_observability::lineage::{part_cursor, RunLineage, StreamSelection, UnrecordedCut};
 use openengine_cluster_protocol::{Cursor, RunStatus, SubscriptionCloseReason, TokenUsage};
 
 #[async_trait]
@@ -121,7 +121,9 @@ impl StreamProjection {
         revision: Option<openengine_cluster_protocol::PositiveInteger>,
     ) -> Result<(), NativeV2CliError> {
         let current = backend.lineage(next).await?;
-        let latest = backend.history_timeline(&current).await?;
+        let latest = backend
+            .history_timeline(&current, UnrecordedCut::Append)
+            .await?;
         if revision.is_some_and(|prior| prior != latest.revision) {
             return Err(crate::v2_run_ledger::RunLedgerError::InvalidCursor.into());
         }
@@ -267,7 +269,9 @@ impl LocalCliBackend {
         NativeV2CliError,
     > {
         if params.whole_run() {
-            self.history_timeline(chain).await.map(Some)
+            self.history_timeline(chain, UnrecordedCut::Append)
+                .await
+                .map(Some)
         } else {
             Ok(None)
         }
@@ -292,7 +296,7 @@ impl LocalCliBackend {
     ) -> Result<Option<RunId>, NativeV2CliError> {
         loop {
             let chain = self.lineage(part).await?;
-            let timeline = self.history_timeline(&chain).await?;
+            let timeline = self.history_timeline(&chain, UnrecordedCut::Append).await?;
             let index = timeline
                 .ranges
                 .iter()

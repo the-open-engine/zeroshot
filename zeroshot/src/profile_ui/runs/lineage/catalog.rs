@@ -174,25 +174,15 @@ pub(super) async fn timeline(
     chain: &RunLineage,
 ) -> Result<crate::native_v2_observability::history::timeline::RunHistoryTimeline, ApiError> {
     chain
-        .timeline(|part| async move {
+        .timeline(UnrecordedCut::Append, |part| async move {
             let detail = source.physical_detail(&part).await?;
             let suspended = detail.phase == crate::v2_run_ledger::RunPhase::Suspended;
-            let head = detail.cursor;
-            let Some(previous) = chain
-                .parts()
-                .windows(2)
-                .find(|pair| pair[1] == part)
-                .map(|pair| &pair[0])
-            else {
-                return Ok((head, None, suspended));
+            let through = if &part == chain.root() {
+                None
+            } else {
+                continuation_cut(source, &part).await?
             };
-            let through = continuation_cut(source, &part).await?;
-            if through.is_none() && source.part_summary(previous).await?.suspension.is_none() {
-                // A legacy restart did not retain its selected prefix. Never expose its discarded
-                // suffix as ordinary history when the authoritative host cannot supply the cut.
-                return Err(incompatible());
-            }
-            Ok((head, through, suspended))
+            Ok((detail.cursor, through, suspended))
         })
         .await
         .map_err(lineage_error)
@@ -210,14 +200,10 @@ async fn continuation_cut(
             if vector["kind"] != "continuation" || vector["runId"] != part.as_str() {
                 continue;
             }
-            let through = vector
+            return Ok(vector
                 .get("historyThrough")
                 .and_then(Value::as_str)
-                .map(Cursor::new);
-            if through.is_none() && vector.get("checkpointId").and_then(Value::as_str).is_some() {
-                return Err(incompatible());
-            }
-            return Ok(through);
+                .map(Cursor::new));
         }
         if page.complete {
             return Ok(None);

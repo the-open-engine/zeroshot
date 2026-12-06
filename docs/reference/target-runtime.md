@@ -504,8 +504,8 @@ No compatibility adapter for old clients on a v2 host is provided.
 `RunCheckpointStore::prepared_root` is C0: after original file-input staging and startup, before the
 first node. The host retains the original admitted graph, input values, workspace and mutable-input
 bytes. Root restart admits that original definition. Recovery returns
-`HostedWorkspace::workspace_prepared` for retained or restored bytes; the engine skips startup and
-original input materialization. Checkpoint opt-out keeps the current workspace and takes zero snapshots.
+`HostedWorkspace::workspace_prepared` for retained or restored bytes; the engine skips original input
+materialization and runs startup again. Checkpoint opt-out keeps the current workspace and takes zero snapshots.
 Graph selection keeps the exact current workspace unless file discard is explicit.
 `extensions.workspace_preservation` with kind `openengine.workspace-preservation/v1` admits
 `discardWorkspaceChanges` on native and hosted resume payloads. Send the field only after discovery;

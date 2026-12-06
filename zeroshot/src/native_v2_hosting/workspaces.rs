@@ -28,9 +28,10 @@ pub struct HostedWorkspaceRequest<'a> {
 
 /// Restored execution authority and the store that owns subsequent engine barriers.
 pub struct HostedWorkspace {
-    /// The host retained or restored prepared workspace AND mutable-input bytes. Skip startup
-    /// and original input materialization. The host must admit the original graph/input for root
-    /// restart. False preserves fresh allocation and checkpoint-opt-out behavior.
+    /// The host retained or restored prepared workspace AND mutable-input bytes. Skip original
+    /// input materialization and the prepared-root capture; startup still runs on every attempt.
+    /// The host must admit the original graph/input for root restart. False preserves fresh
+    /// allocation and checkpoint-opt-out behavior.
     pub workspace_prepared: bool,
     /// Authenticated immediate predecessor, when the host restores a successor.
     /// The runtime appends its continuation after taking over the supplied vector record.
@@ -92,7 +93,7 @@ pub trait HostedWorkspaceStorage: Send + Sync {
 
     /// Prepare the selected graph seed independently of workspace bytes. Recovery keeps the exact
     /// current remote workspace unless file replacement was explicitly authorized by the host.
-    /// Return workspace_prepared for retained files so startup and inputs are not repeated.
+    /// Return workspace_prepared for retained files so inputs are not materialized again.
     async fn prepare(
         &self,
         request: HostedWorkspaceRequest<'_>,

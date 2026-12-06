@@ -325,11 +325,14 @@ async fn timelines_keep_whole_parts_after_a_suspension_and_cut_at_an_accepted_re
     };
 
     let appended = run
-        .timeline(part_reads(&[
-            (&root, "v2:4", None, true),
-            (&middle, "v2:6", None, true),
-            (&head, "v2:2", None, false),
-        ]))
+        .timeline(
+            UnrecordedCut::Refuse,
+            part_reads(&[
+                (&root, "v2:4", None, true),
+                (&middle, "v2:6", None, true),
+                (&head, "v2:2", None, false),
+            ]),
+        )
         .await
         .unwrap();
     assert_eq!(appended.revision.get(), 1);
@@ -345,11 +348,14 @@ async fn timelines_keep_whole_parts_after_a_suspension_and_cut_at_an_accepted_re
     // The head rewound to the root's third record: the rest of the root and the whole middle
     // part are discarded, whether or not the middle part suspended.
     let rewound = run
-        .timeline(part_reads(&[
-            (&root, "v2:4", None, true),
-            (&middle, "v2:6", None, false),
-            (&head, "v2:2", Some("root@v2:3"), false),
-        ]))
+        .timeline(
+            UnrecordedCut::Refuse,
+            part_reads(&[
+                (&root, "v2:4", None, true),
+                (&middle, "v2:6", None, false),
+                (&head, "v2:2", Some("root@v2:3"), false),
+            ]),
+        )
         .await
         .unwrap();
     assert_eq!(rewound.revision.get(), 2);
@@ -378,10 +384,13 @@ async fn timelines_refuse_parts_without_an_exact_history_boundary() {
         (true, Some("v2:1"), RunLedgerError::Corrupt),
     ] {
         let result = run
-            .timeline(part_reads(&[
-                (&root, "v2:4", None, suspended),
-                (&head, "v2:2", cut, false),
-            ]))
+            .timeline(
+                UnrecordedCut::Refuse,
+                part_reads(&[
+                    (&root, "v2:4", None, suspended),
+                    (&head, "v2:2", cut, false),
+                ]),
+            )
             .await;
         assert!(
             matches!(&result, Err(LineageError::Read(error)) if *error == expected),
@@ -390,11 +399,41 @@ async fn timelines_refuse_parts_without_an_exact_history_boundary() {
     }
 
     let unread = run
-        .timeline(part_reads(&[(&root, "v2:4", None, true)]))
+        .timeline(
+            UnrecordedCut::Refuse,
+            part_reads(&[(&root, "v2:4", None, true)]),
+        )
         .await;
     assert!(matches!(
         unread,
         Err(LineageError::Read(RunLedgerError::RunNotFound))
+    ));
+}
+
+#[tokio::test]
+async fn reading_history_shows_a_part_without_a_recorded_cut_after_its_whole_predecessor() {
+    let [root, head] = ["root", "head"].map(RunId::new);
+    let run = RunLineage {
+        parts: vec![root.clone(), head.clone()],
+    };
+    // An earlier version restarted the failed root and recorded no cut.
+    let shown = run
+        .timeline(
+            UnrecordedCut::Append,
+            part_reads(&[(&root, "v2:4", None, false), (&head, "v2:2", None, false)]),
+        )
+        .await
+        .unwrap();
+    assert_eq!(shown.revision.get(), 1);
+    assert_eq!(
+        surviving(&shown),
+        [["root", "v2:0", "v2:4"], ["head", "v2:0", "v2:2"]]
+    );
+    // A checkpoint selection saved without its cut continues after the whole predecessor.
+    assert_eq!(exact_cut(None, true, UnrecordedCut::Append).unwrap(), None);
+    assert!(matches!(
+        exact_cut(None, true, UnrecordedCut::Refuse),
+        Err(RunLedgerError::InvalidEvent(_))
     ));
 }
 
