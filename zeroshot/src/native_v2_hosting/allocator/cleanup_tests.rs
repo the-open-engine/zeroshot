@@ -50,7 +50,7 @@ impl CleanupFixture {
         let (loss, _) = watch::channel(false);
         let run_id = RunId::new("delivery-lease-cleanup");
         let state = Arc::new(ProductionCapsuleState {
-            environment: EnvironmentProcesses::default(),
+            environment: Arc::default(),
             file_input_owner: run_id.clone(),
             restored_delivery_run_id: OnceLock::new(),
             conversation_restore: OnceLock::new(),

@@ -39,7 +39,7 @@ impl PreparationProgress for CapturedProgress {
 
 struct Fixture {
     root: TestDirectory,
-    processes: EnvironmentProcesses,
+    processes: Arc<EnvironmentProcesses>,
     identity: HostedProcessIdentity,
     pool: HostedProcessPool,
     preparation: CapsulePreparation,
@@ -88,7 +88,7 @@ impl Fixture {
         ]);
         Self {
             root,
-            processes: EnvironmentProcesses::default(),
+            processes: Arc::default(),
             identity,
             pool,
             preparation,
@@ -567,5 +567,15 @@ async fn root_teardown_runs_once_redacted_and_stops_its_own_children() {
     assert!(logs.contains("[teardown] [REDACTED]"), "{logs}");
     assert!(!logs.contains("test-secret-credential"), "{logs}");
     assert!(logs.ends_with("Environment teardown completed"), "{logs}");
+    // A force-stop that cancels cleanup mid-teardown leaves the next cleanup waiting for it.
+    fixture.arm_teardown("sleep 1; touch finished");
+    let cancelled = tokio::time::timeout(
+        Duration::from_millis(300),
+        fixture.processes.tear_down(true),
+    )
+    .await;
+    assert!(cancelled.is_err());
+    fixture.processes.tear_down(true).await.assert_value();
+    assert!(fixture.root.child("workspace/finished").exists());
     fixture.cleanup().await;
 }

@@ -62,6 +62,9 @@ pub(super) struct EnvironmentProcesses {
     processes: Mutex<Vec<Arc<HookProcess>>>,
     output: Mutex<Vec<OutputTask>>,
     teardown: Mutex<Option<PendingTeardown>>,
+    /// Settling and teardown in an owned task; a cancelled caller leaves it for the next cleanup.
+    teardown_task:
+        AsyncMutex<Option<tokio::task::JoinHandle<Result<(), CapsuleCleanupUnavailable>>>>,
 }
 
 /// The attempt's teardown with the values its hooks received; credentials are not resolved again.
@@ -130,7 +133,23 @@ impl EnvironmentProcesses {
 
     /// Settles an interrupted setup or startup script, as local preparation does, then runs the
     /// armed teardown at most once while startup services still run. Its outcome is only logged.
+    /// A force-stop or deadline that cancels this caller leaves a started teardown running, and
+    /// the next cleanup waits for it instead of killing it.
     pub async fn tear_down(
+        self: &Arc<Self>,
+        workspace_current: bool,
+    ) -> Result<(), CapsuleCleanupUnavailable> {
+        let mut slot = self.teardown_task.lock().await;
+        let task = slot.get_or_insert_with(|| {
+            let processes = Arc::clone(self);
+            tokio::spawn(async move { processes.settle_and_tear_down(workspace_current).await })
+        });
+        let result = task.await.unwrap_or(Err(CapsuleCleanupUnavailable));
+        *slot = None;
+        result
+    }
+
+    async fn settle_and_tear_down(
         &self,
         workspace_current: bool,
     ) -> Result<(), CapsuleCleanupUnavailable> {

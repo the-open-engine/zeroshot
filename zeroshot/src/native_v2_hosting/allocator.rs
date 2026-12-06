@@ -258,7 +258,7 @@ impl ProductionCapsuleAllocator {
         let (loss_sender, _) = watch::channel(false);
         let state = Arc::new(ProductionCapsuleState {
             endpoint: OnceLock::new(),
-            environment: EnvironmentProcesses::default(),
+            environment: Arc::default(),
             run_root: run_directory(&self.config.storage_root, request.run_id),
             checkpoint_directory: checkpoint_directory(&self.config.storage_root, request.run_id),
             checkpoint_repository: checkpoint_repository(
@@ -1009,7 +1009,7 @@ struct PendingCapsule<'a> {
 }
 
 struct ProductionCapsuleState {
-    environment: EnvironmentProcesses,
+    environment: Arc<EnvironmentProcesses>,
     endpoint: OnceLock<Arc<NativeCapsuleNodeEndpoint>>,
     run_root: PathBuf,
     checkpoint_directory: PathBuf,
