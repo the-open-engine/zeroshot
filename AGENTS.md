@@ -2178,6 +2178,11 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
 
 ## CLI and target contracts
 
+- `schema graph` and `schema runtime` statically emit standalone JSON Schema from `GraphSpec`
+  and `RuntimePlan` in every build, without target, credential, repository or state access.
+  Runtime schema describes exact `--runtime-config`, not uniform runtime configuration. Schema
+  validation is structural; existing admission checks remain authoritative. MCP contracts are unchanged.
+
 - Optional `profileName` and `environmentName` are bounded launch-time display snapshots on
   submissions, admitted definitions and history detail. CLI and ACP capture only a known saved selection;
   hosts stamp their selected environment before admission. Inline definitions and filenames do not

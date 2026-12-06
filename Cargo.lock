@@ -3556,6 +3556,7 @@ dependencies = [
  "hyper-util",
  "include_dir",
  "jsonc-parser",
+ "jsonschema",
  "keyring",
  "libc",
  "openengine-cluster-client",

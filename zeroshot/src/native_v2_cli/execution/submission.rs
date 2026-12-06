@@ -16,7 +16,7 @@ use openengine_cluster_protocol::{
 use super::super::{
     BuiltinGraphTemplate, CliOutcome, NativeV2CliBackend, NativeV2CliCommand, NativeV2CliError,
     PreparedRunRequest, RunCommand, RunGraph, RunRuntime, RunSelection, TargetRunIntent,
-    TemplateDelivery,
+    SchemaCommand, TemplateDelivery,
 };
 use super::{CliExecutionContext, write_json};
 use crate::native_v2_admission::{DeliveryPolicy, NativeV2Admission};
@@ -142,6 +142,14 @@ pub fn try_execute_native_v2_static_with_terminal(
             return super::stacks::validate_file(file, output).map(Some);
         }
         NativeV2CliCommand::TemplateList => execute_template_list(output)?,
+        NativeV2CliCommand::Schema(command) => {
+            let schema = match command {
+                SchemaCommand::Graph => schemars::schema_for!(GraphSpec),
+                SchemaCommand::Runtime => schemars::schema_for!(RuntimePlan),
+            };
+            write_json(output, &schema)?;
+            CliOutcome::Completed
+        }
         NativeV2CliCommand::TemplateShow {
             template,
             delivery,
