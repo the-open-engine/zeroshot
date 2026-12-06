@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use openengine_cluster_testkit::assertions::AssertValue;
 use crate::execution::process::{HostedProcessPool, HostedProcessScope};
 use crate::native_v2_candidate::test_support::TestDirectory;
-use crate::native_v2_platform::PreparationProgress;
+use crate::native_v2_platform::{CapsulePreparation, PreparationProgress};
 
 static NEXT_UID: AtomicU32 = AtomicU32::new(50_000_000);
 
@@ -28,7 +28,7 @@ fn unprivileged_process_identity() -> Option<(u32, u32)> {
 }
 
 #[derive(Default)]
-struct CapturedProgress(Mutex<Vec<String>>);
+pub(crate) struct CapturedProgress(pub(crate) Mutex<Vec<String>>);
 #[async_trait]
 impl PreparationProgress for CapturedProgress {
     async fn log(&self, line: &str) -> Result<(), CapsuleAllocationUnavailable> {
@@ -116,10 +116,30 @@ impl Fixture {
                 directory: &self.root.child("workspace"),
                 identity: self.identity,
                 environment: &values,
-                preparation: &self.preparation,
+                progress: &self.preparation.progress,
                 redactions: &["test-secret-credential".to_owned()],
             })
             .await
+    }
+    fn arm_teardown(&self, script: &str) {
+        self.processes.arm_teardown(PendingTeardown {
+            script: script.to_owned(),
+            directory: self.root.child("workspace"),
+            identity: self.identity,
+            environment: self.values.clone(),
+            progress: self.preparation.progress.clone(),
+            redactions: vec!["test-secret-credential".to_owned()],
+        });
+    }
+    fn logs(&self) -> String {
+        self.log.0.lock().assert_value().join("\n")
+    }
+    fn pid(&self, file: &str) -> i32 {
+        std::fs::read_to_string(self.root.child(&format!("workspace/{file}")))
+            .assert_value()
+            .trim()
+            .parse()
+            .assert_value()
     }
     async fn cleanup(&self) {
         self.processes.cleanup().await.assert_value();
@@ -397,7 +417,7 @@ async fn unprivileged_setup_hooks_install_tools_and_fail_closed_on_startup_ident
         directory: &workspace,
         identity,
         environment: &values,
-        preparation: &preparation,
+        progress: &preparation.progress,
         redactions: &redactions,
     };
     processes
@@ -482,7 +502,7 @@ async fn setup_hooks_run_for_an_unprivileged_supervisor_and_redact_output() {
         directory: &workspace,
         identity,
         environment: &values,
-        preparation: &preparation,
+        progress: &preparation.progress,
         redactions: &redactions,
     };
     processes
@@ -515,4 +535,37 @@ async fn setup_hooks_run_for_an_unprivileged_supervisor_and_redact_output() {
     assert!(joined.contains("Environment setup started"), "{joined}");
     assert!(!joined.contains("test-secret-credential"), "{joined}");
     assert!(joined.contains("[REDACTED]"), "{joined}");
+}
+
+#[tokio::test]
+async fn root_teardown_runs_once_redacted_and_stops_its_own_children() {
+    if unsafe { libc::geteuid() } != 0 {
+        return;
+    }
+    let fixture = Fixture::new();
+    fixture.processes.tear_down(true).await.assert_value();
+    assert_eq!(fixture.logs(), "");
+    fixture.arm_teardown("touch replaced-workspace-ran");
+    fixture.processes.tear_down(false).await.assert_value();
+    assert!(
+        !fixture
+            .root
+            .child("workspace/replaced-workspace-ran")
+            .exists()
+    );
+    assert_eq!(
+        fixture.logs(),
+        "Environment teardown failed because the run workspace became unavailable"
+    );
+    fixture.arm_teardown("echo \"$PRIVATE_TOKEN\"; sleep 60 & echo $! > teardown-child");
+    fixture.processes.tear_down(true).await.assert_value();
+    fixture.processes.tear_down(true).await.assert_value();
+    // Teardown's own process tree ends with it.
+    assert_ne!(unsafe { libc::kill(fixture.pid("teardown-child"), 0) }, 0);
+    let logs = fixture.logs();
+    assert_eq!(logs.matches("Environment teardown started").count(), 1);
+    assert!(logs.contains("[teardown] [REDACTED]"), "{logs}");
+    assert!(!logs.contains("test-secret-credential"), "{logs}");
+    assert!(logs.ends_with("Environment teardown completed"), "{logs}");
+    fixture.cleanup().await;
 }

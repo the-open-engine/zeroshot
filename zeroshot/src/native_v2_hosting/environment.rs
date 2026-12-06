@@ -1,6 +1,6 @@
 //! Run-owned preparation. Services belong to the run, never to an individual agent command.
 #[cfg(all(test, target_os = "linux"))]
-mod tests;
+pub(super) mod tests;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -16,9 +16,10 @@ use tokio::sync::Mutex as AsyncMutex;
 
 use crate::execution::process::{HostedProcessIdentity, platform};
 use crate::native_v2_platform::{
-    CapsuleAllocationUnavailable, CapsuleCleanupUnavailable, CapsulePreparation,
+    CapsuleAllocationUnavailable, CapsuleCleanupUnavailable, PreparationProgress,
 };
 use crate::native_v2_platform::hook_output as output;
+use crate::native_v2_portable_controller::TEARDOWN_TIMEOUT;
 
 const HOOK_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
@@ -26,6 +27,7 @@ const HOOK_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 pub(super) enum HookPhase {
     Setup,
     Startup,
+    Teardown,
 }
 
 impl HookPhase {
@@ -33,12 +35,20 @@ impl HookPhase {
         match self {
             Self::Setup => "setup",
             Self::Startup => "startup",
+            Self::Teardown => "teardown",
         }
     }
     fn failure(self) -> CapsuleAllocationUnavailable {
         match self {
             Self::Setup => CapsuleAllocationUnavailable::EnvironmentSetup,
             Self::Startup => CapsuleAllocationUnavailable::EnvironmentStartup,
+            Self::Teardown => CapsuleAllocationUnavailable::Runtime,
+        }
+    }
+    fn timeout(self) -> (Duration, &'static str) {
+        match self {
+            Self::Setup | Self::Startup => (HOOK_TIMEOUT, "15 minute"),
+            Self::Teardown => (TEARDOWN_TIMEOUT, "60 second"),
         }
     }
 }
@@ -51,6 +61,17 @@ type OutputTask =
 pub(super) struct EnvironmentProcesses {
     processes: Mutex<Vec<Arc<HookProcess>>>,
     output: Mutex<Vec<OutputTask>>,
+    teardown: Mutex<Option<PendingTeardown>>,
+}
+
+/// The attempt's teardown with the values its hooks received; credentials are not resolved again.
+pub(super) struct PendingTeardown {
+    pub script: String,
+    pub directory: PathBuf,
+    pub identity: HostedProcessIdentity,
+    pub environment: BTreeMap<String, String>,
+    pub progress: Arc<dyn PreparationProgress>,
+    pub redactions: Vec<String>,
 }
 
 struct HookProcess {
@@ -65,7 +86,7 @@ pub(super) struct HookRequest<'a> {
     pub directory: &'a Path,
     pub identity: HostedProcessIdentity,
     pub environment: &'a BTreeMap<String, String>,
-    pub preparation: &'a CapsulePreparation,
+    pub progress: &'a Arc<dyn PreparationProgress>,
     pub redactions: &'a [String],
 }
 
@@ -78,24 +99,83 @@ impl EnvironmentProcesses {
         if !cfg!(target_os = "linux") {
             return Err(phase.failure());
         }
-        request
-            .preparation
+        let started = request
             .progress
             .log(&format!("Environment {} started", phase.name()))
-            .await?;
-        let process = self.spawn(&request, script)?;
-        let outcome = process.wait(phase).await?;
-        if matches!(phase, HookPhase::Setup) {
-            self.finish_output().await.map_err(|_| phase.failure())?;
+            .await;
+        // Teardown still runs when the run's log sink has closed.
+        if !matches!(phase, HookPhase::Teardown) {
+            started?;
+        }
+        let Ok((process, output)) = self.spawn(&request, script) else {
+            return Err(report_failure(&request, "could not launch Bash").await);
+        };
+        let Ok(outcome) = process.wait(phase).await else {
+            return Err(report_failure(&request, "cleanup could not be confirmed").await);
+        };
+        // Startup services keep their output pipes; run cleanup drains them.
+        if !matches!(phase, HookPhase::Startup) {
+            finish_tasks(output).await.map_err(|_| phase.failure())?;
         }
         report_outcome(outcome, &request).await
+    }
+
+    /// Replaces the armed teardown; startup arms it again with the values that setup lacked.
+    pub fn arm_teardown(&self, teardown: PendingTeardown) {
+        *self
+            .teardown
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(teardown);
+    }
+
+    /// Settles an interrupted setup or startup script, as local preparation does, then runs the
+    /// armed teardown at most once while startup services still run. Its outcome is only logged.
+    pub async fn tear_down(
+        &self,
+        workspace_current: bool,
+    ) -> Result<(), CapsuleCleanupUnavailable> {
+        let settled = self.cleanup().await;
+        let pending = self
+            .teardown
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        let Some(teardown) = pending else {
+            return settled;
+        };
+        let skipped = if settled.is_err() {
+            Some("could not start because preparation cleanup was unconfirmed")
+        } else if !workspace_current {
+            Some("failed because the run workspace became unavailable")
+        } else {
+            None
+        };
+        if let Some(detail) = skipped {
+            let _ = teardown
+                .progress
+                .log(&format!("Environment teardown {detail}"))
+                .await;
+        } else {
+            let _ = self
+                .run(HookRequest {
+                    phase: HookPhase::Teardown,
+                    script: Some(&teardown.script),
+                    directory: &teardown.directory,
+                    identity: teardown.identity,
+                    environment: &teardown.environment,
+                    progress: &teardown.progress,
+                    redactions: &teardown.redactions,
+                })
+                .await;
+        }
+        settled
     }
 
     fn spawn(
         &self,
         request: &HookRequest<'_>,
         script: &str,
-    ) -> Result<Arc<HookProcess>, CapsuleAllocationUnavailable> {
+    ) -> Result<(Arc<HookProcess>, Vec<OutputTask>), CapsuleAllocationUnavailable> {
         let fail = || request.phase.failure();
         let registration =
             platform::register_process_tree_for(platform::ProcessContainment::ProcessGroup)
@@ -131,6 +211,8 @@ impl EnvironmentProcesses {
                     .map_err(|_| fail())?;
                 request.identity.configure_command(&mut command);
             }
+            // Teardown joins the domain while startup services still occupy it.
+            HookPhase::Teardown => request.identity.configure_command(&mut command),
         }
         let mut child = command.spawn().map_err(|_| fail())?;
         // Linux capture records the child's process group without any fallible operating-system call.
@@ -149,26 +231,24 @@ impl EnvironmentProcesses {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(process.clone());
         let redactions = request.redactions.to_vec();
-        let log = output::HookOutput::new(
-            request.preparation.progress.clone(),
-            redactions,
-            request.phase.name(),
-        );
-        let mut output = self
-            .output
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let log =
+            output::HookOutput::new(request.progress.clone(), redactions, request.phase.name());
+        let mut tasks: Vec<OutputTask> = Vec::new();
         if let Some(pipe) = stdout {
-            output.push(Arc::new(AsyncMutex::new(Some(tokio::spawn(
+            tasks.push(Arc::new(AsyncMutex::new(Some(tokio::spawn(
                 output::drain(pipe, log.clone()),
             )))));
         }
         if let Some(pipe) = stderr {
-            output.push(Arc::new(AsyncMutex::new(Some(tokio::spawn(
+            tasks.push(Arc::new(AsyncMutex::new(Some(tokio::spawn(
                 output::drain(pipe, log),
             )))));
         }
-        Ok(process)
+        self.output
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .extend(tasks.iter().cloned());
+        Ok((process, tasks))
     }
 
     pub async fn cleanup(&self) -> Result<(), CapsuleCleanupUnavailable> {
@@ -200,43 +280,47 @@ impl EnvironmentProcesses {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-        let mut complete = true;
-        for owned in tasks {
-            let mut slot = owned.lock().await;
-            let Some(task) = slot.as_mut() else {
-                continue;
-            };
-            match tokio::time::timeout_at(deadline, &mut *task).await {
-                Ok(Ok(Ok(()))) => {}
-                Ok(_) => complete = false,
-                Err(_) => {
-                    task.abort();
-                    let _ = task.await;
-                    complete = false;
-                }
+        finish_tasks(tasks).await
+    }
+}
+
+async fn finish_tasks(tasks: Vec<OutputTask>) -> Result<(), CapsuleCleanupUnavailable> {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let mut complete = true;
+    for owned in tasks {
+        let mut slot = owned.lock().await;
+        let Some(task) = slot.as_mut() else {
+            continue;
+        };
+        match tokio::time::timeout_at(deadline, &mut *task).await {
+            Ok(Ok(Ok(()))) => {}
+            Ok(_) => complete = false,
+            Err(_) => {
+                task.abort();
+                let _ = task.await;
+                complete = false;
             }
-            // The handle stays registered across cancellation of this cleanup future.
-            slot.take();
         }
-        if complete {
-            Ok(())
-        } else {
-            Err(CapsuleCleanupUnavailable)
-        }
+        // The handle stays registered across cancellation of this cleanup future.
+        slot.take();
+    }
+    if complete {
+        Ok(())
+    } else {
+        Err(CapsuleCleanupUnavailable)
     }
 }
 
 impl HookProcess {
     async fn wait(&self, phase: HookPhase) -> Result<HookOutcome, CapsuleAllocationUnavailable> {
         let mut child = self.child.lock().await;
-        let outcome = tokio::time::timeout(HOOK_TIMEOUT, child.wait()).await;
+        let outcome = tokio::time::timeout(phase.timeout().0, child.wait()).await;
         let outcome = match outcome {
             Ok(Ok(status)) => HookOutcome::Exited(status),
             Ok(Err(_)) => HookOutcome::Unavailable,
             Err(_) => HookOutcome::Timeout,
         };
-        if matches!(phase, HookPhase::Setup) || !outcome.success() {
+        if !matches!(phase, HookPhase::Startup) || !outcome.success() {
             let cleanup = platform::terminate_process_tree(&self.tree, &mut child).await;
             if !cleanup.cleanup.proves_tree_empty() {
                 return Err(phase.failure());
@@ -268,14 +352,26 @@ async fn report_outcome(
         HookOutcome::Exited(status) if status.success() => format!("Environment {name} completed"),
         HookOutcome::Exited(status) => format!("Environment {name} failed: {status}"),
         HookOutcome::Unavailable => format!("Environment {name} process became unavailable"),
-        HookOutcome::Timeout => format!("Environment {name} exceeded the 15 minute timeout"),
+        HookOutcome::Timeout => format!(
+            "Environment {name} exceeded the {} timeout",
+            request.phase.timeout().1
+        ),
     };
-    request.preparation.progress.log(&detail).await?;
+    request.progress.log(&detail).await?;
     if outcome.success() {
         Ok(())
     } else {
         Err(request.phase.failure())
     }
+}
+
+async fn report_failure(request: &HookRequest<'_>, detail: &str) -> CapsuleAllocationUnavailable {
+    let name = request.phase.name();
+    let _ = request
+        .progress
+        .log(&format!("Environment {name} {detail}"))
+        .await;
+    request.phase.failure()
 }
 
 pub(super) fn tools_directory(run_root: &Path) -> PathBuf {
@@ -300,7 +396,7 @@ pub(super) fn prepare_environment(
                 .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
             Ok(home)
         }
-        HookPhase::Startup => identity
+        HookPhase::Startup | HookPhase::Teardown => identity
             .prepare_private_home(runtime_home)
             .map_err(|_| CapsuleAllocationUnavailable::Runtime),
     }

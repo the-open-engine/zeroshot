@@ -839,6 +839,14 @@ async fn assert_running_claude_home_if_root(
 }
 
 #[test]
+fn contained_submissions_accept_teardown() {
+    let mut request = submission(runtime(BTreeSet::new()), &"a".repeat(40), "local-folder");
+    request.environment =
+        Some(serde_json::from_value(json!({"teardown": "echo cleanup"})).assert_value());
+    prepare_contained_submission(&mut request, false).assert_value();
+}
+
+#[test]
 fn unsupported_contained_targets_refuse_workspace_checkpoint_opt_out() {
     let mut request = submission(runtime(BTreeSet::new()), &"a".repeat(40), "local-folder");
     request.runtime.workspace_checkpoints = false;

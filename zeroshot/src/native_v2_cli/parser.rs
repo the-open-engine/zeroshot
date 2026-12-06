@@ -747,9 +747,10 @@ struct RunArgs {
     #[arg(long, value_name = "FILE")]
     uniform_runtime_config: Option<PathBuf>,
 
-    /// Load setup, startup, public variables, and hook connections from JSON.
+    /// Load setup, startup, teardown, public variables, and hook connections from JSON.
     ///
-    /// Local runs on Linux and macOS also accept teardown for orderly cleanup.
+    /// Teardown runs at the end of each attempt, before startup services stop, in local runs and
+    /// on Docker targets; Zeroshot Platform refuses it for now.
     #[arg(long, value_name = "FILE", conflicts_with = "no_environment")]
     environment: Option<PathBuf>,
 

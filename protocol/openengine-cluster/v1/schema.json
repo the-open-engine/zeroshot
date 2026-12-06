@@ -7786,7 +7786,7 @@
     },
     "RuntimeEnvironment": {
       "additionalProperties": false,
-      "description": "Setup and startup prepare each attempt before graph execution. Local execution can also run\nteardown during orderly cleanup. Values here are public run configuration, never secrets.",
+      "description": "Setup and startup prepare each attempt before graph execution; teardown runs during its orderly\ncleanup. Values here are public run configuration, never secrets.",
       "properties": {
         "connections": {
           "$ref": "#/$defs/DeclaredConnections",
@@ -7813,7 +7813,7 @@
           ]
         },
         "teardown": {
-          "description": "Local-only cleanup script, run after preparation begins even if the attempt fails.",
+          "description": "Cleanup script, run once preparation begins, before services stop, even if the attempt fails.",
           "type": [
             "string",
             "null"

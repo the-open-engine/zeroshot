@@ -668,6 +668,10 @@ impl ProductionCapsuleAllocator {
 
 #[async_trait]
 impl CapsuleAllocator for ProductionCapsuleAllocator {
+    fn supports_environment_teardown(&self) -> bool {
+        cfg!(target_os = "linux")
+    }
+
     fn retains_suspended_ledger(&self) -> bool {
         self.config.workspace_storage.is_none()
     }
@@ -1151,7 +1155,7 @@ async fn cleanup_state(
     if let Some(endpoint) = state.endpoint.get() {
         endpoint.disconnect().await;
     }
-    state.environment.cleanup().await?;
+    state.teardown_environment().await?;
     let mut process_pool = state.process_pool.lock().await;
     let identity = process_pool
         .as_ref()
