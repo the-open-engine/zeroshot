@@ -78,7 +78,7 @@ export function NodeDataEditor({
   const authoring = useAuthoring();
   const [busy, setBusy] = useState(false),
     [error, setError] = useState('');
-  const { outputs: profileOutputs, unreadable } = useProfileOutputs(document);
+  const { outputs: profileOutputs, readable } = useProfileOutputs(document);
   const dataDocument = { ...document, profileOutputs };
   const root = node.name === document.graph.root.name;
   const fixed =
@@ -104,7 +104,7 @@ export function NodeDataEditor({
     }
   }
   async function change(action: NodeDataAction) {
-    if (unreadable && connectsSavedProfile(document, action))
+    if (connectsSavedProfile(document, action) && !(await readable()))
       return setError(
         'A saved profile’s result can be connected once the profile is complete. Give every group a step first, then connect it.'
       );
@@ -348,9 +348,9 @@ export function NodeDataEditor({
   );
 }
 
-/** Whether an edit connects the result of a saved-profile step. */
+/** Whether an edit connects the result of a saved-profile step, to an input or as a collection. */
 const connectsSavedProfile = (document: Document, action: NodeDataAction) =>
-  action.kind === 'connect' &&
+  (action.kind === 'connect' || action.kind === 'map_collection') &&
   action.source.kind === 'node_output' &&
   findNode(document.graph.root, action.source.node)?.kind === 'profile';
 
@@ -374,31 +374,41 @@ const lastRead = new Map<string, ProfileRead>();
  *
  * The read follows the draft and is not something the author did, so a read that fails raises
  * nothing: the host cannot read a draft that is not whole yet, such as one with a group still
- * without steps. It says only that the draft is `unreadable`, because connecting a saved
- * profile's result needs the same reading. What the host said of a step before holds while that
- * step calls the same saved profile, also across such a draft.
+ * without steps. Connecting a saved profile's result needs the same reading, so `readable` waits
+ * for the read of the draft as it is now and says whether the host could read it. What the host
+ * said of a step before holds while that step calls the same saved profile, also across such a
+ * draft.
  */
 function useProfileOutputs(document: Document) {
   const authoring = useAuthoring();
   const [read, setRead] = useState(() => lastRead.get(document.name));
-  const [unreadable, setUnreadable] = useState(false);
+  const reading = useRef<Promise<boolean>>(Promise.resolve(true));
   const calls = callsOf(document);
   useEffect(() => {
-    setUnreadable(false);
+    reading.current = Promise.resolve(true);
     if (!Object.keys(calls).length) return setRead(undefined);
     const controller = new AbortController();
-    authoring
-      .profileOutputs?.(document, controller.signal)
-      .then((outputs) => {
-        if (controller.signal.aborted) return;
+    const request = authoring.profileOutputs?.(document, controller.signal);
+    if (!request) return;
+    reading.current = request.then(
+      (outputs) => {
+        if (controller.signal.aborted) return false;
         lastRead.set(document.name, { outputs, calls });
         setRead({ outputs, calls });
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setUnreadable(true);
-      });
+        return true;
+      },
+      () => false
+    );
     return () => controller.abort();
   }, [document.graph, document.runtime, authoring]);
+  // A read the draft's next change replaced says nothing: wait for the one that replaced it.
+  const readable = async () => {
+    for (;;) {
+      const pending = reading.current;
+      const answer = await pending;
+      if (pending === reading.current) return answer;
+    }
+  };
   const outputs =
     read &&
     Object.fromEntries(
@@ -406,7 +416,7 @@ function useProfileOutputs(document: Document) {
         ([step]) => Object.hasOwn(calls, step) && calls[step] === read.calls[step]
       )
     );
-  return { outputs, unreadable };
+  return { outputs, readable };
 }
 
 /** A saved-profile step's results are the saved profile's own: they are listed, not edited. */

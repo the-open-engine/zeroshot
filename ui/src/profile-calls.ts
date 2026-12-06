@@ -51,26 +51,41 @@ const fieldsOf = (payload: unknown): CallField[] =>
     required: !isObject(field) || field.required !== false,
   }));
 
-const numeric = new Set(['integer', 'number']);
 /**
- * Whether two completions return a value of one type under a name, as the host decides what a
- * later step can read: records by the fields they share, lists by their items, a choice of labels
- * whatever its labels, a whole number with any number. Anything else needs the same kind.
+ * Whether the types a result has across completions have one type in common, by the host's rule:
+ * records over all their fields, enums by their labels, lists by their items, and otherwise one of
+ * the types takes every other (the same kind, or a number where others are integers).
  */
-function compatible(a: unknown, b: unknown, depth = 0): boolean {
-  if (!isObject(a) || !isObject(b) || depth > 32) return false;
-  if (a.kind !== b.kind) return numeric.has(a.kind as string) && numeric.has(b.kind as string);
-  if (a.kind === 'array') return compatible(a.items, b.items, depth + 1);
-  if (a.kind !== 'record') return true;
-  const theirs = recordFields(b) ?? {};
-  return Object.entries(recordFields(a) ?? {}).every(
-    ([name, field]) =>
-      !Object.hasOwn(theirs, name) ||
-      compatible(
-        isObject(field) ? field.type : undefined,
-        isObject(theirs[name]) ? theirs[name].type : undefined,
+function commonType(types: unknown[], depth = 0): boolean {
+  if (!types.length || depth > 32 || !types.every(isObject)) return false;
+  const [first] = types as Record<string, any>[];
+  const all = types as Record<string, any>[];
+  if (first.kind === 'record') {
+    if (!all.every((type) => type.kind === 'record')) return false;
+    const records = all.map((type) => recordFields(type) ?? {});
+    const names = new Set(records.flatMap((fields) => Object.keys(fields)));
+    return [...names].every((name) =>
+      commonType(
+        records
+          .filter((fields) => Object.hasOwn(fields, name))
+          .map((fields) => (isObject(fields[name]) ? fields[name].type : undefined)),
         depth + 1
       )
+    );
+  }
+  if (first.kind === 'enum') return all.every((type) => type.kind === 'enum');
+  if (first.kind === 'array')
+    return (
+      all.every((type) => type.kind === 'array') &&
+      commonType(
+        all.map((type) => type.items),
+        depth + 1
+      )
+    );
+  return all.some((widest) =>
+    all.every(
+      (type) => type.kind === widest.kind || (type.kind === 'integer' && widest.kind === 'number')
+    )
   );
 }
 
@@ -91,15 +106,12 @@ export function callFields(
   if (!isObject(body)) return undefined;
   const around = recordFields(bindingContext(document, call).state) ?? {};
   const ends = completions(body as GraphNode).map((completion) => fieldsOf(completion.output));
-  const always = (name: string) =>
-    ends.every((fields) =>
-      fields.some(
-        (field) =>
-          field.name === name &&
-          field.required &&
-          compatible(field.type, ends[0].find((first) => first.name === name)?.type)
-      )
+  const always = (name: string) => {
+    const found = ends.map((fields) =>
+      fields.find((field) => field.name === name && field.required)
     );
+    return found.every(Boolean) && commonType(found.map((field) => field!.type));
+  };
   return {
     inputs: fieldsOf(call.initialInput ?? saved?.graph.initialInput).map((field) => ({
       ...field,
