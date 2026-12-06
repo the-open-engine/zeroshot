@@ -102,6 +102,19 @@ the same dependencies, generated files and services as workers.
 Put Git delivery after all writing and review branches have joined. Graph validation rejects
 concurrent delivery alongside another executable node, or inside a map that can have multiple items.
 
+## Separate local runs
+
+A local run in repository mode holds an exclusive lock on its checkout. A second run in that
+checkout is refused while the first is running or waiting in place, even when `--cwd` selects a
+different subfolder. An in-place wait keeps the controller and lock;
+[suspension](../guides/observe-and-control.md#suspend-and-continue) releases the lock after controller
+cleanup.
+
+To run several local runs concurrently, use `--worktree` for each run so each gets a separate
+retained worktree. See [local forge setup](../guides/forge-delivery.md#local-setup) for preparation,
+branch selection and cleanup. With `--workspace`, the workspace is the exact selected folder,
+including a subfolder inside a Git checkout, as described under [File workspaces](#file-workspaces).
+
 ## Run history and cleanup { #durable-run-state }
 
 Each run has an ID and a SQLite ledger. Closing the terminal, disconnecting a client or cancelling
