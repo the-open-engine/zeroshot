@@ -6,6 +6,7 @@ mod checkpoints;
 mod file_inputs;
 use checkpoints::{local_restore_selection, restore_command};
 use crate::native_v2_cli::RunSelector;
+use crate::native_v2_observability::lineage::UnrecordedCut;
 use crate::native_v2_contract::RuntimePlan;
 use std::collections::BTreeMap;
 use std::process::Stdio;
@@ -1052,7 +1053,11 @@ impl NativeV2CliBackend for LocalCliBackend {
         mut params: openengine_cluster_protocol::InboxShowParams,
     ) -> Result<openengine_cluster_protocol::InboxShowResult, NativeV2CliError> {
         let (lineage, mut part, timeline) = self
-            .read_history_target(target, (&params.run_id, params.part_id.as_ref()))
+            .read_history_target(
+                target,
+                (&params.run_id, params.part_id.as_ref()),
+                UnrecordedCut::Append,
+            )
             .await?;
         if let Some(timeline) = timeline {
             let (owner, id) = crate::native_v2_observability::lineage::vectors::select_request(
@@ -1099,7 +1104,11 @@ impl NativeV2CliBackend for LocalCliBackend {
         mut params: openengine_cluster_protocol::RunVectorsParams,
     ) -> Result<openengine_cluster_protocol::RunVectorsResult, NativeV2CliError> {
         let (lineage, part, timeline) = self
-            .read_history_target(target, (&params.run_id, params.part_id.as_ref()))
+            .read_history_target(
+                target,
+                (&params.run_id, params.part_id.as_ref()),
+                UnrecordedCut::Append,
+            )
             .await?;
         if let Some(timeline) = timeline {
             params.run_id = lineage.root().clone();
@@ -1130,7 +1139,11 @@ impl NativeV2CliBackend for LocalCliBackend {
         mut params: openengine_cluster_protocol::RunVectorParams,
     ) -> Result<openengine_cluster_protocol::RunVectorResult, NativeV2CliError> {
         let (lineage, part, timeline) = self
-            .read_history_target(target, (&params.run_id, params.part_id.as_ref()))
+            .read_history_target(
+                target,
+                (&params.run_id, params.part_id.as_ref()),
+                UnrecordedCut::Append,
+            )
             .await?;
         let vector = if let Some(timeline) = timeline {
             crate::native_v2_observability::lineage::vectors::show(&timeline, params, |id| {
@@ -1157,7 +1170,11 @@ impl NativeV2CliBackend for LocalCliBackend {
         mut params: openengine_cluster_protocol::RunCheckpointsParams,
     ) -> Result<openengine_cluster_protocol::RunCheckpointsResult, NativeV2CliError> {
         let (lineage, part, timeline) = self
-            .read_history_target(target, (&params.run_id, params.part_id.as_ref()))
+            .read_history_target(
+                target,
+                (&params.run_id, params.part_id.as_ref()),
+                UnrecordedCut::Refuse,
+            )
             .await?;
         let status = self
             .status_local(RunStatusParams::new(part.clone()))

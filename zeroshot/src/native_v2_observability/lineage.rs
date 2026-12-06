@@ -36,6 +36,15 @@ impl<'a> StreamSelection<'a> {
     }
 }
 
+/// Versions up to 17.6.2 continued failed runs and rewinds without recording the accepted
+/// history cut. Recovery needs that exact cut and refuses such a run. Reading history shows each
+/// such part after the whole range of its predecessor, as a plain continuation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum UnrecordedCut {
+    Refuse,
+    Append,
+}
+
 #[derive(Debug)]
 pub(crate) struct RunLineage {
     parts: Vec<RunId>,
@@ -119,6 +128,7 @@ impl RunLineage {
 
     pub(crate) async fn timeline<E, F, Fut>(
         &self,
+        unrecorded: UnrecordedCut,
         read: F,
     ) -> Result<super::history::timeline::RunHistoryTimeline, LineageError<E>>
     where
@@ -142,7 +152,7 @@ impl RunLineage {
         for part in self.parts.iter().skip(1) {
             let (head, through, suspended) =
                 read(part.clone()).await.map_err(LineageError::Read)?;
-            if through.is_none() && !can_append {
+            if through.is_none() && !can_append && unrecorded == UnrecordedCut::Refuse {
                 return Err(LineageError::Read(
                     RunLedgerError::InvalidEvent("legacy recovery has no exact history boundary")
                         .into(),
@@ -263,6 +273,7 @@ pub(crate) async fn timeline_part(
     ledger: &dyn crate::v2_run_ledger::RunLedger,
     id: RunId,
     root: &RunId,
+    unrecorded: UnrecordedCut,
 ) -> Result<(Cursor, Option<Cursor>, bool), RunLedgerError> {
     let stored = ledger.get(&id).await?.ok_or(RunLedgerError::RunNotFound)?;
     let suspended = stored.snapshot.phase == crate::v2_run_ledger::RunPhase::Suspended;
@@ -276,15 +287,19 @@ pub(crate) async fn timeline_part(
             history_through,
             checkpoint_id,
             ..
-        }) => exact_cut(history_through, checkpoint_id.is_some())?,
+        }) => exact_cut(history_through, checkpoint_id.is_some(), unrecorded)?,
         Some(_) => return Err(RunLedgerError::Corrupt),
         None => None,
     };
     Ok((stored.snapshot.cursor, cut, suspended))
 }
 
-fn exact_cut(through: Option<Cursor>, checkpoint: bool) -> Result<Option<Cursor>, RunLedgerError> {
-    if checkpoint && through.is_none() {
+fn exact_cut(
+    through: Option<Cursor>,
+    checkpoint: bool,
+    unrecorded: UnrecordedCut,
+) -> Result<Option<Cursor>, RunLedgerError> {
+    if checkpoint && through.is_none() && unrecorded == UnrecordedCut::Refuse {
         return Err(RunLedgerError::InvalidEvent(
             "legacy rewind has no exact history boundary",
         ));

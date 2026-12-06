@@ -1,6 +1,7 @@
 //! Retained-workspace recovery eligibility and successor preparation.
 
 use super::*;
+use crate::native_v2_observability::lineage::UnrecordedCut;
 
 impl NativeV2PlatformController {
     pub async fn resume(
@@ -268,14 +269,9 @@ impl NativeV2PlatformController {
                     &crate::v2_run_ledger::initial_cursor(),
                 ),
             };
-            let timeline = family
-                .timeline(|id| {
-                    crate::native_v2_observability::lineage::timeline_part(
-                        self.ledger.as_ref(),
-                        id,
-                        family.root(),
-                    )
-                })
+            let timeline = self
+                .observability
+                .history_timeline(&family, UnrecordedCut::Refuse)
                 .await
                 .map_err(|_| RunLedgerError::Corrupt)?;
             timeline

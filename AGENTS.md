@@ -1528,7 +1528,9 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   of archive completion, bounded streams and paginated inventory. A readable page proves a revision
   even when the queued definition is pending and no steps survive; revision resets take precedence
   over incremental head refreshes. Auxiliary poll failures retry without setting or clearing feed
-  errors. V1 part chains alone do not establish canonical rewind boundaries. The independent
+  errors. V1 part chains alone do not establish canonical rewind boundaries. History reads place a part that
+  v17.6.2 or earlier restarted or rewound without a recorded cut after its predecessor's whole range;
+  whole-run checkpoint listing and checkpoint recovery still refuse that run. The independent
   `run_history_timeline` discovery extension selects canonical bounded envelopes end to end.
   The implicit queued head has one empty complete/collecting page at its initial cursor, without
   a ledger read; recorded ranges and noninitial positions retain their normal ledger validation.

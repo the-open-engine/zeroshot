@@ -558,7 +558,10 @@ async fn assert_reopened_revision(fixture: &Fixture, middle: &RunId) {
     .assert_value();
     assert_eq!(
         reopened
-            .history_timeline(&family)
+            .history_timeline(
+                &family,
+                crate::native_v2_observability::lineage::UnrecordedCut::Refuse,
+            )
             .await
             .assert_value()
             .revision
@@ -568,28 +571,124 @@ async fn assert_reopened_revision(fixture: &Fixture, middle: &RunId) {
 }
 
 #[tokio::test]
-async fn unavailable_legacy_rewind_does_not_hide_other_runs() {
+async fn earlier_versions_recoveries_show_their_history_and_still_refuse_recovery() {
+    // Versions up to 17.6.2 recorded no cut when they rewound a run to a checkpoint or
+    // restarted a failed run.
+    for (checkpoint, reason) in [(Some("legacy-point"), "checkpoint"), (None, "retry")] {
+        let fixture = Fixture::new().await;
+        if checkpoint.is_some() {
+            suspended(&fixture).await;
+        } else {
+            fixture
+                .ledger
+                .append(&fixture.id, vec![RunEvent::RunStarted, live::terminal()])
+                .await
+                .assert_value();
+        }
+        let root = fixture.id.as_str();
+        let child = RunId::new(uuid::Uuid::now_v7().to_string());
+        let ledger = successor(&fixture, &child).await;
+        let checkpoint_id = checkpoint
+            .map(|name| openengine_cluster_protocol::CheckpointId::new(name).assert_value());
+        ledger
+            .append(
+                &child,
+                vec![
+                    vector_event(
+                        &child,
+                        RunVectorContent::Continuation {
+                            resumed_from: fixture.id.clone(),
+                            checkpoint_id,
+                            history_through: None,
+                        },
+                    )
+                    .assert_value(),
+                ],
+            )
+            .await
+            .assert_value();
+        recovery(&fixture, &fixture.id, None, Some(&child)).await;
+        recovery(&fixture, &child, Some(&fixture.id), None).await;
+        let (address, task) = serve_local_ui(&fixture).await;
+        let client = reqwest::Client::new();
+        let menu = get(&client, &address, "").await;
+        assert_eq!(menu["runs"][0]["historyAvailable"], true, "{menu}");
+        let detail = get(&client, &address, &format!("/{root}")).await;
+        assert_eq!(detail["parts"], json!([root, child.as_str()]));
+        // The earlier part stays whole and the continuation says how the run went on.
+        let ranges = detail["ledgerRanges"].as_array().assert_value();
+        let head = fixture
+            .service
+            .physical_detail(&fixture.id)
+            .await
+            .assert_value();
+        assert_eq!(ranges[0]["throughCursor"], json!(head.cursor), "{detail}");
+        let page = get(
+            &client,
+            &address,
+            &format!("/{root}/history?after={}@v2:0", child.as_str()),
+        )
+        .await;
+        let continuation = page["events"]
+            .as_array()
+            .assert_value()
+            .iter()
+            .find(|event| event["event"]["vector"]["kind"] == "continuation")
+            .assert_value();
+        assert_eq!(continuation["resumeReason"], reason, "{page}");
+        task.abort();
+
+        // Recovery still needs the exact cut that these versions never recorded.
+        let backend = crate::native_v2_cli::local::LocalCliBackend::new(
+            fixture.root.clone(),
+            PathBuf::new(),
+            PathBuf::new(),
+            PathBuf::new(),
+        );
+        let refused = crate::native_v2_cli::NativeV2CliBackend::run_checkpoints(
+            &backend,
+            None,
+            openengine_cluster_protocol::RunCheckpointsParams {
+                part_id: None,
+                run_id: fixture.id.clone(),
+                after: None,
+                limit: None,
+            },
+        )
+        .await
+        .err()
+        .assert_value();
+        assert!(
+            refused.to_string().contains("no exact history boundary"),
+            "{refused}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_run_whose_history_cannot_be_placed_stays_listed_without_it() {
     let fixture = Fixture::new().await;
-    suspended(&fixture).await;
+    fixture
+        .ledger
+        .append(&fixture.id, vec![RunEvent::RunStarted, live::terminal()])
+        .await
+        .assert_value();
     let child = RunId::new(uuid::Uuid::now_v7().to_string());
     let ledger = successor(&fixture, &child).await;
+    // A recorded cut past the earlier part's history cannot be placed.
+    let beyond = openengine_cluster_protocol::Cursor::new("v2:99");
+    let continuation = RunVectorContent::Continuation {
+        resumed_from: fixture.id.clone(),
+        checkpoint_id: None,
+        history_through: Some(crate::native_v2_observability::lineage::part_cursor(
+            &fixture.id,
+            &beyond,
+        )),
+    };
     ledger
         .append(
             &child,
-            vec![
-                vector_event(
-                    &child,
-                    RunVectorContent::Continuation {
-                        resumed_from: fixture.id.clone(),
-                        checkpoint_id: Some(
-                            openengine_cluster_protocol::CheckpointId::new("legacy-point")
-                                .assert_value(),
-                        ),
-                        history_through: None,
-                    },
-                )
-                .assert_value(),
-            ],
+            vec![vector_event(&child, continuation).assert_value()],
         )
         .await
         .assert_value();
@@ -602,28 +701,14 @@ async fn unavailable_legacy_rewind_does_not_hide_other_runs() {
     let menu = get(&client, &address, "").await;
     let rows = menu["runs"].as_array().assert_value();
     assert_eq!(rows.len(), 2, "{menu}");
-    let legacy = rows
+    let unreadable = rows
         .iter()
         .find(|row| row["runId"] == fixture.id.as_str())
         .assert_value();
-    assert_eq!(legacy["historyAvailable"], false);
-    assert!(legacy.get("historyRevision").is_none());
+    assert_eq!(unreadable["historyAvailable"], false, "{unreadable}");
     assert_eq!(
         get(&client, &address, &format!("/{}", fresh.as_str())).await["runId"],
         fresh.as_str()
-    );
-    let unavailable = client
-        .get(format!(
-            "http://{address}/ui/api/runs/{}",
-            fixture.id.as_str()
-        ))
-        .send()
-        .await
-        .assert_value();
-    assert_eq!(unavailable.status(), StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(
-        unavailable.json::<Value>().await.assert_value()["code"],
-        "history_unavailable"
     );
     task.abort();
 }

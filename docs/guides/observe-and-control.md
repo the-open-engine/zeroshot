@@ -324,7 +324,9 @@ entry repeats review 3 while retaining rounds 1 and 2. If there is no entry chec
 explains that and shows the explicit restart command. Checkpoints saved by Zeroshot 17.6.2 or
 earlier stay listed, but a run cannot continue from one: `resume` says so and shows the same
 restart command. Those runs also have no saved copy of their original files, so
-`--restart --discard-workspace-changes` is refused with that explanation.
+`--restart --discard-workspace-changes` is refused with that explanation. A run that those
+versions restarted after a failure or rewound to a checkpoint shows each part's full history in
+order, and its checkpoints cannot be listed or selected for the whole run.
 
 To restart where the failed run began, use:
 

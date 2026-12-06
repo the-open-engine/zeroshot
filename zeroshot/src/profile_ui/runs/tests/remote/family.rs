@@ -467,7 +467,7 @@ async fn a_continuation_receipt_beyond_a_parts_first_page_still_fixes_the_cut() 
 }
 
 #[tokio::test]
-async fn remote_parts_without_an_exact_history_boundary_are_refused_not_guessed() {
+async fn remote_parts_without_a_recorded_cut_follow_their_whole_predecessor() {
     // A failed run restarted by an engine that recorded no continuation receipt.
     let restarted = Fixture::new().await;
     restarted.start(1).await;
@@ -489,40 +489,41 @@ async fn remote_parts_without_an_exact_history_boundary_are_refused_not_guessed(
     suspended(&legacy).await;
     let unbounded = continued_part(&legacy, Vec::new(), Some("legacy-point"), None).await;
 
-    // A boundary beyond the history that the first part has.
+    for (fixture, child) in [(&restarted, &unrecorded), (&legacy, &unbounded)] {
+        let archive = Archive::from_fixture(fixture).await;
+        archive.handoff(&fixture.id, child);
+        let server = archive.serve().await;
+        let (status, detail) = read(&server, &format!("/{}", fixture.id.as_str())).await;
+        assert_eq!(status, StatusCode::OK, "{detail}");
+        assert_eq!(detail["historyRevision"], 1);
+        assert_eq!(detail["parts"], json!([fixture.id, child]));
+        let head = fixture
+            .service
+            .physical_detail(&fixture.id)
+            .await
+            .assert_value();
+        assert_eq!(
+            detail["ledgerRanges"][0]["throughCursor"],
+            json!(head.cursor)
+        );
+    }
+
+    // A boundary beyond the history that the first part has is still refused.
     let outside = Fixture::new().await;
     suspended(&outside).await;
     let beyond = through(&outside.id, "v2:99");
     let misplaced = continued_part(&outside, Vec::new(), Some("lost-point"), Some(beyond)).await;
-
-    for (fixture, child, status, code) in [
-        (
-            &restarted,
-            &unrecorded,
-            StatusCode::BAD_GATEWAY,
-            "history_incompatible",
-        ),
-        (
-            &legacy,
-            &unbounded,
-            StatusCode::BAD_GATEWAY,
-            "history_incompatible",
-        ),
-        (
-            &outside,
-            &misplaced,
+    let archive = Archive::from_fixture(&outside).await;
+    archive.handoff(&outside.id, &misplaced);
+    let server = archive.serve().await;
+    for suffix in ["", "/history", "/events"] {
+        let path = format!("/{}{suffix}", outside.id.as_str());
+        let (received, problem) = read(&server, &path).await;
+        assert_eq!(
+            received,
             StatusCode::SERVICE_UNAVAILABLE,
-            "history_unavailable",
-        ),
-    ] {
-        let archive = Archive::from_fixture(fixture).await;
-        archive.handoff(&fixture.id, child);
-        let server = archive.serve().await;
-        for suffix in ["", "/history", "/events"] {
-            let path = format!("/{}{suffix}", fixture.id.as_str());
-            let (received, problem) = read(&server, &path).await;
-            assert_eq!(received, status, "{path}: {problem}");
-            assert_eq!(problem["code"], code, "{path}");
-        }
+            "{path}: {problem}"
+        );
+        assert_eq!(problem["code"], "history_unavailable", "{path}");
     }
 }

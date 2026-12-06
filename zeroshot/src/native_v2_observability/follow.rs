@@ -1,7 +1,7 @@
 //! A public subscription drains one part at a time. Its cursor identifies the
 //! origin ledger, so reconnecting at the pause cannot replay the answer.
 use super::*;
-use super::lineage::{part_cursor, LineageError, RunLineage, StreamSelection};
+use super::lineage::{part_cursor, LineageError, RunLineage, StreamSelection, UnrecordedCut};
 use openengine_cluster_protocol::WorkspaceRecovery;
 
 #[derive(Clone)]
@@ -48,7 +48,7 @@ impl NativeV2Observability {
             .await
             .map_err(lineage_error)?;
         let timeline = if matches!(selected, StreamSelection::All) {
-            Some(self.history_timeline(&chain).await?)
+            Some(self.history_timeline(&chain, UnrecordedCut::Append).await?)
         } else {
             None
         };
@@ -168,7 +168,10 @@ impl RunFollow {
         let family = RunLineage::resolve(&self.root, |id| self.observer.recovery_for_part(id))
             .await
             .map_err(lineage_error)?;
-        let timeline = self.observer.history_timeline(&family).await?;
+        let timeline = self
+            .observer
+            .history_timeline(&family, UnrecordedCut::Append)
+            .await?;
         self.check_timeline(&timeline)?;
         let index = timeline
             .ranges
