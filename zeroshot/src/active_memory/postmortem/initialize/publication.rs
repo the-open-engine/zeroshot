@@ -98,7 +98,7 @@ async fn validate_task(
                 entry.task.path
             ))
         })?;
-    Ok((output, validated))
+    Ok((output, validated.mutations))
 }
 
 struct Reconciliation<'a> {

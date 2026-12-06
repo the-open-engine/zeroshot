@@ -90,6 +90,8 @@ struct Review {
     workspaces: BTreeSet<PathBuf>,
     snapshot: MemorySnapshot,
     new_ids: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    discovery_rejections: Vec<Value>,
     tasks: Vec<ReviewTask>,
 }
 
@@ -265,8 +267,8 @@ pub(super) async fn review(directory: &Path) -> Result<Value> {
         return Err(invalid("no qualified runs selected; nothing to initialize"));
     }
     let snapshot = history::snapshot(&session, &runs)?;
-    let (snapshot, new_ids) = discoveries::collect(&session, &runs, snapshot, directory).await?;
-    finish_review(&session, directory, &runs, (snapshot, new_ids)).await
+    let staged = discoveries::collect(&session, &runs, snapshot, directory).await?;
+    finish_review(&session, directory, &runs, staged).await
 }
 
 async fn refresh_review(session: &Session, directory: &Path) -> Result<Value> {
@@ -281,16 +283,22 @@ async fn refresh_review(session: &Session, directory: &Path) -> Result<Value> {
             snapshot.lessons.push(lesson);
         }
     }
-    finish_review(session, directory, &runs, (snapshot, new_ids)).await
+    finish_review(
+        session,
+        directory,
+        &runs,
+        (snapshot, new_ids, previous.discovery_rejections),
+    )
+    .await
 }
 
 async fn finish_review(
     session: &Session,
     directory: &Path,
     runs: &[HistoricalRun],
-    staged: (MemorySnapshot, BTreeSet<String>),
+    staged: (MemorySnapshot, BTreeSet<String>, Vec<Value>),
 ) -> Result<Value> {
-    let (snapshot, new_ids) = staged;
+    let (snapshot, new_ids, discovery_rejections) = staged;
     let workspaces = runs
         .iter()
         .filter(|run| run.repository.is_some())
@@ -303,6 +311,7 @@ async fn finish_review(
         workspaces,
         snapshot,
         new_ids,
+        discovery_rejections,
         tasks: Vec::new(),
     };
     tasks::final_reviews(session, &mut review, directory, runs).await?;
@@ -310,6 +319,7 @@ async fn finish_review(
     Ok(
         json!({"staged_new_lessons":review.new_ids.len(),"lessons_to_reconcile":review.snapshot.lessons.len(),
         "maintenance_tasks":review.tasks,"source_digest":review.source_digest,
+        "discovery_rejections":review.discovery_rejections,
         "next":"Use one graph maintenance subagent and one repository maintenance subagent for their entire task sets, then call memory init again."}),
     )
 }

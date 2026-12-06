@@ -122,7 +122,8 @@ async fn maintenance(session: &Session, directory: &Path, selection_digest: &str
     let missing = pending_maintenance(directory, &review)?;
     if !missing.is_empty() {
         return Ok(
-            json!({"phase":"maintenance","next_action":"run_maintenance","maintenance_tasks":missing}),
+            json!({"phase":"maintenance","next_action":"run_maintenance","maintenance_tasks":missing,
+                "discovery_rejections":review.discovery_rejections}),
         );
     }
     publish_or_refresh(session, directory).await

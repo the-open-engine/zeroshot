@@ -90,8 +90,13 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   and increments; agents do not echo or propose revision counters, while prior initialization responses
   with an explicit revision remain accepted only when it matches the frozen supplied version. Maintenance consolidates redundant
   paraphrases only within the same repository or exact graph/node/repository-qualified scope, retaining
-  one canonical recommendation and all useful detail while deciding every supplied ID. Rejected discovery proposals report a validation stage and host-owned card field names without echoing
-  proposal text. Repository advice admission detects common literal file:line positions for associated/cited source
+  one canonical recommendation and all useful detail while deciding every supplied ID. Discovery
+  retains independently valid candidates after whole-response shape and size validation. Each rejected
+  candidate reports its role, one-based ordinal, validation stage and host-owned card field names without
+  echoing proposal text. Maintenance remains atomic across every specialist batch. Memory initialization
+  retains discovery rejections in its review and completion reports; accepted findings stay staged until
+  complete maintenance and source/digest checks permit atomic publication.
+  Repository advice admission detects common literal file:line positions for associated/cited source
   while preserving ambiguous endpoint, URL and image references;
   legacy cards remain readable but scoped maintenance must adapt or defer them rather than keep
   or renumber volatile positions. Postmortem transcript collection scans bounded ledger pages and reclaims its fixed

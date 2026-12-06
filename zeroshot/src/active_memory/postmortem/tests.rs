@@ -1105,7 +1105,8 @@ async fn worker_lessons_can_cite_their_own_completion_and_related_rejected_revie
         json!("The rejected review exposed omitted OAuth controls that recur in provider changes.");
     let mutations = context
         .mutations(plan::Role::Graph, &json!({}), json!({"lessons":[proposed]}))
-        .assert_value();
+        .assert_value()
+        .mutations;
     assert_eq!(mutations.len(), 1);
     fixture
         .store
@@ -1194,10 +1195,18 @@ async fn discovery_rejects_valid_main_run_references_owned_only_by_another_node(
     let mut proposed = candidate("worker");
     proposed["references"] = json!(["hook:1", "repository:src/provider.rs"]);
     for role in [plan::Role::Graph, plan::Role::Repository] {
-        assert!(matches!(
-            context.mutations(role, &json!({}), json!({"lessons":[proposed.clone()]})),
-            Err(proposals::ProposalRejection::Evidence)
-        ));
+        let admitted = context
+            .mutations(role, &json!({}), json!({"lessons":[proposed.clone()]}))
+            .assert_value();
+        assert!(admitted.mutations.is_empty());
+        assert_eq!(
+            admitted.rejections,
+            vec![format!(
+                "Active Memory {} candidate 1 rejected: {}",
+                role.name(),
+                proposals::ProposalRejection::Evidence
+            )]
+        );
     }
 }
 
