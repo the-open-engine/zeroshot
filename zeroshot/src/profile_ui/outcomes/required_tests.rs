@@ -294,3 +294,63 @@ fn a_source_that_no_sequence_holds_directly_cannot_fail_in_place_and_stays_unhan
         assert_eq!(serde_json::to_value(graph).assert_value(), before, "{kind}");
     }
 }
+
+#[test]
+fn a_parallel_group_or_decision_around_the_source_is_not_taken_as_handled() {
+    let name = |name: &str| NodeName::new(name).assert_value();
+    // A saved profile beside a branch that can end the run: the join may not complete, and the
+    // group holds a decision, so the editor chooses nothing for it.
+    let gate = seq(
+        "gate_path",
+        vec![
+            worker("lint"),
+            choose("lint_result", error("lint"), worker("polish")),
+        ],
+    );
+    let checks = json!({
+        "kind":"par", "name":"checks", "state":state(), "join":{"kind":"all"},
+        "branches":[gate, {"kind":"profile","name":"call","profile":"child"}],
+        "promotedStatePaths":[]
+    });
+    let mut parallel = graph(vec![checks, worker("report"), done("done")]);
+    let before = serde_json::to_value(&parallel).assert_value();
+    let refused = ensure_required_output(
+        &mut parallel,
+        &json!({"nodes":{}}),
+        &name("call"),
+        &name("report"),
+    )
+    .unwrap_err();
+    assert!(
+        refused
+            .message
+            .contains("configure its existing outcome handling explicitly"),
+        "{}",
+        refused.message
+    );
+    assert_eq!(serde_json::to_value(&parallel).assert_value(), before);
+
+    // A step on one path of a decision: a later decision on its failure says nothing about the
+    // path it is not on.
+    let route = json!({
+        "kind":"choice", "name":"route", "state":state(),
+        "branches":[{"when":error("gate"),"node":seq("author_path", vec![worker("author")])}],
+        "otherwise":worker("other"), "promotedStatePaths":[]
+    });
+    let mut routed = graph(vec![
+        worker("gate"),
+        route,
+        choose("author_result", error("author"), done("done")),
+    ]);
+    let before = serde_json::to_value(&routed).assert_value();
+    let result = ensure_required_output(
+        &mut routed,
+        &json!({"nodes":{}}),
+        &name("author"),
+        &name("done"),
+    );
+    assert!(
+        result.is_err() || serde_json::to_value(&routed).assert_value() != before,
+        "taken as handled as it stands"
+    );
+}

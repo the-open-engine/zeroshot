@@ -226,6 +226,7 @@ test('a draft the host cannot read yet raises nothing and keeps what was read of
   const server = await createViteTestServer(t);
   const { NodeDataEditor } = await server.ssrLoadModule('/src/NodeDataEditor.tsx');
   const { AuthoringProvider } = await server.ssrLoadModule('/src/AuthoringProvider.tsx');
+  const { hasPendingEdits } = await server.ssrLoadModule('/src/pending-edits.ts');
   const state = { kind: 'record', fields: {} };
   const consumer: GraphNode = {
     kind: 'step',
@@ -252,13 +253,21 @@ test('a draft the host cannot read yet raises nothing and keeps what was read of
   });
   const page = dom.window.document;
   const root = createRoot(page.getElementById('root')!);
+  // Edits the editor sends to the host.
+  const sent: unknown[] = [];
+  const data = async (document: Document, action: unknown) => {
+    sent.push(action);
+    return document;
+  };
   const show = (document: Document, node: GraphNode, profileOutputs: () => Promise<unknown>) =>
     act(async () =>
       root.render(
         createElement(
           AuthoringProvider,
-          { value: { profileOutputs } },
+          { value: { profileOutputs, data } },
+          // As in the inspector: another step opens a new panel.
           createElement(NodeDataEditor, {
+            key: node.name,
             document,
             node,
             edit: () => {},
@@ -295,8 +304,69 @@ test('a draft the host cannot read yet raises nothing and keeps what was read of
     await show(draft('ticket-replies', group), consumer, unreadable);
     assert.equal(page.querySelector('[role="alert"]')?.textContent, undefined);
     assert.deepEqual(offered(), ['replies · text']);
+    // Connecting it needs the same reading of the draft: the editor says what to do first.
+    const select = page.querySelector<HTMLSelectElement>('select[aria-label="Source for reply"]')!;
+    await act(async () => {
+      select.value = [...select.options].find(
+        (option) => option.textContent === 'replies · text'
+      )!.value;
+      select.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+    });
+    assert.match(
+      page.querySelector('[role="alert"]')?.textContent ?? '',
+      /can be connected once the profile is complete\. Give every group a step first/
+    );
     await show(draft('ticket-replies', group), group, unreadable);
     assert.equal(page.querySelector('[role="alert"]')?.textContent, undefined);
+
+    // Before the host answered, the editor waits for its reading of the draft as it is now.
+    const choose = (label: string, picker = 'Source for reply') =>
+      act(async () => {
+        const select = page.querySelector<HTMLSelectElement>(`select[aria-label="${picker}"]`)!;
+        select.value = [...select.options].find((option) => option.textContent === label)!.value;
+        select.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+      });
+    const later = () => {
+      const answer = {} as { resolve: (value: unknown) => void; reject: (error: Error) => void };
+      const promise = new Promise((resolve, reject) => Object.assign(answer, { resolve, reject }));
+      return { ...answer, read: () => promise };
+    };
+    const refused = later();
+    await show(draft('ticket-replies', group), consumer, refused.read);
+    await choose('replies · text');
+    assert.equal(page.querySelector('[role="alert"]')?.textContent, undefined);
+    // Meanwhile the edit is pending, so saving waits for it instead of leaving it out.
+    assert.equal(hasPendingEdits(), true);
+    await act(async () => refused.reject(new Error('Invalid profile JSON')));
+    assert.match(page.querySelector('[role="alert"]')?.textContent ?? '', /once the profile is/);
+    assert.deepEqual(sent, []);
+    assert.equal(hasPendingEdits(), false);
+    const answered = later();
+    await show(draft('ticket-replies'), consumer, answered.read);
+    await choose('replies · text');
+    assert.deepEqual(sent, []);
+    await act(async () =>
+      answered.resolve({ replies: [{ path: ['text'], type: { kind: 'string' } }] })
+    );
+    assert.equal(sent.length, 1);
+    sent.length = 0;
+
+    // A list the saved profile returns, chosen as what a "for each" group works through, needs
+    // the same reading.
+    const each = {
+      kind: 'map',
+      name: 'each',
+      state,
+      maxItems: 4,
+      body: { kind: 'seq', name: 'each_body', state, children: [{ ...consumer, name: 'item' }] },
+    } as unknown as GraphNode;
+    await show(draft('ticket-replies', each), each, async () => ({
+      replies: [{ path: ['texts'], type: { kind: 'array', items: { kind: 'string' } } }],
+    }));
+    await show(draft('ticket-replies', each, group), each, unreadable);
+    await choose('replies · texts', 'Collection');
+    assert.match(page.querySelector('[role="alert"]')?.textContent ?? '', /once the profile is/);
+    assert.deepEqual(sent, []);
 
     // The step now calls another saved profile: what was read of the first one says nothing.
     await show(draft('ticket-notes', group), consumer, unreadable);

@@ -111,6 +111,63 @@ test('a call takes the inputs of its saved profile and returns what the profile 
   // Nothing to show while the saved profile is unread, or when it cannot be read.
   assert.equal(callFields(draft, node, undefined), undefined);
   assert.equal(callFields(draft, node, null), undefined);
+  // A result whose type differs between completions is not one later steps can read either.
+  const clash = document(
+    'clash',
+    record(),
+    seq('run', record(), [
+      step('reviewer', 'verifier'),
+      {
+        kind: 'choice',
+        name: 'verdict',
+        branches: [{ when: {}, node: done('scored', { score: { type: { kind: 'integer' } } }) }],
+        otherwise: done('graded', { score: text, grade: text }),
+      },
+    ])
+  );
+  assert.deepEqual(callFields(draft, node, clash)?.outputs, []);
+  const widened = structuredClone(clash);
+  (widened.graph.root as any).children[1].otherwise.output.fields.score = {
+    type: { kind: 'number' },
+    required: true,
+  };
+  assert.deepEqual(
+    callFields(draft, node, widened)?.outputs.map((field) => field.name),
+    ['score']
+  );
+  // Every completion counts, not only against the first: two later ones that disagree on a field
+  // of a record leave the record without a common type.
+  const nested = (fields: Record<string, unknown>) => ({
+    type: record(fields),
+    required: true,
+  });
+  const three = document(
+    'three',
+    record(),
+    seq('run', record(), [
+      step('reviewer', 'verifier'),
+      {
+        kind: 'choice',
+        name: 'verdict',
+        branches: [
+          { when: {}, node: done('empty', { result: nested({}) }) },
+          {
+            when: {},
+            node: done('counted', { result: nested({ x: { type: { kind: 'integer' } } }) }),
+          },
+        ],
+        otherwise: done('named', { result: nested({ x: text }) }),
+      },
+    ])
+  );
+  assert.deepEqual(callFields(draft, node, three)?.outputs, []);
+  (three.graph.root as any).children[1].otherwise.output.fields.result = nested({
+    x: { type: { kind: 'number' } },
+  });
+  assert.deepEqual(
+    callFields(draft, node, three)?.outputs.map((field) => field.name),
+    ['result']
+  );
   // A profile that runs another returns its own result, not the other's.
   const outer = document('top', record({ task: text }), call('outer', 'audit'));
   assert.deepEqual(callFields(outer, outer.graph.root, audit)?.outputs, []);

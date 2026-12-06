@@ -46,13 +46,16 @@ pub(in crate::workspace) fn ensure_required_output(
             // The same holds when the source's own sequence ends the run on its error before the
             // consumer can start, wherever that sequence sits: in a stage, a loop round or a
             // nested loop. Nothing later can see a failed source.
-            // A source without worker errors has no failure to handle at all: a saved profile
-            // hands on its result or ends the run itself, whatever the scope around it does.
-            if protected_errors(source_path[source_path.len() - 1]).is_ok_and(|guard| {
-                guard.is_none_or(|guard| {
+            // A source without worker errors has no failure to handle: a saved profile hands on
+            // its result or ends the run itself. That holds while no parallel group or decision
+            // lies around it within the scope; see `plainly_reached`.
+            let plain = plainly_reached(&source_path[shared..]);
+            if protected_errors(source_path[source_path.len() - 1]).is_ok_and(|guard| match guard {
+                None => plain,
+                Some(guard) => {
                     consumer_is_guarded(suffix, &guard, consumer)
                         || fails_in_place(&source_path[shared..], &guard)
-                })
+                }
             }) {
                 return Ok(());
             }
@@ -202,18 +205,31 @@ fn fails_in_place(scope_to_source: &[&GraphNode], guard: &Guard) -> bool {
     })
 }
 
+/// No parallel group or decision lies between the scope and the source, the scope included. Around
+/// a parallel group the graph check keeps the value conditional until a guard rules out that
+/// group's failure, and a join can fail when a branch ends the run; this rule does not look into
+/// branches, so it leaves every parallel group out. A decision may take a path the source is not
+/// on.
+fn plainly_reached(scope_to_source: &[&GraphNode]) -> bool {
+    let [around @ .., _] = scope_to_source else {
+        return false;
+    };
+    !around
+        .iter()
+        .any(|node| matches!(node, GraphNode::Par(_) | GraphNode::Choice(_)))
+}
+
 /// A decision on the consumer's way ends the run on every error of the source itself. Only the
-/// source's failure leaves its value missing; a failed neighbour in the same stage does not. A
-/// parallel group around the source does not qualify, for the reason `fails_in_place` gives.
+/// source's failure leaves its value missing; a failed neighbour in the same stage does not.
 fn source_is_guarded(
     scope_to_source: &[&GraphNode],
     suffix: &[GraphNode],
     consumer: &NodeName,
 ) -> bool {
-    let [around @ .., source] = scope_to_source else {
+    let [.., source] = scope_to_source else {
         return false;
     };
-    !around.iter().any(|node| matches!(node, GraphNode::Par(_)))
+    plainly_reached(scope_to_source)
         && protected_errors(source).is_ok_and(|guard| {
             guard.is_some_and(|guard| consumer_is_guarded(suffix, &guard, consumer))
         })

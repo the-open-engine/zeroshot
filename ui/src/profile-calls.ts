@@ -51,6 +51,44 @@ const fieldsOf = (payload: unknown): CallField[] =>
     required: !isObject(field) || field.required !== false,
   }));
 
+/**
+ * Whether the types a result has across completions have one type in common, by the host's rule:
+ * records over all their fields, enums by their labels, lists by their items, and otherwise one of
+ * the types takes every other (the same kind, or a number where others are integers).
+ */
+function commonType(types: unknown[], depth = 0): boolean {
+  if (!types.length || depth > 32 || !types.every(isObject)) return false;
+  const [first] = types as Record<string, any>[];
+  const all = types as Record<string, any>[];
+  if (first.kind === 'record') {
+    if (!all.every((type) => type.kind === 'record')) return false;
+    const records = all.map((type) => recordFields(type) ?? {});
+    const names = new Set(records.flatMap((fields) => Object.keys(fields)));
+    return [...names].every((name) =>
+      commonType(
+        records
+          .filter((fields) => Object.hasOwn(fields, name))
+          .map((fields) => (isObject(fields[name]) ? fields[name].type : undefined)),
+        depth + 1
+      )
+    );
+  }
+  if (first.kind === 'enum') return all.every((type) => type.kind === 'enum');
+  if (first.kind === 'array')
+    return (
+      all.every((type) => type.kind === 'array') &&
+      commonType(
+        all.map((type) => type.items),
+        depth + 1
+      )
+    );
+  return all.some((widest) =>
+    all.every(
+      (type) => type.kind === widest.kind || (type.kind === 'integer' && widest.kind === 'number')
+    )
+  );
+}
+
 /** A profile's own completions; those of a profile it runs in turn end only that one. */
 const completions = (node: GraphNode): GraphNode[] =>
   node.kind === 'succeed' ? [node] : isCall(node) ? [] : children(node).flatMap(completions);
@@ -68,8 +106,12 @@ export function callFields(
   if (!isObject(body)) return undefined;
   const around = recordFields(bindingContext(document, call).state) ?? {};
   const ends = completions(body as GraphNode).map((completion) => fieldsOf(completion.output));
-  const always = (name: string) =>
-    ends.every((fields) => fields.some((field) => field.name === name && field.required));
+  const always = (name: string) => {
+    const found = ends.map((fields) =>
+      fields.find((field) => field.name === name && field.required)
+    );
+    return found.every(Boolean) && commonType(found.map((field) => field!.type));
+  };
   return {
     inputs: fieldsOf(call.initialInput ?? saved?.graph.initialInput).map((field) => ({
       ...field,
