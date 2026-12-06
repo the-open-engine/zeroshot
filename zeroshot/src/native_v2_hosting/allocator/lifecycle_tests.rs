@@ -677,7 +677,7 @@ async fn environment_hooks_prepare_private_homes_without_starting_scripts() {
     };
     let (loss_sender, _) = watch::channel(false);
     let state = ProductionCapsuleState {
-        environment: EnvironmentProcesses::default(),
+        environment: Arc::default(),
         endpoint: OnceLock::new(),
         run_root: run_root.clone(),
         checkpoint_directory: root.child("checkpoints"),
