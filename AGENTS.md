@@ -1422,7 +1422,11 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   filesystem stage, commits it to one deduplicated Restic repository per recovery lineage, and then
   removes the full stage. Capture does not sync each copied workspace file or directory;
   metadata and catalogs retain their durable writes. Small catalogs atomically map logical
-  checkpoint IDs to Restic snapshots.
+  checkpoint IDs to Restic snapshots. Workspace capture skips Unix domain sockets and logs each
+  workspace-relative path with lossless percent-escaped bytes to stay within log bounds. Write
+  notices after the staging worker returns so persistent logging can use the blocking pool. Input
+  and conversation copying retains strict entry handling; unreadable workspace files, other
+  unsupported workspace entries and redirected ancestors still fail capture.
   Restic's `TMPDIR`, `TMP` and `TEMP` use its existing private checkpoint repository root,
   independently of the controller's ambient temporary directory.
   Restic drains progress and private stderr completely with bounded memory, retaining only the

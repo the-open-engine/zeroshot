@@ -426,10 +426,33 @@ fn read_copy_symlink(source: &fs::File) -> io::Result<PathBuf> {
     Ok(std::ffi::OsString::from_vec(buffer[..length].to_vec()).into())
 }
 
-#[cfg(target_os = "linux")]
 struct CopySpecification<'a> {
+    #[cfg(target_os = "linux")]
     identity: Option<HostedProcessIdentity>,
     cancellation: &'a DriverCancellation,
+    skip_socket: Option<&'a dyn Fn(&Path)>,
+}
+
+fn skip_socket(
+    metadata: &fs::Metadata,
+    destination: &Path,
+    notice: Option<&dyn Fn(&Path)>,
+) -> bool {
+    #[cfg(unix)]
+    let is_socket = {
+        use std::os::unix::fs::FileTypeExt;
+        metadata.file_type().is_socket()
+    };
+    #[cfg(not(unix))]
+    let is_socket = {
+        let _ = metadata;
+        false
+    };
+    if is_socket && let Some(notice) = notice {
+        notice(destination);
+        return true;
+    }
+    false
 }
 
 #[cfg(target_os = "linux")]
@@ -440,6 +463,9 @@ fn copy_owned_entry(
 ) -> io::Result<()> {
     check_cancelled(specification.cancellation)?;
     let metadata = source.metadata()?;
+    if skip_socket(&metadata, destination, specification.skip_socket) {
+        return Ok(());
+    }
     copy_contents(&source, destination, &metadata, specification)?;
     set_owner(destination, specification.identity)?;
     preserve_times(destination, &metadata)
@@ -570,11 +596,22 @@ pub(crate) fn copy_workspace_entry(source: &Path, destination: &Path) -> io::Res
     copy_workspace_entry_until_stopped(source, destination, &DriverCancellation::new(receiver))
 }
 
-#[cfg(target_os = "linux")]
 pub(crate) fn copy_workspace_entry_until_stopped(
     source: &Path,
     destination: &Path,
     cancellation: &DriverCancellation,
+) -> io::Result<()> {
+    copy_workspace_entry_with_socket_skip(source, destination, cancellation, None)
+}
+
+/// Only workspace checkpoint capture opts into socket omission. Notices name destinations;
+/// the caller strips its private staging root before publishing workspace-relative paths.
+#[cfg(target_os = "linux")]
+pub(crate) fn copy_workspace_entry_with_socket_skip(
+    source: &Path,
+    destination: &Path,
+    cancellation: &DriverCancellation,
+    skip_socket: Option<&dyn Fn(&Path)>,
 ) -> io::Result<()> {
     use std::os::fd::AsRawFd;
 
@@ -594,23 +631,36 @@ pub(crate) fn copy_workspace_entry_until_stopped(
         &CopySpecification {
             identity: None,
             cancellation,
+            skip_socket,
         },
     )
 }
 
 #[cfg(not(target_os = "linux"))]
-pub(crate) fn copy_workspace_entry_until_stopped(
+pub(crate) fn copy_workspace_entry_with_socket_skip(
     source: &Path,
     destination: &Path,
     cancellation: &DriverCancellation,
+    skip_socket: Option<&dyn Fn(&Path)>,
 ) -> io::Result<()> {
     check_cancelled(cancellation)?;
     let metadata = fs::symlink_metadata(source)?;
+    if self::skip_socket(&metadata, destination, skip_socket) {
+        return Ok(());
+    }
     if metadata.file_type().is_symlink() {
         return copy_workspace_symlink(source, destination, &metadata);
     }
     if metadata.is_dir() {
-        return copy_workspace_directory(source, destination, &metadata, cancellation);
+        return copy_workspace_directory(
+            source,
+            destination,
+            &metadata,
+            &CopySpecification {
+                cancellation,
+                skip_socket,
+            },
+        );
     }
     if !metadata.is_file() {
         return Err(io::Error::other(format!(
@@ -626,15 +676,16 @@ fn copy_workspace_directory(
     source: &Path,
     destination: &Path,
     metadata: &fs::Metadata,
-    cancellation: &DriverCancellation,
+    specification: &CopySpecification<'_>,
 ) -> io::Result<()> {
     create_private_directory(destination)?;
     for entry in fs::read_dir(source)? {
         let entry = entry?;
-        copy_workspace_entry_until_stopped(
+        copy_workspace_entry_with_socket_skip(
             &entry.path(),
             &destination.join(entry.file_name()),
-            cancellation,
+            specification.cancellation,
+            specification.skip_socket,
         )?;
     }
     fs::set_permissions(destination, metadata.permissions())

@@ -1,20 +1,22 @@
 //! Cancellation and supervised Git for synchronous snapshot work owned by an async controller.
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use tokio::runtime::Handle;
 use tokio::sync::watch;
 
 use crate::execution::driver::DriverCancellation;
-use crate::native_v2_capsule::provider_process::copy_workspace_entry_until_stopped;
+use crate::native_v2_capsule::provider_process::copy_workspace_entry_with_socket_skip;
 use crate::native_v2_delivery::command::{GitCommandOutput, capture_sensitive_until_stopped};
 
 pub(crate) struct SnapshotOperation {
     stopping: Option<watch::Receiver<bool>>,
     runtime: Option<Handle>,
+    skipped_sockets: Mutex<Vec<PathBuf>>,
 }
 impl SnapshotOperation {
     /// Created on the controller before moving filesystem work to the blocking pool.
@@ -22,6 +24,7 @@ impl SnapshotOperation {
         Self {
             stopping,
             runtime: Some(Handle::current()),
+            skipped_sockets: Mutex::default(),
         }
     }
 
@@ -29,7 +32,14 @@ impl SnapshotOperation {
         Self {
             stopping: None,
             runtime: None,
+            skipped_sockets: Mutex::default(),
         }
+    }
+
+    pub(crate) fn into_skipped_sockets(self) -> Vec<PathBuf> {
+        self.skipped_sockets
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn is_stopping(&self) -> bool {
@@ -46,13 +56,41 @@ impl SnapshotOperation {
     }
 
     pub(crate) fn copy(&self, source: &Path, target: &Path) -> io::Result<()> {
+        self.copy_with_socket_skip(source, target, None)
+    }
+
+    pub(super) fn copy_workspace(&self, source: &Path, target: &Path) -> io::Result<()> {
+        self.copy_with_socket_skip(
+            source,
+            target,
+            Some(&|path| {
+                if let Ok(relative) = path.strip_prefix(target) {
+                    self.skipped_sockets
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .push(relative.to_owned());
+                }
+            }),
+        )
+    }
+
+    fn copy_with_socket_skip(
+        &self,
+        source: &Path,
+        target: &Path,
+        skip_socket: Option<&dyn Fn(&Path)>,
+    ) -> io::Result<()> {
         self.check()?;
         let request = self
             .stopping
             .clone()
             .unwrap_or_else(|| watch::channel(false).1);
-        let result =
-            copy_workspace_entry_until_stopped(source, target, &DriverCancellation::new(request));
+        let result = copy_workspace_entry_with_socket_skip(
+            source,
+            target,
+            &DriverCancellation::new(request),
+            skip_socket,
+        );
         if result.is_err() && self.is_stopping() {
             return Err(super::super::stopped());
         }

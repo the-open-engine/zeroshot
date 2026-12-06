@@ -673,41 +673,53 @@ impl ResticCheckpointStore {
         let conversations = self.conversations.lock().await.clone();
         let inputs = self.inputs.clone();
         let operation_stop = self.stopping.clone();
-        let (stage, snapshot) = tokio::task::spawn_blocking(move || {
-            let stages = directory.join("staging");
-            crate::execution::platform::private_directory(&stages)?;
-            let stage = filesystem::private_stage(&stages, ".capture-")?;
-            // Windows canonicalization gives descendants an extended-length path. Accepted
-            // input names can otherwise exceed MAX_PATH inside this nested snapshot stage.
-            let stage_root = stage.path().canonicalize()?;
-            let snapshot = filesystem::capture_with(
-                &workspace,
-                &stage_root.join("snapshots"),
-                &(),
-                &operation,
-            )?;
-            let snapshot_root = stage_root.join("snapshots").join(snapshot.as_str());
-            copy_checkpoint_inputs(&inputs, &snapshot_root, &operation)?;
-            if let Some(conversations) = conversations {
-                // This optional payload must never prevent workspace checkpoint publication.
-                let target = snapshot_root.join("conversations");
-                let request = operation_stop
-                    .clone()
-                    .unwrap_or_else(|| tokio::sync::watch::channel(false).1);
-                if crate::native_v2_capsule::provider_process::copy_workspace_entry_until_stopped(
-                    conversations.directory(),
-                    &target,
-                    &crate::execution::driver::DriverCancellation::new(request),
-                )
-                .is_err()
-                {
-                    let _ = std::fs::remove_dir_all(target);
+        let (captured, skipped_sockets) = tokio::task::spawn_blocking(move || {
+            let captured = (|| {
+                let stages = directory.join("staging");
+                crate::execution::platform::private_directory(&stages)?;
+                let stage = filesystem::private_stage(&stages, ".capture-")?;
+                // Windows canonicalization gives descendants an extended-length path. Accepted
+                // input names can otherwise exceed MAX_PATH inside this nested snapshot stage.
+                let stage_root = stage.path().canonicalize()?;
+                let snapshot = filesystem::capture_with(
+                    &workspace,
+                    &stage_root.join("snapshots"),
+                    &(),
+                    &operation,
+                )?;
+                let snapshot_root = stage_root.join("snapshots").join(snapshot.as_str());
+                copy_checkpoint_inputs(&inputs, &snapshot_root, &operation)?;
+                if let Some(conversations) = conversations {
+                    // This optional payload must never prevent workspace checkpoint publication.
+                    let target = snapshot_root.join("conversations");
+                    let request = operation_stop
+                        .clone()
+                        .unwrap_or_else(|| tokio::sync::watch::channel(false).1);
+                    if crate::native_v2_capsule::provider_process::copy_workspace_entry_until_stopped(
+                        conversations.directory(),
+                        &target,
+                        &crate::execution::driver::DriverCancellation::new(request),
+                    )
+                    .is_err()
+                    {
+                        let _ = std::fs::remove_dir_all(target);
+                    }
                 }
-            }
-            Ok::<_, std::io::Error>((stage, snapshot))
+                Ok::<_, std::io::Error>((stage, snapshot))
+            })();
+            (captured, operation.into_skipped_sockets())
         })
         .await
-        .map_err(|_| catalog::invalid("checkpoint capture task failed"))??;
+        .map_err(|_| catalog::invalid("checkpoint capture task failed"))?;
+        // Persistent log sinks may need the blocking pool, so release the copier before logging.
+        for path in skipped_sockets {
+            if let Some((run_id, ledger)) = self.run_log.get()
+                && let Ok(event) = super::logging::checkpoint_skipped_socket_log(&path)
+            {
+                let _ = ledger.append(run_id, vec![event]).await;
+            }
+        }
+        let (stage, snapshot) = captured?;
         let source = stage.path().join("snapshots").join(snapshot.as_str());
         let restic_snapshot = self
             .restic()

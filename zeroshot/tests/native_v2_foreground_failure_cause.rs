@@ -9,7 +9,7 @@
 //! replay holds the cause, then requires the foreground `zeroshot run` output to name it.
 
 use std::fs;
-use std::os::unix::net::UnixListener;
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::process::Output;
 use std::time::Duration;
@@ -31,8 +31,8 @@ use fixture::*;
 /// redaction leaves it intact.
 const PROVIDER_ERROR: &str =
     "model gpt-5.6 is not supported when using Codex with a ChatGPT account";
-/// A leftover git-ignored socket that the first workspace checkpoint cannot capture.
-const SOCKET: &str = "dev-server.sock";
+/// A git-ignored FIFO that the first workspace checkpoint rejects.
+const FIFO: &str = "dev-server.pipe";
 const CLI_TIMEOUT: Duration = Duration::from_secs(20);
 
 #[tokio::test(flavor = "multi_thread")]
@@ -50,21 +50,23 @@ async fn foreground_run_with_a_failed_worker_names_the_provider_error() {
 #[tokio::test(flavor = "multi_thread")]
 async fn foreground_run_failing_its_first_checkpoint_names_the_runtime_error() {
     let fixture = LocalFixture::new();
-    fs::write(fixture.repository.join(".gitignore"), format!("{SOCKET}\n"))
+    fs::write(fixture.repository.join(".gitignore"), format!("{FIFO}\n"))
         .assert_value_with("write ignore rules");
     git(&fixture.repository, &["add", ".gitignore"]);
     git(
         &fixture.repository,
-        &["commit", "-m", "ignore the development server socket"],
+        &["commit", "-m", "ignore the unsupported checkpoint entry"],
     );
-    let _socket = UnixListener::bind(fixture.repository.join(SOCKET))
-        .assert_value_with("bind leftover development server socket");
+    let fifo =
+        std::ffi::CString::new(fixture.repository.join(FIFO).as_os_str().as_bytes()).assert_value();
+    // SAFETY: fifo is a live NUL-terminated filename in this test's private directory.
+    assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
 
     let run = fixture
         .run("Runtime failure diagnostics", "finish", false)
         .await;
 
-    assert_foreground_run_names_cause(&fixture, &run, None, SOCKET).await;
+    assert_foreground_run_names_cause(&fixture, &run, None, FIFO).await;
 }
 
 /// Keeps the fixture's fake Codex for the configuration probe and makes every model turn fail with
