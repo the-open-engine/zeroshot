@@ -116,7 +116,9 @@ cargo test --locked --package zeroshot --features ui --lib -- \
 
 # Read-only controller inspection and local startup
 cargo test --locked --package zeroshot --features ui --lib -- \
-  native_v2_portable_controller::availability::tests native_v2_cli::local::inspection::tests v2_run_ledger::sqlite::readonly::tests
+  native_v2_capsule::provider_process::environment::tests \
+  native_v2_portable_controller::availability::tests native_v2_portable_controller::lease::tests \
+  native_v2_cli::local::inspection::tests v2_run_ledger::sqlite::readonly::tests
 cargo test --locked --package zeroshot --features ui --test native_v2_cli_portable inspection
 cargo test --locked --package zeroshot --lib --features ui native_v2_cli::local::
 cargo test --locked --package zeroshot --features ui --test native_v2_cli_portable startup::

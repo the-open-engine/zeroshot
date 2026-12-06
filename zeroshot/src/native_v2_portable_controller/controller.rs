@@ -462,9 +462,10 @@ where
         });
     }
     let workspace_identity = WorkspaceIdentity::capture(&bootstrap.workspace)?;
-    let workspace_lease = Arc::new(ControllerLease::acquire_workspace(
+    let workspace_lease = Arc::new(ControllerLease::acquire_workspace_for_run(
         &bootstrap.workspace_lease,
         &bootstrap.workspace,
+        &bootstrap.run_id,
     )?);
     if !workspace_identity.is_current(&bootstrap.workspace) {
         return Err(PortableControllerError::Workspace);
