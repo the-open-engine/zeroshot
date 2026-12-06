@@ -5646,30 +5646,29 @@ Regenerate it with <code>cargo run -p zeroshot --example generate_cli_docs -- --
 <a id="__codelineno-56-209" name="__codelineno-56-209" href="#__codelineno-56-209"></a>
 <a id="__codelineno-56-210" name="__codelineno-56-210" href="#__codelineno-56-210"></a>    Setup runs as root before checkout or workspace restore. Startup runs as the non-root
 <a id="__codelineno-56-211" name="__codelineno-56-211" href="#__codelineno-56-211"></a>    workspace owner in the checkout before any agent starts. Workers and reviewers share the
-<a id="__codelineno-56-212" name="__codelineno-56-212" href="#__codelineno-56-212"></a>    prepared workspace. A resumed run skips startup once an earlier part has completed it, so
-<a id="__codelineno-56-213" name="__codelineno-56-213" href="#__codelineno-56-213"></a>    services it started are not running in the resumed part. A run whose earlier parts never
-<a id="__codelineno-56-214" name="__codelineno-56-214" href="#__codelineno-56-214"></a>    completed startup runs it again over the existing files, which it must tolerate.
-<a id="__codelineno-56-215" name="__codelineno-56-215" href="#__codelineno-56-215"></a>
-<a id="__codelineno-56-216" name="__codelineno-56-216" href="#__codelineno-56-216"></a>    Install OS packages in setup, project dependencies in startup, and shared executable tools
-<a id="__codelineno-56-217" name="__codelineno-56-217" href="#__codelineno-56-217"></a>    under $ZEROSHOT_TOOLS/bin (already on every hook and agent's PATH). Shell exports last only
-<a id="__codelineno-56-218" name="__codelineno-56-218" href="#__codelineno-56-218"></a>    for that hook; use variables for public values shared with agents. Scripts and variables
-<a id="__codelineno-56-219" name="__codelineno-56-219" href="#__codelineno-56-219"></a>    are public. If hooks need secrets, add e.g. "connections": {"package-registry": ["NPM_TOKEN"]}.
-<a id="__codelineno-56-220" name="__codelineno-56-220" href="#__codelineno-56-220"></a>    Hook connections are separate from node connections.
-<a id="__codelineno-56-221" name="__codelineno-56-221" href="#__codelineno-56-221"></a>
-<a id="__codelineno-56-222" name="__codelineno-56-222" href="#__codelineno-56-222"></a>    Hook failures stop the run before agents start and use no graph retry attempts.
-<a id="__codelineno-56-223" name="__codelineno-56-223" href="#__codelineno-56-223"></a>    Inspect `zeroshot logs RUN_ID --target NAME` for preparation output.
-<a id="__codelineno-56-224" name="__codelineno-56-224" href="#__codelineno-56-224"></a>    Omit both flags to allow host defaults; direct Docker defaults to the base environment.
-<a id="__codelineno-56-225" name="__codelineno-56-225" href="#__codelineno-56-225"></a>    --no-environment sends {} to bypass host defaults. Linux/macOS local hooks run as the invoking
-<a id="__codelineno-56-226" name="__codelineno-56-226" href="#__codelineno-56-226"></a>    user in the selected workspace. Windows local runs reject hooks and hook connections.
-<a id="__codelineno-56-227" name="__codelineno-56-227" href="#__codelineno-56-227"></a>
-<a id="__codelineno-56-228" name="__codelineno-56-228" href="#__codelineno-56-228"></a>    Installation, services, limits, and recovery:
-<a id="__codelineno-56-229" name="__codelineno-56-229" href="#__codelineno-56-229"></a>    https://the-open-engine.github.io/zeroshot/current/guides/runtime-environments/
-<a id="__codelineno-56-230" name="__codelineno-56-230" href="#__codelineno-56-230"></a>
-<a id="__codelineno-56-231" name="__codelineno-56-231" href="#__codelineno-56-231"></a>EXIT STATUS
-<a id="__codelineno-56-232" name="__codelineno-56-232" href="#__codelineno-56-232"></a>    0  The run succeeded, --detach or Ctrl-C returned before it finished, or --validate-only
-<a id="__codelineno-56-233" name="__codelineno-56-233" href="#__codelineno-56-233"></a>       accepted it.
-<a id="__codelineno-56-234" name="__codelineno-56-234" href="#__codelineno-56-234"></a>    1  The run finished failed, or the command failed. A failed run's summary is printed on
-<a id="__codelineno-56-235" name="__codelineno-56-235" href="#__codelineno-56-235"></a>       stderr. `zeroshot watch RUN_ID` waits for a detached run and exits the same way.
+<a id="__codelineno-56-212" name="__codelineno-56-212" href="#__codelineno-56-212"></a>    prepared workspace. Every attempt, including a resumed one, runs setup and startup again;
+<a id="__codelineno-56-213" name="__codelineno-56-213" href="#__codelineno-56-213"></a>    startup must tolerate files an earlier attempt prepared.
+<a id="__codelineno-56-214" name="__codelineno-56-214" href="#__codelineno-56-214"></a>
+<a id="__codelineno-56-215" name="__codelineno-56-215" href="#__codelineno-56-215"></a>    Install OS packages in setup, project dependencies in startup, and shared executable tools
+<a id="__codelineno-56-216" name="__codelineno-56-216" href="#__codelineno-56-216"></a>    under $ZEROSHOT_TOOLS/bin (already on every hook and agent's PATH). Shell exports last only
+<a id="__codelineno-56-217" name="__codelineno-56-217" href="#__codelineno-56-217"></a>    for that hook; use variables for public values shared with agents. Scripts and variables
+<a id="__codelineno-56-218" name="__codelineno-56-218" href="#__codelineno-56-218"></a>    are public. If hooks need secrets, add e.g. "connections": {"package-registry": ["NPM_TOKEN"]}.
+<a id="__codelineno-56-219" name="__codelineno-56-219" href="#__codelineno-56-219"></a>    Hook connections are separate from node connections.
+<a id="__codelineno-56-220" name="__codelineno-56-220" href="#__codelineno-56-220"></a>
+<a id="__codelineno-56-221" name="__codelineno-56-221" href="#__codelineno-56-221"></a>    Hook failures stop the run before agents start and use no graph retry attempts.
+<a id="__codelineno-56-222" name="__codelineno-56-222" href="#__codelineno-56-222"></a>    Inspect `zeroshot logs RUN_ID --target NAME` for preparation output.
+<a id="__codelineno-56-223" name="__codelineno-56-223" href="#__codelineno-56-223"></a>    Omit both flags to allow host defaults; direct Docker defaults to the base environment.
+<a id="__codelineno-56-224" name="__codelineno-56-224" href="#__codelineno-56-224"></a>    --no-environment sends {} to bypass host defaults. Linux/macOS local hooks run as the invoking
+<a id="__codelineno-56-225" name="__codelineno-56-225" href="#__codelineno-56-225"></a>    user in the selected workspace. Windows local runs reject hooks and hook connections.
+<a id="__codelineno-56-226" name="__codelineno-56-226" href="#__codelineno-56-226"></a>
+<a id="__codelineno-56-227" name="__codelineno-56-227" href="#__codelineno-56-227"></a>    Installation, services, limits, and recovery:
+<a id="__codelineno-56-228" name="__codelineno-56-228" href="#__codelineno-56-228"></a>    https://the-open-engine.github.io/zeroshot/current/guides/runtime-environments/
+<a id="__codelineno-56-229" name="__codelineno-56-229" href="#__codelineno-56-229"></a>
+<a id="__codelineno-56-230" name="__codelineno-56-230" href="#__codelineno-56-230"></a>EXIT STATUS
+<a id="__codelineno-56-231" name="__codelineno-56-231" href="#__codelineno-56-231"></a>    0  The run succeeded, --detach or Ctrl-C returned before it finished, or --validate-only
+<a id="__codelineno-56-232" name="__codelineno-56-232" href="#__codelineno-56-232"></a>       accepted it.
+<a id="__codelineno-56-233" name="__codelineno-56-233" href="#__codelineno-56-233"></a>    1  The run finished failed, or the command failed. A failed run's summary is printed on
+<a id="__codelineno-56-234" name="__codelineno-56-234" href="#__codelineno-56-234"></a>       stderr. `zeroshot watch RUN_ID` waits for a detached run and exits the same way.
 </code></pre></div>
 <h3 id="zeroshot-update"><code>zeroshot update</code><a class="headerlink" href="#zeroshot-update" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-57-1" name="__codelineno-57-1" href="#__codelineno-57-1"></a>Update this executable and managed agent skills to the newest canonical release.
@@ -6049,7 +6048,7 @@ Regenerate it with <code>cargo run -p zeroshot --example generate_cli_docs -- --
 <a id="__codelineno-74-2" name="__codelineno-74-2" href="#__codelineno-74-2"></a>
 <a id="__codelineno-74-3" name="__codelineno-74-3" href="#__codelineno-74-3"></a>A failed run selects its newest surviving entry checkpoint by default. The selected node can run again. Use --from-checkpoint for an earlier surviving entry, or --restart to begin at the original graph entry, including after an answer, resume or rewind. A suspended run's ordinary continuation preserves completed work; waits continue once due and requests need an answer. List surviving entries with `zeroshot checkpoints RUN_ID`.
 <a id="__codelineno-74-4" name="__codelineno-74-4" href="#__codelineno-74-4"></a>
-<a id="__codelineno-74-5" name="__codelineno-74-5" href="#__codelineno-74-5"></a>Graph selection keeps the exact current workspace by default. Add --discard-workspace-changes to restore the selected checkpoint's files, or the original prepared files with --restart. Local restoration keeps attached HEAD, branch tips and Git configuration. In-place folders cannot restore snapshots. An interrupted file restore must finish before another run starts. Startup is skipped once an earlier part completed it. Credentials resolve freshly.
+<a id="__codelineno-74-5" name="__codelineno-74-5" href="#__codelineno-74-5"></a>Graph selection keeps the exact current workspace by default. Add --discard-workspace-changes to restore the selected checkpoint's files, or the original prepared files with --restart. Local restoration keeps attached HEAD, branch tips and Git configuration. In-place folders cannot restore snapshots. An interrupted file restore must finish before another run starts. Every part runs setup and startup again. Credentials resolve freshly.
 <a id="__codelineno-74-6" name="__codelineno-74-6" href="#__codelineno-74-6"></a>
 <a id="__codelineno-74-7" name="__codelineno-74-7" href="#__codelineno-74-7"></a>Named targets must advertise workspace preservation before a failed run's keep request can be submitted; continuing a suspended run needs no advertisement because it restores nothing. Unsupported choices fail before mutation. Hosted v2 recovery prints an operation key before writing; reuse --operation-key with identical arguments after a lost reply. The Python SDK requires a caller-retained operation_key. An explicit --part pins a mutation to its observed head. Failed canonical requests never fall back to another history or file selection.
 <a id="__codelineno-74-8" name="__codelineno-74-8" href="#__codelineno-74-8"></a>
@@ -6239,7 +6238,7 @@ Regenerate it with <code>cargo run -p zeroshot --example generate_cli_docs -- --
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-12-05">5 December 2026</time>
+    Last updated <time datetime="2026-12-06">6 December 2026</time>
   </span>
 
     
