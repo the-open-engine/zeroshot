@@ -63,24 +63,30 @@ impl ControllerLease {
 
         let parent = self.path.parent()?;
         let temporary = parent.join(format!(".workspace-owner-{}.tmp", uuid::Uuid::now_v7()));
+        let temporary_record = temporary.with_extension("json");
         let result = (|| {
+            let file = platform::private_file(&temporary, FileAccess::CreateNew).ok()?;
+            let mut owner = Self::lock_file(file, temporary.clone(), true).ok()?;
             let record = WorkspaceOwner {
                 run_id: run_id.clone(),
                 lease_identity: self.identity,
+                publisher_identity: owner.identity,
             };
             let bytes = serde_json::to_vec(&record).ok()?;
-            let mut file = platform::private_file(&temporary, FileAccess::CreateNew).ok()?;
+            let mut file = platform::private_file(&temporary_record, FileAccess::CreateNew).ok()?;
             file.write_all(&bytes).ok()?;
-            // A shared lock keeps the published bytes readable on Windows. Each acquisition
-            // publishes a new file identity; a stale record has no live lock after release.
-            let mut owner = Self::lock_file(file, temporary.clone(), false).ok()?;
-            let destination = workspace_owner_path(&self.path);
+            // Only the publisher holds this exclusive lease. Readers probe it with shared
+            // locks, which cannot impersonate a publisher, and read the unlocked record.
+            let destination = workspace_owner_lease_path(&self.path);
             platform::commit_file(&temporary, &destination, parent).ok()?;
             owner.path = destination;
+            platform::commit_file(&temporary_record, &workspace_owner_path(&self.path), parent)
+                .ok()?;
             Some(owner)
         })();
         if result.is_none() {
             let _ = std::fs::remove_file(temporary);
+            let _ = std::fs::remove_file(temporary_record);
         }
         result
     }
@@ -245,10 +251,15 @@ impl Drop for ControllerLease {
 struct WorkspaceOwner {
     run_id: RunId,
     lease_identity: FileIdentity,
+    publisher_identity: FileIdentity,
 }
 
 fn workspace_owner_path(lease: &Path) -> PathBuf {
     lease.with_extension("owner")
+}
+
+fn workspace_owner_lease_path(lease: &Path) -> PathBuf {
+    lease.with_extension("owner-lease")
 }
 
 fn workspace_owner(path: &Path) -> Option<RunId> {
@@ -258,12 +269,14 @@ fn workspace_owner(path: &Path) -> Option<RunId> {
     if !before.held {
         return None;
     }
+    let publisher_path = workspace_owner_lease_path(path);
+    let publisher = ControllerLease::probe(&publisher_path).ok()?;
+    if !publisher.held {
+        return None;
+    }
     let owner_path = workspace_owner_path(path);
     let file = platform::private_file(&owner_path, FileAccess::Read).ok()?;
     let identity = platform::file_identity(&file).ok()?;
-    if !owner_record_is_held(&file) {
-        return None;
-    }
     let mut bytes = Vec::new();
     (&file).take(513).read_to_end(&mut bytes).ok()?;
     if bytes.len() > 512 {
@@ -277,7 +290,8 @@ fn workspace_owner(path: &Path) -> Option<RunId> {
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
         || record.lease_identity != before.identity
-        || !owner_record_is_held(&file)
+        || record.publisher_identity != publisher.identity
+        || ControllerLease::probe(&publisher_path).ok()? != publisher
         || !platform::open_identity(&owner_path)
             .and_then(|file| platform::file_identity(&file))
             .is_ok_and(|current| current == identity)
@@ -286,16 +300,6 @@ fn workspace_owner(path: &Path) -> Option<RunId> {
         return None;
     }
     Some(record.run_id)
-}
-
-fn owner_record_is_held(file: &File) -> bool {
-    match file.try_lock_exclusive() {
-        Ok(()) => {
-            let _ = FileExt::unlock(file);
-            false
-        }
-        Err(error) => lock_is_contended(&error),
-    }
 }
 
 impl std::fmt::Debug for ControllerLease {

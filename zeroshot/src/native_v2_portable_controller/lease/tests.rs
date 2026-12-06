@@ -122,11 +122,13 @@ fn workspace_owner_rejects_unverified_or_ambiguous_records() {
     let (_root, leases, workspace, _) = workspace_fixture();
     let path = workspace_lease_path(&leases, &workspace);
     let lease = ControllerLease::acquire_workspace(&path, &workspace).assert_value();
+    let publisher = ControllerLease::acquire(workspace_owner_lease_path(&path)).assert_value();
     let unrelated = ControllerLease::acquire(leases.join("unrelated.lock")).assert_value();
     let record = |id, identity| {
         serde_json::to_vec(&WorkspaceOwner {
             run_id: RunId::new(id),
             lease_identity: identity,
+            publisher_identity: publisher.identity,
         })
         .unwrap()
     };
@@ -135,6 +137,12 @@ fn workspace_owner_rejects_unverified_or_ambiguous_records() {
         b"not json".to_vec(),
         vec![b' '; 513],
         record("unrelated-run", unrelated.identity),
+        serde_json::to_vec(&WorkspaceOwner {
+            run_id: RunId::new("unrelated-publisher"),
+            lease_identity: lease.identity,
+            publisher_identity: unrelated.identity,
+        })
+        .unwrap(),
         record("unsafe\nrun", lease.identity),
         record("", lease.identity),
         record(&"x".repeat(129), lease.identity),
@@ -150,18 +158,57 @@ fn workspace_owner_rejects_unverified_or_ambiguous_records() {
         let owner_path = workspace_owner_path(&path);
         let mut file = platform::private_file(&owner_path, FileAccess::CreateNew).assert_value();
         file.write_all(&bytes).assert_value();
-        let owner = ControllerLease::lock_file(file, owner_path.clone(), false).assert_value();
         assert!(workspace_owner(&path).is_none());
         let refused =
             ControllerLease::acquire_workspace_for_run(&path, &workspace, &RunId::new("refused"))
                 .unwrap_err()
                 .to_string();
         assert!(refused.contains("unknown run"), "{refused}");
-        drop(owner);
+        drop(file);
         std::fs::remove_file(owner_path).assert_value();
     }
     assert!(lease.is_intact());
     assert!(unrelated.is_intact());
+}
+
+#[test]
+fn concurrent_owner_readers_cannot_keep_a_retired_run_live() {
+    let (_root, leases, workspace, _) = workspace_fixture();
+    let path = workspace_lease_path(&leases, &workspace);
+    let owner =
+        ControllerLease::acquire_workspace_for_run(&path, &workspace, &RunId::new("retired"))
+            .assert_value();
+    let publisher_path = owner.workspace_owner.as_ref().unwrap().path.clone();
+    std::thread::scope(|scope| {
+        let readers: Vec<_> = (0..2)
+            .map(|_| scope.spawn(|| workspace_owner(&path)))
+            .collect();
+        for reader in readers {
+            assert_eq!(reader.join().unwrap(), Some(RunId::new("retired")));
+        }
+    });
+    drop(owner);
+    let unrecorded = ControllerLease::acquire_workspace(&path, &workspace).assert_value();
+    assert!(workspace_owner(&path).is_none());
+
+    for (probe_path, exclusive) in [(workspace_owner_path(&path), true), (publisher_path, false)] {
+        // Pause another reader after its successful probe, before it unlocks. The old
+        // exclusive record probe and current shared publisher probe must never prove liveness.
+        let probe = platform::private_file(&probe_path, FileAccess::Read).assert_value();
+        if exclusive {
+            probe.try_lock_exclusive().assert_value();
+        } else {
+            FileExt::try_lock_shared(&probe).assert_value();
+        }
+        let observed =
+            std::thread::scope(|scope| scope.spawn(|| workspace_owner(&path)).join().unwrap());
+        FileExt::unlock(&probe).assert_value();
+        assert!(
+            observed.is_none(),
+            "reader impersonated publisher: {observed:?}"
+        );
+    }
+    assert!(unrecorded.is_intact());
 }
 
 #[test]
