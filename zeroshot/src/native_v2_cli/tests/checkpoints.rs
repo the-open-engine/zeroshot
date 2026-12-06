@@ -148,7 +148,10 @@ async fn failed_resume_without_checkpoints_requires_explicit_restart_before_cred
         };
         assert!(
             matches!(&error, NativeV2CliError::Usage(message)
-            if message.contains("no entry checkpoints") && message.contains(&format!("zeroshot resume run-failed{target_flag} --restart"))),
+            if message.contains("no entry checkpoints")
+                && message.contains("original graph entry")
+                && message.contains("keep the current files")
+                && message.contains(&format!("zeroshot resume run-failed{target_flag} --restart"))),
             "{error}"
         );
         assert!(
