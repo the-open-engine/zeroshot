@@ -1,10 +1,8 @@
 <div align="center">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/brand/zeroshot-lockup-dark.png" />
-  <source media="(prefers-color-scheme: light)" srcset="docs/brand/zeroshot-lockup-light.png" />
-  <img src="docs/brand/zeroshot-lockup-light.png" alt="zeroshot" width="255" />
-</picture>
+<a href="https://zeroshot.sh/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot">
+  <img src="docs/brand/zeroshot-lockup.png" alt="zeroshot" width="840" />
+</a>
 
 **Build your own software factory, staffed by coding agents.**
 
@@ -48,11 +46,9 @@ An example factory where independent reviews, an adversarial test and CI must pa
 worker never opens the PR, because the graph does that only once every check approves.
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/example-graph-wide-dark.png" />
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/example-graph-wide-light.png" />
+  <a href="https://zeroshot.sh/#one-graph">
     <img src="docs/assets/example-graph-wide-light.png" alt="Example zeroshot graph: goal feeds a worker, acceptance review and code review run in parallel, both must approve before adversarial test, PR, CI and merge, and any rejection or failure loops back through repair." width="840" />
-  </picture>
+  </a>
 </p>
 
 <details>
@@ -96,11 +92,7 @@ Run `zeroshot ui` for a local browser workspace with a guided graph editor for d
 plus a Steps view and graph timeline for following live runs and replaying finished ones.
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/zeroshot-ui-dark.webp" />
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/zeroshot-ui-light.webp" />
-    <img src="docs/assets/zeroshot-ui-light.webp" alt="zeroshot ui showing the Steps view of a simulated API compatibility release where Round 1 fails Compatibility review, routes through repair, and passes both reviews in Round 2." width="840" />
-  </picture>
+  <img src="docs/assets/zeroshot-ui-light.webp" alt="zeroshot ui showing the Steps view of a simulated API compatibility release where Round 1 fails Compatibility review, routes through repair, and passes both reviews in Round 2." width="840" />
 </p>
 
 ## Get started
@@ -213,10 +205,11 @@ Run any built-in graph as is, or copy it in `zeroshot ui` as the start of your o
   Codex, Copilot CLI, Pi and Antigravity, plus contributed
   [OpenCode and Hermes](docs/project/harness-adapters.md) adapters, so one model family can review
   another's work on OpenAI, Anthropic, Google, OpenRouter, Bedrock, Foundry or custom endpoints.
-- [Delivery and issue trackers](docs/guides/forge-delivery.md) let a run push a branch, open a PR,
-  open and merge under repository rules, file or update forge issues, or leave edits in your folder,
-  across GitHub, GitHub Enterprise, GitLab, contributed Forgejo and
-  [Jira or Linear](docs/guides/issue-trackers.md).
+- [Delivery](docs/guides/forge-delivery.md) lets a run push a branch, open a PR, open and merge
+  under repository rules, file or update forge issues, or leave edits in your folder, across GitHub,
+  GitHub Enterprise, GitLab and contributed Forgejo.
+  [Jira and Linear](docs/guides/issue-trackers.md) issues can supply the task with references added
+  to the delivered PR, without writing to either tracker.
 - [Plans](docs/guides/planning.md) break large changes into verifiable increments, with
   [stacked PRs](docs/guides/stacks.md) of dependent runs on Platform.
 - [Active Memory](docs/guides/active-memory.md) carries lessons from earlier runs into future runs

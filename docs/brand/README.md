@@ -1,21 +1,21 @@
 # Zeroshot README visuals
 
-Editable HTML/CSS sources and rendered light/dark assets for the repository README and docs.
-The repository README uses the slim crow-and-wordmark lockup (`zeroshot-lockup-{light,dark}.png`)
-instead of the older tall hero banner (which repeated the tagline and filled a phone's first
-screen), plus the hand-drawn example graph and light/dark `zeroshot ui` screenshots. The older hero
-banner files are kept for reuse.
+Editable HTML/CSS sources and rendered assets for the repository README and docs.
+The repository README uses the slim warm-paper masthead (`zeroshot-lockup.png`), the hand-drawn
+example graph (`../assets/example-graph-wide-light.png`) and the `zeroshot ui` Steps screenshot
+(`../assets/zeroshot-ui-light.webp`), keeping the warm-paper palette in both light and dark GitHub
+themes so images never mismatch when OS and GitHub color schemes differ. The older tall hero banner
+files are kept for reuse.
 The design follows [The Open Engine](https://theopenengine.com) and
 [Zeroshot](https://zeroshot.sh): warm paper, handwritten headings and diagrams, yellow notes, and
 the company mascot.
 
 ## Files
 
-- `zeroshot-lockup.html`, `zeroshot-lockup-light.png` and `zeroshot-lockup-dark.png`: slim
-  transparent crow-and-wordmark header lockup rendered at 3× scale for GitHub light and dark themes.
-- `../assets/zeroshot-ui-light.webp` and `../assets/zeroshot-ui-dark.webp`: `zeroshot ui` Steps
-  view screenshots (1740 × 1119 WebP) captured from the built-in `Api compatibility release` example
-  run in light and dark themes.
+- `zeroshot-lockup.html` and `zeroshot-lockup.png`: slim warm-paper masthead lockup (1680 × 208 at
+  2× scale) matching zeroshot.sh and the workspace UI.
+- `../assets/zeroshot-ui-light.webp`: `zeroshot ui` Steps view screenshot (1740 × 1119 WebP)
+  captured from the built-in `Api compatibility release` example run.
 - `zeroshot-hero-light.html`, `zeroshot-hero-dark.html` and `zeroshot-hero-mobile.html`: source
   layouts.
 - `hero.css`: shared layout and theme tokens.
@@ -201,7 +201,7 @@ JS
 The documentation home and README show zeroshot.sh's example graph from issue to merge: the
 drawing in the page's `#one-graph` section, without the section's headline. It is an illustrative
 custom graph, not a recording or the built-in template; the adversarial test is a custom addition.
-The README pairs the light/dark PNGs with a collapsed text block so agents that fetch raw markdown
+The README pairs the warm-paper PNG with a collapsed text block so agents that fetch raw markdown
 can still read the flow.
 
 - `diagram-sources/example-graph-{wide,tall}.svg`: the page's wide and tall drawings, frozen on
