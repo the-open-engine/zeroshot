@@ -379,10 +379,18 @@ impl LocalCliBackend {
                 } else if matches!(status.status, RunStatus::Suspended { .. }) {
                     "; restore the original workspace at that path before resuming".to_owned()
                 } else if document.workspace_checkpoints_enabled() {
+                    let restart = if document.pending_restore.is_none() {
+                        format!(
+                            "; alternatively, make the original folder available at that path, then run `zeroshot resume {} --restart` to restart at the original graph entry and keep the current files",
+                            status.run_id.as_str()
+                        )
+                    } else {
+                        String::new()
+                    };
                     format!(
                         "; to restore a checkpoint, \
                      create a new empty folder at that path, then run `zeroshot resume {} \
-                     --from-checkpoint CHECKPOINT_ID --discard-workspace-changes`",
+                     --from-checkpoint CHECKPOINT_ID --discard-workspace-changes`{restart}",
                         status.run_id.as_str()
                     )
                 } else {
