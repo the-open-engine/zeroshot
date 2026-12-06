@@ -258,7 +258,7 @@ impl ProductionCapsuleAllocator {
         let (loss_sender, _) = watch::channel(false);
         let state = Arc::new(ProductionCapsuleState {
             endpoint: OnceLock::new(),
-            environment: EnvironmentProcesses::default(),
+            environment: Arc::default(),
             run_root: run_directory(&self.config.storage_root, request.run_id),
             checkpoint_directory: checkpoint_directory(&self.config.storage_root, request.run_id),
             checkpoint_repository: checkpoint_repository(
@@ -668,6 +668,10 @@ impl ProductionCapsuleAllocator {
 
 #[async_trait]
 impl CapsuleAllocator for ProductionCapsuleAllocator {
+    fn supports_environment_teardown(&self) -> bool {
+        cfg!(target_os = "linux")
+    }
+
     fn retains_suspended_ledger(&self) -> bool {
         self.config.workspace_storage.is_none()
     }
@@ -1005,7 +1009,7 @@ struct PendingCapsule<'a> {
 }
 
 struct ProductionCapsuleState {
-    environment: EnvironmentProcesses,
+    environment: Arc<EnvironmentProcesses>,
     endpoint: OnceLock<Arc<NativeCapsuleNodeEndpoint>>,
     run_root: PathBuf,
     checkpoint_directory: PathBuf,
@@ -1151,7 +1155,7 @@ async fn cleanup_state(
     if let Some(endpoint) = state.endpoint.get() {
         endpoint.disconnect().await;
     }
-    state.environment.cleanup().await?;
+    state.teardown_environment().await?;
     let mut process_pool = state.process_pool.lock().await;
     let identity = process_pool
         .as_ref()

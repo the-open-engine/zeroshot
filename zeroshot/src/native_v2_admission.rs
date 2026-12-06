@@ -528,12 +528,13 @@ fn prepare_submission(
     })
 }
 
-pub(crate) fn validate_target_environment(
+/// Refuses a teardown where the run host cannot run one, such as a target outside Linux.
+pub(crate) fn validate_teardown_support(
     environment: Option<&openengine_cluster_protocol::RuntimeEnvironment>,
 ) -> Result<(), NativeV2AdmissionError> {
     if environment.is_some_and(|environment| environment.teardown.is_some()) {
         return Err(NativeV2AdmissionError::InvalidEnvironment(
-            "environment teardown is only supported for local runs".to_owned(),
+            "environment teardown is not supported on this run host".to_owned(),
         ));
     }
     Ok(())

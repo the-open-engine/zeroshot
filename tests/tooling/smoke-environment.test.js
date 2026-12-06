@@ -27,6 +27,7 @@ function fixture(t, { lateClose, duplicateSetup = false }) {
           record(part, 'startup-attempt=2');
           if (duplicateSetup) record(part, 'setup-per-attempt');
         }
+        record(part, `teardown-attempt=${part === successor ? 2 : 1}`);
         return {};
       }
       case 'run/status':
