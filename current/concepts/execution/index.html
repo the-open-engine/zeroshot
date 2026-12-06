@@ -654,6 +654,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#separate-local-runs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Separate local runs
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#durable-run-state" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2490,6 +2501,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#separate-local-runs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Separate local runs
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#durable-run-state" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2652,6 +2674,16 @@ changes, and place reviewers after the writers when they need the finished resul
 the same dependencies, generated files and services as workers.</p>
 <p>Put Git delivery after all writing and review branches have joined. Graph validation rejects
 concurrent delivery alongside another executable node, or inside a map that can have multiple items.</p>
+<h2 id="separate-local-runs">Separate local runs<a class="headerlink" href="#separate-local-runs" title="Permanent link">&para;</a></h2>
+<p>A local run in repository mode holds an exclusive lock on its checkout. A second run in that
+checkout is refused while the first is running or waiting in place, even when <code>--cwd</code> selects a
+different subfolder. An in-place wait keeps the controller and lock;
+<a href="../../guides/observe-and-control/#suspend-and-continue">suspension</a> releases the lock after controller
+cleanup.</p>
+<p>To run several local runs concurrently, use <code>--worktree</code> for each run so each gets a separate
+retained worktree. See <a href="../../guides/forge-delivery/#local-setup">local forge setup</a> for preparation,
+branch selection and cleanup. With <code>--workspace</code>, the workspace is the exact selected folder,
+including a subfolder inside a Git checkout, as described under <a href="#file-workspaces">File workspaces</a>.</p>
 <h2 id="durable-run-state">Run history and cleanup<a class="headerlink" href="#durable-run-state" title="Permanent link">&para;</a></h2>
 <p>Each run has an ID and a SQLite ledger. Closing the terminal, disconnecting a client or cancelling
 a Python <code>await</code> does not stop the controller. Reconnect to inspect the run or stop it explicitly;
