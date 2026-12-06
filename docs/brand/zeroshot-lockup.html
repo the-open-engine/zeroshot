@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <style>
+    @font-face {
+      font-family: "Reenie Beanie";
+      src: url("assets/reenie-beanie.ttf") format("truetype");
+      font-weight: 400;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; background: transparent; display: inline-block; }
+    .lockup {
+      display: inline-flex;
+      align-items: center;
+      gap: 11px;
+      padding: 6px 12px 6px 8px;
+      color: #171411;
+    }
+    [data-theme="dark"] .lockup { color: #f4efe6; }
+    .lockup img {
+      width: 48px;
+      height: 52px;
+      object-fit: contain;
+      display: block;
+      transform: translateY(-2px);
+    }
+    [data-theme="dark"] .lockup img {
+      filter: invert(1) brightness(0.95) sepia(0.08);
+    }
+    .word {
+      font-family: "Reenie Beanie", cursive;
+      font-size: 64px;
+      font-weight: 400;
+      line-height: 0.92;
+      letter-spacing: 0.4px;
+      display: block;
+      transform: translateY(4px);
+    }
+  </style>
+</head>
+<body>
+  <div class="lockup" id="lockup">
+    <img src="assets/oec-mascot.png" alt="The Open Engine Company">
+    <span class="word">zeroshot</span>
+  </div>
+</body>
+</html>
