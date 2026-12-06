@@ -699,6 +699,12 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   folders exclude each other while sibling folders remain concurrent. Lease guards explicitly
   unlock on drop so fork-before-exec children cannot retain released ownership. Git metadata and
   transport commands discard ambient repository-selection variables before inspecting the selected folder.
+  Local workspace refusals use a bounded owner record bound to the contended lease and a separate
+  exclusive publisher lease. Each publication replaces both file identities; readers only probe
+  with shared locks so they cannot impersonate a publisher. Stale, unavailable or ambiguous evidence
+  reports an unknown owner. Attribution stays advisory and never grants ownership.
+  Captured `NODE_USE_ENV_PROXY` is a public control flag; proxy endpoints and named credentials
+  retain redaction even when their values are short.
 - Local delivery commits on HEAD and publishes that same attached branch, including earlier
   unpushed commits. Read attached branch names from full `refs/heads/` symbolic refs; abbreviated
   names change when a tag shares the branch name. In-place runs never create managed run refs.
