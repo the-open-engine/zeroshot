@@ -960,7 +960,7 @@ fn empty_proposal_context<'a>(
 }
 
 #[tokio::test]
-async fn worker_lessons_can_cite_their_own_completion_and_related_rejected_review() {
+async fn discovery_citations_distinguish_recognized_context_from_own_node_evidence() {
     use crate::full_v1_reducer::StructuralOccurrence;
     use crate::native_v2_contract::{ExecutionId, ExecutionRef, NodeCompletion, NodeInstanceId};
     use openengine_cluster_protocol::{NodeName, PositiveInteger};
@@ -993,6 +993,7 @@ async fn worker_lessons_can_cite_their_own_completion_and_related_rejected_revie
         .await
         .assert_value();
     let mut references = Vec::new();
+    let mut logs = Vec::new();
     for (number, name, outcome) in [
         (
             1,
@@ -1036,6 +1037,17 @@ async fn worker_lessons_can_cite_their_own_completion_and_related_rejected_revie
                         attempt: PositiveInteger::new(1).assert_value(),
                         input: Value::Null,
                     },
+                    RunEvent::SafeLog {
+                        execution: Some(reference.execution),
+                        timestamp: openengine_cluster_protocol::UnixTimestampMillis::new(1)
+                            .assert_value(),
+                        stream: crate::v2_run_ledger::SafeLogStream::Output,
+                        line: crate::v2_run_ledger::SafeLogLine::new(
+                            "Observed provider experiment",
+                        )
+                        .assert_value(),
+                        diagnostic: None,
+                    },
                     RunEvent::NodeCompleted {
                         completion: NodeCompletion { reference, outcome },
                     },
@@ -1043,6 +1055,7 @@ async fn worker_lessons_can_cite_their_own_completion_and_related_rejected_revie
             )
             .await
             .assert_value();
+        logs.push(result.events[1].cursor.as_str().to_owned());
         references.push(
             result
                 .events
@@ -1070,7 +1083,22 @@ async fn worker_lessons_can_cite_their_own_completion_and_related_rejected_revie
         },
         ledger,
     };
-    let evidence = evidence::collect(&request, Vec::new()).await.assert_value();
+    let mut evidence = evidence::collect(
+        &request,
+        [(1, "worker"), (2, "reviewer")]
+            .into_iter()
+            .map(|(number, node)| ToolObservation {
+                seq: number,
+                node_id: node.to_owned(),
+                execution_id: number,
+                timestamp_ms: 1,
+                tool_name: "read_file".to_owned(),
+                paths: vec!["src/provider.rs".to_owned()],
+            })
+            .collect(),
+    )
+    .await
+    .assert_value();
     assert!(
         references
             .iter()
@@ -1089,6 +1117,86 @@ async fn worker_lessons_can_cite_their_own_completion_and_related_rejected_revie
     );
     let snapshot = fixture.store.lock().await.snapshot(&query).assert_value();
     let workspace = fixture._directory.path().join("workspace");
+    for trimmed_index in [false, true] {
+        if trimmed_index {
+            // Only the displayed index is trimmed; retained records and native receipts remain.
+            evidence.document["impact_episodes"] = json!({});
+            evidence.document["evidence_truncated"] = json!(true);
+        }
+        let context = empty_proposal_context(
+            proposals::LessonContext {
+                snapshot: &snapshot,
+                repository: &query.repository,
+                graph_hash: query.graph_hash.as_deref().assert_value(),
+                workspace: &workspace,
+            },
+            &request,
+            &evidence,
+        );
+        for role in [plan::Role::Graph, plan::Role::Repository] {
+            let input = context.inputs(role).assert_value().remove(0);
+            let retained = input["evidence"]["records"].as_array().assert_value();
+            for (citation, kind) in [(&references[0], "node_completed"), (&logs[0], "safe_log")] {
+                let record = retained
+                    .iter()
+                    .find(|record| record["reference"] == *citation)
+                    .assert_value();
+                let event: Value =
+                    serde_json::from_str(record["event"].as_str().assert_value()).assert_value();
+                assert_eq!(event["kind"], kind);
+            }
+            for (citations, accepted) in [
+                (vec![references[0].clone()], true),
+                (vec!["hook:1".to_owned()], true),
+                (references.clone(), true),
+                (
+                    vec!["hook:1".to_owned(), "hook:2".to_owned(), logs[1].clone()],
+                    true,
+                ),
+                (vec![logs[0].clone()], false),
+                (vec!["node:worker".to_owned()], false),
+                (vec![logs[0].clone(), "node:worker".to_owned()], false),
+                (vec![references[1].clone()], false),
+                (vec!["hook:2".to_owned()], false),
+            ] {
+                // Recognition is necessary but does not prove ownership or evidence eligibility.
+                assert!(
+                    citations
+                        .iter()
+                        .all(|citation| evidence.references.contains(citation))
+                );
+                let mut proposed = candidate("worker");
+                let mut citations = citations;
+                citations.push("repository:src/provider.rs".to_owned());
+                proposed["references"] = json!(citations);
+                let result = context.mutations(role, &input, json!({"lessons":[proposed]}));
+                if accepted {
+                    assert_eq!(result.assert_value().len(), 1);
+                } else {
+                    assert!(matches!(
+                        result,
+                        Err(proposals::ProposalRejection::Evidence)
+                    ));
+                }
+            }
+            let mut proposed = candidate("worker");
+            proposed["references"] = json!(["v2:999999", "repository:src/provider.rs"]);
+            assert!(matches!(
+                context.mutations(role, &input, json!({"lessons":[proposed]})),
+                Err(proposals::ProposalRejection::References)
+            ));
+        }
+        let mut proposed = candidate("worker");
+        proposed["references"] = json!([references[0]]);
+        assert!(matches!(
+            context.mutations(
+                plan::Role::Repository,
+                &json!({}),
+                json!({"lessons":[proposed]})
+            ),
+            Err(proposals::ProposalRejection::Source)
+        ));
+    }
     let context = empty_proposal_context(
         proposals::LessonContext {
             snapshot: &snapshot,
@@ -1278,6 +1386,25 @@ fn specialist_prompts_distinguish_evidence_from_replacements_and_require_whole_a
             .instruction()
             .contains("Do not restate existing instructions or the response/output contract")
     );
+}
+
+#[test]
+fn discovery_prompts_explain_qualifying_citations_and_supporting_context() {
+    for role in [plan::Role::Graph, plan::Role::Repository] {
+        let instruction = plan::specialist_instruction(role);
+        for requirement in [
+            "own observed main-run completion as v2:<sequence>",
+            "tool receipt as hook:<seq>",
+            "node_completed event",
+            "log/transcript cursors and node:<node_id> references are supporting context only",
+            "reviewer evidence may supplement but never replace",
+            "impact_episodes is only an index",
+            "if that displayed index is trimmed",
+            "Distinguish map occurrences and retries",
+        ] {
+            assert!(instruction.contains(requirement), "{role:?}: {requirement}");
+        }
+    }
 }
 
 #[tokio::test]
