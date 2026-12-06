@@ -1392,9 +1392,9 @@ Options:
           Expand one secret-free agent runtime across every executable graph node
 
       --environment <FILE>
-          Load setup, startup, public variables, and hook connections from JSON.
+          Load setup, startup, teardown, public variables, and hook connections from JSON.
 
-          Local runs on Linux and macOS also accept teardown for orderly cleanup.
+          Teardown runs at the end of each attempt, before startup services stop, in local runs and on Docker targets; Zeroshot Platform refuses it for now.
 
       --no-environment
           Send an empty environment ({}) to bypass the target's configured default

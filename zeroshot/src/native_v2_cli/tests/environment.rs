@@ -788,44 +788,68 @@ async fn environment_placement_is_validated_before_credentials_or_submission() {
 
     let directory = tempfile::tempdir().assert_value();
     let path = directory.path().join("environment.json");
-    for (definition, contained, message) in [
-        (
-            json!({"contextRepositories":[{"repository":"acme/library"}]}),
-            false,
-            "context repositories require a Docker target",
-        ),
-        (
-            json!({"teardown":"echo cleanup"}),
-            true,
-            "environment teardown is only supported for local runs",
-        ),
-    ] {
-        std::fs::write(&path, serde_json::to_vec(&definition).assert_value()).assert_value();
-        let (_files, mut command) = uniform_runtime_command_for_placement(
-            "Validate preparation placement",
-            json!({"harness":"codex", "provider":"openai", "model":"test-model"}),
-            contained,
-        );
-        let NativeV2CliCommand::Run(run) = &mut command else {
-            unreachable!()
-        };
-        run.environment = Some(RunEnvironmentInput::File(path.clone()));
-        run.validate_only = true;
-        let result = try_execute_native_v2_preflight(&command, &mut Vec::new()).await;
-        let expected = result.assert_error().to_string();
-        assert!(expected.contains(message), "{expected}");
-        let NativeV2CliCommand::Run(run) = &mut command else {
-            unreachable!()
-        };
-        run.validate_only = false;
-        let backend = FakeBackend::default();
-        let result = execute_with_environment(command, &backend, &|_| {
-            panic!("local hook rejection must precede credential reads")
-        })
-        .await;
-        assert_eq!(result.assert_error().to_string(), expected);
-        assert!(backend.calls().is_empty());
-    }
+    std::fs::write(
+        &path,
+        br#"{"contextRepositories":[{"repository":"acme/library"}]}"#,
+    )
+    .assert_value();
+    let (_files, mut command) = uniform_runtime_command_for_placement(
+        "Validate preparation placement",
+        json!({"harness":"codex", "provider":"openai", "model":"test-model"}),
+        false,
+    );
+    let NativeV2CliCommand::Run(run) = &mut command else {
+        unreachable!()
+    };
+    run.environment = Some(RunEnvironmentInput::File(path));
+    run.validate_only = true;
+    let result = try_execute_native_v2_preflight(&command, &mut Vec::new()).await;
+    let expected = result.assert_error().to_string();
+    assert!(
+        expected.contains("context repositories require a Docker target"),
+        "{expected}"
+    );
+    let NativeV2CliCommand::Run(run) = &mut command else {
+        unreachable!()
+    };
+    run.validate_only = false;
+    let backend = FakeBackend::default();
+    let result = execute_with_environment(command, &backend, &|_| {
+        panic!("local hook rejection must precede credential reads")
+    })
+    .await;
+    assert_eq!(result.assert_error().to_string(), expected);
+    assert!(backend.calls().is_empty());
+}
+
+#[tokio::test]
+async fn contained_runs_submit_teardown_to_the_target() {
+    let directory = tempfile::tempdir().assert_value();
+    let path = directory.path().join("environment.json");
+    std::fs::write(&path, br#"{"teardown":"echo cleanup"}"#).assert_value();
+    let (_files, mut command) = uniform_runtime_command_for_placement(
+        "Submit target teardown",
+        json!({"harness":"codex", "provider":"openai", "model":"test-model"}),
+        true,
+    );
+    let NativeV2CliCommand::Run(run) = &mut command else {
+        unreachable!()
+    };
+    run.environment = Some(RunEnvironmentInput::File(path));
+    let backend = FakeBackend::default();
+    execute_with_environment(command, &backend, &|_| None)
+        .await
+        .assert_value();
+    let calls = backend.calls();
+    let Some(Call::Submit { environment, .. }) = calls.last() else {
+        panic!("expected submit")
+    };
+    assert_eq!(
+        environment
+            .as_ref()
+            .and_then(|value| value.teardown.as_deref()),
+        Some("echo cleanup")
+    );
 }
 
 #[tokio::test]

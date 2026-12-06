@@ -440,9 +440,7 @@ impl NativeV2PlatformController {
         } = secrets;
         let (RunSubmitParams { run_id, submission }, identity) = request;
         if !self.allocator.supports_environment_teardown() {
-            crate::native_v2_admission::validate_target_environment(
-                submission.environment.as_ref(),
-            )?;
+            crate::native_v2_admission::validate_teardown_support(submission.environment.as_ref())?;
         }
         let harnesses = self.harnesses.as_ref();
         let digest = match identity {

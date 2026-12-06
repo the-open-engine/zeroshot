@@ -2109,7 +2109,12 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   budget, emit bounded redacted run logs, and fail before agent retries. Force-stop signals
   preparation before waiting for cleanup; failed cleanup retains authority for replay/recovery.
   `ZEROSHOT_TOOLS/bin` precedes the base PATH for hooks and all agents; shell exports do not persist.
-  Startup services retain a separate run-owned process marker and stop at run cleanup. Checkpoints
+  Startup services retain a separate run-owned process marker and stop at run cleanup. Docker
+  targets arm `teardown` once environment preparation begins, with the hook values held in memory.
+  Capsule cleanup settles an unfinished setup or startup script, then runs teardown once, before
+  services and writer processes stop. It has 60 seconds, failures are only logged, and a target
+  restart skips it. Target hooks receive the attempt's `ZEROSHOT_RUN_ID`. Allocators that cannot
+  run teardown refuse it at admission; Zeroshot Platform keeps refusing it for now. Checkpoints
   retain files, graph state and supported node-instance conversations, but no services or Docker state; users reconstruct
   services idempotently and keep live database state outside file checkpoint guarantees.
   Runs with context repositories reject `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_PARAMETERS`, and
@@ -2119,8 +2124,8 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   Linux/macOS local controllers run setup and startup inside the selected/restored workspace as
   the invoking user during admitted allocation. A run-owned hook task keeps a successful or
   failed startup shell's background children under native process custody until cleanup.
-  Preparation cancellation settles the unfinished script before starting optional local-only
-  teardown. Teardown runs once after setup begins, startup begins, or teardown alone is configured;
+  Preparation cancellation settles the unfinished script before starting optional teardown.
+  Teardown runs once after setup begins, startup begins, or teardown alone is configured;
   it uses the same hook connection scope and attempt ID. The task remains owned by the allocator
   across allocation cancellation and graph handoff, and by runtime cleanup after handoff. It
   confirms native process cleanup before releasing workspace ownership; teardown failure is
