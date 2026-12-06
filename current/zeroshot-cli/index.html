@@ -5481,9 +5481,9 @@ Regenerate it with <code>cargo run -p zeroshot --example generate_cli_docs -- --
 <a id="__codelineno-56-44" name="__codelineno-56-44" href="#__codelineno-56-44"></a>          Expand one secret-free agent runtime across every executable graph node
 <a id="__codelineno-56-45" name="__codelineno-56-45" href="#__codelineno-56-45"></a>
 <a id="__codelineno-56-46" name="__codelineno-56-46" href="#__codelineno-56-46"></a>      --environment &lt;FILE&gt;
-<a id="__codelineno-56-47" name="__codelineno-56-47" href="#__codelineno-56-47"></a>          Load setup, startup, public variables, and hook connections from JSON.
+<a id="__codelineno-56-47" name="__codelineno-56-47" href="#__codelineno-56-47"></a>          Load setup, startup, teardown, public variables, and hook connections from JSON.
 <a id="__codelineno-56-48" name="__codelineno-56-48" href="#__codelineno-56-48"></a>
-<a id="__codelineno-56-49" name="__codelineno-56-49" href="#__codelineno-56-49"></a>          Local runs on Linux and macOS also accept teardown for orderly cleanup.
+<a id="__codelineno-56-49" name="__codelineno-56-49" href="#__codelineno-56-49"></a>          Teardown runs at the end of each attempt, before startup services stop, in local runs and on Docker targets; Zeroshot Platform refuses it for now.
 <a id="__codelineno-56-50" name="__codelineno-56-50" href="#__codelineno-56-50"></a>
 <a id="__codelineno-56-51" name="__codelineno-56-51" href="#__codelineno-56-51"></a>      --no-environment
 <a id="__codelineno-56-52" name="__codelineno-56-52" href="#__codelineno-56-52"></a>          Send an empty environment ({}) to bypass the target's configured default

@@ -2518,9 +2518,10 @@ within the run's preparation budget.</p>
 <p>Start native background services in <code>startup</code> and wait for readiness before the script exits.
 The service processes belong to the run and survive agent steps. Keep them in the startup
 process tree. Run cleanup stops them after the optional <code>teardown</code> script.</p>
-<p>Local <code>teardown</code> runs once per attempt after environment preparation begins. It runs after
-success, setup or startup failure, graph failure, force-stop, and suspension. It gets a separate
-60-second deadline, and a failure is reported in the run logs while preserving the original result.
+<p><code>teardown</code> runs once per attempt after environment preparation begins, locally and on Docker
+targets of this release or newer. It runs after success, setup or startup failure, graph failure,
+force-stop, and suspension. It gets a separate 60-second deadline; a failure is reported in the run
+logs and keeps the original result.
 A controller crash or machine loss can interrupt cleanup. On resume, the new attempt reuses the
 saved scripts in a fresh part of the same run and runs setup and startup again in the retained
 workspace. Startup must tolerate the files an earlier attempt prepared.</p>
@@ -2601,6 +2602,11 @@ start root services in setup. Setup cancellation cleans up its shell process gro
 can escape that group, so this is not containment for untrusted root code. The target images
 suppress Debian package service autostart. Parallel graph branches share mutable state, so scripts
 and graphs must coordinate concurrent writes.</p>
+<p>Hooks receive <code>ZEROSHOT_RUN_ID</code>, which names the attempt. On Docker targets of this release or
+newer, teardown runs as the workspace user in the workspace after agents stop, with the variables,
+hook connections and <code>ZEROSHOT_*</code> values that startup received. It lacks <code>ZEROSHOT_INPUTS</code> and
+<code>ZEROSHOT_CONTEXT</code> when startup never began. Credentials are not fetched again. Its own process
+tree stops when it exits. Zeroshot Platform and older target images refuse <code>teardown</code> for now.</p>
 <p>Setup prepares the execution environment before recovery. Recovery reuses prepared workspace and
 mutable-input bytes, then runs startup again, so services come back in every attempt. Startup must
 tolerate files and inputs an earlier attempt prepared. Checkpoint and suspended
@@ -2614,7 +2620,7 @@ requirements. The target must have a writable root for package installation. Doc
 an operator-provided daemon endpoint. Detached Docker containers belong to that daemon and are not
 terminated by the target's process cleanup. Direct target operators or scripts must manage their
 names, reuse, and removal. When the daemon runs inside a disposable run machine, destroying that
-machine removes its Docker resources. The <code>teardown</code> field is for local execution.</p>
+machine removes its Docker resources. A <code>teardown</code> script can remove what startup created.</p>
 <p>When a run accepts explicit filepath inputs, startup hooks and node processes receive
 <code>ZEROSHOT_INPUTS</code>, the run-owned input location outside the working folder. The input JSON contains
 the individual file/folder paths. Startup may prepare these copies; checkpoints retain changes and
