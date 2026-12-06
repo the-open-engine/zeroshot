@@ -226,6 +226,7 @@ test('a draft the host cannot read yet raises nothing and keeps what was read of
   const server = await createViteTestServer(t);
   const { NodeDataEditor } = await server.ssrLoadModule('/src/NodeDataEditor.tsx');
   const { AuthoringProvider } = await server.ssrLoadModule('/src/AuthoringProvider.tsx');
+  const { hasPendingEdits } = await server.ssrLoadModule('/src/pending-edits.ts');
   const state = { kind: 'record', fields: {} };
   const consumer: GraphNode = {
     kind: 'step',
@@ -334,9 +335,12 @@ test('a draft the host cannot read yet raises nothing and keeps what was read of
     await show(draft('ticket-replies', group), consumer, refused.read);
     await choose('replies · text');
     assert.equal(page.querySelector('[role="alert"]')?.textContent, undefined);
+    // Meanwhile the edit is pending, so saving waits for it instead of leaving it out.
+    assert.equal(hasPendingEdits(), true);
     await act(async () => refused.reject(new Error('Invalid profile JSON')));
     assert.match(page.querySelector('[role="alert"]')?.textContent ?? '', /once the profile is/);
     assert.deepEqual(sent, []);
+    assert.equal(hasPendingEdits(), false);
     const answered = later();
     await show(draft('ticket-replies'), consumer, answered.read);
     await choose('replies · text');

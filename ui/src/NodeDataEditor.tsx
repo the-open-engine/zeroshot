@@ -104,16 +104,17 @@ export function NodeDataEditor({
     }
   }
   async function change(action: NodeDataAction) {
-    if (connectsSavedProfile(document, action) && !(await readable()))
-      return setError(
-        'A saved profile’s result can be connected once the profile is complete. Give every group a step first, then connect it.'
-      );
     try {
       await withDataEditLock(pending, async () => {
         setBusy(true);
         setError('');
         const before = JSON.stringify(document);
         try {
+          // Busy while it waits for the host's reading, so that saving waits for this edit too.
+          if (connectsSavedProfile(document, action) && !(await readable()))
+            throw new Error(
+              'A saved profile’s result can be connected once the profile is complete. Give every group a step first, then connect it.'
+            );
           const next = await authoring.data(document, action);
           if (!mounted.current) return;
           if (JSON.stringify(current.current) !== before)
