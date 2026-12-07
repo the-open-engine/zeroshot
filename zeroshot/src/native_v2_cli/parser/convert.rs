@@ -333,6 +333,13 @@ fn steer_mode(requested: Option<&str>, network: bool) -> openengine_cluster_prot
 
 impl RunResumeArgs {
     fn into_command(self) -> Result<NativeV2CliCommand, NativeV2CliError> {
+        if self.due {
+            return Ok(NativeV2CliCommand::ResumeDue {
+                target: validated_target(self.target)?,
+                controller: self.controller.controller.unwrap_or_default(),
+                forward_github_token: self.forward_gh_token,
+            });
+        }
         let from = self
             .from_checkpoint
             .map(CheckpointId::new)
@@ -359,7 +366,17 @@ impl RunResumeArgs {
                 .transpose()
                 .map_err(|error| usage(format!("invalid --operation-key: {error}")))?,
             runtime,
-            run: self.run.into_selector()?,
+            run: super::LocalLaunchArgs {
+                run: RunSelectorArgs {
+                    run_id: self
+                        .run_id
+                        .ok_or_else(|| usage("resume requires RUN_ID or --due"))?,
+                    part: self.part,
+                    target: self.target,
+                },
+                controller: self.controller,
+            }
+            .into_selector()?,
             from,
             discard_workspace_changes: self.discard_workspace_changes,
             forward_github_token: self.forward_gh_token,

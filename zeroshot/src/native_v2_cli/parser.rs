@@ -940,6 +940,19 @@ struct LocalLaunchArgs {
 
 #[derive(Debug, Args)]
 struct RunResumeArgs {
+    /// Continue all current suspended waits due at scan time, locally or on a direct target.
+    /// Print one JSON action per attempt and a summary; exit 1 if any attempt fails.
+    #[arg(long, conflicts_with_all = ["run_id", "part", "api_observed_part", "api_require_operation_key", "operation_key", "runtime_config", "uniform_runtime_config", "from_checkpoint", "restart", "discard_workspace_changes"])]
+    due: bool,
+    /// Public run ID, or omit with --due.
+    #[arg(value_name = "RUN_ID", required_unless_present = "due")]
+    run_id: Option<String>,
+    /// Expected current part for a single-run resume.
+    #[arg(long, value_name = "PART_ID")]
+    part: Option<String>,
+    /// Use this named target. If omitted, use local state.
+    #[arg(long, value_name = "NAME")]
+    target: Option<String>,
     /// Preserve the SDK's observed head unless discovery selects hosted recovery v2.
     #[arg(long, hide = true, conflicts_with = "part")]
     api_observed_part: Option<String>,
@@ -956,7 +969,7 @@ struct RunResumeArgs {
     #[arg(long, value_name = "FILE")]
     uniform_runtime_config: Option<PathBuf>,
     #[command(flatten)]
-    run: LocalLaunchArgs,
+    controller: ControllerArgs,
 
     /// Continue from this checkpoint's saved graph boundary, keeping current files unless
     /// discard is explicit.
