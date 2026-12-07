@@ -2080,13 +2080,22 @@ Named targets must advertise workspace preservation before a failed run's keep r
 
 Checkpoint and suspended continuations restore supported node-instance conversations; unavailable conversations start new with a system log. Root restart starts new conversations. Services and Docker state are not restored. Run usage includes all work across recovery.
 
-Usage: zeroshot resume [OPTIONS] <RUN_ID>
+Usage: zeroshot resume [OPTIONS] [RUN_ID]
 
 Arguments:
-  <RUN_ID>
-          Public run ID
+  [RUN_ID]
+          Public run ID, or omit with --due
 
 Options:
+      --due
+          Continue all current suspended waits due at scan time, locally or on a direct target. Print one JSON action per attempt and a summary; exit 1 if any attempt fails
+
+      --part <PART_ID>
+          Expected current part for a single-run resume
+
+      --target <NAME>
+          Use this named target. If omitted, use local state
+
       --operation-key <KEY>
           Hosted v2 operation identity. Reuse it with the identical request after a lost response
 
@@ -2095,12 +2104,6 @@ Options:
 
       --uniform-runtime-config <FILE>
           Apply this runtime configuration to the unchanged graph
-
-      --part <PART_ID>
-          Select the exact run part for inspection, or the expected current part for a control
-
-      --target <NAME>
-          Use this named target. If omitted, use the local controller
 
       --controller <MODE>
           Local controller launch policy (default: detached). On Windows, contained keeps caller Job policy; host closure promises neither termination nor survival. Use force-stop for explicit cleanup. Linux/macOS retain their usual launch behavior. Independent of --detach observation

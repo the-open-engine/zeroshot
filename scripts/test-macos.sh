@@ -134,6 +134,9 @@ cargo test --locked --package zeroshot --features ui --lib -- \
 cargo test --locked --package zeroshot --features ui --bin zeroshot native_v2_target::tests::management
 
 # Resume checkpoint policy and network authority
+cargo test --locked --package zeroshot --lib --features ui native_v2_cli::execution::resume_due::tests
+cargo test --locked --package zeroshot --lib --features ui \
+  mapped_waits_keep_absolute_deadlines_and_completed_siblings_across_successors
 cargo test --locked --package zeroshot --lib --features ui -- \
   native_v2_target_authority::tests::resume_refusals native_v2_target_authority::tests::checkpoint_opt_out
 cargo test --locked --package zeroshot --features ui --test native_v2_cli_local \

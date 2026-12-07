@@ -35,6 +35,8 @@ mod hosted_recovery;
 mod profiles;
 #[path = "execution/reconnect.rs"]
 mod reconnect;
+#[path = "execution/resume_due.rs"]
+mod resume_due;
 #[path = "execution/resume_selection.rs"]
 mod resume_selection;
 #[path = "execution/sizes.rs"]
@@ -285,6 +287,18 @@ where
         NativeV2CliCommand::Resume(run) => {
             return execute_resume(run, context, signal, output).await;
         }
+        NativeV2CliCommand::ResumeDue {
+            target,
+            controller,
+            forward_github_token,
+        } => {
+            return resume_due::execute(
+                (target, controller, forward_github_token),
+                context,
+                output,
+            )
+            .await;
+        }
         NativeV2CliCommand::ExportWorkspace(command) => {
             return export_workspace::execute(command, backend, signal, output).await;
         }
@@ -394,7 +408,7 @@ fn validate_root_recovery(
 }
 
 async fn execute_resume<B, S, W>(
-    mut command: RunResumeCommand,
+    command: RunResumeCommand,
     context: &CliExecutionContext<'_, B>,
     signal: &mut S,
     output: &mut W,
@@ -411,6 +425,30 @@ where
     if recovery == Some(openengine_cluster_protocol::HostedRecoveryVersion::V2) {
         return hosted_recovery::resume(command, context, output).await;
     }
+    let target = command.run.target.clone();
+    let result = resume_native(command, context, None).await?;
+    write_json(output, &result)?;
+    let detach = signal.wait();
+    tokio::pin!(detach);
+    RunFailure::read(
+        context.backend,
+        target.as_deref(),
+        RunStatusParams {
+            run_id: result.run_id,
+            part_id: Some(result.current_part_id),
+        },
+        detach.as_mut(),
+    )
+    .await
+    .report_memory(false);
+    Ok(CliOutcome::Completed)
+}
+
+async fn resume_native<B: NativeV2CliBackend>(
+    mut command: RunResumeCommand,
+    context: &CliExecutionContext<'_, B>,
+    due_before: Option<openengine_cluster_protocol::UnixTimestampMillis>,
+) -> Result<openengine_cluster_protocol::RunResumeResult, NativeV2CliError> {
     if command.operation_key.is_some() {
         return Err(NativeV2CliError::Usage(
             "--operation-key requires hosted workspace recovery v2".into(),
@@ -458,6 +496,13 @@ where
         )
     );
     check_resume_status(&command, &status, answering)?;
+    if let Some(scan_time) = due_before
+        && !resume_due::is_due(&status, scan_time)
+    {
+        return Err(NativeV2CliError::Usage(
+            "selected part is no longer a due suspended wait".into(),
+        ));
+    }
     let workspace_choice = context
         .backend
         .resume_workspace_choice(
@@ -537,21 +582,7 @@ where
     if let Some(checkpoint) = selected_checkpoint {
         eprintln!("Selected checkpoint {checkpoint}. The selected node can run again.");
     }
-    write_json(output, &result)?;
-    let detach = signal.wait();
-    tokio::pin!(detach);
-    RunFailure::read(
-        context.backend,
-        run.target.as_deref(),
-        RunStatusParams {
-            run_id: result.run_id,
-            part_id: Some(result.current_part_id),
-        },
-        detach.as_mut(),
-    )
-    .await
-    .report_memory(false);
-    Ok(CliOutcome::Completed)
+    Ok(result)
 }
 
 fn check_resume_status(

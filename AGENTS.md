@@ -2200,6 +2200,15 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
 
 ## CLI and target contracts
 
+- `resume --due` makes one local or named direct-target inventory pass and selects only current
+  parts suspended for waits with recorded absolute deadlines at or before scan time. Each ordinary
+  continuation pins the inventoried `currentPartId` and rechecks due-wait eligibility before
+  credential selection; it never follows a newer part or rewinds. Existing recovery claims and
+  interrupted-launch reconciliation retain single-successor ownership. JSON lines report each
+  attempted part's result/refusal and final counts; empty batches exit 0 and partial refusals exit 1
+  after all candidates. Hosted targets, single-run selectors, runtime replacements and rewind/discard
+  options are refused. No scheduling service, wire contract, MCP tool or shared skill changes.
+
 - Graph, exact-runtime and uniform-runtime files share offline, path-aware decoding in
   `native_v2_cli::definition` before credentials or backend access, including profile saves and
   resume replacements. Preflight retains parsed file definitions on the command; later preparation

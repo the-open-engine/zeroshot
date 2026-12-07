@@ -356,3 +356,66 @@ async fn direct_target_resume_names_a_missing_declared_connection() {
     assert_eq!(resumed.resumed_from, run_id());
     task.abort();
 }
+
+#[tokio::test]
+async fn direct_target_keeps_authoritative_deadline_refusal_without_a_successor() {
+    let original = failed_run_declaring_a_connection().await;
+    let admitted = original
+        .get(&run_id())
+        .await
+        .assert_value()
+        .assert_value()
+        .admitted;
+    let ledger = Arc::new(FakeRunLedger::new());
+    ledger
+        .create_or_get(CreateRun {
+            run_id: run_id(),
+            submission_key: IdempotencyKey::new("wait-refusal").assert_value(),
+            submission_digest: Sha256Digest::new("a".repeat(64)).assert_value(),
+            admitted,
+        })
+        .await
+        .assert_value();
+    let due = openengine_cluster_protocol::MAX_SAFE_GENERATION;
+    ledger
+        .append(
+            &run_id(),
+            vec![
+                crate::v2_run_ledger::RunEvent::RunStarted,
+                crate::v2_run_ledger::RunEvent::Suspended {
+                    suspension: serde_json::from_value(json!({
+                        "reason":"wait","node":"worker","createdAt":1,"wait":{"dueAt":due}
+                    }))
+                    .assert_value(),
+                },
+            ],
+        )
+        .await
+        .assert_value();
+    let (_address, endpoint, task) = direct_test_server(Arc::new(FailedRunFactory {
+        ledger: ledger.clone(),
+        checkpoint_opt_out: false,
+    }))
+    .await;
+    let client = connect_client(&endpoint, None).await;
+    let refusal = client
+        .run_resume(resume(other_run_id(), BTreeMap::new()))
+        .await
+        .expect_err("target must refuse early continuation");
+    let (_, message) = cli_remote_error(refusal);
+    assert!(
+        message.contains(&format!("wait is due at {due}")),
+        "{message}"
+    );
+    assert!(ledger.get(&other_run_id()).await.assert_value().is_none());
+    let status = client
+        .run_status(RunStatusParams::new(run_id()))
+        .await
+        .assert_value();
+    assert_eq!(status.current_part_id, run_id());
+    assert!(matches!(
+        status.status,
+        openengine_cluster_protocol::RunStatus::Suspended { .. }
+    ));
+    task.abort();
+}
