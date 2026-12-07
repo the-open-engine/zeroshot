@@ -14,6 +14,8 @@ mod input_publications;
 mod python_file_workflows;
 #[path = "resume_checkpoint_tests.rs"]
 mod resume_checkpoint;
+#[path = "resume_due_tests.rs"]
+mod resume_due;
 #[path = "resume_runtime_tests.rs"]
 mod resume_runtime;
 #[path = "resume_runtime_refusal_tests.rs"]

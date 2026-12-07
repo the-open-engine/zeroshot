@@ -386,6 +386,50 @@ surviving history. Checkpoint and suspended continuations restore captured `node
 conversations; root restart starts new conversations. Operational receipts and token accounting
 remain cumulative across all work.
 
+To continue all due suspended waits in one pass, use:
+
+```console
+zeroshot resume --due
+zeroshot resume --due --target my-direct-target
+```
+
+The command selects current parts suspended for a wait whose recorded absolute `wait.dueAt`
+is at or before the scan time. Future waits, request and command suspensions, running runs,
+lost controllers and finished runs are left alone. It continues after each elapsed wait, keeping
+completed work and current files. It does not rewind or restore files; rewind, discard, runtime
+replacement and single-run selection options cannot be combined with `--due`. Hosted targets
+are unsupported.
+
+Each attempted part prints a JSON line with `action: resumed` and its resume `result`, or
+`action: failed` and an `error`. Every action identifies the public `runId` and selected
+`partId`; successful results include the successor `currentPartId`. A final JSON line reports
+`attempted`, `resumed` and `failed` counts. An empty batch exits 0. Individual refusals, including
+missing credentials or workspaces, do not stop other attempts; any refusal makes the batch exit 1.
+A listing or target connection failure also exits 1. Success acknowledges continuation rather than
+waiting for the graph to finish. Repeated or overlapping invocations, including manual resumes,
+use the usual single-successor checks; a stale selected part refuses instead of following a new one.
+A failed action can also mean that a response was lost after admission; inspect status before a
+manual retry. Later batch invocations retain the existing interrupted-launch reconciliation.
+
+For cron, use an absolute executable path and the same state/configuration directories as your
+interactive CLI. For example, run every minute (replace the paths with your own):
+
+```cron
+* * * * * ZEROSHOT_STATE_DIR=/home/alice/.local/state/zeroshot ZEROSHOT_CONFIG_DIR=/home/alice/.config/zeroshot /usr/local/bin/zeroshot resume --due >> /home/alice/zeroshot-resume.log 2>&1
+```
+
+On macOS, a launchd job can use `ProgramArguments` containing the absolute executable path,
+`resume` and `--due`, with `StartInterval` set to `60`. Set the same state/configuration variables
+through `EnvironmentVariables`, and set `StandardOutPath` and `StandardErrorPath` to retain actions
+and refusals. Add `--target NAME` for a registered direct target. Ensure the scheduler's `PATH`
+contains the required native harness executables and its working directory is accessible. Supply
+the same declared connection variables and target connection setup as a successful manual resume.
+Direct targets retain the original source connection authorization. Set credentials through your
+scheduler's protected environment or the existing target connection setup, keeping secrets out of
+crontabs and logs. A shell `GH_TOKEN`
+is sent to a named target only with `--forward-gh-token`. Scheduling resumes does not itself suspend
+local waits or recover lost controllers.
+
 The Python SDK uses the same graph and workspace choices: `run.resume(from_checkpoint="C1")`
 keeps current files; pass `discard_workspace_changes=True` to restore them.
 

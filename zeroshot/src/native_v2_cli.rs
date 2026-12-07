@@ -523,6 +523,11 @@ pub enum NativeV2CliCommand {
     },
     ForceStop(RunSelector),
     Resume(RunResumeCommand),
+    ResumeDue {
+        target: Option<String>,
+        controller: local::LocalControllerMode,
+        forward_github_token: bool,
+    },
     Checkpoints(RunCheckpointsCommand),
     ExportWorkspace(RunExportWorkspaceCommand),
     DiscardWorkspace(RunSelector),
@@ -534,6 +539,7 @@ impl NativeV2CliCommand {
         match self {
             Self::Run(run) => run.controller,
             Self::Resume(command) => command.run.controller,
+            Self::ResumeDue { controller, .. } => *controller,
             Self::Answer { run, .. } => run.controller,
             _ => local::LocalControllerMode::Detached,
         }
