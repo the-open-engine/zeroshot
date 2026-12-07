@@ -54,3 +54,5 @@ pub mod native_v2_request;
 mod native_v2_runtime_config;
 
 pub mod native_v2_files;
+
+mod script_effects;

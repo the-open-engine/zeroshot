@@ -408,6 +408,25 @@ pub struct RunLogsCommand {
     pub execution: Option<ExecutionRef>,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, clap::Subcommand)]
+pub enum EffectCommand {
+    /// Look up a script effect and its input fingerprint in this host's journal.
+    Status { namespace: String, key: String },
+    /// Record a provider-verified receipt for an existing reservation. Never schedules the script.
+    Confirm {
+        namespace: String,
+        key: String,
+        #[arg(long)]
+        fingerprint: String,
+        /// File containing exactly the step's JSON output.
+        #[arg(long)]
+        receipt: PathBuf,
+        /// Provider evidence for this reconciliation, excluding credentials.
+        #[arg(long)]
+        evidence: String,
+    },
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, clap::Subcommand)]
 pub enum SchemaCommand {
     /// Print JSON Schema for the graph accepted by --graph.
@@ -474,6 +493,7 @@ pub enum NativeV2CliCommand {
     },
     TemplateList,
     Schema(SchemaCommand),
+    Effect(EffectCommand),
     TemplateShow {
         template: BuiltinGraphTemplate,
         delivery: TemplateDelivery,
