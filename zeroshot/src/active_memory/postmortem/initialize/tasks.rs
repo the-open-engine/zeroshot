@@ -163,7 +163,7 @@ const RETROSPECTIVE_INSTRUCTION: &str = concat!(
     "Read current source in workspace before source-dependent judgments. The complete exact authored graph and original nonsecret runtime are at evidence.authored_definition_file. ",
     "Graph lessons remain tied to that exact hash; never migrate them to another graph version. The final maintenance pass checks tracked and nonignored source; ",
     "ignored/generated files cannot be current authority. Do not execute git commands. Write only your response file; do not alter source or memory state. ",
-    "Native tool receipts are unavailable; use observed historical completions and transcripts.",
+    "Native tool receipts are unavailable; for discovery, cite the proposed historical node's own observed completion cursor as v2:<sequence>; transcripts are supporting context only. Never infer tool activity from model latency and never invent hook:<seq> citations.",
 );
 
 pub(super) async fn discovery(
