@@ -2193,6 +2193,16 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
 
 ## CLI and target contracts
 
+- Local `ZEROSHOT_WAIT_IN_PLACE_THRESHOLD` is an opt-in whole-second host setting from 1 through
+  2,592,000 (30 days); unset or empty keeps waits resident. Fresh and successor launches carry it
+  through the private controller bootstrap into the allocator's existing wait policy, never the
+  cleared child environment or graph/runtime/MCP contracts. Eligible waits at or above it suspend
+  only at a quiescent frontier after durable publication and cleanup. Eligibility uses the original
+  deadline and captured start time across persistence; elapsed completion still checks the live clock.
+  Explicit due-time continuation preserves absolute deadlines, completed work and current files,
+  including local ledger-only mode.
+  The setting does not schedule successors.
+
 - `resume --due` makes one local or named direct-target inventory pass and selects only current
   parts suspended for waits with recorded absolute deadlines at or before scan time. Each ordinary
   continuation pins the inventoried `currentPartId` and rechecks due-wait eligibility before

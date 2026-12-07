@@ -4,6 +4,11 @@ description: 'Configure setup commands, startup commands and environment variabl
 
 # Prepare a runtime environment
 
+Local controllers can suspend long waits with the host-only
+[`ZEROSHOT_WAIT_IN_PLACE_THRESHOLD` setting](observe-and-control.md#restart-or-resume-a-failed-run).
+Supply it when launching or resuming a local controller, independently of runtime definitions
+and the environment available to graph workers.
+
 Run submissions accept an `environment` field alongside `runtime`. This example uses a Docker target:
 
 ```json

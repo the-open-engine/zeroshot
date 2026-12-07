@@ -153,6 +153,10 @@ impl NativeV2Supervisor {
                 return Ok(());
             }
         };
+        // Persistence must not turn an eligible interval into a shorter resident wait.
+        let threshold_reached = self.wait_threshold.is_some_and(|threshold| {
+            Duration::from_millis(due_at.get().saturating_sub(now.get())) >= threshold
+        });
         self.ledger
             .append(
                 &self.run_id,
@@ -198,12 +202,7 @@ impl NativeV2Supervisor {
             if remaining == 0 {
                 return self.complete_wait(&dispatch.reference).await;
             }
-            if self
-                .wait_threshold
-                .is_some_and(|threshold| Duration::from_millis(remaining) >= threshold)
-                || *suspend.borrow()
-                || self.snapshot().await?.suspend_requested
-            {
+            if threshold_reached || *suspend.borrow() || self.snapshot().await?.suspend_requested {
                 self.ledger
                     .append(
                         &self.run_id,

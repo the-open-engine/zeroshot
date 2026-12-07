@@ -159,6 +159,7 @@ mod local_auth {
             local_branch: None,
             checkpoint: None,
             preparation_timeout: crate::native_v2_portable_controller::DEFAULT_PREPARATION_TIMEOUT,
+            wait_in_place_threshold: None,
             run_id: RunId::new("review-auth"),
             delivery_run_id: RunId::new("review-auth"),
             adopt_existing_delivery: false,

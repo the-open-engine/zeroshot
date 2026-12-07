@@ -48,6 +48,8 @@ struct PortableBootstrapDocument {
     checkpoint: Option<crate::native_v2_supervisor::checkpoints::CheckpointRestore>,
     #[serde(default)]
     preparation_timeout_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    wait_in_place_threshold_ms: Option<u64>,
     run_id: RunId,
     delivery_run_id: RunId,
     adopt_existing_delivery: bool,
@@ -100,7 +102,11 @@ impl PortableBootstrapDocument {
             })
             .transpose()
             .map_err(|_| PortableControllerError::Bootstrap)?;
-        if self.preparation_timeout_ms == 0 {
+        if self.preparation_timeout_ms == 0
+            || self
+                .wait_in_place_threshold_ms
+                .is_some_and(|ms| !(1..=crate::native_v2_wait::MAX_WAIT_MILLIS).contains(&ms))
+        {
             return Err(PortableControllerError::Bootstrap);
         }
         Ok(PortableControllerBootstrap {
@@ -110,6 +116,7 @@ impl PortableBootstrapDocument {
             local_branch: self.local_branch,
             checkpoint: self.checkpoint,
             preparation_timeout: Duration::from_millis(self.preparation_timeout_ms),
+            wait_in_place_threshold: self.wait_in_place_threshold_ms.map(Duration::from_millis),
             run_id: self.run_id,
             delivery_run_id: self.delivery_run_id,
             adopt_existing_delivery: self.adopt_existing_delivery,
@@ -376,6 +383,15 @@ fn encode_bootstrap(
         delivery_receipt: bootstrap.delivery_receipt.clone(),
         checkpoint: bootstrap.checkpoint.clone(),
         preparation_timeout_ms,
+        wait_in_place_threshold_ms: bootstrap
+            .wait_in_place_threshold
+            .map(|duration| {
+                u64::try_from(duration.as_millis())
+                    .ok()
+                    .filter(|ms| (1..=crate::native_v2_wait::MAX_WAIT_MILLIS).contains(ms))
+                    .ok_or(PortableControllerError::Bootstrap)
+            })
+            .transpose()?,
         run_id: bootstrap.run_id.clone(),
         delivery_run_id: bootstrap.delivery_run_id.clone(),
         adopt_existing_delivery: bootstrap.adopt_existing_delivery,

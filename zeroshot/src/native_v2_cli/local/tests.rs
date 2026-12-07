@@ -900,6 +900,33 @@ async fn local_stale_state_and_readiness_fail_closed() {
 }
 
 #[test]
+fn wait_threshold_override_is_optional_and_bounded() {
+    assert_eq!(wait_in_place_threshold(None).assert_value(), None);
+    for seconds in [1, 3600, crate::native_v2_wait::MAX_WAIT_MILLIS / 1000] {
+        assert_eq!(
+            wait_in_place_threshold(Some(seconds.to_string().into())).assert_value(),
+            Some(Duration::from_secs(seconds))
+        );
+    }
+    for value in [
+        "",
+        "0",
+        "-1",
+        "+1",
+        "1.5",
+        "1s",
+        " 1",
+        "2592001",
+        "18446744073709551616",
+    ] {
+        assert!(matches!(
+            wait_in_place_threshold(Some(value.into())),
+            Err(NativeV2CliError::Usage(message)) if message.contains(WAIT_THRESHOLD_ENV)
+        ));
+    }
+}
+
+#[test]
 fn preparation_timeout_override_is_finite_and_positive() {
     assert_eq!(
         preparation_timeout(None).assert_value(),

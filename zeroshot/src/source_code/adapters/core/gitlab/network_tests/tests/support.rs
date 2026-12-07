@@ -85,6 +85,7 @@ impl TlsFixture {
                 selection: CheckpointRestoreSelection::Latest,
             }),
             preparation_timeout: crate::native_v2_portable_controller::DEFAULT_PREPARATION_TIMEOUT,
+            wait_in_place_threshold: None,
             run_id: prepared.run_id,
             delivery_run_id: prepared.delivery_run_id,
             adopt_existing_delivery: false,
