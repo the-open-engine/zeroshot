@@ -167,3 +167,353 @@ async fn read_available_drains_the_buffered_page_before_loading_another() {
     assert!(!second.is_empty() && second.len() <= MAX_REPLAY_EVENTS);
     assert_ne!(logs.scanned_through, cursor);
 }
+
+#[derive(Clone)]
+struct ReplayHandoff {
+    root: RunId,
+    middle: Option<RunId>,
+    child: RunId,
+}
+
+#[async_trait]
+impl crate::native_v2_platform::CapsuleAllocator for ReplayHandoff {
+    async fn claim_controller(
+        &self,
+        _: &RunId,
+    ) -> Result<
+        Arc<dyn crate::native_v2_platform::ExclusiveControllerClaim>,
+        crate::native_v2_platform::ControllerClaimUnavailable,
+    > {
+        Err(crate::native_v2_platform::ControllerClaimUnavailable)
+    }
+
+    async fn allocate(
+        &self,
+        _: crate::native_v2_platform::CapsuleAllocationRequest<'_>,
+    ) -> Result<
+        crate::native_v2_platform::AllocatedCapsule,
+        crate::native_v2_platform::CapsuleAllocationUnavailable,
+    > {
+        Err(crate::native_v2_platform::CapsuleAllocationUnavailable::Runtime)
+    }
+
+    async fn destroy_or_confirm_absent(
+        &self,
+        _: &RunId,
+        _: crate::native_v2_supervisor::RunRuntimeExit,
+    ) -> Result<
+        crate::native_v2_platform::CapsuleDestroyed,
+        crate::native_v2_platform::CapsuleCleanupUnavailable,
+    > {
+        Ok(crate::native_v2_platform::CapsuleDestroyed::confirmed())
+    }
+
+    async fn workspace_recovery(
+        &self,
+        id: &RunId,
+    ) -> openengine_cluster_protocol::WorkspaceRecovery {
+        let parts: Vec<_> = [Some(&self.root), self.middle.as_ref(), Some(&self.child)]
+            .into_iter()
+            .flatten()
+            .collect();
+        let Some(at) = parts.iter().position(|part| *part == id) else {
+            return Default::default();
+        };
+        openengine_cluster_protocol::WorkspaceRecovery {
+            resumed_from: at.checked_sub(1).map(|index| parts[index].clone()),
+            successor_run_id: parts.get(at + 1).map(|id| (*id).clone()),
+            ..Default::default()
+        }
+    }
+}
+
+fn replay_log(message: &str) -> RunEvent {
+    RunEvent::SafeLog {
+        execution: None,
+        timestamp: UnixTimestampMillis::MIN,
+        stream: SafeLogStream::Output,
+        line: SafeLogLine::new(message).assert_value(),
+        diagnostic: None,
+    }
+}
+
+async fn surviving_replay(
+    rewind: bool,
+    kept: usize,
+) -> (NativeV2Observability, ReplayHandoff, Cursor) {
+    let (ledger, root) = ledger_run("replay-root").await;
+    let child = RunId::new("replay-child");
+    ledger
+        .create_or_get(CreateRun {
+            run_id: child.clone(),
+            submission_key: IdempotencyKey::new("replay-child").assert_value(),
+            submission_digest: Sha256Digest::new("b".repeat(64)).assert_value(),
+            admitted: admitted_run(),
+        })
+        .await
+        .assert_value();
+    let terminal = || RunEvent::Terminal {
+        result: TerminalResult::Succeeded {
+            output: Value::Null,
+        },
+    };
+    let mut events = vec![RunEvent::RunStarted];
+    events.extend((0..kept).map(|_| replay_log("kept")));
+    if rewind {
+        events.push(replay_log("discarded"));
+        events.push(terminal());
+    } else {
+        events.push(
+            serde_json::from_value(serde_json::json!({
+                "kind": "suspended", "suspension": {
+                    "reason": "command", "node": "worker", "createdAt": 1000
+                }
+            }))
+            .assert_value(),
+        );
+    }
+    ledger.append(&root, events).await.assert_value();
+    let through = cursor_for(if rewind { kept + 1 } else { kept + 2 } as u64);
+    ledger
+        .append(
+            &child,
+            vec![
+                serde_json::from_value(serde_json::json!({
+                    "kind": "vector", "vector": {
+                        "id": "handoff", "runId": child, "createdAt": 1000,
+                        "kind": "continuation", "resumedFrom": root,
+                        "historyThrough": rewind.then(|| lineage::part_cursor(&root, &through)),
+                    }
+                }))
+                .assert_value(),
+                RunEvent::RunStarted,
+                replay_log("replay"),
+                terminal(),
+            ],
+        )
+        .await
+        .assert_value();
+    let links = ReplayHandoff {
+        root,
+        middle: None,
+        child,
+    };
+    let service =
+        NativeV2Observability::new(ledger).with_workspace_recovery(Arc::new(links.clone()));
+    (service, links, through)
+}
+
+async fn assert_surviving_logs(
+    service: &NativeV2Observability,
+    root: RunId,
+    through: &Cursor,
+    kept: usize,
+) {
+    let (_, mut logs) = service
+        .logs(RunLogsParams {
+            run_id: root.clone(),
+            part_id: None,
+            from_cursor: None,
+            execution: None,
+        })
+        .await
+        .assert_value();
+    let first = logs.read_available().await.assert_value();
+    assert!(!first.is_empty());
+    assert!(
+        first
+            .iter()
+            .all(|event| event.record.message.as_str() == "kept")
+    );
+    let mut messages: Vec<_> = first
+        .into_iter()
+        .map(|event| event.record.message)
+        .collect();
+    loop {
+        if logs.run_id == root {
+            assert!(
+                cursor_sequence(&logs.scanned_through).assert_value()
+                    <= cursor_sequence(through).assert_value()
+            );
+        }
+        let event = tokio::time::timeout(Duration::from_secs(2), logs.recv())
+            .await
+            .expect("logical logs must advance across a handoff")
+            .assert_value();
+        let Some(event) = event else { break };
+        assert_eq!(event.run_id, root);
+        messages.push(event.record.message);
+    }
+    assert_eq!(messages.len(), kept + 1);
+    assert!(
+        messages[..kept]
+            .iter()
+            .all(|message| message.as_str() == "kept")
+    );
+    assert_eq!(messages[kept].as_str(), "replay");
+}
+
+async fn assert_surviving_watch(
+    service: &NativeV2Observability,
+    links: &ReplayHandoff,
+    through: &Cursor,
+    rewind: bool,
+) {
+    let (_, mut watch) = service
+        .watch(RunWatchParams {
+            run_id: links.root.clone(),
+            part_id: None,
+            from_cursor: None,
+        })
+        .await
+        .assert_value();
+    let first = watch.read_available().await.assert_value();
+    assert!(!first.is_empty());
+    assert!(
+        first
+            .iter()
+            .all(|event| !matches!(event.status, RunStatus::Finished { .. }))
+    );
+    let mut suspended = first
+        .iter()
+        .any(|event| matches!(event.status, RunStatus::Suspended { .. }));
+    let mut finished = Vec::new();
+    loop {
+        if watch.run_id == links.root {
+            assert!(
+                cursor_sequence(&watch.scanned_through).assert_value()
+                    <= cursor_sequence(through).assert_value()
+            );
+        }
+        let event = tokio::time::timeout(Duration::from_secs(2), watch.recv())
+            .await
+            .expect("logical watch must advance across a handoff")
+            .assert_value();
+        let Some(event) = event else { break };
+        assert_eq!(event.run_id, links.root);
+        suspended |= matches!(event.status, RunStatus::Suspended { .. });
+        if matches!(event.status, RunStatus::Finished { .. }) {
+            finished.push(event.part_id);
+        }
+    }
+    assert_eq!(finished, vec![links.child.clone()]);
+    assert_eq!(suspended, !rewind);
+}
+
+#[tokio::test]
+async fn logical_subscriptions_replay_only_surviving_ranges_and_drain_suspended_predecessors() {
+    for (rewind, kept) in [(true, 1), (true, MAX_REPLAY_EVENTS + 3), (false, 2)] {
+        let (service, links, through) = surviving_replay(rewind, kept).await;
+        assert_surviving_logs(&service, links.root.clone(), &through, kept).await;
+        assert_surviving_watch(&service, &links, &through, rewind).await;
+        let (_, mut reconnect) = service
+            .logs(RunLogsParams {
+                run_id: links.root.clone(),
+                part_id: None,
+                from_cursor: Some(lineage::part_cursor(&links.root, &through)),
+                execution: None,
+            })
+            .await
+            .assert_value();
+        let next = tokio::time::timeout(Duration::from_secs(2), reconnect.recv())
+            .await
+            .expect("reconnecting at the surviving boundary must reach replay")
+            .assert_value()
+            .assert_value();
+        assert_eq!(next.part_id, links.child);
+        assert_eq!(next.record.message.as_str(), "replay");
+        if rewind {
+            assert!(matches!(
+                service
+                    .logs(RunLogsParams {
+                        run_id: links.root.clone(),
+                        part_id: None,
+                        from_cursor: Some(lineage::part_cursor(
+                            &links.root,
+                            &cursor_for(kept as u64 + 2)
+                        )),
+                        execution: None,
+                    })
+                    .await,
+                Err(NativeV2ObservationError::Ledger(
+                    RunLedgerError::InvalidCursor
+                ))
+            ));
+        }
+    }
+}
+
+#[tokio::test]
+async fn logical_watch_usage_includes_discarded_suffixes_and_skipped_parts_on_reconnect() {
+    let (ledger, root) = ledger_run("usage-root").await;
+    let middle = RunId::new("usage-middle");
+    let child = RunId::new("usage-child");
+    let usage = |tokens| RunEvent::RunTokenUsageObserved {
+        usage: Some(TokenUsageDelta {
+            input_tokens: TokenCount::new(tokens).assert_value(),
+            output_tokens: Default::default(),
+            cache_read_input_tokens: None,
+            cache_creation_input_tokens: None,
+        }),
+    };
+    let terminal = || RunEvent::Terminal {
+        result: TerminalResult::Succeeded {
+            output: Value::Null,
+        },
+    };
+    ledger
+        .append(&root, vec![RunEvent::RunStarted, usage(10), terminal()])
+        .await
+        .assert_value();
+    for (part, predecessor, tokens) in [(&middle, &root, 3), (&child, &middle, 2)] {
+        ledger
+            .create_or_get(CreateRun {
+                run_id: part.clone(),
+                submission_key: IdempotencyKey::new(part.as_str()).assert_value(),
+                submission_digest: Sha256Digest::new("b".repeat(64)).assert_value(),
+                admitted: admitted_run(),
+            })
+            .await
+            .assert_value();
+        ledger.append(part, vec![serde_json::from_value(serde_json::json!({
+            "kind": "vector", "vector": {
+                "id": "rewind", "runId": part, "createdAt": 1000, "kind": "continuation",
+                "resumedFrom": predecessor, "historyThrough": lineage::part_cursor(&root, &cursor_for(1)),
+            }
+        })).assert_value(), RunEvent::RunStarted, usage(tokens), terminal()]).await.assert_value();
+    }
+    let service =
+        NativeV2Observability::new(ledger).with_workspace_recovery(Arc::new(ReplayHandoff {
+            root: root.clone(),
+            middle: Some(middle),
+            child: child.clone(),
+        }));
+    for after in [
+        None,
+        Some(lineage::part_cursor(&root, &cursor_for(1))),
+        Some(lineage::part_cursor(&child, &cursor_for(0))),
+        Some(lineage::part_cursor(&child, &cursor_for(3))),
+    ] {
+        let (_, mut stream) = service
+            .watch(RunWatchParams {
+                run_id: root.clone(),
+                part_id: None,
+                from_cursor: after,
+            })
+            .await
+            .assert_value();
+        let mut finished = 0;
+        while let Some(event) = tokio::time::timeout(Duration::from_secs(2), stream.recv())
+            .await
+            .expect("rewound watch must reach the current terminal")
+            .assert_value()
+        {
+            if let RunStatus::Finished { metadata, .. } = event.status {
+                finished += 1;
+                assert_eq!(event.part_id, child);
+                assert_eq!(metadata.token_usage.assert_value().input_tokens.get(), 15);
+            }
+        }
+        assert_eq!(finished, 1);
+    }
+}

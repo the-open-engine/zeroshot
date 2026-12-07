@@ -66,6 +66,7 @@ async fn typed_client_lists_and_resumes_using_the_returned_checkpoint_identity()
     assert_eq!(checkpoint.node.as_str(), "write");
     let successor = client
         .run_resume(RunResumeParams {
+            discard_workspace_changes: None,
             runtime: None,
             part_id: result.run_id.clone(),
             run_id: result.run_id,

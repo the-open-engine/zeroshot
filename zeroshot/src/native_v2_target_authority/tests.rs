@@ -360,6 +360,25 @@ fn request() -> TargetRunRequest {
 }
 
 #[tokio::test]
+async fn target_without_issue_records_refuses_before_allocating_a_controller() {
+    let factory = Arc::new(FakeFactory::default());
+    let authority = NativeV2TargetAuthority::new(factory.clone());
+    let mut request = request();
+    request.submission.runtime.nodes_mut().insert(
+        openengine_cluster_protocol::NodeName::new("publish").assert_value(),
+        serde_json::from_value(json!({"kind":"issue_delivery"})).assert_value(),
+    );
+    let error = authority.submit(request).await.unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("cannot retain issue delivery records")
+    );
+    assert_eq!(factory.controllers.load(Ordering::SeqCst), 0);
+    assert_eq!(factory.submissions.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
 async fn concurrent_target_submissions_share_one_host_turn() {
     let factory = Arc::new(FakeFactory::default());
     let authority = Arc::new(NativeV2TargetAuthority::new(factory.clone()));
@@ -646,6 +665,7 @@ async fn target_oecp_routes_workspace_recovery_methods_to_the_controller() {
             .expect_err("unsupported checkpoint query must be rejected"),
         client
             .run_resume(RunResumeParams {
+                discard_workspace_changes: None,
                 runtime: None,
                 part_id: run_id(),
                 run_id: run_id(),
@@ -674,6 +694,7 @@ async fn target_oecp_routes_workspace_recovery_methods_to_the_controller() {
     for from in [None, Some(RunResumeFrom::Restart {})] {
         let error = client
             .run_resume(RunResumeParams {
+                discard_workspace_changes: None,
                 runtime: None,
                 part_id: run_id(),
                 run_id: run_id(),
@@ -701,6 +722,7 @@ async fn target_oecp_routes_workspace_recovery_methods_to_the_controller() {
 
     for params in [
         RunResumeParams {
+            discard_workspace_changes: None,
             runtime: None,
             part_id: RunId::new("not-a-run-id"),
             run_id: RunId::new("not-a-run-id"),
@@ -714,6 +736,7 @@ async fn target_oecp_routes_workspace_recovery_methods_to_the_controller() {
             commit_co_author: None,
         },
         RunResumeParams {
+            discard_workspace_changes: None,
             runtime: None,
             part_id: run_id(),
             run_id: run_id(),
@@ -1057,6 +1080,7 @@ async fn assert_workspace_recovery(endpoint: &str, bearer: Option<&str>, adverti
     let errors = [
         client
             .run_resume(RunResumeParams {
+                discard_workspace_changes: None,
                 runtime: None,
                 part_id: run_id(),
                 run_id: run_id(),

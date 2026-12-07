@@ -10,7 +10,7 @@ use axum::{
     Json, Router,
 };
 use openengine_cluster_protocol::{
-    GraphSpec, RunProfile, RunProfileListRequest, RunProfileName, RunProfileScope,
+    GraphDiagnostic, GraphSpec, RunProfile, RunProfileListRequest, RunProfileName, RunProfileScope,
     RunProfileSelector, RunProfileSetRequest, RuntimePlan,
 };
 use serde::{Deserialize, Serialize};
@@ -82,9 +82,13 @@ fn router(state: UiState, target_history: bool) -> Router {
         .route("/ui/api/setup", post(setup))
         .route("/ui/api/authoring", post(author))
         .route("/ui/api/data", post(data_author))
+        .route("/ui/api/profile-outputs", post(profile_outputs))
         .route("/ui/{*asset}", get(server::asset));
     let router = if target_history {
         router
+            .route("/native-v2/run-timeline", get(runs::list))
+            .route("/native-v2/run-timeline/{id}", get(runs::show))
+            .route("/native-v2/run-timeline/{id}/page", get(runs::history))
             .route(
                 server::TARGET_RUN_HISTORY_LIST_PATH,
                 get(runs::archive_list),
@@ -142,9 +146,9 @@ async fn show(
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct ProfileDocument {
+struct ProfileDocument<R = RuntimePlan> {
     graph: GraphSpec,
-    runtime: RuntimePlan,
+    runtime: R,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -178,9 +182,68 @@ async fn author(
     Ok(Json(workspace::author(decode(bytes)?)?))
 }
 async fn data_author(
+    State(state): State<UiState>,
     bytes: Result<Bytes, axum::extract::rejection::BytesRejection>,
 ) -> Result<Json<Value>, ApiError> {
-    Ok(Json(workspace::data(decode(bytes)?)?))
+    let request: Value = decode(bytes)?;
+    if !workspace::data_needs_profile_results(&request)? {
+        return Ok(Json(workspace::data(request)?));
+    }
+    let document: ProfileDocument<Value> = serde_json::from_value(json!({
+        "graph":request["graph"],"runtime":request["runtime"]
+    }))
+    .map_err(|error| ApiError::invalid(error.to_string()))?;
+    let graph = resolve_profile_graph(&state, document.graph).await?;
+    Ok(Json(workspace::data_with_resolved_profiles(
+        request, &graph,
+    )?))
+}
+
+async fn profile_outputs(
+    State(state): State<UiState>,
+    bytes: Result<Bytes, axum::extract::rejection::BytesRejection>,
+) -> Result<Json<Value>, ApiError> {
+    let document: ProfileDocument<Value> = decode(bytes)?;
+    let graph = resolve_profile_graph(&state, document.graph).await?;
+    Ok(Json(workspace::profile_outputs(&graph)?))
+}
+
+async fn resolve_profile_graph(state: &UiState, graph: GraphSpec) -> Result<GraphSpec, ApiError> {
+    if !LocalRunProfileStore::has_imports(&graph) {
+        return Ok(graph);
+    }
+    if state.workspace.kind != "local" {
+        return Err(ApiError::invalid(
+            "Saved profile references require a local workspace.".into(),
+        ));
+    }
+    let store = state.store.clone();
+    tokio::task::spawn_blocking(move || store.expand_graph(graph))
+        .await
+        .map_err(|error| ApiError::internal(error.to_string()))?
+        .map_err(|error| ApiError::invalid(error.to_string()))
+}
+
+async fn resolve_profiles(
+    state: &UiState,
+    document: ProfileDocument,
+    name: Option<RunProfileName>,
+) -> Result<(GraphSpec, RuntimePlan), ApiError> {
+    if !LocalRunProfileStore::has_imports(&document.graph) {
+        return Ok((document.graph, document.runtime));
+    }
+    if state.workspace.kind != "local" {
+        return Err(ApiError::invalid(
+            "Saved profile references require a local workspace.".into(),
+        ));
+    }
+    let store = state.store.clone();
+    tokio::task::spawn_blocking(move || {
+        store.expand(document.graph, document.runtime, name.as_ref())
+    })
+    .await
+    .map_err(|error| ApiError::internal(error.to_string()))?
+    .map_err(|error| ApiError::invalid(error.to_string()))
 }
 async fn save(
     State(state): State<UiState>,
@@ -218,7 +281,7 @@ async fn save(
     match result {
         Ok(result) => envelope(result.profile),
         Err(ProfileSaveConflict::Workspace) => Err(workspace_changed()),
-        Err(ProfileSaveConflict::Revision) => Err(ApiError { status: StatusCode::CONFLICT, code:"profile_conflict", message:"This profile changed elsewhere, or the name is already taken. Reload it or save a copy with another name.".into() }),
+        Err(ProfileSaveConflict::Revision) => Err(ApiError { status: StatusCode::CONFLICT, code:"profile_conflict", message:"This profile changed elsewhere, or the name is already taken. Reload it or save a copy with another name.".into(), diagnostics: Vec::new() }),
     }
 }
 fn workspace_changed() -> ApiError {
@@ -226,6 +289,7 @@ fn workspace_changed() -> ApiError {
         status: StatusCode::CONFLICT,
         code: "workspace_changed",
         message: "This workspace changed. Reload before saving. Your draft is unchanged.".into(),
+        diagnostics: Vec::new(),
     }
 }
 fn harness_registry(state: &UiState) -> crate::harnesses::HarnessRegistry {
@@ -242,28 +306,16 @@ async fn admit(
     name: Option<&RunProfileName>,
 ) -> Result<(), ApiError> {
     let registry = harness_registry(state);
-    if !LocalRunProfileStore::has_imports(graph) {
-        return workspace::validate_profile_with_harnesses(graph, runtime, &registry)
-            .await
-            .map_err(Into::into);
-    }
-    if state.workspace.kind != "local" {
-        return Err(ApiError::invalid(
-            "Saved profile references require a local workspace.".into(),
-        ));
-    }
-    let (store, graph, runtime, name) = (
-        state.store.clone(),
-        graph.clone(),
-        runtime.clone(),
+    let (graph, runtime) = resolve_profiles(
+        state,
+        ProfileDocument {
+            graph: graph.clone(),
+            runtime: runtime.clone(),
+        },
         name.cloned(),
-    );
-    let (graph, runtime) =
-        tokio::task::spawn_blocking(move || store.expand(graph, runtime, name.as_ref()))
-            .await
-            .map_err(|error| ApiError::internal(error.to_string()))?
-            .map_err(|error| ApiError::invalid(error.to_string()))?;
-    workspace::validate_profile_with_harnesses(&graph, &runtime, &registry)
+    )
+    .await?;
+    workspace::check_profile_with_harnesses(&graph, &runtime, &registry)
         .await
         .map_err(Into::into)
 }
@@ -299,6 +351,8 @@ struct ApiError {
     status: StatusCode,
     code: &'static str,
     message: String,
+    /// Every problem the graph check found. The message names only the first.
+    diagnostics: Vec<GraphDiagnostic>,
 }
 impl ApiError {
     fn invalid(message: String) -> Self {
@@ -306,6 +360,7 @@ impl ApiError {
             status: StatusCode::UNPROCESSABLE_ENTITY,
             code: "invalid_profile",
             message,
+            diagnostics: Vec::new(),
         }
     }
     fn internal(message: String) -> Self {
@@ -313,6 +368,7 @@ impl ApiError {
             status: StatusCode::INTERNAL_SERVER_ERROR,
             code: "profile_store_error",
             message,
+            diagnostics: Vec::new(),
         }
     }
 }
@@ -322,12 +378,33 @@ impl From<workspace::WorkspaceError> for ApiError {
             status: StatusCode::from_u16(error.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
             code: error.code,
             message: error.message,
+            diagnostics: Vec::new(),
         }
     }
 }
+impl From<workspace::ProfileRejection> for ApiError {
+    fn from(rejection: workspace::ProfileRejection) -> Self {
+        Self {
+            diagnostics: rejection.diagnostics,
+            ..rejection.error.into()
+        }
+    }
+}
+/// The most problems one refusal lists. The rest are counted in `omitted`.
+const LISTED_DIAGNOSTICS: usize = 50;
 impl IntoResponse for ApiError {
-    fn into_response(self) -> Response {
-        problem(self.status, self.code, &self.message)
+    fn into_response(mut self) -> Response {
+        if self.diagnostics.is_empty() {
+            return problem(self.status, self.code, &self.message);
+        }
+        let omitted = self.diagnostics.len().saturating_sub(LISTED_DIAGNOSTICS);
+        self.diagnostics.truncate(LISTED_DIAGNOSTICS);
+        let mut details = json!({"diagnostics": self.diagnostics});
+        if omitted > 0 {
+            details["omitted"] = json!(omitted);
+        }
+        let body = json!({"code": self.code, "message": self.message, "details": details});
+        (self.status, Json(body)).into_response()
     }
 }
 fn problem(status: StatusCode, code: &str, message: &str) -> Response {

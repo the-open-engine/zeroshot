@@ -1,15 +1,27 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { allNodes, children, findNode, pathTo, type Document, type GraphNode } from './domain';
+import {
+  allNodes,
+  children,
+  findNode,
+  pathTo,
+  removeNode,
+  reorder,
+  type Document,
+  type GraphNode,
+} from './domain';
+import { inputSourceLabel } from './node-data';
 import {
   addNext,
   addOutcome,
   appendActivity,
   automaticProtectionTarget,
+  keepDecisionChecks,
   parallelSiblingCandidates,
   wrapActivity,
   wrapParallelActivities,
 } from './workflow-authoring';
+import { analyzeWorkflowOutcomes } from './workflow-outcomes';
 
 const schema = {
   kind: 'record',
@@ -88,7 +100,8 @@ test('Add next inserts directly after the chosen sequence child and preserves al
     findNode(source.graph.root, 'activity')
   );
   assert.deepEqual(next.document.runtime.nodes.activity, source.runtime.nodes.activity);
-  assert.equal(next.document.runtime.nodes[next.name].model, '');
+  // A profile whose agents share one model gives it to the step added next to them.
+  assert.equal(next.document.runtime.nodes[next.name].model, source.runtime.nodes.activity.model);
   assert.deepEqual(source, before);
 });
 
@@ -194,6 +207,42 @@ test('Add outcome appends one guarded branch and never replaces otherwise or pri
 });
 
 for (const kind of ['loop', 'par'] as const) {
+  test(`wrapping a saved profile in ${kind} preserves its connected result`, () => {
+    const call: GraphNode = {
+      kind: 'profile',
+      name: 'call',
+      profile: 'child',
+      writeBindings: [
+        { target: ['feedback'], value: { node: 'call', channel: 'out', path: ['message'] } },
+      ],
+    };
+    const completion = {
+      ...terminal(),
+      output: schema,
+      bindings: [{ target: ['feedback'], value: { source: 'state', path: ['feedback'] } }],
+    };
+    const source = doc(sequence('root', [call, completion]));
+    const before = structuredClone(source);
+    const next = wrapActivity(source, 'call', kind);
+    const wrapper = findNode(next.document.graph.root, next.name)!;
+    assert.deepEqual(wrapper.promotedStatePaths, [['feedback']]);
+    assert.deepEqual(wrapper.state, schema);
+    assert.deepEqual(findNode(next.document.graph.root, 'call'), call);
+    assert.deepEqual(next.document.runtime, source.runtime);
+    assert.equal(
+      inputSourceLabel(
+        {
+          ...next.document,
+          profileOutputs: { call: [{ path: ['message'], type: { kind: 'string' } }] },
+        },
+        findNode(next.document.graph.root, 'done')!,
+        'feedback'
+      ),
+      'call · message'
+    );
+    assert.deepEqual(source, before);
+  });
+
   test(`wrapping an activity in ${kind} preserves identity, runtime and exact exposed paths`, () => {
     const source = doc();
     const activity = findNode(source.graph.root, 'activity')!;
@@ -864,4 +913,303 @@ test('Choice protection refresh respects branch masks and notices router outcome
     decision('custom', verdict('router'))
   );
   assert.equal(automaticProtectionTarget(source, 'choose'), undefined);
+});
+
+const triage = (): GraphNode => ({
+  ...independent('triage'),
+  kind: 'verifier',
+  signals: { kind: ['billing', 'shipping', 'other'] },
+  diagnostic: { kind: 'null' },
+});
+const ticket = (label: string) => ({
+  kind: 'in',
+  value: { name: 'triage', source: 'signal', field: 'kind' },
+  labels: [label],
+});
+const route = (paths: [unknown, string][]): GraphNode => ({
+  kind: 'choice',
+  name: 'route',
+  state: schema,
+  branches: paths.map(([when, name]) => ({ when, node: independent(name) })),
+  otherwise: { kind: 'fail', name: 'unrouted', reason: 'unrouted' },
+  promotedStatePaths: [],
+});
+const not = (guard: unknown) => ({ kind: 'not', guard });
+const all = (...guards: unknown[]) => ({ kind: 'all', guards });
+const checkOf = (document: Document) => findNode(document.graph.root, 'on_error')!.branches[0].when;
+const folded = (document: Document) =>
+  analyzeWorkflowOutcomes(document).policies.map((policy) => [policy.owner, policy.checkpoint]);
+
+test('a new decision path asks for the next outcome of the deciding step that no path asks for yet', () => {
+  let source = doc(sequence('root', [triage(), route([]), terminal()]));
+  const asked = [];
+  for (let path = 0; path < 4; path++) {
+    source = addOutcome(source, 'route', 'step').document;
+    asked.push(findNode(source.graph.root, 'route')!.branches.at(-1).when);
+  }
+  // Three outcomes, then nothing new is left to ask.
+  assert.deepEqual(asked, ['billing', 'shipping', 'other', 'billing'].map(ticket));
+
+  // The first path of an empty decision is added like any other activity.
+  const empty = doc(sequence('root', [triage(), route([]), terminal()]));
+  assert.deepEqual(
+    findNode(appendActivity(empty, 'route', 'step').document.graph.root, 'route')!.branches[0].when,
+    ticket('billing')
+  );
+
+  // The deciding step may sit outside the group that holds the decision.
+  const nested = doc(sequence('root', [triage(), sequence('later', [route([])]), terminal()]));
+  assert.deepEqual(
+    findNode(addOutcome(nested, 'route', 'step').document.graph.root, 'route')!.branches[0].when,
+    ticket('billing')
+  );
+
+  // Nothing decides before this decision: the path keeps the placeholder condition.
+  const undecided = doc(sequence('root', [independent('writer'), route([]), terminal()]));
+  assert.equal(
+    findNode(addOutcome(undecided, 'route', 'step').document.graph.root, 'route')!.branches[0].when
+      .value.source,
+    'error'
+  );
+});
+
+test('the failure check after a decision follows the conditions of the decision', () => {
+  const before = doc(
+    sequence('root', [
+      triage(),
+      route([[ticket('billing'), 'billing_reply']]),
+      decision('on_error', all(ticket('billing'), workerError('billing_reply'))),
+    ])
+  );
+  assert.deepEqual(folded(before), [['route', 'on_error']]);
+
+  // The path's condition changes: the check asks the same question as the path again.
+  const edited = structuredClone(before);
+  findNode(edited.graph.root, 'route')!.branches[0].when = ticket('shipping');
+  const untouched = structuredClone(edited);
+  const kept = keepDecisionChecks(before, edited);
+  assert.deepEqual(checkOf(kept), all(ticket('shipping'), workerError('billing_reply')));
+  assert.deepEqual(folded(kept), [['route', 'on_error']]);
+  assert.deepEqual(edited, untouched);
+
+  // A path the check does not know yet leaves the check as it is: the server adds that path.
+  const added = structuredClone(before);
+  findNode(added.graph.root, 'route')!.branches.push({
+    when: ticket('shipping'),
+    node: independent('shipping_reply'),
+  });
+  assert.equal(keepDecisionChecks(before, added), added);
+
+  // A path whose step moved into a group is still that path, and keeps its failures.
+  const grouped = structuredClone(before);
+  const path = findNode(grouped.graph.root, 'route')!.branches[0];
+  path.node = sequence('billing_path', [path.node, independent('follow_up')]);
+  assert.equal(keepDecisionChecks(before, grouped), grouped);
+  path.when = ticket('shipping');
+  assert.deepEqual(
+    checkOf(keepDecisionChecks(before, grouped)),
+    all(ticket('shipping'), workerError('billing_reply'))
+  );
+
+  // An edit elsewhere costs nothing.
+  const renamed = structuredClone(before);
+  findNode(renamed.graph.root, 'billing_reply')!.instructions = 'Answer the customer.';
+  assert.equal(keepDecisionChecks(before, renamed), renamed);
+});
+
+test('a path that only calls a saved profile has no failure to check, and the check stays the decision’s own', () => {
+  // As the server writes it: one term for the path that holds an agent step, none for the call.
+  const called = (): Document => {
+    const source = doc(
+      sequence('root', [
+        triage(),
+        route([
+          [ticket('billing'), 'billing_call'],
+          [ticket('shipping'), 'shipping_reply'],
+        ]),
+        decision(
+          'on_error',
+          all(not(ticket('billing')), ticket('shipping'), workerError('shipping_reply'))
+        ),
+      ])
+    );
+    findNode(source.graph.root, 'route')!.branches[0].node = {
+      kind: 'profile',
+      name: 'billing_call',
+      profile: 'billing',
+    };
+    return source;
+  };
+  const before = called();
+  assert.deepEqual(folded(before), [['route', 'on_error']]);
+  // Its steps shown in place are the saved profile's, not the decision's: nothing changes.
+  const opened = called();
+  findNode(opened.graph.root, 'billing_call')!.body = sequence('billing_steps', [
+    independent('billing_writer'),
+  ]);
+  assert.deepEqual(folded(opened), [['route', 'on_error']]);
+
+  // Either path's condition changes: the check asks the same questions as the decision again.
+  const edited = structuredClone(before);
+  const paths = findNode(edited.graph.root, 'route')!.branches;
+  paths[0].when = ticket('other');
+  assert.deepEqual(
+    checkOf(keepDecisionChecks(before, edited)),
+    all(not(ticket('other')), ticket('shipping'), workerError('shipping_reply'))
+  );
+  paths[1].when = ticket('billing');
+  const kept = keepDecisionChecks(before, edited);
+  assert.deepEqual(
+    checkOf(kept),
+    all(not(ticket('other')), ticket('billing'), workerError('shipping_reply'))
+  );
+  assert.deepEqual(folded(kept), [['route', 'on_error']]);
+
+  // The call goes: the remaining path is asked first.
+  const alone = keepDecisionChecks(before, removeNode(before, 'route', 'billing_call'));
+  assert.deepEqual(checkOf(alone), all(ticket('shipping'), workerError('shipping_reply')));
+  assert.deepEqual(folded(alone), [['route', 'on_error']]);
+
+  // A term for the call would not be the server's: such a check is not the editor's to fold.
+  const foreign = called();
+  findNode(foreign.graph.root, 'on_error')!.branches[0].when = {
+    kind: 'any',
+    guards: [
+      all(ticket('billing'), workerError('billing_call')),
+      all(not(ticket('billing')), ticket('shipping'), workerError('shipping_reply')),
+    ],
+  };
+  assert.deepEqual(folded(foreign), []);
+});
+
+test('removing or moving a decision path keeps the failure check in step', () => {
+  const before = doc(
+    sequence('root', [
+      triage(),
+      route([
+        [ticket('billing'), 'billing_reply'],
+        [ticket('shipping'), 'shipping_reply'],
+        [ticket('other'), 'other_reply'],
+      ]),
+      decision('on_error', {
+        kind: 'any',
+        guards: [
+          all(ticket('billing'), workerError('billing_reply')),
+          all(not(ticket('billing')), ticket('shipping'), workerError('shipping_reply')),
+          all(
+            not(ticket('billing')),
+            not(ticket('shipping')),
+            ticket('other'),
+            workerError('other_reply')
+          ),
+        ],
+      }),
+    ])
+  );
+  assert.deepEqual(folded(before), [['route', 'on_error']]);
+  const removed = removeNode(before, 'route', 'shipping_reply');
+  assert.deepEqual(folded(removed), []);
+  const kept = keepDecisionChecks(before, removed);
+  assert.deepEqual(checkOf(kept), {
+    kind: 'any',
+    guards: [
+      all(ticket('billing'), workerError('billing_reply')),
+      all(not(ticket('billing')), ticket('other'), workerError('other_reply')),
+    ],
+  });
+  assert.deepEqual(folded(kept), [['route', 'on_error']]);
+
+  // Paths in a new order are asked in that order: the check follows.
+  const moved = reorder(before, 'route', 'other_reply', -2);
+  assert.deepEqual(folded(moved), []);
+  const ordered = keepDecisionChecks(before, moved);
+  assert.deepEqual(checkOf(ordered), {
+    kind: 'any',
+    guards: [
+      all(ticket('other'), workerError('other_reply')),
+      all(not(ticket('other')), ticket('billing'), workerError('billing_reply')),
+      all(
+        not(ticket('other')),
+        not(ticket('billing')),
+        ticket('shipping'),
+        workerError('shipping_reply')
+      ),
+    ],
+  });
+  assert.deepEqual(folded(ordered), [['route', 'on_error']]);
+});
+
+test('a step taken out of a path is taken out of the failure check too', () => {
+  const before = doc(
+    sequence('root', [
+      triage(),
+      route([[ticket('billing'), 'billing_reply']]),
+      decision(
+        'on_error',
+        all(ticket('billing'), {
+          kind: 'any',
+          guards: [workerError('billing_reply'), workerError('follow_up')],
+        })
+      ),
+    ])
+  );
+  const path = findNode(before.graph.root, 'route')!.branches[0];
+  path.node = sequence('billing_path', [path.node, independent('follow_up')]);
+  assert.deepEqual(folded(before), [['route', 'on_error']]);
+
+  const removed = removeNode(before, 'billing_path', 'follow_up');
+  const kept = keepDecisionChecks(before, removed);
+  assert.deepEqual(checkOf(kept), all(ticket('billing'), workerError('billing_reply')));
+  assert.deepEqual(folded(kept), [['route', 'on_error']]);
+
+  // The last step the check tested goes: nothing is left to check, and the check goes too.
+  const unchecked = doc(
+    sequence('root', [
+      triage(),
+      route([[ticket('billing'), 'billing_reply']]),
+      decision('on_error', all(ticket('billing'), workerError('billing_reply'))),
+    ])
+  );
+  const lone = findNode(unchecked.graph.root, 'route')!.branches[0];
+  lone.node = sequence('billing_path', [lone.node, independent('follow_up')]);
+  const emptied = keepDecisionChecks(
+    unchecked,
+    removeNode(unchecked, 'billing_path', 'billing_reply')
+  );
+  assert.equal(findNode(emptied.graph.root, 'on_error'), undefined);
+  assert.deepEqual(
+    emptied.graph.root.children.map((child: GraphNode) => child.name),
+    ['triage', 'route', 'done']
+  );
+
+  // A step put into the path again is the server's to add: nothing here changes.
+  const added = structuredClone(kept);
+  const again = findNode(added.graph.root, 'billing_path')!;
+  again.children.push(independent('follow_up'));
+  assert.equal(keepDecisionChecks(kept, added), added);
+});
+
+test('a check the editor did not write, or one edited in the same change, is left alone', () => {
+  const authored = doc(
+    sequence('root', [
+      triage(),
+      route([[ticket('billing'), 'billing_reply']]),
+      decision('on_error', workerError('triage')),
+    ])
+  );
+  const edited = structuredClone(authored);
+  findNode(edited.graph.root, 'route')!.branches[0].when = ticket('shipping');
+  assert.equal(keepDecisionChecks(authored, edited), edited);
+
+  const before = doc(
+    sequence('root', [
+      triage(),
+      route([[ticket('billing'), 'billing_reply']]),
+      decision('on_error', all(ticket('billing'), workerError('billing_reply'))),
+    ])
+  );
+  const both = structuredClone(before);
+  findNode(both.graph.root, 'route')!.branches[0].when = ticket('shipping');
+  findNode(both.graph.root, 'on_error')!.branches[0].when = workerError('billing_reply');
+  assert.equal(keepDecisionChecks(before, both), both);
 });

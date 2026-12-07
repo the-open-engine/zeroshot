@@ -1,4 +1,4 @@
-import { mergeRunPage, runMenuStatus, searchRunMenu } from './run-menu';
+import { mergeRunPage, runFilter, runMenuStatus, searchRunMenu, type RunFilter } from './run-menu';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, ChevronDown, ChevronRight, RefreshCw, Search } from 'lucide-react';
 import { AppHeader } from './AppHeader';
@@ -125,7 +125,14 @@ function StandaloneRunsContent({ services, bootstrap, viewScope }: StandaloneRun
         setExampleError(message(error));
       }
   }
-  const { matches: filtered, lookupId } = searchRunMenu(runs, query);
+  const { matches, lookupId } = searchRunMenu(runs, query);
+  const [show, setShow] = useState<RunFilter>('all');
+  const counts = {
+    all: matches.length,
+    failed: matches.filter((run) => runFilter(run) === 'failed').length,
+    active: matches.filter((run) => runFilter(run) === 'active').length,
+  };
+  const filtered = show === 'all' ? matches : matches.filter((run) => runFilter(run) === show);
   const latest = runs.find(
     (run) => run.historyAvailable || (run.phase === 'queued' && (run.partCount ?? 1) > 1)
   );
@@ -178,6 +185,19 @@ function StandaloneRunsContent({ services, bootstrap, viewScope }: StandaloneRun
               onChange={(event) => setQuery(event.target.value)}
             />
           </form>
+          {/* A chosen filter stays in view even when a search leaves it nothing to show. */}
+          {(show !== 'all' || ((counts.failed > 0 || counts.active > 0) && counts.all > 1)) && (
+            <div className="run-filter" role="group" aria-label="Show runs">
+              {(['all', 'active', 'failed'] as const)
+                .filter((kind) => kind === 'all' || counts[kind] > 0 || show === kind)
+                .map((kind) => (
+                  <button key={kind} aria-pressed={show === kind} onClick={() => setShow(kind)}>
+                    {kind === 'all' ? 'All' : kind === 'active' ? 'Active' : 'Failed'}
+                    <span>{counts[kind]}</span>
+                  </button>
+                ))}
+            </div>
+          )}
           <div className="run-list">
             {listError && <p className="history-inline-error">{listError}</p>}
             {lookupId ? (
@@ -188,7 +208,15 @@ function StandaloneRunsContent({ services, bootstrap, viewScope }: StandaloneRun
               !loadingList &&
               !listError &&
               !filtered.length && (
-                <p className="run-empty">{query ? 'No matching runs' : 'No runs yet'}</p>
+                <p className="run-empty">
+                  {query
+                    ? 'No matching runs'
+                    : show === 'active'
+                      ? 'No active runs'
+                      : show === 'failed'
+                        ? 'No failed runs'
+                        : 'No runs yet'}
+                </p>
               )
             )}
             {filtered.map((item) => (
@@ -244,7 +272,7 @@ function StandaloneRunsContent({ services, bootstrap, viewScope }: StandaloneRun
           }
           source={source}
           onOpenRun={(run) => {
-            if (selection && (run.runId === selection.id || run.parts?.includes(selection.id))) {
+            if (selection) {
               const link = runLink(run.runId, selection.example);
               if (window.location.hash !== link) {
                 window.history.replaceState(null, '', link);

@@ -41,6 +41,8 @@ pub const RUN_LAUNCH_NAMES_KIND: &str = "openengine.run-launch-names/v1";
 /// Exact opt-in to launch-name fields on a v1 history definition response.
 pub const RUN_LAUNCH_NAMES_HEADER: &str = "x-zeroshot-run-launch-names";
 pub const RUN_HISTORY_KIND: &str = "zeroshot.run-history/v1";
+pub const RUN_HISTORY_TIMELINE_KIND: &str = "zeroshot.run-history-timeline/v1";
+pub const WORKSPACE_PRESERVATION_KIND: &str = "openengine.workspace-preservation/v1";
 pub const CONNECTIONS_KIND: &str = "zeroshot.connections/v1";
 pub const STATIC_CONNECTION_KIND: &str = "static";
 /// A GitHub App installation whose repository-scoped token is minted by the hosted target.
@@ -626,6 +628,15 @@ pub struct TargetDecisionModelsDiscovery {
     pub kind: String,
 }
 
+pub const ISSUE_REFERENCES_KIND: &str = "openengine.issue-references/v1";
+
+/// Delivery links an issue named by URL in `issueNumber`: GitHub, Jira Cloud or Linear.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TargetIssueReferencesDiscovery {
+    pub kind: String,
+}
+
 pub const SAVED_PROFILE_IMPORTS_KIND: &str = "openengine.saved-profile-imports/v1";
 
 /// Host-owned snapshot expansion through the existing saved-profile run operation.
@@ -708,10 +719,17 @@ pub struct TargetGitTransportDiscovery {
     pub kind: String,
 }
 
+pub const ISSUE_DELIVERY_KIND: &str = "openengine.issue-delivery/v1";
 pub const COMMENT_DELIVERY_KIND: &str = "openengine.comment-delivery/v1";
 pub const TASK_RESOLUTION_KIND: &str = "openengine.task-resolution/v1";
 
 /// Frozen marker; routes and future capability details belong in separate extensions.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TargetIssueDeliveryDiscovery {
+    pub kind: String,
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct TargetCommentDeliveryDiscovery {
@@ -735,6 +753,10 @@ pub struct TargetRunLaunchNamesDiscovery {
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default, rename_all = "snake_case")]
 pub struct TargetDiscoveryExtensions {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workspace_preservation: Option<TargetWorkspaceRecoveryDiscovery>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run_history_timeline: Option<TargetRunHistoryDiscovery>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub run_launch_names: Option<TargetRunLaunchNamesDiscovery>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -796,9 +818,13 @@ pub struct TargetDiscoveryExtensions {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub decision_models: Option<TargetDecisionModelsDiscovery>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub issue_references: Option<TargetIssueReferencesDiscovery>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub git_transport: Option<TargetGitTransportDiscovery>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub comment_delivery: Option<TargetCommentDeliveryDiscovery>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub issue_delivery: Option<TargetIssueDeliveryDiscovery>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub task_resolution: Option<TargetTaskResolutionDiscovery>,
 }
@@ -830,11 +856,17 @@ impl TargetDiscoveryExtensions {
             && self.files.is_none()
             && self.api_key.is_none()
             && self.hosted_runs.is_none()
-            && self.run_history.is_none()
+            && self.history_extensions_empty()
             && self.stacks.is_none()
             && self.connections.is_none()
             && self.run_profiles.is_none()
             && self.controller_extensions_empty()
+    }
+
+    const fn history_extensions_empty(&self) -> bool {
+        self.run_history.is_none()
+            && self.run_history_timeline.is_none()
+            && self.workspace_preservation.is_none()
     }
 
     const fn controller_extensions_empty(&self) -> bool {
@@ -857,8 +889,10 @@ impl TargetDiscoveryExtensions {
             && self.runtime_harnesses.is_none()
             && self.run_size_catalog.is_none()
             && self.decision_models.is_none()
+            && self.issue_references.is_none()
             && self.run_workspaces.is_none()
             && self.git_transport.is_none()
+            && self.issue_delivery.is_none()
             && self.comment_delivery.is_none()
             && self.task_resolution.is_none()
     }
@@ -901,6 +935,23 @@ impl TargetDiscoveryDocument {
     pub fn with_decision_models(mut self) -> Self {
         self.extensions.decision_models = Some(TargetDecisionModelsDiscovery {
             kind: DECISION_MODELS_KIND.to_owned(),
+        });
+        self
+    }
+
+    /// Advertises issue URLs in delivery `issueNumber`.
+    #[must_use]
+    pub fn with_issue_references(mut self) -> Self {
+        self.extensions.issue_references = Some(TargetIssueReferencesDiscovery {
+            kind: ISSUE_REFERENCES_KIND.to_owned(),
+        });
+        self
+    }
+
+    #[must_use]
+    pub fn with_issue_delivery(mut self) -> Self {
+        self.extensions.issue_delivery = Some(TargetIssueDeliveryDiscovery {
+            kind: ISSUE_DELIVERY_KIND.into(),
         });
         self
     }
@@ -979,6 +1030,9 @@ impl TargetDiscoveryDocument {
     #[must_use]
     pub fn with_workspace_recovery(mut self) -> Self {
         if !matches!(self.authentication, TargetAuthentication::HostedOauth) {
+            self.extensions.workspace_preservation = Some(TargetWorkspaceRecoveryDiscovery {
+                kind: WORKSPACE_PRESERVATION_KIND.to_owned(),
+            });
             self.extensions.workspace_recovery = Some(TargetWorkspaceRecoveryDiscovery {
                 kind: WORKSPACE_RECOVERY_KIND.to_owned(),
             });

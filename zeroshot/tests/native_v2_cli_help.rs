@@ -32,6 +32,9 @@ const HELP_PATHS: &[&[&str]] = &[
     &["template"],
     &["template", "list"],
     &["template", "show"],
+    &["schema"],
+    &["schema", "graph"],
+    &["schema", "runtime"],
     &["run"],
     &["list"],
     &["status"],
@@ -68,19 +71,44 @@ fn help_subcommand_reaches_every_group_and_operational_command() {
 }
 
 #[test]
+fn schema_help_explains_formats_and_admission_boundary() {
+    let schema = successful_stdout(&["schema", "--help"]);
+    assert_prose(
+        &schema,
+        &[
+            "offline json schema",
+            "output is json in terminals and when redirected",
+            "does not replace admission checks",
+        ],
+    );
+    let graph = successful_stdout(&["schema", "graph", "--help"]);
+    assert_prose(&graph, &["--graph", "does not replace admission checks"]);
+    let runtime = successful_stdout(&["schema", "runtime", "--help"]);
+    assert_prose(
+        &runtime,
+        &[
+            "exact runtime accepted by --runtime-config",
+            "separate from the --uniform-runtime-config format",
+            "does not replace admission checks",
+        ],
+    );
+}
+
+#[test]
 fn recovery_help_distinguishes_restart_from_checkpoint_continuation() {
     let resume = successful_stdout(&["resume", "--help"]);
     assert_prose(
         &resume,
         &[
-            "retained workspace",
-            "checkout as it is now",
-            "newest entry checkpoint",
+            "keeping its public id and current workspace",
+            "newest surviving entry checkpoint",
             "selected node can run again",
-            "--restart",
             "--from-checkpoint",
-            "saved graph boundary",
-            "--discard-workspace-changes",
+            "--restart to begin at the original graph entry",
+            "graph selection keeps the exact current workspace by default",
+            "--discard-workspace-changes to restore the selected checkpoint's files",
+            "original prepared files with --restart",
+            "requests need an answer",
         ],
     );
     let checkpoints = successful_stdout(&["checkpoints", "--help"]);

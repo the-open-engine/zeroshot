@@ -260,6 +260,13 @@ impl TargetControllerFactory for ProductionTargetControllerFactory {
         self.config.workspace_storage.is_none() || self.config.suspension.is_some()
     }
 
+    fn supports_issue_delivery(&self) -> bool {
+        self.config
+            .workspace_storage
+            .as_ref()
+            .is_none_or(|storage| storage.supports_issue_delivery())
+    }
+
     fn supports_comment_delivery(&self) -> bool {
         true
     }
@@ -367,6 +374,10 @@ impl ProductionTargetControllerFactory {
         &self,
         request: &mut TargetRunRequest,
     ) -> Result<(), TargetAuthorityError> {
+        crate::native_v2_target_authority::require_issue_records(
+            request,
+            self.supports_issue_delivery(),
+        )?;
         if request.submission.workspace.is_some()
             && (request.github_token.is_some()
                 || request.git_credentials.is_some()
@@ -620,8 +631,6 @@ fn prepare_contained_submission(
     submission: &mut openengine_cluster_protocol::RunSubmission,
     workspace_checkpoint_opt_out: bool,
 ) -> Result<(), TargetAuthorityError> {
-    crate::native_v2_admission::validate_target_environment(submission.environment.as_ref())
-        .map_err(|error| TargetAuthorityError::invalid(error.to_string()))?;
     validate_contained_runtime(&submission.runtime, workspace_checkpoint_opt_out)?;
     crate::native_v2_admission::validate_workspace_mode(
         submission.workspace.as_ref(),

@@ -39,6 +39,7 @@ struct FakeRun {
     events: Vec<StoredRunEvent>,
     vector_cursors: BTreeMap<openengine_cluster_protocol::VectorId, Cursor>,
     steering_indices: Vec<usize>,
+    continuation: Option<openengine_cluster_protocol::RunVector>,
 }
 
 impl FakeRunLedger {
@@ -101,6 +102,7 @@ impl RunLedger for FakeRunLedger {
                 events: Vec::new(),
                 vector_cursors: BTreeMap::new(),
                 steering_indices: Vec::new(),
+                continuation: None,
             },
         );
         Ok(CreateRunOutcome::Created(stored))
@@ -185,6 +187,15 @@ impl RunLedger for FakeRunLedger {
             .get(id)
             .cloned()
             .ok_or(RunLedgerError::VectorNotFound)
+    }
+
+    async fn owned_continuation(
+        &self,
+        run_id: &RunId,
+    ) -> Result<Option<openengine_cluster_protocol::RunVector>, RunLedgerError> {
+        let state = self.state();
+        let run = state.runs.get(run_id).ok_or(RunLedgerError::RunNotFound)?;
+        Ok(run.continuation.clone())
     }
 
     async fn steering_events(
@@ -282,6 +293,11 @@ fn append_locked(
     }
     // The fake commits only after the whole batch validates, matching the durable adapter.
     for (offset, stored) in stored_events.iter().enumerate() {
+        if run.continuation.is_none() {
+            run.continuation =
+                super::vectors::owned_continuation(&stored.event, &run.stored.snapshot.run_id)
+                    .cloned();
+        }
         if let RunEvent::Vector { vector } = &stored.event {
             if matches!(
                 vector.content,

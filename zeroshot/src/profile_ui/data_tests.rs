@@ -14,6 +14,9 @@ use crate::full_v1_reducer::{
     StructuralOccurrence, HistoryPosition, NodeInstanceId, ExecutionId, TerminalProjection,
 };
 
+#[path = "data_outcome_tests.rs"]
+mod outcome_tests;
+
 fn record(fields: Value) -> Value {
     json!({"kind":"record","fields":fields})
 }

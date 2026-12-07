@@ -39,6 +39,12 @@ pub(crate) fn expand_uniform(
     for (name, delivery) in crate::native_v2_admission::executable_runtime_roles(&graph.root) {
         let binding = if is_wait_node(&graph.root, &name) {
             NodeRuntimeBinding::Request {}
+        } else if is_issue_node(&graph.root, &name) {
+            NodeRuntimeBinding::IssueDelivery {
+                max_issues: 10,
+                destinations: None,
+                connections: DeclaredConnections::empty(),
+            }
         } else if is_comment_node(&graph.root, &name) {
             NodeRuntimeBinding::CommentDelivery {
                 connections: DeclaredConnections::empty(),
@@ -180,4 +186,15 @@ pub(crate) fn replacement_submission(
     };
     crate::native_v2_admission::materialize_delivery_access(&mut submission)?;
     Ok(submission)
+}
+
+fn is_issue_node(root: &openengine_cluster_protocol::GraphNode, name: &NodeName) -> bool {
+    if root.name() == name
+        && let openengine_cluster_protocol::GraphNode::Verifier(node) = root
+    {
+        return node.worker.as_str() == crate::native_v2_issue_delivery::ISSUE_DELIVERY_WORKER_REF;
+    }
+    openengine_cluster_server::graph_verifier::graph_node_children(root)
+        .into_iter()
+        .any(|child| is_issue_node(child, name))
 }

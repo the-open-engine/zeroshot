@@ -139,6 +139,8 @@ fn is_ui_target(target: &str) -> bool {
     path == "/"
         || path == "/ui"
         || path.starts_with("/ui/")
+        || path == "/native-v2/run-timeline"
+        || path.starts_with("/native-v2/run-timeline/")
         || path == "/native-v2/run-history"
         || path.starts_with("/native-v2/run-history/")
 }

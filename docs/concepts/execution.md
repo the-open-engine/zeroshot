@@ -38,8 +38,8 @@ restore an earlier version of your files.
 
 Continue a suspended in-place run with `zeroshot resume RUN_ID`. After failure, use
 `zeroshot resume RUN_ID --restart` to keep the current folder contents; in-place runs have no
-restorable entry checkpoints. Managed runs use the latest-checkpoint recovery default, with
-`--discard-workspace-changes` required before restoring a local managed copy.
+restorable entry checkpoints. Managed runs select the newest surviving checkpoint while keeping current files;
+`--discard-workspace-changes` explicitly restores files too.
 
 Use `--workspace --copy-workspace` to freeze that folder's contents and executable bits into a
 disposable managed copy. Linked worktrees and other external Git administrative pointers are refused; use in-place
@@ -51,9 +51,8 @@ and each folder keeps its name and subtree. Duplicate basenames are refused. Acc
 available when the library changes or disappears.
 
 Named Docker and hosted targets use managed placement and require workspace capability support.
-Startup runs after inputs are installed. Managed checkpoints restore the selected run copy;
-checkpoint-free local restarts rebuild the original pinned inputs when starting at the graph root.
-Successors that retain completed work keep their live files. Successful or explicitly
+Startup runs after inputs are installed. Graph recovery keeps the current managed copy. Explicit discard restores checkpoint files, or
+the original prepared files at root. Successful or explicitly
 stopped managed runs dispose their copy and release input pins; failed and suspended runs retain
 the inputs needed for recovery. Workspace mode uses graph memory and rejects delivery,
 Git source flags and environment context repositories.
@@ -102,6 +101,19 @@ the same dependencies, generated files and services as workers.
 
 Put Git delivery after all writing and review branches have joined. Graph validation rejects
 concurrent delivery alongside another executable node, or inside a map that can have multiple items.
+
+## Separate local runs
+
+A local run in repository mode holds an exclusive lock on its checkout. A second run in that
+checkout is refused while the first is running or waiting in place, even when `--cwd` selects a
+different subfolder. An in-place wait keeps the controller and lock;
+[suspension](../guides/observe-and-control.md#suspend-and-continue) releases the lock after controller
+cleanup.
+
+To run several local runs concurrently, use `--worktree` for each run so each gets a separate
+retained worktree. See [local forge setup](../guides/forge-delivery.md#local-setup) for preparation,
+branch selection and cleanup. With `--workspace`, the workspace is the exact selected folder,
+including a subfolder inside a Git checkout, as described under [File workspaces](#file-workspaces).
 
 ## Run history and cleanup { #durable-run-state }
 

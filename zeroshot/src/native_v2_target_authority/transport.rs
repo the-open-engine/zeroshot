@@ -503,6 +503,7 @@ impl NativeV2TargetServer {
             .with_run_launch_names()
             .with_node_runtime_lanes()
             .with_decision_models()
+            .with_issue_references()
             .with_steering();
         if self.files.is_some() {
             document.extensions.files = Some(openengine_cluster_protocol::TargetFilesDiscovery {
@@ -520,6 +521,9 @@ impl NativeV2TargetServer {
         }
         if self.target.supports_git_transport() {
             document = document.with_git_transport();
+        }
+        if self.target.supports_issue_delivery() {
+            document = document.with_issue_delivery();
         }
         if self.target.supports_comment_delivery() {
             document = document.with_comment_delivery();
@@ -556,6 +560,10 @@ impl NativeV2TargetServer {
             .and_then(crate::profile_ui::UiService::run_history_discovery)
         {
             document = document.with_run_history(capability);
+            document.extensions.run_history_timeline = self
+                .ui
+                .as_ref()
+                .and_then(crate::profile_ui::UiService::run_history_timeline_discovery);
         }
         document
     }

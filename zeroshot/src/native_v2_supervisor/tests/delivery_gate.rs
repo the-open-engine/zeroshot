@@ -56,6 +56,13 @@ async fn admitted_with_delivery() -> AdmittedRun {
 }
 
 async fn admitted_with_git_mode(mode: crate::native_v2_delivery::DeliveryMode) -> AdmittedRun {
+    admitted_with_git_mode_and_issue(mode, false).await
+}
+
+async fn admitted_with_git_mode_and_issue(
+    mode: crate::native_v2_delivery::DeliveryMode,
+    issue: bool,
+) -> AdmittedRun {
     let mut git_node = git_delivery_node();
     git_node["worker"] = json!(mode.worker_ref());
     git_node["output"] = serde_json::to_value(
@@ -64,7 +71,7 @@ async fn admitted_with_git_mode(mode: crate::native_v2_delivery::DeliveryMode) -
     .assert_value();
     git_node["signals"] =
         json!({"delivery": crate::native_v2_delivery::delivery_signal_labels(mode).assert_value()});
-    let graph = full_graph(vec![
+    let mut graph = full_graph(vec![
         json!({
             "kind":"step","name":"worker","worker":"agent.worker@1",
             "instructions":"Implement the requested change.",
@@ -81,7 +88,7 @@ async fn admitted_with_git_mode(mode: crate::native_v2_delivery::DeliveryMode) -
         git_node,
         success_node(),
     ]);
-    let runtime = crate::native_v2_candidate::test_support::codex_runtime(
+    let mut runtime = crate::native_v2_candidate::test_support::codex_runtime(
         run_size("medium"),
         BTreeMap::from([
             (NodeName::new("worker").assert_value(), agent_binding()),
@@ -95,6 +102,31 @@ async fn admitted_with_git_mode(mode: crate::native_v2_delivery::DeliveryMode) -
             (NodeName::new("verify").assert_value(), agent_binding()),
         ]),
     );
+    let mut source = source();
+    let initial_input = if issue {
+        use crate::native_v2_issue_delivery::{
+            issue_input_schema, issue_result_schema, ISSUE_DELIVERY_WORKER_REF,
+        };
+        graph.initial_input =
+            serde_json::from_value(json!({"kind":"record","fields":{}})).assert_value();
+        let openengine_cluster_protocol::GraphNode::Seq(root) = &mut graph.root else {
+            panic!()
+        };
+        root.state = issue_input_schema().assert_value();
+        let mut children = root.children.as_slice().to_vec();
+        children.insert(3,serde_json::from_value(json!({"kind":"verifier","name":"issues","worker":ISSUE_DELIVERY_WORKER_REF,
+            "input":issue_input_schema().assert_value(),"output":issue_result_schema().assert_value(),"signals":{},"diagnostic":{"kind":"null"},"attempts":1,
+            "inputBindings":[{"target":["issues"],"value":{"source":"state","path":["issues"]}}],"writeBindings":[]})).assert_value());
+        root.children = openengine_cluster_protocol::NonEmptyVec::new(children).assert_value();
+        runtime.nodes_mut().insert(
+            NodeName::new("issues").assert_value(),
+            serde_json::from_value(json!({"kind":"issue_delivery"})).assert_value(),
+        );
+        source.remote=Some(serde_json::from_value(json!({"url":"https://github.com/acme/project.git","forge":{"provider":"source.github","repository":"acme/project"}})).assert_value());
+        json!({})
+    } else {
+        Value::Null
+    };
     NativeV2Admission
         .admit_with_policy(
             RunSubmission {
@@ -105,9 +137,9 @@ async fn admitted_with_git_mode(mode: crate::native_v2_delivery::DeliveryMode) -
                 environment: None,
                 title: RunTitle::new("Required delivery gate").assert_value(),
                 graph,
-                initial_input: Value::Null,
+                initial_input,
                 runtime,
-                source: Some(source()),
+                source: Some(source),
                 submission_key: IdempotencyKey::new("required-delivery-gate").assert_value(),
             },
             DeliveryPolicy::Required,
@@ -1036,4 +1068,42 @@ async fn only_git_delivery_can_record_trusted_checkpoint_receipts() {
         assert!(!snapshot.failure_diagnostic);
         handle.completion().await.assert_value();
     }
+}
+
+#[tokio::test]
+async fn issue_after_git_delivery_preserves_the_last_workspace_writer_receipt() {
+    let admitted =
+        admitted_with_git_mode_and_issue(crate::native_v2_delivery::DeliveryMode::Merge, true)
+            .await;
+    let receipt = delivery_receipt();
+    let completed = snapshot(
+        &admitted,
+        [
+            ("worker", worker_outcome()),
+            ("verify", verifier_outcome()),
+            ("deliver", delivery_outcome(receipt.clone())),
+            (
+                "issues",
+                WorkerOutcome::Verifier {
+                    output: json!({"issues":[]}),
+                    signals: BTreeMap::new(),
+                    diagnostic: Value::Null,
+                    artifacts: Vec::new(),
+                },
+            ),
+        ],
+    );
+    let terminal = TerminalResult::Succeeded {
+        output: json!({"delivery":receipt}),
+    };
+    assert_eq!(
+        enforce_delivery_terminal(
+            DeliveryPolicy::Required,
+            &admitted,
+            &completed,
+            terminal.clone()
+        )
+        .assert_value(),
+        terminal
+    );
 }

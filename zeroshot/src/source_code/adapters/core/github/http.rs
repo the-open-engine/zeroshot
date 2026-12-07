@@ -379,7 +379,7 @@ fn build_client(builder: ClientBuilder) -> Result<Client, SourceDeliveryError> {
         .map_err(|_| SourceDeliveryError::Unavailable)
 }
 
-fn api_urls(base: &SourceForgeBaseUrl) -> Result<(Url, Url), SourceDeliveryError> {
+pub(crate) fn api_urls(base: &SourceForgeBaseUrl) -> Result<(Url, Url), SourceDeliveryError> {
     let mut rest = Url::parse(base.as_str()).map_err(|_| SourceDeliveryError::Rejected)?;
     if rest.scheme() != "https" || !bare_root(&rest) {
         return Err(SourceDeliveryError::identity(

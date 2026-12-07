@@ -538,5 +538,6 @@ use diagnostics::*;
 use effects::*;
 use effects_tree::*;
 pub use effects_tree::child_nodes as graph_node_children;
+pub use effects_tree::profile_completion_outputs;
 use effects_writes::*;
 use payload::*;

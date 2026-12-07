@@ -45,6 +45,16 @@ async fn serve_local_ui(fixture: &Fixture) -> (String, tokio::task::JoinHandle<(
     (authority, task)
 }
 
+async fn history_stream(client: &reqwest::Client, origin: &str, id: &RunId) -> reqwest::Response {
+    let response = client
+        .get(format!("{origin}/ui/api/runs/{}/events", id.as_str()))
+        .send()
+        .await
+        .assert_value();
+    assert_eq!(response.status(), StatusCode::OK);
+    response
+}
+
 fn repository_source() -> ResolvedSource {
     ResolvedSource {
         remote: None,
@@ -133,6 +143,49 @@ async fn empty_target_history_does_not_create_storage_or_a_controller() {
     );
     assert_eq!(target.list(None).await.assert_value()["runs"], json!([]));
     assert!(!root.exists());
+}
+
+#[tokio::test]
+async fn target_history_stored_in_a_regular_file_is_unavailable_instead_of_empty() {
+    let root = openengine_cluster_testkit::TemporaryDirectory::for_test("profile-ui-target-file");
+    let state = root.path("state");
+    std::fs::write(&state, b"not a directory").assert_value();
+    let target = NativeRunHistory::target(
+        state,
+        NativeV2Observability::new(Arc::new(crate::v2_run_ledger::fake::FakeRunLedger::new())),
+    );
+    let error = target.list(None).await.err().assert_value();
+    assert_eq!(error.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(error.code, "history_unavailable");
+}
+
+// Only Unix reports a path below a regular file as something other than a missing path.
+#[cfg(unix)]
+#[tokio::test]
+async fn local_history_below_a_regular_file_is_unavailable_instead_of_empty() {
+    let root = openengine_cluster_testkit::TemporaryDirectory::for_test("profile-ui-state-file");
+    let state = root.path("state");
+    std::fs::write(&state, b"not a directory").assert_value();
+    let error = NativeRunHistory::new(state)
+        .list(None)
+        .await
+        .err()
+        .assert_value();
+    assert_eq!(error.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(error.code, "history_unavailable");
+}
+
+// Only Linux file systems accept a directory name that is not valid UTF-8.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_run_directory_whose_name_is_not_text_is_left_out_of_the_list() {
+    use std::os::unix::ffi::OsStrExt;
+    let fixture = Fixture::new().await;
+    let unreadable = std::ffi::OsStr::from_bytes(b"\xff\xfe");
+    std::fs::create_dir(fixture.root.join("runs").join(unreadable)).assert_value();
+    let list = fixture.service.list(None).await.assert_value();
+    assert_eq!(list["runs"].as_array().assert_value().len(), 1);
+    assert_eq!(list["runs"][0]["runId"], json!(fixture.id));
 }
 
 #[tokio::test]

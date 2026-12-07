@@ -200,6 +200,7 @@ pub(super) fn materialize_local_access(
                 }
                 let forge = match binding {
                     NodeRuntimeBinding::GitDelivery { .. } => source_forge(submission),
+                    NodeRuntimeBinding::IssueDelivery { .. } => None,
                     NodeRuntimeBinding::CommentDelivery { .. } => {
                         comment_forge(submission).ok().flatten()
                     }
@@ -298,7 +299,9 @@ fn binding_forge(
     binding: &NodeRuntimeBinding,
 ) -> Result<Option<SourceForgeIdentity>, NativeV2CliError> {
     match binding {
-        NodeRuntimeBinding::GitDelivery { .. } => Ok(source_forge(submission)),
+        NodeRuntimeBinding::GitDelivery { .. } | NodeRuntimeBinding::IssueDelivery { .. } => {
+            Ok(source_forge(submission))
+        }
         NodeRuntimeBinding::CommentDelivery { .. } => comment_forge(submission),
         NodeRuntimeBinding::Agent { .. }
         | NodeRuntimeBinding::Decision { .. }
@@ -336,15 +339,10 @@ fn insert_selection(
 }
 
 fn source_forge(submission: &RunSubmission) -> Option<SourceForgeIdentity> {
-    let source = submission.source.as_ref()?;
-    match &source.remote {
-        Some(remote) => remote.forge.clone(),
-        None => Some(SourceForgeIdentity {
-            provider: openengine_cluster_protocol::SourceForgeProviderId::new(GITHUB).ok()?,
-            repository: source.repository.clone(),
-            base_url: None,
-        }),
-    }
+    submission
+        .source
+        .as_ref()
+        .and_then(crate::source_code_provider::adapters::core::source_forge)
 }
 
 fn comment_forge(

@@ -4,7 +4,7 @@ use crate::source_code_provider::{SourceCodeProviderRegistry, SourceProviderRef,
 
 use super::SourceAdapterContext;
 
-mod forgejo;
+pub(crate) mod forgejo;
 
 pub fn register(
     registry: &mut SourceCodeProviderRegistry,

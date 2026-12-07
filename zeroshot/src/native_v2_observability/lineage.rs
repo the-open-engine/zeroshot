@@ -1,6 +1,7 @@
 //! Public run identity follows the host's committed, reciprocal workspace handoffs.
 //! A preparation row, copied continuation vector or proposed successor on its own
 //! cannot move a waiting run to another part.
+pub(crate) mod vectors;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
 
@@ -33,6 +34,15 @@ impl<'a> StreamSelection<'a> {
             (None, false) => Self::All,
         }
     }
+}
+
+/// Versions up to 17.6.2 continued failed runs and rewinds without recording the accepted
+/// history cut. Recovery needs that exact cut and refuses such a run. Reading history shows each
+/// such part after the whole range of its predecessor, as a plain continuation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum UnrecordedCut {
+    Refuse,
+    Append,
 }
 
 #[derive(Debug)]
@@ -114,6 +124,46 @@ impl RunLineage {
             return Err(RunLedgerError::InvalidCursor);
         }
         Ok((part.clone(), cursor))
+    }
+
+    pub(crate) async fn timeline<E, F, Fut>(
+        &self,
+        unrecorded: UnrecordedCut,
+        read: F,
+    ) -> Result<super::history::timeline::RunHistoryTimeline, LineageError<E>>
+    where
+        F: Fn(RunId) -> Fut,
+        Fut: Future<Output = Result<(Cursor, Option<Cursor>, bool), E>>,
+        E: From<RunLedgerError>,
+    {
+        use super::history::timeline::{RunHistoryTimeline, SurvivingLedgerRange};
+        let (head, _, mut can_append) = read(self.root().clone())
+            .await
+            .map_err(LineageError::Read)?;
+        let mut timeline = RunHistoryTimeline {
+            revision: openengine_cluster_protocol::PositiveInteger::new(1)
+                .expect("one is positive"),
+            ranges: vec![SurvivingLedgerRange {
+                part_id: self.root().clone(),
+                after_cursor: crate::v2_run_ledger::initial_cursor(),
+                through_cursor: head,
+            }],
+        };
+        for part in self.parts.iter().skip(1) {
+            let (head, through, suspended) =
+                read(part.clone()).await.map_err(LineageError::Read)?;
+            if through.is_none() && !can_append && unrecorded == UnrecordedCut::Refuse {
+                return Err(LineageError::Read(
+                    RunLedgerError::InvalidEvent("legacy recovery has no exact history boundary")
+                        .into(),
+                ));
+            }
+            can_append = suspended;
+            timeline
+                .append(part.clone(), head, through.as_ref())
+                .ok_or_else(|| LineageError::Read(RunLedgerError::Corrupt.into()))?;
+        }
+        Ok(timeline)
     }
 
     pub(crate) fn parts(&self) -> &[RunId] {
@@ -217,3 +267,42 @@ pub fn scope_diagnostic_cursors(part: &RunId, status: &mut RunStatus) {
 #[cfg(test)]
 #[path = "lineage_tests.rs"]
 mod tests;
+
+/// Only the continuation authored by this part describes its accepted history cut.
+pub(crate) async fn timeline_part(
+    ledger: &dyn crate::v2_run_ledger::RunLedger,
+    id: RunId,
+    root: &RunId,
+    unrecorded: UnrecordedCut,
+) -> Result<(Cursor, Option<Cursor>, bool), RunLedgerError> {
+    let stored = ledger.get(&id).await?.ok_or(RunLedgerError::RunNotFound)?;
+    let suspended = stored.snapshot.phase == crate::v2_run_ledger::RunPhase::Suspended;
+    let receipt = if &id == root {
+        None
+    } else {
+        ledger.owned_continuation(&id).await?
+    };
+    let cut = match receipt.map(|vector| vector.content) {
+        Some(openengine_cluster_protocol::RunVectorContent::Continuation {
+            history_through,
+            checkpoint_id,
+            ..
+        }) => exact_cut(history_through, checkpoint_id.is_some(), unrecorded)?,
+        Some(_) => return Err(RunLedgerError::Corrupt),
+        None => None,
+    };
+    Ok((stored.snapshot.cursor, cut, suspended))
+}
+
+fn exact_cut(
+    through: Option<Cursor>,
+    checkpoint: bool,
+    unrecorded: UnrecordedCut,
+) -> Result<Option<Cursor>, RunLedgerError> {
+    if checkpoint && through.is_none() && unrecorded == UnrecordedCut::Refuse {
+        return Err(RunLedgerError::InvalidEvent(
+            "legacy rewind has no exact history boundary",
+        ));
+    }
+    Ok(through)
+}

@@ -76,6 +76,7 @@ struct RequestCapabilities<'a> {
     git_transport: bool,
     run_workspaces: bool,
     task_resolution: bool,
+    issue_references: bool,
     request_ask: bool,
     request_wait: bool,
 }
@@ -469,6 +470,10 @@ impl TargetHttpControlAuthority {
                 git_transport: request.requires_git_transport(),
                 run_workspaces: request.submission.workspace.is_some(),
                 task_resolution: false,
+                issue_references: zeroshot_engine::native_v2_admission::carries_issue_url(
+                    &request.submission.graph,
+                    &request.submission.initial_input,
+                ),
                 request_ask: graph_has_worker(
                     &request.submission.graph.root,
                     zeroshot_engine::native_v2_request::ASK_WORKER_REF,
@@ -634,6 +639,11 @@ fn require_request_capabilities(
     if let Some(runtime) = capabilities.runtime {
         require_runtime_capabilities(controller, runtime)?;
     }
+    if capabilities.issue_references && !controller.issue_references {
+        return Err(authority_error(
+            "target cannot link issue URLs yet (openengine.issue-references/v1); run locally, or give issueNumber a GitHub issue number or leave it empty",
+        ));
+    }
     if capabilities.task_resolution && controller.task_resolution.is_none() {
         return Err(authority_error(
             "target does not advertise task resolution (openengine.task-resolution/v1)",
@@ -696,6 +706,17 @@ fn require_runtime_capabilities(
     {
         return Err(authority_error(
             "target does not support decision models (openengine.decision-models/v1)",
+        ));
+    }
+    if runtime.nodes().values().any(|binding| {
+        matches!(
+            binding,
+            openengine_cluster_protocol::NodeRuntimeBinding::IssueDelivery { .. }
+        )
+    }) && !controller.issue_delivery
+    {
+        return Err(authority_error(
+            "target cannot retain issue delivery records (openengine.issue-delivery/v1)",
         ));
     }
     if runtime.nodes().values().any(|binding| {

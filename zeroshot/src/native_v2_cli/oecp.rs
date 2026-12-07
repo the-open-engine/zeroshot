@@ -729,6 +729,25 @@ where
             .map_err(protocol_error)
     }
 
+    async fn resume_workspace_choice(
+        &self,
+        target: Option<&str>,
+        discard: bool,
+        continuation: bool,
+    ) -> Result<Option<bool>, NativeV2CliError> {
+        if self
+            .connector
+            .workspace_preservation(require_named_target(target)?)
+            .await?
+        {
+            return Ok(Some(discard));
+        }
+        if discard || continuation {
+            return Ok(None);
+        }
+        Err(NativeV2CliError::Usage("target cannot preserve the current workspace during recovery; no recovery was submitted".into()))
+    }
+
     async fn hosted_recovery_version(
         &self,
         target: Option<&str>,

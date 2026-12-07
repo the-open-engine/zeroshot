@@ -23,6 +23,25 @@ fn reference_is_created_inside_generated_metadata() {
 }
 
 #[test]
+fn other_issues_are_linked_inside_generated_metadata() {
+    let request = SourceReviewRequest {
+        source_issue: None,
+        issue_link: Some("Fixes ENG-42\n\nIssue: https://linear.app/acme/issue/ENG-42".to_owned()),
+        ..test_review_request()
+    };
+    assert_eq!(
+        pull_request_body(&request).unwrap(),
+        concat!(
+            "<!-- zeroshot-delivery:generated:v1:start -->\n",
+            "Repair the checkout flow.\n\n",
+            "Fixes ENG-42\n\n",
+            "Issue: https://linear.app/acme/issue/ENG-42\n",
+            "<!-- zeroshot-delivery:generated:v1:end -->"
+        )
+    );
+}
+
+#[test]
 fn refresh_replaces_managed_issue_reference_and_preserves_human_text() {
     let original = SourceReviewRequest {
         description: "Old description.".to_owned(),
@@ -101,4 +120,18 @@ fn delivery_marker_is_found_on_an_earlier_comment_page() {
 
     assert!(comments_have_marker(&earlier_page, &marker));
     assert!(!comments_have_marker(&final_page, &marker));
+}
+
+#[test]
+fn only_github_com_resolves_cross_repository_closing_references() {
+    let authority = || GhCliDeliveryAuthority::new(GhCliAuthorityConfig::hosted("/tmp".into()));
+    assert!(authority().links_github_com_issues());
+    for enterprise in ["https://github.example.com", "https://acme.ghe.com"] {
+        let authority = authority()
+            .with_base_url(
+                openengine_cluster_protocol::SourceForgeBaseUrl::new(enterprise).unwrap(),
+            )
+            .unwrap();
+        assert!(!authority.links_github_com_issues(), "{enterprise}");
+    }
 }

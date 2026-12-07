@@ -78,6 +78,7 @@ fn canonical_submission_round_trips_without_changing_graph_spec() {
             | NodeRuntimeBinding::Script { .. }
             | NodeRuntimeBinding::Decision { .. }
             | NodeRuntimeBinding::GitDelivery { .. }
+            | NodeRuntimeBinding::IssueDelivery { .. }
             | NodeRuntimeBinding::CommentDelivery { .. } => None,
         })
         .assert_value_with("worker must be an agent binding");

@@ -329,6 +329,19 @@ pub enum NodeRuntimeBinding {
         #[serde(default, skip_serializing_if = "DeclaredConnections::is_empty")]
         connections: DeclaredConnections,
     },
+    IssueDelivery {
+        #[serde(
+            default = "default_max_issues",
+            rename = "maxIssues",
+            deserialize_with = "deserialize_max_issues"
+        )]
+        #[schemars(range(min = 1, max = 1000))]
+        max_issues: u16,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        destinations: Option<Vec<String>>,
+        #[serde(default, skip_serializing_if = "DeclaredConnections::is_empty")]
+        connections: DeclaredConnections,
+    },
     GitDelivery {
         #[serde(default, skip_serializing_if = "DeclaredConnections::is_empty")]
         connections: DeclaredConnections,
@@ -362,6 +375,7 @@ impl NodeRuntimeBinding {
             | Self::Decision { connections, .. }
             | Self::Script { connections, .. }
             | Self::GitDelivery { connections, .. }
+            | Self::IssueDelivery { connections, .. }
             | Self::CommentDelivery { connections } => connections,
         }
     }
@@ -375,6 +389,7 @@ impl NodeRuntimeBinding {
             | Self::Script { .. }
             | Self::Decision { .. }
             | Self::GitDelivery { .. }
+            | Self::IssueDelivery { .. }
             | Self::CommentDelivery { .. } => None,
         }
     }
@@ -388,6 +403,7 @@ impl NodeRuntimeBinding {
             | Self::Script { .. }
             | Self::Decision { .. }
             | Self::GitDelivery { .. }
+            | Self::IssueDelivery { .. }
             | Self::CommentDelivery { .. } => None,
         }
     }
@@ -568,3 +584,15 @@ where
 #[cfg(test)]
 #[path = "runtime/tests.rs"]
 mod tests;
+
+fn default_max_issues() -> u16 {
+    10
+}
+fn deserialize_max_issues<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<u16, D::Error> {
+    let value = u16::deserialize(decoder)?;
+    if (1..=1000).contains(&value) {
+        Ok(value)
+    } else {
+        Err(serde::de::Error::custom("maxIssues must be 1..=1000"))
+    }
+}

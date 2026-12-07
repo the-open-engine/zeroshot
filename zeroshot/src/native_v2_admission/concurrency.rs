@@ -30,6 +30,12 @@ fn possible_writers(node: &GraphNode) -> Result<PossibleWriters<'_>, NativeV2Adm
             writer: Some(&step.name),
             delivery: None,
         }),
+        GraphNode::Verifier(verifier)
+            if verifier.worker.as_str()
+                == crate::native_v2_issue_delivery::ISSUE_DELIVERY_WORKER_REF =>
+        {
+            Ok(PossibleWriters::default())
+        }
         GraphNode::Verifier(verifier) => {
             let delivery = (DeliveryMode::from_worker(&verifier.worker).is_some()
                 || verifier.worker.as_str()

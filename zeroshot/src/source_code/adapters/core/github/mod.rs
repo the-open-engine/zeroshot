@@ -30,6 +30,8 @@ mod access;
 mod api;
 mod comment;
 mod instance;
+pub(crate) use instance::{is_cloud, require_version};
+pub(crate) use http::api_urls;
 pub(crate) use comment::{comment_destination, comment_destination_at, validate_comment_review_scope};
 pub(super) use comment::valid_github_permalink as valid_comment_permalink;
 mod conflict;
@@ -544,6 +546,11 @@ impl SourceDeliveryAuthority for GhCliDeliveryAuthority {
         Some("GH_TOKEN")
     }
 
+    fn links_github_com_issues(&self) -> bool {
+        url::Url::parse(self.base_url.as_str())
+            .is_ok_and(|url| url.host_str() == Some("github.com"))
+    }
+
     async fn observe_delivery(
         &self,
         request: SourceDeliveryRead<'_>,
@@ -815,6 +822,7 @@ pub(super) fn test_review_request() -> SourceReviewRequest {
         title: "fix: repair checkout".to_owned(),
         description: "Repair the checkout flow.".to_owned(),
         source_issue: None,
+        issue_link: None,
     }
 }
 

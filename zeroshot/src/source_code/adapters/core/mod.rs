@@ -437,9 +437,6 @@ pub(crate) fn github_repository_reference_at(
     value: &str,
     base: &openengine_cluster_protocol::SourceForgeBaseUrl,
 ) -> Option<String> {
-    if url::Url::parse(base.as_str()).ok()?.path() != "/" {
-        return None;
-    }
     let normalized = github_ssh_alias(value, base);
     let value = normalized.as_deref().unwrap_or(value);
     let repository = instance::repository_at_remote(value, base)?;
@@ -486,6 +483,21 @@ pub(crate) fn source_remote(source: &ResolvedSource) -> String {
         || format!("https://github.com/{}.git", source.repository.as_str()),
         |remote| remote.url.as_str().to_owned(),
     )
+}
+
+/// The remote's selected forge, or GitHub.com for a legacy source without a remote.
+pub(crate) fn source_forge(
+    source: &ResolvedSource,
+) -> Option<openengine_cluster_protocol::SourceForgeIdentity> {
+    match &source.remote {
+        Some(remote) => remote.forge.clone(),
+        None => Some(openengine_cluster_protocol::SourceForgeIdentity {
+            provider: openengine_cluster_protocol::SourceForgeProviderId::new(GITHUB_PROVIDER_ID)
+                .ok()?,
+            repository: source.repository.clone(),
+            base_url: None,
+        }),
+    }
 }
 
 fn materialization_identity(

@@ -302,8 +302,54 @@ async fn recorded_controller_loss_is_visible_until_a_handoff_commits() {
             .to_string()
             .contains("zeroshot resume")
     );
-    let last = record(&backend, "recovered", Some(&first), Some(finished())).await;
+    let last = record(&backend, "recovered", Some(&first), None).await;
+    let reference = request(last.as_str(), "worker", (1, 1))
+        .invocation
+        .reference;
+    let ledger = SqliteRunLedger::open(backend.paths(&last).assert_value().ledger()).assert_value();
+    ledger
+        .append(
+            &last,
+            vec![
+                serde_json::from_value(json!({
+                    "kind": "vector", "vector": {
+                        "id": "recovery", "runId": last, "createdAt": 1000,
+                        "kind": "continuation", "resumedFrom": first,
+                        "historyThrough": part_cursor(&first, &Cursor::new("v2:5")),
+                    }
+                }))
+                .assert_value(),
+                RunEvent::NodeCompleted {
+                    completion: NodeCompletion {
+                        reference,
+                        outcome: WorkerOutcome::Verified {
+                            output: json!(null),
+                            artifacts: Vec::new(),
+                        },
+                    },
+                },
+                finished(),
+            ],
+        )
+        .await
+        .assert_value();
     link(&backend, &first, &last);
+    let vectors = backend
+        .run_vectors(
+            None,
+            openengine_cluster_protocol::RunVectorsParams {
+                run_id: first.clone(),
+                part_id: None,
+                after: None,
+                limit: None,
+            },
+        )
+        .await
+        .assert_value();
+    assert_eq!(vectors.run_id, first);
+    assert_eq!(vectors.vectors.len(), 1);
+    assert_eq!(vectors.vectors[0].run_id, first);
+    assert_eq!(vectors.vectors[0].part_id, last);
     let mut resumed = backend
         .run_logs(None, logs(&first, None, Some(&tail.cursor)))
         .await
@@ -384,4 +430,72 @@ async fn attach_from_the_root_preserves_the_active_successors_execution_and_outp
     assert!(
         matches!(error, NativeV2CliError::Remote {code, details: Some(details), ..} if code == openengine_cluster_protocol::RUN_CONFLICT && details["currentPartId"] == last.as_str())
     );
+}
+
+async fn record_rewind(backend: &LocalCliBackend, parent: &RunId, through: &Cursor) -> RunId {
+    let part = record(backend, "rewound-usage", Some(parent), None).await;
+    let ledger = SqliteRunLedger::open(backend.paths(&part).assert_value().ledger()).assert_value();
+    let reference = request(part.as_str(), "worker", (1, 1))
+        .invocation
+        .reference;
+    ledger
+        .append(
+            &part,
+            vec![
+                serde_json::from_value(json!({
+                    "kind":"vector", "vector": {"id":"rewind", "runId":part, "createdAt":1000,
+                        "kind":"continuation", "resumedFrom":parent, "historyThrough":through}
+                }))
+                .assert_value(),
+                RunEvent::NodeCompleted {
+                    completion: NodeCompletion {
+                        reference,
+                        outcome: WorkerOutcome::Verified {
+                            output: json!(null),
+                            artifacts: Vec::new(),
+                        },
+                    },
+                },
+                finished(),
+            ],
+        )
+        .await
+        .assert_value();
+    link(backend, parent, &part);
+    part
+}
+
+#[tokio::test]
+async fn logical_watch_usage_retains_skipped_parts_independently_of_reconnect_cursor() {
+    let root = TestDirectory::new("rewound-watch-usage");
+    let backend = contract_backend(root.path());
+    let first = record(&backend, "usage-before-cut", None, Some(finished())).await;
+    let through = part_cursor(&first, &Cursor::new("v2:2"));
+    let middle = record_rewind(&backend, &first, &through).await;
+    let head = record_rewind(&backend, &middle, &through).await;
+    for after in [
+        None,
+        Some(through),
+        Some(part_cursor(&head, &Cursor::new("v2:0"))),
+    ] {
+        let mut stream = backend
+            .run_watch(None, watch(&first, None, after.as_ref()))
+            .await
+            .assert_value();
+        let events = done(&mut stream).await;
+        let final_event = events.last().assert_value();
+        assert_eq!(final_event.part_id, head);
+        let CliRunStatus::Target(RunStatus::Finished { metadata, .. }) = &final_event.status else {
+            panic!("expected current terminal");
+        };
+        assert_eq!(
+            metadata
+                .token_usage
+                .as_ref()
+                .assert_value()
+                .input_tokens
+                .get(),
+            21
+        );
+    }
 }

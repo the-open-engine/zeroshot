@@ -83,6 +83,21 @@ The local editor offers saved profiles when adding a workflow activity. The draf
 selected profile's name, and validation resolves the current saved graph. The source profile
 continues to have its own editor entry. A recorded run shows the resolved nodes in a collapsible
 group labeled with the source profile name.
+The input source picker offers required saved-profile completion paths through host resolution.
+`POST /ui/api/profile-outputs` accepts authored `{graph, runtime}` and returns arrays of
+`{path, type}` entries keyed by caller-visible profile node names. Each path has a complete value
+type; incompatible parent records do not hide independently compatible descendants.
+It uses the same authorized catalog snapshot
+and graph expansion rules as validation. Result discovery does not require a complete caller runtime.
+`POST data` resolves references only when the selected source needs profile results;
+its returned draft keeps references and `writeBindings`, without imported bodies or runtime nodes.
+Incomplete runtime values are preserved; validation and save still require an admitted runtime.
+Common choice results and existing previous-attempt inputs use the same profile result metadata.
+Repeat and Run in parallel preserve a profile's exposed result writes through wrapper promotions.
+`Document.profileOutputs` is transient display metadata and is excluded from saved graph/runtime
+content. Embedding hosts can use `workspace::data_needs_profile_results` to select edits requiring
+their authorized graph expansion, then supply `workspace::{profile_outputs, data_with_resolved_profiles}`;
+supplied client expansions remain invalid.
 
 Local profile lists return readable metadata in `profiles` and malformed entries in optional `problems`,
 with each entry's name, default status and diagnostic. The sidebar shows these problems alongside
@@ -132,19 +147,22 @@ private definition exports; list and page responses stay unchanged.
 The history endpoints are `GET /ui/api/runs`, `GET /ui/api/runs/{id}`,
 `GET /ui/api/runs/{id}/history?after=CURSOR`, and `GET /ui/api/runs/{id}/events?after=CURSOR`.
 These are the local browser BFF routes. A selected target is read server-side through its discovered
-`zeroshot.run-history/v1` list/detail/page templates; target URLs and authorization are not browser
+`zeroshot.run-history-timeline/v1` list/detail/page templates when advertised, with physical
+`zeroshot.run-history/v1` reads for deployed hosts; target URLs and authorization are not browser
 contracts.
 The list shows each confirmed run once, ordered by its original submission. Detail accepts any
-member ID and returns the original `runId`, the live `currentPartId`, and `parts` in execution order.
+authorized member ID and returns the original `runId`, the live `currentPartId`, and surviving
+`parts` in execution order. `requestedRunId` binds an authorized old bookmark to this logical run
+without adding its discarded execution to replay.
 History pages read one part at a time. Pass their opaque `nextCursor` to continue, including after
-an empty page. An event's `runCursor` bookmarks its exact position across parts. The browser
-shows work once, records pauses and resumptions in Steps, and reconstructs each part's graph from
-its own checkpoint. The timeline position selects the runtime shown in the graph inspector.
+an empty page. An event's `runCursor` bookmarks its exact position across parts. Steps and Graph use the same surviving ranges and one logical start. A rewind retains the exact
+checkpoint prefix, removes superseded work across parts and appends replay. Revision changes
+invalidate old pages and asynchronous results, including after reconnect. The timeline position selects the runtime shown in the graph inspector.
 
 Omit `after` to begin. SSE resumes from `Last-Event-ID`, stays open through suspension, and closes
-once the current part's terminal history drains. Add `?partId=ID` to detail, history, or events for
-one part's native cursors, events, and status. These responses include the selected `partId` and
-the logical run and current-part IDs. The standalone viewer uses the root URL throughout live
+once the current part's terminal history drains. Ordinary navigation uses the logical run URL.
+Internal graph scrubbing can read a surviving part's immutable definition to show its runtime.
+The standalone viewer uses the root URL throughout live
 follow. A paused replay keeps its recorded position as new parts arrive.
 
 ## Platform integration

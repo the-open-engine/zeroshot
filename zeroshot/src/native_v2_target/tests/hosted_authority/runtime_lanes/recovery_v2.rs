@@ -14,6 +14,10 @@ fn discovery(origin: &str, kind: Option<&str>) -> Value {
             .unwrap();
     if let Some(kind) = kind {
         wire["extensions"]["hosted_workspace_recovery"]["kind"] = json!(kind);
+        if kind == "openengine.hosted-workspace-recovery/v2" {
+            wire["extensions"]["workspace_preservation"] =
+                json!({"kind":"openengine.workspace-preservation/v1"});
+        }
     } else {
         wire["extensions"]
             .as_object_mut()
@@ -52,7 +56,7 @@ fn receipt() -> String {
 }
 
 #[tokio::test]
-async fn frozen_v1_keeps_legacy_restart_and_refuses_v2_keys_before_status_or_write() {
+async fn frozen_v1_refuses_unavailable_recovery_choices_before_mutation() {
     for key in [false, true] {
         let target = RecordingTarget::spawn(move |request, origin, tokens| match (request.method.as_str(), request.path.as_str()) {
             DISCOVERY => ("200 OK", discovery(origin, Some("openengine.hosted-workspace-recovery/v1")).to_string()),
@@ -85,18 +89,123 @@ async fn frozen_v1_keeps_legacy_restart_and_refuses_v2_keys_before_status_or_wri
                     .all(|r| !r.path.starts_with("/native-v2/runs/"))
             );
         } else {
-            assert_eq!(result.unwrap()["runId"], "logical");
-            let post = requests
-                .iter()
-                .find(|r| r.path.ends_with("/resume"))
-                .unwrap();
-            let body: Value = serde_json::from_str(&post.body).unwrap();
-            assert_eq!(body["partId"], "private-before");
-            assert!(body["successorPartId"].is_string());
-            assert_eq!(body["from"], json!({"kind":"restart"}));
-            assert!(body.get("operationKey").is_none());
+            assert!(
+                result
+                    .unwrap_err()
+                    .contains("cannot preserve the current workspace")
+            );
+            assert!(requests.iter().all(|r| !r.path.ends_with("/resume")));
         }
     }
+}
+
+#[tokio::test]
+async fn v2_without_workspace_preservation_continues_suspensions_and_refuses_failed_runs() {
+    let paused = json!({"phase":"suspended","reason":"command","node":"work","createdAt":1000});
+    let due = json!({"phase":"suspended","reason":"wait","node":"pause","createdAt":1000,"wait":{"dueAt":2000}});
+    let failed =
+        json!({"phase":"finished","terminalResult":{"status":"failed","reason":"worker_failed"}});
+    for (status, continues) in [(paused, true), (due, true), (failed, false)] {
+        // The CLI and the Python bridge, which always supplies a retained operation key.
+        for sdk in [false, true] {
+            let status = status.clone();
+            let target = RecordingTarget::spawn(move |request, origin, tokens| match (request.method.as_str(), request.path.as_str()) {
+                DISCOVERY => {
+                    // A host on an engine older than openengine.workspace-preservation/v1.
+                    let mut wire = discovery(origin, Some("openengine.hosted-workspace-recovery/v2"));
+                    wire["extensions"].as_object_mut().unwrap().remove("workspace_preservation");
+                    ("200 OK", wire.to_string())
+                }
+                ("GET", "/native-v2/runs/logical") => ("200 OK", json!({
+                    "runId":"logical","partId":"private-before","currentPartId":"private-before","title":"Older host", "size":"medium", "atCursor":"v2:1",
+                    "workspaceRecovery":{"recoverable":true},"status":status
+                }).to_string()),
+                ("POST", "/native-v2/runs/logical/resume") => ("200 OK", receipt()),
+                _ => hosted_response(request, origin, tokens, false),
+            }).await;
+            let mut args = vec!["resume", "logical"];
+            if sdk {
+                args.extend(["--api-require-operation-key", "--operation-key", "retained"]);
+            }
+            let result = cli(&target.origin, &args).await;
+            let posts: Vec<Value> = target
+                .stop()
+                .iter()
+                .filter(|r| r.path.ends_with("/resume"))
+                .map(|r| serde_json::from_str(&r.body).unwrap())
+                .collect();
+            if continues {
+                assert_eq!(result.unwrap()["runId"], "logical");
+                assert_eq!(posts.len(), 1);
+                // The unadvertised field is never sent, and status never becomes a pin.
+                for field in ["discardWorkspaceChanges", "from", "partId"] {
+                    assert!(posts[0].get(field).is_none(), "{}", posts[0]);
+                }
+            } else {
+                assert!(
+                    result
+                        .unwrap_err()
+                        .contains("cannot preserve the current workspace")
+                );
+                assert!(posts.is_empty(), "an older host would restore files");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn v2_without_workspace_preservation_never_resends_once_the_run_moved_on() {
+    let phase = Arc::new(Mutex::new("suspended"));
+    let reported = phase.clone();
+    let target = RecordingTarget::spawn(move |request, origin, tokens| match (request.method.as_str(), request.path.as_str()) {
+        DISCOVERY => {
+            let mut wire = discovery(origin, Some("openengine.hosted-workspace-recovery/v2"));
+            wire["extensions"].as_object_mut().unwrap().remove("workspace_preservation");
+            ("200 OK", wire.to_string())
+        }
+        ("GET", "/native-v2/runs/logical") => {
+            let status = match *reported.lock().unwrap() {
+                "suspended" => json!({"phase":"suspended","reason":"command","node":"work","createdAt":1000}),
+                "running" => json!({"phase":"running","activeExecutions":[]}),
+                _ => json!({"phase":"finished","terminalResult":{"status":"failed","reason":"worker_failed"}}),
+            };
+            ("200 OK", json!({
+                "runId":"logical","partId":"private-before","currentPartId":"private-before","title":"Older host", "size":"medium", "atCursor":"v2:1",
+                "workspaceRecovery":{"recoverable":true},"status":status
+            }).to_string())
+        }
+        ("POST", "/native-v2/runs/logical/resume") => ("200 OK", receipt()),
+        _ => hosted_response(request, origin, tokens, false),
+    }).await;
+    let args = ["resume", "logical", "--operation-key", "retained"];
+    assert_eq!(
+        cli(&target.origin, &args).await.unwrap()["runId"],
+        "logical"
+    );
+    // The reply was lost and the accepted continuation is running. The key may also be new, and
+    // an older host would restore files for it if the run failed before the request arrived:
+    // nothing is sent, and the refusal does not claim that nothing was ever submitted.
+    for moved_on in ["running", "failed"] {
+        *phase.lock().unwrap() = moved_on;
+        let refused = cli(&target.origin, &args).await.unwrap_err();
+        assert!(
+            refused.contains("this request was not sent") && refused.contains("read its status"),
+            "{moved_on}: {refused}"
+        );
+        let fresh = cli(&target.origin, &["resume", "logical"])
+            .await
+            .unwrap_err();
+        assert!(
+            fresh.contains("no recovery was submitted"),
+            "{moved_on}: {fresh}"
+        );
+    }
+    let posts = target
+        .stop()
+        .iter()
+        .filter(|r| r.path.ends_with("/resume"))
+        .count();
+    assert_eq!(posts, 1, "only the suspended continuation was sent");
 }
 
 #[tokio::test]
@@ -111,7 +220,7 @@ async fn v2_replay_after_lost_rewind_response_preserves_later_progress_and_stale
         DISCOVERY => ("200 OK", discovery(origin, Some("openengine.hosted-workspace-recovery/v2")).to_string()),
         ("POST", "/native-v2/runs/logical/resume") => {
             let body: Value = serde_json::from_str(&request.body).unwrap();
-            let mut expected = json!({"runId":"logical", "operationKey":body["operationKey"], "from":{"kind":"checkpoint","checkpointId":"C1"}});
+            let mut expected = json!({"discardWorkspaceChanges":false,"runId":"logical", "operationKey":body["operationKey"], "from":{"kind":"checkpoint","checkpointId":"C1"}});
             if body["operationKey"] == "lost-reply" { expected["partId"] = json!("private-before"); }
             assert_eq!(body, expected);
             let key = body["operationKey"].as_str().unwrap().to_owned();
@@ -248,7 +357,7 @@ async fn v2_defaults_answers_optional_pins_and_malformed_receipts_never_downgrad
         assert_eq!(posts[1]["from"], json!({"kind":"restart"}));
         assert_eq!(
             posts[2],
-            json!({"runId":"logical","from":{"kind":"answer","requestId":"question","signals":{"decision":"yes"},"output":{"value":"accepted"}}})
+            json!({"discardWorkspaceChanges":false,"runId":"logical","from":{"kind":"answer","requestId":"question","signals":{"decision":"yes"},"output":{"value":"accepted"}}})
         );
         assert_eq!(posts[3]["partId"], "explicit-pin");
         for body in &posts {

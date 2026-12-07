@@ -61,7 +61,7 @@ use status::outcome_for_status;
 use reconnect::Reconnect;
 
 pub async fn execute_native_v2_cli<B, S, W>(
-    command: NativeV2CliCommand,
+    mut command: NativeV2CliCommand,
     backend: &B,
     signal: &mut S,
     output: &mut W,
@@ -71,7 +71,7 @@ where
     S: DetachSignal,
     W: Write,
 {
-    if let Some(outcome) = try_execute_native_v2_preflight(&command, output).await? {
+    if let Some(outcome) = try_execute_native_v2_preflight(&mut command, output).await? {
         return Ok(outcome);
     }
     let environment = |name: &str| std::env::var_os(name);
@@ -311,15 +311,7 @@ fn prepare_resume_runtime(
     let mut runtime = command
         .runtime
         .as_ref()
-        .map(|source| match source {
-            super::RunRuntime::Exact(path) => submission::read_json("runtime config", path)
-                .map(|runtime| openengine_cluster_protocol::RunResumeRuntime::Exact { runtime }),
-            super::RunRuntime::Uniform(path) => {
-                submission::read_json("uniform runtime config", path).map(|runtime| {
-                    openengine_cluster_protocol::RunResumeRuntime::Uniform { runtime }
-                })
-            }
-        })
+        .map(submission::read_runtime)
         .transpose()?;
     if let Some(runtime) = runtime.as_mut() {
         let placement = if command.run.target.is_some() {
@@ -338,6 +330,15 @@ fn check_suspended_resume(
     suspension: &openengine_cluster_protocol::RunSuspension,
     answering: bool,
 ) -> Result<(), NativeV2CliError> {
+    if matches!(
+        command.from,
+        Some(
+            openengine_cluster_protocol::RunResumeFrom::Restart {}
+                | openengine_cluster_protocol::RunResumeFrom::Checkpoint { .. }
+        )
+    ) {
+        return Ok(());
+    }
     if !answering {
         if matches!(
             suspension,
@@ -350,7 +351,8 @@ fn check_suspended_resume(
         }
         if command.from.is_some() || command.discard_workspace_changes {
             return Err(NativeV2CliError::Usage(
-                "suspended runs accept only default resume".to_owned(),
+                "a suspended run continues with plain resume or rewinds with --restart or --from-checkpoint; --discard-workspace-changes needs a rewind"
+                    .to_owned(),
             ));
         }
     }
@@ -362,6 +364,31 @@ fn check_suspended_resume(
             "wait is due at {}",
             due.get()
         )));
+    }
+    Ok(())
+}
+
+fn safe_workspace_continuation(
+    command: &RunResumeCommand,
+    status: &CliRunStatus,
+    answering: bool,
+) -> bool {
+    answering
+        || (command.from.is_none()
+            && matches!(status, CliRunStatus::Target(RunStatus::Suspended { .. })))
+}
+
+fn validate_root_recovery(
+    command: &RunResumeCommand,
+    choice: Option<bool>,
+) -> Result<(), NativeV2CliError> {
+    if choice.is_none()
+        && matches!(
+            command.from,
+            Some(openengine_cluster_protocol::RunResumeFrom::Restart {})
+        )
+    {
+        return Err(NativeV2CliError::Usage("target does not advertise recovery at the original graph entry; no recovery was submitted".into()));
     }
     Ok(())
 }
@@ -390,9 +417,7 @@ where
         ));
     }
     command.run.part_id = command.run.part_id.or(command.api_observed_part.take());
-    if recovery == Some(openengine_cluster_protocol::HostedRecoveryVersion::V1) {
-        eprintln!("Hosted recovery v1: legacy part restart and checkpoint semantics.");
-    }
+
     let runtime = prepare_resume_runtime(&command)?;
     if let Some(runtime) = &runtime {
         context
@@ -433,6 +458,15 @@ where
         )
     );
     check_resume_status(&command, &status, answering)?;
+    let workspace_choice = context
+        .backend
+        .resume_workspace_choice(
+            command.run.target.as_deref(),
+            command.discard_workspace_changes,
+            safe_workspace_continuation(&command, &status.status, answering),
+        )
+        .await?;
+    validate_root_recovery(&command, workspace_choice)?;
     let root = status.run_id.clone();
     command.run.part_id = Some(status.current_part_id.clone());
     resume_selection::apply_default(&mut command, &status.status, context.backend).await?;
@@ -480,6 +514,7 @@ where
         .run_resume(
             run.target.as_deref(),
             RunResumeParams {
+                discard_workspace_changes: workspace_choice,
                 runtime,
                 successor_run_id: if live_answer {
                     status.current_part_id.clone()
@@ -541,7 +576,17 @@ fn check_resume_status(
     if let CliRunStatus::Target(RunStatus::Suspended { suspension, .. }) = &status.status {
         check_suspended_resume(command, suspension, answering)?;
     }
-    if !status.workspace_recovery.recoverable && !answering {
+    let rewinding = matches!(
+        status.status,
+        CliRunStatus::Target(RunStatus::Suspended { .. })
+    ) && matches!(
+        command.from,
+        Some(
+            openengine_cluster_protocol::RunResumeFrom::Restart {}
+                | openengine_cluster_protocol::RunResumeFrom::Checkpoint { .. }
+        )
+    );
+    if !status.workspace_recovery.recoverable && !answering && !rewinding {
         return Err(NativeV2CliError::Usage(
             "run does not have a recoverable workspace".to_owned(),
         ));

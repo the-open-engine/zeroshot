@@ -22,23 +22,19 @@ fn review_url_input_and_default_comment_delivery_are_unambiguous() {
         command.input,
         RunInput::TaskFrom("https://github.com/acme/project/pull/42".into())
     );
-    for extra in [
-        vec!["--input", "input.json"],
-        vec!["--repository", "acme/project"],
-        vec!["--source-connection", "source"],
-    ] {
-        let mut flags = vec![
-            "run",
-            "--title",
-            "Review",
-            "--target",
-            "platform",
-            "--task-from",
-            "https://github.com/acme/project/issues/42",
-        ];
-        flags.extend(extra);
-        assert!(parse_native_v2_args(args(&flags)).is_err());
-    }
+    let mut flags = vec![
+        "run",
+        "--title",
+        "Review",
+        "--task-from",
+        "https://github.com/acme/project/pull/42",
+        "--template",
+        "issue-review",
+        "--uniform-runtime-config",
+        "runtime.json",
+    ];
+    flags.extend(["--input", "input.json"]);
+    assert!(parse_native_v2_args(args(&flags)).is_err());
     assert!(
         parse_native_v2_args(args(&[
             "template",
@@ -375,4 +371,201 @@ fn pr_templates_require_comment_delivery_for_exact_comparison_preparation() {
                 .is_err()
         );
     }
+}
+
+fn task_from_command(directory: &std::path::Path, url: &str, extra: &[&str]) -> NativeV2CliCommand {
+    let runtime = directory.join("runtime.json");
+    std::fs::write(
+        &runtime,
+        json!({"harness":"codex","provider":"openai","size":"small","model":"opaque-model"})
+            .to_string(),
+    )
+    .assert_value();
+    let mut flags = vec![
+        "run",
+        "--title",
+        "Change",
+        "--target",
+        "platform",
+        "--task-from",
+        url,
+        "--uniform-runtime-config",
+        runtime.to_str().assert_value(),
+        "--detach",
+    ];
+    flags.extend(extra);
+    parse_native_v2_args(args(&flags)).assert_value()
+}
+
+async fn execute_task_from(
+    command: NativeV2CliCommand,
+    backend: &FakeBackend,
+) -> Result<CliOutcome, NativeV2CliError> {
+    let environment = |name: &str| {
+        matches!(name, "OPENAI_API_KEY" | "GH_TOKEN")
+            .then(|| OsString::from("test-only-credential"))
+    };
+    execute_native_v2_cli_with_context(
+        command,
+        &CliExecutionContext::new(backend, &environment),
+        &mut NeverDetach,
+        &mut Vec::new(),
+    )
+    .await
+}
+
+#[test]
+fn task_from_accepts_tracker_issue_urls_in_canonical_form() {
+    for (url, canonical) in [
+        (
+            "https://acme.atlassian.net/jira/software/c/projects/PAY/issues/pay-412",
+            "https://acme.atlassian.net/browse/PAY-412",
+        ),
+        (
+            "https://linear.app/acme/issue/eng-42/add-a-parser",
+            "https://linear.app/acme/issue/ENG-42",
+        ),
+    ] {
+        let directory = tempfile::tempdir().assert_value();
+        let NativeV2CliCommand::Run(run) = task_from_command(
+            directory.path(),
+            url,
+            &["--repository", "acme/api", "--template", "software-change"],
+        ) else {
+            panic!("expected run");
+        };
+        assert_eq!(run.input, RunInput::TaskFrom(canonical.to_owned()));
+    }
+    for (url, expected) in [
+        (
+            "https://jira.acme.com/browse/PAY-412",
+            "Jira custom domains are not supported",
+        ),
+        (
+            "https://gitlab.com/acme/api/-/issues/1",
+            "--task-from requires a GitHub issue",
+        ),
+    ] {
+        let error = parse_native_v2_args(args(&["run", "--title", "x", "--task-from", url]))
+            .assert_error()
+            .to_string();
+        assert!(error.contains(expected), "{error}");
+    }
+}
+
+#[tokio::test]
+async fn github_issue_drives_a_change_under_the_usual_source_rules() {
+    let directory = tempfile::tempdir().assert_value();
+    let command = task_from_command(
+        directory.path(),
+        "https://github.com/acme/project/issues/42",
+        &[
+            "--repository",
+            "acme/web",
+            "--branch",
+            "main",
+            "--revision",
+            "0123456789abcdef0123456789abcdef01234567",
+            "--template",
+            "software-change",
+            "--pr",
+        ],
+    );
+    let backend = FakeBackend::with_review(prepared_review_fixture());
+    assert_eq!(
+        execute_task_from(command, &backend).await.assert_value(),
+        CliOutcome::Detached
+    );
+    let calls = backend.calls();
+    let Call::ResolveReview { request, .. } = &calls[0] else {
+        panic!("expected target task resolution");
+    };
+    assert_eq!(
+        (request.branch.as_ref(), request.revision.as_ref()),
+        (None, None),
+        "change sources follow the usual rules"
+    );
+    let Call::Submit { input, .. } = &calls[1] else {
+        panic!("expected submission");
+    };
+    let url = "https://github.com/acme/project/issues/42";
+    assert_eq!(
+        input,
+        &json!({
+            "task": crate::issue_tracker::read::github_task("Proposal", "Assess this", url).assert_value(),
+            "issueNumber": url,
+        })
+    );
+}
+
+#[tokio::test]
+async fn task_from_refuses_inputs_the_graph_cannot_take() {
+    let directory = tempfile::tempdir().assert_value();
+    for (url, extra, expected) in [
+        (
+            "https://github.com/acme/project/issues/42",
+            vec!["--repository", "acme/web", "--template", "issue-review"],
+            "does not accept source overrides",
+        ),
+        (
+            "https://linear.app/acme/issue/ENG-42",
+            vec!["--template", "issue-review"],
+            "Jira and Linear issues need a graph whose input has `task`",
+        ),
+        (
+            "https://linear.app/acme/issue/ENG-42",
+            vec!["--template", "single-worker", "--repository", "acme/web"],
+            "LINEAR_API_KEY is required",
+        ),
+        (
+            "https://github.com/acme/project/pull/42",
+            vec!["--template", "pr-review", "--source-connection", "source"],
+            "does not accept source overrides",
+        ),
+        (
+            "https://github.com/acme/project/pull/42",
+            vec!["--template", "software-change", "--repository", "acme/web"],
+            "pull requests need a review graph",
+        ),
+    ] {
+        let backend = FakeBackend::with_review(prepared_review_fixture());
+        let error = execute_task_from(task_from_command(directory.path(), url, &extra), &backend)
+            .await
+            .assert_error()
+            .to_string();
+        assert!(error.contains(expected), "{expected:?} not in {error:?}");
+        assert!(backend.calls().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn change_graphs_without_issue_number_take_only_the_task() {
+    let directory = tempfile::tempdir().assert_value();
+    let url = "https://github.com/acme/project/issues/42";
+    let command = task_from_command(
+        directory.path(),
+        url,
+        &[
+            "--repository",
+            "acme/web",
+            "--branch",
+            "main",
+            "--revision",
+            "0123456789abcdef0123456789abcdef01234567",
+            "--template",
+            "single-worker",
+        ],
+    );
+    let backend = FakeBackend::with_review(prepared_review_fixture());
+    assert_eq!(
+        execute_task_from(command, &backend).await.assert_value(),
+        CliOutcome::Detached
+    );
+    let calls = backend.calls();
+    let Call::Submit { input, .. } = &calls[1] else {
+        panic!("expected submission");
+    };
+    let task =
+        crate::issue_tracker::read::github_task("Proposal", "Assess this", url).assert_value();
+    assert_eq!(input, &json!({ "task": task }));
 }

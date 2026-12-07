@@ -398,6 +398,9 @@ pub struct MapNode {
 pub struct ProfileNode {
     pub name: NodeName,
     pub profile: crate::RunProfileName,
+    /// Copy fields of this profile's successful completion result into caller state.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub write_bindings: Vec<WriteBinding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body: Option<Box<GraphNode>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -66,6 +66,7 @@ nav:
       - Work with files and folders: guides/file-workflows.md
       - Review an issue or PR: guides/review.md
       - Review a PR in depth: guides/code-review.md
+      - Work from a Jira or Linear issue: guides/issue-trackers.md
       - GitHub and GitLab delivery: guides/forge-delivery.md
       - Submit a stack: guides/stacks.md
       - Observe and control runs: guides/observe-and-control.md

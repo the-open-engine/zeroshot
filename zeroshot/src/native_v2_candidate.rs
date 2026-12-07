@@ -38,7 +38,7 @@ use crate::native_v2_runner::{
 
 pub(crate) mod decision;
 mod script;
-mod stateless;
+pub(crate) mod stateless;
 mod timing;
 
 #[cfg(test)]
@@ -208,21 +208,19 @@ pub fn build_local_native_v2_candidate_with_github_token(
 pub(crate) fn build_local_owner_native_v2_candidate(
     admitted: &AdmittedRun,
     config: NativeV2CandidateConfig,
-    local_git_environment: BTreeMap<String, String>,
+    trusted: TrustedDeliveryCapabilities,
 ) -> Result<NativeNodeRunner, NativeV2CandidateError> {
     build_candidate(
         admitted,
         config,
         CandidatePlacement::Local(SessionBoundary::Owner),
-        TrustedDeliveryCapabilities {
-            local_git_environment: Some(local_git_environment),
-            ..Default::default()
-        },
+        trusted,
     )
 }
 
 #[derive(Default)]
 pub(crate) struct TrustedDeliveryCapabilities {
+    pub(crate) issues: Option<Arc<crate::native_v2_issue_delivery::IssueDeliveryAdapter>>,
     pub(crate) review_binding_recorder: Option<crate::native_v2_delivery::ReviewBindingRecorder>,
     pub(crate) recovered_review: Option<crate::native_v2_delivery::contract::RecoveredReview>,
     pub(crate) token: Option<Arc<str>>,
@@ -252,6 +250,11 @@ fn build_candidate(
     trusted: TrustedDeliveryCapabilities,
 ) -> Result<NativeNodeRunner, NativeV2CandidateError> {
     validate_config(admitted, &config)?;
+    if crate::native_v2_issue_delivery::has_issues(admitted) != trusted.issues.is_some() {
+        return Err(NativeV2CandidateError::Runner(
+            NodeRunnerError::DriverDetail("host cannot retain issue delivery records".into()),
+        ));
+    }
     let scripts = if admitted
         .runtime
         .nodes()
@@ -346,6 +349,7 @@ fn build_candidate(
             git: delivery,
             comment: comment_delivery,
             scripts,
+            issues: trusted.issues,
         },
         placement,
     )
@@ -450,6 +454,7 @@ fn assemble_runner(
         delivery: deliveries.git,
         comment_delivery: deliveries.comment,
         scripts: deliveries.scripts,
+        issues: deliveries.issues,
         decisions: admitted
             .runtime
             .nodes()
@@ -467,6 +472,7 @@ fn assemble_runner(
 }
 
 struct CandidateBindings {
+    issues: Option<Arc<crate::native_v2_issue_delivery::IssueDeliveryAdapter>>,
     scripts: Option<script::ScriptAdapter>,
     git: Option<Arc<NativeV2DeliveryAdapter>>,
     comment: Option<Arc<NativeV2CommentDeliveryAdapter>>,
@@ -481,6 +487,7 @@ struct CandidateAgents {
 /// Routes only by the admitted closed binding: agent nodes use their effective lane's adapter,
 /// never another lane's, and the graph-visible delivery verifier uses trusted Git delivery.
 struct CandidateNodeLane {
+    issues: Option<Arc<crate::native_v2_issue_delivery::IssueDeliveryAdapter>>,
     scripts: Option<script::ScriptAdapter>,
     decisions: Option<crate::native_v2_candidate::decision::DecisionAdapter>,
     default_lane: RuntimeLane,
@@ -503,6 +510,7 @@ impl CandidateNodeLane {
             | NodeRuntimeBinding::Script { .. }
             | NodeRuntimeBinding::Decision { .. }
             | NodeRuntimeBinding::GitDelivery { .. }
+            | NodeRuntimeBinding::IssueDelivery { .. }
             | NodeRuntimeBinding::CommentDelivery { .. } => Err(NodeRunnerError::Driver),
         }
     }
@@ -589,6 +597,9 @@ impl SessionFactory for CandidateNodeLane {
             NodeRuntimeBinding::Decision { .. } => {
                 open_binding(self.decisions.as_ref(), invocation, environment).await
             }
+            NodeRuntimeBinding::IssueDelivery { .. } => {
+                open_binding(self.issues.as_deref(), invocation, environment).await
+            }
             NodeRuntimeBinding::CommentDelivery { .. } => {
                 open_binding(self.comment_delivery.as_deref(), invocation, environment).await
             }
@@ -636,6 +647,9 @@ impl NodeDriver for CandidateNodeLane {
             }
             NodeRuntimeBinding::Decision { .. } => {
                 run_binding(self.decisions.as_ref(), invocation, control).await
+            }
+            NodeRuntimeBinding::IssueDelivery { .. } => {
+                run_binding(self.issues.as_deref(), invocation, control).await
             }
             NodeRuntimeBinding::CommentDelivery { .. } => {
                 run_binding(self.comment_delivery.as_deref(), invocation, control).await

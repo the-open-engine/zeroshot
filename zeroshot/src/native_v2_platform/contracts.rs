@@ -190,7 +190,16 @@ pub struct CapsuleAllocationRequest<'a> {
     pub preparation: CapsulePreparation,
 }
 
+/// A retained workspace handoff must validate the file choice before changing ownership.
+pub struct RetainedWorkspaceReservation<'a> {
+    pub source_run_id: &'a RunId,
+    pub run_id: &'a RunId,
+    pub selection: &'a crate::native_v2_supervisor::checkpoints::CheckpointRestoreSelection,
+    pub restore_workspace: bool,
+}
+
 pub struct RetainedAllocationRequest<'a> {
+    pub restore_workspace: bool,
     pub preparation: CapsulePreparation,
     pub selection: crate::native_v2_supervisor::checkpoints::CheckpointRestoreSelection,
     pub source_run_id: &'a RunId,
@@ -325,9 +334,7 @@ pub trait CapsuleAllocator: Send + Sync {
     /// This performs the existing ownership handoff without credentials or runtime preparation.
     async fn reserve_retained_workspace(
         &self,
-        _source_run_id: &RunId,
-        _run_id: &RunId,
-        _selection: &crate::native_v2_supervisor::checkpoints::CheckpointRestoreSelection,
+        _request: RetainedWorkspaceReservation<'_>,
     ) -> Result<(), RetainedAllocationUnavailable> {
         Err(CapsuleAllocationUnavailable::Runtime.into())
     }
@@ -368,6 +375,28 @@ pub trait CapsuleAllocator: Send + Sync {
             "delivery recovery storage is unavailable",
         )
         .into())
+    }
+
+    async fn surviving_checkpoints(
+        &self,
+        _timeline: &crate::native_v2_observability::history::timeline::RunHistoryTimeline,
+        params: openengine_cluster_protocol::RunCheckpointsParams,
+    ) -> Result<
+        openengine_cluster_protocol::RunCheckpointsResult,
+        crate::native_v2_supervisor::checkpoints::CheckpointError,
+    > {
+        self.checkpoints(params).await
+    }
+
+    async fn checkpoint_history_through(
+        &self,
+        _run_id: &RunId,
+        _id: &openengine_cluster_protocol::CheckpointId,
+    ) -> Result<
+        openengine_cluster_protocol::Cursor,
+        crate::native_v2_supervisor::checkpoints::CheckpointError,
+    > {
+        Err(std::io::Error::other("exact checkpoint history is unavailable").into())
     }
 
     async fn checkpoints(

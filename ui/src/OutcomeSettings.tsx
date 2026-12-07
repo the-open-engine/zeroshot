@@ -4,7 +4,7 @@ import { useAuthoring } from './AuthoringProvider';
 import { usePendingText } from './pending-edits';
 import { allNodes, findNode, type Document, type GraphNode } from './domain';
 import { analyzeWorkflowOutcomes } from './workflow-outcomes';
-import { typeSummary } from './schema';
+import { fieldNames } from './schema';
 
 export function OutcomeSettings({
   document,
@@ -53,10 +53,18 @@ export function OutcomeSettings({
     }
   }
   return (
-    <section className="run-results" aria-label="Run outputs">
-      <h3>Outputs</h3>
+    <section className="run-results node-data-section" aria-label="Run outputs">
+      <header>
+        <h3>Outputs</h3>
+      </header>
+      <p className="node-data-hint">
+        {completions.length
+          ? 'What the run returns when it finishes. You choose it on the step that ends the run:'
+          : 'What the run returns when it finishes.'}
+      </p>
       {completions.map((completion) => {
         const terminal = findNode(document.graph.root, completion.name)!;
+        const returns = Object.keys(terminal.output?.fields ?? {}).length > 0;
         return (
           <button
             key={completion.name}
@@ -64,8 +72,8 @@ export function OutcomeSettings({
             onClick={() => selectNode(completion.name)}
           >
             <span>
-              {completions.length > 1 ? `${completion.name.replaceAll('_', ' ')} · ` : ''}
-              {typeSummary(terminal.output)}
+              {completion.name.replaceAll('_', ' ')} ·{' '}
+              {returns ? `returns ${fieldNames(terminal.output)}` : 'returns nothing yet'}
             </span>
             <ChevronRight size={14} />
           </button>

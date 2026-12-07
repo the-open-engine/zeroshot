@@ -358,7 +358,7 @@ fn parser_exposes_workspace_recovery_commands() {
         parse_native_v2_args(args(&["resume", "run-7", "--target", "docker"])).assert_value();
     assert!(matches!(
         resume,
-        NativeV2CliCommand::Resume(RunResumeCommand { api_observed_part: None, api_require_operation_key: false, operation_key: None, runtime: None, run: RunSelector { target, run_id, .. }, from: None, api_default: false, discard_workspace_changes: false, forward_github_token: false })
+        NativeV2CliCommand::Resume(RunResumeCommand { api_observed_part: None, api_require_operation_key: false, operation_key: None, runtime: None, run: RunSelector { target, run_id, .. }, from: None, discard_workspace_changes: false, forward_github_token: false })
             if target.as_deref() == Some("docker") && run_id.as_str() == "run-7"
     ));
 
@@ -389,7 +389,7 @@ fn checkpoint_selection_and_bounded_listing_preserve_opaque_ids() {
             runtime: None,
             run: RunSelector { target, run_id, .. },
             from: Some(RunResumeFrom::Checkpoint { checkpoint_id }),
-            api_default: false,
+
             api_observed_part: None,
             api_require_operation_key: false,
             discard_workspace_changes: false,
@@ -397,7 +397,7 @@ fn checkpoint_selection_and_bounded_listing_preserve_opaque_ids() {
         }) if target.as_deref() == Some("docker")
             && run_id.as_str() == "run-7" && checkpoint_id.as_str() == "entry:opaque-2"
     ));
-    // Consent to replace the checkout is local; a named target restores its own retained copy.
+    // File restoration is independent of graph selection on local and named targets.
     let rollback = parse_native_v2_args(args(&[
         "resume",
         "run-7",
@@ -425,7 +425,7 @@ fn checkpoint_selection_and_bounded_listing_preserve_opaque_ids() {
             "--target",
             "docker",
         ]))
-        .is_err()
+        .is_ok()
     );
     let listing = parse_native_v2_args(args(&[
         "checkpoints",
@@ -487,40 +487,6 @@ fn explicit_restart_uses_existing_api_and_conflicts_with_checkpoint_selection() 
         ]))
         .is_ok()
     );
-}
-
-#[test]
-fn sdk_api_default_preserves_omission_and_conflicts_with_cli_selectors() {
-    assert!(
-        parse_native_v2_args(args(&[
-            "resume",
-            "run-7",
-            "--api-observed-part",
-            "observed",
-            "--part",
-            "explicit"
-        ]))
-        .is_err()
-    );
-    let command = parse_native_v2_args(args(&["resume", "run-7", "--api-default"])).assert_value();
-    assert!(matches!(
-        command,
-        NativeV2CliCommand::Resume(RunResumeCommand {
-            operation_key: None,
-            api_default: true,
-            from: None,
-            ..
-        })
-    ));
-    for selector in [
-        &["--restart"][..],
-        &["--from-checkpoint", "entry-1"][..],
-        &["--discard-workspace-changes"][..],
-    ] {
-        let mut values = vec!["resume", "run-7", "--api-default"];
-        values.extend_from_slice(selector);
-        assert!(parse_native_v2_args(args(&values)).is_err());
-    }
 }
 
 #[test]
@@ -1032,10 +998,7 @@ async fn invalid_graph_and_input_fail_before_target_contact() {
     let error = execute_native_v2_cli(command, &backend, &mut NeverDetach, &mut Vec::new())
         .await
         .assert_error();
-    assert!(matches!(
-        error,
-        NativeV2CliError::Json { kind: "graph", .. }
-    ));
+    assert!(matches!(error, NativeV2CliError::Definition(_)));
     assert!(backend.calls().is_empty());
 
     let invalid_input = FixtureFiles::new(graph(), json!({"task":7}));

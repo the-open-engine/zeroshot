@@ -31,6 +31,63 @@ fn done(name: &str) -> Value {
     json!({"kind":"succeed","name":name,"output":{"kind":"null"},"bindings":[]})
 }
 
+#[tokio::test]
+async fn profile_linking_result_bindings_survive_nested_and_repeated_import_qualification() {
+    let input =
+        json!({"kind":"record","fields":{"value":{"type":{"kind":"integer"},"required":true}}});
+    let terminal = |name| {
+        json!({"kind":"succeed","name":name,"output":input,
+        "bindings":[{"target":["value"],"value":{"source":"state","path":["value"]}}]})
+    };
+    let call = |name, profile| {
+        json!({"kind":"profile","name":name,"profile":profile,"writeBindings":[{
+            "target":["value"],"value":{"node":name,"channel":"out","path":["value"]}
+        }]})
+    };
+    let scope = |children| {
+        let mut pair = definition(
+            json!({"kind":"seq","name":"root","state":input,"promotedStatePaths":[],"children":children}),
+        );
+        pair.0.initial_input = serde_json::from_value(input.clone()).assert_value();
+        pair
+    };
+    let catalog = Catalog::from([
+        (
+            RunProfileName::new("leaf").assert_value(),
+            scope(vec![terminal("done")]),
+        ),
+        (
+            RunProfileName::new("middle").assert_value(),
+            scope(vec![call("inner", "leaf"), terminal("done")]),
+        ),
+    ]);
+    let parent = scope(vec![
+        call("first", "middle"),
+        call("second", "middle"),
+        terminal("done"),
+    ]);
+    let graph_only = expand_profile_graph(parent.0.clone(), |name| Ok(catalog.get(name).cloned()))
+        .assert_value();
+    let (graph, runtime) = expand(parent, &catalog).assert_value();
+    assert_eq!(graph_only, graph);
+    for child in graph_node_children(&graph.root).into_iter().take(2) {
+        let GraphNode::Profile(outer) = child else {
+            panic!("expected profile");
+        };
+        assert_eq!(outer.write_bindings[0].value.node, outer.name);
+        let inner = graph_node_children(outer.body.as_deref().assert_value())[0];
+        let GraphNode::Profile(inner) = inner else {
+            panic!("expected nested profile");
+        };
+        assert_eq!(inner.name.as_str(), format!("{}.inner", outer.name));
+        assert_eq!(inner.write_bindings[0].value.node, inner.name);
+    }
+    super::super::NativeV2Admission
+        .validate_profile(&graph, &runtime, super::super::DeliveryPolicy::Optional)
+        .await
+        .assert_value();
+}
+
 fn expand(
     parent: (GraphSpec, RuntimePlan),
     catalog: &Catalog,

@@ -147,7 +147,8 @@ fn protect_with_reason(
             return Ok(());
         };
         let protected = &sequence.children.as_slice()[index];
-        let guard = protected_errors(protected)?;
+        let guard = protected_errors(protected)?
+            .ok_or_else(|| invalid("No executable error source was found."))?;
         let mut children = sequence.children.clone().into_vec();
         let mut suffix = children.split_off(index + 1);
         if suffix.is_empty() {
@@ -319,15 +320,17 @@ fn standard_atoms(guard: &Guard, names: &mut BTreeSet<(NodeName, &'static str)>)
     }
 }
 
-fn protected_errors(node: &GraphNode) -> Result<Guard, ApiError> {
+fn protected_errors(node: &GraphNode) -> Result<Option<Guard>, ApiError> {
     if !matches!(
         node,
         GraphNode::Step(_)
             | GraphNode::Verifier(_)
+            | GraphNode::Seq(_)
             | GraphNode::Par(_)
             | GraphNode::Map(_)
             | GraphNode::Loop(_)
             | GraphNode::Choice(_)
+            | GraphNode::Profile(_)
     ) {
         return Err(invalid(
             "Choose an agent, worker, join-all parallel group, map, or simple loop directly in a sequence.",
@@ -344,24 +347,29 @@ fn protected_errors(node: &GraphNode) -> Result<Guard, ApiError> {
     } else {
         collect_errors(node, false, &mut guards)?;
     }
-    if guards.len() == 1 {
-        return guards
-            .pop()
-            .ok_or_else(|| invalid("No executable error source was found."));
-    }
-    Ok(Guard::Any {
-        guards: non_empty(guards)?,
+    any_errors(guards)
+}
+
+fn any_errors(mut guards: Vec<Guard>) -> Result<Option<Guard>, ApiError> {
+    Ok(match guards.len() {
+        0 => None,
+        1 => guards.pop(),
+        _ => Some(Guard::Any {
+            guards: non_empty(guards)?,
+        }),
     })
 }
 
-fn choice_errors(choice: &ChoiceNode) -> Result<Guard, ApiError> {
+fn choice_errors(choice: &ChoiceNode) -> Result<Option<Guard>, ApiError> {
     let mut prior = Vec::new();
     let mut terms = Vec::new();
     for branch in choice.branches.as_slice() {
         let mut conditions = prior.clone();
         conditions.push(branch.when.clone());
-        if can_continue(&branch.node) {
-            terms.push(choice_branch_errors(&branch.node, conditions)?);
+        if can_continue(&branch.node)
+            && let Some(errors) = choice_branch_errors(&branch.node, conditions)?
+        {
+            terms.push(errors);
         }
         prior.push(Guard::Not {
             guard: Box::new(branch.when.clone()),
@@ -372,34 +380,26 @@ fn choice_errors(choice: &ChoiceNode) -> Result<Guard, ApiError> {
         .as_deref()
         .filter(|node| can_continue(node))
     {
-        terms.push(choice_branch_errors(otherwise, prior)?);
+        if let Some(errors) = choice_branch_errors(otherwise, prior)? {
+            terms.push(errors);
+        }
     }
-    if terms.len() == 1 {
-        return terms
-            .pop()
-            .ok_or_else(|| invalid("No continuing error source was found."));
-    }
-    Ok(Guard::Any {
-        guards: non_empty(terms)?,
-    })
+    any_errors(terms)
 }
 
-fn choice_branch_errors(node: &GraphNode, mut conditions: Vec<Guard>) -> Result<Guard, ApiError> {
+fn choice_branch_errors(
+    node: &GraphNode,
+    mut conditions: Vec<Guard>,
+) -> Result<Option<Guard>, ApiError> {
     let mut errors = Vec::new();
     collect_errors(node, false, &mut errors)?;
-    let errors = if errors.len() == 1 {
-        errors
-            .pop()
-            .ok_or_else(|| invalid("No error source was found."))?
-    } else {
-        Guard::Any {
-            guards: non_empty(errors)?,
-        }
+    let Some(errors) = any_errors(errors)? else {
+        return Ok(None);
     };
     conditions.push(errors);
-    Ok(Guard::All {
+    Ok(Some(Guard::All {
         guards: non_empty(conditions)?,
-    })
+    }))
 }
 
 fn can_continue(node: &GraphNode) -> bool {
@@ -456,6 +456,9 @@ fn retain_authored_loop_exits(guard: &Guard, retained: &mut Vec<Guard>) {
 
 fn collect_errors(node: &GraphNode, mapped: bool, guards: &mut Vec<Guard>) -> Result<(), ApiError> {
     match node {
+        // A profile either returns its definite result or propagates its child terminal.
+        // It exposes no worker error control to the caller.
+        GraphNode::Profile(_) => {}
         GraphNode::Step(_) | GraphNode::Verifier(_) => {
             guards.push(worker_errors(node.name(), mapped)?)
         }

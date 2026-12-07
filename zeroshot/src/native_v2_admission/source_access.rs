@@ -19,17 +19,8 @@ fn source_forge(submission: &RunSubmission) -> Result<SourceForgeIdentity, Nativ
         .source
         .as_ref()
         .ok_or(NativeV2AdmissionError::DeliverySourceRequired)?;
-    if let Some(remote) = &source.remote {
-        return remote
-            .forge
-            .clone()
-            .ok_or_else(|| invalid("forge delivery requires a selected source provider"));
-    }
-    Ok(SourceForgeIdentity {
-        provider: SourceForgeProviderId::new(core::GITHUB_PROVIDER_ID).map_err(invalid)?,
-        repository: source.repository.clone(),
-        base_url: None,
-    })
+    core::source_forge(source)
+        .ok_or_else(|| invalid("forge delivery requires a selected source provider"))
 }
 
 fn comment_forge(
@@ -69,6 +60,7 @@ fn binding_destination(
         | NodeRuntimeBinding::Request {}
         | NodeRuntimeBinding::Script { .. } => Ok(None),
         NodeRuntimeBinding::CommentDelivery { .. } => comment_forge(submission).map(Some),
+        NodeRuntimeBinding::IssueDelivery { .. } => source_forge(submission).map(Some),
         NodeRuntimeBinding::GitDelivery { .. } => {
             if super::delivery_mode(&submission.graph.root)
                 == Some(crate::native_v2_delivery::DeliveryMode::Push)
@@ -135,6 +127,10 @@ pub fn materialize_delivery_access(
         match submission.runtime.nodes_mut().get_mut(&name) {
             Some(
                 NodeRuntimeBinding::GitDelivery {
+                    connections: current,
+                    ..
+                }
+                | NodeRuntimeBinding::IssueDelivery {
                     connections: current,
                     ..
                 }

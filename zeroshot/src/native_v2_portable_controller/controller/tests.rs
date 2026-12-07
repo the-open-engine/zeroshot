@@ -423,7 +423,7 @@ async fn review_git_preparation_requires_the_workspace_lease_before_any_mutation
             assert!(matches!(
                 result,
                 Err(PortableControllerError::Lease(
-                    super::super::ControllerLeaseError::Held
+                    super::super::ControllerLeaseError::WorkspaceHeld { .. }
                 ))
             ));
             assert!(!git.with_extension("calls").exists());

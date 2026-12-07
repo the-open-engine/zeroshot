@@ -24,6 +24,7 @@ Commands:
   connection         Inspect and manage named runtime connections
   profile            Manage reusable graph/runtime profiles
   template           Inspect built-in graph templates
+  schema             Print offline JSON Schema from the installed graph and runtime types
   stack              Validate, submit, and observe hosted stacks of dependent runs
   run                Submit a graph run locally or to a named target
   update             Update this executable and managed agent skills to the newest canonical release
@@ -38,7 +39,7 @@ Commands:
   answer             Answer a suspended request from a JSON file and start its successor
   inbox              Read pending requests or show the request made by one run. Reads never apply expiry
   vectors            Read one page of the run vector record, or show an entry in full
-  resume             Continue or rewind a run using its deployed recovery capability
+  resume             Continue or rewind a run, keeping its public ID and current workspace
   checkpoints        List one page of a run's saved workspace checkpoints as JSON
   export-workspace   Download a retained workspace or selected checkpoint as a tar archive
   discard-workspace  Delete a retained target workspace or a finished local run's checkpoints
@@ -1166,6 +1167,66 @@ Commands:
   help  Print this message or the help of the given subcommand(s)
 ```
 
+### `zeroshot schema`
+
+```text
+Print offline JSON Schema from the installed graph and runtime types.
+
+Output is JSON in terminals and when redirected. No credentials, network access or repository are needed. Structural schema validation does not replace admission checks.
+
+Usage: zeroshot schema <COMMAND>
+
+Commands:
+  graph    Print JSON Schema for the graph accepted by --graph
+  runtime  Print JSON Schema for the exact runtime accepted by --runtime-config
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+#### `zeroshot schema graph`
+
+```text
+Print JSON Schema for the graph accepted by --graph.
+
+Structural schema validation does not replace admission checks.
+
+Usage: zeroshot schema graph
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+#### `zeroshot schema runtime`
+
+```text
+Print JSON Schema for the exact runtime accepted by --runtime-config.
+
+This is separate from the --uniform-runtime-config format. Structural schema validation does not replace admission checks.
+
+Usage: zeroshot schema runtime
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+#### `zeroshot schema help`
+
+```text
+Print this message or the help of the given subcommand(s)
+
+Usage: zeroshot schema help [COMMAND]
+
+Commands:
+  graph    Print JSON Schema for the graph accepted by --graph
+  runtime  Print JSON Schema for the exact runtime accepted by --runtime-config
+  help     Print this message or the help of the given subcommand(s)
+```
+
 ### `zeroshot stack`
 
 ```text
@@ -1383,7 +1444,7 @@ Options:
           Load the graph's initial input from this JSON file
 
       --task-from <URL>
-          Resolve a GitHub issue or pull-request URL into review input before starting
+          Resolve a GitHub issue or pull-request URL, or a Jira Cloud or Linear issue URL, into the graph's initial input before starting
 
       --runtime-config <FILE>
           Load an exact secret-free runtime plan from this JSON file
@@ -1392,9 +1453,9 @@ Options:
           Expand one secret-free agent runtime across every executable graph node
 
       --environment <FILE>
-          Load setup, startup, public variables, and hook connections from JSON.
+          Load setup, startup, teardown, public variables, and hook connections from JSON.
 
-          Local runs on Linux and macOS also accept teardown for orderly cleanup.
+          Teardown runs at the end of each attempt, before startup services stop, in local runs and on Docker targets; Zeroshot Platform refuses it for now.
 
       --no-environment
           Send an empty environment ({}) to bypass the target's configured default
@@ -1530,7 +1591,7 @@ RUNTIME CONFIGURATION
 
     The run-level harness and provider are the default lane. An agent binding may add
     "lane": {"harness": "claude", "provider": "anthropic"} to run that node on another accepted
-    pair; git_delivery and comment_delivery bindings cannot. --uniform-runtime-config applies one lane to every agent
+    pair; git_delivery, comment_delivery and issue_delivery bindings cannot. --uniform-runtime-config applies one lane to every agent
     node. Named targets must advertise per-node lane support (openengine.node-runtime-lanes/v1), and
     targets advertise enabled pairs through openengine.runtime-harnesses/v1. A local run first checks
     that each registered lane's executable is on PATH.
@@ -1557,8 +1618,8 @@ ENVIRONMENT PREPARATION
 
     Setup runs as root before checkout or workspace restore. Startup runs as the non-root
     workspace owner in the checkout before any agent starts. Workers and reviewers share the
-    prepared workspace. Hosted v2 prepared checkpoint/root restoration skips startup. Fresh
-    allocations and legacy recovery retain their hook behavior; startup must tolerate existing files.
+    prepared workspace. Every attempt, including a resumed one, runs setup and startup again;
+    startup must tolerate files an earlier attempt prepared.
 
     Install OS packages in setup, project dependencies in startup, and shared executable tools
     under $ZEROSHOT_TOOLS/bin (already on every hook and agent's PATH). Shell exports last only
@@ -2009,13 +2070,15 @@ Commands:
 ### `zeroshot resume`
 
 ```text
-Continue or rewind a run using its deployed recovery capability.
+Continue or rewind a run, keeping its public ID and current workspace.
 
-Hosted v2 keeps one public run ID and delegates default selection to the server. Select an exact surviving checkpoint with --from-checkpoint, or restore the original prepared graph, inputs and workspace with --restart. Restored prepared bytes skip startup. Generic recovery prints an operation key before writing; use --operation-key with identical arguments after a lost response, even if the head advanced. A new key deliberately starts another operation. Only --part explicitly pins the mutation. V1 identifies its legacy semantics and refuses v2-only keys. Missing capabilities and v2 errors never downgrade.
+A failed run selects its newest surviving entry checkpoint by default. The selected node can run again. Use --from-checkpoint for an earlier surviving entry, or --restart to begin at the original graph entry, including after an answer, resume or rewind. A suspended run's ordinary continuation preserves completed work; waits continue once due and requests need an answer. List surviving entries with `zeroshot checkpoints RUN_ID`.
 
-Local/direct and hosted v1 behavior follows: A suspended run continues at its saved boundary without restoring files. A suspended wait continues after its wait node, from the due time onward. Suspended runs accept no checkpoint selection or --discard-workspace-changes. Every successor takes over the vector record. By default, a failed run selects its newest entry checkpoint. The selected node can run again, even when it completed before the failure. Local restores require --discard-workspace-changes. Use --from-checkpoint to select a specific entry instead. Use --restart to restart where the failed run started, on its retained workspace: a submitted run at the root of its graph, a successor at the boundary it began at, so an answered request stays answered. A local run keeps its checkout as it is now, including files and Git state changed after the failure; a named target restarts on the latest snapshot of its retained copy. List available entries with `zeroshot checkpoints`. Restoring a local checkpoint replaces the checkout and requires --discard-workspace-changes. Files and the index return to the checkpoint; attached HEAD and branch tips are kept. After a local history rewrite, first merge the published head into the run branch to preserve published ancestry, or start a new run on a feature branch based on that head. Older local Git-delivery runs without recorded branch ownership cannot resume; preserve their workspace and start a new run from the intended attached branch or with --worktree. The successor resolves credentials again for its effective runtime and saved environment; make those credentials available.
+Graph selection keeps the exact current workspace by default. Add --discard-workspace-changes to restore the selected checkpoint's files, or the original prepared files with --restart. Local restoration keeps attached HEAD, branch tips and Git configuration. In-place folders cannot restore snapshots. An interrupted file restore must finish before another run starts. Every part runs setup and startup again. Credentials resolve freshly.
 
-Target runs reuse the saved environment definition: setup runs before workspace restore, then startup runs before the graph. Startup must tolerate existing workspace files. Checkpoint continuations and suspended successors restore captured node-instance agent conversations. Missing or unsupported conversations start new with a system log explanation. Restarting a successor restores the conversations it started with; restarting a submitted run, and execution-scoped agents, start new ones. Token usage starts at zero. Services and Docker state are not restored. In-place workspace runs always keep the original folder's current contents and cannot restore file snapshots. Managed local runs with checkpoints disabled restart from their original pinned inputs; suspension continues the current managed copy.
+Named targets must advertise workspace preservation before a failed run's keep request can be submitted; continuing a suspended run needs no advertisement because it restores nothing. Unsupported choices fail before mutation. Hosted v2 recovery prints an operation key before writing; reuse --operation-key with identical arguments after a lost reply. The Python SDK requires a caller-retained operation_key. An explicit --part pins a mutation to its observed head. Failed canonical requests never fall back to another history or file selection.
+
+Checkpoint and suspended continuations restore supported node-instance conversations; unavailable conversations start new with a system log. Root restart starts new conversations. Services and Docker state are not restored. Run usage includes all work across recovery.
 
 Usage: zeroshot resume [OPTIONS] <RUN_ID>
 
@@ -2045,15 +2108,15 @@ Options:
           [possible values: detached, contained]
 
       --from-checkpoint <ID>
-          Restore this checkpoint and continue from its saved graph boundary
+          Continue from this checkpoint's saved graph boundary, keeping current files unless discard is explicit
 
       --restart
-          Restore the original prepared root on hosted v2; use legacy restart behavior elsewhere
+          Begin at the original graph entry, keeping current files unless discard is explicit
 
       --discard-workspace-changes
-          Allow a local checkpoint restore to replace the current checkout.
+          Restore selected checkpoint files, or original prepared files with --restart.
 
-          The checkpoint replaces tracked, staged, untracked, and ignored files and the index. Attached HEAD, branch tips, commits, and Git configuration are kept. Restoring files does not recover published ancestry after a history rewrite. Named targets restore their own retained copy and do not accept this flag.
+          Omission keeps the exact current workspace. Local restoration replaces tracked, staged, untracked and ignored files and the index while keeping attached HEAD and branch tips.
 
       --forward-gh-token
           Send the GH_TOKEN from this shell with the resume.
@@ -2069,7 +2132,7 @@ Options:
 ```text
 List one page of a run's saved workspace checkpoints as JSON.
 
-Each entry restores the workspace and graph state before its named node or outer parallel/map group. Select its checkpointId with `zeroshot resume RUN_ID --from-checkpoint ID`. Local restores also require --discard-workspace-changes and keep attached HEAD and branch tips. When nextAfter is present, pass it as --after to fetch the next page. Local reads exit 0 and include controller.state and controller.observedAt when an unfinished run's controller is unavailable, without changing recorded state.
+Each entry holds the graph state and the workspace as saved before its named node or outer parallel/map group. Select its checkpointId with `zeroshot resume RUN_ID --from-checkpoint ID`. Graph selection keeps current files; add --discard-workspace-changes to restore files too. When nextAfter is present, pass it as --after to fetch the next page. Local reads exit 0 and include controller.state and controller.observedAt when an unfinished run's controller is unavailable, without changing recorded state.
 
 Usage: zeroshot checkpoints [OPTIONS] <RUN_ID>
 
@@ -2175,6 +2238,7 @@ Commands:
   connection         Inspect and manage named runtime connections
   profile            Manage reusable graph/runtime profiles
   template           Inspect built-in graph templates
+  schema             Print offline JSON Schema from the installed graph and runtime types
   stack              Validate, submit, and observe hosted stacks of dependent runs
   run                Submit a graph run locally or to a named target
   update             Update this executable and managed agent skills to the newest canonical release
@@ -2189,7 +2253,7 @@ Commands:
   answer             Answer a suspended request from a JSON file and start its successor
   inbox              Read pending requests or show the request made by one run. Reads never apply expiry
   vectors            Read one page of the run vector record, or show an entry in full
-  resume             Continue or rewind a run using its deployed recovery capability
+  resume             Continue or rewind a run, keeping its public ID and current workspace
   checkpoints        List one page of a run's saved workspace checkpoints as JSON
   export-workspace   Download a retained workspace or selected checkpoint as a tar archive
   discard-workspace  Delete a retained target workspace or a finished local run's checkpoints

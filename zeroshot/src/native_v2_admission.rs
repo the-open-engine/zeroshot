@@ -373,6 +373,7 @@ impl NativeV2Admission {
                 .and_then(|source| source.remote.as_ref())
                 .and_then(|remote| remote.forge.as_ref()),
         )?;
+        issue::validate_destinations(&prepared.runtime, source.as_ref())?;
         let verified = verify_submission(&prepared).await?;
 
         Ok(AdmittedRun {
@@ -527,12 +528,13 @@ fn prepare_submission(
     })
 }
 
-pub(crate) fn validate_target_environment(
+/// Refuses a teardown where the run host cannot run one, such as a target outside Linux.
+pub(crate) fn validate_teardown_support(
     environment: Option<&openengine_cluster_protocol::RuntimeEnvironment>,
 ) -> Result<(), NativeV2AdmissionError> {
     if environment.is_some_and(|environment| environment.teardown.is_some()) {
         return Err(NativeV2AdmissionError::InvalidEnvironment(
-            "environment teardown is only supported for local runs".to_owned(),
+            "environment teardown is not supported on this run host".to_owned(),
         ));
     }
     Ok(())
@@ -574,6 +576,9 @@ async fn verify_submission(
 }
 
 mod comment;
+mod issue;
+mod issue_number;
+pub use issue_number::{carries_issue_url, input_names_issue_url};
 mod source_access;
 pub use source_access::{delivery_credential_destinations, materialize_delivery_access};
 pub(crate) use comment::{resolve_comment_input_at, admitted_comment_input, comment_node};
@@ -600,6 +605,7 @@ enum RuntimeRole {
     Decision,
     GitDelivery,
     CommentDelivery,
+    IssueDelivery,
 }
 
 #[derive(Clone, Debug)]
@@ -749,6 +755,7 @@ fn runtime_role(binding: &NodeRuntimeBinding) -> RuntimeRole {
         NodeRuntimeBinding::Decision { .. } => RuntimeRole::Decision,
         NodeRuntimeBinding::GitDelivery { .. } => RuntimeRole::GitDelivery,
         NodeRuntimeBinding::CommentDelivery { .. } => RuntimeRole::CommentDelivery,
+        NodeRuntimeBinding::IssueDelivery { .. } => RuntimeRole::IssueDelivery,
     }
 }
 

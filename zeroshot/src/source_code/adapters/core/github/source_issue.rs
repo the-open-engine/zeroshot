@@ -124,16 +124,15 @@ fn closing_reference(issue_number: u64) -> String {
 }
 
 fn generated_review_content(request: &SourceReviewRequest) -> String {
-    request.source_issue.as_ref().map_or_else(
-        || request.description.clone(),
-        |issue| {
-            format!(
-                "{}\n\n{}",
-                request.description,
-                closing_reference(issue.number)
-            )
-        },
-    )
+    match (&request.source_issue, &request.issue_link) {
+        (Some(issue), _) => format!(
+            "{}\n\n{}",
+            request.description,
+            closing_reference(issue.number)
+        ),
+        (None, Some(link)) => format!("{}\n\n{link}", request.description),
+        (None, None) => request.description.clone(),
+    }
 }
 
 pub(super) fn pull_request_body(

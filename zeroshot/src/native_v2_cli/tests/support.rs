@@ -246,6 +246,8 @@ pub(in crate::native_v2_cli) struct FakeBackend {
     resource_scope: Option<openengine_cluster_protocol::ConnectionScope>,
     unavailable_machine_identity: bool,
     review: Option<crate::native_v2_review::PreparedReview>,
+    /// Retry snapshot namespaces named after the target and the reading credential.
+    cache_namespaces: bool,
     review_file_change: Option<(std::path::PathBuf, String)>,
     workspace_export: Arc<Mutex<Option<WorkspaceExportStream>>>,
 }
@@ -284,6 +286,13 @@ impl FakeBackend {
     pub(crate) fn with_review(review: crate::native_v2_review::PreparedReview) -> Self {
         Self {
             review: Some(review),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn with_cache_namespaces() -> Self {
+        Self {
+            cache_namespaces: true,
             ..Self::default()
         }
     }
@@ -541,6 +550,19 @@ impl NativeV2CliBackend for FakeBackend {
     type Watch = FakeSubscription<CliRunWatchEventNotification>;
     type Logs = FakeSubscription<RunLogEventNotification>;
     type Attach = FakeSubscription<RunAttachEventNotification>;
+
+    async fn review_cache_namespace(
+        &self,
+        target: Option<&str>,
+        credential: Option<&str>,
+    ) -> Result<Option<String>, NativeV2CliError> {
+        Ok(match target {
+            None => Some("local".to_owned()),
+            Some(target) => self
+                .cache_namespaces
+                .then(|| format!("{target}|{}", credential.unwrap_or_default())),
+        })
+    }
 
     async fn resolve_review(
         &self,
@@ -1233,4 +1255,12 @@ pub(super) async fn execute_with_environment(
         &mut Vec::new(),
     )
     .await
+}
+
+pub(in crate::native_v2_cli) fn future_wait_status() -> openengine_cluster_protocol::RunStatus {
+    serde_json::from_value(json!({
+        "phase":"suspended", "reason":"wait", "node":"approval", "createdAt":1000,
+        "wait":{"dueAt":openengine_cluster_protocol::MAX_SAFE_GENERATION}
+    }))
+    .assert_value()
 }

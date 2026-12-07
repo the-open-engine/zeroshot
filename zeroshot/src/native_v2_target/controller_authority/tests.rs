@@ -241,3 +241,29 @@ fn script_bindings_are_refused_before_remote_submission() {
         "script bindings currently require local execution"
     );
 }
+
+#[test]
+fn issue_urls_require_their_exact_discovery_marker() {
+    let required = RequestCapabilities {
+        issue_references: true,
+        ..RequestCapabilities::default()
+    };
+    let document =
+        TargetDiscoveryDocument::direct(TargetAuthentication::None).with_issue_references();
+    require_request_capabilities(&descriptor(document.clone()), required).assert_value();
+    assert_eq!(
+        require_request_capabilities(&without_marker(), required)
+            .assert_error()
+            .to_string(),
+        "target cannot link issue URLs yet (openengine.issue-references/v1); run locally, or give issueNumber a GitHub issue number or leave it empty"
+    );
+    let mut changed = document;
+    changed
+        .extensions
+        .issue_references
+        .as_mut()
+        .assert_value()
+        .kind = "openengine.issue-references/v2".to_owned();
+    assert!(require_request_capabilities(&descriptor(changed), required).is_err());
+    require_request_capabilities(&without_marker(), RequestCapabilities::default()).assert_value();
+}

@@ -254,12 +254,19 @@ fn validate_binding_kind(
     if declaration.kind == LeafKind::Step
         && matches!(
             binding,
-            NodeRuntimeBinding::GitDelivery { .. } | NodeRuntimeBinding::CommentDelivery { .. }
+            NodeRuntimeBinding::GitDelivery { .. }
+                | NodeRuntimeBinding::IssueDelivery { .. }
+                | NodeRuntimeBinding::CommentDelivery { .. }
         )
     {
         return Err(NativeV2AdmissionError::DeliveryMustBeVerifier {
             node: declaration.name.clone(),
         });
+    }
+    if declaration.worker.as_str() == crate::native_v2_issue_delivery::ISSUE_DELIVERY_WORKER_REF
+        || matches!(binding, NodeRuntimeBinding::IssueDelivery { .. })
+    {
+        return super::issue::validate_declaration(declaration, binding);
     }
     if declaration.worker.as_str() == COMMENT_DELIVERY_WORKER_REF {
         if !matches!(binding, NodeRuntimeBinding::CommentDelivery { .. }) {
@@ -305,7 +312,9 @@ fn validate_instructions(
             })
         }
         (
-            NodeRuntimeBinding::GitDelivery { .. } | NodeRuntimeBinding::CommentDelivery { .. },
+            NodeRuntimeBinding::GitDelivery { .. }
+            | NodeRuntimeBinding::IssueDelivery { .. }
+            | NodeRuntimeBinding::CommentDelivery { .. },
             Some(_),
         ) => Err(NativeV2AdmissionError::DeliveryInstructionsForbidden {
             node: declaration.name.clone(),
@@ -364,7 +373,11 @@ pub(crate) fn writer_nodes(admitted: &AdmittedRun) -> BTreeSet<NodeName> {
         .filter(|declaration| {
             !matches!(
                 admitted.runtime.nodes().get(&declaration.name),
-                Some(NodeRuntimeBinding::Decision { .. } | NodeRuntimeBinding::Request {})
+                Some(
+                    NodeRuntimeBinding::Decision { .. }
+                        | NodeRuntimeBinding::Request {}
+                        | NodeRuntimeBinding::IssueDelivery { .. }
+                )
             )
         })
         .map(|declaration| declaration.name)

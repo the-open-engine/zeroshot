@@ -4,6 +4,8 @@
 #[path = "standalone_profiles.rs"]
 mod standalone_profiles;
 
+#[path = "definition_errors.rs"]
+mod definition_errors;
 #[path = "file_inputs.rs"]
 mod file_inputs;
 #[path = "input_publications.rs"]
@@ -42,34 +44,223 @@ fn run_directories(fixture: &Fixture) -> BTreeSet<OsString> {
 }
 
 #[test]
+fn github_enterprise_issue_graphs_execute_with_root_and_prefixed_source_bases() {
+    for base in ["https://ghe.example", "https://ghe.example/services/git"] {
+        let fixture = Fixture::new();
+        let repository = format!("{base}/acme/project");
+        success(
+            &std::process::Command::new("git")
+                .current_dir(&fixture.workspace)
+                .args(["remote", "set-url", "origin", &format!("{repository}.git")])
+                .output()
+                .unwrap(),
+        );
+        let payload = json!({"kind":"record","fields":{"issues":{"required":true,"type":{
+            "kind":"array","items":{"kind":"record","fields":{
+                "url":{"required":true,"type":{"kind":"string"}}
+            }}
+        }}}});
+        fixture.write("graph.json", &json!({
+            "profile":"openengine.graph.full/v1","initialInput":payload,
+            "policy":{"policy":"policy.native-v2@1","default":"deny"},
+            "root":{"kind":"seq","name":"root","state":payload,"promotedStatePaths":[],"children":[
+                {"kind":"verifier","name":"publish","worker":"builtin.issue-delivery.write@1",
+                    "input":payload,"output":payload,"signals":{},"diagnostic":{"kind":"null"},"attempts":1,
+                    "inputBindings":[{"target":["issues"],"value":{"source":"state","path":["issues"]}}],
+                    "writeBindings":[{"target":["issues"],"value":{"node":"publish","channel":"out","path":["issues"]}}]},
+                {"kind":"succeed","name":"done","output":payload,
+                    "bindings":[{"target":["issues"],"value":{"source":"state","path":["issues"]}}]}
+            ]}
+        }));
+        fixture.write("input.json", &json!({"issues":[]}));
+        fixture.write("runtime.json", &json!({
+            "harness":"codex","provider":"openai","workspaceCheckpoints":false,
+            "activeMemory":{"repository":false,"graph":false},"globalAgents":{"postmortem":{"enabled":false}},
+            "nodes":{"publish":{"kind":"issue_delivery","destinations":[repository],"connections":{"github":["GH_TOKEN"]}}}
+        }));
+        let output = fixture
+            .run_command("finish", true)
+            .args([
+                "--source-provider",
+                "source.github",
+                "--source-base-url",
+                base,
+                "--no-environment",
+            ])
+            .env("GH_TOKEN", "fixture-token")
+            .output()
+            .unwrap();
+        success(&output);
+        let receipt: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let id = receipt["runId"].as_str().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(120);
+        loop {
+            let status = fixture.json(&["status", id]);
+            if status["status"]["phase"] == "finished" {
+                assert_eq!(
+                    status["status"]["terminalResult"]["status"], "succeeded",
+                    "{base}: {status}"
+                );
+                assert_eq!(
+                    status["status"]["terminalResult"]["output"],
+                    json!({"issues":[]})
+                );
+                break;
+            }
+            assert!(Instant::now() < deadline, "{base}: {status}");
+            std::thread::sleep(Duration::from_millis(30));
+        }
+    }
+}
+
+#[test]
 fn busy_workspace_refusal_removes_only_the_new_run_directory() {
+    for subfolders in [false, true] {
+        let fixture = Fixture::new();
+        let mut graph: Value =
+            serde_json::from_slice(&std::fs::read(fixture.root.path("graph.json")).unwrap())
+                .unwrap();
+        graph["root"]["children"][0]["timeoutMs"] = json!(120000);
+        fixture.write("graph.json", &graph);
+        let first = fixture.workspace.join("first");
+        let second = fixture.workspace.join("second");
+        std::fs::create_dir(&first).unwrap();
+        std::fs::create_dir(&second).unwrap();
+        let mut command = fixture.run_command("block", true);
+        if subfolders {
+            command.arg("--cwd").arg(&first);
+        }
+        let started = command.output().unwrap();
+        success(&started);
+        let started: Value = serde_json::from_slice(&started.stdout).unwrap();
+        let id = started["runId"].as_str().unwrap();
+        fixture.await_child();
+        let ready: Value = serde_json::from_slice(
+            &std::fs::read(
+                fixture
+                    .root
+                    .path(&format!("state/runs/{id}/controller.ready.json")),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let controller = u32::try_from(ready["pid"].as_u64().unwrap()).unwrap();
+        let legacy = fixture
+            .root
+            .path("state/runs/0199f33f-3b44-7d21-9000-000000000001");
+        std::fs::create_dir(&legacy).unwrap();
+        std::fs::write(legacy.join("retained"), b"older unadmitted run").unwrap();
+        let before = run_directories(&fixture);
+
+        let mut command = fixture.run_command("finish", true);
+        if subfolders {
+            command.arg("--cwd").arg(&second);
+        }
+        let refused = command.output().unwrap();
+        let after = run_directories(&fixture);
+        let independent = fixture
+            .run_command("finish", false)
+            .arg("--worktree")
+            .output()
+            .unwrap();
+        let owner_status = fixture.json(&["status", id]);
+        // Retire the running fixture before any regression assertion can fail.
+        success(&fixture.command(&["force-stop", id]).output().unwrap());
+
+        assert_workspace_refusal(&refused, id);
+        success(&independent);
+        assert_eq!(owner_status["status"]["phase"], "running");
+        assert_eq!(after, before);
+        assert_eq!(
+            std::fs::read(legacy.join("retained")).unwrap(),
+            b"older unadmitted run"
+        );
+        // The refused submission must not strand the workspace after its owner releases it.
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while super::process_exists(controller) {
+            assert!(Instant::now() < deadline, "stopped controller did not exit");
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        success(&fixture.run("finish", false));
+    }
+}
+
+fn assert_workspace_refusal(output: &std::process::Output, owner: &str) {
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    for expected in [
+        "controller exited before becoming ready: workspace is in use by",
+        &format!("run {owner};"),
+        "--worktree",
+        "wait for",
+    ] {
+        assert!(error.contains(expected), "missing {expected}: {error}");
+    }
+}
+
+#[test]
+fn in_place_wait_workspace_refusal_preserves_owner_with_proxy_control() {
     let fixture = Fixture::new();
-    let (id, _) = fixture.start_blocked();
-    let legacy = fixture
-        .root
-        .path("state/runs/0199f33f-3b44-7d21-9000-000000000001");
-    std::fs::create_dir(&legacy).unwrap();
-    std::fs::write(legacy.join("retained"), b"older unadmitted run").unwrap();
+    let payload = json!({"kind":"record","fields":{"durationMs":{"required":true,"type":{"kind":"integer"}}}});
+    fixture.write("graph.json", &json!({
+        "profile":"openengine.graph.full/v1","initialInput":payload,
+        "policy":{"policy":"policy.native-v2@1","default":"deny"},
+        "root":{"kind":"seq","name":"root","state":payload,"promotedStatePaths":[],"children":[
+            {"kind":"verifier","name":"wait","worker":"builtin.request.wait@1",
+                "input":{"kind":"record","fields":{"dueAt":{"required":false,"type":{"kind":"string"}},"durationMs":{"required":false,"type":{"kind":"integer"}}}},
+                "output":{"kind":"null"},"signals":{"wait":["elapsed"]},
+                "diagnostic":{"kind":"record","fields":{"message":{"required":true,"type":{"kind":"string"}}}},
+                "inputBindings":[{"target":["durationMs"],"value":{"source":"state","path":["durationMs"]}}],
+                "writeBindings":[],"attempts":1},
+            {"kind":"succeed","name":"done","output":{"kind":"null"},"bindings":[]}
+        ]}
+    }));
+    fixture.write("input.json", &json!({"durationMs":120000}));
+    fixture.write("runtime.json", &json!({
+        "harness":"codex","provider":"openai","size":"host",
+        "workspaceCheckpoints":false,
+        "activeMemory":{"repository":false,"graph":false},"globalAgents":{"postmortem":{"enabled":false}},
+        "nodes":{"wait":{"kind":"request"}}
+    }));
+    let started = fixture.run("finish", true);
+    success(&started);
+    let started: Value = serde_json::from_slice(&started.stdout).unwrap();
+    let id = started["runId"].as_str().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let vectors = fixture.json(&["vectors", id]);
+        if vectors["vectors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|event| event["kind"] == "wait")
+        {
+            break;
+        }
+        if Instant::now() >= deadline {
+            success(&fixture.command(&["force-stop", id]).output().unwrap());
+            panic!("run never waited: {vectors}");
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
     let before = run_directories(&fixture);
-
-    let refused = fixture.run("finish", true);
-    let after = run_directories(&fixture);
-    // Retire the running fixture before any regression assertion can fail.
-    success(&fixture.command(&["force-stop", &id]).output().unwrap());
-
-    assert!(!refused.status.success());
-    assert!(
-        String::from_utf8_lossy(&refused.stderr).contains(
-            "controller exited before becoming ready: another controller owns this lease"
-        ),
-        "{}",
-        String::from_utf8_lossy(&refused.stderr)
-    );
-    assert_eq!(after, before);
-    assert_eq!(
-        std::fs::read(legacy.join("retained")).unwrap(),
-        b"older unadmitted run"
-    );
+    let refusals = [None, Some("1")].map(|proxy_control| {
+        let mut command = fixture.run_command("finish", true);
+        command.env_remove("NODE_USE_ENV_PROXY");
+        if let Some(value) = proxy_control {
+            command.env("NODE_USE_ENV_PROXY", value);
+        }
+        let refused = command.output().unwrap();
+        let after = run_directories(&fixture);
+        let status = fixture.json(&["status", id]);
+        (refused, after, status)
+    });
+    success(&fixture.command(&["force-stop", id]).output().unwrap());
+    for (refused, after, status) in refusals {
+        assert_workspace_refusal(&refused, id);
+        assert_eq!(status["status"]["phase"], "running");
+        assert_eq!(after, before);
+    }
 }
 
 #[test]

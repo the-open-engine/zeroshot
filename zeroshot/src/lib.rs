@@ -2,7 +2,8 @@ mod active_memory;
 pub mod execution;
 pub mod full_v1_reducer;
 pub mod harnesses;
-pub mod issue_provider;
+mod http_body;
+pub mod issue_tracker;
 pub mod native_v2_admission;
 pub mod native_v2_candidate;
 pub mod native_v2_capsule;
@@ -17,6 +18,7 @@ pub mod native_v2_contract;
 pub mod native_v2_copilot;
 pub mod native_v2_delivery;
 pub mod native_v2_hosting;
+pub mod native_v2_issue_delivery;
 pub mod native_v2_local;
 pub mod native_v2_observability;
 #[path = "harnesses/adapters/core/pi/mod.rs"]

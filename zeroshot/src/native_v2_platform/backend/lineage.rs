@@ -138,6 +138,33 @@ impl NativeV2PlatformController {
         Ok((family, part))
     }
 
+    pub(super) async fn read_history_target(
+        &self,
+        run: &RunId,
+        selected: Option<&RunId>,
+        unrecorded: crate::native_v2_observability::lineage::UnrecordedCut,
+    ) -> Result<
+        (
+            RunLineage,
+            RunId,
+            Option<crate::native_v2_observability::history::timeline::RunHistoryTimeline>,
+        ),
+        BackendError,
+    > {
+        let (family, part) = self.read_target(run, selected).await?;
+        let timeline = if selected.is_none() {
+            Some(
+                self.observability
+                    .history_timeline(&family, unrecorded)
+                    .await
+                    .map_err(|error| platform_backend_error(error.into()))?,
+            )
+        } else {
+            None
+        };
+        Ok((family, part, timeline))
+    }
+
     pub(super) async fn current_target(
         &self,
         run: &RunId,

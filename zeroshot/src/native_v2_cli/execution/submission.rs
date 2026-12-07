@@ -16,7 +16,7 @@ use openengine_cluster_protocol::{
 use super::super::{
     BuiltinGraphTemplate, CliOutcome, NativeV2CliBackend, NativeV2CliCommand, NativeV2CliError,
     PreparedRunRequest, RunCommand, RunGraph, RunRuntime, RunSelection, TargetRunIntent,
-    TemplateDelivery,
+    SchemaCommand, TemplateDelivery,
 };
 use super::{CliExecutionContext, write_json};
 use crate::native_v2_admission::{DeliveryPolicy, NativeV2Admission};
@@ -33,22 +33,26 @@ pub(super) use profiles::{load_profile, require_supported_placement, validate_pr
 use profiles::{ResolvedRunProfile, materialize_profile, resolve_run_profile};
 
 struct SubmissionInput {
-    review: Option<crate::native_v2_review::PreparedReview>,
+    /// Input prepared from `--task-from`. A review also fixes its source; a change does not.
+    initial_input: Option<serde_json::Value>,
+    review_source: Option<openengine_cluster_protocol::ResolvedSource>,
     environment: Option<openengine_cluster_protocol::RuntimeEnvironment>,
 }
 
 impl SubmissionInput {
     fn capture(run: &RunCommand) -> Result<Self, NativeV2CliError> {
         Ok(Self {
-            review: None,
+            initial_input: None,
+            review_source: None,
             environment: read_run_environment(&run.environment)?,
         })
     }
 }
 
 /// Executes commands that need no target registry, credentials, or controller state.
+/// Retains parsed file definitions on the command for subsequent execution.
 pub async fn try_execute_native_v2_preflight(
-    command: &NativeV2CliCommand,
+    command: &mut NativeV2CliCommand,
     output: &mut impl Write,
 ) -> Result<Option<CliOutcome>, NativeV2CliError> {
     let environment = |name: &str| std::env::var_os(name);
@@ -56,7 +60,7 @@ pub async fn try_execute_native_v2_preflight(
 }
 
 pub(crate) async fn try_execute_native_v2_preflight_with_environment<F>(
-    command: &NativeV2CliCommand,
+    command: &mut NativeV2CliCommand,
     output: &mut impl Write,
     environment: F,
 ) -> Result<Option<CliOutcome>, NativeV2CliError>
@@ -75,10 +79,33 @@ where
         write_json(output, &result)?;
         return Ok(Some(CliOutcome::Completed));
     }
+    preflight_definition_files(command)?;
     let NativeV2CliCommand::Run(run) = command else {
         return Ok(None);
     };
     validate_inline_run(run, output, environment).await
+}
+
+fn preflight_definition_files(command: &mut NativeV2CliCommand) -> Result<(), NativeV2CliError> {
+    match command {
+        NativeV2CliCommand::Run(run) => {
+            if let RunSelection::Inline { graph, runtime } = &mut run.selection {
+                profiles::retain_profile_files(graph, runtime)?;
+            }
+        }
+        NativeV2CliCommand::ProfileSet(super::super::ProfileSetCommand {
+            graph, runtime, ..
+        }) => {
+            profiles::retain_profile_files(graph, runtime)?;
+        }
+        NativeV2CliCommand::Resume(command) => {
+            if let Some(runtime) = &mut command.runtime {
+                *runtime = RunRuntime::Parsed(Box::new(read_runtime(runtime)?));
+            }
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 async fn validate_inline_run<F>(
@@ -139,6 +166,14 @@ pub fn try_execute_native_v2_static_with_terminal(
             return super::stacks::validate_file(file, output).map(Some);
         }
         NativeV2CliCommand::TemplateList => execute_template_list(output)?,
+        NativeV2CliCommand::Schema(command) => {
+            let schema = match command {
+                SchemaCommand::Graph => schemars::schema_for!(GraphSpec),
+                SchemaCommand::Runtime => schemars::schema_for!(RuntimePlan),
+            };
+            write_json(output, &schema)?;
+            CliOutcome::Completed
+        }
         NativeV2CliCommand::TemplateShow {
             template,
             delivery,
@@ -193,15 +228,20 @@ where
     };
     materialize_provider_access(&mut resolved.runtime, placement)
         .map_err(|error| NativeV2CliError::Usage(error.to_string()))?;
-    let initial_input = resolved_initial_input(&run.input, input.review.as_ref())?;
+    let initial_input = match (input.initial_input, &run.input) {
+        (Some(prepared), _) => prepared,
+        (None, super::super::RunInput::File(path)) => read_json("input", path)?,
+        (None, super::super::RunInput::TaskFrom(_)) => {
+            return Err(NativeV2CliError::Usage(
+                "--task-from input was not resolved".to_owned(),
+            ));
+        }
+    };
     let profile = resolved.remote_selector.take();
     let intent = prepare_intent(run, resolved, initial_input, input.environment)?;
     if run.target.is_none() {
         crate::native_v2_local::validate_local_environment(intent.environment.as_ref())
             .map_err(|error| NativeV2CliError::Usage(error.to_string()))?;
-    } else {
-        crate::native_v2_admission::validate_target_environment(intent.environment.as_ref())
-            .map_err(NativeV2CliError::InvalidRun)?;
     }
     let (connections, github_token) = submission_credentials(run, &intent, &available)?;
     Ok(PreparedRunRequest {
@@ -214,10 +254,12 @@ where
         worktree: run.worktree,
         context_sources: Vec::new(),
         source_connection: run.source_connection.clone(),
-        source: input.review.map(|review| super::super::NamedRunSource {
-            resolved: review.source,
-            dirty: false,
-        }),
+        source: input
+            .review_source
+            .map(|resolved| super::super::NamedRunSource {
+                resolved,
+                dirty: false,
+            }),
         profile,
     })
 }
@@ -252,8 +294,9 @@ where
     // Every value sent to the controller is read through this one environment.
     let outbound =
         GitHubTokenScope::new(run.target.is_some(), run.forward_github_token).outbound(&available);
+    let review = input.review_source.is_some();
     let mut params = prepare_submission_with_environment(run, resolved, &outbound, input)?;
-    if run.target.is_none() && matches!(run.input, super::super::RunInput::TaskFrom(_)) {
+    if run.target.is_none() && review {
         review_input::validate_local(&mut params).await?;
     }
     // Only a saved selector can delegate expansion/admission to the host. A local validation
@@ -318,19 +361,6 @@ where
         .connections
         .extend(select_connection_requirements(missing, available)?);
     Ok(())
-}
-
-fn resolved_initial_input(
-    input: &super::super::RunInput,
-    review: Option<&crate::native_v2_review::PreparedReview>,
-) -> Result<serde_json::Value, NativeV2CliError> {
-    match (input, review) {
-        (super::super::RunInput::File(path), _) => read_json("input", path),
-        (super::super::RunInput::TaskFrom(_), Some(review)) => Ok(review.initial_input.clone()),
-        _ => Err(NativeV2CliError::Usage(
-            "review input was not resolved".to_owned(),
-        )),
-    }
 }
 
 /// Token for local `ls-remote` calls that pin source and context branches.
@@ -750,7 +780,8 @@ where
 
 fn materialize_graph(selection: &RunGraph) -> Result<GraphSpec, NativeV2CliError> {
     match selection {
-        RunGraph::File(path) => read_json("graph", path),
+        RunGraph::File(path) => super::super::definition::read("graph", path),
+        RunGraph::Parsed(graph) => Ok(graph.as_ref().clone()),
         RunGraph::Template {
             template, delivery, ..
         } => template.materialize(*delivery).map_err(template_error),
@@ -760,13 +791,12 @@ fn materialize_graph(selection: &RunGraph) -> Result<GraphSpec, NativeV2CliError
 fn materialize_runtime(
     selection: &RunGraph,
     graph: &GraphSpec,
-    source: &RunRuntime,
+    source: openengine_cluster_protocol::RunResumeRuntime,
 ) -> Result<RuntimePlan, NativeV2CliError> {
     let feedback = template_feedback(selection);
-    let path = match source {
-        RunRuntime::Exact(path) => path,
-        RunRuntime::Uniform(path) => {
-            let uniform = read_json::<UniformRuntimePlan>("uniform runtime config", path)?;
+    let runtime = match source {
+        openengine_cluster_protocol::RunResumeRuntime::Exact { runtime } => runtime,
+        openengine_cluster_protocol::RunResumeRuntime::Uniform { runtime: uniform } => {
             let template = match selection {
                 RunGraph::Template { template, .. } => Some(*template),
                 _ => None,
@@ -774,8 +804,21 @@ fn materialize_runtime(
             return uniform.materialize(graph, feedback, template);
         }
     };
-    let runtime = read_json::<RuntimePlan>("runtime config", path)?;
     apply_template_runtime(selection, runtime, feedback)
+}
+
+pub(super) fn read_runtime(
+    source: &RunRuntime,
+) -> Result<openengine_cluster_protocol::RunResumeRuntime, NativeV2CliError> {
+    use openengine_cluster_protocol::RunResumeRuntime;
+    use super::super::definition;
+    match source {
+        RunRuntime::Exact(path) => definition::read("runtime config", path)
+            .map(|runtime| RunResumeRuntime::Exact { runtime }),
+        RunRuntime::Uniform(path) => definition::read("uniform runtime config", path)
+            .map(|runtime| RunResumeRuntime::Uniform { runtime }),
+        RunRuntime::Parsed(runtime) => Ok(runtime.as_ref().clone()),
+    }
 }
 
 fn template_feedback(selection: &RunGraph) -> crate::native_v2_contract::PullRequestFeedback {

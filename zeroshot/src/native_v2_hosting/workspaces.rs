@@ -28,13 +28,17 @@ pub struct HostedWorkspaceRequest<'a> {
 
 /// Restored execution authority and the store that owns subsequent engine barriers.
 pub struct HostedWorkspace {
-    /// The host restored prepared workspace AND mutable-input bytes, including C0. Skip startup
-    /// and original input materialization. The host must admit the original graph/input for root
-    /// restart. False preserves fresh allocation and checkpoint-opt-out behavior.
+    /// The host retained or restored prepared workspace AND mutable-input bytes. Skip original
+    /// input materialization and the prepared-root capture; startup still runs on every attempt.
+    /// The host must admit the original graph/input for root restart. False preserves fresh
+    /// allocation and checkpoint-opt-out behavior.
     pub workspace_prepared: bool,
     /// Authenticated immediate predecessor, when the host restores a successor.
     /// The runtime appends its continuation after taking over the supplied vector record.
     pub resumed_from: Option<RunId>,
+    /// Exact accepted scoped ledger cut for a rewind; None means ordinary append. The host
+    /// persists it with its successful handoff, independently of workspace retention.
+    pub history_through: Option<openengine_cluster_protocol::Cursor>,
     pub vector_seed: Vec<openengine_cluster_protocol::RunVector>,
     /// Durable comment effects, independent of restored workspace bytes.
     pub comment_publications:
@@ -64,6 +68,21 @@ pub struct HostedWorkspace {
 /// history and final output storage must remain independent of workspace snapshot storage.
 #[async_trait]
 pub trait HostedWorkspaceStorage: Send + Sync {
+    /// Opt in only when confirmed issue effects survive every continuation and rollback.
+    fn supports_issue_delivery(&self) -> bool {
+        false
+    }
+    /// Hosts bind this handle to the original delivery lineage, independently of workspace bytes.
+    async fn issue_publications(
+        &self,
+        _lineage: &RunId,
+    ) -> Result<
+        Option<Arc<dyn crate::native_v2_issue_delivery::IssuePublicationStore>>,
+        CheckpointError,
+    > {
+        Ok(None)
+    }
+
     /// Retain acknowledged predecessor receipts before the runtime claims its successor.
     /// Use the same lineage backend returned by `prepare`, with monotonic generation checks.
     async fn retain_delivery_state(
@@ -72,8 +91,9 @@ pub trait HostedWorkspaceStorage: Send + Sync {
         state: &crate::native_v2_contract::DeliveryCheckpoint,
     ) -> Result<(), CheckpointError>;
 
-    /// Prepare a new allocation, restoring its selected workspace and complete execution seed.
-    /// Startup may be retried before the supervisor records that seed.
+    /// Prepare the selected graph seed independently of workspace bytes. Recovery keeps the exact
+    /// current remote workspace unless file replacement was explicitly authorized by the host.
+    /// Return workspace_prepared for retained files so inputs are not materialized again.
     async fn prepare(
         &self,
         request: HostedWorkspaceRequest<'_>,
@@ -84,9 +104,13 @@ pub trait HostedWorkspaceStorage: Send + Sync {
     /// it uses only the returned checkpoint store. Override this if preparation restores bytes.
     async fn reopen(
         &self,
-        request: HostedWorkspaceRequest<'_>,
+        _request: HostedWorkspaceRequest<'_>,
     ) -> Result<HostedWorkspace, CheckpointError> {
-        self.prepare(request).await
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "host does not support reopening the retained current workspace",
+        )
+        .into())
     }
 }
 
