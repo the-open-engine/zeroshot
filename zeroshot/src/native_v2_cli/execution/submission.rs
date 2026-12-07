@@ -78,10 +78,33 @@ where
         write_json(output, &result)?;
         return Ok(Some(CliOutcome::Completed));
     }
+    preflight_definition_files(command)?;
     let NativeV2CliCommand::Run(run) = command else {
         return Ok(None);
     };
     validate_inline_run(run, output, environment).await
+}
+
+fn preflight_definition_files(command: &NativeV2CliCommand) -> Result<(), NativeV2CliError> {
+    match command {
+        NativeV2CliCommand::Run(run) => {
+            if let RunSelection::Inline { graph, runtime } = &run.selection {
+                profiles::read_profile_files(graph, runtime)?;
+            }
+        }
+        NativeV2CliCommand::ProfileSet(super::super::ProfileSetCommand {
+            graph, runtime, ..
+        }) => {
+            profiles::read_profile_files(graph, runtime)?;
+        }
+        NativeV2CliCommand::Resume(command) => {
+            if let Some(runtime) = &command.runtime {
+                read_runtime(runtime)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 async fn validate_inline_run<F>(
@@ -756,7 +779,7 @@ where
 
 fn materialize_graph(selection: &RunGraph) -> Result<GraphSpec, NativeV2CliError> {
     match selection {
-        RunGraph::File(path) => read_json("graph", path),
+        RunGraph::File(path) => super::super::definition::read("graph", path),
         RunGraph::Template {
             template, delivery, ..
         } => template.materialize(*delivery).map_err(template_error),
@@ -766,13 +789,12 @@ fn materialize_graph(selection: &RunGraph) -> Result<GraphSpec, NativeV2CliError
 fn materialize_runtime(
     selection: &RunGraph,
     graph: &GraphSpec,
-    source: &RunRuntime,
+    source: openengine_cluster_protocol::RunResumeRuntime,
 ) -> Result<RuntimePlan, NativeV2CliError> {
     let feedback = template_feedback(selection);
-    let path = match source {
-        RunRuntime::Exact(path) => path,
-        RunRuntime::Uniform(path) => {
-            let uniform = read_json::<UniformRuntimePlan>("uniform runtime config", path)?;
+    let runtime = match source {
+        openengine_cluster_protocol::RunResumeRuntime::Exact { runtime } => runtime,
+        openengine_cluster_protocol::RunResumeRuntime::Uniform { runtime: uniform } => {
             let template = match selection {
                 RunGraph::Template { template, .. } => Some(*template),
                 _ => None,
@@ -780,8 +802,20 @@ fn materialize_runtime(
             return uniform.materialize(graph, feedback, template);
         }
     };
-    let runtime = read_json::<RuntimePlan>("runtime config", path)?;
     apply_template_runtime(selection, runtime, feedback)
+}
+
+pub(super) fn read_runtime(
+    source: &RunRuntime,
+) -> Result<openengine_cluster_protocol::RunResumeRuntime, NativeV2CliError> {
+    use openengine_cluster_protocol::RunResumeRuntime;
+    use super::super::definition;
+    match source {
+        RunRuntime::Exact(path) => definition::read("runtime config", path)
+            .map(|runtime| RunResumeRuntime::Exact { runtime }),
+        RunRuntime::Uniform(path) => definition::read("uniform runtime config", path)
+            .map(|runtime| RunResumeRuntime::Uniform { runtime }),
+    }
 }
 
 fn template_feedback(selection: &RunGraph) -> crate::native_v2_contract::PullRequestFeedback {

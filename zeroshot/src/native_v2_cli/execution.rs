@@ -311,15 +311,7 @@ fn prepare_resume_runtime(
     let mut runtime = command
         .runtime
         .as_ref()
-        .map(|source| match source {
-            super::RunRuntime::Exact(path) => submission::read_json("runtime config", path)
-                .map(|runtime| openengine_cluster_protocol::RunResumeRuntime::Exact { runtime }),
-            super::RunRuntime::Uniform(path) => {
-                submission::read_json("uniform runtime config", path).map(|runtime| {
-                    openengine_cluster_protocol::RunResumeRuntime::Uniform { runtime }
-                })
-            }
-        })
+        .map(submission::read_runtime)
         .transpose()?;
     if let Some(runtime) = runtime.as_mut() {
         let placement = if command.run.target.is_some() {

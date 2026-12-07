@@ -56,6 +56,9 @@ pub(crate) mod execution;
 mod diagnostic;
 pub use diagnostic::{ERROR_FORMAT_ENV, JSON_ERROR_FORMAT, NativeV2CliDiagnostic};
 
+mod definition;
+pub use definition::DefinitionErrors;
+
 #[path = "native_v2_cli/parser.rs"]
 mod parser;
 
@@ -621,6 +624,8 @@ pub enum NativeV2CliError {
         path: PathBuf,
         source: serde_json::Error,
     },
+    #[error("{0}")]
+    Definition(#[from] DefinitionErrors),
     #[error("initial input does not match GraphSpec.initialInput: {0}")]
     InitialInput(String),
     #[error("run validation failed: {0}")]

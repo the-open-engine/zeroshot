@@ -4,6 +4,8 @@
 #[path = "standalone_profiles.rs"]
 mod standalone_profiles;
 
+#[path = "definition_errors.rs"]
+mod definition_errors;
 #[path = "file_inputs.rs"]
 mod file_inputs;
 #[path = "input_publications.rs"]

@@ -226,10 +226,20 @@ pub(in crate::native_v2_cli::execution) fn load_profile(
     selection: &RunGraph,
     runtime_source: &RunRuntime,
 ) -> Result<(GraphSpec, RuntimePlan), NativeV2CliError> {
-    let graph = materialize_graph(selection)?;
+    let (graph, runtime) = read_profile_files(selection, runtime_source)?;
     validate_graph_profile(&graph)?;
-    let runtime = materialize_runtime(selection, &graph, runtime_source)?;
+    let runtime = materialize_runtime(selection, &graph, runtime)?;
     Ok((graph, runtime))
+}
+
+pub(super) fn read_profile_files(
+    selection: &RunGraph,
+    runtime: &RunRuntime,
+) -> Result<(GraphSpec, openengine_cluster_protocol::RunResumeRuntime), NativeV2CliError> {
+    super::super::super::definition::pair(
+        materialize_graph(selection),
+        super::read_runtime(runtime),
+    )
 }
 
 pub(in crate::native_v2_cli::execution) async fn validate_profile(
