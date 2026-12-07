@@ -230,6 +230,82 @@ async fn initialization_exports_own_completion_guidance_without_native_receipts(
 }
 
 #[tokio::test]
+async fn initialization_stages_valid_discoveries_and_preserves_rejections() {
+    for ordering in ["first", "last", "multiple", "invalid", "valid"] {
+        let case = case().await;
+        let inventory = case.prepare().await;
+        case.select(&inventory);
+        for task in inventory["runs"][0]["tasks"].as_array().assert_value() {
+            let valid = discovery(task)["lessons"][0].clone();
+            let mut long = valid.clone();
+            long["title"] = json!(format!("private-title-{}", "x".repeat(89)));
+            long["recommendation"] = json!("private rejected recommendation");
+            let mut foreign = valid.clone();
+            foreign["node_id"] = json!("private-node-marker");
+            foreign["recommendation"] = json!("private rejected foreign-node recommendation");
+            let lessons = match ordering {
+                "valid" => vec![valid],
+                "first" => vec![long, valid],
+                "last" => vec![valid, long],
+                "multiple" => vec![long, valid, foreign],
+                _ => vec![long, foreign],
+            };
+            response(&case.session, task, json!({"lessons":lessons}));
+        }
+        let review = case.advance().await;
+        assert_eq!(review["phase"], "maintenance");
+        let expected = if ordering == "invalid" { 0 } else { 2 };
+        assert_eq!(review["staged_new_lessons"], expected);
+        let rejections = review["discovery_rejections"].as_array().assert_value();
+        let rejected = match ordering {
+            "valid" => 0,
+            "first" | "last" => 2,
+            _ => 4,
+        };
+        assert_eq!(rejections.len(), rejected);
+        for role in ["graph", "repository"] {
+            if rejected == 0 {
+                continue;
+            }
+            let ordinal = if ordering == "last" { 2 } else { 1 };
+            assert!(rejections.iter().any(|entry| entry["reason"].as_str().assert_value().contains(&format!("active_memory_{role} candidate {ordinal} rejected: invalid lesson card: invalid active memory: title"))));
+        }
+        assert!(
+            !serde_json::to_string(rejections)
+                .assert_value()
+                .contains("private")
+        );
+        assert!(
+            case.store()
+                .snapshot(&case.fixture.query)
+                .assert_value()
+                .lessons
+                .is_empty()
+        );
+        if expected > 0 {
+            let pending = case.advance().await;
+            assert_eq!(
+                pending["discovery_rejections"],
+                review["discovery_rejections"]
+            );
+            assert!(
+                initialize::commit(&case.session).await.is_err(),
+                "valid discoveries must wait for maintenance"
+            );
+        }
+        case.maintenance(&review, "keep");
+        let complete = case.advance().await;
+        assert_eq!(complete["phase"], "complete");
+        assert_eq!(complete["published_mutations"], expected);
+        assert_eq!(
+            complete["discovery_rejections"],
+            review["discovery_rejections"]
+        );
+        assert_eq!(case.advance().await, complete);
+    }
+}
+
+#[tokio::test]
 async fn initialization_requires_final_reviews_and_keeps_history_unchanged() {
     let case = case().await;
     let ledger = case

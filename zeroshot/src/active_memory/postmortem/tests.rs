@@ -1029,10 +1029,18 @@ async fn discovery_rejects_valid_main_run_references_owned_only_by_another_node(
     let mut proposed = candidate("worker");
     proposed["references"] = json!(["hook:1", "repository:src/provider.rs"]);
     for role in [plan::Role::Graph, plan::Role::Repository] {
-        assert!(matches!(
-            context.mutations(role, &json!({}), json!({"lessons":[proposed.clone()]})),
-            Err(proposals::ProposalRejection::Evidence)
-        ));
+        let admitted = context
+            .mutations(role, &json!({}), json!({"lessons":[proposed.clone()]}))
+            .assert_value();
+        assert!(admitted.mutations.is_empty());
+        assert_eq!(
+            admitted.rejections,
+            vec![format!(
+                "Active Memory {} candidate 1 rejected: {}",
+                role.name(),
+                proposals::ProposalRejection::Evidence
+            )]
+        );
     }
 }
 

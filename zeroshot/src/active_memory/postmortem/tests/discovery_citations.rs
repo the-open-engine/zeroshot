@@ -210,33 +210,39 @@ async fn discovery_citations_distinguish_recognized_context_from_own_node_eviden
                 let mut citations = citations;
                 citations.push("repository:src/provider.rs".to_owned());
                 proposed["references"] = json!(citations);
-                let result = context.mutations(role, &input, json!({"lessons":[proposed]}));
+                let admitted = context
+                    .mutations(role, &input, json!({"lessons":[proposed]}))
+                    .assert_value();
                 if accepted {
-                    assert_eq!(result.assert_value().len(), 1);
+                    assert_eq!(admitted.mutations.len(), 1);
+                    assert!(admitted.rejections.is_empty());
                 } else {
-                    assert!(matches!(
-                        result,
-                        Err(proposals::ProposalRejection::Evidence)
-                    ));
+                    assert_only_rejection(admitted, role, proposals::ProposalRejection::Evidence);
                 }
             }
             let mut proposed = candidate("worker");
             proposed["references"] = json!(["v2:999999", "repository:src/provider.rs"]);
-            assert!(matches!(
-                context.mutations(role, &input, json!({"lessons":[proposed]})),
-                Err(proposals::ProposalRejection::References)
-            ));
+            assert_only_rejection(
+                context
+                    .mutations(role, &input, json!({"lessons":[proposed]}))
+                    .assert_value(),
+                role,
+                proposals::ProposalRejection::References,
+            );
         }
         let mut proposed = candidate("worker");
         proposed["references"] = json!([references[0]]);
-        assert!(matches!(
-            context.mutations(
-                plan::Role::Repository,
-                &json!({}),
-                json!({"lessons":[proposed]})
-            ),
-            Err(proposals::ProposalRejection::Source)
-        ));
+        assert_only_rejection(
+            context
+                .mutations(
+                    plan::Role::Repository,
+                    &json!({}),
+                    json!({"lessons":[proposed]}),
+                )
+                .assert_value(),
+            plan::Role::Repository,
+            proposals::ProposalRejection::Source,
+        );
     }
     let context = empty_proposal_context(
         proposals::LessonContext {
@@ -252,15 +258,16 @@ async fn discovery_citations_distinguish_recognized_context_from_own_node_eviden
     proposed["references"] = json!(references);
     proposed["costly_recurring_reason"] =
         json!("The rejected review exposed omitted OAuth controls that recur in provider changes.");
-    let mutations = context
+    let admitted = context
         .mutations(plan::Role::Graph, &json!({}), json!({"lessons":[proposed]}))
         .assert_value();
-    assert_eq!(mutations.len(), 1);
+    assert_eq!(admitted.mutations.len(), 1);
+    assert!(admitted.rejections.is_empty());
     fixture
         .store
         .lock()
         .await
-        .apply_batch(&mutations)
+        .apply_batch(&admitted.mutations)
         .assert_value();
     let persisted = fixture
         .store
@@ -291,4 +298,19 @@ fn discovery_prompts_explain_qualifying_citations_and_supporting_context() {
             assert!(instruction.contains(requirement), "{role:?}: {requirement}");
         }
     }
+}
+
+fn assert_only_rejection(
+    admitted: proposals::AdmittedProposals,
+    role: plan::Role,
+    reason: proposals::ProposalRejection,
+) {
+    assert!(admitted.mutations.is_empty());
+    assert_eq!(
+        admitted.rejections,
+        vec![format!(
+            "Active Memory {} candidate 1 rejected: {reason}",
+            role.name()
+        )]
+    );
 }

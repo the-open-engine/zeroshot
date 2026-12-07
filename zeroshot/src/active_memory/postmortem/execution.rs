@@ -150,20 +150,21 @@ async fn run_role_batches(
             input,
         };
         let output = run_role_inner(execution, &batch, cancellation).await?;
-        match execution.context.mutations(role, input, output) {
-            Ok(proposals) => {
-                // A specialist seals one transaction only after ALL batches validate before cutoff.
-                if *cancellation.borrow() || Instant::now() >= execution.deadline {
-                    return Err(PostmortemError::Cancelled);
-                }
-                mutations.extend(proposals);
+        let admitted = execution
+            .context
+            .mutations(role, input, output)
+            .map_err(|reason| PostmortemError::Detail(format!("findings rejected: {reason}")))?;
+        for rejection in admitted.rejections {
+            if *cancellation.borrow() || Instant::now() >= execution.deadline {
+                return Err(PostmortemError::Cancelled);
             }
-            Err(reason) => {
-                return Err(PostmortemError::Detail(format!(
-                    "findings rejected: {reason}"
-                )));
-            }
+            log_stream(execution.request, SafeLogStream::Error, rejection).await?;
         }
+        // Maintenance seals one transaction only after ALL batches validate before cutoff.
+        if *cancellation.borrow() || Instant::now() >= execution.deadline {
+            return Err(PostmortemError::Cancelled);
+        }
+        mutations.extend(admitted.mutations);
     }
     Ok(mutations)
 }
