@@ -56,6 +56,9 @@ pub(crate) mod execution;
 mod diagnostic;
 pub use diagnostic::{ERROR_FORMAT_ENV, JSON_ERROR_FORMAT, NativeV2CliDiagnostic};
 
+mod definition;
+pub use definition::DefinitionErrors;
+
 #[path = "native_v2_cli/parser.rs"]
 mod parser;
 
@@ -239,6 +242,8 @@ pub enum RunEnvironmentInput {
 pub enum RunRuntime {
     Exact(PathBuf),
     Uniform(PathBuf),
+    /// Typed definition retained by offline preflight, including stream-backed inputs.
+    Parsed(Box<openengine_cluster_protocol::RunResumeRuntime>),
 }
 
 /// CLI-materialized input before a named target resolves its exact source revision.
@@ -323,6 +328,8 @@ pub struct NamedRunSource {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RunGraph {
     File(PathBuf),
+    /// Typed file definition retained by offline preflight.
+    Parsed(Box<openengine_cluster_protocol::GraphSpec>),
     Template {
         template: BuiltinGraphTemplate,
         delivery: TemplateDelivery,
@@ -401,6 +408,19 @@ pub struct RunLogsCommand {
     pub execution: Option<ExecutionRef>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, clap::Subcommand)]
+pub enum SchemaCommand {
+    /// Print JSON Schema for the graph accepted by --graph.
+    ///
+    /// Structural schema validation does not replace admission checks.
+    Graph,
+    /// Print JSON Schema for the exact runtime accepted by --runtime-config.
+    ///
+    /// This is separate from the --uniform-runtime-config format. Structural schema validation
+    /// does not replace admission checks.
+    Runtime,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum NativeV2CliCommand {
     File(FileCommand),
@@ -453,6 +473,7 @@ pub enum NativeV2CliCommand {
         name: Option<RunProfileName>,
     },
     TemplateList,
+    Schema(SchemaCommand),
     TemplateShow {
         template: BuiltinGraphTemplate,
         delivery: TemplateDelivery,
@@ -607,6 +628,8 @@ pub enum NativeV2CliError {
         path: PathBuf,
         source: serde_json::Error,
     },
+    #[error("{0}")]
+    Definition(#[from] DefinitionErrors),
     #[error("initial input does not match GraphSpec.initialInput: {0}")]
     InitialInput(String),
     #[error("run validation failed: {0}")]

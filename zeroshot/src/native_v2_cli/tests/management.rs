@@ -45,6 +45,58 @@ async fn execute_json(command: NativeV2CliCommand, backend: &FakeBackend) -> Val
     serde_json::from_slice(&output).assert_value()
 }
 
+#[tokio::test]
+async fn profile_set_reuses_preflight_definitions_after_files_disappear() {
+    for flag in ["--runtime-config", "--uniform-runtime-config"] {
+        let graph = BuiltinGraphTemplate::SingleWorker
+            .materialize(TemplateDelivery::None)
+            .assert_value();
+        let files = FixtureFiles::new(
+            serde_json::to_value(&graph).assert_value(),
+            json!({"task":"snapshot"}),
+        );
+        let agent = json!({"kind":"agent", "model":"snapshot-model"});
+        let runtime = if flag == "--runtime-config" {
+            json!({"harness":"codex", "provider":"openai", "nodes":{"worker":agent}})
+        } else {
+            json!({"harness":"codex", "provider":"openai", "model":"snapshot-model"})
+        };
+        std::fs::write(&files.runtime, serde_json::to_vec(&runtime).assert_value()).assert_value();
+        let mut command = parse_native_v2_args(vec![
+            "profile".into(),
+            "set".into(),
+            "snapshot".into(),
+            "--graph".into(),
+            files.graph.as_os_str().to_owned(),
+            flag.into(),
+            files.runtime.as_os_str().to_owned(),
+            "--target".into(),
+            "prod".into(),
+            "--scope".into(),
+            "org".into(),
+        ])
+        .assert_value();
+        let mut output = Vec::new();
+        assert_eq!(
+            try_execute_native_v2_preflight(&mut command, &mut output)
+                .await
+                .assert_value(),
+            None
+        );
+        std::fs::remove_file(&files.graph).assert_value();
+        std::fs::remove_file(&files.runtime).assert_value();
+        let backend = FakeBackend::default();
+        execute_json(command, &backend).await;
+        let calls = backend.calls();
+        let [Call::ProfileSet { request, .. }] = calls.as_slice() else {
+            panic!("expected one saved profile: {calls:?}");
+        };
+        assert_eq!(request.graph, graph);
+        let stored = serde_json::to_value(&request.runtime).assert_value();
+        assert_eq!(stored["nodes"]["worker"]["model"], "snapshot-model");
+    }
+}
+
 fn assert_profile_calls(calls: &[Call]) {
     assert!(matches!(
         calls,

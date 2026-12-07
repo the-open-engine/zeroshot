@@ -803,7 +803,7 @@ async fn environment_placement_is_validated_before_credentials_or_submission() {
     };
     run.environment = Some(RunEnvironmentInput::File(path));
     run.validate_only = true;
-    let result = try_execute_native_v2_preflight(&command, &mut Vec::new()).await;
+    let result = try_execute_native_v2_preflight(&mut command, &mut Vec::new()).await;
     let expected = result.assert_error().to_string();
     assert!(
         expected.contains("context repositories require a Docker target"),
@@ -874,7 +874,7 @@ async fn local_environment_validation_allows_empty_base_and_public_variables() {
         run.environment = environment;
         run.validate_only = true;
         assert_eq!(
-            try_execute_native_v2_preflight(&command, &mut Vec::new())
+            try_execute_native_v2_preflight(&mut command, &mut Vec::new())
                 .await
                 .assert_value(),
             Some(CliOutcome::Completed)

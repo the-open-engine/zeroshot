@@ -93,6 +93,15 @@ enum CliCommand {
         command: TemplateCommand,
     },
 
+    /// Print offline JSON Schema from the installed graph and runtime types.
+    ///
+    /// Output is JSON in terminals and when redirected. No credentials, network access or
+    /// repository are needed. Structural schema validation does not replace admission checks.
+    Schema {
+        #[command(subcommand)]
+        command: super::SchemaCommand,
+    },
+
     /// Validate, submit, and observe hosted stacks of dependent runs.
     Stack {
         #[command(subcommand)]

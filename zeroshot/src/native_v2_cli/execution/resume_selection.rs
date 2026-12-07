@@ -69,7 +69,7 @@ async fn newest_checkpoint(
             None => String::new(),
         };
         NativeV2CliError::Usage(format!(
-            "run has no entry checkpoints; to restart where it began, run `zeroshot resume {}{route} --restart`",
+            "run has no entry checkpoints; to restart at the original graph entry and keep the current files, run `zeroshot resume {}{route} --restart`",
             run.run_id.as_str(),
         ))
     })?;

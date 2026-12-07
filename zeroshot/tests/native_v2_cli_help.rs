@@ -32,6 +32,9 @@ const HELP_PATHS: &[&[&str]] = &[
     &["template"],
     &["template", "list"],
     &["template", "show"],
+    &["schema"],
+    &["schema", "graph"],
+    &["schema", "runtime"],
     &["run"],
     &["list"],
     &["status"],
@@ -65,6 +68,30 @@ fn help_subcommand_reaches_every_group_and_operational_command() {
             .collect::<Vec<_>>();
         assert_help(&arguments, path);
     }
+}
+
+#[test]
+fn schema_help_explains_formats_and_admission_boundary() {
+    let schema = successful_stdout(&["schema", "--help"]);
+    assert_prose(
+        &schema,
+        &[
+            "offline json schema",
+            "output is json in terminals and when redirected",
+            "does not replace admission checks",
+        ],
+    );
+    let graph = successful_stdout(&["schema", "graph", "--help"]);
+    assert_prose(&graph, &["--graph", "does not replace admission checks"]);
+    let runtime = successful_stdout(&["schema", "runtime", "--help"]);
+    assert_prose(
+        &runtime,
+        &[
+            "exact runtime accepted by --runtime-config",
+            "separate from the --uniform-runtime-config format",
+            "does not replace admission checks",
+        ],
+    );
 }
 
 #[test]
