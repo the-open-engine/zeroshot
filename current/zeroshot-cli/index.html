@@ -6216,51 +6216,54 @@ Regenerate it with <code>cargo run -p zeroshot --example generate_cli_docs -- --
 <a id="__codelineno-78-8" name="__codelineno-78-8" href="#__codelineno-78-8"></a>
 <a id="__codelineno-78-9" name="__codelineno-78-9" href="#__codelineno-78-9"></a>Checkpoint and suspended continuations restore supported node-instance conversations; unavailable conversations start new with a system log. Root restart starts new conversations. Services and Docker state are not restored. Run usage includes all work across recovery.
 <a id="__codelineno-78-10" name="__codelineno-78-10" href="#__codelineno-78-10"></a>
-<a id="__codelineno-78-11" name="__codelineno-78-11" href="#__codelineno-78-11"></a>Usage: zeroshot resume [OPTIONS] &lt;RUN_ID&gt;
+<a id="__codelineno-78-11" name="__codelineno-78-11" href="#__codelineno-78-11"></a>Usage: zeroshot resume [OPTIONS] [RUN_ID]
 <a id="__codelineno-78-12" name="__codelineno-78-12" href="#__codelineno-78-12"></a>
 <a id="__codelineno-78-13" name="__codelineno-78-13" href="#__codelineno-78-13"></a>Arguments:
-<a id="__codelineno-78-14" name="__codelineno-78-14" href="#__codelineno-78-14"></a>  &lt;RUN_ID&gt;
-<a id="__codelineno-78-15" name="__codelineno-78-15" href="#__codelineno-78-15"></a>          Public run ID
+<a id="__codelineno-78-14" name="__codelineno-78-14" href="#__codelineno-78-14"></a>  [RUN_ID]
+<a id="__codelineno-78-15" name="__codelineno-78-15" href="#__codelineno-78-15"></a>          Public run ID, or omit with --due
 <a id="__codelineno-78-16" name="__codelineno-78-16" href="#__codelineno-78-16"></a>
 <a id="__codelineno-78-17" name="__codelineno-78-17" href="#__codelineno-78-17"></a>Options:
-<a id="__codelineno-78-18" name="__codelineno-78-18" href="#__codelineno-78-18"></a>      --operation-key &lt;KEY&gt;
-<a id="__codelineno-78-19" name="__codelineno-78-19" href="#__codelineno-78-19"></a>          Hosted v2 operation identity. Reuse it with the identical request after a lost response
+<a id="__codelineno-78-18" name="__codelineno-78-18" href="#__codelineno-78-18"></a>      --due
+<a id="__codelineno-78-19" name="__codelineno-78-19" href="#__codelineno-78-19"></a>          Continue all current suspended waits due at scan time, locally or on a direct target. Print one JSON action per attempt and a summary; exit 1 if any attempt fails
 <a id="__codelineno-78-20" name="__codelineno-78-20" href="#__codelineno-78-20"></a>
-<a id="__codelineno-78-21" name="__codelineno-78-21" href="#__codelineno-78-21"></a>      --runtime-config &lt;FILE&gt;
-<a id="__codelineno-78-22" name="__codelineno-78-22" href="#__codelineno-78-22"></a>          Replace the saved runtime with this exact runtime plan
+<a id="__codelineno-78-21" name="__codelineno-78-21" href="#__codelineno-78-21"></a>      --part &lt;PART_ID&gt;
+<a id="__codelineno-78-22" name="__codelineno-78-22" href="#__codelineno-78-22"></a>          Expected current part for a single-run resume
 <a id="__codelineno-78-23" name="__codelineno-78-23" href="#__codelineno-78-23"></a>
-<a id="__codelineno-78-24" name="__codelineno-78-24" href="#__codelineno-78-24"></a>      --uniform-runtime-config &lt;FILE&gt;
-<a id="__codelineno-78-25" name="__codelineno-78-25" href="#__codelineno-78-25"></a>          Apply this runtime configuration to the unchanged graph
+<a id="__codelineno-78-24" name="__codelineno-78-24" href="#__codelineno-78-24"></a>      --target &lt;NAME&gt;
+<a id="__codelineno-78-25" name="__codelineno-78-25" href="#__codelineno-78-25"></a>          Use this named target. If omitted, use local state
 <a id="__codelineno-78-26" name="__codelineno-78-26" href="#__codelineno-78-26"></a>
-<a id="__codelineno-78-27" name="__codelineno-78-27" href="#__codelineno-78-27"></a>      --part &lt;PART_ID&gt;
-<a id="__codelineno-78-28" name="__codelineno-78-28" href="#__codelineno-78-28"></a>          Select the exact run part for inspection, or the expected current part for a control
+<a id="__codelineno-78-27" name="__codelineno-78-27" href="#__codelineno-78-27"></a>      --operation-key &lt;KEY&gt;
+<a id="__codelineno-78-28" name="__codelineno-78-28" href="#__codelineno-78-28"></a>          Hosted v2 operation identity. Reuse it with the identical request after a lost response
 <a id="__codelineno-78-29" name="__codelineno-78-29" href="#__codelineno-78-29"></a>
-<a id="__codelineno-78-30" name="__codelineno-78-30" href="#__codelineno-78-30"></a>      --target &lt;NAME&gt;
-<a id="__codelineno-78-31" name="__codelineno-78-31" href="#__codelineno-78-31"></a>          Use this named target. If omitted, use the local controller
+<a id="__codelineno-78-30" name="__codelineno-78-30" href="#__codelineno-78-30"></a>      --runtime-config &lt;FILE&gt;
+<a id="__codelineno-78-31" name="__codelineno-78-31" href="#__codelineno-78-31"></a>          Replace the saved runtime with this exact runtime plan
 <a id="__codelineno-78-32" name="__codelineno-78-32" href="#__codelineno-78-32"></a>
-<a id="__codelineno-78-33" name="__codelineno-78-33" href="#__codelineno-78-33"></a>      --controller &lt;MODE&gt;
-<a id="__codelineno-78-34" name="__codelineno-78-34" href="#__codelineno-78-34"></a>          Local controller launch policy (default: detached). On Windows, contained keeps caller Job policy; host closure promises neither termination nor survival. Use force-stop for explicit cleanup. Linux/macOS retain their usual launch behavior. Independent of --detach observation
+<a id="__codelineno-78-33" name="__codelineno-78-33" href="#__codelineno-78-33"></a>      --uniform-runtime-config &lt;FILE&gt;
+<a id="__codelineno-78-34" name="__codelineno-78-34" href="#__codelineno-78-34"></a>          Apply this runtime configuration to the unchanged graph
 <a id="__codelineno-78-35" name="__codelineno-78-35" href="#__codelineno-78-35"></a>
-<a id="__codelineno-78-36" name="__codelineno-78-36" href="#__codelineno-78-36"></a>          [possible values: detached, contained]
-<a id="__codelineno-78-37" name="__codelineno-78-37" href="#__codelineno-78-37"></a>
-<a id="__codelineno-78-38" name="__codelineno-78-38" href="#__codelineno-78-38"></a>      --from-checkpoint &lt;ID&gt;
-<a id="__codelineno-78-39" name="__codelineno-78-39" href="#__codelineno-78-39"></a>          Continue from this checkpoint's saved graph boundary, keeping current files unless discard is explicit
+<a id="__codelineno-78-36" name="__codelineno-78-36" href="#__codelineno-78-36"></a>      --controller &lt;MODE&gt;
+<a id="__codelineno-78-37" name="__codelineno-78-37" href="#__codelineno-78-37"></a>          Local controller launch policy (default: detached). On Windows, contained keeps caller Job policy; host closure promises neither termination nor survival. Use force-stop for explicit cleanup. Linux/macOS retain their usual launch behavior. Independent of --detach observation
+<a id="__codelineno-78-38" name="__codelineno-78-38" href="#__codelineno-78-38"></a>
+<a id="__codelineno-78-39" name="__codelineno-78-39" href="#__codelineno-78-39"></a>          [possible values: detached, contained]
 <a id="__codelineno-78-40" name="__codelineno-78-40" href="#__codelineno-78-40"></a>
-<a id="__codelineno-78-41" name="__codelineno-78-41" href="#__codelineno-78-41"></a>      --restart
-<a id="__codelineno-78-42" name="__codelineno-78-42" href="#__codelineno-78-42"></a>          Begin at the original graph entry, keeping current files unless discard is explicit
+<a id="__codelineno-78-41" name="__codelineno-78-41" href="#__codelineno-78-41"></a>      --from-checkpoint &lt;ID&gt;
+<a id="__codelineno-78-42" name="__codelineno-78-42" href="#__codelineno-78-42"></a>          Continue from this checkpoint's saved graph boundary, keeping current files unless discard is explicit
 <a id="__codelineno-78-43" name="__codelineno-78-43" href="#__codelineno-78-43"></a>
-<a id="__codelineno-78-44" name="__codelineno-78-44" href="#__codelineno-78-44"></a>      --discard-workspace-changes
-<a id="__codelineno-78-45" name="__codelineno-78-45" href="#__codelineno-78-45"></a>          Restore selected checkpoint files, or original prepared files with --restart.
+<a id="__codelineno-78-44" name="__codelineno-78-44" href="#__codelineno-78-44"></a>      --restart
+<a id="__codelineno-78-45" name="__codelineno-78-45" href="#__codelineno-78-45"></a>          Begin at the original graph entry, keeping current files unless discard is explicit
 <a id="__codelineno-78-46" name="__codelineno-78-46" href="#__codelineno-78-46"></a>
-<a id="__codelineno-78-47" name="__codelineno-78-47" href="#__codelineno-78-47"></a>          Omission keeps the exact current workspace. Local restoration replaces tracked, staged, untracked and ignored files and the index while keeping attached HEAD and branch tips.
-<a id="__codelineno-78-48" name="__codelineno-78-48" href="#__codelineno-78-48"></a>
-<a id="__codelineno-78-49" name="__codelineno-78-49" href="#__codelineno-78-49"></a>      --forward-gh-token
-<a id="__codelineno-78-50" name="__codelineno-78-50" href="#__codelineno-78-50"></a>          Send the GH_TOKEN from this shell with the resume.
+<a id="__codelineno-78-47" name="__codelineno-78-47" href="#__codelineno-78-47"></a>      --discard-workspace-changes
+<a id="__codelineno-78-48" name="__codelineno-78-48" href="#__codelineno-78-48"></a>          Restore selected checkpoint files, or original prepared files with --restart.
+<a id="__codelineno-78-49" name="__codelineno-78-49" href="#__codelineno-78-49"></a>
+<a id="__codelineno-78-50" name="__codelineno-78-50" href="#__codelineno-78-50"></a>          Omission keeps the exact current workspace. Local restoration replaces tracked, staged, untracked and ignored files and the index while keeping attached HEAD and branch tips.
 <a id="__codelineno-78-51" name="__codelineno-78-51" href="#__codelineno-78-51"></a>
-<a id="__codelineno-78-52" name="__codelineno-78-52" href="#__codelineno-78-52"></a>          Without this flag the target uses its own stored GitHub connection, and a GH_TOKEN in this shell is not sent. Fails when GH_TOKEN is unset.
-<a id="__codelineno-78-53" name="__codelineno-78-53" href="#__codelineno-78-53"></a>
-<a id="__codelineno-78-54" name="__codelineno-78-54" href="#__codelineno-78-54"></a>  -h, --help
-<a id="__codelineno-78-55" name="__codelineno-78-55" href="#__codelineno-78-55"></a>          Print help (see a summary with '-h')
+<a id="__codelineno-78-52" name="__codelineno-78-52" href="#__codelineno-78-52"></a>      --forward-gh-token
+<a id="__codelineno-78-53" name="__codelineno-78-53" href="#__codelineno-78-53"></a>          Send the GH_TOKEN from this shell with the resume.
+<a id="__codelineno-78-54" name="__codelineno-78-54" href="#__codelineno-78-54"></a>
+<a id="__codelineno-78-55" name="__codelineno-78-55" href="#__codelineno-78-55"></a>          Without this flag the target uses its own stored GitHub connection, and a GH_TOKEN in this shell is not sent. Fails when GH_TOKEN is unset.
+<a id="__codelineno-78-56" name="__codelineno-78-56" href="#__codelineno-78-56"></a>
+<a id="__codelineno-78-57" name="__codelineno-78-57" href="#__codelineno-78-57"></a>  -h, --help
+<a id="__codelineno-78-58" name="__codelineno-78-58" href="#__codelineno-78-58"></a>          Print help (see a summary with '-h')
 </code></pre></div>
 <h3 id="zeroshot-checkpoints"><code>zeroshot checkpoints</code><a class="headerlink" href="#zeroshot-checkpoints" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-79-1" name="__codelineno-79-1" href="#__codelineno-79-1"></a>List one page of a run's saved workspace checkpoints as JSON.
