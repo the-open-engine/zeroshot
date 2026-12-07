@@ -15,6 +15,7 @@ Usage: zeroshot [COMMAND]
 
 Commands:
   cleanup            Explicitly remove managed publications and discardable checkpoint lineages retained for at least 60 days. Logs, ledgers, library files and live local outputs are kept
+  effect             Inspect and reconcile durable local script effects
   file               Manage files and named directory trees on the selected target. Bytes stream outside graph JSON
   memory             Initialize local Active Memory through the canonical skill
   acp                Serve one local Zeroshot profile as an experimental ACP agent over stdio
@@ -70,6 +71,83 @@ Options:
 
   -h, --help
           Print help
+```
+
+### `zeroshot effect`
+
+```text
+Inspect and reconcile durable local script effects
+
+Usage: zeroshot effect <COMMAND>
+
+Commands:
+  status   Look up a script effect and its input fingerprint in this host's journal
+  confirm  Record a provider-verified receipt for an existing reservation. Never schedules the script
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help
+```
+
+#### `zeroshot effect status`
+
+```text
+Look up a script effect and its input fingerprint in this host's journal
+
+Usage: zeroshot effect status <NAMESPACE> <KEY>
+
+Arguments:
+  <NAMESPACE>
+
+
+  <KEY>
+
+
+Options:
+  -h, --help
+          Print help
+```
+
+#### `zeroshot effect confirm`
+
+```text
+Record a provider-verified receipt for an existing reservation. Never schedules the script
+
+Usage: zeroshot effect confirm --fingerprint <FINGERPRINT> --receipt <RECEIPT> --evidence <EVIDENCE> <NAMESPACE> <KEY>
+
+Arguments:
+  <NAMESPACE>
+
+
+  <KEY>
+
+
+Options:
+      --fingerprint <FINGERPRINT>
+
+
+      --receipt <RECEIPT>
+          File containing exactly the step's JSON output
+
+      --evidence <EVIDENCE>
+          Provider evidence for this reconciliation, excluding credentials
+
+  -h, --help
+          Print help
+```
+
+#### `zeroshot effect help`
+
+```text
+Print this message or the help of the given subcommand(s)
+
+Usage: zeroshot effect help [COMMAND]
+
+Commands:
+  status   Look up a script effect and its input fingerprint in this host's journal
+  confirm  Record a provider-verified receipt for an existing reservation. Never schedules the script
+  help     Print this message or the help of the given subcommand(s)
 ```
 
 ### `zeroshot file`
@@ -2232,6 +2310,7 @@ Usage: zeroshot help [COMMAND]
 
 Commands:
   cleanup            Explicitly remove managed publications and discardable checkpoint lineages retained for at least 60 days. Logs, ledgers, library files and live local outputs are kept
+  effect             Inspect and reconcile durable local script effects
   file               Manage files and named directory trees on the selected target. Bytes stream outside graph JSON
   memory             Initialize local Active Memory through the canonical skill
   acp                Serve one local Zeroshot profile as an experimental ACP agent over stdio

@@ -241,6 +241,42 @@ Save `{}` as `input.json`, then run
 Both observations successfully complete the verifier. The graph succeeds on `ready` and follows
 the authored `rejected` terminal on `logged_out`; neither observation is a process crash.
 
+#### Durable script effects
+
+For a local step that changes an external system, bind the provider operation to a durable
+business key. The step input must contain the named, required string field.
+
+```json
+{
+  "kind": "script",
+  "command": ["python3", "publish.py"],
+  "effect": { "namespace": "billing.create-invoice", "keyField": "invoiceId" }
+}
+```
+
+Choose a namespace and key that distinguish the external account, operation and intended action.
+Include the exact authorized payload or its digest in the typed input. Keep credentials out of
+both input and output. Every local run using the same controller state directory shares the
+journal at `script-effects/journal.sqlite3`. Keep this directory with the installation across
+restarts and restore it together with provider records when moving hosts.
+
+The first invocation commits its reservation before starting the program. An identical invocation
+with a confirmed receipt reuses the JSON output and checks it against the current step schema.
+A different input with the same key or a reservation without a receipt returns a refusal. If
+the host or provider disconnects, a failed attempt stays reserved even if the provider may have
+accepted the operation. Only return success from the script after obtaining the provider receipt.
+
+Inspect the record and reconcile it after checking the external provider:
+
+```sh
+zeroshot effect status billing.create-invoice invoice-42
+zeroshot effect confirm billing.create-invoice invoice-42 --fingerprint HASH --receipt receipt.json --evidence "invoice found in provider history"
+```
+
+Confirmation records the verified step output for future replay. Neither command calls the
+provider or grants a new attempt. The journal is local to this host. Separate hosts executing
+the same operation need a shared external reservation authority.
+
 ### `agent`
 
 | Field           | Required | Value                                                              |

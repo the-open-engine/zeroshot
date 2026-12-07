@@ -1,0 +1,81 @@
+use super::*;
+use crate::native_v2_cli::EffectCommand;
+use serde_json::json;
+
+#[tokio::test]
+async fn reconcile_only_an_existing_exact_attempt_and_replay_the_verified_output() {
+    let root = tempfile::tempdir().unwrap();
+    let namespace = "fixture.publish";
+    let key = "document-42";
+    let status = || {
+        inspect_or_confirm(
+            root.path(),
+            &EffectCommand::Status {
+                namespace: namespace.into(),
+                key: key.into(),
+            },
+        )
+        .unwrap()
+    };
+    assert_eq!(status()["state"], "absent");
+    assert!(!root.path().join("journal.sqlite3").exists());
+    let effect: ScriptEffect =
+        serde_json::from_value(json!({"namespace":namespace,"keyField":"document"})).unwrap();
+    let input = json!({"document":key,"revision":12});
+    assert!(matches!(
+        reserve(Some(root.path()), &effect, &input).await.unwrap(),
+        Reservation::Granted(_)
+    ));
+    let pending = status();
+    assert_eq!(pending["state"], "reserved");
+    let receipt = root.path().join("receipt.json");
+    std::fs::write(&receipt, br#"{"id":"remote-1"}"#).unwrap();
+    let confirm = |fingerprint: &str| {
+        inspect_or_confirm(
+            root.path(),
+            &EffectCommand::Confirm {
+                namespace: namespace.into(),
+                key: key.into(),
+                fingerprint: fingerprint.into(),
+                receipt: receipt.clone(),
+                evidence: "read provider history".into(),
+            },
+        )
+    };
+    assert!(confirm("other").is_err());
+    assert_eq!(status(), pending);
+    let fingerprint = pending["fingerprint"].as_str().unwrap();
+    assert_eq!(confirm(fingerprint).unwrap()["state"], "confirmed");
+    assert_eq!(
+        confirm(fingerprint).unwrap()["evidence"],
+        "read provider history"
+    );
+    std::fs::write(&receipt, br#"{"id":"different"}"#).unwrap();
+    assert!(confirm(fingerprint).is_err());
+    let Reservation::Existing(bytes) = reserve(Some(root.path()), &effect, &input).await.unwrap()
+    else {
+        panic!("confirmed action issued a new grant")
+    };
+    assert_eq!(
+        serde_json::from_slice::<Value>(&bytes).unwrap(),
+        json!({"id":"remote-1"})
+    );
+}
+
+#[tokio::test]
+async fn invalid_keys_and_missing_host_storage_never_create_an_attempt() {
+    let root = tempfile::tempdir().unwrap();
+    let effect: ScriptEffect =
+        serde_json::from_value(json!({"namespace":"fixture","keyField":"action"})).unwrap();
+    for key in [Value::Null, json!("  "), json!("a".repeat(1025))] {
+        assert!(matches!(
+            reserve(Some(root.path()), &effect, &json!({"action":key})).await,
+            Err(EffectError::InvalidKey)
+        ));
+    }
+    assert!(matches!(
+        reserve(None, &effect, &json!({"action":"x"})).await,
+        Err(EffectError::Unavailable)
+    ));
+    assert!(!root.path().join("journal.sqlite3").exists());
+}

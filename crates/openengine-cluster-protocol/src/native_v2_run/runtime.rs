@@ -267,6 +267,14 @@ impl JsonSchema for ScriptCommand {
     }
 }
 
+/// A shared action identity outside run and workspace history. The host supplies storage.
+#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ScriptEffect {
+    pub namespace: crate::NodeName,
+    pub key_field: crate::FieldName,
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, tag = "kind", rename_all = "snake_case")]
 pub enum NodeRuntimeBinding {
@@ -312,6 +320,8 @@ pub enum NodeRuntimeBinding {
     },
     Script {
         command: ScriptCommand,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effect: Option<ScriptEffect>,
         #[serde(default, skip_serializing_if = "DeclaredConnections::is_empty")]
         connections: DeclaredConnections,
     },

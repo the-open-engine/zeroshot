@@ -533,6 +533,10 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   authoritative output validation, connection redaction and confirmed process-tree cleanup. It does
   not invoke a shell or inherit ambient provider keys. Local-only placement is enforced both before
   remote submission and at candidate construction. Keep service lifecycle outside the runtime.
+- An optional script `effect` reserves a host-scoped namespace and business key before launching the
+  step. Local controller state owns that SQLite journal outside checkpoints. Cached output goes through
+  current response validation. Missing receipts survive failures, restarts and rewinds. Operator
+  confirmation records evidence and never grants another invocation. See the runtime plan reference.
 - A `decision` runtime binding runs one TypeSafe-compatible System One Choice request on an
   existing verifier, without a harness, tools, host context, or Active Memory. The verifier's
   instructions supply its question and its single signal supplies the options, excluding the

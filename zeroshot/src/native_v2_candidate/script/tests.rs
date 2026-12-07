@@ -614,3 +614,70 @@ async fn output_at_the_serialized_event_boundary_persists_or_becomes_malformed()
         }
     }
 }
+
+async fn effect_invocation(
+    adapter: &ScriptAdapter,
+    executable: &std::path::Path,
+    key: &str,
+    payload: i32,
+) -> DriverInvocation {
+    let mut invocation = invocation(
+        adapter,
+        vec![executable.to_string_lossy().into_owned()],
+        json!({"action": key, "payload": payload}),
+    )
+    .await;
+    invocation.node.binding = serde_json::from_value(json!({
+        "kind":"script", "command":[executable],
+        "effect":{"namespace":"fixture.send", "keyField":"action"}
+    }))
+    .unwrap();
+    invocation
+}
+
+#[tokio::test]
+async fn script_effects_replay_confirmed_output_and_hold_an_unknown_result_across_runs() {
+    let directory = TestDirectory::new("effect-worker");
+    let journal = TestDirectory::new("effect-store");
+    let executable = directory.write_executable("worker", &python3_script(
+        "#!/usr/bin/env python3\nimport json,sys\nrequest=json.load(sys.stdin)\nwith open('calls','a') as f: f.write('called\\n')\nif request['action']=='uncertain': sys.exit(1)\nprint(json.dumps({'result':'ok'}))\n"));
+    let build = || {
+        ScriptAdapter::new(directory.path().to_owned(), None)
+            .with_effects_root(Some(journal.path().to_owned()))
+    };
+    let first = build();
+    let (a, b) = tokio::join!(
+        effect_invocation(&first, &executable, "success", 9),
+        effect_invocation(&first, &executable, "success", 9)
+    );
+    let (a, b) = tokio::join!(run_script(&first, a), run_script(&first, b));
+    assert!(a.0.error_code().is_none() || b.0.error_code().is_none());
+    let restarted = build();
+    let replay = effect_invocation(&restarted, &executable, "success", 9).await;
+    assert!(
+        run_script(&restarted, replay)
+            .await
+            .0
+            .error_code()
+            .is_none()
+    );
+    let conflicting = effect_invocation(&restarted, &executable, "success", 10).await;
+    assert_eq!(
+        run_script(&restarted, conflicting).await.0.error_code(),
+        Some(WorkerErrorCode::Refusal)
+    );
+    let uncertain = effect_invocation(&first, &executable, "uncertain", 9).await;
+    assert_eq!(
+        run_script(&first, uncertain).await.0.error_code(),
+        Some(WorkerErrorCode::Crash)
+    );
+    let retry = effect_invocation(&restarted, &executable, "uncertain", 9).await;
+    assert_eq!(
+        run_script(&restarted, retry).await.0.error_code(),
+        Some(WorkerErrorCode::Refusal)
+    );
+    assert_eq!(
+        std::fs::read_to_string(directory.path().join("calls")).unwrap(),
+        "called\ncalled\n"
+    );
+}
