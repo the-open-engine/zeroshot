@@ -85,6 +85,7 @@ The CLI is free and open source (MIT). Model calls go through your own harness l
 - [Wait until a time](https://zeroshot.sh/docs/current/guides/wait/): pause a graph for a duration or until a time, and batch long work over many items
 - [RuntimePlan reference](https://zeroshot.sh/docs/current/reference/runtime-plan/): every runtime binding field and admission limit
 - [Observe and control runs](https://zeroshot.sh/docs/current/guides/observe-and-control/): status, logs, resume
+- [Start runs from a scheduler](https://zeroshot.sh/docs/current/guides/schedulers/): validate, detach, find runs again, move onto a changed profile
 - [CLI reference](https://zeroshot.sh/docs/current/zeroshot-cli/)
 - [Zeroshot Platform docs](https://app.zeroshot.sh/docs): organizations, GitHub App, connections, profiles, and issue-triggered runs
 

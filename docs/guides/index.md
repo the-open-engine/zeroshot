@@ -20,5 +20,6 @@ Choose a guide to plan work, build a workflow or manage a run.
 - [GitHub and GitLab delivery](forge-delivery.md)
 - [Submit a stack](stacks.md)
 - [Observe and control runs](observe-and-control.md)
+- [Start runs from a scheduler](schedulers.md)
 - [Use a local graph as an ACP agent](acp.md)
 - [Python SDK](python-sdk.md)
