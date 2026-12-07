@@ -117,6 +117,9 @@ impl ScriptAdapter {
         invocation: &DriverInvocation,
         control: &DriverControl,
     ) -> Result<WorkerOutcome, NodeRunnerError> {
+        if control.is_cancelled() {
+            return Err(NodeRunnerError::Cancelled);
+        }
         let specification = self.specification(invocation)?;
         let input =
             serde_json::to_vec(&invocation.node.input).map_err(|_| NodeRunnerError::Driver)?;
@@ -147,6 +150,11 @@ impl ScriptAdapter {
         } else {
             None
         };
+        // A stop can arrive while waiting for another process's durable reservation.
+        // Leave any granted action held and decline to start the provider process.
+        if control.is_cancelled() {
+            return Err(NodeRunnerError::Cancelled);
+        }
         let output = run_process(specification, &input, invocation, control).await?;
         publish_stderr(&output.process, &invocation.environment, control).await?;
         let bytes = match output.transfer {

@@ -681,3 +681,43 @@ async fn script_effects_replay_confirmed_output_and_hold_an_unknown_result_acros
         "called\ncalled\n"
     );
 }
+
+#[tokio::test]
+async fn script_effect_stop_while_waiting_for_the_journal_never_launches_the_provider() {
+    use crate::script_effects;
+    let directory = TestDirectory::new("effect-cancel-worker");
+    let journal = TestDirectory::new("effect-cancel-store");
+    let executable = directory.write_executable("worker", "#!/bin/sh\ntouch called\n");
+    let adapter = ScriptAdapter::new(directory.path().to_owned(), None)
+        .with_effects_root(Some(journal.path().to_owned()));
+    let request = effect_invocation(&adapter, &executable, "pending", 1).await;
+    let NodeRuntimeBinding::Script {
+        effect: Some(effect),
+        ..
+    } = &request.node.binding
+    else {
+        panic!("expected effect")
+    };
+    script_effects::reserve(Some(journal.path()), effect, &json!({"action":"seed"}))
+        .await
+        .unwrap();
+    let db = rusqlite::Connection::open(journal.path().join("journal.sqlite3")).unwrap();
+    db.execute_batch("BEGIN EXCLUSIVE").unwrap();
+    let (cancel, control, _output) =
+        crate::native_v2_runner::test_support::control_with_capacity(16);
+    let run = adapter.execute(&request, &control);
+    tokio::pin!(run);
+    tokio::select! {
+        biased;
+        _ = &mut run => panic!("reservation completed while the journal was locked"),
+        () = std::future::ready(()) => {}
+    }
+    cancel.send(true).unwrap();
+    db.execute_batch("COMMIT").unwrap();
+    assert!(matches!(run.await, Err(NodeRunnerError::Cancelled)));
+    assert!(!directory.path().join("called").exists());
+    assert!(matches!(
+        script_effects::reserve(Some(journal.path()), effect, &request.node.input).await,
+        Err(script_effects::EffectError::Held)
+    ));
+}
