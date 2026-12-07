@@ -193,10 +193,17 @@ async fn postmortem_provider_without_answer_reports_redacted_cause_and_one_summa
         "active_memory_graph",
         "active_memory_repository",
         "active_memory_graph_maintenance",
-        "active_memory_repository_maintenance",
     ] {
         assert!(logs.contains(&format!("{role} failed:")), "{logs}");
     }
+    assert!(
+        logs.contains("Active Memory active_memory_repository_maintenance completed"),
+        "{logs}"
+    );
+    assert!(
+        !logs.contains("active_memory_repository_maintenance started"),
+        "an empty repository batch must not invoke the failed provider: {logs}"
+    );
     let status = fixture.json(&["status", run_id], "finish").await;
     assert_eq!(status["status"]["terminalResult"]["status"], "succeeded");
 }

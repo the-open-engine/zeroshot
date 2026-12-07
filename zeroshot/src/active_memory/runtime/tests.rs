@@ -104,6 +104,14 @@ fn carrier_reuses_workdir_and_deduplicates_within_each_provider_session() {
             .contains("Preserve sibling guards")
     );
     assert_eq!(source.manifest().unwrap().lessons.len(), 1);
+    let deliveries = source.deliveries();
+    assert_eq!(deliveries.len(), 1);
+    assert_eq!(deliveries[0].lesson.id, "runtime-recall");
+    assert_eq!(deliveries[0].trigger.kind, "file");
+    assert_eq!(deliveries[0].trigger.file.as_deref(), Some("src/guard.rs"));
+    assert_eq!(deliveries[0].node_id, "worker");
+    assert_eq!(deliveries[0].execution_id, Some(1));
+    assert_eq!(deliveries[0].tool_seq, Some(1));
 }
 
 // Copilot applies hook context to the turn in progress and writes none of it to its session: a

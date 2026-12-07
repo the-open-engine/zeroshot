@@ -117,6 +117,16 @@ pub struct SuppliedMemoryManifest {
     pub lessons: Vec<LessonVersion>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LessonDelivery {
+    pub lesson: LessonVersion,
+    pub node_id: String,
+    pub execution_id: Option<u64>,
+    pub tool_seq: Option<u64>,
+    pub trigger: super::RetrievalTrigger,
+}
+
 /// Bounded native callback receipt. Tool arguments and results are deliberately absent.
 /// A receipt establishes observed tool activity, not success or model compliance.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

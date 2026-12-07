@@ -124,6 +124,10 @@ async fn run_role_batches(
     index: usize,
     cancellation: &mut watch::Receiver<bool>,
 ) -> Result<Vec<LessonMutation>, PostmortemError> {
+    if role == Role::RepositoryMaintenance {
+        let plan = super::repository_graph::build(execution.plan).await?;
+        return super::repository_graph::run(execution, &plan, cancellation.clone()).await;
+    }
     let inputs = execution.context.inputs(role).map_err(|()| {
         PostmortemError::Unavailable(
             "specialist input could not be prepared within the context bound",
@@ -177,18 +181,27 @@ async fn run_role_inner(
     if *cancellation.borrow() || Instant::now() >= execution.deadline {
         return Err(PostmortemError::Cancelled);
     }
+    let invocation = invocation(execution, batch)?;
+    run_invocation(execution, batch.role, invocation, cancellation.clone()).await
+}
+
+pub(super) async fn run_invocation(
+    execution: &PostmortemExecution<'_>,
+    role: Role,
+    invocation: NodeInvocation,
+    mut cancellation: watch::Receiver<bool>,
+) -> Result<Value, PostmortemError> {
     log(
         execution.request,
-        format!("Active Memory {} started", batch.role.name()),
+        format!("Active Memory {} started", role.name()),
     )
     .await?;
-    let invocation = invocation(execution, batch)?;
-    let mut handle = start_role(execution, invocation, cancellation).await?;
+    let mut handle = start_role(execution, invocation, &mut cancellation).await?;
     let output = initial_output(&mut handle).await?;
     let completion = observe(
         &mut handle,
-        bridge(execution.request, batch.role, output),
-        cancellation,
+        bridge(execution.request, role, output),
+        &mut cancellation,
     )
     .await?;
     match completion.outcome {
@@ -242,7 +255,7 @@ async fn start_role(
     }
 }
 
-fn role_slot(attempt: u64, index: usize) -> Result<u64, PostmortemError> {
+pub(super) fn role_slot(attempt: u64, index: usize) -> Result<u64, PostmortemError> {
     let offset = attempt
         .checked_mul(1_000_000)
         .ok_or(PostmortemError::Preparation)?;
@@ -292,7 +305,7 @@ fn invocation(
     })
 }
 
-fn find_leaf<'a>(
+pub(super) fn find_leaf<'a>(
     node: &'a openengine_cluster_protocol::GraphNode,
     name: &NodeName,
 ) -> Option<&'a openengine_cluster_protocol::VerifierNode> {
@@ -436,7 +449,7 @@ pub(super) async fn record_manifest(
     Ok(())
 }
 
-async fn wait_cancelled(receiver: &mut watch::Receiver<bool>) {
+pub(super) async fn wait_cancelled(receiver: &mut watch::Receiver<bool>) {
     while !*receiver.borrow_and_update() {
         if receiver.changed().await.is_err() {
             return;

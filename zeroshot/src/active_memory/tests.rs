@@ -397,6 +397,19 @@ fn ranking_uses_strongest_match_and_stable_id_ties() {
         ]
     );
     assert_eq!(result.bytes_used, result.context.len());
+    assert_eq!(
+        result
+            .cards
+            .iter()
+            .map(|card| card.trigger.kind.as_str())
+            .collect::<Vec<_>>(),
+        ["file", "file", "folder", "identifier", "keyword_group"]
+    );
+    assert_eq!(result.cards[0].trigger.terms, ["src/a.rs"]);
+    assert_eq!(result.cards[2].trigger.file.as_deref(), Some("src/a.rs"));
+    assert_eq!(result.cards[2].trigger.terms, ["src"]);
+    assert!(result.cards[3].trigger.file.is_none());
+    assert_eq!(result.cards[4].trigger.terms, ["claude", "bedrock"]);
 }
 
 #[test]

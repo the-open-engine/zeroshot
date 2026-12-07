@@ -17,6 +17,7 @@ use crate::native_v2_runner::{AuxiliaryRunnerFactory, NodeRunnerError};
 use crate::native_v2_supervisor::RunEnvironment;
 use crate::v2_run_ledger::{RunLedger, RunSnapshot};
 
+mod batching;
 mod context_budget;
 mod definition;
 mod evidence;
@@ -26,6 +27,7 @@ pub(crate) mod initialize;
 mod plan;
 pub(crate) use plan::source_node;
 mod proposals;
+mod repository_graph;
 mod source_file;
 
 pub(crate) const SETTLEMENT_GRACE: Duration = Duration::from_secs(30);
@@ -37,6 +39,9 @@ mod tests;
 /// `None` means delivery evidence is unavailable, and maintenance must abstain.
 pub trait SuppliedLessonSource: Send + Sync {
     fn manifest(&self) -> Option<SuppliedMemoryManifest>;
+    fn deliveries(&self) -> Vec<crate::active_memory::LessonDelivery> {
+        Vec::new()
+    }
     fn tool_observations(&self) -> Vec<crate::active_memory::ToolObservation> {
         Vec::new()
     }
@@ -203,6 +208,7 @@ impl BuiltinPostmortem {
         )
         .with_source(&source)
         .with_definition_file(work.definition.map(definition::DefinitionFile::path))
+        .with_retained_evidence(work.retained_evidence.map(definition::DefinitionFile::path))
         .refreshed(latest)?;
         if attempt > 0 {
             context.include_findings(retry.initial, retry.previous)?;
@@ -220,6 +226,9 @@ impl BuiltinPostmortem {
         if work
             .definition
             .is_some_and(|definition| !definition.unchanged())
+            || work
+                .retained_evidence
+                .is_some_and(|evidence| !evidence.unchanged())
         {
             return Err(PostmortemError::Preparation);
         }
@@ -445,20 +454,33 @@ impl BuiltinPostmortem {
             AdmittedRun,
             evidence::FrozenEvidence,
             Option<definition::DefinitionFile>,
+            Option<definition::DefinitionFile>,
         ),
         PostmortemError,
     > {
         let plan = plan::build(&request.admitted).await?;
-        let evidence = evidence::collect_cancellable(
+        let mut evidence = evidence::collect_cancellable(
             request,
             self.config.supplied.tool_observations(),
             cancellation,
         )
         .await?
         .ok_or(PostmortemError::Preparation)?;
+        evidence.document["lesson_deliveries"] =
+            serde_json::json!(self.config.supplied.deliveries());
         let definition =
             definition::DefinitionFile::prepare(&request.admitted, &self.config.workspace)?;
-        Ok((plan, evidence, definition))
+        let retained = if request.admitted.runtime.active_memory().repository
+            && self.config.repository.is_some()
+        {
+            Some(definition::DefinitionFile::retained(
+                &evidence.document,
+                &self.config.workspace,
+            )?)
+        } else {
+            None
+        };
+        Ok((plan, evidence, definition, retained))
     }
 
     async fn run_inner(
@@ -472,11 +494,22 @@ impl BuiltinPostmortem {
         }
         let prepare = self.prepare(request, &cancellation);
         // No provider exists yet: read-only preparation is dropped promptly at either cutoff.
-        let (plan, evidence, definition) =
+        let (plan, evidence, definition, retained_evidence) =
             read_before_deadline(prepare, &cancellation, deadline).await??;
         let supplied = self.config.supplied.manifest();
         execution::record_manifest(request, self.config.snapshot.generation, supplied.as_ref())
             .await?;
+        for delivery in self.config.supplied.deliveries() {
+            if hard_cancelled(&cancellation) {
+                return Err(PostmortemError::Cancelled);
+            }
+            if Instant::now() >= deadline {
+                return Err(PostmortemError::TimedOut);
+            }
+            let encoded =
+                serde_json::to_string(&delivery).map_err(|_| PostmortemError::Preparation)?;
+            execution::log(request, format!("Active Memory delivery: {encoded}")).await?;
+        }
         if hard_cancelled(&cancellation) {
             return Err(PostmortemError::Cancelled);
         }
@@ -494,6 +527,7 @@ impl BuiltinPostmortem {
                 cancellation,
                 deadline,
                 definition: definition.as_ref(),
+                retained_evidence: retained_evidence.as_ref(),
             })
             .await;
         runner.close_run(&request.run_id).await;
@@ -561,6 +595,7 @@ struct Reconciliation<'a> {
     cancellation: watch::Receiver<bool>,
     deadline: Instant,
     definition: Option<&'a definition::DefinitionFile>,
+    retained_evidence: Option<&'a definition::DefinitionFile>,
 }
 
 impl Reconciliation<'_> {

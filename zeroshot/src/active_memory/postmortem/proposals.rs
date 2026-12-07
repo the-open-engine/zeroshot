@@ -75,6 +75,7 @@ pub(super) struct ProposalContext<'a> {
     previous_proposals: BTreeMap<String, LessonMutation>,
     publication_retry: bool,
     definition_file: Option<std::path::PathBuf>,
+    retained_evidence: Option<std::path::PathBuf>,
     source: Option<&'a SourceGuard>,
 }
 
@@ -123,6 +124,7 @@ impl<'a> ProposalContext<'a> {
             previous_proposals: BTreeMap::new(),
             publication_retry: false,
             definition_file: None,
+            retained_evidence: None,
             source: None,
         }
     }
@@ -221,6 +223,11 @@ impl<'a> ProposalContext<'a> {
         self
     }
 
+    pub(super) fn with_retained_evidence(mut self, path: Option<&std::path::Path>) -> Self {
+        self.retained_evidence = path.map(std::path::Path::to_owned);
+        self
+    }
+
     pub(super) fn role_enabled(&self, role: Role) -> bool {
         let settings = self.request.admitted.runtime.active_memory();
         match role {
@@ -233,8 +240,19 @@ impl<'a> ProposalContext<'a> {
 
     pub(super) fn inputs(&self, role: Role) -> Result<Vec<Value>, ()> {
         let mut evidence = self.evidence.document.clone();
+        if role != Role::RepositoryMaintenance {
+            if let Some(evidence) = evidence.as_object_mut() {
+                evidence.remove("lesson_deliveries");
+            }
+        }
         if let Some(path) = &self.definition_file {
             super::definition::reference(&mut evidence, path);
+        }
+        if role == Role::RepositoryMaintenance && self.retained_evidence.is_some() {
+            // Repository batches receive only matching receipts. Full retained evidence is shared
+            // once on disk, outside the checkout, with read-only provider access.
+            evidence = json!({"run_id":self.request.run_id,"primary_terminal":self.request.primary_terminal,
+                "retained_evidence_file":self.retained_evidence,"lesson_deliveries":[]});
         }
         let mut input = super::context_budget::base(json!({
             "role":role.name(), "repository":self.config.repository, "graph_hash":self.config.graph_hash,
@@ -293,6 +311,12 @@ impl<'a> ProposalContext<'a> {
                 }
             }
         }
+        if role == Role::RepositoryMaintenance && self.retained_evidence.is_some() {
+            // Retired records have no decision to make. Their tombstones remain publication
+            // preconditions; they must not consume count-balanced reviewer slots.
+            entries.retain(|_, entry| !entry["card"].is_null());
+            return self.repository_batches(entries, template);
+        }
         let mut batches = Vec::new();
         let mut input = template.clone();
         for entry in entries {
@@ -304,6 +328,103 @@ impl<'a> ProposalContext<'a> {
             input["maintenance_batch"] = json!({"index":index + 1,"total":total});
         }
         Ok(batches)
+    }
+
+    pub(super) fn supplied_ids(&self, role: Role) -> BTreeSet<String> {
+        self.supplied_lessons
+            .values()
+            .filter(|lesson| role.accepts_scope(&lesson.scope))
+            .map(|lesson| lesson.id.clone())
+            .collect()
+    }
+
+    fn repository_batches(
+        &self,
+        entries: BTreeMap<String, Value>,
+        template: Value,
+    ) -> Result<Vec<Value>, ()> {
+        let mut groups = BTreeMap::<String, Vec<(String, Value)>>::new();
+        for (id, value) in entries {
+            let matched = self.evidence.document["lesson_deliveries"]
+                .as_array()
+                .and_then(|items| {
+                    items
+                        .iter()
+                        .find(|item| item["lesson"]["id"].as_str() == Some(&id))
+                });
+            // Missing historical triggers never exclude a lesson. Fall back to associations.
+            let key = matched
+                .map(|item| item["trigger"].to_string())
+                .unwrap_or_else(|| value["card"]["scope"]["files"].to_string());
+            groups.entry(key).or_default().push((id, value));
+        }
+        let total: usize = groups.values().map(Vec::len).sum();
+        if total == 0 {
+            return Ok(Vec::new());
+        }
+        for count in total.div_ceil(30)..=total {
+            let assignments = super::batching::balance(&groups, count);
+            if let Some(batches) = self.balanced_batches(assignments, &template) {
+                return Ok(batches);
+            }
+        }
+        Err(())
+    }
+
+    fn balanced_batches(
+        &self,
+        assignments: Vec<Vec<(String, Value)>>,
+        template: &Value,
+    ) -> Option<Vec<Value>> {
+        let count = assignments.len();
+        let mut batches = Vec::new();
+        for (index, assigned) in assignments.into_iter().enumerate() {
+            let mut input = template.clone();
+            self.batch_evidence(&mut input, &assigned);
+            for (id, value) in assigned {
+                if !Self::add_entry(&mut input, &id, &value) {
+                    return None;
+                }
+            }
+            input["maintenance_batch"] = json!({"index":index + 1,"total":count});
+            batches.push(input);
+        }
+        Some(batches)
+    }
+
+    fn batch_evidence(&self, input: &mut Value, assigned: &[(String, Value)]) {
+        let ids = assigned
+            .iter()
+            .map(|(id, _)| id.as_str())
+            .collect::<BTreeSet<_>>();
+        let deliveries = self.evidence.document["lesson_deliveries"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|item| {
+                item["lesson"]["id"]
+                    .as_str()
+                    .is_some_and(|id| ids.contains(id))
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        let sequences = deliveries
+            .iter()
+            .filter_map(|item| item["tool_seq"].as_u64())
+            .collect::<BTreeSet<_>>();
+        let tools = self.evidence.document["tool_observations"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|item| {
+                item["seq"]
+                    .as_u64()
+                    .is_some_and(|seq| sequences.contains(&seq))
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        input["evidence"]["lesson_deliveries"] = json!(deliveries);
+        input["evidence"]["tool_observations"] = json!(tools);
     }
 
     fn append_batch_entry(

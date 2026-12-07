@@ -5,6 +5,18 @@ use super::{
     ActiveMemoryError, Lesson, LessonScope, LessonVersion, MAX_INJECTION_BYTES, MAX_LESSONS,
     MAX_STORE_BYTES, MemorySnapshot,
 };
+use serde::{Deserialize, Serialize};
+
+/// The observable match that selected a card, never a claim that its advice was used.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RetrievalTrigger {
+    pub kind: String,
+    pub terms: Vec<String>,
+    pub file: Option<String>,
+}
+
+type Matches = BTreeMap<usize, (u16, RetrievalTrigger)>;
 
 const PREFIX: &str = "<active_memory>\nPreviously observed guidance; check current source. Authored instructions, permissions and output contracts take precedence.\n";
 const SUFFIX: &str = "</active_memory>\n";
@@ -26,6 +38,7 @@ pub struct RetrievedCard {
     pub version: LessonVersion,
     pub score: u16,
     pub text: String,
+    pub trigger: RetrievalTrigger,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -116,18 +129,36 @@ impl MemoryIndex {
             collect_tokens(bounded_text(path), &mut whole, &mut topics);
         }
         for identifier in whole {
-            add_scores(&mut scores, self.identifiers.get(&identifier), 700);
+            add_scores(
+                &mut scores,
+                self.identifiers.get(&identifier),
+                (700, trigger("identifier", vec![identifier.clone()], None)),
+            );
         }
         self.score_keywords(&mut scores, topics);
         self.render(scores, budget, delivered)
     }
 
-    fn score_paths(&self, scores: &mut BTreeMap<usize, u16>, paths: BTreeSet<String>) {
+    fn score_paths(&self, scores: &mut Matches, paths: BTreeSet<String>) {
         for path in paths {
-            add_scores(scores, self.files.get(&path), 1000);
+            add_scores(
+                scores,
+                self.files.get(&path),
+                (
+                    1000,
+                    trigger("file", vec![path.clone()], Some(path.clone())),
+                ),
+            );
             let mut prefix = path.as_str();
             loop {
-                add_scores(scores, self.folders.get(prefix), 800);
+                add_scores(
+                    scores,
+                    self.folders.get(prefix),
+                    (
+                        800,
+                        trigger("folder", vec![prefix.to_owned()], Some(path.clone())),
+                    ),
+                );
                 let Some((parent, _)) = prefix.rsplit_once('/') else {
                     break;
                 };
@@ -136,7 +167,7 @@ impl MemoryIndex {
         }
     }
 
-    fn score_keywords(&self, scores: &mut BTreeMap<usize, u16>, topics: BTreeSet<String>) {
+    fn score_keywords(&self, scores: &mut Matches, topics: BTreeSet<String>) {
         let mut group_matches = BTreeMap::<(usize, usize), usize>::new();
         for topic in topics {
             if let Some(groups) = self.keywords.get(&topic) {
@@ -147,7 +178,17 @@ impl MemoryIndex {
         }
         for (group, count) in group_matches {
             if self.keyword_lengths.get(&group) == Some(&count) {
-                score(scores, group.0, 500);
+                if let LessonScope::Repository { keyword_groups, .. } = &self.lessons[group.0].scope
+                {
+                    score(
+                        scores,
+                        group.0,
+                        (
+                            500,
+                            trigger("keyword_group", keyword_groups[group.1].clone(), None),
+                        ),
+                    );
+                }
             }
         }
     }
@@ -161,13 +202,17 @@ impl MemoryIndex {
         delivered: &BTreeSet<LessonVersion>,
     ) -> RetrievalResult {
         let mut scores = BTreeMap::new();
-        add_scores(&mut scores, self.nodes.get(node_id), 1000);
+        add_scores(
+            &mut scores,
+            self.nodes.get(node_id),
+            (1000, trigger("graph_node", vec![node_id.to_owned()], None)),
+        );
         self.render(scores, budget, delivered)
     }
 
     fn render(
         &self,
-        scores: BTreeMap<usize, u16>,
+        scores: Matches,
         budget: usize,
         delivered: &BTreeSet<LessonVersion>,
     ) -> RetrievalResult {
@@ -176,14 +221,14 @@ impl MemoryIndex {
             return RetrievalResult::default();
         }
         let mut ranked: Vec<_> = scores.into_iter().collect();
-        ranked.sort_by(|(a, a_score), (b, b_score)| {
+        ranked.sort_by(|(a, (a_score, _)), (b, (b_score, _))| {
             b_score
                 .cmp(a_score)
                 .then_with(|| self.lessons[*a].id.cmp(&self.lessons[*b].id))
         });
         let mut result = RetrievalResult::default();
         let mut used = PREFIX.len() + SUFFIX.len();
-        for (position, score) in ranked {
+        for (position, (score, trigger)) in ranked {
             let lesson = &self.lessons[position];
             let version = lesson.version();
             if delivered.contains(&version) {
@@ -201,6 +246,7 @@ impl MemoryIndex {
                 version,
                 score,
                 text,
+                trigger,
             });
         }
         if !result.cards.is_empty() {
@@ -242,17 +288,35 @@ fn add_associations(index: &mut BTreeMap<String, Vec<usize>>, values: &[String],
     }
 }
 
-fn add_scores(scores: &mut BTreeMap<usize, u16>, positions: Option<&Vec<usize>>, value: u16) {
+fn trigger(kind: &str, terms: Vec<String>, file: Option<String>) -> RetrievalTrigger {
+    RetrievalTrigger {
+        kind: kind.to_owned(),
+        terms,
+        file,
+    }
+}
+
+fn add_scores(
+    scores: &mut Matches,
+    positions: Option<&Vec<usize>>,
+    value: (u16, RetrievalTrigger),
+) {
     if let Some(positions) = positions {
         for position in positions {
-            score(scores, *position, value);
+            score(scores, *position, value.clone());
         }
     }
 }
 
-fn score(scores: &mut BTreeMap<usize, u16>, position: usize, value: u16) {
-    let current = scores.entry(position).or_default();
-    *current = (*current).max(value);
+fn score(scores: &mut Matches, position: usize, value: (u16, RetrievalTrigger)) {
+    scores
+        .entry(position)
+        .and_modify(|current| {
+            if value.0 > current.0 || (value.0 == current.0 && value.1 < current.1) {
+                *current = value.clone();
+            }
+        })
+        .or_insert(value);
 }
 
 fn bounded_text(text: &str) -> &str {

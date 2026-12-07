@@ -4,7 +4,7 @@ use super::*;
 async fn role_startup_and_unanswered_provider_failures_keep_the_cause_without_primary_evidence() {
     use crate::v2_run_ledger::SafeLogStream;
     for before_start in [true, false] {
-        let fixture = fixture(Default::default(), None, true).await;
+        let fixture = fixture(Default::default(), Some(seed_lesson()), true).await;
         fixture
             .driver
             .fail_before_start
@@ -194,8 +194,8 @@ async fn discovery_retains_valid_siblings_and_reports_each_rejection() {
             }
             assert!(errors.iter().all(|line| !line.contains("private")));
             assert!(stored.snapshot.failure_context.is_none());
-            assert_eq!(fixture.driver.globals.load(Ordering::SeqCst), 4);
-            assert_eq!(fixture.driver.closed.load(Ordering::SeqCst), 5);
+            assert_eq!(fixture.driver.globals.load(Ordering::SeqCst), 3);
+            assert_eq!(fixture.driver.closed.load(Ordering::SeqCst), 4);
         }
     }
 }
@@ -218,6 +218,6 @@ async fn malformed_discovery_response_does_not_salvage_siblings() {
             .assert_value();
         // The runner may reject the response contract before proposal admission sees it.
         assert!(stored.events.iter().any(|event| matches!(&event.event, RunEvent::SafeLog {line, ..} if line.as_str().contains(&format!("Active Memory active_memory_{role} failed:")))));
-        assert_eq!(fixture.driver.globals.load(Ordering::SeqCst), 4);
+        assert_eq!(fixture.driver.globals.load(Ordering::SeqCst), 3);
     }
 }
