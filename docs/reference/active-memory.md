@@ -62,8 +62,11 @@ Every proposal must cite an observed main-run completion or tool receipt for its
 node. Related reviewer evidence may support a worker lesson. Repository discoveries also need a
 current file citation and a matching file, folder or verified identifier association. Imported
 history and auxiliary agents never supply fabricated current-run evidence. Maintenance can update
-supplied lessons independently of discovery. Rejected discovery proposals log the failed
-validation stage (including card field errors) without logging the proposed lesson text.
+supplied lessons independently of discovery. Once a discovery response passes whole-response shape
+and size checks, each candidate is validated independently: valid lessons remain eligible even when
+a sibling fails. Each rejected candidate logs its specialist role, one-based position and failed
+validation stage (including card field errors) without logging proposed lesson text. Invalid lessons
+never publish. Maintenance still requires complete reconciliation across all of a specialist's batches.
 Postmortem history is read in bounded pages; its fixed transcript budget reclaims old records
 from the execution consuming the most space, so a verbose late reviewer cannot displace all
 worker evidence. Reads stop between bounded pages on cancellation. Final context trimming shrinks
@@ -193,7 +196,8 @@ fetched. Current checkout probes are shared across runs.
 Subsequent calls return the next work through `phase` and `next_action`. The skill classifies every
 candidate, fills the exported specialist response files, and calls the same command to advance.
 Saved ignore lists apply on resume without repeating flags; conflicting lists require a new session.
-Discovery findings remain staged until every supplied card has a maintenance decision. The CLI
+Discovery retains independently valid findings and returns safe per-candidate `discovery_rejections`
+in review and completion reports. Findings remain staged until every supplied card has a maintenance decision. The CLI
 validates the same impact rules and lesson contracts as after-run postmortems; it makes no model
 calls and uses no provider credentials. Host subagents use the host's model connections.
 

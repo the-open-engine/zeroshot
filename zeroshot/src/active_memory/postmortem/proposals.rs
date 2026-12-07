@@ -56,6 +56,12 @@ pub(super) enum ProposalRejection {
     Card(crate::active_memory::ActiveMemoryError),
 }
 
+#[derive(Default)]
+pub(super) struct AdmittedProposals {
+    pub(super) mutations: Vec<LessonMutation>,
+    pub(super) rejections: Vec<String>,
+}
+
 pub(super) struct ProposalContext<'a> {
     config: LessonContext<'a>,
     request: MainRunFacts<'a>,
@@ -377,7 +383,7 @@ impl<'a> ProposalContext<'a> {
         role: Role,
         input: &Value,
         output: Value,
-    ) -> Result<Vec<LessonMutation>, ProposalRejection> {
+    ) -> Result<AdmittedProposals, ProposalRejection> {
         if serde_json::to_vec(&output)
             .map_err(|_| ProposalRejection::Output)?
             .len()
@@ -386,29 +392,37 @@ impl<'a> ProposalContext<'a> {
             return Err(ProposalRejection::Output);
         }
         if role.is_maintenance() {
-            return self.maintenance_mutations(role, input, output);
+            return self
+                .maintenance_mutations(role, input, output)
+                .map(|mutations| AdmittedProposals {
+                    mutations,
+                    ..Default::default()
+                });
         }
         let output: DiscoveryOutput =
             serde_json::from_value(output).map_err(|_| ProposalRejection::Output)?;
-        let mutations = output
-            .lessons
-            .into_iter()
-            .map(|candidate| self.discovery(role, candidate))
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(mutations
-            .into_iter()
-            .filter(|mutation| {
-                let LessonMutation::Upsert { draft, .. } = mutation else {
-                    return false;
-                };
-                !self.config.snapshot.lessons.iter().any(|lesson| {
-                    lesson.id == draft.id
-                        || (canonical_scope(&lesson.scope) == draft.scope
-                            && normalize(&lesson.recommendation)
-                                == normalize(&draft.recommendation))
-                })
+        let mut admitted = AdmittedProposals::default();
+        for (index, candidate) in output.lessons.into_iter().enumerate() {
+            match self.discovery(role, candidate) {
+                Ok(mutation) => admitted.mutations.push(mutation),
+                Err(reason) => admitted.rejections.push(format!(
+                    "Active Memory {} candidate {} rejected: {reason}",
+                    role.name(),
+                    index + 1,
+                )),
+            }
+        }
+        admitted.mutations.retain(|mutation| {
+            let LessonMutation::Upsert { draft, .. } = mutation else {
+                return false;
+            };
+            !self.config.snapshot.lessons.iter().any(|lesson| {
+                lesson.id == draft.id
+                    || (canonical_scope(&lesson.scope) == draft.scope
+                        && normalize(&lesson.recommendation) == normalize(&draft.recommendation))
             })
-            .collect())
+        });
+        Ok(admitted)
     }
 
     fn maintenance_mutations(
