@@ -476,7 +476,9 @@ impl NodeResponseError {
     }
 
     fn with_rejected(mut self, response: &str) -> Self {
-        self.rejected = Some(bounded_response_excerpt(response).into_boxed_str());
+        // Keep the complete reply until the lane's credentials can be redacted: bounding first
+        // would let a credential that straddles the cut survive as an unmatched prefix.
+        self.rejected = Some(response.into());
         self
     }
 
@@ -553,6 +555,9 @@ pub(crate) enum AgentResponse {
         prompt: String,
         diagnostic: NodeResponseError,
         evidence: TurnEvidence,
+        /// The schema dialect this turn's prompt supplied, so a verdict-only retry renders the
+        /// same shape the provider was given.
+        dialect: ProviderSchemaDialect,
     },
 }
 
@@ -613,6 +618,9 @@ pub(crate) struct ReviewProvenance<'a> {
 pub(crate) struct AgentResponseState {
     prompt: String,
     corrections: usize,
+    /// The lane's own credentials, redacted from every emitted or stored rejection text even when
+    /// this turn is not a bounded review.
+    redactions: Vec<String>,
     review: Option<ReviewState>,
 }
 
@@ -627,9 +635,13 @@ impl AgentResponseState {
         workspace: Option<&Path>,
         redactions: Vec<String>,
     ) -> Self {
+        let redactions = crate::native_v2_capsule::provider_process::redaction_values(
+            redactions.iter().map(String::as_str),
+        );
         Self {
             prompt,
             corrections: 0,
+            redactions: redactions.clone(),
             review: invocation
                 .response
                 .is_bounded_review()
@@ -637,9 +649,7 @@ impl AgentResponseState {
                     contract: invocation.response.clone(),
                     head_revision: review::head_revision(&invocation.node.input),
                     workspace: workspace.map(Path::to_owned),
-                    redactions: crate::native_v2_capsule::provider_process::redaction_values(
-                        redactions.iter().map(String::as_str),
-                    ),
+                    redactions,
                     reduced_input: review::reduced_input_json(&invocation.node.input),
                     records: Vec::new(),
                 }),
@@ -653,19 +663,34 @@ impl AgentResponseState {
         prompt: String,
         provenance: ReviewProvenance<'_>,
     ) -> Self {
+        let redactions = crate::native_v2_capsule::provider_process::redaction_values(
+            provenance.redactions.iter().map(String::as_str),
+        );
         Self {
             prompt,
             corrections: 0,
+            redactions: redactions.clone(),
             review: Some(ReviewState {
                 contract,
                 head_revision: provenance.head_revision,
                 workspace: provenance.workspace.map(Path::to_owned),
-                redactions: crate::native_v2_capsule::provider_process::redaction_values(
-                    provenance.redactions.iter().map(String::as_str),
-                ),
+                redactions,
                 reduced_input: review::reduced_input_json(input),
                 records: Vec::new(),
             }),
+        }
+    }
+
+    /// Test-only state without a review ladder, for exercising redaction of a non-review turn.
+    #[cfg(test)]
+    pub(crate) fn new_plain(prompt: String, redactions: Vec<String>) -> Self {
+        Self {
+            prompt,
+            corrections: 0,
+            redactions: crate::native_v2_capsule::provider_process::redaction_values(
+                redactions.iter().map(String::as_str),
+            ),
+            review: None,
         }
     }
 
@@ -736,14 +761,20 @@ impl AgentResponseState {
                         }
                     }
                 }
+                let detail = format!(
+                    "{provider} final output remained malformed after two corrections: {}",
+                    diagnostic.diagnostic()
+                );
+                let detail = crate::native_v2_capsule::provider_process::safe_provider_text(
+                    &detail,
+                    &self.redactions,
+                );
+                let detail = super::bounded_log_text(
+                    detail,
+                    crate::native_v2_capsule::provider_process::text::LIVE_LINE_BYTES,
+                );
                 control
-                    .emit(LiveOutput::new(
-                        LiveOutputStream::System,
-                        format!(
-                            "{provider} final output remained malformed after two corrections: {}",
-                            diagnostic.diagnostic()
-                        ),
-                    )?)
+                    .emit(LiveOutput::new(LiveOutputStream::System, detail)?)
                     .await?;
                 Ok(Some(WorkerOutcome::malformed()))
             }
@@ -751,6 +782,7 @@ impl AgentResponseState {
                 prompt,
                 diagnostic,
                 evidence,
+                dialect,
             } => {
                 self.corrections += 1;
                 if let Some(review) = &mut self.review {
@@ -768,12 +800,15 @@ impl AgentResponseState {
                         )?)
                         .await?;
                     self.prompt = match ladder {
-                        review::ReviewAttempt::VerdictOnly => review::verdict_only_prompt(
-                            &review.contract,
-                            &diagnostic,
-                            ladder,
-                            reason,
-                        ),
+                        review::ReviewAttempt::VerdictOnly => {
+                            review::verdict_only_prompt(review::VerdictOnlyRequest {
+                                contract: &review.contract,
+                                error: &diagnostic,
+                                attempt: ladder,
+                                reason,
+                                dialect,
+                            })
+                        }
                         review::ReviewAttempt::ReducedInput => {
                             format!(
                                 "Review attempt ({}) with reduced input: answer only with the bounded \
@@ -966,6 +1001,7 @@ fn resolve_agent_response_rendering(
                     envelope_fault: fault,
                     ..TurnEvidence::default()
                 },
+                dialect,
             }
         }
     })

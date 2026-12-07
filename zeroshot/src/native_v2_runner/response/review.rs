@@ -637,9 +637,7 @@ fn summarize_diffs(value: &mut Value) -> bool {
                         return false;
                     };
                     text.len() > DIFF_SUMMARY_THRESHOLD_BYTES
-                        && (DIFF_FIELDS.contains(&field.as_str())
-                            || text.contains("diff --git ")
-                            || (text.contains("\n@@ ") && text.contains("\n--- ")))
+                        && DIFF_FIELDS.contains(&field.as_str())
                 })
                 .map(|(field, value)| {
                     (field.clone(), value.as_str().unwrap_or_default().to_owned())
@@ -682,10 +680,7 @@ fn summarize_known_diffs(value: &mut Value) -> bool {
                 let Some(text) = child.as_str() else {
                     continue;
                 };
-                if DIFF_FIELDS.contains(&field.as_str())
-                    || text.contains("diff --git ")
-                    || (text.contains("\n@@ ") && text.contains("\n--- "))
-                {
+                if DIFF_FIELDS.contains(&field.as_str()) {
                     *child = summarize_text(text, &criteria);
                     summarized = true;
                 } else {
@@ -864,13 +859,23 @@ pub(crate) fn reason_phrase(reason: &str) -> &'static str {
 }
 
 /// A verdict-only retry request: the compact skeleton, the named reason, and no prose.
-pub(crate) fn verdict_only_prompt(
-    contract: &super::NodeResponseContract,
-    error: &super::NodeResponseError,
-    attempt: ReviewAttempt,
-    reason: &str,
-) -> String {
-    let skeleton = serde_json::to_string(&verdict_skeleton(contract))
+pub(crate) struct VerdictOnlyRequest<'a> {
+    pub(crate) contract: &'a super::NodeResponseContract,
+    pub(crate) error: &'a super::NodeResponseError,
+    pub(crate) attempt: ReviewAttempt,
+    pub(crate) reason: &'a str,
+    pub(crate) dialect: super::ProviderSchemaDialect,
+}
+
+pub(crate) fn verdict_only_prompt(request: VerdictOnlyRequest<'_>) -> String {
+    let VerdictOnlyRequest {
+        contract,
+        error,
+        attempt,
+        reason,
+        dialect,
+    } = request;
+    let skeleton = serde_json::to_string(&verdict_skeleton(contract, dialect))
         .unwrap_or_else(|_| "{\"response\":null}".to_owned());
     format!(
         "Review attempt ({}) after an unreadable verdict ({reason}): the previous reply {}. Return \
@@ -882,7 +887,10 @@ pub(crate) fn verdict_only_prompt(
     )
 }
 
-fn verdict_skeleton(contract: &super::NodeResponseContract) -> Value {
+pub(super) fn verdict_skeleton(
+    contract: &super::NodeResponseContract,
+    dialect: super::ProviderSchemaDialect,
+) -> Value {
     let super::NodeResponseContract::Verifier {
         output,
         signals,
@@ -891,23 +899,25 @@ fn verdict_skeleton(contract: &super::NodeResponseContract) -> Value {
     else {
         return json!({"response": null});
     };
+    let bounded_review = contract.is_bounded_review();
     let mut actual = serde_json::Map::new();
     for (name, labels) in signals {
-        let label = if name.as_str() == TRUNCATED_FIELD {
-            "false"
-        } else {
-            labels
-                .values()
-                .iter()
-                .find(|label| label.as_str() == "rejected")
-                .or_else(|| labels.values().first())
-                .map_or("", |label| label.as_str())
-        };
+        // The schema for this turn omits optional signals such as `truncated`; a skeleton that
+        // asked for them would name a field the provider schema forbids.
+        if super::prompt::is_optional_signal(name, bounded_review) {
+            continue;
+        }
+        let label = labels
+            .values()
+            .iter()
+            .find(|label| label.as_str() == "rejected")
+            .or_else(|| labels.values().first())
+            .map_or("", |label| label.as_str());
         if !label.is_empty() {
             actual.insert(name.as_str().to_owned(), json!(label));
         }
     }
-    let mut diagnostic = diagnostic_with_message(diagnostic_schema, "<overall reason>");
+    let mut diagnostic = skeleton_payload_value(diagnostic_schema, "<overall reason>", dialect);
     if has_field(diagnostic_schema, CRITERIA_FIELD)
         && let Value::Object(object) = &mut diagnostic
     {
@@ -922,11 +932,50 @@ fn verdict_skeleton(contract: &super::NodeResponseContract) -> Value {
     }
     json!({
         "response": {
-            "output": default_payload_value(output),
+            "output": skeleton_payload_value(output, "<output>", dialect),
             "signals": actual,
             "diagnostic": diagnostic
         }
     })
+}
+
+/// A minimally valid example for the turn's dialect. The standard dialect may omit optional
+/// fields; the strict dialect's schema requires every property, so the example carries each one
+/// with a value of its declared type.
+fn skeleton_payload_value(
+    payload: &PayloadType,
+    message: &str,
+    dialect: super::ProviderSchemaDialect,
+) -> Value {
+    match payload {
+        PayloadType::Null => Value::Null,
+        PayloadType::Boolean => json!(false),
+        PayloadType::Integer => json!(0),
+        PayloadType::Number => json!(0.0),
+        PayloadType::String => json!(message),
+        PayloadType::Filepath => json!("."),
+        PayloadType::Enum { values } => values
+            .values()
+            .first()
+            .map_or(Value::Null, |label| json!(label.as_str())),
+        PayloadType::Array { .. } => json!([]),
+        PayloadType::Record { fields } => Value::Object(
+            fields
+                .iter()
+                .filter(|(_, field)| {
+                    field.required || dialect == super::ProviderSchemaDialect::OpenAiStrict
+                })
+                .map(|(name, field)| {
+                    let value = if name.as_str() == "message" {
+                        json!(message)
+                    } else {
+                        skeleton_payload_value(&field.value_type, "", dialect)
+                    };
+                    (name.as_str().to_owned(), value)
+                })
+                .collect(),
+        ),
+    }
 }
 
 fn has_field(payload: &PayloadType, wanted: &str) -> bool {
@@ -980,8 +1029,12 @@ pub(crate) fn correction_detail(
 ) -> String {
     let mut detail = format!("{reason}: {}", diagnostic.diagnostic());
     if let Some(rejected) = diagnostic.rejected() {
+        // Redact the whole reply before bounding it: an exact-match replacement cannot see a
+        // credential whose tail was already cut away.
+        let rejected =
+            crate::native_v2_capsule::provider_process::safe_provider_text(rejected, redactions);
         detail.push_str("; rejected reply: ");
-        detail.push_str(rejected);
+        detail.push_str(&super::bounded_response_excerpt(&rejected));
     }
     crate::native_v2_capsule::provider_process::safe_provider_text(&detail, redactions)
 }
