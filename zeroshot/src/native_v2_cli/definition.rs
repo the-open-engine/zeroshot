@@ -125,8 +125,9 @@ pub(super) fn read<T: serde::de::DeserializeOwned + JsonSchema>(
         path: Vec::new(),
         node: None,
         message: "invalid value or type".into(),
-        line: source.line(),
-        column: source.column(),
+        // Value traversal can reorder fields and find a different typed failure.
+        line: 0,
+        column: 0,
     };
     if let Ok(value) = &value {
         let schema = schemars::schema_for!(T).to_value();
@@ -146,7 +147,7 @@ pub(super) fn read<T: serde::de::DeserializeOwned + JsonSchema>(
             collector.walk(&schema, value, &mut Vec::new());
         }
         if collector.errors.issues.is_empty() {
-            // Do not echo rejected scalar values. Keep the original classification and position.
+            // Do not echo rejected scalar values. Keep the original classification.
             if let Err(error) = serde_path_to_error::deserialize::<_, T>(value) {
                 collector.base.path = error
                     .path()
@@ -173,6 +174,8 @@ pub(super) fn read<T: serde::de::DeserializeOwned + JsonSchema>(
         }
     } else {
         let mut base = base;
+        base.line = source.line();
+        base.column = source.column();
         base.message = source
             .to_string()
             .trim_end_matches(&format!(
@@ -353,8 +356,9 @@ impl Collector<'_> {
             node: self.base.node.clone(),
             path: path.to_vec(),
             message,
-            line: self.base.line,
-            column: self.base.column,
+            // Schema paths do not locate source bytes; the typed error may be elsewhere.
+            line: 0,
+            column: 0,
         });
     }
 

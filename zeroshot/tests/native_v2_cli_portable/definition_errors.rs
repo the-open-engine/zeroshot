@@ -523,6 +523,128 @@ fn definition_files_locate_typed_failures_inside_tagged_nodes() {
 }
 
 #[test]
+fn definition_files_do_not_reuse_unrelated_typed_error_positions() {
+    let fixture = Fixture::new();
+    let mut graph = read(&fixture, "graph.json");
+    let mut second = graph["root"]["children"][0].clone();
+    second["name"] = json!("second");
+    second["attempts"] = json!(false);
+    graph["root"]["children"][0]["attempts"] = json!(0);
+    let children = graph["root"]["children"].as_array_mut().unwrap();
+    let second_index = children.len();
+    children.push(second);
+    let runtime = json!({"harness":"codex","provider":"openai","nodes":{
+        "first":{"kind":"agent","model":false},
+        "second":{"kind":"agent","model":17}
+    }});
+    for (file, value) in [("graph.json", &graph), ("runtime.json", &runtime)] {
+        std::fs::write(
+            fixture.root.path(file),
+            serde_json::to_vec_pretty(value).unwrap(),
+        )
+        .unwrap();
+    }
+    let invoke = |format| {
+        fixture
+            .run_command("finish", false)
+            .arg("--validate-only")
+            .env("ZEROSHOT_ERROR_FORMAT", format)
+            .output()
+            .unwrap()
+    };
+    let value = diagnostic(&invoke("json"));
+    assert_eq!(value["code"], "json.invalid");
+    let expected = [
+        (
+            "graph",
+            json!(["root", "children", 0, "attempts"]),
+            "worker",
+        ),
+        (
+            "graph",
+            json!(["root", "children", second_index, "attempts"]),
+            "second",
+        ),
+        (
+            "runtime config",
+            json!(["nodes", "first", "model"]),
+            "first",
+        ),
+        (
+            "runtime config",
+            json!(["nodes", "second", "model"]),
+            "second",
+        ),
+    ]
+    .into_iter()
+    .map(|(kind, path, node)| (kind.into(), path.to_string(), Some(node.into())))
+    .collect();
+    assert_eq!(paths(&value), expected, "{value}");
+    assert_eq!(value["details"]["line"], 0);
+    assert_eq!(value["details"]["column"], 0);
+    for issue in value["details"]["errors"].as_array().unwrap() {
+        assert_eq!(issue["line"], 0, "{issue}");
+        assert_eq!(issue["column"], 0, "{issue}");
+    }
+    assert!(!value["message"].as_str().unwrap().contains(" at line "));
+    let output = invoke("text");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(!String::from_utf8_lossy(&output.stderr).contains(" at line "));
+    assert!(run_directories(&fixture).is_empty());
+}
+
+#[test]
+fn definition_files_do_not_mix_reordered_fallback_paths_and_source_positions() {
+    let fixture = Fixture::new();
+    for (flag, invalid) in [
+        ("--uniform-runtime-config", r#""model": """#),
+        (
+            "--runtime-config",
+            r#""nodes": {"worker": {"kind": "agent", "model": ""}}"#,
+        ),
+    ] {
+        for reverse in [false, true] {
+            let mut fields = [invalid, r#""provider": "openai""#, r#""harness": """#];
+            if reverse {
+                fields.reverse();
+            }
+            std::fs::write(
+                fixture.root.path("runtime.json"),
+                format!("{{\n{}\n}}", fields.join(",\n")),
+            )
+            .unwrap();
+            let invoke = |format| {
+                fixture
+                    .command(&["profile", "set", "broken", "--graph"])
+                    .arg(fixture.root.path("graph.json"))
+                    .arg(flag)
+                    .arg(fixture.root.path("runtime.json"))
+                    .env("ZEROSHOT_ERROR_FORMAT", format)
+                    .output()
+                    .unwrap()
+            };
+            let value = diagnostic(&invoke("json"));
+            assert_eq!(value["code"], "json.invalid");
+            assert_eq!(value["path"], json!(["harness"]));
+            assert_eq!(value["details"]["line"], 0);
+            assert_eq!(value["details"]["column"], 0);
+            let issues = value["details"]["errors"].as_array().unwrap();
+            assert_eq!(issues.len(), 1);
+            assert_eq!(issues[0]["path"], value["path"]);
+            assert_eq!(issues[0]["line"], 0);
+            assert_eq!(issues[0]["column"], 0);
+            assert!(!value["message"].as_str().unwrap().contains(" at line "));
+            let human = invoke("text");
+            assert_eq!(human.status.code(), Some(1));
+            let text = String::from_utf8_lossy(&human.stderr);
+            assert!(text.contains("/harness"));
+            assert!(!text.contains(" at line "));
+        }
+    }
+    assert!(run_directories(&fixture).is_empty());
+}
+
+#[test]
 fn definition_files_report_syntax_without_earlier_rejected_values() {
     let fixture = Fixture::new();
     let sentinel = "SYNTHETIC_PRIVATE_SENTINEL";

@@ -2191,6 +2191,8 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   branch selection shares the traversal budget and never accepts a definition.
   Selected branches also locate safe type/field constraint failures through buffered enums;
   invalid syntax uses the untyped parser error rather than an earlier value-bearing typed failure.
+  Value-derived issues, including typed fallbacks, use zero line/column when source coordinates
+  are unavailable; only byte-parser errors retain source positions.
   Diagnostic count, bytes and traversal are bounded with explicit truncation. Human and JSON errors
   retain file/path/node context and the existing invalid-request envelope. MCP contracts are unchanged.
 
