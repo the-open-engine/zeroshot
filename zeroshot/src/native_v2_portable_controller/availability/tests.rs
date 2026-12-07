@@ -243,3 +243,65 @@ async fn control_connection_needs_an_accepting_endpoint_but_no_status_reply() {
     silent.abort();
     let _ = silent.await;
 }
+
+#[cfg(windows)]
+#[tokio::test]
+async fn busy_windows_pipe_retries_within_the_existing_availability_deadline() {
+    use super::super::tests::{NeverDispatched, bootstrap, submission};
+    use super::super::{PortableRunController, PortableRuntime};
+    use windows_sys::Win32::Foundation::ERROR_PIPE_BUSY;
+
+    let fixture = Fixture::new();
+    let workspace = fixture._root.path().join("workspace");
+    std::fs::create_dir(&workspace).unwrap();
+    let controller = PortableRunController::start(
+        bootstrap(
+            fixture.id.clone(),
+            submission("busy-pipe"),
+            workspace,
+            fixture.paths.storage().to_owned(),
+        ),
+        |_| Ok::<_, std::convert::Infallible>(PortableRuntime::new(Arc::new(NeverDispatched))),
+    )
+    .await
+    .unwrap();
+    let server = Arc::new(controller).bind().await.unwrap();
+    // Hold the only instance before accept publishes its replacement, just as the
+    // submitting CLI's readiness connection can precede its first status probe.
+    let occupied = super::super::transport::connect(&fixture.paths.socket())
+        .await
+        .unwrap();
+    let busy = super::super::transport::connect(&fixture.paths.socket())
+        .await
+        .unwrap_err();
+    assert_eq!(busy.raw_os_error(), Some(ERROR_PIPE_BUSY as i32));
+
+    let unavailable = tokio::time::timeout(
+        Duration::from_secs(2),
+        check_controller_with_timeout(&fixture.paths, &fixture.id, Duration::from_millis(40)),
+    )
+    .await
+    .expect("a busy pipe must retain the probe deadline");
+    assert!(matches!(
+        unavailable,
+        ControllerAvailability::Unavailable { observation, timed_out: true }
+            if observation.state == ControllerState::Unknown
+    ));
+
+    let checking =
+        check_controller_with_timeout(&fixture.paths, &fixture.id, Duration::from_secs(10));
+    tokio::pin!(checking);
+    tokio::select! {
+        biased;
+        _ = &mut checking => panic!("a busy pipe was mistaken for an unavailable controller"),
+        () = tokio::time::sleep(Duration::from_millis(40)) => {}
+    }
+    let serving = tokio::spawn(server.serve());
+    assert!(matches!(
+        checking.await,
+        ControllerAvailability::Responding(_, status) if status.run_id == fixture.id
+    ));
+    drop(occupied);
+    serving.abort();
+    let _ = serving.await;
+}

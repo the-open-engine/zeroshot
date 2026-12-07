@@ -1594,6 +1594,8 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   Unfinished local CLI and UI history readers share the bounded portable-controller availability
   probe: original lease identity bound in readiness, read-only shared-lock probes, endpoint response
   and process evidence.
+  Windows availability probes retry busy named-pipe instances within the existing request deadline;
+  the gap before accept creates another instance does not establish unavailability.
   Missing/inaccessible/replaced evidence and live or reused PIDs remain unknown; only an absent
   process with its original released lease establishes lost. Availability is optional controller
   metadata with observedAt, never a durable status, terminal outcome or inferred death time.

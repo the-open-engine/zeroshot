@@ -40,6 +40,8 @@ $library = @($tests | Where-Object { $_.target.name -eq 'zeroshot_engine' })
 if ($library.Count -ne 1) { throw 'Missing Windows native library test executable' }
 $stateInventory = @(& $library[0].executable --list)
 if ($LASTEXITCODE -ne 0) { throw 'Cannot list Windows native library tests' }
+$pipeAvailability = 'native_v2_portable_controller::availability::tests::busy_windows_pipe_retries_within_the_existing_availability_deadline'
+if ($stateInventory -notcontains "${pipeAvailability}: test") { throw "Missing Windows regression: $pipeAvailability" }
 $stateCommit = 'execution::platform::tests::private_state_round_trips_and_replaces_an_existing_file'
 if ($stateInventory -notcontains "${stateCommit}: test") { throw "Missing Windows regression: $stateCommit" }
 $inputAlias = 'native_v2_files::tests::inputs::readonly_input_alias_cannot_change_external_file_permissions'
