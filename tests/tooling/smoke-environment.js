@@ -231,6 +231,7 @@ async function resume(context) {
         'printf \'%s\\n\' "$((count + 1))" > .environment-startup-count',
         'printf \'startup-attempt=%s\\n\' "$(cat .environment-startup-count)"',
       ].join('\n'),
+      teardown: 'printf \'teardown-attempt=%s\\n\' "$(cat .environment-startup-count)"',
     },
     { kind: 'fail', name: 'failed', reason: 'fixture_failed' }
   );
@@ -238,6 +239,7 @@ async function resume(context) {
   const initial = await terminal(context.client, request.runId);
   assert.equal(initial.status.terminalResult.reason, 'fixture_failed', JSON.stringify(initial));
   assert.equal(initial.workspaceRecovery?.recoverable, true, JSON.stringify(initial));
+  await expectLog(context.client, request.runId, 'teardown-attempt=1');
   const successorPartId = uuidV7();
   const resumed = await context.client.rpc('run/resume', {
     runId: request.runId,
@@ -252,6 +254,7 @@ async function resume(context) {
   assert.equal(successor.currentPartId, successorPartId);
   assert.equal(successor.status.terminalResult.reason, 'fixture_failed', JSON.stringify(successor));
   await expectLog(context.client, successorPartId, 'startup-attempt=2');
+  await expectLog(context.client, successorPartId, 'teardown-attempt=2');
   for (const runId of [request.runId, successorPartId]) {
     assert.equal(messages(context.client, runId).match(/setup-per-attempt/g)?.length, 1);
   }
@@ -267,7 +270,7 @@ async function resume(context) {
   const detail = await page.json();
   assert.equal(detail.runId, request.runId);
   assert.deepEqual(detail.parts, [request.runId, successorPartId]);
-  process.stdout.write('Resume reran setup and startup around restored workspace files\n');
+  process.stdout.write('Every attempt ran setup, startup and teardown around restored files\n');
 }
 
 async function dockerWorkload(context, image) {

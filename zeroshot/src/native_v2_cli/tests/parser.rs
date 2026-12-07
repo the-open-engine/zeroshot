@@ -998,10 +998,7 @@ async fn invalid_graph_and_input_fail_before_target_contact() {
     let error = execute_native_v2_cli(command, &backend, &mut NeverDetach, &mut Vec::new())
         .await
         .assert_error();
-    assert!(matches!(
-        error,
-        NativeV2CliError::Json { kind: "graph", .. }
-    ));
+    assert!(matches!(error, NativeV2CliError::Definition(_)));
     assert!(backend.calls().is_empty());
 
     let invalid_input = FixtureFiles::new(graph(), json!({"task":7}));

@@ -102,7 +102,7 @@ fn earlier_version_refusal(
             ))
         }
         Some(checkpoint) if error.lacks_history_boundary() => NativeV2CliError::Usage(format!(
-            "checkpoint {} was saved by an earlier Zeroshot version, which did not record where the run's history stood at that point, so the run cannot continue from it; to restart where it began, run `zeroshot resume {} --restart`",
+            "checkpoint {} was saved by an earlier Zeroshot version, which did not record where the run's history stood at that point, so the run cannot continue from it; to restart at the original graph entry and keep the current files, run `zeroshot resume {} --restart`",
             checkpoint.as_str(),
             run_id.as_str()
         )),
@@ -120,7 +120,7 @@ fn unsaved_root_refusal(
         return local_error(error);
     }
     NativeV2CliError::Usage(format!(
-        "this run has no saved copy of its original prepared files, so --discard-workspace-changes has nothing to restore; runs started by an earlier Zeroshot version, or stopped before their first step, never saved one. To restart where it began with the current files, run `zeroshot resume {} --restart`",
+        "this run has no saved copy of its original prepared files, so --discard-workspace-changes has nothing to restore; runs started by an earlier Zeroshot version, or stopped before their first step, never saved one. To restart at the original graph entry and keep the current files, run `zeroshot resume {} --restart`",
         run_id.as_str()
     ))
 }

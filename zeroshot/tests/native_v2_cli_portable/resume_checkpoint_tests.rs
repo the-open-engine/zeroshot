@@ -180,6 +180,8 @@ fn checkpointless_failed_resume_explains_explicit_restart_and_keeps_later_work()
     let stderr = String::from_utf8_lossy(&refused.stderr);
     assert!(
         stderr.contains("no entry checkpoints")
+            && stderr.contains("original graph entry")
+            && stderr.contains("keep the current files")
             && stderr.contains(&format!("zeroshot resume {id} --restart")),
         "{stderr}"
     );
@@ -236,6 +238,10 @@ fn earlier_version_checkpoints_stay_listed_and_each_refusal_names_the_restart() 
         assert!(!refused.status.success(), "{selection:?}");
         let stderr = String::from_utf8_lossy(&refused.stderr).into_owned();
         assert!(stderr.contains(&restart), "{selection:?}: {stderr}");
+        assert!(
+            stderr.contains("original graph entry") && stderr.contains("keep the current files"),
+            "{selection:?}: {stderr}"
+        );
         stderr
     };
     let selections: [&[&str]; 3] = [

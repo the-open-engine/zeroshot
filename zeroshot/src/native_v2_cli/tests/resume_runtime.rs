@@ -55,14 +55,18 @@ async fn resume_runtime_dispatches_both_forms_with_only_fresh_replacement_creden
                 "GH_TOKEN" if target.is_none() => None,
                 _ => panic!("unexpected credential lookup: {name}"),
             };
+            let mut command = resume_command(&files, uniform, target);
             assert_eq!(
-                execute_with_environment(
-                    resume_command(&files, uniform, target),
-                    &backend,
-                    &environment
-                )
-                .await
-                .assert_value(),
+                try_execute_native_v2_preflight(&mut command, &mut Vec::new())
+                    .await
+                    .assert_value(),
+                None
+            );
+            std::fs::remove_file(&files.runtime).assert_value();
+            assert_eq!(
+                execute_with_environment(command, &backend, &environment)
+                    .await
+                    .assert_value(),
                 CliOutcome::Completed
             );
             let calls = backend.calls();

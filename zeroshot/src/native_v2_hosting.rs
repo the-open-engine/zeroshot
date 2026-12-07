@@ -631,8 +631,6 @@ fn prepare_contained_submission(
     submission: &mut openengine_cluster_protocol::RunSubmission,
     workspace_checkpoint_opt_out: bool,
 ) -> Result<(), TargetAuthorityError> {
-    crate::native_v2_admission::validate_target_environment(submission.environment.as_ref())
-        .map_err(|error| TargetAuthorityError::invalid(error.to_string()))?;
     validate_contained_runtime(&submission.runtime, workspace_checkpoint_opt_out)?;
     crate::native_v2_admission::validate_workspace_mode(
         submission.workspace.as_ref(),

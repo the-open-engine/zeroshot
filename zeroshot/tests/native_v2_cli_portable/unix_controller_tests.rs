@@ -175,7 +175,18 @@ fn resume_runtime_invalid_plan_does_not_reconcile_a_lost_controller() {
 fn unix_controller_stalled_requests_return_without_killing_the_controller() {
     use std::process::Stdio;
 
-    let run = Run::start();
+    let fixture = Fixture::new();
+    let mut graph: Value =
+        serde_json::from_slice(&std::fs::read(fixture.root.path("graph.json")).unwrap()).unwrap();
+    // The worker's wall-clock timeout keeps advancing while its controller is stopped.
+    // Only the request and shutdown deadlines below should bound this test.
+    graph["root"]["children"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("timeoutMs");
+    fixture.write("graph.json", &graph);
+    let (id, child) = fixture.start_blocked();
+    let run = Run::from_started(fixture, id, child);
     let status = run.fixture.json(&["status", &run.id]);
     let execution = status["status"]["activeExecutions"][0]["execution"]
         .as_str()

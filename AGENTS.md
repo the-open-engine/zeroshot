@@ -702,6 +702,12 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   folders exclude each other while sibling folders remain concurrent. Lease guards explicitly
   unlock on drop so fork-before-exec children cannot retain released ownership. Git metadata and
   transport commands discard ambient repository-selection variables before inspecting the selected folder.
+  Local workspace refusals use a bounded owner record bound to the contended lease and a separate
+  exclusive publisher lease. Each publication replaces both file identities; readers only probe
+  with shared locks so they cannot impersonate a publisher. Stale, unavailable or ambiguous evidence
+  reports an unknown owner. Attribution stays advisory and never grants ownership.
+  Captured `NODE_USE_ENV_PROXY` is a public control flag; proxy endpoints and named credentials
+  retain redaction even when their values are short.
 - Local delivery commits on HEAD and publishes that same attached branch, including earlier
   unpushed commits. Read attached branch names from full `refs/heads/` symbolic refs; abbreviated
   names change when a tag shares the branch name. In-place runs never create managed run refs.
@@ -2112,7 +2118,12 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   budget, emit bounded redacted run logs, and fail before agent retries. Force-stop signals
   preparation before waiting for cleanup; failed cleanup retains authority for replay/recovery.
   `ZEROSHOT_TOOLS/bin` precedes the base PATH for hooks and all agents; shell exports do not persist.
-  Startup services retain a separate run-owned process marker and stop at run cleanup. Checkpoints
+  Startup services retain a separate run-owned process marker and stop at run cleanup. Docker
+  targets arm `teardown` once environment preparation begins, with the hook values held in memory.
+  Capsule cleanup settles an unfinished setup or startup script, then runs teardown once, before
+  services and writer processes stop. It has 60 seconds, failures are only logged, and a target
+  restart skips it. Target hooks receive the attempt's `ZEROSHOT_RUN_ID`. Allocators that cannot
+  run teardown refuse it at admission; Zeroshot Platform keeps refusing it for now. Checkpoints
   retain files, graph state and supported node-instance conversations, but no services or Docker state; users reconstruct
   services idempotently and keep live database state outside file checkpoint guarantees.
   Runs with context repositories reject `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_PARAMETERS`, and
@@ -2122,8 +2133,8 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   Linux/macOS local controllers run setup and startup inside the selected/restored workspace as
   the invoking user during admitted allocation. A run-owned hook task keeps a successful or
   failed startup shell's background children under native process custody until cleanup.
-  Preparation cancellation settles the unfinished script before starting optional local-only
-  teardown. Teardown runs once after setup begins, startup begins, or teardown alone is configured;
+  Preparation cancellation settles the unfinished script before starting optional teardown.
+  Teardown runs once after setup begins, startup begins, or teardown alone is configured;
   it uses the same hook connection scope and attempt ID. The task remains owned by the allocator
   across allocation cancellation and graph handoff, and by runtime cleanup after handoff. It
   confirms native process cleanup before releasing workspace ownership; teardown failure is
@@ -2175,6 +2186,25 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   Ordinary runs retain run-scoped session keys.
 
 ## CLI and target contracts
+
+- Graph, exact-runtime and uniform-runtime files share offline, path-aware decoding in
+  `native_v2_cli::definition` before credentials or backend access, including profile saves and
+  resume replacements. Preflight retains parsed file definitions on the command; later preparation
+  reuses that snapshot, including stream inputs. Rust-derived schemas supplement typed failures
+  with independently known missing fields across both files and selected enum variants, including nullable references;
+  branch selection shares the traversal budget and never accepts a definition.
+  Nullable wrappers match JSON shape before inner tags, preserving common requirements when a tag is invalid.
+  Selected branches also locate safe type/field constraint failures through buffered enums;
+  invalid syntax uses the untyped parser error rather than an earlier value-bearing typed failure.
+  Value-derived issues, including typed fallbacks, use zero line/column when source coordinates
+  are unavailable; only byte-parser errors retain source positions.
+  Diagnostic count, bytes and traversal are bounded with explicit truncation. Human and JSON errors
+  retain file/path/node context and the existing invalid-request envelope. MCP contracts are unchanged.
+
+- `schema graph` and `schema runtime` statically emit standalone JSON Schema from `GraphSpec`
+  and `RuntimePlan` in every build, without target, credential, repository or state access.
+  Runtime schema describes exact `--runtime-config`, not uniform runtime configuration. Schema
+  validation is structural; existing admission checks remain authoritative. MCP contracts are unchanged.
 
 - Optional `profileName` and `environmentName` are bounded launch-time display snapshots on
   submissions, admitted definitions and history detail. CLI and ACP capture only a known saved selection;

@@ -93,6 +93,15 @@ enum CliCommand {
         command: TemplateCommand,
     },
 
+    /// Print offline JSON Schema from the installed graph and runtime types.
+    ///
+    /// Output is JSON in terminals and when redirected. No credentials, network access or
+    /// repository are needed. Structural schema validation does not replace admission checks.
+    Schema {
+        #[command(subcommand)]
+        command: super::SchemaCommand,
+    },
+
     /// Validate, submit, and observe hosted stacks of dependent runs.
     Stack {
         #[command(subcommand)]
@@ -747,9 +756,10 @@ struct RunArgs {
     #[arg(long, value_name = "FILE")]
     uniform_runtime_config: Option<PathBuf>,
 
-    /// Load setup, startup, public variables, and hook connections from JSON.
+    /// Load setup, startup, teardown, public variables, and hook connections from JSON.
     ///
-    /// Local runs on Linux and macOS also accept teardown for orderly cleanup.
+    /// Teardown runs at the end of each attempt, before startup services stop, in local runs and
+    /// on Docker targets; Zeroshot Platform refuses it for now.
     #[arg(long, value_name = "FILE", conflicts_with = "no_environment")]
     environment: Option<PathBuf>,
 

@@ -70,6 +70,10 @@ section { margin-block: 2.5rem; }
 <li><a href="#zeroshot-template-list"><code>zeroshot template list</code></a></li>
 <li><a href="#zeroshot-template-show"><code>zeroshot template show</code></a></li>
 <li><a href="#zeroshot-template-help"><code>zeroshot template help</code></a></li>
+<li><a href="#zeroshot-schema"><code>zeroshot schema</code></a></li>
+<li><a href="#zeroshot-schema-graph"><code>zeroshot schema graph</code></a></li>
+<li><a href="#zeroshot-schema-runtime"><code>zeroshot schema runtime</code></a></li>
+<li><a href="#zeroshot-schema-help"><code>zeroshot schema help</code></a></li>
 <li><a href="#zeroshot-stack"><code>zeroshot stack</code></a></li>
 <li><a href="#zeroshot-stack-validate"><code>zeroshot stack validate</code></a></li>
 <li><a href="#zeroshot-stack-submit"><code>zeroshot stack submit</code></a></li>
@@ -120,6 +124,7 @@ Commands:
   connection         Inspect and manage named runtime connections
   profile            Manage reusable graph/runtime profiles
   template           Inspect built-in graph templates
+  schema             Print offline JSON Schema from the installed graph and runtime types
   stack              Validate, submit, and observe hosted stacks of dependent runs
   run                Submit a graph run locally or to a named target
   update             Update this executable and managed agent skills to the newest canonical release
@@ -1068,6 +1073,50 @@ Commands:
   list  List built-in template names as JSON
   show  Show a built-in graph as a tree in terminals, or JSON when piped
   help  Print this message or the help of the given subcommand(s)</code></pre></section>
+<section id="zeroshot-schema"><h3><code>zeroshot schema</code></h3>
+<pre><code>Print offline JSON Schema from the installed graph and runtime types.
+
+Output is JSON in terminals and when redirected. No credentials, network access or repository are needed. Structural schema validation does not replace admission checks.
+
+Usage: zeroshot schema &lt;COMMAND&gt;
+
+Commands:
+  graph    Print JSON Schema for the graph accepted by --graph
+  runtime  Print JSON Schema for the exact runtime accepted by --runtime-config
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help (see a summary with &#39;-h&#39;)</code></pre></section>
+<section id="zeroshot-schema-graph"><h4><code>zeroshot schema graph</code></h4>
+<pre><code>Print JSON Schema for the graph accepted by --graph.
+
+Structural schema validation does not replace admission checks.
+
+Usage: zeroshot schema graph
+
+Options:
+  -h, --help
+          Print help (see a summary with &#39;-h&#39;)</code></pre></section>
+<section id="zeroshot-schema-runtime"><h4><code>zeroshot schema runtime</code></h4>
+<pre><code>Print JSON Schema for the exact runtime accepted by --runtime-config.
+
+This is separate from the --uniform-runtime-config format. Structural schema validation does not replace admission checks.
+
+Usage: zeroshot schema runtime
+
+Options:
+  -h, --help
+          Print help (see a summary with &#39;-h&#39;)</code></pre></section>
+<section id="zeroshot-schema-help"><h4><code>zeroshot schema help</code></h4>
+<pre><code>Print this message or the help of the given subcommand(s)
+
+Usage: zeroshot schema help [COMMAND]
+
+Commands:
+  graph    Print JSON Schema for the graph accepted by --graph
+  runtime  Print JSON Schema for the exact runtime accepted by --runtime-config
+  help     Print this message or the help of the given subcommand(s)</code></pre></section>
 <section id="zeroshot-stack"><h3><code>zeroshot stack</code></h3>
 <pre><code>Validate, submit, and observe hosted stacks of dependent runs
 
@@ -1264,9 +1313,9 @@ Options:
           Expand one secret-free agent runtime across every executable graph node
 
       --environment &lt;FILE&gt;
-          Load setup, startup, public variables, and hook connections from JSON.
+          Load setup, startup, teardown, public variables, and hook connections from JSON.
 
-          Local runs on Linux and macOS also accept teardown for orderly cleanup.
+          Teardown runs at the end of each attempt, before startup services stop, in local runs and on Docker targets; Zeroshot Platform refuses it for now.
 
       --no-environment
           Send an empty environment ({}) to bypass the target&#39;s configured default
@@ -1957,6 +2006,7 @@ Commands:
   connection         Inspect and manage named runtime connections
   profile            Manage reusable graph/runtime profiles
   template           Inspect built-in graph templates
+  schema             Print offline JSON Schema from the installed graph and runtime types
   stack              Validate, submit, and observe hosted stacks of dependent runs
   run                Submit a graph run locally or to a named target
   update             Update this executable and managed agent skills to the newest canonical release
