@@ -4,12 +4,13 @@ use serde_json::json;
 
 #[tokio::test]
 async fn reconcile_only_an_existing_exact_attempt_and_replay_the_verified_output() {
-    let root = tempfile::tempdir().unwrap();
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path().join("script-effects");
     let namespace = "fixture.publish";
     let key = "document-42";
     let status = || {
         inspect_or_confirm(
-            root.path(),
+            &root,
             &EffectCommand::Status {
                 namespace: namespace.into(),
                 key: key.into(),
@@ -18,21 +19,21 @@ async fn reconcile_only_an_existing_exact_attempt_and_replay_the_verified_output
         .unwrap()
     };
     assert_eq!(status()["state"], "absent");
-    assert!(!root.path().join("journal.sqlite3").exists());
+    assert!(!root.exists());
     let effect: ScriptEffect =
         serde_json::from_value(json!({"namespace":namespace,"keyField":"document"})).unwrap();
     let input = json!({"document":key,"revision":12});
     assert!(matches!(
-        reserve(Some(root.path()), &effect, &input).await.unwrap(),
+        reserve(Some(&root), &effect, &input).await.unwrap(),
         Reservation::Granted(_)
     ));
     let pending = status();
     assert_eq!(pending["state"], "reserved");
-    let receipt = root.path().join("receipt.json");
+    let receipt = temporary.path().join("receipt.json");
     std::fs::write(&receipt, br#"{"id":"remote-1"}"#).unwrap();
     let confirm = |fingerprint: &str| {
         inspect_or_confirm(
-            root.path(),
+            &root,
             &EffectCommand::Confirm {
                 namespace: namespace.into(),
                 key: key.into(),
@@ -52,8 +53,7 @@ async fn reconcile_only_an_existing_exact_attempt_and_replay_the_verified_output
     );
     std::fs::write(&receipt, br#"{"id":"different"}"#).unwrap();
     assert!(confirm(fingerprint).is_err());
-    let Reservation::Existing(bytes) = reserve(Some(root.path()), &effect, &input).await.unwrap()
-    else {
+    let Reservation::Existing(bytes) = reserve(Some(&root), &effect, &input).await.unwrap() else {
         panic!("confirmed action issued a new grant")
     };
     assert_eq!(
@@ -64,12 +64,13 @@ async fn reconcile_only_an_existing_exact_attempt_and_replay_the_verified_output
 
 #[tokio::test]
 async fn invalid_keys_and_missing_host_storage_never_create_an_attempt() {
-    let root = tempfile::tempdir().unwrap();
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path().join("script-effects");
     let effect: ScriptEffect =
         serde_json::from_value(json!({"namespace":"fixture","keyField":"action"})).unwrap();
     for key in [Value::Null, json!("  "), json!("a".repeat(1025))] {
         assert!(matches!(
-            reserve(Some(root.path()), &effect, &json!({"action":key})).await,
+            reserve(Some(&root), &effect, &json!({"action":key})).await,
             Err(EffectError::InvalidKey)
         ));
     }
@@ -77,13 +78,14 @@ async fn invalid_keys_and_missing_host_storage_never_create_an_attempt() {
         reserve(None, &effect, &json!({"action":"x"})).await,
         Err(EffectError::Unavailable)
     ));
-    assert!(!root.path().join("journal.sqlite3").exists());
+    assert!(!root.exists());
 }
 
 #[tokio::test]
 async fn imported_holds_deny_every_payload_and_roll_back_the_whole_import_on_overlap() {
-    let root = tempfile::tempdir().unwrap();
-    let file = root.path().join("holds.json");
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path().join("script-effects");
+    let file = temporary.path().join("holds.json");
     let import = |keys: &[&str], evidence: &str| {
         let holds = keys
             .iter()
@@ -95,7 +97,7 @@ async fn imported_holds_deny_every_payload_and_roll_back_the_whole_import_on_ove
         )
         .unwrap();
         inspect_or_confirm(
-            root.path(),
+            &root,
             &EffectCommand::ImportHolds {
                 namespace: "fixture".into(),
                 file: file.clone(),
@@ -104,7 +106,7 @@ async fn imported_holds_deny_every_payload_and_roll_back_the_whole_import_on_ove
     };
     let status = |key: &str| {
         inspect_or_confirm(
-            root.path(),
+            &root,
             &EffectCommand::Status {
                 namespace: "fixture".into(),
                 key: key.into(),
@@ -124,7 +126,7 @@ async fn imported_holds_deny_every_payload_and_roll_back_the_whole_import_on_ove
     for revision in [1, 2] {
         assert!(matches!(
             reserve(
-                Some(root.path()),
+                Some(&root),
                 &effect,
                 &json!({"action":"old","rev":revision})
             )
@@ -132,7 +134,7 @@ async fn imported_holds_deny_every_payload_and_roll_back_the_whole_import_on_ove
             Err(EffectError::Held)
         ));
     }
-    reserve(Some(root.path()), &effect, &json!({"action":"current"}))
+    reserve(Some(&root), &effect, &json!({"action":"current"}))
         .await
         .unwrap();
     assert!(import(&["new", "current"], "transfer batch").is_err());
