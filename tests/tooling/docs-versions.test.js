@@ -8,10 +8,16 @@ const path = require('node:path');
 const { it } = require('node:test');
 const yaml = require('js-yaml');
 
-// Hooks export repository-local Git settings; fixtures must own their Git state.
-const fixtureEnvironment = Object.fromEntries(
-  Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_'))
-);
+// Hooks export repository-local Git settings; fixtures must own their Git state. That includes the
+// machine's own: a global init template can install hooks that reject a fixture's commits.
+const emptyTemplate = fs.mkdtempSync(path.join(os.tmpdir(), 'zeroshot-docs-git-template-'));
+process.on('exit', () => fs.rmSync(emptyTemplate, { recursive: true, force: true }));
+const fixtureEnvironment = {
+  ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_'))),
+  GIT_CONFIG_GLOBAL: os.devNull,
+  GIT_CONFIG_NOSYSTEM: '1',
+  GIT_TEMPLATE_DIR: emptyTemplate,
+};
 
 function execute(command, args, options) {
   const result = spawnSync(command, args, {
