@@ -401,6 +401,19 @@ pub struct RunLogsCommand {
     pub execution: Option<ExecutionRef>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, clap::Subcommand)]
+pub enum SchemaCommand {
+    /// Print JSON Schema for the graph accepted by --graph.
+    ///
+    /// Structural schema validation does not replace admission checks.
+    Graph,
+    /// Print JSON Schema for the exact runtime accepted by --runtime-config.
+    ///
+    /// This is separate from the --uniform-runtime-config format. Structural schema validation
+    /// does not replace admission checks.
+    Runtime,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum NativeV2CliCommand {
     File(FileCommand),
@@ -453,6 +466,7 @@ pub enum NativeV2CliCommand {
         name: Option<RunProfileName>,
     },
     TemplateList,
+    Schema(SchemaCommand),
     TemplateShow {
         template: BuiltinGraphTemplate,
         delivery: TemplateDelivery,

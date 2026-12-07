@@ -17,7 +17,7 @@ path = "src/main.rs"
 [features]
 default = ["contributed-harnesses"]
 contributed-harnesses = ["dep:jsonc-parser"]
-workspace = ["dep:schemars"]
+workspace = []
 ui = ["workspace", "dep:axum", "dep:hyper", "dep:hyper-util", "dep:include_dir"]
 
 [dependencies]
@@ -29,7 +29,7 @@ axum = { version = "0.8", optional = true }
 hyper = { version = "1", features = ["http1", "server"], optional = true }
 hyper-util = { version = "0.1", features = ["tokio", "service"], optional = true }
 include_dir = { version = "0.7", optional = true }
-schemars = { workspace = true, optional = true }
+schemars.workspace = true
 async-trait.workspace = true
 clap.workspace = true
 flate2.workspace = true
@@ -90,6 +90,7 @@ windows-sys = { workspace = true, features = [
 dbus.workspace = true
 
 [dev-dependencies]
+jsonschema.workspace = true
 rcgen.workspace = true
 rustls.workspace = true
 tokio-rustls.workspace = true

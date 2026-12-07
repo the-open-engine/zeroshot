@@ -3,6 +3,9 @@ set -euxo pipefail
 
 # Run from the repository root after building the embedded UI and installing pinned Restic.
 
+# Offline schema discovery and command help
+cargo test --locked --package zeroshot --features ui --test native_v2_schema --test native_v2_cli_help
+
 # Parallel terminals
 cargo test --locked --package zeroshot --features ui --test full_v1_reducer --test full_v1_reducer_boundaries
 cargo test --locked --package zeroshot --features ui --lib -- \
