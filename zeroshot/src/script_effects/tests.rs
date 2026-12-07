@@ -84,10 +84,10 @@ async fn invalid_keys_and_missing_host_storage_never_create_an_attempt() {
 async fn imported_holds_deny_every_payload_and_roll_back_the_whole_import_on_overlap() {
     let root = tempfile::tempdir().unwrap();
     let file = root.path().join("holds.json");
-    let import = |keys: &[&str]| {
+    let import = |keys: &[&str], evidence: &str| {
         let holds = keys
             .iter()
-            .map(|key| json!({"key":key,"evidence":"former authority recorded the attempt"}))
+            .map(|key| json!({"key":key,"evidence":evidence}))
             .collect::<Vec<_>>();
         std::fs::write(
             &file,
@@ -112,9 +112,13 @@ async fn imported_holds_deny_every_payload_and_roll_back_the_whole_import_on_ove
         )
         .unwrap()
     };
-    assert_eq!(import(&["old"]).unwrap()["imported"], 1);
-    assert_eq!(import(&["old"]).unwrap()["alreadyHeld"], 1);
-    assert_eq!(status("old")["state"], "held");
+    let original = "former authority recorded the attempt";
+    assert_eq!(import(&["old"], original).unwrap()["imported"], 1);
+    assert_eq!(
+        import(&["old"], "later snapshot").unwrap()["alreadyHeld"],
+        1
+    );
+    assert_eq!(status("old"), json!({"state":"held","evidence":original}));
     let effect: ScriptEffect =
         serde_json::from_value(json!({"namespace":"fixture","keyField":"action"})).unwrap();
     for revision in [1, 2] {
@@ -131,6 +135,6 @@ async fn imported_holds_deny_every_payload_and_roll_back_the_whole_import_on_ove
     reserve(Some(root.path()), &effect, &json!({"action":"current"}))
         .await
         .unwrap();
-    assert!(import(&["new", "current"]).is_err());
+    assert!(import(&["new", "current"], "transfer batch").is_err());
     assert_eq!(status("new")["state"], "absent");
 }
