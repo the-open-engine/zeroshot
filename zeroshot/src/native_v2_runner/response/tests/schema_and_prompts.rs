@@ -987,3 +987,89 @@ fn accepted_input_filepaths_are_confined_to_host_owned_roots() {
         assert!(contract.validate_filepaths(&outcome, context).is_err());
     }
 }
+
+fn oversized_patch() -> String {
+    format!(
+        "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n{}",
+        "+added line\n".repeat(6_000)
+    )
+}
+
+/// A task that happens to contain a patch keeps all of its non-patch text; only a field the
+/// contract declares as a diff is replaced wholesale.
+#[test]
+fn bounding_a_task_with_a_patch_keeps_its_requirements() {
+    let prose = "Requirement prose that must stay visible to the reviewer.\n".repeat(1_500);
+    let task = format!(
+        "{prose}diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n- requirement that must survive"
+    );
+    assert!(task.len() > review::DIFF_SUMMARY_THRESHOLD_BYTES);
+    let input = json!({ "task": task, "diff": oversized_patch() });
+    let bounded = review::bound_input(&input, true);
+    assert!(bounded.summarized);
+    let bounded_task = bounded.value["task"].as_str().assert_value();
+    assert_eq!(bounded_task, task);
+    assert!(
+        bounded_task.contains("- requirement that must survive"),
+        "the task text was rewritten"
+    );
+    assert_eq!(bounded.value["diff"]["kind"], json!("diff_summary"));
+}
+
+/// A marker-free task is byte-identical after review bounding, whatever its size.
+#[test]
+fn bounding_leaves_a_marker_free_task_unchanged() {
+    let task = "Requirement without any patch marker.\n".repeat(2_000);
+    assert!(task.len() > review::DIFF_SUMMARY_THRESHOLD_BYTES);
+    let input = json!({ "task": task.clone() });
+    let bounded = review::bound_input(&input, true);
+    assert!(!bounded.summarized);
+    assert_eq!(bounded.value["task"], json!(task));
+}
+
+/// A field the contract declares as a diff is still summarized above the threshold.
+#[test]
+fn a_declared_diff_field_is_summarized() {
+    let input = json!({ "task": "Review this.", "diff": oversized_patch() });
+    let bounded = review::bound_input(&input, true);
+    assert!(bounded.summarized);
+    assert_eq!(bounded.value["diff"]["kind"], json!("diff_summary"));
+    assert_eq!(bounded.value["task"], json!("Review this."));
+}
+
+/// The verdict-only skeleton names exactly the signals the turn's schema permits, in the same
+/// dialect, and is itself a valid answer.
+#[test]
+fn verdict_skeleton_matches_the_provider_schema() {
+    let contract = bounded_review_contract();
+    for dialect in [
+        ProviderSchemaDialect::Standard,
+        ProviderSchemaDialect::OpenAiStrict,
+    ] {
+        let skeleton = review::verdict_skeleton(&contract, dialect);
+        let schema = contract.provider_schema(dialect);
+        let properties = schema
+            .pointer("/properties/response/properties/signals/properties")
+            .assert_value();
+        let signals = skeleton["response"]["signals"].as_object().assert_value();
+        assert!(!signals.contains_key(review::TRUNCATED_FIELD));
+        assert!(properties.get(review::TRUNCATED_FIELD).is_none());
+        for name in signals.keys() {
+            assert!(
+                properties.get(name).is_some(),
+                "skeleton names a signal the schema forbids: {name}"
+            );
+        }
+        // A model fills the example's placeholders; the resulting answer must satisfy the
+        // contract, which is what proves the skeleton does not name forbidden fields.
+        let mut answer = skeleton["response"].clone();
+        answer["diagnostic"]["message"] = json!("the verdict reason");
+        if let Some(criteria) = answer["diagnostic"]["criteria"].as_array_mut()
+            && let Some(criterion) = criteria.first_mut()
+        {
+            criterion["id"] = json!("criterion-1");
+            criterion["reason"] = json!("the observed reason");
+        }
+        contract.parse_agent_value(answer).assert_value();
+    }
+}

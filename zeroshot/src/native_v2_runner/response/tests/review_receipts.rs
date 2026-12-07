@@ -297,6 +297,7 @@ fn provider_final_message_bytes_win_only_when_reported() {
             final_message_bytes: bytes,
             ..super::TurnEvidence::default()
         },
+        dialect: super::ProviderSchemaDialect::Standard,
     };
     let bytes = |response: super::AgentResponse| match response {
         super::AgentResponse::Correction { evidence, .. } => evidence.final_message_bytes,
@@ -516,12 +517,21 @@ async fn a_review_of_an_unborn_checkout_reports_no_head() {
     assert_eq!(review_receipt["reason"], json!(review::EMPTY_REASON));
 }
 
-/// A rejected reply that echoes a lane credential is redacted before the attempt detail is stored
-/// or the receipt is emitted, while the named reason and provider byte counts stay unchanged.
-#[tokio::test]
-async fn a_rejected_reply_is_redacted_in_the_receipt() {
-    let token = "sk-live-rejected-reply-token-0123456789";
-    let body = format!("{{\"response\":\"{token}\"");
+/// Asserts no run of at least eight characters from the credential survives in `text`.
+fn assert_no_credential_fragment(text: &str, credential: &str) {
+    let characters = credential.chars().collect::<Vec<_>>();
+    for length in 8..=characters.len() {
+        for start in 0..=characters.len() - length {
+            let fragment = characters[start..start + length].iter().collect::<String>();
+            assert!(
+                !text.contains(&fragment),
+                "leaked {length} characters of a credential: {fragment}"
+            );
+        }
+    }
+}
+
+async fn receipt_for_rejected_replies(body: &str, token: &str) -> (String, Value) {
     let contract = bounded_review_contract();
     let (_cancel, control, mut durable) =
         crate::native_v2_runner::test_support::control_with_capacity(8);
@@ -540,7 +550,7 @@ async fn a_rejected_reply_is_redacted_in_the_receipt() {
         ..super::TurnEvidence::default()
     };
     for _ in 0..2 {
-        let correction = super::resolve_agent_response(&contract, &body)
+        let correction = super::resolve_agent_response(&contract, body)
             .assert_value()
             .with_evidence(evidence.clone());
         assert!(
@@ -551,7 +561,7 @@ async fn a_rejected_reply_is_redacted_in_the_receipt() {
                 .is_none()
         );
     }
-    let correction = super::resolve_agent_response(&contract, &body)
+    let correction = super::resolve_agent_response(&contract, body)
         .assert_value()
         .with_evidence(evidence);
     state
@@ -566,27 +576,114 @@ async fn a_rejected_reply_is_redacted_in_the_receipt() {
         crate::native_v2_runner::DurableNodeEvent::Output { output, .. } => output.text,
         other => panic!("expected the review receipt: {other:?}"),
     };
-    assert!(
-        !receipt.contains(token),
-        "the emitted receipt leaked a token"
-    );
     let parsed: Value = serde_json::from_str(
         receipt
             .strip_prefix("review_receipt ")
             .expect("the receipt is announced with its prefix"),
     )
     .assert_value();
-    let review_receipt = &parsed["reviewReceipt"];
-    assert_eq!(review_receipt["reason"], json!(review::EMPTY_REASON));
-    assert_eq!(review_receipt["attempts"], json!(3));
-    let records = review_receipt["records"].as_array().assert_value();
-    assert_eq!(records.len(), 3);
-    for record in records {
-        let detail = record["detail"].as_str().assert_value();
-        assert!(!detail.contains(token), "the stored detail leaked a token");
-        assert!(detail.contains("[REDACTED]"), "{detail}");
-        assert_eq!(record["reason"], json!(review::EMPTY_REASON));
-        assert_eq!(record["finalMessageBytes"], json!(body.len()));
+    (receipt, parsed)
+}
+
+/// A rejected reply that echoes a lane credential is redacted before the attempt detail is stored
+/// or the receipt is emitted, while the named reason and provider byte counts stay unchanged.
+#[tokio::test]
+async fn a_rejected_reply_is_redacted_in_the_receipt() {
+    let token = "Zr7Qm2Lx9Vt4Bc8Nw5Hk1Pj6Sd3Fg0Aa7Bb2Cc5";
+    let straddling = format!("{}\"{token}\"", "a".repeat(1010));
+    let past_cut = format!("{}\"{token}\"", "a".repeat(1100));
+    let bodies = [
+        (format!("{{\"response\":\"{token}\""), true),
+        (straddling, true),
+        (past_cut, false),
+    ];
+    for (body, redaction_visible) in bodies {
+        let (receipt, parsed) = receipt_for_rejected_replies(&body, token).await;
+        assert_no_credential_fragment(&receipt, token);
+        let review_receipt = &parsed["reviewReceipt"];
+        assert_eq!(review_receipt["reason"], json!(review::EMPTY_REASON));
+        assert_eq!(review_receipt["attempts"], json!(3));
+        let records = review_receipt["records"].as_array().assert_value();
+        assert_eq!(records.len(), 3);
+        for record in records {
+            let detail = record["detail"].as_str().assert_value();
+            assert_no_credential_fragment(detail, token);
+            if redaction_visible {
+                assert!(detail.contains("[REDACTED]"), "{detail}");
+            }
+            assert_eq!(record["reason"], json!(review::EMPTY_REASON));
+            assert_eq!(record["finalMessageBytes"], json!(body.len()));
+        }
+    }
+}
+
+/// The exhausted-correction notice is redacted against the lane's credentials and bounded, even
+/// when the turn is not a bounded review.
+#[tokio::test]
+async fn exhausted_correction_log_is_redacted() {
+    let token = "Zr7Qm2Lx9Vt4Bc8Nw5Hk1Pj6Sd3Fg0Aa7Bb2Cc5";
+    let body = json!({
+        "response": {
+            "output": { "body": "reviewed" },
+            "signals": serde_json::Map::from_iter([
+                ("verdict".to_owned(), json!("rejected")),
+                (token.to_owned(), json!("accepted")),
+            ]),
+            "diagnostic": { "message": "x" }
+        }
+    })
+    .to_string();
+    let contract = bounded_review_contract();
+    for reviewed in [true, false] {
+        let (_cancel, control, mut durable) =
+            crate::native_v2_runner::test_support::control_with_capacity(8);
+        let mut state = if reviewed {
+            AgentResponseState::new_review(
+                contract.clone(),
+                &json!({"diff": "small"}),
+                "Review the change.".to_owned(),
+                super::ReviewProvenance {
+                    head_revision: Some("0123456789abcdef".to_owned()),
+                    workspace: None,
+                    redactions: vec![token.to_owned()],
+                },
+            )
+        } else {
+            AgentResponseState::new_plain("Do the work.".to_owned(), vec![token.to_owned()])
+        };
+        for attempt in 0..3 {
+            let correction = super::resolve_agent_response(&contract, &body)
+                .assert_value()
+                .with_evidence(super::TurnEvidence::default());
+            let outcome = state
+                .accept("fixture", &control, correction)
+                .await
+                .assert_value();
+            if attempt < 2 {
+                assert!(outcome.is_none(), "a correction is not a settlement");
+            } else {
+                assert_eq!(outcome.assert_value(), WorkerOutcome::malformed());
+            }
+        }
+        let mut texts = Vec::new();
+        let expected = if reviewed { 3 } else { 1 };
+        for _ in 0..expected {
+            match durable.recv().await.assert_value() {
+                crate::native_v2_runner::DurableNodeEvent::Output { output, .. } => {
+                    assert_eq!(output.stream, LiveOutputStream::System);
+                    texts.push(output.text);
+                }
+                other => panic!("expected a system notice: {other:?}"),
+            }
+        }
+        let text = texts.last().assert_value();
+        assert_no_credential_fragment(text, token);
+        assert!(text.contains("[REDACTED]"), "{text}");
+        assert!(
+            text.len() <= crate::native_v2_capsule::provider_process::text::LIVE_LINE_BYTES,
+            "{} bytes",
+            text.len()
+        );
     }
 }
 
@@ -772,12 +869,13 @@ fn an_exhausted_review_ladder_keeps_the_head_and_never_nulls_the_output() {
         json!(0)
     );
 
-    let prompt = review::verdict_only_prompt(
-        &contract,
-        &NodeResponseError::new("output was truncated".to_owned()),
-        review::ReviewAttempt::VerdictOnly,
-        review::LENGTH_REASON,
-    );
+    let prompt = review::verdict_only_prompt(review::VerdictOnlyRequest {
+        contract: &contract,
+        error: &NodeResponseError::new("output was truncated".to_owned()),
+        attempt: review::ReviewAttempt::VerdictOnly,
+        reason: review::LENGTH_REASON,
+        dialect: ProviderSchemaDialect::Standard,
+    });
     assert!(prompt.contains("\"criteria\""));
     assert!(prompt.contains("\"id\""));
     assert!(prompt.contains("never quote a diff"));

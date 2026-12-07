@@ -530,3 +530,55 @@ fn user_arguments_cannot_choose_the_server() {
         assert!(native_config::validate(&config).is_err(), "{args:?}");
     }
 }
+
+/// A `length` stop is a delivered final answer, so the review ladder can name the outcome and
+/// re-ask instead of the lane failing the turn.
+#[test]
+fn length_stopped_answer_is_a_delivered_turn() {
+    let mut transcript = transcript::OpenCodeTranscript::new(None, vec![]);
+    push(&mut transcript, &finish_event("f1", "m1", "length"));
+    match transcript.finish(None).assert_value() {
+        ProviderAttempt::Complete(result) => {
+            assert_eq!(
+                result.evidence.outcome,
+                crate::native_v2_runner::TurnOutcome::Length
+            );
+            assert_eq!(result.evidence.stop_reason.as_deref(), Some("length"));
+            assert_eq!(result.message, "");
+        }
+        ProviderAttempt::Failed(_) => panic!("length stop must be delivered"),
+    }
+}
+
+/// An empty final answer is delivered as an empty turn, never a provider failure.
+#[test]
+fn empty_answer_is_a_delivered_turn() {
+    let mut transcript = transcript::OpenCodeTranscript::new(None, vec![]);
+    push(&mut transcript, &finish_event("f1", "m1", "stop"));
+    match transcript.finish(None).assert_value() {
+        ProviderAttempt::Complete(result) => {
+            assert_eq!(
+                result.evidence.outcome,
+                crate::native_v2_runner::TurnOutcome::Empty
+            );
+            assert_eq!(result.evidence.stop_reason.as_deref(), Some("stop"));
+            assert_eq!(result.evidence.final_message_bytes, 0);
+            assert_eq!(result.message, "");
+        }
+        ProviderAttempt::Failed(_) => panic!("empty answer must be delivered"),
+    }
+}
+
+/// A native error event stays a non-retryable failure.
+#[test]
+fn native_error_is_still_a_non_retryable_failure() {
+    let mut transcript = transcript::OpenCodeTranscript::new(None, vec![]);
+    push(
+        &mut transcript,
+        &json!({"type":"error","sessionID":"ses_fixture","error":{"type":"provider.unknown","message":"connection reset"}}),
+    );
+    match transcript.finish(None).assert_value() {
+        ProviderAttempt::Failed(failure) => assert!(!failure.retryable),
+        ProviderAttempt::Complete(_) => panic!("native error cannot succeed"),
+    }
+}

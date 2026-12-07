@@ -15,7 +15,7 @@ use crate::native_v2_capsule::provider_process::{
     ProviderResult, ProviderTurnFailure,
 };
 use crate::native_v2_contract::TokenUsageDelta;
-use crate::native_v2_runner::{LiveOutputStream, NodeRunnerError};
+use crate::native_v2_runner::{LiveOutputStream, NodeRunnerError, TurnEvidence, TurnOutcome};
 
 const MAX_EVENT_IDENTITIES: usize = 16_384;
 const MAX_NATIVE_SESSION_BYTES: usize = 1024;
@@ -27,6 +27,9 @@ pub(super) struct OpenCodeTranscript {
     message_id: Option<String>,
     text: String,
     complete: bool,
+    /// The native reason of the last `step_finish`, kept so an output-limit cut is named from the
+    /// provider's own evidence rather than inferred from the text.
+    stop_reason: Option<String>,
     step_open: bool,
     failure: Option<String>,
     rejection: Option<NodeRunnerError>,
@@ -47,6 +50,7 @@ impl OpenCodeTranscript {
             message_id: None,
             text: String::new(),
             complete: false,
+            stop_reason: None,
             step_open: false,
             failure: None,
             rejection: None,
@@ -133,7 +137,11 @@ impl OpenCodeTranscript {
     fn accept_finish(&mut self, part: &Value, emissions: &mut Vec<ProviderEmission>) {
         self.record_usage(part.get("tokens"));
         let reason = part.get("reason").and_then(Value::as_str);
-        self.complete = matches!(reason, Some("stop" | "end-turn"));
+        self.stop_reason = reason.map(str::to_owned);
+        // A `length` stop is still a delivered final answer: the review ladder owns what an
+        // unreadable verdict means. Other unfinished steps (for example `tool-calls`) stay open.
+        self.complete = matches!(reason, Some("stop" | "end-turn"))
+            || TurnOutcome::from_stop_reason(reason) == TurnOutcome::Length;
         self.output.boundary(emissions);
     }
 
@@ -280,7 +288,9 @@ impl ProviderTranscript for OpenCodeTranscript {
     }
 
     fn is_success(&self) -> bool {
-        self.complete && self.failure.is_none() && !self.text.is_empty()
+        // A delivered empty answer is a turn the response contract decides, not a provider
+        // failure, so it enters the same correction ladder as any other unreadable reply.
+        self.complete && self.failure.is_none()
     }
 
     fn failure_diagnostic(&self, process_detail: Option<&str>) -> Option<String> {
@@ -297,13 +307,24 @@ impl ProviderTranscript for OpenCodeTranscript {
         let _ = self.finish_stream();
         if self.is_success() && process_failure.is_none() {
             let usage = self.token_usage();
+            let stop_reason = self.stop_reason.take();
+            let outcome =
+                if TurnOutcome::from_stop_reason(stop_reason.as_deref()) == TurnOutcome::Length {
+                    TurnOutcome::Length
+                } else if self.text.is_empty() {
+                    TurnOutcome::Empty
+                } else {
+                    TurnOutcome::Complete
+                };
             return Ok(ProviderAttempt::Complete(ProviderResult {
                 session_id: self.session_id,
-                evidence: crate::native_v2_runner::TurnEvidence {
+                evidence: TurnEvidence {
+                    outcome,
+                    stop_reason,
                     output_tokens: usage.map(|usage| usage.output_tokens),
                     reasoning_tokens: self.reasoning_tokens,
                     final_message_bytes: self.text.len(),
-                    ..crate::native_v2_runner::TurnEvidence::default()
+                    ..TurnEvidence::default()
                 },
                 message: self.text,
             }));
