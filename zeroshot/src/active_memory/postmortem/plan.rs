@@ -97,7 +97,9 @@ const SHARED_INSTRUCTION: &str = concat!(
 
 const DISCOVERY_INSTRUCTION: &str = concat!(
     "Find high-impact, non-obvious lessons likely to save recurring effort. Assess significance and causal attribution; no minimum failure/tool count or duration applies. Exclude generic advice, task summaries, facts obvious from source, style preferences and routine output corrections alone. ",
-    "Use an executed agent's node_id and explain the learning and expected reuse. Cite its observed completion or tool receipt; related reviewer evidence may support attribution. impact_episodes is only an index: retained records and tool_observations also qualify. Distinguish map occurrences and retries. ",
+    "Use an executed agent's node_id and explain the learning and expected reuse. Each lesson must cite that node's own observed main-run completion as v2:<sequence> or native tool receipt as hook:<seq>. ",
+    "A retained records entry qualifies only when its event is that node's node_completed event; cite its reference cursor, not its execution ID. Ordinary log/transcript cursors and node:<node_id> references are supporting context only. ",
+    "Another node's completion or receipt and related reviewer evidence may supplement but never replace the proposed node's own evidence. impact_episodes is only an index: qualifying completion records and tool_observations remain usable if that displayed index is trimmed. Distinguish map occurrences and retries. ",
     "Return {lessons:[...]} with every qualifying finding; zero is valid.",
 );
 

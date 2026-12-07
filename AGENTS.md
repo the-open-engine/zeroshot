@@ -240,7 +240,10 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   observed resumed work. No failure-count, tool-count or duration threshold gates proposals.
   Specialists assess significance, novelty, causal attribution and reuse; routine corrections and
   generic advice alone are insufficient. Proposals must cite observed evidence for their executed
-  agent node; repository lessons also require verified current source. Execution occurrences and
+  agent node: its own completion cursor (`v2:<sequence>`) or native tool receipt (`hook:<seq>`).
+  Retained completion records qualify; logs, transcripts, node references and other nodes' evidence
+  only supplement them. Historical initialization has completion evidence but no native tool receipts.
+  Repository lessons also require verified current source. Execution occurrences and
   attempts preserve map-item and retry identity without inferring causal blame from node names.
   Imported history and auxiliary output never become fabricated current-run evidence.
   The dedicated `zeroshot-memory-init` product skill initializes local history through one
