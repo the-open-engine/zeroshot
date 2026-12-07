@@ -266,9 +266,8 @@ runs as the workspace user in the checkout; workers and reviewers share its depe
 services. Recovery keeps the current workspace by default and runs setup and startup again.
 Graph selection is independent of files; explicit discard restores checkpoint files or the original
 prepared files at root. Checkpoint continuations restore supported provider conversations; root
-restart starts new ones. Running services are not restored. Docker targets run an optional
-`teardown` script at the end of every attempt, before services stop, with 60 seconds; Platform
-refuses it for now.
+restart starts new ones. Running services are not restored. Docker targets and Platform run an
+optional `teardown` script at the end of every attempt, before services stop, with 60 seconds.
 
 Put shared executables in `$ZEROSHOT_TOOLS/bin` and project dependencies in the workspace.
 

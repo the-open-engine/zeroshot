@@ -758,8 +758,8 @@ struct RunArgs {
 
     /// Load setup, startup, teardown, public variables, and hook connections from JSON.
     ///
-    /// Teardown runs at the end of each attempt, before startup services stop, in local runs and
-    /// on Docker targets; Zeroshot Platform refuses it for now.
+    /// Teardown runs at the end of each attempt, before startup services stop, in local runs, on
+    /// Docker targets and on Zeroshot Platform.
     #[arg(long, value_name = "FILE", conflicts_with = "no_environment")]
     environment: Option<PathBuf>,
 

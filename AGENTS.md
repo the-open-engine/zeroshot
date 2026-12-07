@@ -2120,7 +2120,7 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   Capsule cleanup settles an unfinished setup or startup script, then runs teardown once, before
   services and writer processes stop. It has 60 seconds, failures are only logged, and a target
   restart skips it. Target hooks receive the attempt's `ZEROSHOT_RUN_ID`. Allocators that cannot
-  run teardown refuse it at admission; Zeroshot Platform keeps refusing it for now. Checkpoints
+  run teardown refuse it at admission. Checkpoints
   retain files, graph state and supported node-instance conversations, but no services or Docker state; users reconstruct
   services idempotently and keep live database state outside file checkpoint guarantees.
   Runs with context repositories reject `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_PARAMETERS`, and
