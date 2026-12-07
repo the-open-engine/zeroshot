@@ -410,6 +410,8 @@ pub struct RunLogsCommand {
 
 #[derive(Clone, Debug, Eq, PartialEq, clap::Subcommand)]
 pub enum EffectCommand {
+    /// Atomically import existing reservations from a versioned JSON manifest before handing off execution.
+    ImportHolds { namespace: String, file: PathBuf },
     /// Look up a script effect and its input fingerprint in this host's journal.
     Status { namespace: String, key: String },
     /// Record a provider-verified receipt for an existing reservation. Never schedules the script.

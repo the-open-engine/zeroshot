@@ -79,3 +79,58 @@ async fn invalid_keys_and_missing_host_storage_never_create_an_attempt() {
     ));
     assert!(!root.path().join("journal.sqlite3").exists());
 }
+
+#[tokio::test]
+async fn imported_holds_deny_every_payload_and_roll_back_the_whole_import_on_overlap() {
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("holds.json");
+    let import = |keys: &[&str]| {
+        let holds = keys
+            .iter()
+            .map(|key| json!({"key":key,"evidence":"former authority recorded the attempt"}))
+            .collect::<Vec<_>>();
+        std::fs::write(
+            &file,
+            serde_json::to_vec(&json!({"version":1,"namespace":"fixture","holds":holds})).unwrap(),
+        )
+        .unwrap();
+        inspect_or_confirm(
+            root.path(),
+            &EffectCommand::ImportHolds {
+                namespace: "fixture".into(),
+                file: file.clone(),
+            },
+        )
+    };
+    let status = |key: &str| {
+        inspect_or_confirm(
+            root.path(),
+            &EffectCommand::Status {
+                namespace: "fixture".into(),
+                key: key.into(),
+            },
+        )
+        .unwrap()
+    };
+    assert_eq!(import(&["old"]).unwrap()["imported"], 1);
+    assert_eq!(import(&["old"]).unwrap()["alreadyHeld"], 1);
+    assert_eq!(status("old")["state"], "held");
+    let effect: ScriptEffect =
+        serde_json::from_value(json!({"namespace":"fixture","keyField":"action"})).unwrap();
+    for revision in [1, 2] {
+        assert!(matches!(
+            reserve(
+                Some(root.path()),
+                &effect,
+                &json!({"action":"old","rev":revision})
+            )
+            .await,
+            Err(EffectError::Held)
+        ));
+    }
+    reserve(Some(root.path()), &effect, &json!({"action":"current"}))
+        .await
+        .unwrap();
+    assert!(import(&["new", "current"]).is_err());
+    assert_eq!(status("new")["state"], "absent");
+}
