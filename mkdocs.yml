@@ -56,6 +56,7 @@ nav:
       - Targets: concepts/targets.md
       - Delivery validation: concepts/delivery-validation.md
   - Guides:
+      - Overview: guides/index.md
       - Use zeroshot through a plugin: guides/plugins.md
       - Plan work before running it: guides/planning.md
       - Prepare a runtime environment: guides/runtime-environments.md
