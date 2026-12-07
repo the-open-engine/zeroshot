@@ -10,6 +10,8 @@ use thiserror::Error;
 
 use crate::execution::platform::{self, FileAccess};
 
+mod import;
+
 #[derive(Debug, Error)]
 pub(crate) enum EffectError {
     #[error("script effect storage is unavailable")]
@@ -90,6 +92,9 @@ pub(crate) async fn reserve(
             "SELECT fingerprint,receipt FROM script_effects WHERE namespace=?1 AND action_key=?2",
             params![grant.namespace, grant.key], |row| Ok((row.get(0)?, row.get(1)?))
         ).map_err(|_| EffectError::Unavailable)?;
+        if fingerprint.is_empty() {
+            return Err(EffectError::Held);
+        }
         if fingerprint != grant.fingerprint {
             return Err(EffectError::Conflict);
         }
@@ -130,6 +135,9 @@ pub(crate) fn inspect_or_confirm(
     use rusqlite::{OpenFlags, OptionalExtension};
     use std::io::Read;
     let (namespace, key) = match command {
+        EffectCommand::ImportHolds { namespace, file } => {
+            return import::holds(root, namespace, file);
+        }
         EffectCommand::Status { namespace, key }
         | EffectCommand::Confirm { namespace, key, .. } => (namespace, key),
     };
@@ -146,7 +154,7 @@ pub(crate) fn inspect_or_confirm(
     platform::private_file(&db_path, FileAccess::Read)?;
     let flags = match command {
         EffectCommand::Status { .. } => OpenFlags::SQLITE_OPEN_READ_ONLY,
-        EffectCommand::Confirm { .. } => OpenFlags::SQLITE_OPEN_READ_WRITE,
+        _ => OpenFlags::SQLITE_OPEN_READ_WRITE,
     };
     let db = Connection::open_with_flags(&db_path, flags).map_err(failure)?;
     db.busy_timeout(Duration::from_secs(5)).map_err(failure)?;
@@ -178,7 +186,7 @@ pub(crate) fn inspect_or_confirm(
             .execute(
                 "UPDATE script_effects SET receipt=?4, evidence=?5
             WHERE namespace=?1 AND action_key=?2 AND lower(hex(fingerprint))=?3
-            AND (receipt IS NULL OR (receipt=?4 AND evidence=?5))",
+            AND length(fingerprint)>0 AND (receipt IS NULL OR (receipt=?4 AND evidence=?5))",
                 params![namespace, hash, fingerprint, canonical, evidence],
             )
             .map_err(failure)?;
@@ -202,6 +210,9 @@ pub(crate) fn inspect_or_confirm(
         .optional()
         .map_err(failure)?;
     Ok(match row {
+        Some((fingerprint, _, evidence)) if fingerprint.is_empty() => {
+            serde_json::json!({"state":"held", "evidence":evidence})
+        }
         Some((fingerprint, confirmed, evidence)) => {
             serde_json::json!({"state": if confirmed {"confirmed"} else {"reserved"}, "fingerprint":fingerprint,"evidence": evidence})
         }

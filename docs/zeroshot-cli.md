@@ -81,9 +81,29 @@ Inspect and reconcile durable local script effects
 Usage: zeroshot effect <COMMAND>
 
 Commands:
-  status   Look up a script effect and its input fingerprint in this host's journal
-  confirm  Record a provider-verified receipt for an existing reservation. Never schedules the script
-  help     Print this message or the help of the given subcommand(s)
+  import-holds  Atomically import existing reservations from a versioned JSON manifest before handing off execution
+  status        Look up a script effect and its input fingerprint in this host's journal
+  confirm       Record a provider-verified receipt for an existing reservation. Never schedules the script
+  help          Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help
+```
+
+#### `zeroshot effect import-holds`
+
+```text
+Atomically import existing reservations from a versioned JSON manifest before handing off execution
+
+Usage: zeroshot effect import-holds <NAMESPACE> <FILE>
+
+Arguments:
+  <NAMESPACE>
+
+
+  <FILE>
+
 
 Options:
   -h, --help
@@ -145,9 +165,10 @@ Print this message or the help of the given subcommand(s)
 Usage: zeroshot effect help [COMMAND]
 
 Commands:
-  status   Look up a script effect and its input fingerprint in this host's journal
-  confirm  Record a provider-verified receipt for an existing reservation. Never schedules the script
-  help     Print this message or the help of the given subcommand(s)
+  import-holds  Atomically import existing reservations from a versioned JSON manifest before handing off execution
+  status        Look up a script effect and its input fingerprint in this host's journal
+  confirm       Record a provider-verified receipt for an existing reservation. Never schedules the script
+  help          Print this message or the help of the given subcommand(s)
 ```
 
 ### `zeroshot file`
