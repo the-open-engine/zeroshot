@@ -47,7 +47,16 @@ async fn initialize_graph_only(case: &Case) {
     let mut finding = discovery(task);
     finding["lessons"][0]["references"] = json!(["v2:1", "v2:2"]);
     response(&case.session, task, finding.clone());
-    assert!(initialize::review(&case.session).await.is_err());
+    let rejected = initialize::review(&case.session).await.assert_value();
+    assert_eq!(rejected["staged_new_lessons"], 0);
+    let rejections = rejected["discovery_rejections"].as_array().assert_value();
+    assert_eq!(rejections.len(), 1);
+    assert!(
+        rejections[0]["reason"]
+            .as_str()
+            .assert_value()
+            .contains("invalid lesson scope")
+    );
     finding["lessons"][0]["repository_specific"] = json!(false);
     response(&case.session, task, finding);
     let review = case.advance().await;
