@@ -16,3 +16,6 @@ docs/zeroshot-cli.md
 docs/zeroshot-cli.html
 docs/reference/python/*.md
 docs/reference/cluster/api.md
+# ReviewBench harness: the generated graph, the runtime plan and the agent instructions keep their exact bytes
+benchmarks/reviewbench/config
+benchmarks/reviewbench/graph/prompts

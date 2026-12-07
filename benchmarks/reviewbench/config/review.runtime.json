@@ -1,0 +1,156 @@
+{
+  "harness": "claude",
+  "provider": "anthropic",
+  "workspaceCheckpoints": false,
+  "activeMemory": {
+    "repository": false,
+    "graph": false
+  },
+  "globalAgents": {
+    "postmortem": {
+      "enabled": false
+    }
+  },
+  "nodes": {
+    "triage": {
+      "kind": "agent",
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "sessionScope": "execution",
+      "connections": {
+        "anthropic": [
+          "ANTHROPIC_API_KEY"
+        ],
+        "sandbox": [
+          "IS_SANDBOX"
+        ]
+      },
+      "harnessConfig": {
+        "args": [
+          "--dangerously-skip-permissions",
+          "--disallowedTools",
+          "WebSearch",
+          "WebFetch"
+        ]
+      }
+    },
+    "unit_review_a": {
+      "kind": "agent",
+      "model": "claude-opus-5-5",
+      "effort": "medium",
+      "sessionScope": "execution",
+      "connections": {
+        "anthropic": [
+          "ANTHROPIC_API_KEY"
+        ],
+        "sandbox": [
+          "IS_SANDBOX"
+        ]
+      },
+      "harnessConfig": {
+        "args": [
+          "--dangerously-skip-permissions",
+          "--disallowedTools",
+          "WebSearch",
+          "WebFetch"
+        ]
+      }
+    },
+    "hunt_contracts": {
+      "kind": "agent",
+      "lane": {
+        "harness": "codex",
+        "provider": "openai"
+      },
+      "model": "gpt-6.1-sol",
+      "effort": "medium",
+      "sessionScope": "execution",
+      "harnessConfig": {
+        "args": [
+          "--dangerously-bypass-approvals-and-sandbox",
+          "--config",
+          "web_search=\"disabled\"",
+          "--config",
+          "service_tier=\"fast\""
+        ]
+      }
+    },
+    "finalize_unit": {
+      "kind": "agent",
+      "lane": {
+        "harness": "codex",
+        "provider": "openai"
+      },
+      "model": "gpt-6.1-sol",
+      "effort": "medium",
+      "sessionScope": "execution",
+      "harnessConfig": {
+        "args": [
+          "--dangerously-bypass-approvals-and-sandbox",
+          "--config",
+          "web_search=\"disabled\"",
+          "--config",
+          "service_tier=\"fast\""
+        ]
+      }
+    },
+    "finalize_rest": {
+      "kind": "agent",
+      "lane": {
+        "harness": "codex",
+        "provider": "openai"
+      },
+      "model": "gpt-6.1-sol",
+      "effort": "medium",
+      "sessionScope": "execution",
+      "harnessConfig": {
+        "args": [
+          "--dangerously-bypass-approvals-and-sandbox",
+          "--config",
+          "web_search=\"disabled\""
+        ]
+      }
+    },
+    "unit_review_c": {
+      "kind": "agent",
+      "lane": {
+        "harness": "codex",
+        "provider": "openai"
+      },
+      "model": "gpt-6.1-sol",
+      "effort": "medium",
+      "sessionScope": "execution",
+      "harnessConfig": {
+        "args": [
+          "--dangerously-bypass-approvals-and-sandbox",
+          "--config",
+          "web_search=\"disabled\"",
+          "--config",
+          "service_tier=\"fast\""
+        ]
+      }
+    },
+    "unit_review_d": {
+      "kind": "agent",
+      "model": "claude-opus-5-5",
+      "effort": "high",
+      "sessionScope": "execution",
+      "connections": {
+        "anthropic": [
+          "ANTHROPIC_API_KEY"
+        ],
+        "sandbox": [
+          "IS_SANDBOX"
+        ]
+      },
+      "harnessConfig": {
+        "args": [
+          "--dangerously-skip-permissions",
+          "--disallowedTools",
+          "WebSearch",
+          "WebFetch"
+        ]
+      }
+    }
+  }
+}
