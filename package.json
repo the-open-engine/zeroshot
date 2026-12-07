@@ -29,8 +29,8 @@
     "@commitlint/cli": "^19.8.1",
     "@commitlint/config-conventional": "^19.8.1",
     "eslint": "^9.39.1",
-    "eslint-config-prettier": "^10.1.8",
+    "eslint-config-prettier": "^10.1.9",
     "husky": "^9.1.7",
-    "prettier": "^3.10.1"
+    "prettier": "^3.10.2"
   }
 }
