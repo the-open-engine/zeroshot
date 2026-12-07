@@ -189,6 +189,47 @@ fn maintenance(lesson: &Value, action: &str) -> Value {
 }
 
 #[tokio::test]
+async fn initialization_exports_own_completion_guidance_without_native_receipts() {
+    let case = case().await;
+    let inventory = case.prepare().await;
+    for task in inventory["runs"][0]["tasks"].as_array().assert_value() {
+        let payload = read(&case.session.join(task["path"].as_str().assert_value()));
+        let instructions = payload["instructions"].as_str().assert_value();
+        let role = serde_json::from_value(task["role"].clone()).assert_value();
+        assert!(instructions.starts_with(&plan::specialist_instruction(role)));
+        assert!(instructions.contains("historical node's own observed completion cursor"));
+        assert!(instructions.contains("transcripts are supporting context only"));
+        assert!(instructions.contains("never invent hook:<seq> citations"));
+        let evidence = &payload["context"]["evidence"];
+        assert_eq!(
+            evidence["initialization"]["native_tool_receipts_available"],
+            false
+        );
+        assert!(
+            evidence["initialization"]["limitation"]
+                .as_str()
+                .assert_value()
+                .contains("transcripts are supporting context only")
+        );
+        assert_eq!(evidence["tool_observations"], json!([]));
+        assert!(
+            !evidence["impact_episodes"]["worker"]["completion_references"]
+                .as_array()
+                .assert_value()
+                .is_empty()
+        );
+        assert_eq!(
+            evidence["impact_episodes"]["worker"]["tool_references"],
+            json!([])
+        );
+    }
+    case.select(&inventory);
+    case.discoveries(&inventory, true);
+    let review = initialize::review(&case.session).await.assert_value();
+    assert_eq!(review["staged_new_lessons"], 2);
+}
+
+#[tokio::test]
 async fn initialization_stages_valid_discoveries_and_preserves_rejections() {
     for ordering in ["first", "last", "multiple", "invalid", "valid"] {
         let case = case().await;
