@@ -242,6 +242,8 @@ pub enum RunEnvironmentInput {
 pub enum RunRuntime {
     Exact(PathBuf),
     Uniform(PathBuf),
+    /// Typed definition retained by offline preflight, including stream-backed inputs.
+    Parsed(Box<openengine_cluster_protocol::RunResumeRuntime>),
 }
 
 /// CLI-materialized input before a named target resolves its exact source revision.
@@ -326,6 +328,8 @@ pub struct NamedRunSource {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RunGraph {
     File(PathBuf),
+    /// Typed file definition retained by offline preflight.
+    Parsed(Box<openengine_cluster_protocol::GraphSpec>),
     Template {
         template: BuiltinGraphTemplate,
         delivery: TemplateDelivery,

@@ -203,6 +203,117 @@ fn definition_files_traverse_nullable_enum_references_and_preserve_ambiguity() {
 }
 
 #[test]
+#[cfg(unix)]
+fn definition_files_preserve_stream_inputs() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let fixture = Fixture::new();
+    let graph = read(&fixture, "graph.json");
+    let exact = read(&fixture, "runtime.json");
+    let uniform = json!({"harness":"codex", "provider":"openai", "model":"provider-model"});
+    fixture.write("uniform.json", &uniform);
+    for (flag, value) in [
+        ("--graph", graph),
+        ("--runtime-config", exact),
+        ("--uniform-runtime-config", uniform),
+    ] {
+        for validate_only in [false, true] {
+            let mut command = if validate_only {
+                fixture.command(&["run", "--title", "Stream definition", "--validate-only"])
+            } else {
+                fixture.command(&["profile", "set", "stream"])
+            };
+            command.arg("--graph").arg(if flag == "--graph" {
+                std::path::PathBuf::from("/dev/stdin")
+            } else {
+                fixture.root.path("graph.json")
+            });
+            let runtime_flag = if flag == "--uniform-runtime-config" {
+                flag
+            } else {
+                "--runtime-config"
+            };
+            command.arg(runtime_flag).arg(if flag == "--graph" {
+                fixture.root.path("runtime.json")
+            } else {
+                std::path::PathBuf::from("/dev/stdin")
+            });
+            if validate_only {
+                command.arg("--input").arg(fixture.root.path("input.json"));
+            }
+            let mut child = command
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(&serde_json::to_vec(&value).unwrap())
+                .unwrap();
+            success(&child.wait_with_output().unwrap());
+        }
+    }
+    assert!(run_directories(&fixture).is_empty());
+}
+
+#[test]
+fn definition_files_report_common_fields_with_invalid_nullable_tags() {
+    let fixture = Fixture::new();
+    let original = read(&fixture, "graph.json");
+    success(
+        &fixture
+            .run_command("finish", false)
+            .arg("--validate-only")
+            .output()
+            .unwrap(),
+    );
+    for field in ["otherwise", "body"] {
+        for tag in [json!("succeeed"), Value::Null, json!(false), json!(23)] {
+            for with_sibling in [false, true] {
+                let mut graph = original.clone();
+                if field == "body" {
+                    graph["root"]["children"][1] = json!({
+                        "kind":"profile", "name":"nested", "profile":"saved",
+                        "body":original["root"]["children"][1]["otherwise"]
+                    });
+                }
+                let node = &mut graph["root"]["children"][1][field];
+                node["kind"] = tag.clone();
+                node.as_object_mut().unwrap().remove("name");
+                let mut expected = vec![(json!(["root", "children", 1, field, "name"]), None)];
+                if with_sibling {
+                    graph["root"]["children"][0]
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("attempts");
+                    expected.push((json!(["root", "children", 0, "attempts"]), Some("worker")));
+                }
+                graph_errors(&fixture, &graph, &expected);
+                // Restoring common fields must not make an unknown variant acceptable.
+                graph["root"]["children"][1][field]["name"] = json!("done");
+                graph["root"]["children"][0]["attempts"] = json!(1);
+                fixture.write("graph.json", &graph);
+                let value = diagnostic(
+                    &fixture
+                        .run_command("finish", false)
+                        .arg("--validate-only")
+                        .env("ZEROSHOT_ERROR_FORMAT", "json")
+                        .output()
+                        .unwrap(),
+                );
+                assert_eq!(value["code"], "json.invalid");
+                assert!(!value["message"].as_str().unwrap().contains("missing field"));
+            }
+        }
+    }
+    assert!(run_directories(&fixture).is_empty());
+}
+
+#[test]
 fn definition_files_report_nested_siblings_and_runtime_fields_in_one_pass() {
     let fixture = Fixture::new();
     let mut graph = read(&fixture, "graph.json");

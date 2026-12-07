@@ -242,6 +242,19 @@ pub(super) fn read_profile_files(
     )
 }
 
+pub(super) fn retain_profile_files(
+    graph: &mut RunGraph,
+    runtime: &mut RunRuntime,
+) -> Result<(), NativeV2CliError> {
+    let (parsed_graph, parsed_runtime) = read_profile_files(graph, runtime)?;
+    // Templates retain their identity for runtime expansion and feedback policy.
+    if matches!(graph, RunGraph::File(_)) {
+        *graph = RunGraph::Parsed(Box::new(parsed_graph));
+    }
+    *runtime = RunRuntime::Parsed(Box::new(parsed_runtime));
+    Ok(())
+}
+
 pub(in crate::native_v2_cli::execution) async fn validate_profile(
     graph: &GraphSpec,
     runtime: &RuntimePlan,

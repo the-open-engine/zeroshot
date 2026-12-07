@@ -247,7 +247,7 @@ impl Collector<'_> {
             if let Some(branches) = schema[keyword].as_array() {
                 let selected: Vec<_> = branches
                     .iter()
-                    .filter(|branch| self.matches_branch(branch, value))
+                    .filter(|branch| self.matches_branch(branch, value, true))
                     .collect();
                 if selected.len() == 1 {
                     self.walk(selected[0], value, path);
@@ -319,14 +319,14 @@ impl Collector<'_> {
         self.base.node = previous_node;
     }
 
-    fn matches_branch(&mut self, schema: &Value, value: &Value) -> bool {
+    fn matches_branch(&mut self, schema: &Value, value: &Value, check_tag: bool) -> bool {
         self.visits += 1;
         if self.visits > MAX_VISITS {
             self.errors.truncated = true;
             return false;
         }
         let schema = resolve(self.root, schema);
-        if let Some(properties) = schema["properties"].as_object() {
+        if check_tag && let Some(properties) = schema["properties"].as_object() {
             let tags: Vec<_> = properties
                 .iter()
                 .filter_map(|(key, schema)| schema.get("const").map(|tag| (key, tag)))
@@ -336,12 +336,12 @@ impl Collector<'_> {
             }
         }
         // Nullable references can wrap a tagged enum rather than expose its type.
-        // Missing tags leave variants ambiguous; walk still collects only common requirements.
+        // Match their shape first: invalid inner tags still leave common requirements known.
         for keyword in ["oneOf", "anyOf"] {
             if let Some(branches) = schema[keyword].as_array() {
                 return branches
                     .iter()
-                    .any(|branch| self.matches_branch(branch, value));
+                    .any(|branch| self.matches_branch(branch, value, false));
             }
         }
         schema["type"]

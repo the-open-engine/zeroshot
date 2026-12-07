@@ -50,8 +50,9 @@ impl SubmissionInput {
 }
 
 /// Executes commands that need no target registry, credentials, or controller state.
+/// Retains parsed file definitions on the command for subsequent execution.
 pub async fn try_execute_native_v2_preflight(
-    command: &NativeV2CliCommand,
+    command: &mut NativeV2CliCommand,
     output: &mut impl Write,
 ) -> Result<Option<CliOutcome>, NativeV2CliError> {
     let environment = |name: &str| std::env::var_os(name);
@@ -59,7 +60,7 @@ pub async fn try_execute_native_v2_preflight(
 }
 
 pub(crate) async fn try_execute_native_v2_preflight_with_environment<F>(
-    command: &NativeV2CliCommand,
+    command: &mut NativeV2CliCommand,
     output: &mut impl Write,
     environment: F,
 ) -> Result<Option<CliOutcome>, NativeV2CliError>
@@ -85,21 +86,21 @@ where
     validate_inline_run(run, output, environment).await
 }
 
-fn preflight_definition_files(command: &NativeV2CliCommand) -> Result<(), NativeV2CliError> {
+fn preflight_definition_files(command: &mut NativeV2CliCommand) -> Result<(), NativeV2CliError> {
     match command {
         NativeV2CliCommand::Run(run) => {
-            if let RunSelection::Inline { graph, runtime } = &run.selection {
-                profiles::read_profile_files(graph, runtime)?;
+            if let RunSelection::Inline { graph, runtime } = &mut run.selection {
+                profiles::retain_profile_files(graph, runtime)?;
             }
         }
         NativeV2CliCommand::ProfileSet(super::super::ProfileSetCommand {
             graph, runtime, ..
         }) => {
-            profiles::read_profile_files(graph, runtime)?;
+            profiles::retain_profile_files(graph, runtime)?;
         }
         NativeV2CliCommand::Resume(command) => {
-            if let Some(runtime) = &command.runtime {
-                read_runtime(runtime)?;
+            if let Some(runtime) = &mut command.runtime {
+                *runtime = RunRuntime::Parsed(Box::new(read_runtime(runtime)?));
             }
         }
         _ => {}
@@ -780,6 +781,7 @@ where
 fn materialize_graph(selection: &RunGraph) -> Result<GraphSpec, NativeV2CliError> {
     match selection {
         RunGraph::File(path) => super::super::definition::read("graph", path),
+        RunGraph::Parsed(graph) => Ok(graph.as_ref().clone()),
         RunGraph::Template {
             template, delivery, ..
         } => template.materialize(*delivery).map_err(template_error),
@@ -815,6 +817,7 @@ pub(super) fn read_runtime(
             .map(|runtime| RunResumeRuntime::Exact { runtime }),
         RunRuntime::Uniform(path) => definition::read("uniform runtime config", path)
             .map(|runtime| RunResumeRuntime::Uniform { runtime }),
+        RunRuntime::Parsed(runtime) => Ok(runtime.as_ref().clone()),
     }
 }
 

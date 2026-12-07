@@ -61,7 +61,7 @@ use status::outcome_for_status;
 use reconnect::Reconnect;
 
 pub async fn execute_native_v2_cli<B, S, W>(
-    command: NativeV2CliCommand,
+    mut command: NativeV2CliCommand,
     backend: &B,
     signal: &mut S,
     output: &mut W,
@@ -71,7 +71,7 @@ where
     S: DetachSignal,
     W: Write,
 {
-    if let Some(outcome) = try_execute_native_v2_preflight(&command, output).await? {
+    if let Some(outcome) = try_execute_native_v2_preflight(&mut command, output).await? {
         return Ok(outcome);
     }
     let environment = |name: &str| std::env::var_os(name);
