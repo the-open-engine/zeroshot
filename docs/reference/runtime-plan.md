@@ -277,6 +277,18 @@ Confirmation records the verified step output for future replay. Neither command
 provider or grants a new attempt. The journal is local to this host. Separate hosts executing
 the same operation need a shared external reservation authority.
 
+When moving from another controller, export its already-used and unresolved keys in a JSON manifest:
+
+```json
+{"version":1,"namespace":"billing.create-invoice","holds":[{"key":"invoice-42","evidence":"previous provider journal entry 731"}]}
+```
+
+Drain the source controller before taking the final snapshot. Run
+`zeroshot effect import-holds billing.create-invoice holds.json` against the destination controller.
+Repeated imports preserve existing holds and their first recorded evidence. A collision with a
+destination execution aborts the entire import. An imported key appears as `held` and blocks
+execution across runs. Import only keys the source still refuses to execute.
+
 ### `agent`
 
 | Field           | Required | Value                                                              |
