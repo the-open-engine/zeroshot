@@ -94,14 +94,14 @@ async fn run_public_command(command: NativeV2CliCommand) -> Result<(), ProcessEr
 }
 
 async fn execute_public_command(
-    command: NativeV2CliCommand,
+    mut command: NativeV2CliCommand,
     output: &mut impl Write,
     is_terminal: bool,
 ) -> Result<(), ProcessError> {
     if try_execute_native_v2_static_with_terminal(&command, output, is_terminal)?.is_some() {
         return Ok(());
     }
-    if try_execute_native_v2_preflight(&command, output)
+    if try_execute_native_v2_preflight(&mut command, output)
         .await?
         .is_some()
     {

@@ -699,6 +699,12 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   folders exclude each other while sibling folders remain concurrent. Lease guards explicitly
   unlock on drop so fork-before-exec children cannot retain released ownership. Git metadata and
   transport commands discard ambient repository-selection variables before inspecting the selected folder.
+  Local workspace refusals use a bounded owner record bound to the contended lease and a separate
+  exclusive publisher lease. Each publication replaces both file identities; readers only probe
+  with shared locks so they cannot impersonate a publisher. Stale, unavailable or ambiguous evidence
+  reports an unknown owner. Attribution stays advisory and never grants ownership.
+  Captured `NODE_USE_ENV_PROXY` is a public control flag; proxy endpoints and named credentials
+  retain redaction even when their values are short.
 - Local delivery commits on HEAD and publishes that same attached branch, including earlier
   unpushed commits. Read attached branch names from full `refs/heads/` symbolic refs; abbreviated
   names change when a tag shares the branch name. In-place runs never create managed run refs.
@@ -2177,6 +2183,25 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   Ordinary runs retain run-scoped session keys.
 
 ## CLI and target contracts
+
+- Graph, exact-runtime and uniform-runtime files share offline, path-aware decoding in
+  `native_v2_cli::definition` before credentials or backend access, including profile saves and
+  resume replacements. Preflight retains parsed file definitions on the command; later preparation
+  reuses that snapshot, including stream inputs. Rust-derived schemas supplement typed failures
+  with independently known missing fields across both files and selected enum variants, including nullable references;
+  branch selection shares the traversal budget and never accepts a definition.
+  Nullable wrappers match JSON shape before inner tags, preserving common requirements when a tag is invalid.
+  Selected branches also locate safe type/field constraint failures through buffered enums;
+  invalid syntax uses the untyped parser error rather than an earlier value-bearing typed failure.
+  Value-derived issues, including typed fallbacks, use zero line/column when source coordinates
+  are unavailable; only byte-parser errors retain source positions.
+  Diagnostic count, bytes and traversal are bounded with explicit truncation. Human and JSON errors
+  retain file/path/node context and the existing invalid-request envelope. MCP contracts are unchanged.
+
+- `schema graph` and `schema runtime` statically emit standalone JSON Schema from `GraphSpec`
+  and `RuntimePlan` in every build, without target, credential, repository or state access.
+  Runtime schema describes exact `--runtime-config`, not uniform runtime configuration. Schema
+  validation is structural; existing admission checks remain authoritative. MCP contracts are unchanged.
 
 - Optional `profileName` and `environmentName` are bounded launch-time display snapshots on
   submissions, admitted definitions and history detail. CLI and ACP capture only a known saved selection;

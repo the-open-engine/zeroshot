@@ -382,7 +382,8 @@ async fn one_controller_exclusively_owns_a_workspace() {
             Ok::<_, std::convert::Infallible>(PortableRuntime::new(Arc::new(NeverDispatched)))
         })
         .await,
-        Err(PortableControllerError::Lease(ControllerLeaseError::Held))
+        Err(PortableControllerError::Lease(ControllerLeaseError::WorkspaceHeld { owner }))
+            if owner == "run run-workspace-first"
     ));
     drop(first);
 }

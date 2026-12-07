@@ -99,6 +99,28 @@ fn request_diagnostic(error: &NativeV2CliError) -> Option<NativeV2CliDiagnostic>
                 "column": source.column(),
             }),
         ),
+        NativeV2CliError::Definition(errors) => {
+            let first = errors.issues.first();
+            let mut diagnostic = request(
+                if errors.unknown_field {
+                    "json.unknown_field"
+                } else {
+                    "json.invalid"
+                },
+                error.to_string(),
+                first.and_then(|issue| issue.node.clone()),
+                json!({
+                    "fileKind": first.map(|issue| issue.file_kind),
+                    "filePath": first.map(|issue| &issue.file_path),
+                    "line": first.map(|issue| issue.line),
+                    "column": first.map(|issue| issue.column),
+                    "errors": errors.issues,
+                    "truncated": errors.truncated,
+                }),
+            );
+            diagnostic.path = first.map(|issue| issue.path.clone());
+            diagnostic
+        }
         NativeV2CliError::InitialInput(message) => request(
             "input.type_mismatch",
             error.to_string(),

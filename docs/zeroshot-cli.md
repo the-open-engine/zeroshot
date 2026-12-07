@@ -24,6 +24,7 @@ Commands:
   connection         Inspect and manage named runtime connections
   profile            Manage reusable graph/runtime profiles
   template           Inspect built-in graph templates
+  schema             Print offline JSON Schema from the installed graph and runtime types
   stack              Validate, submit, and observe hosted stacks of dependent runs
   run                Submit a graph run locally or to a named target
   update             Update this executable and managed agent skills to the newest canonical release
@@ -1166,6 +1167,66 @@ Commands:
   help  Print this message or the help of the given subcommand(s)
 ```
 
+### `zeroshot schema`
+
+```text
+Print offline JSON Schema from the installed graph and runtime types.
+
+Output is JSON in terminals and when redirected. No credentials, network access or repository are needed. Structural schema validation does not replace admission checks.
+
+Usage: zeroshot schema <COMMAND>
+
+Commands:
+  graph    Print JSON Schema for the graph accepted by --graph
+  runtime  Print JSON Schema for the exact runtime accepted by --runtime-config
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+#### `zeroshot schema graph`
+
+```text
+Print JSON Schema for the graph accepted by --graph.
+
+Structural schema validation does not replace admission checks.
+
+Usage: zeroshot schema graph
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+#### `zeroshot schema runtime`
+
+```text
+Print JSON Schema for the exact runtime accepted by --runtime-config.
+
+This is separate from the --uniform-runtime-config format. Structural schema validation does not replace admission checks.
+
+Usage: zeroshot schema runtime
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+#### `zeroshot schema help`
+
+```text
+Print this message or the help of the given subcommand(s)
+
+Usage: zeroshot schema help [COMMAND]
+
+Commands:
+  graph    Print JSON Schema for the graph accepted by --graph
+  runtime  Print JSON Schema for the exact runtime accepted by --runtime-config
+  help     Print this message or the help of the given subcommand(s)
+```
+
 ### `zeroshot stack`
 
 ```text
@@ -2177,6 +2238,7 @@ Commands:
   connection         Inspect and manage named runtime connections
   profile            Manage reusable graph/runtime profiles
   template           Inspect built-in graph templates
+  schema             Print offline JSON Schema from the installed graph and runtime types
   stack              Validate, submit, and observe hosted stacks of dependent runs
   run                Submit a graph run locally or to a named target
   update             Update this executable and managed agent skills to the newest canonical release

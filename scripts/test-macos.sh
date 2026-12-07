@@ -3,6 +3,9 @@ set -euxo pipefail
 
 # Run from the repository root after building the embedded UI and installing pinned Restic.
 
+# Offline schema discovery and command help
+cargo test --locked --package zeroshot --features ui --test native_v2_schema --test native_v2_cli_help
+
 # Parallel terminals
 cargo test --locked --package zeroshot --features ui --test full_v1_reducer --test full_v1_reducer_boundaries
 cargo test --locked --package zeroshot --features ui --lib -- \
@@ -116,13 +119,18 @@ cargo test --locked --package zeroshot --features ui --lib -- \
 
 # Read-only controller inspection and local startup
 cargo test --locked --package zeroshot --features ui --lib -- \
-  native_v2_portable_controller::availability::tests native_v2_cli::local::inspection::tests v2_run_ledger::sqlite::readonly::tests
+  native_v2_capsule::provider_process::environment::tests \
+  native_v2_portable_controller::availability::tests native_v2_portable_controller::lease::tests \
+  native_v2_cli::local::inspection::tests v2_run_ledger::sqlite::readonly::tests
 cargo test --locked --package zeroshot --features ui --test native_v2_cli_portable inspection
 cargo test --locked --package zeroshot --lib --features ui native_v2_cli::local::
 cargo test --locked --package zeroshot --features ui --test native_v2_cli_portable startup::
 
-# Profile and target registry store symlinks
-cargo test --locked --package zeroshot --features ui --lib native_v2_cli::profiles::tests
+# Profile state and preflight definition snapshots
+cargo test --locked --package zeroshot --features ui --lib -- \
+  native_v2_cli::profiles::tests \
+  native_v2_cli::tests::management_tests::profile_set_reuses_preflight_definitions_after_files_disappear \
+  native_v2_cli::tests::resume_runtime_tests::resume_runtime_dispatches_both_forms_with_only_fresh_replacement_credentials
 cargo test --locked --package zeroshot --features ui --bin zeroshot native_v2_target::tests::management
 
 # Resume checkpoint policy and network authority
