@@ -1,7 +1,7 @@
 //! Bridge separate local controller transports using the cursors issued by logical reads.
 use super::*;
 use super::super::{CliSubscription, CliSubscriptionItem};
-use crate::native_v2_observability::lineage::{part_cursor, StreamSelection};
+use crate::native_v2_observability::lineage::{part_cursor, RunLineage, StreamSelection, UnrecordedCut};
 use openengine_cluster_protocol::{Cursor, RunStatus, SubscriptionCloseReason, TokenUsage};
 
 #[async_trait]
@@ -18,6 +18,10 @@ pub(super) trait PartStream: Send + Sync + Clone + 'static {
     fn scoped(&self, part: RunId, cursor: Option<Cursor>, exact: bool) -> Self;
     fn publish(event: &mut Self::Event, root: &RunId, qualify: bool);
     fn execution_filter(&self) -> bool;
+    fn whole_run(&self) -> bool {
+        self.part().is_none() && !self.execution_filter()
+    }
+    fn event_cursor(event: &Self::Event) -> &Cursor;
     fn add_usage(
         event: &mut Self::Event,
         previous: Option<&TokenUsage>,
@@ -61,6 +65,7 @@ macro_rules! part_stream {
                     })?
                 }
             }
+            fn event_cursor(event: &Self::Event) -> &Cursor { &event.cursor }
             fn execution_filter(&self) -> bool {
                 ($filter)(self)
             }
@@ -101,9 +106,37 @@ part_stream!(
 );
 
 struct StreamProjection {
+    through: Option<Cursor>,
     root: RunId,
     qualify: bool,
     previous: Option<TokenUsage>,
+    aggregate: bool,
+}
+
+impl StreamProjection {
+    async fn refresh(
+        &mut self,
+        backend: &LocalCliBackend,
+        next: &RunId,
+        revision: Option<openengine_cluster_protocol::PositiveInteger>,
+    ) -> Result<(), NativeV2CliError> {
+        let current = backend.lineage(next).await?;
+        let latest = backend
+            .history_timeline(&current, UnrecordedCut::Append)
+            .await?;
+        if revision.is_some_and(|prior| prior != latest.revision) {
+            return Err(crate::v2_run_ledger::RunLedgerError::InvalidCursor.into());
+        }
+        if self.aggregate {
+            self.previous = backend.previous_usage(&current, next).await?;
+        }
+        self.through = latest
+            .ranges
+            .iter()
+            .find(|range| &range.part_id == next && next != current.current())
+            .map(|range| range.through_cursor.clone());
+        Ok(())
+    }
 }
 
 /// Forward events until a durable end-of-part marker. A disconnect goes back to
@@ -116,6 +149,12 @@ async fn forward_part<P: PartStream>(
     while let Some(item) = stream.next().await? {
         match item {
             CliSubscriptionItem::Event(mut event) => {
+                if projection.through.as_ref().is_some_and(|through| {
+                    crate::v2_run_ledger::cursor_sequence(P::event_cursor(&event)).ok()
+                        > crate::v2_run_ledger::cursor_sequence(through).ok()
+                }) {
+                    return Ok(true);
+                }
                 P::add_usage(&mut event, projection.previous.as_ref())?;
                 P::publish(&mut event, &projection.root, projection.qualify);
                 if sender
@@ -144,26 +183,43 @@ impl LocalCliBackend {
         params: P,
     ) -> Result<ChannelSubscription<P::Event>, NativeV2CliError> {
         let chain = self.lineage(params.run()).await?;
-        let (mut part, after) = chain.stream_position(
+        let mut position = chain.stream_position(
             params.run(),
             StreamSelection::new(params.part(), params.execution_filter()),
             params.cursor().cloned(),
         )?;
+        let timeline = self.stream_timeline(&params, &chain).await?;
+        if let Some(timeline) = &timeline {
+            let (at, cursor) = timeline
+                .position(params.run(), params.cursor().cloned())
+                .ok_or(crate::v2_run_ledger::RunLedgerError::InvalidCursor)?;
+            position = (timeline.ranges[at].part_id.clone(), Some(cursor));
+        }
+        let (mut part, after) = position;
+        let through = timeline.as_ref().and_then(|timeline| {
+            timeline
+                .ranges
+                .iter()
+                .find(|range| range.part_id == part && &part != chain.current())
+                .map(|range| range.through_cursor.clone())
+        });
         let aggregate = P::WAIT_AT_SUSPENSION && params.part().is_none();
         let previous = if aggregate {
             self.previous_usage(&chain, &part).await?
         } else {
             None
         };
-        let follow = params.part().is_none() && !params.execution_filter();
+        let follow = params.whole_run();
         let mut stream = params
             .scoped(part.clone(), after, !follow)
             .open(self)
             .await?;
         let mut projection = StreamProjection {
+            through,
             root: chain.root().clone(),
             qualify: params.part().is_none(),
             previous,
+            aggregate,
         };
         let backend = self.clone();
         Ok(ChannelSubscription::recorded(move |sender| async move {
@@ -172,13 +228,9 @@ impl LocalCliBackend {
                     if !forward_part::<P>(&mut stream, &sender, &projection).await? {
                         return Ok(());
                     }
-                    let next = if follow {
-                        backend
-                            .next_stream_part(&part, P::WAIT_AT_SUSPENSION)
-                            .await?
-                    } else {
-                        None
-                    };
+                    let next = backend
+                        .stream_successor(&part, (follow, P::WAIT_AT_SUSPENSION))
+                        .await?;
                     let Some(next) = next else {
                         let _ = sender
                             .send(Ok(CliSubscriptionItem::Closed {
@@ -187,11 +239,13 @@ impl LocalCliBackend {
                             .await;
                         return Ok(());
                     };
-                    if aggregate {
-                        backend
-                            .accumulate_part_usage(&part, &mut projection.previous)
-                            .await?;
-                    }
+                    projection
+                        .refresh(
+                            &backend,
+                            &next,
+                            timeline.as_ref().map(|timeline| timeline.revision),
+                        )
+                        .await?;
                     part = next;
                     stream = params
                         .scoped(part.clone(), None, false)
@@ -206,24 +260,50 @@ impl LocalCliBackend {
         }))
     }
 
+    async fn stream_timeline<P: PartStream>(
+        &self,
+        params: &P,
+        chain: &RunLineage,
+    ) -> Result<
+        Option<crate::native_v2_observability::history::timeline::RunHistoryTimeline>,
+        NativeV2CliError,
+    > {
+        if params.whole_run() {
+            self.history_timeline(chain, UnrecordedCut::Append)
+                .await
+                .map(Some)
+        } else {
+            Ok(None)
+        }
+    }
+
+    async fn stream_successor(
+        &self,
+        part: &RunId,
+        (follow, wait): (bool, bool),
+    ) -> Result<Option<RunId>, NativeV2CliError> {
+        if follow {
+            self.next_stream_part(part, wait).await
+        } else {
+            Ok(None)
+        }
+    }
+
     pub(super) async fn next_stream_part(
         &self,
         part: &RunId,
         wait: bool,
     ) -> Result<Option<RunId>, NativeV2CliError> {
         loop {
-            if let Some(next) = self
-                .part_recovery(part.clone())
-                .await?
-                .and_then(|record| record.successor_run_id)
-                && self
-                    .part_recovery(next.clone())
-                    .await?
-                    .and_then(|record| record.resumed_from)
-                    .as_ref()
-                    == Some(part)
-            {
-                return Ok(Some(next));
+            let chain = self.lineage(part).await?;
+            let timeline = self.history_timeline(&chain, UnrecordedCut::Append).await?;
+            let index = timeline
+                .ranges
+                .iter()
+                .position(|range| &range.part_id == part)
+                .ok_or(crate::v2_run_ledger::RunLedgerError::InvalidCursor)?;
+            if let Some(next) = timeline.ranges.get(index + 1) {
+                return Ok(Some(next.part_id.clone()));
             }
             if !wait {
                 return Ok(None);

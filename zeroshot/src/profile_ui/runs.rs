@@ -2,6 +2,7 @@
 //! immutable definitions and events come from the same native ledger used by the CLI.
 use std::convert::Infallible;
 
+mod canonical;
 mod lineage;
 pub(super) use lineage::{events, history, list, show};
 use std::path::{Path as FilePath, PathBuf};
@@ -34,12 +35,19 @@ use crate::native_v2_observability::history::{
 use control::ControlCache;
 use status::{RuntimeFailure, RuntimeStatusReader};
 
+impl From<crate::v2_run_ledger::RunLedgerError> for ApiError {
+    fn from(error: crate::v2_run_ledger::RunLedgerError) -> Self {
+        ledger_error(error)
+    }
+}
+
 impl From<HistoryError> for ApiError {
     fn from(error: HistoryError) -> Self {
         Self {
             status: StatusCode::from_u16(error.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
             code: error.code.as_str(),
             message: error.message,
+            diagnostics: Vec::new(),
         }
     }
 }
@@ -188,6 +196,21 @@ enum LedgerLayout {
 }
 
 impl NativeRunHistory {
+    async fn canonical_remote(&self) -> Result<Option<&RemoteRunHistory>, ApiError> {
+        match &self.0 {
+            NativeRunHistorySource::Remote(remote)
+                if remote
+                    .transport
+                    .canonical()
+                    .await
+                    .map_err(transport_error)? =>
+            {
+                Ok(Some(remote))
+            }
+            _ => Ok(None),
+        }
+    }
+
     pub(super) fn production() -> Result<Self, NativeV2CliError> {
         let root = default_local_state_root()?;
         Ok(Self(NativeRunHistorySource::Local(LocalRunHistory {
@@ -607,6 +630,7 @@ fn remote_problem(status: StatusCode, body: &[u8]) -> ApiError {
         status,
         code: code.as_str(),
         message: problem.message().to_owned(),
+        diagnostics: Vec::new(),
     }
 }
 
@@ -706,6 +730,11 @@ fn history_event(cursor: &Cursor, body: &impl serde::Serialize) -> Event {
 }
 
 fn history_error_event(error: ApiError) -> Event {
+    if error.code == "history_revision" {
+        return Event::default()
+            .event("history_revision")
+            .data(json!({"historyRevision":error.message.parse::<u64>().ok()}).to_string());
+    }
     Event::default()
         .event("history_error")
         .data(json!({"code":error.code,"message":error.message}).to_string())
@@ -785,6 +814,7 @@ fn incompatible() -> ApiError {
         status: StatusCode::BAD_GATEWAY,
         code: HistoryProblemCode::HistoryIncompatible.as_str(),
         message: "The target does not provide compatible run history.".to_owned(),
+        diagnostics: Vec::new(),
     }
 }
 fn runtime_unavailable() -> ApiError {

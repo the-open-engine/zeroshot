@@ -7,7 +7,8 @@ description: 'Review a pull request with the pr-review template and publish its 
 The `pr-review` template checks a PR's implementation and posts a concise Markdown comment.
 PR review uses comment delivery so comparison preparation always has an admitted publisher.
 The `--task-from` resolver supports GitHub.com; [GHE and GitLab comments](forge-delivery.md) need
-caller-supplied graph input.
+caller-supplied graph input. Jira and Linear issues start change graphs instead; see
+[Work from a Jira or Linear issue](issue-trackers.md).
 The separate `issue-review` template retains a basic issue-proposal review; its review workflow
 will be designed separately. For a deeper static review that reports every verified finding, see
 [Review a PR in depth](code-review.md).

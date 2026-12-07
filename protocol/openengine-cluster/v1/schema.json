@@ -1888,6 +1888,13 @@
               "minLength": 1,
               "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
               "type": "string"
+            },
+            "writeBindings": {
+              "description": "Copy fields of this profile's successful completion result into caller state.",
+              "items": {
+                "$ref": "#/$defs/WriteBinding"
+              },
+              "type": "array"
             }
           },
           "required": [
@@ -2257,6 +2264,13 @@
             }
           },
           "type": "object"
+        },
+        "discardWorkspaceChanges": {
+          "description": "Keep the exact current workspace unless explicitly true. Sent only with the\nopenengine.workspace-preservation/v1 discovery capability.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         },
         "from": {
           "anyOf": [
@@ -6091,7 +6105,7 @@
       "type": "object"
     },
     "RunResumeFrom": {
-      "description": "A successor restarts a failed run where it started, or continues from a selected checkpoint or\nsuspension. Checkpoint continuations, including suspended successors, restore captured\nnode-instance provider conversations, and so does the restart of such a successor; the restart\nof a submitted run starts new ones. Suspended local/direct continuations retain workspace files.",
+      "description": "Select graph state independently of workspace files. Restart begins at the original graph\nentry; a checkpoint restores its exact saved prerequisites. Ordinary suspension continues.",
       "oneOf": [
         {
           "additionalProperties": false,
@@ -6232,6 +6246,13 @@
           },
           "type": "object"
         },
+        "discardWorkspaceChanges": {
+          "description": "Keep the exact current workspace unless explicitly true. Sent only with the\nopenengine.workspace-preservation/v1 discovery capability.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "from": {
           "anyOf": [
             {
@@ -6241,7 +6262,7 @@
               "type": "null"
             }
           ],
-          "description": "Omission preserves restarting from the latest retained workspace."
+          "description": "Omission continues a suspension or restarts the graph, keeping current files."
         },
         "gitCredentials": {
           "anyOf": [
@@ -7213,6 +7234,13 @@
               ],
               "description": "Present when the operator explicitly rewound to a named checkpoint."
             },
+            "historyThrough": {
+              "description": "Exact surviving public history boundary on an accepted rewind. Omitted for append.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "kind": {
               "const": "continuation",
               "type": "string"
@@ -7758,7 +7786,7 @@
     },
     "RuntimeEnvironment": {
       "additionalProperties": false,
-      "description": "Setup and startup prepare each attempt before graph execution. Local execution can also run\nteardown during orderly cleanup. Values here are public run configuration, never secrets.",
+      "description": "Setup and startup prepare each attempt before graph execution; teardown runs during its orderly\ncleanup. Values here are public run configuration, never secrets.",
       "properties": {
         "connections": {
           "$ref": "#/$defs/DeclaredConnections",
@@ -7785,7 +7813,7 @@
           ]
         },
         "teardown": {
-          "description": "Local-only cleanup script, run after preparation begins even if the attempt fails.",
+          "description": "Cleanup script, run once preparation begins, before services stop, even if the attempt fails.",
           "type": [
             "string",
             "null"

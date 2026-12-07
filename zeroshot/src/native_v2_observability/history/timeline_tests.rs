@@ -222,7 +222,7 @@ async fn definitions_keep_the_selected_start_and_recorded_launch_names_across_ha
             timeline.ranges.push(SurvivingLedgerRange {
                 part_id: current.clone(),
                 after_cursor: initial_cursor(),
-                through_cursor: Cursor::new("v2:1"),
+                through_cursor: initial_cursor(),
             });
         }
         let projected = timeline
@@ -240,7 +240,15 @@ async fn definitions_keep_the_selected_start_and_recorded_launch_names_across_ha
             format!("{}@v2:1", current.as_str())
         );
         assert_eq!(projected["historyRevision"], 3);
-        assert_eq!(projected["ledgerRanges"], json!(timeline.ranges));
+        assert_eq!(projected["ledgerRanges"][0], json!(timeline.ranges[0]));
+        assert_eq!(projected["ledgerRanges"].as_array().unwrap().len(), 2);
+        assert_eq!(projected["ledgerRanges"][1]["partId"], current.as_str());
+        assert_eq!(projected["ledgerRanges"][1]["afterCursor"], "v2:0");
+        assert_eq!(
+            projected["ledgerRanges"][1]["throughCursor"],
+            body["cursor"]
+        );
+        super::super::validate_canonical_definition(&projected).unwrap();
         for field in [
             "graph",
             "runtime",

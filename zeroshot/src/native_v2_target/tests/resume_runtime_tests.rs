@@ -20,6 +20,7 @@ async fn direct_resume_runtime_authorizes_new_declarations_and_preserves_source_
         BTreeMap::from([(key.clone(), vec![field.clone()])])
     );
     let params = RunResumeParams {
+        discard_workspace_changes: None,
         runtime: Some(runtime),
         part_id: fixture.run_id.clone(),
         run_id: fixture.run_id.clone(),
@@ -110,6 +111,7 @@ async fn direct_resume_runtime_accepts_forge_default_names_without_expanding_sec
         })
         .collect();
     let params = RunResumeParams {
+        discard_workspace_changes: None,
         part_id: run_id.clone(),
         run_id: run_id.clone(),
         successor_run_id: RunId::new("018f5e78-7f95-7c22-8d98-3f15af20c993"),

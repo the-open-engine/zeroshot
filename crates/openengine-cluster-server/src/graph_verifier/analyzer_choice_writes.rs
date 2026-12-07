@@ -73,8 +73,12 @@ impl Analyzer<'_> {
             // selected branch never makes an unselected producer's private paths defined.
             // Deduplicate producer proofs across fields before expanding nested choice
             // conditions. A many-field result must not multiply the proof tree at each scope.
-            let condition = CompletionPredicate::any(completing.iter().zip(requirements).map(
-                |(branch, names)| {
+            // These paths are read only where this choice has completed. An alternative that ends
+            // the run reaches no reader, so it cannot leave them undefined for one.
+            let ended = (completing.len() < alternatives.len())
+                .then(|| CompletionPredicate::not(merged.completion.clone()));
+            let condition = CompletionPredicate::any(ended.into_iter().chain(
+                completing.iter().zip(requirements).map(|(branch, names)| {
                     CompletionPredicate::all(
                         std::iter::once(branch.completion.clone()).chain(
                             names
@@ -82,7 +86,7 @@ impl Analyzer<'_> {
                                 .map(|name| self.choice_producer_success(&name)),
                         ),
                     )
-                },
+                }),
             ));
             self.choice_write_conditions
                 .insert(choice.name.clone(), condition);

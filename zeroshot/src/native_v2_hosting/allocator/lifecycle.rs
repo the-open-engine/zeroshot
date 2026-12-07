@@ -132,6 +132,7 @@ impl ProductionCapsuleAllocator {
             run_id: Some(source_run_id.clone()),
             delivery_run_id: Some(delivery_run_id.clone()),
             resumed_from: source.resumed_from.clone(),
+            pending_restore: source.pending_restore.clone(),
             successor_run_id: None,
         };
         source.recoverable = false;
@@ -143,6 +144,7 @@ impl ProductionCapsuleAllocator {
             run_id: Some(run_id.clone()),
             delivery_run_id: Some(delivery_run_id.clone()),
             resumed_from: Some(source_run_id.clone()),
+            pending_restore: source.pending_restore.clone(),
             successor_run_id: None,
         };
         if write_recovery(&paths.source_recovery, &source)

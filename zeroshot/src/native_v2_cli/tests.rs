@@ -397,6 +397,17 @@ async fn wave5_cli_contract_default_backend_refuses_unadvertised_management() {
 }
 
 #[tokio::test]
+async fn default_backend_caches_review_snapshots_for_local_runs_only() {
+    let backend = DefaultContractBackend;
+    let local = backend.review_cache_namespace(None, Some("token")).await;
+    assert_eq!(local.assert_value().as_deref(), Some("local"));
+    let named = backend
+        .review_cache_namespace(Some("platform"), Some("token"))
+        .await;
+    assert_eq!(named.assert_value(), None);
+}
+
+#[tokio::test]
 async fn wave5_cli_contract_default_backend_bounds_recovery_and_redacts_requests() {
     let backend = DefaultContractBackend;
     let key = ConnectionKey::new("provider").assert_value();
@@ -439,6 +450,7 @@ async fn wave5_cli_contract_default_backend_bounds_recovery_and_redacts_requests
             .is_err()
     );
     let resume = RunResumeParams {
+        discard_workspace_changes: None,
         runtime: None,
         git_credentials: None,
         commit_identity: None,

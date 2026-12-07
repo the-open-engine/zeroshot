@@ -36,8 +36,8 @@ Before agents start, local `--pr` and `--ship` runs make one authenticated, read
 to check connectivity, token acceptance, project readability and the supported server version.
 A refusal names the forge, failed step and reason. Resume repeats this check with the resuming
 shell's captured settings. Token scopes and merge permissions are checked by the actual operations.
-Checkpoint resumes check after restoring the selected files, so delivery programs in the checkpoint
-are available before the check and before any agent starts.
+A resume that restores files (`--discard-workspace-changes`) checks after the restore, so delivery
+programs in the restored files are available before the check and before any agent starts.
 Runs without forge delivery and `--validate-only` keep their existing behavior.
 
 Local `--push`, `--pr` and `--ship` runs require a clean checkout before agents start. Commit, stash
@@ -155,7 +155,8 @@ connection fields their own bindings declare.
 
 ## Scope and limits
 
-GitHub.com-only features include `--task-from`, Platform repository browsing and App/OAuth setup,
+GitHub.com-only features include `--task-from` for GitHub URLs ([Jira and Linear
+issues](issue-trackers.md) work with every forge), Platform repository browsing and App/OAuth setup,
 inbound commands, and hosted [stacks](stacks.md). For GHE or GitLab comments, supply the graph input
 directly.
 
@@ -188,10 +189,10 @@ without a rejected ref-status line retain their existing handling.
 Resume starts with fresh rejection memory. Once the cause is removed,
 [select the `deliver` checkpoint](observe-and-control.md#restart-or-resume-a-failed-run) with
 `zeroshot resume RUN_ID --from-checkpoint CHECKPOINT_ID` to retry the retained candidate without
-another agent round. Local checkpoint restores also require `--discard-workspace-changes`, which
-replaces current files and the index; preserve any later edits first. `zeroshot resume RUN_ID --restart`
-restarts from that run's entry point and can run workers and reviewers again before delivery,
-potentially changing the candidate.
+another agent round. The resume keeps the current files. Add `--discard-workspace-changes` only
+to restore the checkpoint's files and index as well, which discards later edits; preserve them
+first. `zeroshot resume RUN_ID --restart` begins at the graph's entry and can run workers and
+reviewers again before delivery, potentially changing the candidate.
 
 Delivery preserves review identity across retries and confirms the integrated revision before
 reporting a merge. Comment retries reuse the original publication; captured MR scopes refuse stale
@@ -323,8 +324,9 @@ inspection and start a new run on a new feature branch based on the fetched publ
 Neither procedure requires a force-push.
 
 For a named target, use `zeroshot checkpoints RUN_ID --target NAME`, then
-`zeroshot resume RUN_ID --from-checkpoint CHECKPOINT_ID --target NAME` with a checkpoint taken
-before the rewrite. The target restores its own retained checkout; omit `--discard-workspace-changes`.
+`zeroshot resume RUN_ID --from-checkpoint CHECKPOINT_ID --discard-workspace-changes --target NAME`
+with a checkpoint taken before the rewrite. The flag makes the target restore its retained checkout
+from that checkpoint; without it the rewritten checkout is kept and delivery refuses again.
 
 ## Forgejo
 
@@ -389,7 +391,8 @@ issues on the run's source forge. It uses no agent or model. Bind it with:
 ```
 
 `destinations` defaults to the source repository; an explicit empty list permits no destination.
-All destinations must be repository URLs on `source.remote.forge`'s provider and web base.
+All destinations must be repository URLs on the source forge's provider and web base; a source
+without a remote is on GitHub.com.
 GitHub Enterprise, GitLab subgroups and HTTPS instances installed under a path prefix are supported.
 GitLab namespace and project names such as `issues` or `commit` are accepted; `/-/` separates
 project routes from repository paths.

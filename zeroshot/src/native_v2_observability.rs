@@ -94,6 +94,22 @@ impl NativeV2Observability {
         )
     }
 
+    pub(crate) async fn history_timeline(
+        &self,
+        family: &lineage::RunLineage,
+        unrecorded: lineage::UnrecordedCut,
+    ) -> Result<history::timeline::RunHistoryTimeline, RunLedgerError> {
+        family
+            .timeline(unrecorded, |id| {
+                lineage::timeline_part(self.ledger.as_ref(), id, family.root(), unrecorded)
+            })
+            .await
+            .map_err(|error| match error {
+                lineage::LineageError::Read(error) => error,
+                lineage::LineageError::Cycle => RunLedgerError::Corrupt,
+            })
+    }
+
     pub async fn status(
         &self,
         params: RunStatusParams,
@@ -129,10 +145,12 @@ impl NativeV2Observability {
         &self,
         params: RunWatchParams,
         previous_usage: Option<TokenUsage>,
+        follow: Option<RunFollow>,
     ) -> Result<(RunWatchResult, RunWatchSubscription), NativeV2ObservationError> {
         let start = params.from_cursor.unwrap_or_else(initial_cursor);
         let subscription_id = self.subscription_id("watch");
-        let complete = self.ledger.snapshot_and_tail(&params.run_id, None).await?;
+        let mut complete = self.ledger.snapshot_and_tail(&params.run_id, None).await?;
+        subscriptions::clip_tail(follow.as_ref(), &params.run_id, &mut complete)?;
         self.runtime.observe(&complete.snapshot)?;
         let start_sequence = cursor_sequence(&start)?;
         if start_sequence > cursor_sequence(&complete.snapshot.cursor)? {
@@ -148,7 +166,7 @@ impl NativeV2Observability {
             at_cursor: start.clone(),
         };
         let mut subscription = RunWatchSubscription {
-            follow: None,
+            follow,
             ledger: self.ledger.clone(),
             runtime: self.runtime.clone(),
             subscription_id,
@@ -166,12 +184,14 @@ impl NativeV2Observability {
     async fn logs_part(
         &self,
         params: RunLogsParams,
+        follow: Option<RunFollow>,
     ) -> Result<(RunLogsResult, RunLogsSubscription), NativeV2ObservationError> {
         let start = params.from_cursor.unwrap_or_else(initial_cursor);
-        let tail = self
+        let mut tail = self
             .ledger
             .snapshot_and_tail(&params.run_id, Some(&start))
             .await?;
+        subscriptions::clip_tail(follow.as_ref(), &params.run_id, &mut tail)?;
         self.runtime.observe(&tail.snapshot)?;
         let execution = params
             .execution
@@ -196,7 +216,7 @@ impl NativeV2Observability {
             .last()
             .map_or_else(|| start.clone(), |event| event.cursor.clone());
         let subscription = RunLogsSubscription {
-            follow: None,
+            follow,
             ledger: self.ledger.clone(),
             runtime: self.runtime.clone(),
             subscription_id,

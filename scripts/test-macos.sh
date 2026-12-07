@@ -3,6 +3,9 @@ set -euxo pipefail
 
 # Run from the repository root after building the embedded UI and installing pinned Restic.
 
+# Offline schema discovery and command help
+cargo test --locked --package zeroshot --features ui --test native_v2_schema --test native_v2_cli_help
+
 # Parallel terminals
 cargo test --locked --package zeroshot --features ui --test full_v1_reducer --test full_v1_reducer_boundaries
 cargo test --locked --package zeroshot --features ui --lib -- \
@@ -23,6 +26,23 @@ cargo test --locked --package zeroshot --lib --features ui -- \
   active_memory::postmortem::tests::initialization
 cargo test --locked --package openengine-cluster-protocol --test native_v2_run --test native_v2_observation
 cargo test --locked --package openengine-cluster-protocol --lib native_v2_run::environment::tests
+
+# Recovery history and retained workspaces. Hosted capsule allocation requires Linux, so the
+# hosted allocator's retained-workspace tests run only there.
+cargo test --locked --package zeroshot --features ui --test native_v2_cli_portable -- \
+  failed_loop_rewinds_across_handoffs_and_restarts_at_the_original_entry \
+  request_suspension_rewinds_to_checkpoint_and_root_with_current_files \
+  interrupted_serial_answers_retry_without_losing_history_or_workspace \
+  earlier_version_checkpoints_stay_listed_and_each_refusal_names_the_restart \
+  inbox_default_selects_a_surviving_answer_after_rewind_discards_a_later_question
+cargo test --locked --package zeroshot --features ui --lib -- \
+  cross_execution_rewind_keeps_the_exact_prefix_and_invalidates_open_history \
+  logical_vector_pages_seek_the_owning_range_and_reject_discarded_ids \
+  canonical_history_checks_definitions_and_pages_before_forwarding \
+  canonical_history_reports_a_malformed_reconnect_page_as_an_error \
+  logical_watch_usage \
+  retained_checkpoint_resolution_restores_from_an_owner_without_a_current_catalog \
+  unavailable_legacy_rewind_does_not_hide_other_runs
 
 # Ledger storage failures
 cargo test --locked --package zeroshot --lib --features ui -- \
@@ -99,13 +119,18 @@ cargo test --locked --package zeroshot --features ui --lib -- \
 
 # Read-only controller inspection and local startup
 cargo test --locked --package zeroshot --features ui --lib -- \
-  native_v2_portable_controller::availability::tests native_v2_cli::local::inspection::tests v2_run_ledger::sqlite::readonly::tests
+  native_v2_capsule::provider_process::environment::tests \
+  native_v2_portable_controller::availability::tests native_v2_portable_controller::lease::tests \
+  native_v2_cli::local::inspection::tests v2_run_ledger::sqlite::readonly::tests
 cargo test --locked --package zeroshot --features ui --test native_v2_cli_portable inspection
 cargo test --locked --package zeroshot --lib --features ui native_v2_cli::local::
 cargo test --locked --package zeroshot --features ui --test native_v2_cli_portable startup::
 
-# Profile and target registry store symlinks
-cargo test --locked --package zeroshot --features ui --lib native_v2_cli::profiles::tests
+# Profile state and preflight definition snapshots
+cargo test --locked --package zeroshot --features ui --lib -- \
+  native_v2_cli::profiles::tests \
+  native_v2_cli::tests::management_tests::profile_set_reuses_preflight_definitions_after_files_disappear \
+  native_v2_cli::tests::resume_runtime_tests::resume_runtime_dispatches_both_forms_with_only_fresh_replacement_credentials
 cargo test --locked --package zeroshot --features ui --bin zeroshot native_v2_target::tests::management
 
 # Resume checkpoint policy and network authority
@@ -123,7 +148,9 @@ cargo test --locked --package zeroshot --features ui --lib -- \
   native_v2_observability::tests::publications \
   profile_ui::runs::tests::status::request_attachments profile_ui::tests::file_workflows \
   native_v2_admission::tests::requests::artifact \
-  native_v2_admission::profile_expansion::wire_contract::profile_linking
+  native_v2_admission::profile_expansion::wire_contract::profile_linking \
+  profile_ui::tests::profile_results native_v2_supervisor::tests::checkpoint_seed::
+cargo test --locked --package openengine-cluster-server --test graph_verifier_boundaries profile_calls::
 cargo test --locked --package openengine-cluster-protocol --test payload_subtyping --test canonical
 
 # Launch-name snapshots and compatible remote history
@@ -135,6 +162,7 @@ cargo test --locked --package zeroshot --bin zeroshot --features ui -- launch_na
 cargo test --locked --package zeroshot --features ui --bin zeroshot recovery_v2
 cargo test --locked --package zeroshot --features ui --lib -- \
   native_v2_observability::history::timeline::tests \
+  native_v2_observability::tests::replay::logical_subscriptions_replay_only_surviving_ranges_and_drain_suspended_predecessors \
   native_v2_cli::tests::checkpoint_tests::sdk_observed_head_guard_remains_for_local_and_named_direct_recovery
 cargo test --locked --package zeroshot --features ui --test native_v2_hosted_recovery
 cargo test --locked --package openengine-cluster-protocol --lib native_v2_hosted::recovery::tests

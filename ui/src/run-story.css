@@ -277,6 +277,8 @@ div.story-step-head:hover {
    box. */
 .step-detail {
   display: grid;
+  /* One column that may shrink: a long unbroken line inside must not widen the record. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   margin: 6px 0 18px;
   font-size: 14px;
@@ -547,7 +549,9 @@ a.run-handoff:hover {
 .story-round-head,
 .story-round > button {
   display: grid;
-  grid-template-columns: 22px 92px repeat(var(--round-columns, 1), minmax(0, 1fr)) 64px;
+  grid-template-columns:
+    22px var(--round-label, 92px) repeat(var(--round-columns, 1), minmax(0, 1fr))
+    64px;
   align-items: center;
   column-gap: 0;
 }
@@ -639,14 +643,14 @@ a.run-handoff:hover {
   background: none;
   box-shadow: inset 0 0 0 1px var(--ink-muted);
 }
-.story-round-cell.passed .story-round-dot {
+.story-round-cell.met .story-round-dot {
   background: var(--ok-green);
 }
-.story-round-cell.rejected,
+.story-round-cell.unmet,
 .story-round-cell.state-failed {
   color: var(--rust);
 }
-.story-round-cell.rejected .story-round-dot,
+.story-round-cell.unmet .story-round-dot,
 .story-round-cell.state-failed .story-round-dot {
   background: var(--rust);
 }
@@ -751,6 +755,9 @@ a.run-handoff:hover {
 }
 .run-step-pane > * {
   max-width: 760px;
+}
+.run-step-pane > .pane-hint:not(:only-child) {
+  display: none;
 }
 .pane-head {
   display: flex;
@@ -894,10 +901,42 @@ a.run-handoff:hover {
 .run-step-pane .run-failure-details h3 {
   padding-left: 15px;
 }
-.story-step.verdict-rejected > .story-dot {
+.story-step.outcome-unmet > .story-dot {
   background: var(--rust);
 }
 .pane-head .story-decision {
   margin-left: 8px;
   font-weight: 400;
+}
+
+/* One search for the whole run, under its status line. Steps without a match step back. */
+.story-search {
+  display: flex;
+  margin: 12px 0 4px;
+}
+.story-search .transcript-search {
+  flex: 0 1 420px;
+}
+.story-match {
+  color: var(--ink);
+  font-weight: 500;
+}
+.story-match.none {
+  color: var(--ink-muted);
+  font-weight: 400;
+}
+.story.searching .story-step.no-match:not(.open) .story-name,
+.story.searching .story-step.no-match:not(.open) .story-text {
+  color: var(--ink-muted);
+}
+
+/* A loop inside a map repeats per item, so each round row also names its item. */
+.story.with-items {
+  --round-label: 168px;
+}
+.story-round .story-round-number small {
+  margin-left: 8px;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--ink-secondary);
 }

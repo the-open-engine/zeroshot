@@ -1,4 +1,5 @@
-//! Reuse one resolved review snapshot across uncertain submission retries.
+//! `--task-from` input: a review of a GitHub issue or pull request, or a change driven by a
+//! GitHub, Jira or Linear issue, reused across uncertain submission retries.
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::Read;
@@ -14,9 +15,18 @@ use crate::native_v2_review::{PreparedReview, ReviewResolutionAccess, ReviewReso
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct SavedReview {
+struct SavedReview<T> {
     identity: SnapshotIdentity,
-    prepared: PreparedReview,
+    prepared: T,
+}
+
+/// What the selected graph takes from `--task-from`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum TaskShape {
+    /// `{url, context}`, resolved from GitHub as before.
+    Review,
+    /// `{task}`, plus `issueNumber` when the graph declares it; the source follows the usual rules.
+    Change { issue_number: bool },
 }
 
 struct Guard(File);
@@ -36,6 +46,10 @@ pub(super) async fn resolve<B: NativeV2CliBackend>(
     let Some(request) = review_request(run) else {
         return Ok(input);
     };
+    let shape = task_shape(&profile.graph.initial_input, &request.url)?;
+    if shape == TaskShape::Review {
+        validate_review_source(run)?;
+    }
     // A named target receives the shell's GH_TOKEN for review resolution only on opt-in.
     let github_token = super::GitHubTokenScope::new(run.target.is_some(), run.forward_github_token)
         .forwarded_token(available)?;
@@ -43,21 +57,174 @@ pub(super) async fn resolve<B: NativeV2CliBackend>(
         runtime: &profile.runtime,
         github_token: github_token.as_deref(),
     };
+    // Jira and Linear are read here with the shell's credentials, not through the target.
+    let read_here = shape != TaskShape::Review
+        && crate::native_v2_review::parse_review_url(&request.url).is_err();
     let namespace = match &run.submission_key {
+        None => None,
+        Some(_) if read_here => {
+            tracker_namespace(backend, run.target.as_deref(), available).await?
+        }
         Some(_) => {
             backend
                 .review_cache_namespace(run.target.as_deref(), access.github_token)
                 .await?
         }
-        None => None,
     };
-    input.review = Some(
-        if let Some(cache) = cache_for(run, profile, namespace, input.environment.as_ref()).await? {
-            cache.prepare(run, backend, access).await?
-        } else {
-            fresh_review(run, backend, request, access).await?
-        },
-    );
+    let cache = cache_for(run, profile, namespace, input.environment.as_ref()).await?;
+    match shape {
+        TaskShape::Review => {
+            let review = match cache {
+                Some(cache) => cache.prepare(run, backend, access).await?,
+                None => fresh_review(run, backend, request, access).await?,
+            };
+            input.initial_input = Some(review.initial_input);
+            input.review_source = Some(review.source);
+        }
+        TaskShape::Change { issue_number } => {
+            let change = ChangeRequest {
+                target: run.target.as_deref(),
+                url: &request.url,
+                issue_number,
+                access,
+                available,
+            };
+            input.initial_input = Some(match cache {
+                Some(cache) => cache.prepare_change(backend, change).await?,
+                None => fresh_change(backend, change).await?,
+            });
+        }
+    }
+    Ok(input)
+}
+
+/// Jira and Linear snapshots stay with the target's identity and with the shell credentials that
+/// read them; those credentials take the place a direct target gives the GitHub token.
+async fn tracker_namespace<B: NativeV2CliBackend>(
+    backend: &B,
+    target: Option<&str>,
+    available: &dyn Fn(&str) -> Option<OsString>,
+) -> Result<Option<String>, NativeV2CliError> {
+    let Some(target) = target else {
+        return Ok(Some("tracker:local".to_owned()));
+    };
+    let reader = [
+        "JIRA_EMAIL",
+        "JIRA_API_TOKEN",
+        "JIRA_CLOUD_ID",
+        "LINEAR_API_KEY",
+    ]
+    .map(|name| {
+        available(name)
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned()
+    })
+    .join("\n");
+    let namespace = backend
+        .review_cache_namespace(Some(target), Some(&reader))
+        .await?;
+    Ok(namespace.map(|namespace| format!("tracker:{namespace}")))
+}
+
+fn task_shape(
+    input: &openengine_cluster_protocol::PayloadType,
+    url: &str,
+) -> Result<TaskShape, NativeV2CliError> {
+    let openengine_cluster_protocol::PayloadType::Record { fields } = input else {
+        return Err(shape_error());
+    };
+    let has = |name: &str| fields.keys().any(|field| field.as_str() == name);
+    let review = crate::native_v2_review::parse_review_url(url).ok();
+    if has("url") && has("context") {
+        return match review {
+            Some(_) => Ok(TaskShape::Review),
+            None => Err(invalid(
+                "review graphs take GitHub issues and pull requests; Jira and Linear issues need a graph whose input has `task`",
+            )),
+        };
+    }
+    if !has("task") {
+        return Err(shape_error());
+    }
+    if review
+        .is_some_and(|target| target.kind == crate::native_v2_review::ReviewTargetKind::PullRequest)
+    {
+        return Err(invalid(
+            "pull requests need a review graph, whose initial input has `url` and `context`",
+        ));
+    }
+    Ok(TaskShape::Change {
+        issue_number: has("issueNumber"),
+    })
+}
+
+fn shape_error() -> NativeV2CliError {
+    invalid(
+        "--task-from needs a graph whose initial input has `url` and `context` (review) or `task` (change)",
+    )
+}
+
+/// A review reads its source from the issue or pull request itself.
+fn validate_review_source(run: &RunCommand) -> Result<(), NativeV2CliError> {
+    if run.repository.is_some() || run.source_connection.is_some() || run.source_forge.is_some() {
+        return Err(invalid(
+            "--task-from selects its repository and does not accept source overrides",
+        ));
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+struct ChangeRequest<'a> {
+    target: Option<&'a str>,
+    url: &'a str,
+    issue_number: bool,
+    access: ReviewResolutionAccess<'a>,
+    available: &'a dyn Fn(&str) -> Option<OsString>,
+}
+
+/// `{task, issueNumber}` from an issue on any tracker. GitHub issues resolve as before, through
+/// the target for named targets; Jira and Linear are read here with the shell's credentials.
+async fn fresh_change<B: NativeV2CliBackend>(
+    backend: &B,
+    change: ChangeRequest<'_>,
+) -> Result<serde_json::Value, NativeV2CliError> {
+    let issue = crate::issue_tracker::parse_issue_url(change.url)
+        .map_err(|error| invalid(&error.to_string()))?;
+    let task = if issue.tracker == crate::issue_tracker::IssueTracker::GitHub {
+        let request = ReviewResolutionRequest {
+            url: issue.url.clone(),
+            branch: None,
+            revision: None,
+        };
+        let prepared = backend
+            .resolve_review(change.target, request, change.access)
+            .await?;
+        let context = &prepared.initial_input["context"];
+        let text = crate::issue_tracker::read::github_task(
+            context["title"].as_str().unwrap_or_default(),
+            context["body"].as_str().unwrap_or_default(),
+            &issue.url,
+        )
+        .map_err(|error| invalid(&error.to_string()))?;
+        crate::issue_tracker::read::IssueTask {
+            url: issue.url,
+            text,
+            warnings: Vec::new(),
+        }
+    } else {
+        crate::issue_tracker::read::read_task(&issue, change.available)
+            .await
+            .map_err(|error| invalid(&error.to_string()))?
+    };
+    for warning in &task.warnings {
+        eprintln!("warning: {warning}");
+    }
+    let mut input = serde_json::json!({ "task": task.text });
+    if change.issue_number {
+        input["issueNumber"] = serde_json::Value::String(task.url);
+    }
     Ok(input)
 }
 
@@ -158,11 +325,25 @@ impl ReviewCache {
         backend: &B,
         access: ReviewResolutionAccess<'_>,
     ) -> Result<PreparedReview, NativeV2CliError> {
-        if let Some(mut prepared) = self.read()? {
+        if let Some(mut prepared) = self.read::<PreparedReview>()? {
             local_snapshot(run, &mut prepared, true).await?;
             return Ok(prepared);
         }
         let prepared = fresh_review(run, backend, self.identity.request.clone(), access).await?;
+        self.write(&prepared)?;
+        Ok(prepared)
+    }
+
+    /// A retry with the same key sends the first prepared input, even if the issue changed since.
+    async fn prepare_change<B: NativeV2CliBackend>(
+        &self,
+        backend: &B,
+        change: ChangeRequest<'_>,
+    ) -> Result<serde_json::Value, NativeV2CliError> {
+        if let Some(prepared) = self.read()? {
+            return Ok(prepared);
+        }
+        let prepared = fresh_change(backend, change).await?;
         self.write(&prepared)?;
         Ok(prepared)
     }
@@ -193,13 +374,13 @@ impl ReviewCache {
             _guard: guard,
         })
     }
-    fn read(&self) -> Result<Option<PreparedReview>, NativeV2CliError> {
+    fn read<T: serde::de::DeserializeOwned>(&self) -> Result<Option<T>, NativeV2CliError> {
         let file = match private_file(&self.destination, FileAccess::Read) {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(io(error)),
         };
-        let saved: SavedReview = serde_json::from_reader(file.take(4 * 1024 * 1024))
+        let saved: SavedReview<T> = serde_json::from_reader(file.take(4 * 1024 * 1024))
             .map_err(|_| invalid("saved review input is invalid"))?;
         if saved.identity != self.identity {
             return Err(invalid(
@@ -208,10 +389,10 @@ impl ReviewCache {
         }
         Ok(Some(saved.prepared))
     }
-    fn write(&self, prepared: &PreparedReview) -> Result<(), NativeV2CliError> {
+    fn write<T: Serialize>(&self, prepared: &T) -> Result<(), NativeV2CliError> {
         let bytes = serde_json::to_vec(&SavedReview {
             identity: self.identity.clone(),
-            prepared: prepared.clone(),
+            prepared,
         })
         .map_err(|_| invalid("resolved review input is invalid"))?;
         if bytes.len() > 4 * 1024 * 1024 {

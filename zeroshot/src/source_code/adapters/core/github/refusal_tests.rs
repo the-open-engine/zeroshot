@@ -373,6 +373,7 @@ async fn native_source_issue_refusals_keep_specific_causes() {
         let root = tempfile::tempdir().unwrap();
         let request = SourceReviewRequest {
             source_issue: Some(SourceDeliveryIssue { number: 209 }),
+            issue_link: None,
             ..test_review_request()
         };
         let body = match case {

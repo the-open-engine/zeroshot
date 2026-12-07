@@ -95,9 +95,21 @@ export function dataChoices(context: Pick<BindingContext, 'state' | 'item'>): Bi
   );
 }
 
-export function outputChoices(node: GraphNode): BindingChoice[] {
+export function outputChoices(
+  node: GraphNode,
+  profileOutputs?: Document['profileOutputs']
+): BindingChoice[] {
+  if (node.kind === 'profile')
+    return (profileOutputs?.[node.name] ?? []).map(({ path, type }) => ({
+      value: { node: node.name, channel: 'out', path },
+      label: `Output · ${pathLabel(path)} · ${typeSummary(type)}`,
+    }));
   const payloads = [
-    { channel: 'out', label: 'Output', payload: node.output },
+    {
+      channel: 'out',
+      label: 'Output',
+      payload: node.output,
+    },
     ...(node.kind === 'verifier'
       ? [{ channel: 'diagnostic', label: 'Diagnostic', payload: node.diagnostic }]
       : []),

@@ -1,22 +1,28 @@
+import type { GraphNode } from './domain';
 import type { FailureContext, FailureDiagnostic } from './failure-context';
+import { outcomeTone } from './outcome-tone';
 import { humanize } from './run-history';
 import { Prose, readRecordedResult } from './Prose';
-
-/** A review passed when it accepted and rejected nothing; one with both signals did not. */
-const passed = (decisions: string[]) =>
-  decisions.includes('accepted') && !decisions.includes('rejected');
 
 /** Failure evidence is recorded by the runtime, never inferred from transcript ordering. */
 export function RunFailureDetails({
   context,
+  root,
   openLog,
   hasLog,
 }: {
   context: FailureContext;
+  /** The run's graph: it says which results it was waiting for, whatever they are called. */
+  root?: GraphNode;
   openLog: (cursor: string) => void;
   hasLog: (cursor: string) => boolean;
 }) {
   const recorded = context.recorded ?? [];
+  /** A result the graph was waiting for is not why the run stopped. */
+  const passed = (entry: FailureDiagnostic) =>
+    !!root &&
+    !!entry.execution &&
+    outcomeTone(root, entry.execution.node, readRecordedResult(entry.message).signals) === 'met';
   const log = (entry: FailureDiagnostic) =>
     entry.cursor &&
     (hasLog(entry.runCursor ?? entry.cursor) ? (
@@ -28,7 +34,7 @@ export function RunFailureDetails({
     ));
   const diagnostic = (entry: FailureDiagnostic, key: string) => {
     const { message, decisions } = readRecordedResult(entry.message);
-    const accepted = passed(decisions);
+    const accepted = passed(entry);
     const error = errorOutput(message);
     const name = entry.execution && (
       <strong>
@@ -39,7 +45,7 @@ export function RunFailureDetails({
         )}
       </strong>
     );
-    // A review that accepted is not why the run stopped: it stays one line until asked for.
+    // Such a result stays one line until asked for.
     if (accepted && name)
       return (
         <details className="failure-diagnostic passed" key={key}>
@@ -66,9 +72,8 @@ export function RunFailureDetails({
       </div>
     );
   };
-  const accepts = (entry: FailureDiagnostic) => passed(readRecordedResult(entry.message).decisions);
   const reviews = [...(context.verifiers ?? [])].sort(
-    (first, second) => Number(accepts(first)) - Number(accepts(second))
+    (first, second) => Number(passed(first)) - Number(passed(second))
   );
   return (
     <section className="run-failure-details" aria-label="Failure details">

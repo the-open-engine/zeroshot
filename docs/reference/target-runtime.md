@@ -459,8 +459,8 @@ contract, not a new OECP method. The generated protocol schema includes its requ
 ## Hosted run-wide recovery v2
 
 Discover `extensions.hosted_workspace_recovery.kind` before reading recovery status, choosing a
-physical head or enumerating checkpoints. `openengine.hosted-workspace-recovery/v1` retains today's
-native payloads, per-part inventories and legacy restart behavior. The CLI identifies that mode.
+physical head or enumerating checkpoints. `openengine.hosted-workspace-recovery/v1` uses native
+payloads; v2 delegates run-wide selection and operation replay to the host.
 `openengine.hosted-workspace-recovery/v2` uses the same advertised routes with
 `HostedRunResumeParams` and `HostedRunCheckpointsResult`. Overall native discovery, hosted-runs and
 OECP versions stay unchanged. Missing/unknown recovery capabilities refuse recovery before writes;
@@ -483,7 +483,7 @@ Generic v2 recovery sends, for example:
 ```
 
 Omit `from` for server selection: latest eligible failure point or the held state of an eligible
-pause/due wait. `from.kind=restart` restores C0. Only send `partId` when explicitly pinning the
+pause/due wait. `from.kind=restart` selects the original graph entry. Only send `partId` when explicitly pinning the
 mutation; clients never allocate `successorPartId`. Receipt lookup for the identical operation key
 and request precedes head/eligibility preconditions, including a now-stale explicit pin. A lost
 rewind reply followed by C4 and an identical retry must preserve C4. A new key is a deliberate new
@@ -503,10 +503,17 @@ No compatibility adapter for old clients on a v2 host is provided.
 
 `RunCheckpointStore::prepared_root` is C0: after original file-input staging and startup, before the
 first node. The host retains the original admitted graph, input values, workspace and mutable-input
-bytes. Root restart admits that original definition and returns `HostedWorkspace::workspace_prepared`
-with those bytes restored; the engine skips startup and original input materialization. Startup
-may be non-idempotent. Checkpoint opt-out keeps fresh-root allocation and takes zero snapshots.
-Direct/local transports keep their existing checkout overwrite safeguards.
+bytes. Root restart admits that original definition. Recovery returns
+`HostedWorkspace::workspace_prepared` for retained or restored bytes; the engine skips original input
+materialization and runs startup again. Checkpoint opt-out keeps the current workspace and takes zero snapshots.
+Graph selection keeps the exact current workspace unless file discard is explicit.
+`extensions.workspace_preservation` with kind `openengine.workspace-preservation/v1` admits
+`discardWorkspaceChanges` on native and hosted resume payloads. Send the field only after discovery;
+false keeps the current workspace, true restores selected files or C0 at root. Refuse an unsupported
+keep choice before mutation. `extensions.run_history_timeline`, kind `zeroshot.run-history-timeline/v1`,
+uses the existing bounded list/detail/page route-template shape for canonical envelopes. Forward
+those envelopes intact, including `historyRevision` and `ledgerRanges`; never reconstruct them
+from the physical v1 routes after a canonical error.
 
 At the settled pre-node hook, `enter_settled` receives `SettledCheckpoint` with the exact inclusive
 ledger cursor, boundary and complete durable execution seed. That prefix includes structural/control

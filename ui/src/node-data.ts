@@ -3,6 +3,7 @@ import {
   children,
   clone,
   executable,
+  dataProducer,
   findNode,
   isGroup,
   pathTo,
@@ -30,10 +31,18 @@ export type NodeDataAction =
 export type NodeDataChoice = { id: string; source: NodeDataSource; label: string; type: Payload };
 export type NodeOutputField = {
   name: string;
+  path?: string[];
   type: Payload;
   required: boolean;
   channel: OutputChannel;
 };
+// Host-resolved types and authored schemas can serialize object keys in different orders.
+const schemaKey = (type: unknown): string =>
+  JSON.stringify(type, (_, value) =>
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)))
+      : value
+  );
 const list = (value: unknown): any[] => (Array.isArray(value) ? value : []);
 const samePath = (a: unknown, b: unknown) => bindingKey(a) === bindingKey(b);
 const prefix = (a: any, b: any): boolean =>
@@ -99,7 +108,7 @@ export function inputOrigins(
   path: string[]
 ): DataOrigin[] {
   const origins: DataOrigin[] = [];
-  for (const writer of allNodes(document.graph.root).filter(executable)) {
+  for (const writer of allNodes(document.graph.root).filter(dataProducer)) {
     const route = producerRoute(document, writer, consumer, path);
     if (!route) continue;
     for (const binding of list(writer.writeBindings)) {
@@ -112,8 +121,10 @@ export function inputOrigins(
         continue;
       const sourcePath = [...binding.value.path, ...path.slice(binding.target.length)];
       if (
-        !nodeOutputFields(writer).some(
-          (field) => field.channel === binding.value.channel && field.name === sourcePath[0]
+        !nodeOutputFields(writer, document.profileOutputs).some(
+          (field) =>
+            field.channel === binding.value.channel &&
+            (field.path ? samePath(field.path, sourcePath) : field.name === sourcePath[0])
         )
       )
         continue;
@@ -132,7 +143,18 @@ export function inputOrigins(
   );
 }
 
-export function nodeOutputFields(node: GraphNode): NodeOutputField[] {
+export function nodeOutputFields(
+  node: GraphNode,
+  profileOutputs?: Document['profileOutputs']
+): NodeOutputField[] {
+  if (node.kind === 'profile')
+    return (profileOutputs?.[node.name] ?? []).map(({ path, type }) => ({
+      name: pathLabel(path),
+      path,
+      type,
+      required: true,
+      channel: 'out',
+    }));
   const payloads: { channel: OutputChannel; value: any }[] = [
     { channel: 'out', value: node.output },
     ...(node.kind === 'verifier'
@@ -171,31 +193,55 @@ function beforeInSequence(document: Document, producer: GraphNode, consumer: Gra
   return siblings.indexOf(a[common]) < siblings.indexOf(b[common]);
 }
 
-function continuingOutputs(node: GraphNode): NodeOutputField[] | undefined {
+function continuingOutputs(
+  node: GraphNode,
+  profileOutputs?: Document['profileOutputs']
+): NodeOutputField[] | undefined {
   if (['fail', 'succeed'].includes(node.kind)) return undefined;
-  if (executable(node)) return nodeOutputFields(node).filter((field) => field.channel === 'out');
+  if (dataProducer(node))
+    return nodeOutputFields(node, profileOutputs)
+      .filter((field) => field.channel === 'out')
+      .flatMap((field) => [
+        field,
+        ...(field.path || !field.required
+          ? []
+          : fieldChoices(field.type)
+              .filter((nested) => requiredType(field.type, nested.path))
+              .map((nested) => ({
+                ...field,
+                name: pathLabel([field.name, ...nested.path]),
+                path: [field.name, ...nested.path],
+                type: nested.type,
+              }))),
+      ]);
   if (node.kind !== 'seq') return [];
-  const branches = children(node).map(continuingOutputs);
+  const branches = children(node).map((child) => continuingOutputs(child, profileOutputs));
   if (branches.some((branch) => branch === undefined)) return undefined;
   const fields = branches.flatMap((branch) => branch!);
   return fields.filter(
-    (field) => fields.filter((candidate) => candidate.name === field.name).length === 1
+    (field) =>
+      fields.filter((candidate) =>
+        samePath(candidate.path ?? [candidate.name], field.path ?? [field.name])
+      ).length === 1
   );
 }
 
 /** Declared common branch results; native authoring still proves their routes. */
-export function choiceOutputFields(node: GraphNode): NodeOutputField[] {
+export function choiceOutputFields(
+  node: GraphNode,
+  profileOutputs?: Document['profileOutputs']
+): NodeOutputField[] {
   if (node.kind !== 'choice') return [];
   const routes = children(node)
-    .map(continuingOutputs)
+    .map((child) => continuingOutputs(child, profileOutputs))
     .filter((route): route is NodeOutputField[] => route !== undefined);
   if (!routes.length) return [];
   return routes[0].filter((field) =>
     routes.every((route) =>
       route.some(
         (candidate) =>
-          candidate.name === field.name &&
-          JSON.stringify(candidate.type) === JSON.stringify(field.type)
+          samePath(candidate.path ?? [candidate.name], field.path ?? [field.name]) &&
+          schemaKey(candidate.type) === schemaKey(field.type)
       )
     )
   );
@@ -207,7 +253,7 @@ export function nodeDataChoices(document: Document, consumer: GraphNode): NodeDa
     result.push({ id: JSON.stringify(source), source, label, type });
   for (const field of fieldChoices(document.graph.initialInput)) {
     const overwritten = allNodes(document.graph.root)
-      .filter(executable)
+      .filter(dataProducer)
       .some((node) =>
         list(node.writeBindings).some((binding) => overlaps(binding?.target, field.path))
       );
@@ -227,22 +273,29 @@ export function nodeDataChoices(document: Document, consumer: GraphNode): NodeDa
     if (
       ancestors.some(
         (owner) =>
-          (owner.kind === 'choice' || (owner.kind === 'par' && owner.join?.kind !== 'all')) &&
+          (owner.kind === 'profile' ||
+            owner.kind === 'choice' ||
+            (owner.kind === 'par' && owner.join?.kind !== 'all')) &&
           !consumerAncestors.some((ancestor) => ancestor.name === owner.name)
       )
     )
       continue;
     if (producer.kind === 'choice') {
-      for (const field of choiceOutputFields(producer))
+      for (const field of choiceOutputFields(producer, document.profileOutputs))
         add(
-          { kind: 'node_output', node: producer.name, channel: 'out', path: [field.name] },
+          {
+            kind: 'node_output',
+            node: producer.name,
+            channel: 'out',
+            path: field.path ?? [field.name],
+          },
           `${producer.name} · ${field.name}`,
           field.type
         );
       continue;
     }
-    if (!executable(producer)) continue;
-    for (const field of nodeOutputFields(producer)) {
+    if (!dataProducer(producer)) continue;
+    for (const field of nodeOutputFields(producer, document.profileOutputs)) {
       const parent = pathTo(document.graph.root, producer.name).slice(0, -1);
       const aggregate = parent.some(
         (node) =>
@@ -253,7 +306,12 @@ export function nodeDataChoices(document: Document, consumer: GraphNode): NodeDa
       );
       const type = aggregate ? { kind: 'array', items: field.type } : field.type;
       add(
-        { kind: 'node_output', node: producer.name, channel: field.channel, path: [field.name] },
+        {
+          kind: 'node_output',
+          node: producer.name,
+          channel: field.channel,
+          path: field.path ?? [field.name],
+        },
         `${producer.name} · ${field.name}${field.channel === 'signal' ? ' · outcome' : ''}`,
         type
       );
@@ -324,7 +382,7 @@ function existingLoopInputChoices(document: Document, consumer: GraphNode): Node
   const ancestry = pathTo(document.graph.root, consumer.name).slice(0, -1);
   const loop = [...ancestry].reverse().find((node) => node.kind === 'loop');
   if (!loop || ancestry.some((node) => node.kind === 'map')) return [];
-  const writers = allNodes(document.graph.root).filter(executable);
+  const writers = allNodes(document.graph.root).filter(dataProducer);
   const choices = new Map<string, NodeDataChoice>();
   for (const donor of writers) {
     const donorScopes = loopScopes(document, donor, loop.name);
@@ -350,7 +408,7 @@ function existingLoopInputChoices(document: Document, consumer: GraphNode): Node
         writes.length !== 1 ||
         !samePath(writes[0].target, path) ||
         [...donorScopes, ...ancestry, ...writerScopes].some(
-          (scope) => JSON.stringify(requiredType(scope.state, path)) !== JSON.stringify(field.type)
+          (scope) => schemaKey(requiredType(scope.state, path)) !== schemaKey(field.type)
         )
       )
         continue;
@@ -416,7 +474,9 @@ export function inputSourceLabel(document: Document, node: GraphNode, name: stri
               origin.scopes.includes(candidate.name) &&
               samePath(origin.path, origins[0].path)
           ) &&
-          choiceOutputFields(candidate).some((field) => field.name === origins[0].path[0])
+          choiceOutputFields(candidate, document.profileOutputs).some((field) =>
+            samePath(field.path ?? [field.name], origins[0].path)
+          )
       );
       if (commonChoice) return `${commonChoice.name} · ${pathLabel(origins[0].path)}`;
       return origins
@@ -668,7 +728,7 @@ function carriedOutputScopes(
   // Authored same-name fields do not establish that ownership relationship.
   if (path.length !== 1 || !/^__ui_data_[1-9][0-9]*$/.test(path[0])) return [];
   const conflicting = new Set<string>();
-  for (const other of allNodes(document.graph.root).filter(executable))
+  for (const other of allNodes(document.graph.root).filter(dataProducer))
     if (
       list(other.writeBindings).some(
         (binding) => !matches(binding) && overlaps(binding?.target, path)
@@ -724,7 +784,7 @@ function hasCompetingWrite(
   matches: (binding: any) => boolean
 ): boolean {
   return allNodes(original.graph.root)
-    .filter(executable)
+    .filter(dataProducer)
     .some((other) =>
       list(other.writeBindings).some(
         (binding) =>

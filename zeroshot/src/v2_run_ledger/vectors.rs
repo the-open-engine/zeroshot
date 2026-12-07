@@ -97,12 +97,54 @@ pub(super) async fn by_id(
     }
 }
 
+pub(super) fn owned_continuation<'a>(event: &'a RunEvent, run: &RunId) -> Option<&'a RunVector> {
+    match event {
+        RunEvent::Vector { vector }
+            if &vector.run_id == run
+                && matches!(
+                    vector.content,
+                    openengine_cluster_protocol::RunVectorContent::Continuation { .. }
+                ) =>
+        {
+            Some(vector)
+        }
+        _ => None,
+    }
+}
+
+// Other ledger implementations retain bounded replay; durable adapters override with an index.
+pub(super) async fn read_owned_continuation<L: RunLedger + ?Sized>(
+    ledger: &L,
+    run: &RunId,
+) -> Result<Option<RunVector>, RunLedgerError> {
+    let mut after = super::initial_cursor();
+    loop {
+        let tail = ledger.snapshot_and_tail(run, Some(&after)).await?;
+        let before = after.clone();
+        for stored in tail.events {
+            if let Some(vector) = owned_continuation(&stored.event, run) {
+                return Ok(Some(vector.clone()));
+            }
+            after = stored.cursor;
+        }
+        if after == tail.snapshot.cursor {
+            return Ok(None);
+        }
+        if after == before {
+            return Err(RunLedgerError::Corrupt);
+        }
+    }
+}
+
 /// Copies the predecessor's entries verbatim and appends the successor's continuation.
 pub async fn inherit(
     source: &dyn RunLedger,
     destination: &dyn RunLedger,
     parts: (&RunId, &RunId),
-    checkpoint_id: Option<openengine_cluster_protocol::CheckpointId>,
+    selection: (
+        Option<openengine_cluster_protocol::CheckpointId>,
+        Option<openengine_cluster_protocol::Cursor>,
+    ),
 ) -> Result<(), RunLedgerError> {
     let (predecessor, successor) = parts;
     let mut after = None;
@@ -139,7 +181,8 @@ pub async fn inherit(
             vec![vector_event(
                 successor,
                 openengine_cluster_protocol::RunVectorContent::Continuation {
-                    checkpoint_id,
+                    checkpoint_id: selection.0,
+                    history_through: selection.1,
                     resumed_from: predecessor.clone(),
                 },
             )?],

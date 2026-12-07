@@ -610,6 +610,7 @@ fn dropped_restore_report_cannot_recreate_discarded_lineage() {
     ready.recv_timeout(Duration::from_secs(5)).unwrap();
     runtime.block_on(async {
         let selection = CheckpointRestore {
+            restore_workspace: true,
             directory: catalog.clone(),
             selection: CheckpointRestoreSelection::Latest,
         };

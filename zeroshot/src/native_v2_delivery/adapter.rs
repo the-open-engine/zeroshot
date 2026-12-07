@@ -727,6 +727,10 @@ impl NativeV2DeliveryAdapter {
             .await?;
         let unchanged = revision.is_none();
         let head_revision = revision.unwrap_or_else(|| self.config.target.base_revision.clone());
+        let (source_issue, issue_link) = input.review_issue(
+            &self.config.target.repository,
+            self.authority.links_github_com_issues(),
+        );
         let review_request = SourceReviewRequest {
             include_terminal_reviews: self.include_terminal_reviews(),
             known_review: self.delivery_state().known_review().cloned(),
@@ -735,7 +739,8 @@ impl NativeV2DeliveryAdapter {
             head_revision,
             title: input.title,
             description: input.description,
-            source_issue: input.source_issue,
+            source_issue,
+            issue_link,
         };
         let pending = SourceReviewReceipt {
             review_id: String::new(),

@@ -88,6 +88,7 @@ async fn missing_suspended_workspace_does_not_suggest_checkpoint_resume() {
             assert!(message.contains(expected), "{message}");
         }
         for unsupported in [
+            "--restart",
             "--from-checkpoint",
             "--discard-workspace-changes",
             "empty folder",
@@ -104,6 +105,77 @@ async fn missing_suspended_workspace_does_not_suggest_checkpoint_resume() {
                 .recoverable
         );
     }
+}
+
+#[tokio::test]
+async fn missing_failed_workspace_explains_restart_prerequisite_without_bypassing_restore() {
+    use super::super::local_contract_tests::{contract_status, contract_submission};
+    use crate::native_v2_supervisor::checkpoints::CheckpointRestoreSelection;
+    use openengine_cluster_protocol::CheckpointId;
+
+    let root = tempfile::tempdir().unwrap();
+    let backend = LocalCliBackend::new(
+        root.path().join("state"),
+        "unused".into(),
+        root.path().to_owned(),
+        "git".into(),
+    );
+    let id = RunId::new(uuid::Uuid::now_v7().to_string());
+    backend.create_run_storage(&id).unwrap();
+    let submission = contract_submission("missing-failed-workspace");
+    let status = contract_status(&submission, id.clone(), true);
+    let mut document = LocalRecoveryDocument {
+        submission,
+        workspace: root.path().join("retained workspace-é"),
+        delivery_receipt: None,
+        local_branch: None,
+        invoking_workspace: None,
+        request_digest: None,
+        workspace_revision: None,
+        resumed_from: None,
+        delivery_run_id: None,
+        successor_run_id: None,
+        pending_restore: None,
+        workspace_checkpoints_discarded: false,
+    };
+    let message = backend
+        .recovery_workspace_refusal(&status, &document, false)
+        .await
+        .unwrap()
+        .unwrap();
+    for expected in [
+        "--from-checkpoint CHECKPOINT_ID --discard-workspace-changes",
+        "make the original folder available at that path, then",
+        &format!("zeroshot resume {} --restart", id.as_str()),
+        "original graph entry",
+        "keep the current files",
+    ] {
+        assert!(message.contains(expected), "{message}");
+    }
+    document.pending_restore = Some(PendingRestore {
+        selection: CheckpointRestoreSelection::Checkpoint {
+            checkpoint_id: CheckpointId::new("entry-1").unwrap(),
+        },
+        snapshot: serde_json::from_value(serde_json::json!(uuid::Uuid::now_v7().to_string()))
+            .unwrap(),
+        attempt: RunId::new(uuid::Uuid::now_v7().to_string()),
+    });
+    let interrupted = backend
+        .recovery_workspace_refusal(&status, &document, false)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!interrupted.contains("--restart"), "{interrupted}");
+    document.pending_restore = None;
+    std::fs::create_dir(&document.workspace).unwrap();
+    std::fs::write(document.workspace.join("retained.txt"), "original contents").unwrap();
+    assert!(
+        backend
+            .recovery_workspace_refusal(&status, &document, false)
+            .await
+            .unwrap()
+            .is_none()
+    );
 }
 
 struct Fixture {

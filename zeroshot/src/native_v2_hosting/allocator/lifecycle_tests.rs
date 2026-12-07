@@ -33,6 +33,7 @@ fn recovery_document(run_id: &RunId) -> HostedRecoveryDocument {
         delivery_run_id: Some(run_id.clone()),
         resumed_from: None,
         successor_run_id: None,
+        pending_restore: None,
     }
 }
 
@@ -338,6 +339,7 @@ fn retained_claim_rollback_restores_source_and_removes_successor_atomically() {
             delivery_run_id: Some(source_id.clone()),
             resumed_from: Some(source_id.clone()),
             successor_run_id: None,
+            pending_restore: None,
         },
     )
     .assert_value();
@@ -376,6 +378,7 @@ fn recovery_scans_ignore_incomplete_documents_but_report_unreadable_storage() {
             delivery_run_id: None,
             resumed_from: None,
             successor_run_id: Some(RunId::new("successor-run")),
+            pending_restore: None,
         },
     )
     .assert_value();
@@ -654,6 +657,7 @@ async fn environment_hooks_prepare_private_homes_without_starting_scripts() {
     });
     let preparation = CapsulePreparation::quiet(&admitted.runtime).assert_value();
     let request = CapsuleBuildRequest {
+        restore_workspace: false,
         run_id: &run_id,
         delivery_run_id: &run_id,
         adopt_existing_delivery: false,
@@ -673,7 +677,7 @@ async fn environment_hooks_prepare_private_homes_without_starting_scripts() {
     };
     let (loss_sender, _) = watch::channel(false);
     let state = ProductionCapsuleState {
-        environment: EnvironmentProcesses::default(),
+        environment: Arc::default(),
         endpoint: OnceLock::new(),
         run_root: run_root.clone(),
         checkpoint_directory: root.child("checkpoints"),
@@ -794,4 +798,83 @@ fn context_environment_and_private_guidance_reach_every_core_harness() {
         }
         assert_eq!(admitted.graph, authored);
     }
+}
+
+#[tokio::test]
+async fn retained_checkpoint_owner_survives_a_successor_without_storage_metadata() {
+    let root = TestDirectory::new("early-preparation-checkpoint-owner");
+    let allocator = test_allocator(root.path());
+    let owner = RunId::new("checkpoint-owner");
+    let current = RunId::new("failed-successor");
+    let mut document = recovery_document(&current);
+    document.delivery_run_id = Some(owner.clone());
+    document.resumed_from = Some(owner.clone());
+    write_recovery(&recovery_path(root.path(), &current), &document).assert_value();
+    let directory = checkpoint_directory(root.path(), &owner);
+    let workspace = root.child("workspace");
+    std::fs::create_dir(&workspace).assert_value();
+    std::fs::write(workspace.join("source"), "prepared").assert_value();
+    let store = ResticCheckpointStore::with_program(checkpoints::ResticCheckpointStoreTestConfig {
+        directory: directory.clone(),
+        repository: checkpoint_repository(root.path(), &owner),
+        workspace,
+        writers: BTreeSet::from(["writer".parse().assert_value()]),
+        program: checkpoints::restic::ResticProgram::fake(root.path()).assert_value(),
+    });
+    store
+        .prepared_root(&crate::native_v2_runner::test_support::admitted())
+        .await
+        .assert_value();
+    store
+        .enter_settled(checkpoints::SettledCheckpoint {
+            run_id: &owner,
+            through_cursor: &openengine_cluster_protocol::Cursor::new("v2:1"),
+            boundary: &crate::full_v1_reducer::ExecutionBoundary {
+                node: "writer".parse().assert_value(),
+                map_indices: Vec::new(),
+                loop_iterations: Vec::new(),
+                attempt: 0,
+            },
+            history: &[],
+        })
+        .await
+        .assert_value();
+    let listed = checkpoints::list(
+        &directory,
+        RunCheckpointsParams {
+            run_id: owner.clone(),
+            part_id: None,
+            after: None,
+            limit: None,
+        },
+    )
+    .assert_value();
+    let point = &listed.checkpoints[0].checkpoint_id;
+    assert_eq!(
+        allocator
+            .checkpoint_history_through(&current, point)
+            .await
+            .assert_value()
+            .as_str(),
+        "checkpoint-owner@v2:1"
+    );
+    for selection in [
+        CheckpointRestoreSelection::Root,
+        CheckpointRestoreSelection::Checkpoint {
+            checkpoint_id: point.clone(),
+        },
+    ] {
+        let selected = allocator
+            .resolve_retained_restore(&current, true, selection.clone())
+            .assert_value();
+        assert_eq!(selected.directory, directory);
+        allocator
+            .validate_retained_selection(&current, (&selection, true))
+            .assert_value();
+    }
+    assert!(
+        !checkpoint_directory(root.path(), &current)
+            .join("storage.json")
+            .exists()
+    );
 }

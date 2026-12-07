@@ -176,7 +176,32 @@ bindings. The run's initial input still supplies input-driven loop limits throug
 
 A `succeed` in the imported body ends that body and then continues in the caller. Existing
 early-exit and cancellation rules apply within the body. Its output payload is the result for
-standalone execution. A `fail` still propagates, and the outer graph authors the run's terminal.
+standalone execution and can be exported to the caller with optional `writeBindings`:
+
+```json
+{
+  "kind": "profile",
+  "name": "replies",
+  "profile": "ticket-replies",
+  "writeBindings": [
+    { "target": ["reply"], "value": { "node": "replies", "channel": "out", "path": ["reply"] } }
+  ]
+}
+```
+
+The target must exist in the caller's state. Every successful completion in the imported scope
+must return the selected field as required, with a type compatible with that target. Nested
+profiles' completions belong to their own scopes. The actual terminating completion supplies the
+value; writes follow the usual loop, map indexing and promotion rules. The editor offers these
+result fields as sources for later inputs. Selecting a record or array preserves its complete value
+type, including optional descendants. A compatible nested field remains selectable when another
+field makes its containing record incompatible across completions. Saving retains the reference
+and bindings; admission and recovery freeze the linked definition.
+
+Bindings select only that profile node's `out` channel. Child outputs, state, signals, errors and
+completion artifacts remain private; a profile has no controls for caller conditions. Omitting
+bindings preserves the existing behavior and graph identity. Engines predating result bindings
+reject graphs using the new field. A `fail` still propagates, and the outer graph authors the run's terminal.
 Resolved graph views include the imported `body` and its `initialInput` schema.
 
 ## Peer networks

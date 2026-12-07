@@ -1,5 +1,5 @@
 use super::*;
-use crate::native_v2_hosting::environment::HookRequest;
+use crate::native_v2_hosting::environment::{HookRequest, PendingTeardown};
 
 pub(super) struct HookContext<'a> {
     pub state: &'a ProductionCapsuleState,
@@ -49,6 +49,10 @@ impl ProductionCapsuleAllocator {
                 .to_string_lossy()
                 .into_owned(),
         );
+        values.insert(
+            "ZEROSHOT_RUN_ID".to_owned(),
+            request.run_id.as_str().to_owned(),
+        );
         if matches!(phase, HookPhase::Startup)
             && let Some(files) = &self.config.workspace_files
             && !files
@@ -77,9 +81,31 @@ impl ProductionCapsuleAllocator {
                 definition.startup.as_deref(),
                 filesystem.workspace.as_path(),
             ),
+            // Cleanup runs teardown from the copy armed below, never from here.
+            HookPhase::Teardown => (None, filesystem.workspace.as_path()),
         };
         if matches!(phase, HookPhase::Startup) && !request.admitted.context_sources.is_empty() {
             values.extend(super::context::process_environment(&state.run_root));
+        }
+        if let Some(teardown) =
+            (definition.teardown.as_deref()).filter(|script| !script.trim().is_empty())
+        {
+            // Armed once preparation begins; startup replaces it with its own, complete values.
+            let mut environment = values.clone();
+            if matches!(phase, HookPhase::Setup) {
+                let home = identity
+                    .prepare_private_home(&filesystem.runtime_home)
+                    .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
+                environment.insert("HOME".to_owned(), home.to_string_lossy().into_owned());
+            }
+            state.environment.arm_teardown(PendingTeardown {
+                script: teardown.to_owned(),
+                directory: filesystem.workspace.clone(),
+                identity,
+                environment,
+                progress: request.preparation.progress.clone(),
+                redactions: redactions.clone(),
+            });
         }
         state
             .environment
@@ -89,9 +115,21 @@ impl ProductionCapsuleAllocator {
                 directory,
                 identity,
                 environment: &values,
-                preparation: &request.preparation,
+                progress: &request.preparation.progress,
                 redactions: &redactions,
             })
             .await
+    }
+}
+
+impl ProductionCapsuleState {
+    /// Settles preparation and runs teardown before startup services stop, in the run root this
+    /// allocation created or captured.
+    pub(super) async fn teardown_environment(&self) -> Result<(), CapsuleCleanupUnavailable> {
+        let current = self
+            .run_root_identity
+            .get()
+            .is_some_and(|identity| identity.is_current(&self.run_root));
+        self.environment.tear_down(current).await
     }
 }

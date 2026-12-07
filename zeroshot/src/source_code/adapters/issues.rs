@@ -166,12 +166,9 @@ impl IssueApi {
             .client
             .request(method, url)
             .header("User-Agent", "zeroshot")
-            .header("Accept", "application/json");
-        request = if self.gitlab() {
-            request.header("PRIVATE-TOKEN", token)
-        } else {
-            request.bearer_auth(token)
-        };
+            .header("Accept", "application/json")
+            // Not PRIVATE-TOKEN: credential proxies substitute only standard auth headers.
+            .bearer_auth(token);
         if let Some(body) = body {
             request = request.json(&body);
         }
@@ -187,7 +184,7 @@ impl IssueApi {
                             .get(*name)
                             .is_some_and(|value| value == "0")
                     });
-            let mut bytes = forge_http::bounded_body(response, RESPONSE_LIMIT)
+            let mut bytes = crate::http_body::bounded_body(response, RESPONSE_LIMIT)
                 .await
                 .map_err(|_| {
                     IssueFailure::unavailable(format!(
@@ -215,7 +212,7 @@ impl IssueApi {
             .and_then(|h| h.to_str().ok())
             .is_some_and(|link| link.split(',').any(|part| part.contains("rel=\"next\"")));
         // Like comment delivery, leave room for the forge to echo and render the admitted text.
-        let bytes = forge_http::bounded_body(response, RESPONSE_LIMIT)
+        let bytes = crate::http_body::bounded_body(response, RESPONSE_LIMIT)
             .await
             .map_err(|_| IssueFailure::unavailable("issue API response incomplete or oversized"))?;
         if bytes.is_empty() {

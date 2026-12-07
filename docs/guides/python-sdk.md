@@ -291,7 +291,7 @@ Recovery selects `extensions.hosted_workspace_recovery.kind` before reading a he
 keeps one run-scoped checkpoint inventory: `await run.checkpoints(after=None, limit=50)`.
 `await run.resume(operation_key="my-continuation")` delegates failure/pause/due-wait selection to the server.
 Use `await run.resume(from_checkpoint="C1", operation_key="my-rewind")` to rewind, or
-`await run.resume(restart=True, operation_key="my-root")` to restore the original prepared root.
+`await run.resume(restart=True, operation_key="my-root")` to begin at the original graph entry.
 Hosted v2 SDK recovery requires `operation_key`; omission fails before any recovery write. Generate
 and retain the key before calling `resume`, for example `key = str(uuid.uuid4())`. Reuse that key and
 identical arguments after a lost reply: the receipt is replayed even after further progress or a
@@ -300,9 +300,9 @@ silently pin hosted v2 recovery; `part_id=...` is an explicit mutation precondit
 Local, direct (including named direct targets), and hosted v1 resumes retain the last observed
 head guard. Serial answers also retain it; addressed answers follow their request ID unless pinned.
 
-V1 deployments keep their legacy restart and per-part checkpoint semantics, identified by the CLI;
-a v2-only operation key is refused before writing. Missing/unknown capabilities and v2 failures do
-not downgrade. Local/direct recovery keeps its checkout overwrite safeguards and fresh-root behavior.
+Recovery keeps the exact current workspace. Pass `discard_workspace_changes=True` to restore
+checkpoint files, or original prepared files with `restart=True`. Unsupported keep choices fail
+before mutation; canonical errors never trigger another recovery mode.
 `await run.export_workspace("workspace.tar", from_checkpoint="C1")` uses the independent export
 capability and exact selection. Removed checkpoints fail without substitution.
 Read the ordered vector record with `await run.vectors(after=None, limit=50)` and a complete

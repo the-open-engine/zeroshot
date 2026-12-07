@@ -29,14 +29,6 @@ pub(crate) fn failure(message: impl Into<String>) -> NodeRunnerError {
     NodeRunnerError::DriverDetail(message.into())
 }
 
-pub(crate) fn source_forge(admitted: &AdmittedRun) -> Result<SourceForgeIdentity, NodeRunnerError> {
-    admitted
-        .source
-        .as_ref()
-        .and_then(|s| s.remote.as_ref())
-        .and_then(|r| r.forge.clone())
-        .ok_or_else(|| failure("issue delivery requires source.remote.forge"))
-}
 pub(crate) fn has_issues(admitted: &AdmittedRun) -> bool {
     admitted
         .runtime
@@ -58,7 +50,11 @@ impl IssueDeliveryAdapter {
         store: Arc<dyn IssuePublicationStore>,
         network: ForgeNetwork,
     ) -> Result<Self, NodeRunnerError> {
-        let forge = source_forge(admitted)?;
+        let forge = admitted
+            .source
+            .as_ref()
+            .and_then(crate::source_code_provider::adapters::core::source_forge)
+            .ok_or_else(|| failure("issue delivery requires a source forge"))?;
         Ok(Self {
             api: IssueApi::new(&forge, network).map_err(failure)?,
             forge,

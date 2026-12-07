@@ -487,18 +487,17 @@ fn run_resume_method() -> Value {
         .assert_value_with("run resume parameter JSON Schema serialization must succeed");
     json!({
         "summary": "Admit a successor from a retained workspace or entry checkpoint",
-        "description": "RunId identifies the original submission. PartId must identify its current part. A successful resume returns the same runId and the new currentPartId. Omitting from or selecting restart restarts a failed run where it started, on \
-            the latest retained workspace: a submitted run at its graph root, a successor at the \
-            boundary it began at, so an accepted answer stays accepted. Selecting checkpoint restores the matching workspace and predecessor \
-            outputs and reruns the named node or atomic concurrent group. Graph, input, source and \
-            delivery metadata remain fixed. Optional runtime completely replaces the saved runtime \
-            after ordinary admission; omission keeps it. Runtime replacement requires resume_runtime \
-            (openengine.resume-runtime/v1). Credentials are resolved again for the successor. Checkpoint \
-            continuations and suspended successors restore captured node-instance provider conversations, \
-            and so does a restart of such a successor; the restart of a submitted run starts new \
-            ones. Suspended command/wait runs continue without restoring files. \
-            Request suspensions require from.kind answer with signals and output, or explicit expiry. \
-            Requests require request_ask (openengine.request-ask/v1); deadline expiry settles the \
+        "description": "RunId identifies the original submission. PartId must identify its current part. A successful resume \
+            keeps runId and returns the new currentPartId. A checkpoint keeps the exact graph history through its \
+            saved cursor, removes the superseded suffix and reruns the selected node or atomic concurrent group. \
+            Restart begins at the original graph entry, including after an answer or previous recovery. Omission \
+            continues a suspension or restarts a failed run. Recovery keeps the current workspace; \
+            discardWorkspaceChanges explicitly restores checkpoint files or the original prepared root. Send that \
+            field only with workspace_preservation (openengine.workspace-preservation/v1). Graph, input, source and delivery metadata remain fixed. Optional runtime replaces the saved \
+            runtime after ordinary admission and requires resume_runtime (openengine.resume-runtime/v1). \
+            Credentials are resolved again. Checkpoint and suspended continuations restore captured node-instance \
+            conversations; root restart starts new ones. Request continuation requires answer with signals and \
+            output, or explicit expiry, and request_ask (openengine.request-ask/v1); deadline expiry settles the \
             held verifier with timeout.",
         "paramStructure": "by-name",
         "params": [
@@ -507,6 +506,7 @@ fn run_resume_method() -> Value {
             {"name": "successorPartId", "required": true, "schema": property_schema(&schema, "successorPartId")},
             {"name": "runtime", "required": false, "schema": {"$ref":"schema.json#/$defs/RunResumeParams/properties/runtime"}},
             {"name": "from", "required": false, "schema": property_schema(&schema, "from")},
+            {"name": "discardWorkspaceChanges", "required": false, "schema": property_schema(&schema, "discardWorkspaceChanges")},
             {"name": "connections", "required": false, "schema": property_schema(&schema, "connections")},
             {"name": "connectionResolver", "required": false, "schema": property_schema(&schema, "connectionResolver")},
             {"name": "githubToken", "required": false, "schema": property_schema(&schema, "githubToken")},

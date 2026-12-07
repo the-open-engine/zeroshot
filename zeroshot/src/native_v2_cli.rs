@@ -56,6 +56,9 @@ pub(crate) mod execution;
 mod diagnostic;
 pub use diagnostic::{ERROR_FORMAT_ENV, JSON_ERROR_FORMAT, NativeV2CliDiagnostic};
 
+mod definition;
+pub use definition::DefinitionErrors;
+
 #[path = "native_v2_cli/parser.rs"]
 mod parser;
 
@@ -239,6 +242,8 @@ pub enum RunEnvironmentInput {
 pub enum RunRuntime {
     Exact(PathBuf),
     Uniform(PathBuf),
+    /// Typed definition retained by offline preflight, including stream-backed inputs.
+    Parsed(Box<openengine_cluster_protocol::RunResumeRuntime>),
 }
 
 /// CLI-materialized input before a named target resolves its exact source revision.
@@ -323,6 +328,8 @@ pub struct NamedRunSource {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RunGraph {
     File(PathBuf),
+    /// Typed file definition retained by offline preflight.
+    Parsed(Box<openengine_cluster_protocol::GraphSpec>),
     Template {
         template: BuiltinGraphTemplate,
         delivery: TemplateDelivery,
@@ -356,7 +363,6 @@ pub struct RunResumeCommand {
     pub run: RunSelector,
     pub from: Option<RunResumeFrom>,
     /// Preserve API omission semantics for SDK callers instead of the CLI checkpoint default.
-    pub api_default: bool,
     /// Allow a local resume to replace the user-owned checkout with a checkpoint snapshot.
     pub discard_workspace_changes: bool,
     /// Send the caller's `GH_TOKEN` with a named-target resume.
@@ -400,6 +406,19 @@ pub struct RunLogsCommand {
     pub run: RunSelector,
     pub after: Option<Cursor>,
     pub execution: Option<ExecutionRef>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, clap::Subcommand)]
+pub enum SchemaCommand {
+    /// Print JSON Schema for the graph accepted by --graph.
+    ///
+    /// Structural schema validation does not replace admission checks.
+    Graph,
+    /// Print JSON Schema for the exact runtime accepted by --runtime-config.
+    ///
+    /// This is separate from the --uniform-runtime-config format. Structural schema validation
+    /// does not replace admission checks.
+    Runtime,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -454,6 +473,7 @@ pub enum NativeV2CliCommand {
         name: Option<RunProfileName>,
     },
     TemplateList,
+    Schema(SchemaCommand),
     TemplateShow {
         template: BuiltinGraphTemplate,
         delivery: TemplateDelivery,
@@ -608,6 +628,8 @@ pub enum NativeV2CliError {
         path: PathBuf,
         source: serde_json::Error,
     },
+    #[error("{0}")]
+    Definition(#[from] DefinitionErrors),
     #[error("initial input does not match GraphSpec.initialInput: {0}")]
     InitialInput(String),
     #[error("run validation failed: {0}")]
@@ -924,6 +946,15 @@ pub trait NativeV2CliBackend: Send + Sync {
         target: Option<&str>,
         params: RunStatusParams,
     ) -> Result<CliRunStatusResult, NativeV2CliError>;
+    async fn resume_workspace_choice(
+        &self,
+        _target: Option<&str>,
+        discard: bool,
+        _continuation: bool,
+    ) -> Result<Option<bool>, NativeV2CliError> {
+        Ok(Some(discard))
+    }
+
     async fn hosted_recovery_version(
         &self,
         _target: Option<&str>,

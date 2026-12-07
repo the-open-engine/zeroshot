@@ -6,7 +6,11 @@ use std::collections::BTreeMap;
 use openengine_cluster_protocol::{Cursor, FailureContext, RunId, TerminalResult, UnixTimestampMillis};
 use serde::Deserialize;
 
-use super::{HistoryPage, RunDefinition, RuntimeFailure};
+use super::{HistoryPage, HistoryMetadata, RunDefinition, RuntimeFailure};
+mod canonical;
+pub use canonical::{
+    validate_canonical_definition, validate_canonical_page, validate_canonical_timeline,
+};
 use crate::v2_run_ledger::{cursor_for, cursor_sequence, RunPhase, MAX_REPLAY_EVENTS};
 
 const DEFINITION_VERSION: u8 = 1;
@@ -23,55 +27,81 @@ pub fn validate_run_definition(
     definition: &RunDefinition,
     expected_run_id: &RunId,
 ) -> Result<(), RunHistoryContractError> {
-    validate_definition_header(definition, expected_run_id)?;
-    let cursor = validate_definition_cursors(definition)?;
-    if let Some(TerminalResult::Failed {
-        context: Some(context),
-        ..
-    }) = &definition.terminal
-    {
-        validate_failure_context(context, cursor)?;
+    if definition.runtime.size().is_none() {
+        return invalid();
     }
-    validate_definition_runtime_failure(definition, cursor)
+    validate_definition_header(
+        (definition.version, definition.projection_version),
+        (&definition.run_id, expected_run_id),
+        definition.history_available,
+    )?;
+    let cursor = validate_definition_cursors(&definition.cursor, &definition.history)?;
+    validate_definition_terminal(definition.terminal.as_ref(), cursor)?;
+    validate_definition_runtime_failure(
+        (
+            definition.phase == RunPhase::Finished,
+            definition.history.complete,
+        ),
+        definition.terminal.as_ref(),
+        definition.runtime_failure.as_ref(),
+        cursor,
+    )
 }
 
 fn validate_definition_header(
-    definition: &RunDefinition,
-    expected_run_id: &RunId,
+    versions: (u8, u8),
+    identities: (&RunId, &RunId),
+    available: bool,
 ) -> Result<(), RunHistoryContractError> {
-    if definition.version != DEFINITION_VERSION
-        || definition.projection_version != PROJECTION_VERSION
-        || &definition.run_id != expected_run_id
-        || !definition.history_available
-        || definition.runtime.size().is_none()
+    if versions != (DEFINITION_VERSION, PROJECTION_VERSION)
+        || identities.0 != identities.1
+        || !available
     {
         return invalid();
     }
     Ok(())
 }
 
-fn validate_definition_cursors(definition: &RunDefinition) -> Result<u64, RunHistoryContractError> {
-    let cursor = canonical_sequence(&definition.cursor)?;
-    let history_cursor = canonical_sequence(&definition.history.cursor)?;
-    if canonical_sequence(&definition.history.initial_cursor)? != 0 || cursor != history_cursor {
+fn validate_definition_cursors(
+    cursor: &Cursor,
+    history: &HistoryMetadata,
+) -> Result<u64, RunHistoryContractError> {
+    let cursor = canonical_sequence(cursor)?;
+    if canonical_sequence(&history.initial_cursor)? != 0
+        || cursor != canonical_sequence(&history.cursor)?
+    {
         return invalid();
     }
     Ok(cursor)
 }
 
-fn validate_definition_runtime_failure(
-    definition: &RunDefinition,
+fn validate_definition_terminal(
+    terminal: Option<&TerminalResult>,
     cursor: u64,
 ) -> Result<(), RunHistoryContractError> {
-    let Some(failure) = &definition.runtime_failure else {
+    if let Some(TerminalResult::Failed {
+        context: Some(context),
+        ..
+    }) = terminal
+    {
+        validate_failure_context(context, cursor)?;
+    }
+    Ok(())
+}
+
+fn validate_definition_runtime_failure(
+    (finished, complete): (bool, bool),
+    terminal: Option<&TerminalResult>,
+    failure: Option<&RuntimeFailure>,
+    cursor: u64,
+) -> Result<(), RunHistoryContractError> {
+    let Some(failure) = failure else {
         return Ok(());
     };
     validate_runtime_failure(failure, cursor)?;
-    let coherent_terminal = matches!(
-        &definition.terminal,
-        Some(TerminalResult::Failed { reason, context }) if reason.as_str() == failure.reason && context == &failure.context
-    );
-    if definition.phase != RunPhase::Finished || !coherent_terminal || definition.history.complete {
+    let coherent_terminal = matches!(terminal,
+        Some(TerminalResult::Failed { reason, context }) if reason.as_str() == failure.reason && context == &failure.context);
+    if !finished || !coherent_terminal || complete {
         return invalid();
     }
     Ok(())

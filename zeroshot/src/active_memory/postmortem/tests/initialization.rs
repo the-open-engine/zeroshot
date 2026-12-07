@@ -468,9 +468,13 @@ async fn initialization_reports_one_corrupt_history_without_losing_other_runs() 
         .join(corrupt.snapshot.run_id.as_str())
         .join("runs.sqlite3");
     let connection = rusqlite::Connection::open(path).assert_value();
-    // Bypass both vector indexes' JSON expressions to simulate existing on-disk corruption.
+    // Bypass the indexes that parse event JSON to simulate existing on-disk corruption.
     connection
-        .execute_batch("DROP INDEX v2_run_vector_ids; DROP INDEX v2_run_steering;")
+        .execute_batch(
+            "DROP INDEX v2_run_vector_ids;
+             DROP INDEX v2_run_steering;
+             DROP INDEX v2_run_continuations;",
+        )
         .assert_value();
     connection
         .execute(

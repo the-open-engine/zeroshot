@@ -1,6 +1,16 @@
 import { runIdPattern } from './grouped-history';
 import { humanize, suspensionStatus, type RunSummary } from './run-history';
 
+export type RunFilter = 'all' | 'active' | 'failed';
+
+/** Which of the list's filters a run falls under: failed, still going, or neither. */
+export function runFilter(run: RunSummary): RunFilter {
+  if (run.terminal?.status === 'failed') return 'failed';
+  // A run whose history cannot be read is listed as such, not as running.
+  if (!run.historyAvailable && run.phase !== 'queued') return 'all';
+  return run.terminal ? 'all' : 'active';
+}
+
 export function runMenuStatus(run: RunSummary) {
   if (run.phase === 'queued') return 'Queued';
   if (!run.historyAvailable) return 'History unavailable';

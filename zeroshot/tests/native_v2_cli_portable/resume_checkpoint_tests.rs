@@ -3,7 +3,6 @@
 use super::{Fixture, success};
 use serde_json::{Value, json};
 use std::fs;
-use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -53,100 +52,113 @@ fn wait_finished(fixture: &Fixture, id: &str, expected: &str) {
 }
 
 #[test]
-fn failed_three_round_loop_defaults_to_latest_entry_and_retries_only_round_three() {
+fn failed_loop_rewinds_across_handoffs_and_restarts_at_the_original_entry() {
     let fixture = review_loop();
     let receipts = fixture.root.path("reviews.jsonl");
-    let started = fixture
+    let output = fixture
         .run_command("review-fail", true)
         .env("REVIEW_RECEIPTS", &receipts)
         .output()
         .unwrap();
-    success(&started);
-    let started: Value = serde_json::from_slice(&started.stdout).unwrap();
-    let id = started["runId"].as_str().unwrap();
+    success(&output);
+    let submitted: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let id = submitted["runId"].as_str().unwrap();
     wait_finished(&fixture, id, "failed");
-    assert_eq!(fs::read_to_string(&receipts).unwrap().lines().count(), 3);
+    let discarded_cursor = fixture.json(&["status", id])["atCursor"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let points = fixture.json(&["checkpoints", id]);
-    let latest = points["checkpoints"].as_array().unwrap().last().unwrap();
-    assert_eq!(latest["node"], "review");
-    assert_eq!(latest["loopIterations"], json!([3]));
-    let selected = latest["checkpointId"].as_str().unwrap();
-    fs::write(fixture.workspace.join("later-edit"), "keep until consent").unwrap();
-    let refused = fixture
-        .command(&["resume", id])
-        .env("FIXTURE_MODE", "review-finish")
-        .env("REVIEW_RECEIPTS", &receipts)
+    let entries = points["checkpoints"].as_array().unwrap();
+    let earlier = entries
+        .iter()
+        .find(|point| point["node"] == "review" && point["loopIterations"] == json!([1]))
+        .unwrap()["checkpointId"]
+        .as_str()
+        .unwrap();
+    let latest = entries.last().unwrap()["checkpointId"].as_str().unwrap();
+    fs::write(
+        fixture.workspace.join("later-edit"),
+        "preserve current files",
+    )
+    .unwrap();
+    let resume = |selection: &[&str], mode: &str| {
+        let output = fixture
+            .command(&["resume", id])
+            .args(selection)
+            .env("FIXTURE_MODE", mode)
+            .env("REVIEW_RECEIPTS", &receipts)
+            .output()
+            .unwrap();
+        success(&output);
+        let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(value["runId"], id);
+        value
+    };
+    let resumed = resume(&["--from-checkpoint", latest], "review-fail");
+    wait_finished(&fixture, id, "failed");
+    assert_discarded_cursor(&fixture, id, &discarded_cursor);
+    assert_eq!(fs::read_to_string(&receipts).unwrap().lines().count(), 4);
+    assert!(fixture.workspace.join("later-edit").exists());
+    let surviving = fixture.json(&["checkpoints", id]);
+    assert!(
+        surviving["checkpoints"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|point| point["checkpointId"] == earlier)
+    );
+    let rewound = resume(&["--from-checkpoint", earlier], "review-fail");
+    wait_finished(&fixture, id, "failed");
+    assert_ne!(rewound["currentPartId"], resumed["currentPartId"]);
+    assert_eq!(fs::read_to_string(&receipts).unwrap().lines().count(), 7);
+    let stale = fixture
+        .command(&["checkpoints", id, "--after", latest])
         .output()
         .unwrap();
     assert!(
-        !refused.status.success(),
-        "plain recovery must require local restore consent"
+        !stale.status.success(),
+        "discarded checkpoint cursors must not reopen the old suffix"
     );
-    let stderr = String::from_utf8_lossy(&refused.stderr);
-    assert!(
-        stderr.contains(selected) && stderr.contains("--discard-workspace-changes"),
-        "{stderr}"
-    );
-    assert_eq!(
-        fs::read_to_string(fixture.workspace.join("later-edit")).unwrap(),
-        "keep until consent"
-    );
-    let refused_status = fixture.json(&["status", id]);
-    assert_eq!(refused_status["currentPartId"], id);
-    assert!(
-        refused_status["workspaceRecovery"]
-            .get("successorRunId")
-            .is_none()
-    );
-    let structured = fixture
-        .command(&["resume", id])
-        .env("ZEROSHOT_ERROR_FORMAT", "json")
-        .output()
-        .unwrap();
-    assert!(!structured.status.success());
-    let diagnostic: Value = serde_json::from_slice(&structured.stderr).unwrap();
-    assert_eq!(diagnostic["kind"], "invalid_request");
-    assert!(diagnostic["message"].as_str().unwrap().contains(selected));
-    let resumed = fixture
-        .command(&["resume", id, "--discard-workspace-changes"])
-        .env("FIXTURE_MODE", "review-finish")
-        .env("REVIEW_RECEIPTS", &receipts)
-        .output()
-        .unwrap();
-    success(&resumed);
-    assert!(String::from_utf8_lossy(&resumed.stderr).contains(selected));
-    let resumed: Value = serde_json::from_slice(&resumed.stdout).unwrap();
-    assert_eq!(resumed["runId"], id);
-    let successor = resumed["currentPartId"].as_str().unwrap();
-    wait_finished(&fixture, successor, "succeeded");
-    assert!(!fixture.workspace.join("later-edit").exists());
-    assert_eq!(fs::read_to_string(receipts).unwrap().lines().count(), 4);
+    let restarted = resume(&["--restart"], "review-fail");
+    wait_finished(&fixture, id, "failed");
+    assert_eq!(fs::read_to_string(&receipts).unwrap().lines().count(), 10);
+    assert!(fixture.workspace.join("later-edit").exists());
+    let part = restarted["currentPartId"].as_str().unwrap();
     let ledger = rusqlite::Connection::open_with_flags(
         fixture
             .root
-            .path(&format!("state/runs/{successor}/runs.sqlite3")),
+            .path(&format!("state/runs/{part}/runs.sqlite3")),
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
     )
     .unwrap();
-    let events: Vec<Value> = ledger
-        .prepare("SELECT event_json FROM v2_run_events ORDER BY sequence")
-        .unwrap()
-        .query_map([], |row| row.get::<_, String>(0))
-        .unwrap()
-        .map(|row| serde_json::from_str::<Value>(&row.unwrap()).unwrap())
-        .collect();
-    let starts: Vec<_> = events
-        .iter()
-        .filter(|event| event["kind"] == "node_started")
-        .collect();
-    assert_eq!(starts.len(), 1, "{starts:?}");
+    let imports: u64 = ledger.query_row("SELECT COUNT(*) FROM v2_run_events WHERE json_extract(event_json, '$.kind') = 'prior_execution'", [], |row| row.get(0)).unwrap();
     assert_eq!(
-        events
-            .iter()
-            .filter(|event| event["kind"] == "prior_execution")
-            .count(),
-        2,
-        "{events:?}"
+        imports, 0,
+        "root restart must not import a successor's starting seed"
+    );
+    drop(ledger);
+    resume(
+        &["--restart", "--discard-workspace-changes"],
+        "review-finish",
+    );
+    wait_finished(&fixture, id, "succeeded");
+    assert_eq!(fs::read_to_string(&receipts).unwrap().lines().count(), 11);
+    assert!(!fixture.workspace.join("later-edit").exists());
+}
+
+fn assert_discarded_cursor(fixture: &Fixture, id: &str, cursor: &str) {
+    let stale = fixture
+        .command(&["logs", id, "--after", cursor])
+        .output()
+        .unwrap();
+    assert!(
+        !stale.status.success(),
+        "a cursor inside the discarded suffix must fail"
+    );
+    assert!(
+        String::from_utf8_lossy(&stale.stderr).contains("cursor"),
+        "{stale:?}"
     );
 }
 
@@ -168,6 +180,8 @@ fn checkpointless_failed_resume_explains_explicit_restart_and_keeps_later_work()
     let stderr = String::from_utf8_lossy(&refused.stderr);
     assert!(
         stderr.contains("no entry checkpoints")
+            && stderr.contains("original graph entry")
+            && stderr.contains("keep the current files")
             && stderr.contains(&format!("zeroshot resume {id} --restart")),
         "{stderr}"
     );
@@ -183,6 +197,142 @@ fn checkpointless_failed_resume_explains_explicit_restart_and_keeps_later_work()
         fs::read_to_string(fixture.workspace.join("later-edit")).unwrap(),
         "keep"
     );
+}
+
+#[test]
+fn earlier_version_checkpoints_stay_listed_and_each_refusal_names_the_restart() {
+    let fixture = Fixture::new().outside_workspace();
+    let started = fixture.run("fail", true);
+    success(&started);
+    let started: Value = serde_json::from_slice(&started.stdout).unwrap();
+    let id = started["runId"].as_str().unwrap();
+    wait_finished(&fixture, id, "failed");
+    let storage = fixture.root.path(&format!("state/runs/{id}"));
+    crate::inspection::wait_released(&storage);
+    // The previous release saved points without a history boundary and kept no prepared root.
+    let mut saved = 0;
+    for entry in fs::read_dir(storage.join("checkpoints/points")).unwrap() {
+        let path = entry.unwrap().path();
+        let mut point: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let fields = point.as_object_mut().unwrap();
+        assert!(fields.remove("historyThrough").is_some());
+        fields.remove("entryBoundary");
+        fs::write(&path, serde_json::to_vec(&point).unwrap()).unwrap();
+        saved += 1;
+    }
+    assert!(saved > 0);
+    fs::remove_file(storage.join("checkpoints/root.json")).unwrap();
+    fs::write(fixture.workspace.join("later-edit"), "keep").unwrap();
+
+    let listed = fixture.json(&["checkpoints", id]);
+    let listed = listed["checkpoints"].as_array().unwrap();
+    assert_eq!(listed.len(), saved, "earlier points stay listed");
+    let newest = listed.last().unwrap()["checkpointId"].as_str().unwrap();
+    let restart = format!("`zeroshot resume {id} --restart`");
+    let refusal = |selection: &[&str]| {
+        let refused = fixture
+            .command(&["resume", id])
+            .args(selection)
+            .output()
+            .unwrap();
+        assert!(!refused.status.success(), "{selection:?}");
+        let stderr = String::from_utf8_lossy(&refused.stderr).into_owned();
+        assert!(stderr.contains(&restart), "{selection:?}: {stderr}");
+        assert!(
+            stderr.contains("original graph entry") && stderr.contains("keep the current files"),
+            "{selection:?}: {stderr}"
+        );
+        stderr
+    };
+    let selections: [&[&str]; 3] = [
+        &[],
+        &["--from-checkpoint", newest],
+        &["--from-checkpoint", newest, "--discard-workspace-changes"],
+    ];
+    for selection in selections {
+        let stderr = refusal(selection);
+        assert!(
+            stderr.contains(&format!(
+                "checkpoint {newest} was saved by an earlier Zeroshot version"
+            )),
+            "{selection:?}: {stderr}"
+        );
+    }
+    let stderr = refusal(&["--restart", "--discard-workspace-changes"]);
+    assert!(
+        stderr.contains("no saved copy of its original prepared files"),
+        "{stderr}"
+    );
+    assert_interrupted_earlier_restore_names_its_version(&fixture, id, newest);
+    // Every refusal precedes mutation: same part, same points, same files.
+    assert_eq!(fixture.json(&["status", id])["currentPartId"], id);
+    assert_eq!(
+        fixture.json(&["checkpoints", id])["checkpoints"]
+            .as_array()
+            .unwrap()
+            .len(),
+        saved
+    );
+    let resumed = fixture
+        .command(&["resume", id, "--restart"])
+        .env("FIXTURE_MODE", "finish")
+        .output()
+        .unwrap();
+    success(&resumed);
+    let resumed: Value = serde_json::from_slice(&resumed.stdout).unwrap();
+    wait_finished(&fixture, resumed["runId"].as_str().unwrap(), "succeeded");
+    assert_eq!(
+        fs::read_to_string(fixture.workspace.join("later-edit")).unwrap(),
+        "keep"
+    );
+}
+
+/// An earlier version can leave a restore of such a point interrupted. Its own command is then
+/// the only one the fence admits, and this version cannot finish it: the refusal must say so
+/// instead of naming the restart, which the fence refuses in turn.
+fn assert_interrupted_earlier_restore_names_its_version(fixture: &Fixture, id: &str, point: &str) {
+    use zeroshot_engine::native_v2_supervisor::checkpoints::{
+        self, CheckpointRestore, CheckpointRestoreSelection,
+    };
+    let storage = fixture.root.path(&format!("state/runs/{id}"));
+    let restore = CheckpointRestore {
+        restore_workspace: true,
+        directory: storage.join("checkpoints"),
+        selection: CheckpointRestoreSelection::Checkpoint {
+            checkpoint_id: openengine_cluster_protocol::CheckpointId::new(point).unwrap(),
+        },
+    };
+    let snapshot = checkpoints::pin(&restore).unwrap();
+    let path = storage.join("workspace-recovery.json");
+    let original = fs::read(&path).unwrap();
+    let mut recovery: Value = serde_json::from_slice(&original).unwrap();
+    recovery["pendingRestore"] = json!({
+        "selection": restore.selection, "snapshot": snapshot, "attempt": id,
+    });
+    fs::write(&path, serde_json::to_vec(&recovery).unwrap()).unwrap();
+    let restart = fixture
+        .command(&["resume", id, "--restart"])
+        .output()
+        .unwrap();
+    assert!(!restart.status.success());
+    let repeat = format!("resume {id} --from-checkpoint {point}");
+    let stderr = String::from_utf8_lossy(&restart.stderr).into_owned();
+    assert!(stderr.contains(&repeat), "{stderr}");
+    let repeated = fixture
+        .command(&["resume", id, "--from-checkpoint", point])
+        .arg("--discard-workspace-changes")
+        .output()
+        .unwrap();
+    assert!(!repeated.status.success());
+    let stderr = String::from_utf8_lossy(&repeated.stderr).into_owned();
+    assert!(
+        stderr.contains("interrupted file restore")
+            && stderr.contains("v17.6.2 or earlier")
+            && stderr.contains(&repeat)
+            && !stderr.contains("--restart"),
+        "{stderr}"
+    );
+    fs::write(&path, original).unwrap();
 }
 
 #[test]
@@ -260,7 +410,7 @@ fn assert_suspended_resume(sdk: bool, interrupted: bool) {
     }
     fs::write(fixture.workspace.join("later-edit"), "preserve").unwrap();
     let mut resume = if sdk {
-        sdk_resume(&fixture, id)
+        sdk_recovery(&fixture, id, "resume", None)
     } else {
         fixture.command(&["resume", id])
     };
@@ -342,7 +492,12 @@ fn assert_python_resume_after_controller_loss(checkpoints: bool, interrupted: bo
     }
     fs::write(fixture.workspace.join("later-edit"), "keep").unwrap();
     let storage = fixture.root.path(&format!("state/runs/{id}"));
-    let mut resume = sdk_resume(&fixture, id);
+    let mut resume = sdk_recovery(
+        &fixture,
+        id,
+        if checkpoints { "resume" } else { "restart" },
+        None,
+    );
     if interrupted {
         interrupt_ledger_without_temporary_image(&fixture, id, &mut resume);
     }
@@ -382,46 +537,254 @@ fn interrupt_ledger_without_temporary_image(fixture: &Fixture, id: &str, resume:
     assert!(storage.join("runs.sqlite3-journal").is_file());
 }
 
-fn sdk_resume(fixture: &Fixture, id: &str) -> Command {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    let python = root.join(if cfg!(windows) {
-        ".venv/Scripts/python.exe"
-    } else {
-        ".venv/bin/python"
-    });
-    let python = if python.is_file() {
-        python
-    } else {
-        PathBuf::from(if cfg!(windows) { "python" } else { "python3" })
-    };
-    let environment = fixture.command(&[]);
-    let mut command = Command::new(python);
-    command
-        .env_clear()
-        .envs(
-            environment
-                .get_envs()
-                .filter_map(|(key, value)| value.map(|value| (key, value))),
-        )
-        .env("PYTHONPATH", root.join("sdks/python/src"))
-        .env("PYTHONDONTWRITEBYTECODE", "1")
-        .env(
-            "ZEROSHOT_PYTHON_NATIVE_BINARY",
-            env!("CARGO_BIN_EXE_zeroshot"),
-        )
-        .current_dir(&fixture.workspace)
-        .args([
-            "-c",
-            r#"import asyncio, json, sys
+fn sdk_recovery(fixture: &Fixture, id: &str, operation: &str, checkpoint: Option<&str>) -> Command {
+    let mut command = fixture.sdk_command(r#"import asyncio, json, sys
 from zeroshot import Client, LocalTarget
 async def main():
     async with Client(target=LocalTarget(state_dir=sys.argv[1])) as client:
-        successor = await client.get_run(sys.argv[2]).resume()
+        run = client.get_run(sys.argv[2])
+        if sys.argv[3] == "answer":
+            successor = await run.answer({"signals":{},"output":{}})
+        else:
+            successor = await run.resume(restart=sys.argv[3] == "restart", from_checkpoint=sys.argv[4] or None)
         print(json.dumps({"runId": successor.id, "currentPartId": successor.current_part_id}))
 asyncio.run(main())
-"#,
-        ])
-        .arg(fixture.root.path("state"))
-        .arg(id);
+"#);
     command
+        .arg(fixture.root.path("state"))
+        .arg(id)
+        .arg(operation)
+        .arg(checkpoint.unwrap_or_default());
+    command
+}
+
+fn two_question_history() -> Fixture {
+    let fixture = Fixture::new().outside_workspace();
+    let mut graph: Value =
+        serde_json::from_slice(&fs::read(fixture.root.path("graph.json")).unwrap()).unwrap();
+    let schema =
+        serde_json::to_value(zeroshot_engine::native_v2_request::input_schema().unwrap()).unwrap();
+    let diagnostic = zeroshot_engine::native_v2_wait::diagnostic_schema().unwrap();
+    let question = |name: &str| {
+        json!({
+            "kind":"verifier", "name":name, "worker":zeroshot_engine::native_v2_request::ASK_WORKER_REF,
+            "input":schema, "output":{"kind":"record","fields":{}}, "signals":{},
+            "diagnostic":diagnostic, "inputBindings":[
+                {"target":["text"],"value":{"source":"state","path":["text"]}}
+            ], "writeBindings":[], "attempts":1
+        })
+    };
+    let worker = graph["root"]["children"][0].clone();
+    graph["initialInput"] = schema.clone();
+    graph["root"]["state"] = schema.clone();
+    graph["root"]["children"] = json!([question("q1"), worker, question("q2"),
+        {"kind":"fail","name":"done","reason":"fixture_failed"}]);
+    fixture.write("graph.json", &graph);
+    fixture.write("input.json", &json!({"text":"Question"}));
+    let mut runtime: Value =
+        serde_json::from_slice(&fs::read(fixture.root.path("runtime.json")).unwrap()).unwrap();
+    runtime["nodes"]["q1"] = json!({"kind":"request"});
+    runtime["nodes"]["q2"] = json!({"kind":"request"});
+    runtime["globalAgents"] = json!({"postmortem":{"enabled":false}});
+    fixture.write("runtime.json", &runtime);
+    fixture.write("answer.json", &json!({"signals":{},"output":{}}));
+    fixture
+}
+
+fn wait_question(fixture: &Fixture, id: &str) -> String {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let status = fixture.json(&["status", id]);
+        if status["status"]["phase"] == "suspended" {
+            return status["status"]["request"]["id"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+        }
+        assert!(Instant::now() < deadline, "{status}");
+        std::thread::sleep(Duration::from_millis(30));
+    }
+}
+
+#[test]
+fn inbox_default_selects_a_surviving_answer_after_rewind_discards_a_later_question() {
+    let (fixture, run) = start_question_history();
+    let run = run.as_str();
+    let q1 = wait_question(&fixture, run);
+    let answer = || {
+        let output = fixture
+            .command(&["answer", run, "--input"])
+            .arg(fixture.root.path("answer.json"))
+            .env("FIXTURE_MODE", "finish")
+            .output()
+            .unwrap();
+        success(&output);
+    };
+    answer();
+    let q2 = wait_question(&fixture, run);
+    assert_ne!(q1, q2);
+    answer();
+    wait_finished(&fixture, run, "failed");
+    let checkpoint = fixture.checkpoint_for_node(run, "worker");
+    let rewound = fixture
+        .command(&["resume", run, "--from-checkpoint", &checkpoint])
+        .env("FIXTURE_MODE", "fail")
+        .output()
+        .unwrap();
+    success(&rewound);
+    wait_finished(&fixture, run, "failed");
+    let selected = fixture.json(&["inbox", "show", run]);
+    assert_eq!(selected["runId"], run);
+    assert_eq!(selected["request"]["id"], q1);
+    assert_eq!(selected["state"], "answered");
+    assert_eq!(
+        fixture.json(&["inbox", "show", run, "--request-id", &q1])["request"]["id"],
+        q1
+    );
+    let discarded = fixture
+        .command(&["inbox", "show", run, "--request-id", &q2])
+        .output()
+        .unwrap();
+    assert!(!discarded.status.success());
+    assert!(
+        String::from_utf8_lossy(&discarded.stderr).contains("NOT_FOUND"),
+        "{discarded:?}"
+    );
+}
+
+#[test]
+fn request_suspension_rewinds_to_checkpoint_and_root_with_current_files() {
+    let (fixture, run) = start_question_history();
+    let run = run.as_str();
+    let mut question = wait_question(&fixture, run);
+    fs::write(
+        fixture.workspace.join("later-edit"),
+        "preserve current files",
+    )
+    .unwrap();
+    for (sdk, restart) in [(false, false), (true, false), (false, true), (true, true)] {
+        let before = fixture.json(&["status", run]);
+        assert!(
+            !before["workspaceRecovery"]["recoverable"]
+                .as_bool()
+                .unwrap()
+        );
+        let plain = fixture.command(&["resume", run]).output().unwrap();
+        assert!(!plain.status.success());
+        assert!(String::from_utf8_lossy(&plain.stderr).contains("zeroshot answer"));
+        let checkpoint = fixture.checkpoint_for_node(run, "q1");
+        let selection = (!restart).then_some(checkpoint.as_str());
+        let mut command = if sdk {
+            sdk_recovery(
+                &fixture,
+                run,
+                if restart { "restart" } else { "resume" },
+                selection,
+            )
+        } else {
+            let mut command = fixture.command(&["resume", run]);
+            if let Some(checkpoint) = selection {
+                command.args(["--from-checkpoint", checkpoint]);
+            } else {
+                command.arg("--restart");
+            }
+            command
+        };
+        let receipt = control_receipt(&mut command);
+        assert_eq!(receipt["runId"], run);
+        assert_ne!(receipt["currentPartId"], before["currentPartId"]);
+        let next = wait_question(&fixture, run);
+        assert_ne!(next, question);
+        assert_discarded_cursor(&fixture, run, before["atCursor"].as_str().unwrap());
+        let removed = fixture
+            .command(&["inbox", "show", run, "--request-id", &question])
+            .output()
+            .unwrap();
+        assert!(!removed.status.success());
+        assert!(String::from_utf8_lossy(&removed.stderr).contains("NOT_FOUND"));
+        assert_eq!(
+            fs::read_to_string(fixture.workspace.join("later-edit")).unwrap(),
+            "preserve current files"
+        );
+        question = next;
+    }
+}
+
+fn start_question_history() -> (Fixture, String) {
+    let fixture = two_question_history();
+    let started = fixture.run("finish", true);
+    success(&started);
+    let started: Value = serde_json::from_slice(&started.stdout).unwrap();
+    let run = started["runId"].as_str().unwrap().to_owned();
+    (fixture, run)
+}
+
+#[test]
+fn interrupted_serial_answers_retry_without_losing_history_or_workspace() {
+    use zeroshot_engine::native_v2_portable_controller::{ControllerLease, PortableControllerPaths};
+    let (fixture, run) = start_question_history();
+    fs::write(
+        fixture.workspace.join("later-edit"),
+        "preserve current files",
+    )
+    .unwrap();
+    for sdk in [false, true] {
+        let question = wait_question(&fixture, &run);
+        let before = fixture.json(&["status", &run]);
+        let part = before["currentPartId"].as_str().unwrap();
+        let storage = fixture.root.path(&format!("state/runs/{part}"));
+        crate::inspection::wait_released(&storage);
+        let interrupted = uuid::Uuid::now_v7().to_string();
+        let abandoned = fixture.root.path(&format!("state/runs/{interrupted}"));
+        let lease =
+            ControllerLease::acquire(PortableControllerPaths::new(abandoned.clone()).lease())
+                .unwrap();
+        let path = storage.join("workspace-recovery.json");
+        let mut recovery: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        recovery["successorRunId"] = json!(interrupted);
+        let saved = serde_json::to_vec(&recovery).unwrap();
+        fs::write(&path, &saved).unwrap();
+        let blocked = fixture
+            .command(&["answer", &run, "--input"])
+            .arg(fixture.root.path("answer.json"))
+            .env("FIXTURE_MODE", "finish")
+            .output()
+            .unwrap();
+        assert!(!blocked.status.success());
+        assert!(String::from_utf8_lossy(&blocked.stderr).contains("successor"));
+        assert_eq!(fs::read(&path).unwrap(), saved);
+        assert!(abandoned.exists());
+        drop(lease);
+        let visible = fixture.json(&["status", &run]);
+        assert_eq!(visible["currentPartId"], part);
+        assert!(visible["workspaceRecovery"].get("successorRunId").is_none());
+        let mut command = if sdk {
+            sdk_recovery(&fixture, &run, "answer", None)
+        } else {
+            let mut command = fixture.command(&["answer", &run, "--input"]);
+            command.arg(fixture.root.path("answer.json"));
+            command
+        };
+        let receipt = control_receipt(&mut command);
+        assert_eq!(receipt["runId"], run);
+        assert_ne!(receipt["currentPartId"], part);
+        assert!(!abandoned.exists());
+        let record: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(record["successorRunId"], receipt["currentPartId"]);
+        assert_eq!(
+            fixture.json(&["inbox", "show", &run, "--request-id", &question])["state"],
+            "answered"
+        );
+        assert_eq!(
+            fs::read_to_string(fixture.workspace.join("later-edit")).unwrap(),
+            "preserve current files"
+        );
+    }
+    wait_finished(&fixture, &run, "failed");
+}
+
+fn control_receipt(command: &mut Command) -> Value {
+    let output = command.env("FIXTURE_MODE", "finish").output().unwrap();
+    success(&output);
+    serde_json::from_slice(&output.stdout).unwrap()
 }
