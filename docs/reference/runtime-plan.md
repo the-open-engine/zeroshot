@@ -334,6 +334,11 @@ usage begins at zero; Active Memory delivery sets begin fresh even for a continu
 | `execution`     | Opens a fresh provider session for each execution of the node, then closes it                           |
 | `node_instance` | Reuses one conversation across node-instance visits and supported checkpoint or suspended continuations |
 
+Use `execution` on reviewers when you want an independent check with no leftover context from
+earlier passes, and `node_instance` on workers or long-context reviewers when retaining the
+provider conversation matters more for cached-input token savings. Graph loop limits apply per
+run, so restarting an exhausted run begins a fresh review budget.
+
 If a reused session is lost, zeroshot fails that execution with `session_lost`. It does not open a
 replacement session silently.
 
@@ -751,6 +756,8 @@ options. Native user and project configuration can still supply these settings.
 
 Codex `exec` subcommand tokens (`resume`, `fork`, `review`, `help`) are runtime-owned anywhere
 in `args`; if a native option needs one as a literal value, use its `--option=value` form.
+For Codex sandbox overrides, pass `["--config", "sandbox_mode=\"...\""]` instead of
+`--sandbox`, which Codex rejects on `codex exec resume`.
 Codex prompt attachments (`--image`/`-i`) are also runtime-owned. Claude reserves `--from-pr`, `--teleport`, `--system-prompt-file`
 and `--append-system-prompt-file` to preserve session and prompt ownership.
 

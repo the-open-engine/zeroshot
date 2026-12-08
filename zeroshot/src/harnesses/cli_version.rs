@@ -81,11 +81,17 @@ impl HarnessCliVersion {
             || format!("{minimum} or newer"),
             |maximum| format!(">={minimum}, <{}", display_release(maximum)),
         );
+        let first_line = reported.lines().next().unwrap_or_default();
+        let requirement = if (self.parse)(reported).is_none() && has_prerelease_token(first_line) {
+            format!("stable CLI {range} (prerelease builds are not accepted)")
+        } else {
+            format!("CLI {range}")
+        };
         format!(
-            "lane {lane} needs CLI {range}; executable {}: the executable's {} reported {:?}; {}",
+            "lane {lane} needs {requirement}; executable {}: the executable's {} reported {:?}; {}",
             executable.display(),
             self.arguments.join(" "),
-            reported.lines().next().unwrap_or_default(),
+            first_line,
             self.upgrade,
         )
     }
@@ -188,6 +194,17 @@ pub(crate) fn release(reported: &str) -> Option<[u64; 3]> {
     });
     let release = [parts.next()??, parts.next()??, parts.next()??];
     parts.next().is_none().then_some(release)
+}
+
+fn has_prerelease_token(line: &str) -> bool {
+    line.split_whitespace().any(|token| {
+        let trimmed = token.trim_end_matches('.');
+        let trimmed = trimmed.strip_prefix('v').unwrap_or(trimmed);
+        let Some((base, suffix)) = trimmed.split_once('-') else {
+            return false;
+        };
+        !suffix.is_empty() && release(base).is_some()
+    })
 }
 
 #[cfg(test)]
