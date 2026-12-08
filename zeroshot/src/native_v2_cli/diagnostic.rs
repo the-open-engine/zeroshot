@@ -255,6 +255,18 @@ fn admission_details(source: &NativeV2AdmissionError) -> Value {
 
 fn run_diagnostic(error: &NativeV2CliError) -> Option<NativeV2CliDiagnostic> {
     match error {
+        NativeV2CliError::History(error) => {
+            use crate::native_v2_observability::history::HistoryProblemCode;
+            let kind = match error.code {
+                HistoryProblemCode::RunNotFound => DiagnosticKind::RunNotFound,
+                HistoryProblemCode::InvalidCursor => DiagnosticKind::InvalidRequest,
+                _ => DiagnosticKind::Target,
+            };
+            Some(
+                NativeV2CliDiagnostic::new(kind, error.code.as_str(), &error.message)
+                    .with_details(json!({"status": error.status})),
+            )
+        }
         NativeV2CliError::RunFailed(failure) => Some(
             NativeV2CliDiagnostic::new(DiagnosticKind::RunFailed, "run.failed", error.to_string())
                 .with_details(json!({"runId": failure.run_id().as_str()})),

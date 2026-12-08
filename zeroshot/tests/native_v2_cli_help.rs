@@ -38,6 +38,7 @@ const HELP_PATHS: &[&[&str]] = &[
     &["run"],
     &["list"],
     &["status"],
+    &["history"],
     &["watch"],
     &["logs"],
     &["attach"],
@@ -90,6 +91,24 @@ fn schema_help_explains_formats_and_admission_boundary() {
             "exact runtime accepted by --runtime-config",
             "separate from the --uniform-runtime-config format",
             "does not replace admission checks",
+        ],
+    );
+}
+
+#[test]
+fn history_help_explains_bounded_read_only_local_inspection() {
+    let help = successful_stdout(&["history", "--help"]);
+    assert_prose(
+        &help,
+        &[
+            "one bounded page",
+            "without starting or recovering a controller",
+            "local runs only",
+            "--part",
+            "--after",
+            "nextcursor unchanged",
+            "--definition",
+            "frozen admitted",
         ],
     );
 }

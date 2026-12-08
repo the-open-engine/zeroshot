@@ -231,7 +231,7 @@ impl WorkspaceFixture {
             run_id,
             stopped: false,
         };
-        wait_file(&workspace.join("child.pid"));
+        wait_child_pid(&workspace.join("child.pid"));
         guard
     }
 }
@@ -298,16 +298,38 @@ fn receipt(output: &Output) -> Value {
     serde_json::from_slice(output.stdout.split(|byte| *byte == b'\n').next().unwrap()).unwrap()
 }
 
-fn wait_file(path: &Path) {
+fn wait_child_pid(path: &Path) {
     let deadline = Instant::now() + Duration::from_secs(15);
-    while !path.is_file() {
+    // File creation precedes the PID write; existence alone does not mean it is readable yet.
+    while !fs::read_to_string(path).is_ok_and(|pid| pid.parse::<i32>().is_ok_and(|pid| pid > 0)) {
         assert!(
             Instant::now() < deadline,
-            "fixture never produced {}",
+            "fixture never published a child PID in {}",
             path.display()
         );
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+#[test]
+fn child_pid_readiness_waits_for_publication_after_file_creation() {
+    let root = TemporaryDirectory::for_test("pid-publication");
+    let path = root.path("child.pid");
+    fs::write(&path, "").unwrap();
+    std::thread::scope(|scope| {
+        let (ready, received) = std::sync::mpsc::channel();
+        let path = &path;
+        scope.spawn(move || {
+            wait_child_pid(path);
+            ready.send(()).unwrap();
+        });
+        assert!(matches!(
+            received.recv_timeout(Duration::from_millis(100)),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+        ));
+        fs::write(path, "12345").unwrap();
+        received.recv_timeout(Duration::from_secs(15)).unwrap();
+    });
 }
 
 fn git(workspace: &Path, args: &[&str]) {

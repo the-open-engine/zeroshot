@@ -2232,6 +2232,14 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
 
 ## CLI and target contracts
 
+- `history RUN_ID` reads one bounded JSON page through `RunHistoryService`; `--after` accepts
+  the returned `nextCursor`, and `--definition` exports the frozen admitted definition instead.
+  These modes conflict. Logical reads follow surviving continuation/rewind ranges; `--part`
+  selects an exact ledger with native cursors. Reads retain the existing directory guard, never
+  initialize or recover a controller, and succeed independently of the graph result. Named
+  targets are refused without local fallback or new private HTTP routes. History errors retain
+  their existing problem codes in JSON diagnostics. This CLI surface needs no MCP/skill change.
+
 - Local `ZEROSHOT_WAIT_IN_PLACE_THRESHOLD` is an opt-in whole-second host setting from 1 through
   2,592,000 (30 days); unset or empty keeps waits resident. Fresh and successor launches carry it
   through the private controller bootstrap into the allocator's existing wait policy, never the
