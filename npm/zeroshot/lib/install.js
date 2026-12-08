@@ -1,6 +1,6 @@
 'use strict';
 
-const { spawnSync } = require('node:child_process');
+const childProcess = require('node:child_process');
 const fs = require('fs');
 const https = require('https');
 const path = require('path');
@@ -126,7 +126,7 @@ function isReleaseVersion(version) {
 
 function requireWindowsGit() {
   const minimum = '2.56.1';
-  const git = spawnSync('git', ['--version'], { encoding: 'utf8' });
+  const git = childProcess.spawnSync('git', ['--version'], { encoding: 'utf8' });
   const version = git.stdout?.match(/^git version (\d+\.\d+\.\d+)(?:\.windows\.\d+)?\s*$/)?.[1];
   if (git.status !== 0 || (version ?? '0').localeCompare(minimum, 'en', { numeric: true }) < 0) {
     throw new Error(`Install Git for Windows ${minimum} or newer and retry.`);
