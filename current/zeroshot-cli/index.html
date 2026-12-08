@@ -2149,6 +2149,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#zeroshot-history" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        zeroshot history
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#zeroshot-watch" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4238,6 +4249,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#zeroshot-history" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        zeroshot history
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#zeroshot-watch" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4523,28 +4545,29 @@ Regenerate it with <code>cargo run -p zeroshot --example generate_cli_docs -- --
 <a id="__codelineno-0-22" name="__codelineno-0-22" href="#__codelineno-0-22"></a>  update             Update this executable and managed agent skills to the newest canonical release
 <a id="__codelineno-0-23" name="__codelineno-0-23" href="#__codelineno-0-23"></a>  list               List runs as JSON. Local reads never change run state
 <a id="__codelineno-0-24" name="__codelineno-0-24" href="#__codelineno-0-24"></a>  status             Read a run's current status as JSON. While finalizing, graphResult carries the recorded graph outcome; finished runs use terminalResult and separate native delivery evidence
-<a id="__codelineno-0-25" name="__codelineno-0-25" href="#__codelineno-0-25"></a>  watch              Follow durable status as NDJSON. graphResult appears when the graph ends; following continues until the run finishes, including its postmortem and finalization
-<a id="__codelineno-0-26" name="__codelineno-0-26" href="#__codelineno-0-26"></a>  logs               Follow a run's log stream as NDJSON
-<a id="__codelineno-0-27" name="__codelineno-0-27" href="#__codelineno-0-27"></a>  attach             Attach to an execution's interactive event stream as NDJSON
-<a id="__codelineno-0-28" name="__codelineno-0-28" href="#__codelineno-0-28"></a>  force-stop         Force a run to stop and write the result as JSON
-<a id="__codelineno-0-29" name="__codelineno-0-29" href="#__codelineno-0-29"></a>  suspend            Request suspension at the next checkpoint and print status immediately
-<a id="__codelineno-0-30" name="__codelineno-0-30" href="#__codelineno-0-30"></a>  steer              Send direction to agents or publish guidance to authorized graph networks
-<a id="__codelineno-0-31" name="__codelineno-0-31" href="#__codelineno-0-31"></a>  answer             Answer a suspended request from a JSON file and start its successor
-<a id="__codelineno-0-32" name="__codelineno-0-32" href="#__codelineno-0-32"></a>  inbox              Read pending requests or show the request made by one run. Reads never apply expiry
-<a id="__codelineno-0-33" name="__codelineno-0-33" href="#__codelineno-0-33"></a>  vectors            Read one page of the run vector record, or show an entry in full
-<a id="__codelineno-0-34" name="__codelineno-0-34" href="#__codelineno-0-34"></a>  resume             Continue or rewind a run, keeping its public ID and current workspace
-<a id="__codelineno-0-35" name="__codelineno-0-35" href="#__codelineno-0-35"></a>  checkpoints        List one page of a run's saved workspace checkpoints as JSON
-<a id="__codelineno-0-36" name="__codelineno-0-36" href="#__codelineno-0-36"></a>  export-workspace   Download a retained workspace or selected checkpoint as a tar archive
-<a id="__codelineno-0-37" name="__codelineno-0-37" href="#__codelineno-0-37"></a>  discard-workspace  Delete a retained target workspace or a finished local run's checkpoints
-<a id="__codelineno-0-38" name="__codelineno-0-38" href="#__codelineno-0-38"></a>  version            Print the Zeroshot version
-<a id="__codelineno-0-39" name="__codelineno-0-39" href="#__codelineno-0-39"></a>  help               Print this message or the help of the given subcommand(s)
-<a id="__codelineno-0-40" name="__codelineno-0-40" href="#__codelineno-0-40"></a>
-<a id="__codelineno-0-41" name="__codelineno-0-41" href="#__codelineno-0-41"></a>Options:
-<a id="__codelineno-0-42" name="__codelineno-0-42" href="#__codelineno-0-42"></a>  -V, --version
-<a id="__codelineno-0-43" name="__codelineno-0-43" href="#__codelineno-0-43"></a>          Print the Zeroshot version
-<a id="__codelineno-0-44" name="__codelineno-0-44" href="#__codelineno-0-44"></a>
-<a id="__codelineno-0-45" name="__codelineno-0-45" href="#__codelineno-0-45"></a>  -h, --help
-<a id="__codelineno-0-46" name="__codelineno-0-46" href="#__codelineno-0-46"></a>          Print help (see a summary with '-h')
+<a id="__codelineno-0-25" name="__codelineno-0-25" href="#__codelineno-0-25"></a>  history            Read one bounded page of retained run history as JSON, without starting or recovering a controller
+<a id="__codelineno-0-26" name="__codelineno-0-26" href="#__codelineno-0-26"></a>  watch              Follow durable status as NDJSON. graphResult appears when the graph ends; following continues until the run finishes, including its postmortem and finalization
+<a id="__codelineno-0-27" name="__codelineno-0-27" href="#__codelineno-0-27"></a>  logs               Follow a run's log stream as NDJSON
+<a id="__codelineno-0-28" name="__codelineno-0-28" href="#__codelineno-0-28"></a>  attach             Attach to an execution's interactive event stream as NDJSON
+<a id="__codelineno-0-29" name="__codelineno-0-29" href="#__codelineno-0-29"></a>  force-stop         Force a run to stop and write the result as JSON
+<a id="__codelineno-0-30" name="__codelineno-0-30" href="#__codelineno-0-30"></a>  suspend            Request suspension at the next checkpoint and print status immediately
+<a id="__codelineno-0-31" name="__codelineno-0-31" href="#__codelineno-0-31"></a>  steer              Send direction to agents or publish guidance to authorized graph networks
+<a id="__codelineno-0-32" name="__codelineno-0-32" href="#__codelineno-0-32"></a>  answer             Answer a suspended request from a JSON file and start its successor
+<a id="__codelineno-0-33" name="__codelineno-0-33" href="#__codelineno-0-33"></a>  inbox              Read pending requests or show the request made by one run. Reads never apply expiry
+<a id="__codelineno-0-34" name="__codelineno-0-34" href="#__codelineno-0-34"></a>  vectors            Read one page of the run vector record, or show an entry in full
+<a id="__codelineno-0-35" name="__codelineno-0-35" href="#__codelineno-0-35"></a>  resume             Continue or rewind a run, keeping its public ID and current workspace
+<a id="__codelineno-0-36" name="__codelineno-0-36" href="#__codelineno-0-36"></a>  checkpoints        List one page of a run's saved workspace checkpoints as JSON
+<a id="__codelineno-0-37" name="__codelineno-0-37" href="#__codelineno-0-37"></a>  export-workspace   Download a retained workspace or selected checkpoint as a tar archive
+<a id="__codelineno-0-38" name="__codelineno-0-38" href="#__codelineno-0-38"></a>  discard-workspace  Delete a retained target workspace or a finished local run's checkpoints
+<a id="__codelineno-0-39" name="__codelineno-0-39" href="#__codelineno-0-39"></a>  version            Print the Zeroshot version
+<a id="__codelineno-0-40" name="__codelineno-0-40" href="#__codelineno-0-40"></a>  help               Print this message or the help of the given subcommand(s)
+<a id="__codelineno-0-41" name="__codelineno-0-41" href="#__codelineno-0-41"></a>
+<a id="__codelineno-0-42" name="__codelineno-0-42" href="#__codelineno-0-42"></a>Options:
+<a id="__codelineno-0-43" name="__codelineno-0-43" href="#__codelineno-0-43"></a>  -V, --version
+<a id="__codelineno-0-44" name="__codelineno-0-44" href="#__codelineno-0-44"></a>          Print the Zeroshot version
+<a id="__codelineno-0-45" name="__codelineno-0-45" href="#__codelineno-0-45"></a>
+<a id="__codelineno-0-46" name="__codelineno-0-46" href="#__codelineno-0-46"></a>  -h, --help
+<a id="__codelineno-0-47" name="__codelineno-0-47" href="#__codelineno-0-47"></a>          Print help (see a summary with '-h')
 </code></pre></div>
 <h3 id="zeroshot-cleanup"><code>zeroshot cleanup</code><a class="headerlink" href="#zeroshot-cleanup" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>Explicitly remove managed publications and discardable checkpoint lineages retained for at least 60 days. Logs, ledgers, library files and live local outputs are kept
@@ -6084,512 +6107,540 @@ Regenerate it with <code>cargo run -p zeroshot --example generate_cli_docs -- --
 <a id="__codelineno-68-18" name="__codelineno-68-18" href="#__codelineno-68-18"></a>  -h, --help
 <a id="__codelineno-68-19" name="__codelineno-68-19" href="#__codelineno-68-19"></a>          Print help (see a summary with '-h')
 </code></pre></div>
-<h3 id="zeroshot-watch"><code>zeroshot watch</code><a class="headerlink" href="#zeroshot-watch" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-69-1" name="__codelineno-69-1" href="#__codelineno-69-1"></a>Follow durable status as NDJSON. graphResult appears when the graph ends; following continues until the run finishes, including its postmortem and finalization
+<h3 id="zeroshot-history"><code>zeroshot history</code><a class="headerlink" href="#zeroshot-history" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-69-1" name="__codelineno-69-1" href="#__codelineno-69-1"></a>Read one bounded page of retained run history as JSON, without starting or recovering a controller.
 <a id="__codelineno-69-2" name="__codelineno-69-2" href="#__codelineno-69-2"></a>
-<a id="__codelineno-69-3" name="__codelineno-69-3" href="#__codelineno-69-3"></a>Usage: zeroshot watch [OPTIONS] &lt;RUN_ID&gt;
+<a id="__codelineno-69-3" name="__codelineno-69-3" href="#__codelineno-69-3"></a>Local runs only. By default, reads surviving history across continuation and rewind parts. Use --part for one exact ledger. A successful read exits 0, whatever the run's result.
 <a id="__codelineno-69-4" name="__codelineno-69-4" href="#__codelineno-69-4"></a>
-<a id="__codelineno-69-5" name="__codelineno-69-5" href="#__codelineno-69-5"></a>Arguments:
-<a id="__codelineno-69-6" name="__codelineno-69-6" href="#__codelineno-69-6"></a>  &lt;RUN_ID&gt;
-<a id="__codelineno-69-7" name="__codelineno-69-7" href="#__codelineno-69-7"></a>          Public run ID
-<a id="__codelineno-69-8" name="__codelineno-69-8" href="#__codelineno-69-8"></a>
-<a id="__codelineno-69-9" name="__codelineno-69-9" href="#__codelineno-69-9"></a>Options:
-<a id="__codelineno-69-10" name="__codelineno-69-10" href="#__codelineno-69-10"></a>      --follow
-<a id="__codelineno-69-11" name="__codelineno-69-11" href="#__codelineno-69-11"></a>          Keep watching the same run across suspensions and answers
-<a id="__codelineno-69-12" name="__codelineno-69-12" href="#__codelineno-69-12"></a>
-<a id="__codelineno-69-13" name="__codelineno-69-13" href="#__codelineno-69-13"></a>      --part &lt;PART_ID&gt;
-<a id="__codelineno-69-14" name="__codelineno-69-14" href="#__codelineno-69-14"></a>          Select the exact run part for inspection, or the expected current part for a control
-<a id="__codelineno-69-15" name="__codelineno-69-15" href="#__codelineno-69-15"></a>
-<a id="__codelineno-69-16" name="__codelineno-69-16" href="#__codelineno-69-16"></a>      --target &lt;NAME&gt;
-<a id="__codelineno-69-17" name="__codelineno-69-17" href="#__codelineno-69-17"></a>          Use this named target. If omitted, use the local controller
-<a id="__codelineno-69-18" name="__codelineno-69-18" href="#__codelineno-69-18"></a>
-<a id="__codelineno-69-19" name="__codelineno-69-19" href="#__codelineno-69-19"></a>      --after &lt;CURSOR&gt;
-<a id="__codelineno-69-20" name="__codelineno-69-20" href="#__codelineno-69-20"></a>          Resume strictly after this durable cursor
-<a id="__codelineno-69-21" name="__codelineno-69-21" href="#__codelineno-69-21"></a>
-<a id="__codelineno-69-22" name="__codelineno-69-22" href="#__codelineno-69-22"></a>  -h, --help
-<a id="__codelineno-69-23" name="__codelineno-69-23" href="#__codelineno-69-23"></a>          Print help (see a summary with '-h')
-<a id="__codelineno-69-24" name="__codelineno-69-24" href="#__codelineno-69-24"></a>
-<a id="__codelineno-69-25" name="__codelineno-69-25" href="#__codelineno-69-25"></a>EXIT STATUS
-<a id="__codelineno-69-26" name="__codelineno-69-26" href="#__codelineno-69-26"></a>  0  The run succeeded or suspended, or Ctrl-C detached before it finished.
-<a id="__codelineno-69-27" name="__codelineno-69-27" href="#__codelineno-69-27"></a>  1  The run finished failed, or observation failed. A failed run prints the same failure summary
-<a id="__codelineno-69-28" name="__codelineno-69-28" href="#__codelineno-69-28"></a>     on stderr as a foreground `zeroshot run`, also when --after starts past its terminal event.
-<a id="__codelineno-69-29" name="__codelineno-69-29" href="#__codelineno-69-29"></a>     An unavailable local controller replays recorded events, then names `zeroshot resume RUN_ID`
-<a id="__codelineno-69-30" name="__codelineno-69-30" href="#__codelineno-69-30"></a>     and `zeroshot force-stop RUN_ID`. Inspection leaves durable state unchanged.
+<a id="__codelineno-69-5" name="__codelineno-69-5" href="#__codelineno-69-5"></a>Usage: zeroshot history [OPTIONS] &lt;RUN_ID&gt;
+<a id="__codelineno-69-6" name="__codelineno-69-6" href="#__codelineno-69-6"></a>
+<a id="__codelineno-69-7" name="__codelineno-69-7" href="#__codelineno-69-7"></a>Arguments:
+<a id="__codelineno-69-8" name="__codelineno-69-8" href="#__codelineno-69-8"></a>  &lt;RUN_ID&gt;
+<a id="__codelineno-69-9" name="__codelineno-69-9" href="#__codelineno-69-9"></a>          Public run ID
+<a id="__codelineno-69-10" name="__codelineno-69-10" href="#__codelineno-69-10"></a>
+<a id="__codelineno-69-11" name="__codelineno-69-11" href="#__codelineno-69-11"></a>Options:
+<a id="__codelineno-69-12" name="__codelineno-69-12" href="#__codelineno-69-12"></a>      --part &lt;PART_ID&gt;
+<a id="__codelineno-69-13" name="__codelineno-69-13" href="#__codelineno-69-13"></a>          Select the exact run part for inspection, or the expected current part for a control
+<a id="__codelineno-69-14" name="__codelineno-69-14" href="#__codelineno-69-14"></a>
+<a id="__codelineno-69-15" name="__codelineno-69-15" href="#__codelineno-69-15"></a>      --target &lt;NAME&gt;
+<a id="__codelineno-69-16" name="__codelineno-69-16" href="#__codelineno-69-16"></a>          Use this named target. If omitted, use the local controller
+<a id="__codelineno-69-17" name="__codelineno-69-17" href="#__codelineno-69-17"></a>
+<a id="__codelineno-69-18" name="__codelineno-69-18" href="#__codelineno-69-18"></a>      --after &lt;CURSOR&gt;
+<a id="__codelineno-69-19" name="__codelineno-69-19" href="#__codelineno-69-19"></a>          Read strictly after this history cursor. Pass the page's nextCursor unchanged
+<a id="__codelineno-69-20" name="__codelineno-69-20" href="#__codelineno-69-20"></a>
+<a id="__codelineno-69-21" name="__codelineno-69-21" href="#__codelineno-69-21"></a>      --definition
+<a id="__codelineno-69-22" name="__codelineno-69-22" href="#__codelineno-69-22"></a>          Export the frozen admitted graph, runtime and initial input instead of history events
+<a id="__codelineno-69-23" name="__codelineno-69-23" href="#__codelineno-69-23"></a>
+<a id="__codelineno-69-24" name="__codelineno-69-24" href="#__codelineno-69-24"></a>  -h, --help
+<a id="__codelineno-69-25" name="__codelineno-69-25" href="#__codelineno-69-25"></a>          Print help (see a summary with '-h')
 </code></pre></div>
-<h3 id="zeroshot-logs"><code>zeroshot logs</code><a class="headerlink" href="#zeroshot-logs" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-70-1" name="__codelineno-70-1" href="#__codelineno-70-1"></a>Follow a run's log stream as NDJSON
+<h3 id="zeroshot-watch"><code>zeroshot watch</code><a class="headerlink" href="#zeroshot-watch" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-70-1" name="__codelineno-70-1" href="#__codelineno-70-1"></a>Follow durable status as NDJSON. graphResult appears when the graph ends; following continues until the run finishes, including its postmortem and finalization
 <a id="__codelineno-70-2" name="__codelineno-70-2" href="#__codelineno-70-2"></a>
-<a id="__codelineno-70-3" name="__codelineno-70-3" href="#__codelineno-70-3"></a>Usage: zeroshot logs [OPTIONS] &lt;RUN_ID&gt;
+<a id="__codelineno-70-3" name="__codelineno-70-3" href="#__codelineno-70-3"></a>Usage: zeroshot watch [OPTIONS] &lt;RUN_ID&gt;
 <a id="__codelineno-70-4" name="__codelineno-70-4" href="#__codelineno-70-4"></a>
 <a id="__codelineno-70-5" name="__codelineno-70-5" href="#__codelineno-70-5"></a>Arguments:
 <a id="__codelineno-70-6" name="__codelineno-70-6" href="#__codelineno-70-6"></a>  &lt;RUN_ID&gt;
 <a id="__codelineno-70-7" name="__codelineno-70-7" href="#__codelineno-70-7"></a>          Public run ID
 <a id="__codelineno-70-8" name="__codelineno-70-8" href="#__codelineno-70-8"></a>
 <a id="__codelineno-70-9" name="__codelineno-70-9" href="#__codelineno-70-9"></a>Options:
-<a id="__codelineno-70-10" name="__codelineno-70-10" href="#__codelineno-70-10"></a>      --part &lt;PART_ID&gt;
-<a id="__codelineno-70-11" name="__codelineno-70-11" href="#__codelineno-70-11"></a>          Select the exact run part for inspection, or the expected current part for a control
+<a id="__codelineno-70-10" name="__codelineno-70-10" href="#__codelineno-70-10"></a>      --follow
+<a id="__codelineno-70-11" name="__codelineno-70-11" href="#__codelineno-70-11"></a>          Keep watching the same run across suspensions and answers
 <a id="__codelineno-70-12" name="__codelineno-70-12" href="#__codelineno-70-12"></a>
-<a id="__codelineno-70-13" name="__codelineno-70-13" href="#__codelineno-70-13"></a>      --target &lt;NAME&gt;
-<a id="__codelineno-70-14" name="__codelineno-70-14" href="#__codelineno-70-14"></a>          Use this named target. If omitted, use the local controller
+<a id="__codelineno-70-13" name="__codelineno-70-13" href="#__codelineno-70-13"></a>      --part &lt;PART_ID&gt;
+<a id="__codelineno-70-14" name="__codelineno-70-14" href="#__codelineno-70-14"></a>          Select the exact run part for inspection, or the expected current part for a control
 <a id="__codelineno-70-15" name="__codelineno-70-15" href="#__codelineno-70-15"></a>
-<a id="__codelineno-70-16" name="__codelineno-70-16" href="#__codelineno-70-16"></a>      --after &lt;CURSOR&gt;
-<a id="__codelineno-70-17" name="__codelineno-70-17" href="#__codelineno-70-17"></a>          Resume strictly after this durable cursor
+<a id="__codelineno-70-16" name="__codelineno-70-16" href="#__codelineno-70-16"></a>      --target &lt;NAME&gt;
+<a id="__codelineno-70-17" name="__codelineno-70-17" href="#__codelineno-70-17"></a>          Use this named target. If omitted, use the local controller
 <a id="__codelineno-70-18" name="__codelineno-70-18" href="#__codelineno-70-18"></a>
-<a id="__codelineno-70-19" name="__codelineno-70-19" href="#__codelineno-70-19"></a>      --execution &lt;EXECUTION_REF&gt;
-<a id="__codelineno-70-20" name="__codelineno-70-20" href="#__codelineno-70-20"></a>          Return records only for this opaque execution selector
+<a id="__codelineno-70-19" name="__codelineno-70-19" href="#__codelineno-70-19"></a>      --after &lt;CURSOR&gt;
+<a id="__codelineno-70-20" name="__codelineno-70-20" href="#__codelineno-70-20"></a>          Resume strictly after this durable cursor
 <a id="__codelineno-70-21" name="__codelineno-70-21" href="#__codelineno-70-21"></a>
 <a id="__codelineno-70-22" name="__codelineno-70-22" href="#__codelineno-70-22"></a>  -h, --help
 <a id="__codelineno-70-23" name="__codelineno-70-23" href="#__codelineno-70-23"></a>          Print help (see a summary with '-h')
 <a id="__codelineno-70-24" name="__codelineno-70-24" href="#__codelineno-70-24"></a>
 <a id="__codelineno-70-25" name="__codelineno-70-25" href="#__codelineno-70-25"></a>EXIT STATUS
-<a id="__codelineno-70-26" name="__codelineno-70-26" href="#__codelineno-70-26"></a>  0  The log stream ended or Ctrl-C detached, whatever the run's result. Read the result with
-<a id="__codelineno-70-27" name="__codelineno-70-27" href="#__codelineno-70-27"></a>     `zeroshot watch` or `zeroshot status`.
-<a id="__codelineno-70-28" name="__codelineno-70-28" href="#__codelineno-70-28"></a>  1  The command failed, for example because the run was not found or its logs could not be
-<a id="__codelineno-70-29" name="__codelineno-70-29" href="#__codelineno-70-29"></a>     read. An unavailable local controller replays recorded logs, then names `zeroshot resume RUN_ID`
+<a id="__codelineno-70-26" name="__codelineno-70-26" href="#__codelineno-70-26"></a>  0  The run succeeded or suspended, or Ctrl-C detached before it finished.
+<a id="__codelineno-70-27" name="__codelineno-70-27" href="#__codelineno-70-27"></a>  1  The run finished failed, or observation failed. A failed run prints the same failure summary
+<a id="__codelineno-70-28" name="__codelineno-70-28" href="#__codelineno-70-28"></a>     on stderr as a foreground `zeroshot run`, also when --after starts past its terminal event.
+<a id="__codelineno-70-29" name="__codelineno-70-29" href="#__codelineno-70-29"></a>     An unavailable local controller replays recorded events, then names `zeroshot resume RUN_ID`
 <a id="__codelineno-70-30" name="__codelineno-70-30" href="#__codelineno-70-30"></a>     and `zeroshot force-stop RUN_ID`. Inspection leaves durable state unchanged.
 </code></pre></div>
-<h3 id="zeroshot-attach"><code>zeroshot attach</code><a class="headerlink" href="#zeroshot-attach" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-71-1" name="__codelineno-71-1" href="#__codelineno-71-1"></a>Attach to an execution's interactive event stream as NDJSON.
+<h3 id="zeroshot-logs"><code>zeroshot logs</code><a class="headerlink" href="#zeroshot-logs" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-71-1" name="__codelineno-71-1" href="#__codelineno-71-1"></a>Follow a run's log stream as NDJSON
 <a id="__codelineno-71-2" name="__codelineno-71-2" href="#__codelineno-71-2"></a>
-<a id="__codelineno-71-3" name="__codelineno-71-3" href="#__codelineno-71-3"></a>If a local controller is unavailable, prints retained execution output, then exits 1 and names the resume and force-stop commands. Closing this read-only stream never stops work.
+<a id="__codelineno-71-3" name="__codelineno-71-3" href="#__codelineno-71-3"></a>Usage: zeroshot logs [OPTIONS] &lt;RUN_ID&gt;
 <a id="__codelineno-71-4" name="__codelineno-71-4" href="#__codelineno-71-4"></a>
-<a id="__codelineno-71-5" name="__codelineno-71-5" href="#__codelineno-71-5"></a>Usage: zeroshot attach [OPTIONS] &lt;RUN_ID&gt; &lt;EXECUTION_REF&gt;
-<a id="__codelineno-71-6" name="__codelineno-71-6" href="#__codelineno-71-6"></a>
-<a id="__codelineno-71-7" name="__codelineno-71-7" href="#__codelineno-71-7"></a>Arguments:
-<a id="__codelineno-71-8" name="__codelineno-71-8" href="#__codelineno-71-8"></a>  &lt;RUN_ID&gt;
-<a id="__codelineno-71-9" name="__codelineno-71-9" href="#__codelineno-71-9"></a>          Public run ID
-<a id="__codelineno-71-10" name="__codelineno-71-10" href="#__codelineno-71-10"></a>
-<a id="__codelineno-71-11" name="__codelineno-71-11" href="#__codelineno-71-11"></a>  &lt;EXECUTION_REF&gt;
-<a id="__codelineno-71-12" name="__codelineno-71-12" href="#__codelineno-71-12"></a>          Execution reference emitted by the run
-<a id="__codelineno-71-13" name="__codelineno-71-13" href="#__codelineno-71-13"></a>
-<a id="__codelineno-71-14" name="__codelineno-71-14" href="#__codelineno-71-14"></a>Options:
-<a id="__codelineno-71-15" name="__codelineno-71-15" href="#__codelineno-71-15"></a>      --part &lt;PART_ID&gt;
-<a id="__codelineno-71-16" name="__codelineno-71-16" href="#__codelineno-71-16"></a>          Select the exact run part for inspection, or the expected current part for a control
-<a id="__codelineno-71-17" name="__codelineno-71-17" href="#__codelineno-71-17"></a>
-<a id="__codelineno-71-18" name="__codelineno-71-18" href="#__codelineno-71-18"></a>      --target &lt;NAME&gt;
-<a id="__codelineno-71-19" name="__codelineno-71-19" href="#__codelineno-71-19"></a>          Use this named target. If omitted, use the local controller
-<a id="__codelineno-71-20" name="__codelineno-71-20" href="#__codelineno-71-20"></a>
-<a id="__codelineno-71-21" name="__codelineno-71-21" href="#__codelineno-71-21"></a>  -h, --help
-<a id="__codelineno-71-22" name="__codelineno-71-22" href="#__codelineno-71-22"></a>          Print help (see a summary with '-h')
+<a id="__codelineno-71-5" name="__codelineno-71-5" href="#__codelineno-71-5"></a>Arguments:
+<a id="__codelineno-71-6" name="__codelineno-71-6" href="#__codelineno-71-6"></a>  &lt;RUN_ID&gt;
+<a id="__codelineno-71-7" name="__codelineno-71-7" href="#__codelineno-71-7"></a>          Public run ID
+<a id="__codelineno-71-8" name="__codelineno-71-8" href="#__codelineno-71-8"></a>
+<a id="__codelineno-71-9" name="__codelineno-71-9" href="#__codelineno-71-9"></a>Options:
+<a id="__codelineno-71-10" name="__codelineno-71-10" href="#__codelineno-71-10"></a>      --part &lt;PART_ID&gt;
+<a id="__codelineno-71-11" name="__codelineno-71-11" href="#__codelineno-71-11"></a>          Select the exact run part for inspection, or the expected current part for a control
+<a id="__codelineno-71-12" name="__codelineno-71-12" href="#__codelineno-71-12"></a>
+<a id="__codelineno-71-13" name="__codelineno-71-13" href="#__codelineno-71-13"></a>      --target &lt;NAME&gt;
+<a id="__codelineno-71-14" name="__codelineno-71-14" href="#__codelineno-71-14"></a>          Use this named target. If omitted, use the local controller
+<a id="__codelineno-71-15" name="__codelineno-71-15" href="#__codelineno-71-15"></a>
+<a id="__codelineno-71-16" name="__codelineno-71-16" href="#__codelineno-71-16"></a>      --after &lt;CURSOR&gt;
+<a id="__codelineno-71-17" name="__codelineno-71-17" href="#__codelineno-71-17"></a>          Resume strictly after this durable cursor
+<a id="__codelineno-71-18" name="__codelineno-71-18" href="#__codelineno-71-18"></a>
+<a id="__codelineno-71-19" name="__codelineno-71-19" href="#__codelineno-71-19"></a>      --execution &lt;EXECUTION_REF&gt;
+<a id="__codelineno-71-20" name="__codelineno-71-20" href="#__codelineno-71-20"></a>          Return records only for this opaque execution selector
+<a id="__codelineno-71-21" name="__codelineno-71-21" href="#__codelineno-71-21"></a>
+<a id="__codelineno-71-22" name="__codelineno-71-22" href="#__codelineno-71-22"></a>  -h, --help
+<a id="__codelineno-71-23" name="__codelineno-71-23" href="#__codelineno-71-23"></a>          Print help (see a summary with '-h')
+<a id="__codelineno-71-24" name="__codelineno-71-24" href="#__codelineno-71-24"></a>
+<a id="__codelineno-71-25" name="__codelineno-71-25" href="#__codelineno-71-25"></a>EXIT STATUS
+<a id="__codelineno-71-26" name="__codelineno-71-26" href="#__codelineno-71-26"></a>  0  The log stream ended or Ctrl-C detached, whatever the run's result. Read the result with
+<a id="__codelineno-71-27" name="__codelineno-71-27" href="#__codelineno-71-27"></a>     `zeroshot watch` or `zeroshot status`.
+<a id="__codelineno-71-28" name="__codelineno-71-28" href="#__codelineno-71-28"></a>  1  The command failed, for example because the run was not found or its logs could not be
+<a id="__codelineno-71-29" name="__codelineno-71-29" href="#__codelineno-71-29"></a>     read. An unavailable local controller replays recorded logs, then names `zeroshot resume RUN_ID`
+<a id="__codelineno-71-30" name="__codelineno-71-30" href="#__codelineno-71-30"></a>     and `zeroshot force-stop RUN_ID`. Inspection leaves durable state unchanged.
+</code></pre></div>
+<h3 id="zeroshot-attach"><code>zeroshot attach</code><a class="headerlink" href="#zeroshot-attach" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-72-1" name="__codelineno-72-1" href="#__codelineno-72-1"></a>Attach to an execution's interactive event stream as NDJSON.
+<a id="__codelineno-72-2" name="__codelineno-72-2" href="#__codelineno-72-2"></a>
+<a id="__codelineno-72-3" name="__codelineno-72-3" href="#__codelineno-72-3"></a>If a local controller is unavailable, prints retained execution output, then exits 1 and names the resume and force-stop commands. Closing this read-only stream never stops work.
+<a id="__codelineno-72-4" name="__codelineno-72-4" href="#__codelineno-72-4"></a>
+<a id="__codelineno-72-5" name="__codelineno-72-5" href="#__codelineno-72-5"></a>Usage: zeroshot attach [OPTIONS] &lt;RUN_ID&gt; &lt;EXECUTION_REF&gt;
+<a id="__codelineno-72-6" name="__codelineno-72-6" href="#__codelineno-72-6"></a>
+<a id="__codelineno-72-7" name="__codelineno-72-7" href="#__codelineno-72-7"></a>Arguments:
+<a id="__codelineno-72-8" name="__codelineno-72-8" href="#__codelineno-72-8"></a>  &lt;RUN_ID&gt;
+<a id="__codelineno-72-9" name="__codelineno-72-9" href="#__codelineno-72-9"></a>          Public run ID
+<a id="__codelineno-72-10" name="__codelineno-72-10" href="#__codelineno-72-10"></a>
+<a id="__codelineno-72-11" name="__codelineno-72-11" href="#__codelineno-72-11"></a>  &lt;EXECUTION_REF&gt;
+<a id="__codelineno-72-12" name="__codelineno-72-12" href="#__codelineno-72-12"></a>          Execution reference emitted by the run
+<a id="__codelineno-72-13" name="__codelineno-72-13" href="#__codelineno-72-13"></a>
+<a id="__codelineno-72-14" name="__codelineno-72-14" href="#__codelineno-72-14"></a>Options:
+<a id="__codelineno-72-15" name="__codelineno-72-15" href="#__codelineno-72-15"></a>      --part &lt;PART_ID&gt;
+<a id="__codelineno-72-16" name="__codelineno-72-16" href="#__codelineno-72-16"></a>          Select the exact run part for inspection, or the expected current part for a control
+<a id="__codelineno-72-17" name="__codelineno-72-17" href="#__codelineno-72-17"></a>
+<a id="__codelineno-72-18" name="__codelineno-72-18" href="#__codelineno-72-18"></a>      --target &lt;NAME&gt;
+<a id="__codelineno-72-19" name="__codelineno-72-19" href="#__codelineno-72-19"></a>          Use this named target. If omitted, use the local controller
+<a id="__codelineno-72-20" name="__codelineno-72-20" href="#__codelineno-72-20"></a>
+<a id="__codelineno-72-21" name="__codelineno-72-21" href="#__codelineno-72-21"></a>  -h, --help
+<a id="__codelineno-72-22" name="__codelineno-72-22" href="#__codelineno-72-22"></a>          Print help (see a summary with '-h')
 </code></pre></div>
 <h3 id="zeroshot-force-stop"><code>zeroshot force-stop</code><a class="headerlink" href="#zeroshot-force-stop" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-72-1" name="__codelineno-72-1" href="#__codelineno-72-1"></a>Force a run to stop and write the result as JSON
-<a id="__codelineno-72-2" name="__codelineno-72-2" href="#__codelineno-72-2"></a>
-<a id="__codelineno-72-3" name="__codelineno-72-3" href="#__codelineno-72-3"></a>Usage: zeroshot force-stop [OPTIONS] &lt;RUN_ID&gt;
-<a id="__codelineno-72-4" name="__codelineno-72-4" href="#__codelineno-72-4"></a>
-<a id="__codelineno-72-5" name="__codelineno-72-5" href="#__codelineno-72-5"></a>Arguments:
-<a id="__codelineno-72-6" name="__codelineno-72-6" href="#__codelineno-72-6"></a>  &lt;RUN_ID&gt;
-<a id="__codelineno-72-7" name="__codelineno-72-7" href="#__codelineno-72-7"></a>          Public run ID
-<a id="__codelineno-72-8" name="__codelineno-72-8" href="#__codelineno-72-8"></a>
-<a id="__codelineno-72-9" name="__codelineno-72-9" href="#__codelineno-72-9"></a>Options:
-<a id="__codelineno-72-10" name="__codelineno-72-10" href="#__codelineno-72-10"></a>      --part &lt;PART_ID&gt;
-<a id="__codelineno-72-11" name="__codelineno-72-11" href="#__codelineno-72-11"></a>          Select the exact run part for inspection, or the expected current part for a control
-<a id="__codelineno-72-12" name="__codelineno-72-12" href="#__codelineno-72-12"></a>
-<a id="__codelineno-72-13" name="__codelineno-72-13" href="#__codelineno-72-13"></a>      --target &lt;NAME&gt;
-<a id="__codelineno-72-14" name="__codelineno-72-14" href="#__codelineno-72-14"></a>          Use this named target. If omitted, use the local controller
-<a id="__codelineno-72-15" name="__codelineno-72-15" href="#__codelineno-72-15"></a>
-<a id="__codelineno-72-16" name="__codelineno-72-16" href="#__codelineno-72-16"></a>  -h, --help
-<a id="__codelineno-72-17" name="__codelineno-72-17" href="#__codelineno-72-17"></a>          Print help
+<div class="highlight"><pre><span></span><code><a id="__codelineno-73-1" name="__codelineno-73-1" href="#__codelineno-73-1"></a>Force a run to stop and write the result as JSON
+<a id="__codelineno-73-2" name="__codelineno-73-2" href="#__codelineno-73-2"></a>
+<a id="__codelineno-73-3" name="__codelineno-73-3" href="#__codelineno-73-3"></a>Usage: zeroshot force-stop [OPTIONS] &lt;RUN_ID&gt;
+<a id="__codelineno-73-4" name="__codelineno-73-4" href="#__codelineno-73-4"></a>
+<a id="__codelineno-73-5" name="__codelineno-73-5" href="#__codelineno-73-5"></a>Arguments:
+<a id="__codelineno-73-6" name="__codelineno-73-6" href="#__codelineno-73-6"></a>  &lt;RUN_ID&gt;
+<a id="__codelineno-73-7" name="__codelineno-73-7" href="#__codelineno-73-7"></a>          Public run ID
+<a id="__codelineno-73-8" name="__codelineno-73-8" href="#__codelineno-73-8"></a>
+<a id="__codelineno-73-9" name="__codelineno-73-9" href="#__codelineno-73-9"></a>Options:
+<a id="__codelineno-73-10" name="__codelineno-73-10" href="#__codelineno-73-10"></a>      --part &lt;PART_ID&gt;
+<a id="__codelineno-73-11" name="__codelineno-73-11" href="#__codelineno-73-11"></a>          Select the exact run part for inspection, or the expected current part for a control
+<a id="__codelineno-73-12" name="__codelineno-73-12" href="#__codelineno-73-12"></a>
+<a id="__codelineno-73-13" name="__codelineno-73-13" href="#__codelineno-73-13"></a>      --target &lt;NAME&gt;
+<a id="__codelineno-73-14" name="__codelineno-73-14" href="#__codelineno-73-14"></a>          Use this named target. If omitted, use the local controller
+<a id="__codelineno-73-15" name="__codelineno-73-15" href="#__codelineno-73-15"></a>
+<a id="__codelineno-73-16" name="__codelineno-73-16" href="#__codelineno-73-16"></a>  -h, --help
+<a id="__codelineno-73-17" name="__codelineno-73-17" href="#__codelineno-73-17"></a>          Print help
 </code></pre></div>
 <h3 id="zeroshot-suspend"><code>zeroshot suspend</code><a class="headerlink" href="#zeroshot-suspend" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-73-1" name="__codelineno-73-1" href="#__codelineno-73-1"></a>Request suspension at the next checkpoint and print status immediately.
-<a id="__codelineno-73-2" name="__codelineno-73-2" href="#__codelineno-73-2"></a>
-<a id="__codelineno-73-3" name="__codelineno-73-3" href="#__codelineno-73-3"></a>Its successor continues captured node-instance conversations from that checkpoint.
-<a id="__codelineno-73-4" name="__codelineno-73-4" href="#__codelineno-73-4"></a>
-<a id="__codelineno-73-5" name="__codelineno-73-5" href="#__codelineno-73-5"></a>Usage: zeroshot suspend [OPTIONS] &lt;RUN_ID&gt;
-<a id="__codelineno-73-6" name="__codelineno-73-6" href="#__codelineno-73-6"></a>
-<a id="__codelineno-73-7" name="__codelineno-73-7" href="#__codelineno-73-7"></a>Arguments:
-<a id="__codelineno-73-8" name="__codelineno-73-8" href="#__codelineno-73-8"></a>  &lt;RUN_ID&gt;
-<a id="__codelineno-73-9" name="__codelineno-73-9" href="#__codelineno-73-9"></a>          Public run ID
-<a id="__codelineno-73-10" name="__codelineno-73-10" href="#__codelineno-73-10"></a>
-<a id="__codelineno-73-11" name="__codelineno-73-11" href="#__codelineno-73-11"></a>Options:
-<a id="__codelineno-73-12" name="__codelineno-73-12" href="#__codelineno-73-12"></a>      --part &lt;PART_ID&gt;
-<a id="__codelineno-73-13" name="__codelineno-73-13" href="#__codelineno-73-13"></a>          Select the exact run part for inspection, or the expected current part for a control
-<a id="__codelineno-73-14" name="__codelineno-73-14" href="#__codelineno-73-14"></a>
-<a id="__codelineno-73-15" name="__codelineno-73-15" href="#__codelineno-73-15"></a>      --target &lt;NAME&gt;
-<a id="__codelineno-73-16" name="__codelineno-73-16" href="#__codelineno-73-16"></a>          Use this named target. If omitted, use the local controller
-<a id="__codelineno-73-17" name="__codelineno-73-17" href="#__codelineno-73-17"></a>
-<a id="__codelineno-73-18" name="__codelineno-73-18" href="#__codelineno-73-18"></a>  -h, --help
-<a id="__codelineno-73-19" name="__codelineno-73-19" href="#__codelineno-73-19"></a>          Print help (see a summary with '-h')
+<div class="highlight"><pre><span></span><code><a id="__codelineno-74-1" name="__codelineno-74-1" href="#__codelineno-74-1"></a>Request suspension at the next checkpoint and print status immediately.
+<a id="__codelineno-74-2" name="__codelineno-74-2" href="#__codelineno-74-2"></a>
+<a id="__codelineno-74-3" name="__codelineno-74-3" href="#__codelineno-74-3"></a>Its successor continues captured node-instance conversations from that checkpoint.
+<a id="__codelineno-74-4" name="__codelineno-74-4" href="#__codelineno-74-4"></a>
+<a id="__codelineno-74-5" name="__codelineno-74-5" href="#__codelineno-74-5"></a>Usage: zeroshot suspend [OPTIONS] &lt;RUN_ID&gt;
+<a id="__codelineno-74-6" name="__codelineno-74-6" href="#__codelineno-74-6"></a>
+<a id="__codelineno-74-7" name="__codelineno-74-7" href="#__codelineno-74-7"></a>Arguments:
+<a id="__codelineno-74-8" name="__codelineno-74-8" href="#__codelineno-74-8"></a>  &lt;RUN_ID&gt;
+<a id="__codelineno-74-9" name="__codelineno-74-9" href="#__codelineno-74-9"></a>          Public run ID
+<a id="__codelineno-74-10" name="__codelineno-74-10" href="#__codelineno-74-10"></a>
+<a id="__codelineno-74-11" name="__codelineno-74-11" href="#__codelineno-74-11"></a>Options:
+<a id="__codelineno-74-12" name="__codelineno-74-12" href="#__codelineno-74-12"></a>      --part &lt;PART_ID&gt;
+<a id="__codelineno-74-13" name="__codelineno-74-13" href="#__codelineno-74-13"></a>          Select the exact run part for inspection, or the expected current part for a control
+<a id="__codelineno-74-14" name="__codelineno-74-14" href="#__codelineno-74-14"></a>
+<a id="__codelineno-74-15" name="__codelineno-74-15" href="#__codelineno-74-15"></a>      --target &lt;NAME&gt;
+<a id="__codelineno-74-16" name="__codelineno-74-16" href="#__codelineno-74-16"></a>          Use this named target. If omitted, use the local controller
+<a id="__codelineno-74-17" name="__codelineno-74-17" href="#__codelineno-74-17"></a>
+<a id="__codelineno-74-18" name="__codelineno-74-18" href="#__codelineno-74-18"></a>  -h, --help
+<a id="__codelineno-74-19" name="__codelineno-74-19" href="#__codelineno-74-19"></a>          Print help (see a summary with '-h')
 </code></pre></div>
 <h3 id="zeroshot-steer"><code>zeroshot steer</code><a class="headerlink" href="#zeroshot-steer" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-74-1" name="__codelineno-74-1" href="#__codelineno-74-1"></a>Send direction to agents or publish guidance to authorized graph networks
-<a id="__codelineno-74-2" name="__codelineno-74-2" href="#__codelineno-74-2"></a>
-<a id="__codelineno-74-3" name="__codelineno-74-3" href="#__codelineno-74-3"></a>Usage: zeroshot steer [OPTIONS] &lt;RUN_ID&gt; &lt;TEXT|--text-file &lt;FILE&gt;|--text-stdin&gt;
-<a id="__codelineno-74-4" name="__codelineno-74-4" href="#__codelineno-74-4"></a>
-<a id="__codelineno-74-5" name="__codelineno-74-5" href="#__codelineno-74-5"></a>Arguments:
-<a id="__codelineno-74-6" name="__codelineno-74-6" href="#__codelineno-74-6"></a>  &lt;RUN_ID&gt;
-<a id="__codelineno-74-7" name="__codelineno-74-7" href="#__codelineno-74-7"></a>          Public run ID
-<a id="__codelineno-74-8" name="__codelineno-74-8" href="#__codelineno-74-8"></a>
-<a id="__codelineno-74-9" name="__codelineno-74-9" href="#__codelineno-74-9"></a>  [TEXT]
-<a id="__codelineno-74-10" name="__codelineno-74-10" href="#__codelineno-74-10"></a>          Direction, as given. Do not put secrets in a steer
-<a id="__codelineno-74-11" name="__codelineno-74-11" href="#__codelineno-74-11"></a>
-<a id="__codelineno-74-12" name="__codelineno-74-12" href="#__codelineno-74-12"></a>Options:
-<a id="__codelineno-74-13" name="__codelineno-74-13" href="#__codelineno-74-13"></a>      --part &lt;PART_ID&gt;
-<a id="__codelineno-74-14" name="__codelineno-74-14" href="#__codelineno-74-14"></a>          Select the exact run part for inspection, or the expected current part for a control
-<a id="__codelineno-74-15" name="__codelineno-74-15" href="#__codelineno-74-15"></a>
-<a id="__codelineno-74-16" name="__codelineno-74-16" href="#__codelineno-74-16"></a>      --target &lt;NAME&gt;
-<a id="__codelineno-74-17" name="__codelineno-74-17" href="#__codelineno-74-17"></a>          Use this named target. If omitted, use the local controller
-<a id="__codelineno-74-18" name="__codelineno-74-18" href="#__codelineno-74-18"></a>
-<a id="__codelineno-74-19" name="__codelineno-74-19" href="#__codelineno-74-19"></a>      --text-file &lt;FILE&gt;
-<a id="__codelineno-74-20" name="__codelineno-74-20" href="#__codelineno-74-20"></a>          Read UTF-8 direction from this file
-<a id="__codelineno-74-21" name="__codelineno-74-21" href="#__codelineno-74-21"></a>
-<a id="__codelineno-74-22" name="__codelineno-74-22" href="#__codelineno-74-22"></a>      --text-stdin
-<a id="__codelineno-74-23" name="__codelineno-74-23" href="#__codelineno-74-23"></a>          Read UTF-8 direction from standard input
-<a id="__codelineno-74-24" name="__codelineno-74-24" href="#__codelineno-74-24"></a>
-<a id="__codelineno-74-25" name="__codelineno-74-25" href="#__codelineno-74-25"></a>      --node &lt;NAME&gt;
-<a id="__codelineno-74-26" name="__codelineno-74-26" href="#__codelineno-74-26"></a>          Direct human guidance to this exact agent node name, including future instances
-<a id="__codelineno-74-27" name="__codelineno-74-27" href="#__codelineno-74-27"></a>
-<a id="__codelineno-74-28" name="__codelineno-74-28" href="#__codelineno-74-28"></a>      --network &lt;NAME&gt;
-<a id="__codelineno-74-29" name="__codelineno-74-29" href="#__codelineno-74-29"></a>          Broadcast to this authorized graph-local network; repeat for several networks
-<a id="__codelineno-74-30" name="__codelineno-74-30" href="#__codelineno-74-30"></a>
-<a id="__codelineno-74-31" name="__codelineno-74-31" href="#__codelineno-74-31"></a>      --mode &lt;MODE&gt;
-<a id="__codelineno-74-32" name="__codelineno-74-32" href="#__codelineno-74-32"></a>          Once per recipient node instance, or standing across fresh conversations. Defaults to once for network messages and standing for human direction
-<a id="__codelineno-74-33" name="__codelineno-74-33" href="#__codelineno-74-33"></a>
-<a id="__codelineno-74-34" name="__codelineno-74-34" href="#__codelineno-74-34"></a>          [possible values: once, standing]
-<a id="__codelineno-74-35" name="__codelineno-74-35" href="#__codelineno-74-35"></a>
-<a id="__codelineno-74-36" name="__codelineno-74-36" href="#__codelineno-74-36"></a>  -h, --help
-<a id="__codelineno-74-37" name="__codelineno-74-37" href="#__codelineno-74-37"></a>          Print help
+<div class="highlight"><pre><span></span><code><a id="__codelineno-75-1" name="__codelineno-75-1" href="#__codelineno-75-1"></a>Send direction to agents or publish guidance to authorized graph networks
+<a id="__codelineno-75-2" name="__codelineno-75-2" href="#__codelineno-75-2"></a>
+<a id="__codelineno-75-3" name="__codelineno-75-3" href="#__codelineno-75-3"></a>Usage: zeroshot steer [OPTIONS] &lt;RUN_ID&gt; &lt;TEXT|--text-file &lt;FILE&gt;|--text-stdin&gt;
+<a id="__codelineno-75-4" name="__codelineno-75-4" href="#__codelineno-75-4"></a>
+<a id="__codelineno-75-5" name="__codelineno-75-5" href="#__codelineno-75-5"></a>Arguments:
+<a id="__codelineno-75-6" name="__codelineno-75-6" href="#__codelineno-75-6"></a>  &lt;RUN_ID&gt;
+<a id="__codelineno-75-7" name="__codelineno-75-7" href="#__codelineno-75-7"></a>          Public run ID
+<a id="__codelineno-75-8" name="__codelineno-75-8" href="#__codelineno-75-8"></a>
+<a id="__codelineno-75-9" name="__codelineno-75-9" href="#__codelineno-75-9"></a>  [TEXT]
+<a id="__codelineno-75-10" name="__codelineno-75-10" href="#__codelineno-75-10"></a>          Direction, as given. Do not put secrets in a steer
+<a id="__codelineno-75-11" name="__codelineno-75-11" href="#__codelineno-75-11"></a>
+<a id="__codelineno-75-12" name="__codelineno-75-12" href="#__codelineno-75-12"></a>Options:
+<a id="__codelineno-75-13" name="__codelineno-75-13" href="#__codelineno-75-13"></a>      --part &lt;PART_ID&gt;
+<a id="__codelineno-75-14" name="__codelineno-75-14" href="#__codelineno-75-14"></a>          Select the exact run part for inspection, or the expected current part for a control
+<a id="__codelineno-75-15" name="__codelineno-75-15" href="#__codelineno-75-15"></a>
+<a id="__codelineno-75-16" name="__codelineno-75-16" href="#__codelineno-75-16"></a>      --target &lt;NAME&gt;
+<a id="__codelineno-75-17" name="__codelineno-75-17" href="#__codelineno-75-17"></a>          Use this named target. If omitted, use the local controller
+<a id="__codelineno-75-18" name="__codelineno-75-18" href="#__codelineno-75-18"></a>
+<a id="__codelineno-75-19" name="__codelineno-75-19" href="#__codelineno-75-19"></a>      --text-file &lt;FILE&gt;
+<a id="__codelineno-75-20" name="__codelineno-75-20" href="#__codelineno-75-20"></a>          Read UTF-8 direction from this file
+<a id="__codelineno-75-21" name="__codelineno-75-21" href="#__codelineno-75-21"></a>
+<a id="__codelineno-75-22" name="__codelineno-75-22" href="#__codelineno-75-22"></a>      --text-stdin
+<a id="__codelineno-75-23" name="__codelineno-75-23" href="#__codelineno-75-23"></a>          Read UTF-8 direction from standard input
+<a id="__codelineno-75-24" name="__codelineno-75-24" href="#__codelineno-75-24"></a>
+<a id="__codelineno-75-25" name="__codelineno-75-25" href="#__codelineno-75-25"></a>      --node &lt;NAME&gt;
+<a id="__codelineno-75-26" name="__codelineno-75-26" href="#__codelineno-75-26"></a>          Direct human guidance to this exact agent node name, including future instances
+<a id="__codelineno-75-27" name="__codelineno-75-27" href="#__codelineno-75-27"></a>
+<a id="__codelineno-75-28" name="__codelineno-75-28" href="#__codelineno-75-28"></a>      --network &lt;NAME&gt;
+<a id="__codelineno-75-29" name="__codelineno-75-29" href="#__codelineno-75-29"></a>          Broadcast to this authorized graph-local network; repeat for several networks
+<a id="__codelineno-75-30" name="__codelineno-75-30" href="#__codelineno-75-30"></a>
+<a id="__codelineno-75-31" name="__codelineno-75-31" href="#__codelineno-75-31"></a>      --mode &lt;MODE&gt;
+<a id="__codelineno-75-32" name="__codelineno-75-32" href="#__codelineno-75-32"></a>          Once per recipient node instance, or standing across fresh conversations. Defaults to once for network messages and standing for human direction
+<a id="__codelineno-75-33" name="__codelineno-75-33" href="#__codelineno-75-33"></a>
+<a id="__codelineno-75-34" name="__codelineno-75-34" href="#__codelineno-75-34"></a>          [possible values: once, standing]
+<a id="__codelineno-75-35" name="__codelineno-75-35" href="#__codelineno-75-35"></a>
+<a id="__codelineno-75-36" name="__codelineno-75-36" href="#__codelineno-75-36"></a>  -h, --help
+<a id="__codelineno-75-37" name="__codelineno-75-37" href="#__codelineno-75-37"></a>          Print help
 </code></pre></div>
 <h3 id="zeroshot-answer"><code>zeroshot answer</code><a class="headerlink" href="#zeroshot-answer" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-75-1" name="__codelineno-75-1" href="#__codelineno-75-1"></a>Answer a suspended request from a JSON file and start its successor.
-<a id="__codelineno-75-2" name="__codelineno-75-2" href="#__codelineno-75-2"></a>
-<a id="__codelineno-75-3" name="__codelineno-75-3" href="#__codelineno-75-3"></a>The file contains signals and output matching the request's declared shape. At or after the deadline, the command starts the timeout successor and exits 1 naming it. The retained workspace is used as it is; earlier nodes and agent sessions do not restart.
-<a id="__codelineno-75-4" name="__codelineno-75-4" href="#__codelineno-75-4"></a>
-<a id="__codelineno-75-5" name="__codelineno-75-5" href="#__codelineno-75-5"></a>Usage: zeroshot answer [OPTIONS] --input &lt;FILE&gt; &lt;RUN_ID&gt;
-<a id="__codelineno-75-6" name="__codelineno-75-6" href="#__codelineno-75-6"></a>
-<a id="__codelineno-75-7" name="__codelineno-75-7" href="#__codelineno-75-7"></a>Arguments:
-<a id="__codelineno-75-8" name="__codelineno-75-8" href="#__codelineno-75-8"></a>  &lt;RUN_ID&gt;
-<a id="__codelineno-75-9" name="__codelineno-75-9" href="#__codelineno-75-9"></a>          Public run ID
-<a id="__codelineno-75-10" name="__codelineno-75-10" href="#__codelineno-75-10"></a>
-<a id="__codelineno-75-11" name="__codelineno-75-11" href="#__codelineno-75-11"></a>Options:
-<a id="__codelineno-75-12" name="__codelineno-75-12" href="#__codelineno-75-12"></a>      --request-id &lt;ID&gt;
-<a id="__codelineno-75-13" name="__codelineno-75-13" href="#__codelineno-75-13"></a>          Select a pending request by its inbox or vector ID. Required on hosted recovery v2
-<a id="__codelineno-75-14" name="__codelineno-75-14" href="#__codelineno-75-14"></a>
-<a id="__codelineno-75-15" name="__codelineno-75-15" href="#__codelineno-75-15"></a>      --part &lt;PART_ID&gt;
-<a id="__codelineno-75-16" name="__codelineno-75-16" href="#__codelineno-75-16"></a>          Select the exact run part for inspection, or the expected current part for a control
-<a id="__codelineno-75-17" name="__codelineno-75-17" href="#__codelineno-75-17"></a>
-<a id="__codelineno-75-18" name="__codelineno-75-18" href="#__codelineno-75-18"></a>      --target &lt;NAME&gt;
-<a id="__codelineno-75-19" name="__codelineno-75-19" href="#__codelineno-75-19"></a>          Use this named target. If omitted, use the local controller
-<a id="__codelineno-75-20" name="__codelineno-75-20" href="#__codelineno-75-20"></a>
-<a id="__codelineno-75-21" name="__codelineno-75-21" href="#__codelineno-75-21"></a>      --controller &lt;MODE&gt;
-<a id="__codelineno-75-22" name="__codelineno-75-22" href="#__codelineno-75-22"></a>          Local controller launch policy (default: detached). On Windows, contained keeps caller Job policy; host closure promises neither termination nor survival. Use force-stop for explicit cleanup. Linux/macOS retain their usual launch behavior. Independent of --detach observation
-<a id="__codelineno-75-23" name="__codelineno-75-23" href="#__codelineno-75-23"></a>
-<a id="__codelineno-75-24" name="__codelineno-75-24" href="#__codelineno-75-24"></a>          [possible values: detached, contained]
-<a id="__codelineno-75-25" name="__codelineno-75-25" href="#__codelineno-75-25"></a>
-<a id="__codelineno-75-26" name="__codelineno-75-26" href="#__codelineno-75-26"></a>      --input &lt;FILE&gt;
-<a id="__codelineno-75-27" name="__codelineno-75-27" href="#__codelineno-75-27"></a>          JSON answer file, containing signals and output. No standard-input form
-<a id="__codelineno-75-28" name="__codelineno-75-28" href="#__codelineno-75-28"></a>
-<a id="__codelineno-75-29" name="__codelineno-75-29" href="#__codelineno-75-29"></a>      --forward-gh-token
-<a id="__codelineno-75-30" name="__codelineno-75-30" href="#__codelineno-75-30"></a>          Forward GH_TOKEN with a named-target continuation
-<a id="__codelineno-75-31" name="__codelineno-75-31" href="#__codelineno-75-31"></a>
-<a id="__codelineno-75-32" name="__codelineno-75-32" href="#__codelineno-75-32"></a>  -h, --help
-<a id="__codelineno-75-33" name="__codelineno-75-33" href="#__codelineno-75-33"></a>          Print help (see a summary with '-h')
+<div class="highlight"><pre><span></span><code><a id="__codelineno-76-1" name="__codelineno-76-1" href="#__codelineno-76-1"></a>Answer a suspended request from a JSON file and start its successor.
+<a id="__codelineno-76-2" name="__codelineno-76-2" href="#__codelineno-76-2"></a>
+<a id="__codelineno-76-3" name="__codelineno-76-3" href="#__codelineno-76-3"></a>The file contains signals and output matching the request's declared shape. At or after the deadline, the command starts the timeout successor and exits 1 naming it. The retained workspace is used as it is; earlier nodes and agent sessions do not restart.
+<a id="__codelineno-76-4" name="__codelineno-76-4" href="#__codelineno-76-4"></a>
+<a id="__codelineno-76-5" name="__codelineno-76-5" href="#__codelineno-76-5"></a>Usage: zeroshot answer [OPTIONS] --input &lt;FILE&gt; &lt;RUN_ID&gt;
+<a id="__codelineno-76-6" name="__codelineno-76-6" href="#__codelineno-76-6"></a>
+<a id="__codelineno-76-7" name="__codelineno-76-7" href="#__codelineno-76-7"></a>Arguments:
+<a id="__codelineno-76-8" name="__codelineno-76-8" href="#__codelineno-76-8"></a>  &lt;RUN_ID&gt;
+<a id="__codelineno-76-9" name="__codelineno-76-9" href="#__codelineno-76-9"></a>          Public run ID
+<a id="__codelineno-76-10" name="__codelineno-76-10" href="#__codelineno-76-10"></a>
+<a id="__codelineno-76-11" name="__codelineno-76-11" href="#__codelineno-76-11"></a>Options:
+<a id="__codelineno-76-12" name="__codelineno-76-12" href="#__codelineno-76-12"></a>      --request-id &lt;ID&gt;
+<a id="__codelineno-76-13" name="__codelineno-76-13" href="#__codelineno-76-13"></a>          Select a pending request by its inbox or vector ID. Required on hosted recovery v2
+<a id="__codelineno-76-14" name="__codelineno-76-14" href="#__codelineno-76-14"></a>
+<a id="__codelineno-76-15" name="__codelineno-76-15" href="#__codelineno-76-15"></a>      --part &lt;PART_ID&gt;
+<a id="__codelineno-76-16" name="__codelineno-76-16" href="#__codelineno-76-16"></a>          Select the exact run part for inspection, or the expected current part for a control
+<a id="__codelineno-76-17" name="__codelineno-76-17" href="#__codelineno-76-17"></a>
+<a id="__codelineno-76-18" name="__codelineno-76-18" href="#__codelineno-76-18"></a>      --target &lt;NAME&gt;
+<a id="__codelineno-76-19" name="__codelineno-76-19" href="#__codelineno-76-19"></a>          Use this named target. If omitted, use the local controller
+<a id="__codelineno-76-20" name="__codelineno-76-20" href="#__codelineno-76-20"></a>
+<a id="__codelineno-76-21" name="__codelineno-76-21" href="#__codelineno-76-21"></a>      --controller &lt;MODE&gt;
+<a id="__codelineno-76-22" name="__codelineno-76-22" href="#__codelineno-76-22"></a>          Local controller launch policy (default: detached). On Windows, contained keeps caller Job policy; host closure promises neither termination nor survival. Use force-stop for explicit cleanup. Linux/macOS retain their usual launch behavior. Independent of --detach observation
+<a id="__codelineno-76-23" name="__codelineno-76-23" href="#__codelineno-76-23"></a>
+<a id="__codelineno-76-24" name="__codelineno-76-24" href="#__codelineno-76-24"></a>          [possible values: detached, contained]
+<a id="__codelineno-76-25" name="__codelineno-76-25" href="#__codelineno-76-25"></a>
+<a id="__codelineno-76-26" name="__codelineno-76-26" href="#__codelineno-76-26"></a>      --input &lt;FILE&gt;
+<a id="__codelineno-76-27" name="__codelineno-76-27" href="#__codelineno-76-27"></a>          JSON answer file, containing signals and output. No standard-input form
+<a id="__codelineno-76-28" name="__codelineno-76-28" href="#__codelineno-76-28"></a>
+<a id="__codelineno-76-29" name="__codelineno-76-29" href="#__codelineno-76-29"></a>      --forward-gh-token
+<a id="__codelineno-76-30" name="__codelineno-76-30" href="#__codelineno-76-30"></a>          Forward GH_TOKEN with a named-target continuation
+<a id="__codelineno-76-31" name="__codelineno-76-31" href="#__codelineno-76-31"></a>
+<a id="__codelineno-76-32" name="__codelineno-76-32" href="#__codelineno-76-32"></a>  -h, --help
+<a id="__codelineno-76-33" name="__codelineno-76-33" href="#__codelineno-76-33"></a>          Print help (see a summary with '-h')
 </code></pre></div>
 <h3 id="zeroshot-inbox"><code>zeroshot inbox</code><a class="headerlink" href="#zeroshot-inbox" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-76-1" name="__codelineno-76-1" href="#__codelineno-76-1"></a>Read pending requests or show the request made by one run. Reads never apply expiry
-<a id="__codelineno-76-2" name="__codelineno-76-2" href="#__codelineno-76-2"></a>
-<a id="__codelineno-76-3" name="__codelineno-76-3" href="#__codelineno-76-3"></a>Usage: zeroshot inbox &lt;COMMAND&gt;
-<a id="__codelineno-76-4" name="__codelineno-76-4" href="#__codelineno-76-4"></a>
-<a id="__codelineno-76-5" name="__codelineno-76-5" href="#__codelineno-76-5"></a>Commands:
-<a id="__codelineno-76-6" name="__codelineno-76-6" href="#__codelineno-76-6"></a>  list  List one JSON page in run ID order. Expired requests remain until continued or stopped
-<a id="__codelineno-76-7" name="__codelineno-76-7" href="#__codelineno-76-7"></a>  show  Show this run's own request, shape, deadline, state and successor
-<a id="__codelineno-76-8" name="__codelineno-76-8" href="#__codelineno-76-8"></a>  help  Print this message or the help of the given subcommand(s)
-<a id="__codelineno-76-9" name="__codelineno-76-9" href="#__codelineno-76-9"></a>
-<a id="__codelineno-76-10" name="__codelineno-76-10" href="#__codelineno-76-10"></a>Options:
-<a id="__codelineno-76-11" name="__codelineno-76-11" href="#__codelineno-76-11"></a>  -h, --help
-<a id="__codelineno-76-12" name="__codelineno-76-12" href="#__codelineno-76-12"></a>          Print help
+<div class="highlight"><pre><span></span><code><a id="__codelineno-77-1" name="__codelineno-77-1" href="#__codelineno-77-1"></a>Read pending requests or show the request made by one run. Reads never apply expiry
+<a id="__codelineno-77-2" name="__codelineno-77-2" href="#__codelineno-77-2"></a>
+<a id="__codelineno-77-3" name="__codelineno-77-3" href="#__codelineno-77-3"></a>Usage: zeroshot inbox &lt;COMMAND&gt;
+<a id="__codelineno-77-4" name="__codelineno-77-4" href="#__codelineno-77-4"></a>
+<a id="__codelineno-77-5" name="__codelineno-77-5" href="#__codelineno-77-5"></a>Commands:
+<a id="__codelineno-77-6" name="__codelineno-77-6" href="#__codelineno-77-6"></a>  list  List one JSON page in run ID order. Expired requests remain until continued or stopped
+<a id="__codelineno-77-7" name="__codelineno-77-7" href="#__codelineno-77-7"></a>  show  Show this run's own request, shape, deadline, state and successor
+<a id="__codelineno-77-8" name="__codelineno-77-8" href="#__codelineno-77-8"></a>  help  Print this message or the help of the given subcommand(s)
+<a id="__codelineno-77-9" name="__codelineno-77-9" href="#__codelineno-77-9"></a>
+<a id="__codelineno-77-10" name="__codelineno-77-10" href="#__codelineno-77-10"></a>Options:
+<a id="__codelineno-77-11" name="__codelineno-77-11" href="#__codelineno-77-11"></a>  -h, --help
+<a id="__codelineno-77-12" name="__codelineno-77-12" href="#__codelineno-77-12"></a>          Print help
 </code></pre></div>
 <h4 id="zeroshot-inbox-list"><code>zeroshot inbox list</code><a class="headerlink" href="#zeroshot-inbox-list" title="Permanent link">&para;</a></h4>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-77-1" name="__codelineno-77-1" href="#__codelineno-77-1"></a>List one JSON page in run ID order. Expired requests remain until continued or stopped
-<a id="__codelineno-77-2" name="__codelineno-77-2" href="#__codelineno-77-2"></a>
-<a id="__codelineno-77-3" name="__codelineno-77-3" href="#__codelineno-77-3"></a>Usage: zeroshot inbox list [OPTIONS]
-<a id="__codelineno-77-4" name="__codelineno-77-4" href="#__codelineno-77-4"></a>
-<a id="__codelineno-77-5" name="__codelineno-77-5" href="#__codelineno-77-5"></a>Options:
-<a id="__codelineno-77-6" name="__codelineno-77-6" href="#__codelineno-77-6"></a>      --target &lt;NAME&gt;
-<a id="__codelineno-77-7" name="__codelineno-77-7" href="#__codelineno-77-7"></a>          Use this named target. If omitted, use the local controller
-<a id="__codelineno-77-8" name="__codelineno-77-8" href="#__codelineno-77-8"></a>
-<a id="__codelineno-77-9" name="__codelineno-77-9" href="#__codelineno-77-9"></a>      --after &lt;RUN_ID&gt;
-<a id="__codelineno-77-10" name="__codelineno-77-10" href="#__codelineno-77-10"></a>
-<a id="__codelineno-77-11" name="__codelineno-77-11" href="#__codelineno-77-11"></a>
-<a id="__codelineno-77-12" name="__codelineno-77-12" href="#__codelineno-77-12"></a>      --limit &lt;COUNT&gt;
-<a id="__codelineno-77-13" name="__codelineno-77-13" href="#__codelineno-77-13"></a>
-<a id="__codelineno-77-14" name="__codelineno-77-14" href="#__codelineno-77-14"></a>
-<a id="__codelineno-77-15" name="__codelineno-77-15" href="#__codelineno-77-15"></a>  -h, --help
-<a id="__codelineno-77-16" name="__codelineno-77-16" href="#__codelineno-77-16"></a>          Print help
+<div class="highlight"><pre><span></span><code><a id="__codelineno-78-1" name="__codelineno-78-1" href="#__codelineno-78-1"></a>List one JSON page in run ID order. Expired requests remain until continued or stopped
+<a id="__codelineno-78-2" name="__codelineno-78-2" href="#__codelineno-78-2"></a>
+<a id="__codelineno-78-3" name="__codelineno-78-3" href="#__codelineno-78-3"></a>Usage: zeroshot inbox list [OPTIONS]
+<a id="__codelineno-78-4" name="__codelineno-78-4" href="#__codelineno-78-4"></a>
+<a id="__codelineno-78-5" name="__codelineno-78-5" href="#__codelineno-78-5"></a>Options:
+<a id="__codelineno-78-6" name="__codelineno-78-6" href="#__codelineno-78-6"></a>      --target &lt;NAME&gt;
+<a id="__codelineno-78-7" name="__codelineno-78-7" href="#__codelineno-78-7"></a>          Use this named target. If omitted, use the local controller
+<a id="__codelineno-78-8" name="__codelineno-78-8" href="#__codelineno-78-8"></a>
+<a id="__codelineno-78-9" name="__codelineno-78-9" href="#__codelineno-78-9"></a>      --after &lt;RUN_ID&gt;
+<a id="__codelineno-78-10" name="__codelineno-78-10" href="#__codelineno-78-10"></a>
+<a id="__codelineno-78-11" name="__codelineno-78-11" href="#__codelineno-78-11"></a>
+<a id="__codelineno-78-12" name="__codelineno-78-12" href="#__codelineno-78-12"></a>      --limit &lt;COUNT&gt;
+<a id="__codelineno-78-13" name="__codelineno-78-13" href="#__codelineno-78-13"></a>
+<a id="__codelineno-78-14" name="__codelineno-78-14" href="#__codelineno-78-14"></a>
+<a id="__codelineno-78-15" name="__codelineno-78-15" href="#__codelineno-78-15"></a>  -h, --help
+<a id="__codelineno-78-16" name="__codelineno-78-16" href="#__codelineno-78-16"></a>          Print help
 </code></pre></div>
 <h4 id="zeroshot-inbox-show"><code>zeroshot inbox show</code><a class="headerlink" href="#zeroshot-inbox-show" title="Permanent link">&para;</a></h4>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-78-1" name="__codelineno-78-1" href="#__codelineno-78-1"></a>Show this run's own request, shape, deadline, state and successor
-<a id="__codelineno-78-2" name="__codelineno-78-2" href="#__codelineno-78-2"></a>
-<a id="__codelineno-78-3" name="__codelineno-78-3" href="#__codelineno-78-3"></a>Usage: zeroshot inbox show [OPTIONS] &lt;RUN_ID&gt;
-<a id="__codelineno-78-4" name="__codelineno-78-4" href="#__codelineno-78-4"></a>
-<a id="__codelineno-78-5" name="__codelineno-78-5" href="#__codelineno-78-5"></a>Arguments:
-<a id="__codelineno-78-6" name="__codelineno-78-6" href="#__codelineno-78-6"></a>  &lt;RUN_ID&gt;
-<a id="__codelineno-78-7" name="__codelineno-78-7" href="#__codelineno-78-7"></a>          Public run ID
-<a id="__codelineno-78-8" name="__codelineno-78-8" href="#__codelineno-78-8"></a>
-<a id="__codelineno-78-9" name="__codelineno-78-9" href="#__codelineno-78-9"></a>Options:
-<a id="__codelineno-78-10" name="__codelineno-78-10" href="#__codelineno-78-10"></a>      --part &lt;PART_ID&gt;
-<a id="__codelineno-78-11" name="__codelineno-78-11" href="#__codelineno-78-11"></a>          Select the exact run part for inspection, or the expected current part for a control
-<a id="__codelineno-78-12" name="__codelineno-78-12" href="#__codelineno-78-12"></a>
-<a id="__codelineno-78-13" name="__codelineno-78-13" href="#__codelineno-78-13"></a>      --target &lt;NAME&gt;
-<a id="__codelineno-78-14" name="__codelineno-78-14" href="#__codelineno-78-14"></a>          Use this named target. If omitted, use the local controller
-<a id="__codelineno-78-15" name="__codelineno-78-15" href="#__codelineno-78-15"></a>
-<a id="__codelineno-78-16" name="__codelineno-78-16" href="#__codelineno-78-16"></a>      --request-id &lt;ID&gt;
-<a id="__codelineno-78-17" name="__codelineno-78-17" href="#__codelineno-78-17"></a>          Read one request when several are open
-<a id="__codelineno-78-18" name="__codelineno-78-18" href="#__codelineno-78-18"></a>
-<a id="__codelineno-78-19" name="__codelineno-78-19" href="#__codelineno-78-19"></a>  -h, --help
-<a id="__codelineno-78-20" name="__codelineno-78-20" href="#__codelineno-78-20"></a>          Print help
+<div class="highlight"><pre><span></span><code><a id="__codelineno-79-1" name="__codelineno-79-1" href="#__codelineno-79-1"></a>Show this run's own request, shape, deadline, state and successor
+<a id="__codelineno-79-2" name="__codelineno-79-2" href="#__codelineno-79-2"></a>
+<a id="__codelineno-79-3" name="__codelineno-79-3" href="#__codelineno-79-3"></a>Usage: zeroshot inbox show [OPTIONS] &lt;RUN_ID&gt;
+<a id="__codelineno-79-4" name="__codelineno-79-4" href="#__codelineno-79-4"></a>
+<a id="__codelineno-79-5" name="__codelineno-79-5" href="#__codelineno-79-5"></a>Arguments:
+<a id="__codelineno-79-6" name="__codelineno-79-6" href="#__codelineno-79-6"></a>  &lt;RUN_ID&gt;
+<a id="__codelineno-79-7" name="__codelineno-79-7" href="#__codelineno-79-7"></a>          Public run ID
+<a id="__codelineno-79-8" name="__codelineno-79-8" href="#__codelineno-79-8"></a>
+<a id="__codelineno-79-9" name="__codelineno-79-9" href="#__codelineno-79-9"></a>Options:
+<a id="__codelineno-79-10" name="__codelineno-79-10" href="#__codelineno-79-10"></a>      --part &lt;PART_ID&gt;
+<a id="__codelineno-79-11" name="__codelineno-79-11" href="#__codelineno-79-11"></a>          Select the exact run part for inspection, or the expected current part for a control
+<a id="__codelineno-79-12" name="__codelineno-79-12" href="#__codelineno-79-12"></a>
+<a id="__codelineno-79-13" name="__codelineno-79-13" href="#__codelineno-79-13"></a>      --target &lt;NAME&gt;
+<a id="__codelineno-79-14" name="__codelineno-79-14" href="#__codelineno-79-14"></a>          Use this named target. If omitted, use the local controller
+<a id="__codelineno-79-15" name="__codelineno-79-15" href="#__codelineno-79-15"></a>
+<a id="__codelineno-79-16" name="__codelineno-79-16" href="#__codelineno-79-16"></a>      --request-id &lt;ID&gt;
+<a id="__codelineno-79-17" name="__codelineno-79-17" href="#__codelineno-79-17"></a>          Read one request when several are open
+<a id="__codelineno-79-18" name="__codelineno-79-18" href="#__codelineno-79-18"></a>
+<a id="__codelineno-79-19" name="__codelineno-79-19" href="#__codelineno-79-19"></a>  -h, --help
+<a id="__codelineno-79-20" name="__codelineno-79-20" href="#__codelineno-79-20"></a>          Print help
 </code></pre></div>
 <h4 id="zeroshot-inbox-help"><code>zeroshot inbox help</code><a class="headerlink" href="#zeroshot-inbox-help" title="Permanent link">&para;</a></h4>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-79-1" name="__codelineno-79-1" href="#__codelineno-79-1"></a>Print this message or the help of the given subcommand(s)
-<a id="__codelineno-79-2" name="__codelineno-79-2" href="#__codelineno-79-2"></a>
-<a id="__codelineno-79-3" name="__codelineno-79-3" href="#__codelineno-79-3"></a>Usage: zeroshot inbox help [COMMAND]
-<a id="__codelineno-79-4" name="__codelineno-79-4" href="#__codelineno-79-4"></a>
-<a id="__codelineno-79-5" name="__codelineno-79-5" href="#__codelineno-79-5"></a>Commands:
-<a id="__codelineno-79-6" name="__codelineno-79-6" href="#__codelineno-79-6"></a>  list  List one JSON page in run ID order. Expired requests remain until continued or stopped
-<a id="__codelineno-79-7" name="__codelineno-79-7" href="#__codelineno-79-7"></a>  show  Show this run's own request, shape, deadline, state and successor
-<a id="__codelineno-79-8" name="__codelineno-79-8" href="#__codelineno-79-8"></a>  help  Print this message or the help of the given subcommand(s)
+<div class="highlight"><pre><span></span><code><a id="__codelineno-80-1" name="__codelineno-80-1" href="#__codelineno-80-1"></a>Print this message or the help of the given subcommand(s)
+<a id="__codelineno-80-2" name="__codelineno-80-2" href="#__codelineno-80-2"></a>
+<a id="__codelineno-80-3" name="__codelineno-80-3" href="#__codelineno-80-3"></a>Usage: zeroshot inbox help [COMMAND]
+<a id="__codelineno-80-4" name="__codelineno-80-4" href="#__codelineno-80-4"></a>
+<a id="__codelineno-80-5" name="__codelineno-80-5" href="#__codelineno-80-5"></a>Commands:
+<a id="__codelineno-80-6" name="__codelineno-80-6" href="#__codelineno-80-6"></a>  list  List one JSON page in run ID order. Expired requests remain until continued or stopped
+<a id="__codelineno-80-7" name="__codelineno-80-7" href="#__codelineno-80-7"></a>  show  Show this run's own request, shape, deadline, state and successor
+<a id="__codelineno-80-8" name="__codelineno-80-8" href="#__codelineno-80-8"></a>  help  Print this message or the help of the given subcommand(s)
 </code></pre></div>
 <h3 id="zeroshot-vectors"><code>zeroshot vectors</code><a class="headerlink" href="#zeroshot-vectors" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-80-1" name="__codelineno-80-1" href="#__codelineno-80-1"></a>Read one page of the run vector record, or show an entry in full
-<a id="__codelineno-80-2" name="__codelineno-80-2" href="#__codelineno-80-2"></a>
-<a id="__codelineno-80-3" name="__codelineno-80-3" href="#__codelineno-80-3"></a>Usage: zeroshot vectors [OPTIONS] [RUN_ID]
-<a id="__codelineno-80-4" name="__codelineno-80-4" href="#__codelineno-80-4"></a>       zeroshot vectors &lt;COMMAND&gt;
-<a id="__codelineno-80-5" name="__codelineno-80-5" href="#__codelineno-80-5"></a>
-<a id="__codelineno-80-6" name="__codelineno-80-6" href="#__codelineno-80-6"></a>Commands:
-<a id="__codelineno-80-7" name="__codelineno-80-7" href="#__codelineno-80-7"></a>  show  Read one vector entry in full
-<a id="__codelineno-80-8" name="__codelineno-80-8" href="#__codelineno-80-8"></a>  help  Print this message or the help of the given subcommand(s)
-<a id="__codelineno-80-9" name="__codelineno-80-9" href="#__codelineno-80-9"></a>
-<a id="__codelineno-80-10" name="__codelineno-80-10" href="#__codelineno-80-10"></a>Arguments:
-<a id="__codelineno-80-11" name="__codelineno-80-11" href="#__codelineno-80-11"></a>  [RUN_ID]
-<a id="__codelineno-80-12" name="__codelineno-80-12" href="#__codelineno-80-12"></a>          Public run ID
-<a id="__codelineno-80-13" name="__codelineno-80-13" href="#__codelineno-80-13"></a>
-<a id="__codelineno-80-14" name="__codelineno-80-14" href="#__codelineno-80-14"></a>Options:
-<a id="__codelineno-80-15" name="__codelineno-80-15" href="#__codelineno-80-15"></a>      --part &lt;PART_ID&gt;
-<a id="__codelineno-80-16" name="__codelineno-80-16" href="#__codelineno-80-16"></a>          Select the exact run part for inspection, or the expected current part for a control
-<a id="__codelineno-80-17" name="__codelineno-80-17" href="#__codelineno-80-17"></a>
-<a id="__codelineno-80-18" name="__codelineno-80-18" href="#__codelineno-80-18"></a>      --target &lt;NAME&gt;
-<a id="__codelineno-80-19" name="__codelineno-80-19" href="#__codelineno-80-19"></a>          Use this named target. If omitted, use the local controller
-<a id="__codelineno-80-20" name="__codelineno-80-20" href="#__codelineno-80-20"></a>
-<a id="__codelineno-80-21" name="__codelineno-80-21" href="#__codelineno-80-21"></a>      --after &lt;ID&gt;
-<a id="__codelineno-80-22" name="__codelineno-80-22" href="#__codelineno-80-22"></a>          List entries strictly after this vector ID
-<a id="__codelineno-80-23" name="__codelineno-80-23" href="#__codelineno-80-23"></a>
-<a id="__codelineno-80-24" name="__codelineno-80-24" href="#__codelineno-80-24"></a>      --limit &lt;COUNT&gt;
-<a id="__codelineno-80-25" name="__codelineno-80-25" href="#__codelineno-80-25"></a>          Maximum entries to return, from 1 to 100. Defaults to 50
-<a id="__codelineno-80-26" name="__codelineno-80-26" href="#__codelineno-80-26"></a>
-<a id="__codelineno-80-27" name="__codelineno-80-27" href="#__codelineno-80-27"></a>  -h, --help
-<a id="__codelineno-80-28" name="__codelineno-80-28" href="#__codelineno-80-28"></a>          Print help
+<div class="highlight"><pre><span></span><code><a id="__codelineno-81-1" name="__codelineno-81-1" href="#__codelineno-81-1"></a>Read one page of the run vector record, or show an entry in full
+<a id="__codelineno-81-2" name="__codelineno-81-2" href="#__codelineno-81-2"></a>
+<a id="__codelineno-81-3" name="__codelineno-81-3" href="#__codelineno-81-3"></a>Usage: zeroshot vectors [OPTIONS] [RUN_ID]
+<a id="__codelineno-81-4" name="__codelineno-81-4" href="#__codelineno-81-4"></a>       zeroshot vectors &lt;COMMAND&gt;
+<a id="__codelineno-81-5" name="__codelineno-81-5" href="#__codelineno-81-5"></a>
+<a id="__codelineno-81-6" name="__codelineno-81-6" href="#__codelineno-81-6"></a>Commands:
+<a id="__codelineno-81-7" name="__codelineno-81-7" href="#__codelineno-81-7"></a>  show  Read one vector entry in full
+<a id="__codelineno-81-8" name="__codelineno-81-8" href="#__codelineno-81-8"></a>  help  Print this message or the help of the given subcommand(s)
+<a id="__codelineno-81-9" name="__codelineno-81-9" href="#__codelineno-81-9"></a>
+<a id="__codelineno-81-10" name="__codelineno-81-10" href="#__codelineno-81-10"></a>Arguments:
+<a id="__codelineno-81-11" name="__codelineno-81-11" href="#__codelineno-81-11"></a>  [RUN_ID]
+<a id="__codelineno-81-12" name="__codelineno-81-12" href="#__codelineno-81-12"></a>          Public run ID
+<a id="__codelineno-81-13" name="__codelineno-81-13" href="#__codelineno-81-13"></a>
+<a id="__codelineno-81-14" name="__codelineno-81-14" href="#__codelineno-81-14"></a>Options:
+<a id="__codelineno-81-15" name="__codelineno-81-15" href="#__codelineno-81-15"></a>      --part &lt;PART_ID&gt;
+<a id="__codelineno-81-16" name="__codelineno-81-16" href="#__codelineno-81-16"></a>          Select the exact run part for inspection, or the expected current part for a control
+<a id="__codelineno-81-17" name="__codelineno-81-17" href="#__codelineno-81-17"></a>
+<a id="__codelineno-81-18" name="__codelineno-81-18" href="#__codelineno-81-18"></a>      --target &lt;NAME&gt;
+<a id="__codelineno-81-19" name="__codelineno-81-19" href="#__codelineno-81-19"></a>          Use this named target. If omitted, use the local controller
+<a id="__codelineno-81-20" name="__codelineno-81-20" href="#__codelineno-81-20"></a>
+<a id="__codelineno-81-21" name="__codelineno-81-21" href="#__codelineno-81-21"></a>      --after &lt;ID&gt;
+<a id="__codelineno-81-22" name="__codelineno-81-22" href="#__codelineno-81-22"></a>          List entries strictly after this vector ID
+<a id="__codelineno-81-23" name="__codelineno-81-23" href="#__codelineno-81-23"></a>
+<a id="__codelineno-81-24" name="__codelineno-81-24" href="#__codelineno-81-24"></a>      --limit &lt;COUNT&gt;
+<a id="__codelineno-81-25" name="__codelineno-81-25" href="#__codelineno-81-25"></a>          Maximum entries to return, from 1 to 100. Defaults to 50
+<a id="__codelineno-81-26" name="__codelineno-81-26" href="#__codelineno-81-26"></a>
+<a id="__codelineno-81-27" name="__codelineno-81-27" href="#__codelineno-81-27"></a>  -h, --help
+<a id="__codelineno-81-28" name="__codelineno-81-28" href="#__codelineno-81-28"></a>          Print help
 </code></pre></div>
 <h4 id="zeroshot-vectors-show"><code>zeroshot vectors show</code><a class="headerlink" href="#zeroshot-vectors-show" title="Permanent link">&para;</a></h4>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-81-1" name="__codelineno-81-1" href="#__codelineno-81-1"></a>Read one vector entry in full
-<a id="__codelineno-81-2" name="__codelineno-81-2" href="#__codelineno-81-2"></a>
-<a id="__codelineno-81-3" name="__codelineno-81-3" href="#__codelineno-81-3"></a>Usage: zeroshot vectors show [OPTIONS] &lt;RUN_ID&gt; &lt;ID&gt;
-<a id="__codelineno-81-4" name="__codelineno-81-4" href="#__codelineno-81-4"></a>
-<a id="__codelineno-81-5" name="__codelineno-81-5" href="#__codelineno-81-5"></a>Arguments:
-<a id="__codelineno-81-6" name="__codelineno-81-6" href="#__codelineno-81-6"></a>  &lt;RUN_ID&gt;
-<a id="__codelineno-81-7" name="__codelineno-81-7" href="#__codelineno-81-7"></a>          Public run ID
-<a id="__codelineno-81-8" name="__codelineno-81-8" href="#__codelineno-81-8"></a>
-<a id="__codelineno-81-9" name="__codelineno-81-9" href="#__codelineno-81-9"></a>  &lt;ID&gt;
-<a id="__codelineno-81-10" name="__codelineno-81-10" href="#__codelineno-81-10"></a>          Opaque vector ID returned by vectors
-<a id="__codelineno-81-11" name="__codelineno-81-11" href="#__codelineno-81-11"></a>
-<a id="__codelineno-81-12" name="__codelineno-81-12" href="#__codelineno-81-12"></a>Options:
-<a id="__codelineno-81-13" name="__codelineno-81-13" href="#__codelineno-81-13"></a>      --part &lt;PART_ID&gt;
-<a id="__codelineno-81-14" name="__codelineno-81-14" href="#__codelineno-81-14"></a>          Select the exact run part for inspection, or the expected current part for a control
-<a id="__codelineno-81-15" name="__codelineno-81-15" href="#__codelineno-81-15"></a>
-<a id="__codelineno-81-16" name="__codelineno-81-16" href="#__codelineno-81-16"></a>      --target &lt;NAME&gt;
-<a id="__codelineno-81-17" name="__codelineno-81-17" href="#__codelineno-81-17"></a>          Use this named target. If omitted, use the local controller
-<a id="__codelineno-81-18" name="__codelineno-81-18" href="#__codelineno-81-18"></a>
-<a id="__codelineno-81-19" name="__codelineno-81-19" href="#__codelineno-81-19"></a>  -h, --help
-<a id="__codelineno-81-20" name="__codelineno-81-20" href="#__codelineno-81-20"></a>          Print help
+<div class="highlight"><pre><span></span><code><a id="__codelineno-82-1" name="__codelineno-82-1" href="#__codelineno-82-1"></a>Read one vector entry in full
+<a id="__codelineno-82-2" name="__codelineno-82-2" href="#__codelineno-82-2"></a>
+<a id="__codelineno-82-3" name="__codelineno-82-3" href="#__codelineno-82-3"></a>Usage: zeroshot vectors show [OPTIONS] &lt;RUN_ID&gt; &lt;ID&gt;
+<a id="__codelineno-82-4" name="__codelineno-82-4" href="#__codelineno-82-4"></a>
+<a id="__codelineno-82-5" name="__codelineno-82-5" href="#__codelineno-82-5"></a>Arguments:
+<a id="__codelineno-82-6" name="__codelineno-82-6" href="#__codelineno-82-6"></a>  &lt;RUN_ID&gt;
+<a id="__codelineno-82-7" name="__codelineno-82-7" href="#__codelineno-82-7"></a>          Public run ID
+<a id="__codelineno-82-8" name="__codelineno-82-8" href="#__codelineno-82-8"></a>
+<a id="__codelineno-82-9" name="__codelineno-82-9" href="#__codelineno-82-9"></a>  &lt;ID&gt;
+<a id="__codelineno-82-10" name="__codelineno-82-10" href="#__codelineno-82-10"></a>          Opaque vector ID returned by vectors
+<a id="__codelineno-82-11" name="__codelineno-82-11" href="#__codelineno-82-11"></a>
+<a id="__codelineno-82-12" name="__codelineno-82-12" href="#__codelineno-82-12"></a>Options:
+<a id="__codelineno-82-13" name="__codelineno-82-13" href="#__codelineno-82-13"></a>      --part &lt;PART_ID&gt;
+<a id="__codelineno-82-14" name="__codelineno-82-14" href="#__codelineno-82-14"></a>          Select the exact run part for inspection, or the expected current part for a control
+<a id="__codelineno-82-15" name="__codelineno-82-15" href="#__codelineno-82-15"></a>
+<a id="__codelineno-82-16" name="__codelineno-82-16" href="#__codelineno-82-16"></a>      --target &lt;NAME&gt;
+<a id="__codelineno-82-17" name="__codelineno-82-17" href="#__codelineno-82-17"></a>          Use this named target. If omitted, use the local controller
+<a id="__codelineno-82-18" name="__codelineno-82-18" href="#__codelineno-82-18"></a>
+<a id="__codelineno-82-19" name="__codelineno-82-19" href="#__codelineno-82-19"></a>  -h, --help
+<a id="__codelineno-82-20" name="__codelineno-82-20" href="#__codelineno-82-20"></a>          Print help
 </code></pre></div>
 <h4 id="zeroshot-vectors-help"><code>zeroshot vectors help</code><a class="headerlink" href="#zeroshot-vectors-help" title="Permanent link">&para;</a></h4>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-82-1" name="__codelineno-82-1" href="#__codelineno-82-1"></a>Print this message or the help of the given subcommand(s)
-<a id="__codelineno-82-2" name="__codelineno-82-2" href="#__codelineno-82-2"></a>
-<a id="__codelineno-82-3" name="__codelineno-82-3" href="#__codelineno-82-3"></a>Usage: zeroshot vectors help [COMMAND]
-<a id="__codelineno-82-4" name="__codelineno-82-4" href="#__codelineno-82-4"></a>
-<a id="__codelineno-82-5" name="__codelineno-82-5" href="#__codelineno-82-5"></a>Commands:
-<a id="__codelineno-82-6" name="__codelineno-82-6" href="#__codelineno-82-6"></a>  show  Read one vector entry in full
-<a id="__codelineno-82-7" name="__codelineno-82-7" href="#__codelineno-82-7"></a>  help  Print this message or the help of the given subcommand(s)
+<div class="highlight"><pre><span></span><code><a id="__codelineno-83-1" name="__codelineno-83-1" href="#__codelineno-83-1"></a>Print this message or the help of the given subcommand(s)
+<a id="__codelineno-83-2" name="__codelineno-83-2" href="#__codelineno-83-2"></a>
+<a id="__codelineno-83-3" name="__codelineno-83-3" href="#__codelineno-83-3"></a>Usage: zeroshot vectors help [COMMAND]
+<a id="__codelineno-83-4" name="__codelineno-83-4" href="#__codelineno-83-4"></a>
+<a id="__codelineno-83-5" name="__codelineno-83-5" href="#__codelineno-83-5"></a>Commands:
+<a id="__codelineno-83-6" name="__codelineno-83-6" href="#__codelineno-83-6"></a>  show  Read one vector entry in full
+<a id="__codelineno-83-7" name="__codelineno-83-7" href="#__codelineno-83-7"></a>  help  Print this message or the help of the given subcommand(s)
 </code></pre></div>
 <h3 id="zeroshot-resume"><code>zeroshot resume</code><a class="headerlink" href="#zeroshot-resume" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-83-1" name="__codelineno-83-1" href="#__codelineno-83-1"></a>Continue or rewind a run, keeping its public ID and current workspace.
-<a id="__codelineno-83-2" name="__codelineno-83-2" href="#__codelineno-83-2"></a>
-<a id="__codelineno-83-3" name="__codelineno-83-3" href="#__codelineno-83-3"></a>A failed run selects its newest surviving entry checkpoint by default. The selected node can run again. Use --from-checkpoint for an earlier surviving entry, or --restart to begin at the original graph entry, including after an answer, resume or rewind. A suspended run's ordinary continuation preserves completed work; waits continue once due and requests need an answer. List surviving entries with `zeroshot checkpoints RUN_ID`.
-<a id="__codelineno-83-4" name="__codelineno-83-4" href="#__codelineno-83-4"></a>
-<a id="__codelineno-83-5" name="__codelineno-83-5" href="#__codelineno-83-5"></a>Graph selection keeps the exact current workspace by default. Add --discard-workspace-changes to restore the selected checkpoint's files, or the original prepared files with --restart. Local restoration keeps attached HEAD, branch tips and Git configuration. In-place folders cannot restore snapshots. An interrupted file restore must finish before another run starts. Every part runs setup and startup again. Credentials resolve freshly.
-<a id="__codelineno-83-6" name="__codelineno-83-6" href="#__codelineno-83-6"></a>
-<a id="__codelineno-83-7" name="__codelineno-83-7" href="#__codelineno-83-7"></a>Named targets must advertise workspace preservation before a failed run's keep request can be submitted; continuing a suspended run needs no advertisement because it restores nothing. Unsupported choices fail before mutation. Hosted v2 recovery prints an operation key before writing; reuse --operation-key with identical arguments after a lost reply. The Python SDK requires a caller-retained operation_key. An explicit --part pins a mutation to its observed head. Failed canonical requests never fall back to another history or file selection.
-<a id="__codelineno-83-8" name="__codelineno-83-8" href="#__codelineno-83-8"></a>
-<a id="__codelineno-83-9" name="__codelineno-83-9" href="#__codelineno-83-9"></a>Checkpoint and suspended continuations restore supported node-instance conversations; unavailable conversations start new with a system log. Root restart starts new conversations. Services and Docker state are not restored. Run usage includes all work across recovery.
-<a id="__codelineno-83-10" name="__codelineno-83-10" href="#__codelineno-83-10"></a>
-<a id="__codelineno-83-11" name="__codelineno-83-11" href="#__codelineno-83-11"></a>Usage: zeroshot resume [OPTIONS] [RUN_ID]
-<a id="__codelineno-83-12" name="__codelineno-83-12" href="#__codelineno-83-12"></a>
-<a id="__codelineno-83-13" name="__codelineno-83-13" href="#__codelineno-83-13"></a>Arguments:
-<a id="__codelineno-83-14" name="__codelineno-83-14" href="#__codelineno-83-14"></a>  [RUN_ID]
-<a id="__codelineno-83-15" name="__codelineno-83-15" href="#__codelineno-83-15"></a>          Public run ID, or omit with --due
-<a id="__codelineno-83-16" name="__codelineno-83-16" href="#__codelineno-83-16"></a>
-<a id="__codelineno-83-17" name="__codelineno-83-17" href="#__codelineno-83-17"></a>Options:
-<a id="__codelineno-83-18" name="__codelineno-83-18" href="#__codelineno-83-18"></a>      --due
-<a id="__codelineno-83-19" name="__codelineno-83-19" href="#__codelineno-83-19"></a>          Continue all current suspended waits due at scan time, locally or on a direct target. Print one JSON action per attempt and a summary; exit 1 if any attempt fails
-<a id="__codelineno-83-20" name="__codelineno-83-20" href="#__codelineno-83-20"></a>
-<a id="__codelineno-83-21" name="__codelineno-83-21" href="#__codelineno-83-21"></a>      --part &lt;PART_ID&gt;
-<a id="__codelineno-83-22" name="__codelineno-83-22" href="#__codelineno-83-22"></a>          Expected current part for a single-run resume
-<a id="__codelineno-83-23" name="__codelineno-83-23" href="#__codelineno-83-23"></a>
-<a id="__codelineno-83-24" name="__codelineno-83-24" href="#__codelineno-83-24"></a>      --target &lt;NAME&gt;
-<a id="__codelineno-83-25" name="__codelineno-83-25" href="#__codelineno-83-25"></a>          Use this named target. If omitted, use local state
-<a id="__codelineno-83-26" name="__codelineno-83-26" href="#__codelineno-83-26"></a>
-<a id="__codelineno-83-27" name="__codelineno-83-27" href="#__codelineno-83-27"></a>      --operation-key &lt;KEY&gt;
-<a id="__codelineno-83-28" name="__codelineno-83-28" href="#__codelineno-83-28"></a>          Hosted v2 operation identity. Reuse it with the identical request after a lost response
-<a id="__codelineno-83-29" name="__codelineno-83-29" href="#__codelineno-83-29"></a>
-<a id="__codelineno-83-30" name="__codelineno-83-30" href="#__codelineno-83-30"></a>      --runtime-config &lt;FILE&gt;
-<a id="__codelineno-83-31" name="__codelineno-83-31" href="#__codelineno-83-31"></a>          Replace the saved runtime with this exact runtime plan
-<a id="__codelineno-83-32" name="__codelineno-83-32" href="#__codelineno-83-32"></a>
-<a id="__codelineno-83-33" name="__codelineno-83-33" href="#__codelineno-83-33"></a>      --uniform-runtime-config &lt;FILE&gt;
-<a id="__codelineno-83-34" name="__codelineno-83-34" href="#__codelineno-83-34"></a>          Apply this runtime configuration to the unchanged graph
-<a id="__codelineno-83-35" name="__codelineno-83-35" href="#__codelineno-83-35"></a>
-<a id="__codelineno-83-36" name="__codelineno-83-36" href="#__codelineno-83-36"></a>      --controller &lt;MODE&gt;
-<a id="__codelineno-83-37" name="__codelineno-83-37" href="#__codelineno-83-37"></a>          Local controller launch policy (default: detached). On Windows, contained keeps caller Job policy; host closure promises neither termination nor survival. Use force-stop for explicit cleanup. Linux/macOS retain their usual launch behavior. Independent of --detach observation
-<a id="__codelineno-83-38" name="__codelineno-83-38" href="#__codelineno-83-38"></a>
-<a id="__codelineno-83-39" name="__codelineno-83-39" href="#__codelineno-83-39"></a>          [possible values: detached, contained]
-<a id="__codelineno-83-40" name="__codelineno-83-40" href="#__codelineno-83-40"></a>
-<a id="__codelineno-83-41" name="__codelineno-83-41" href="#__codelineno-83-41"></a>      --from-checkpoint &lt;ID&gt;
-<a id="__codelineno-83-42" name="__codelineno-83-42" href="#__codelineno-83-42"></a>          Continue from this checkpoint's saved graph boundary, keeping current files unless discard is explicit
-<a id="__codelineno-83-43" name="__codelineno-83-43" href="#__codelineno-83-43"></a>
-<a id="__codelineno-83-44" name="__codelineno-83-44" href="#__codelineno-83-44"></a>      --restart
-<a id="__codelineno-83-45" name="__codelineno-83-45" href="#__codelineno-83-45"></a>          Begin at the original graph entry, keeping current files unless discard is explicit
-<a id="__codelineno-83-46" name="__codelineno-83-46" href="#__codelineno-83-46"></a>
-<a id="__codelineno-83-47" name="__codelineno-83-47" href="#__codelineno-83-47"></a>      --discard-workspace-changes
-<a id="__codelineno-83-48" name="__codelineno-83-48" href="#__codelineno-83-48"></a>          Restore selected checkpoint files, or original prepared files with --restart.
-<a id="__codelineno-83-49" name="__codelineno-83-49" href="#__codelineno-83-49"></a>
-<a id="__codelineno-83-50" name="__codelineno-83-50" href="#__codelineno-83-50"></a>          Omission keeps the exact current workspace. Local restoration replaces tracked, staged, untracked and ignored files and the index while keeping attached HEAD and branch tips.
-<a id="__codelineno-83-51" name="__codelineno-83-51" href="#__codelineno-83-51"></a>
-<a id="__codelineno-83-52" name="__codelineno-83-52" href="#__codelineno-83-52"></a>      --forward-gh-token
-<a id="__codelineno-83-53" name="__codelineno-83-53" href="#__codelineno-83-53"></a>          Send the GH_TOKEN from this shell with the resume.
-<a id="__codelineno-83-54" name="__codelineno-83-54" href="#__codelineno-83-54"></a>
-<a id="__codelineno-83-55" name="__codelineno-83-55" href="#__codelineno-83-55"></a>          Without this flag the target uses its own stored GitHub connection, and a GH_TOKEN in this shell is not sent. Fails when GH_TOKEN is unset.
-<a id="__codelineno-83-56" name="__codelineno-83-56" href="#__codelineno-83-56"></a>
-<a id="__codelineno-83-57" name="__codelineno-83-57" href="#__codelineno-83-57"></a>  -h, --help
-<a id="__codelineno-83-58" name="__codelineno-83-58" href="#__codelineno-83-58"></a>          Print help (see a summary with '-h')
+<div class="highlight"><pre><span></span><code><a id="__codelineno-84-1" name="__codelineno-84-1" href="#__codelineno-84-1"></a>Continue or rewind a run, keeping its public ID and current workspace.
+<a id="__codelineno-84-2" name="__codelineno-84-2" href="#__codelineno-84-2"></a>
+<a id="__codelineno-84-3" name="__codelineno-84-3" href="#__codelineno-84-3"></a>A failed run selects its newest surviving entry checkpoint by default. The selected node can run again. Use --from-checkpoint for an earlier surviving entry, or --restart to begin at the original graph entry, including after an answer, resume or rewind. A suspended run's ordinary continuation preserves completed work; waits continue once due and requests need an answer. List surviving entries with `zeroshot checkpoints RUN_ID`.
+<a id="__codelineno-84-4" name="__codelineno-84-4" href="#__codelineno-84-4"></a>
+<a id="__codelineno-84-5" name="__codelineno-84-5" href="#__codelineno-84-5"></a>Graph selection keeps the exact current workspace by default. Add --discard-workspace-changes to restore the selected checkpoint's files, or the original prepared files with --restart. Local restoration keeps attached HEAD, branch tips and Git configuration. In-place folders cannot restore snapshots. An interrupted file restore must finish before another run starts. Every part runs setup and startup again. Credentials resolve freshly.
+<a id="__codelineno-84-6" name="__codelineno-84-6" href="#__codelineno-84-6"></a>
+<a id="__codelineno-84-7" name="__codelineno-84-7" href="#__codelineno-84-7"></a>Named targets must advertise workspace preservation before a failed run's keep request can be submitted; continuing a suspended run needs no advertisement because it restores nothing. Unsupported choices fail before mutation. Hosted v2 recovery prints an operation key before writing; reuse --operation-key with identical arguments after a lost reply. The Python SDK requires a caller-retained operation_key. An explicit --part pins a mutation to its observed head. Failed canonical requests never fall back to another history or file selection.
+<a id="__codelineno-84-8" name="__codelineno-84-8" href="#__codelineno-84-8"></a>
+<a id="__codelineno-84-9" name="__codelineno-84-9" href="#__codelineno-84-9"></a>Checkpoint and suspended continuations restore supported node-instance conversations; unavailable conversations start new with a system log. Root restart starts new conversations. Services and Docker state are not restored. Run usage includes all work across recovery.
+<a id="__codelineno-84-10" name="__codelineno-84-10" href="#__codelineno-84-10"></a>
+<a id="__codelineno-84-11" name="__codelineno-84-11" href="#__codelineno-84-11"></a>Usage: zeroshot resume [OPTIONS] [RUN_ID]
+<a id="__codelineno-84-12" name="__codelineno-84-12" href="#__codelineno-84-12"></a>
+<a id="__codelineno-84-13" name="__codelineno-84-13" href="#__codelineno-84-13"></a>Arguments:
+<a id="__codelineno-84-14" name="__codelineno-84-14" href="#__codelineno-84-14"></a>  [RUN_ID]
+<a id="__codelineno-84-15" name="__codelineno-84-15" href="#__codelineno-84-15"></a>          Public run ID, or omit with --due
+<a id="__codelineno-84-16" name="__codelineno-84-16" href="#__codelineno-84-16"></a>
+<a id="__codelineno-84-17" name="__codelineno-84-17" href="#__codelineno-84-17"></a>Options:
+<a id="__codelineno-84-18" name="__codelineno-84-18" href="#__codelineno-84-18"></a>      --due
+<a id="__codelineno-84-19" name="__codelineno-84-19" href="#__codelineno-84-19"></a>          Continue all current suspended waits due at scan time, locally or on a direct target. Print one JSON action per attempt and a summary; exit 1 if any attempt fails
+<a id="__codelineno-84-20" name="__codelineno-84-20" href="#__codelineno-84-20"></a>
+<a id="__codelineno-84-21" name="__codelineno-84-21" href="#__codelineno-84-21"></a>      --part &lt;PART_ID&gt;
+<a id="__codelineno-84-22" name="__codelineno-84-22" href="#__codelineno-84-22"></a>          Expected current part for a single-run resume
+<a id="__codelineno-84-23" name="__codelineno-84-23" href="#__codelineno-84-23"></a>
+<a id="__codelineno-84-24" name="__codelineno-84-24" href="#__codelineno-84-24"></a>      --target &lt;NAME&gt;
+<a id="__codelineno-84-25" name="__codelineno-84-25" href="#__codelineno-84-25"></a>          Use this named target. If omitted, use local state
+<a id="__codelineno-84-26" name="__codelineno-84-26" href="#__codelineno-84-26"></a>
+<a id="__codelineno-84-27" name="__codelineno-84-27" href="#__codelineno-84-27"></a>      --operation-key &lt;KEY&gt;
+<a id="__codelineno-84-28" name="__codelineno-84-28" href="#__codelineno-84-28"></a>          Hosted v2 operation identity. Reuse it with the identical request after a lost response
+<a id="__codelineno-84-29" name="__codelineno-84-29" href="#__codelineno-84-29"></a>
+<a id="__codelineno-84-30" name="__codelineno-84-30" href="#__codelineno-84-30"></a>      --runtime-config &lt;FILE&gt;
+<a id="__codelineno-84-31" name="__codelineno-84-31" href="#__codelineno-84-31"></a>          Replace the saved runtime with this exact runtime plan
+<a id="__codelineno-84-32" name="__codelineno-84-32" href="#__codelineno-84-32"></a>
+<a id="__codelineno-84-33" name="__codelineno-84-33" href="#__codelineno-84-33"></a>      --uniform-runtime-config &lt;FILE&gt;
+<a id="__codelineno-84-34" name="__codelineno-84-34" href="#__codelineno-84-34"></a>          Apply this runtime configuration to the unchanged graph
+<a id="__codelineno-84-35" name="__codelineno-84-35" href="#__codelineno-84-35"></a>
+<a id="__codelineno-84-36" name="__codelineno-84-36" href="#__codelineno-84-36"></a>      --controller &lt;MODE&gt;
+<a id="__codelineno-84-37" name="__codelineno-84-37" href="#__codelineno-84-37"></a>          Local controller launch policy (default: detached). On Windows, contained keeps caller Job policy; host closure promises neither termination nor survival. Use force-stop for explicit cleanup. Linux/macOS retain their usual launch behavior. Independent of --detach observation
+<a id="__codelineno-84-38" name="__codelineno-84-38" href="#__codelineno-84-38"></a>
+<a id="__codelineno-84-39" name="__codelineno-84-39" href="#__codelineno-84-39"></a>          [possible values: detached, contained]
+<a id="__codelineno-84-40" name="__codelineno-84-40" href="#__codelineno-84-40"></a>
+<a id="__codelineno-84-41" name="__codelineno-84-41" href="#__codelineno-84-41"></a>      --from-checkpoint &lt;ID&gt;
+<a id="__codelineno-84-42" name="__codelineno-84-42" href="#__codelineno-84-42"></a>          Continue from this checkpoint's saved graph boundary, keeping current files unless discard is explicit
+<a id="__codelineno-84-43" name="__codelineno-84-43" href="#__codelineno-84-43"></a>
+<a id="__codelineno-84-44" name="__codelineno-84-44" href="#__codelineno-84-44"></a>      --restart
+<a id="__codelineno-84-45" name="__codelineno-84-45" href="#__codelineno-84-45"></a>          Begin at the original graph entry, keeping current files unless discard is explicit
+<a id="__codelineno-84-46" name="__codelineno-84-46" href="#__codelineno-84-46"></a>
+<a id="__codelineno-84-47" name="__codelineno-84-47" href="#__codelineno-84-47"></a>      --discard-workspace-changes
+<a id="__codelineno-84-48" name="__codelineno-84-48" href="#__codelineno-84-48"></a>          Restore selected checkpoint files, or original prepared files with --restart.
+<a id="__codelineno-84-49" name="__codelineno-84-49" href="#__codelineno-84-49"></a>
+<a id="__codelineno-84-50" name="__codelineno-84-50" href="#__codelineno-84-50"></a>          Omission keeps the exact current workspace. Local restoration replaces tracked, staged, untracked and ignored files and the index while keeping attached HEAD and branch tips.
+<a id="__codelineno-84-51" name="__codelineno-84-51" href="#__codelineno-84-51"></a>
+<a id="__codelineno-84-52" name="__codelineno-84-52" href="#__codelineno-84-52"></a>      --forward-gh-token
+<a id="__codelineno-84-53" name="__codelineno-84-53" href="#__codelineno-84-53"></a>          Send the GH_TOKEN from this shell with the resume.
+<a id="__codelineno-84-54" name="__codelineno-84-54" href="#__codelineno-84-54"></a>
+<a id="__codelineno-84-55" name="__codelineno-84-55" href="#__codelineno-84-55"></a>          Without this flag the target uses its own stored GitHub connection, and a GH_TOKEN in this shell is not sent. Fails when GH_TOKEN is unset.
+<a id="__codelineno-84-56" name="__codelineno-84-56" href="#__codelineno-84-56"></a>
+<a id="__codelineno-84-57" name="__codelineno-84-57" href="#__codelineno-84-57"></a>  -h, --help
+<a id="__codelineno-84-58" name="__codelineno-84-58" href="#__codelineno-84-58"></a>          Print help (see a summary with '-h')
 </code></pre></div>
 <h3 id="zeroshot-checkpoints"><code>zeroshot checkpoints</code><a class="headerlink" href="#zeroshot-checkpoints" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-84-1" name="__codelineno-84-1" href="#__codelineno-84-1"></a>List one page of a run's saved workspace checkpoints as JSON.
-<a id="__codelineno-84-2" name="__codelineno-84-2" href="#__codelineno-84-2"></a>
-<a id="__codelineno-84-3" name="__codelineno-84-3" href="#__codelineno-84-3"></a>Each entry holds the graph state and the workspace as saved before its named node or outer parallel/map group. Select its checkpointId with `zeroshot resume RUN_ID --from-checkpoint ID`. Graph selection keeps current files; add --discard-workspace-changes to restore files too. When nextAfter is present, pass it as --after to fetch the next page. Local reads exit 0 and include controller.state and controller.observedAt when an unfinished run's controller is unavailable, without changing recorded state.
-<a id="__codelineno-84-4" name="__codelineno-84-4" href="#__codelineno-84-4"></a>
-<a id="__codelineno-84-5" name="__codelineno-84-5" href="#__codelineno-84-5"></a>Usage: zeroshot checkpoints [OPTIONS] &lt;RUN_ID&gt;
-<a id="__codelineno-84-6" name="__codelineno-84-6" href="#__codelineno-84-6"></a>
-<a id="__codelineno-84-7" name="__codelineno-84-7" href="#__codelineno-84-7"></a>Arguments:
-<a id="__codelineno-84-8" name="__codelineno-84-8" href="#__codelineno-84-8"></a>  &lt;RUN_ID&gt;
-<a id="__codelineno-84-9" name="__codelineno-84-9" href="#__codelineno-84-9"></a>          Public run ID
-<a id="__codelineno-84-10" name="__codelineno-84-10" href="#__codelineno-84-10"></a>
-<a id="__codelineno-84-11" name="__codelineno-84-11" href="#__codelineno-84-11"></a>Options:
-<a id="__codelineno-84-12" name="__codelineno-84-12" href="#__codelineno-84-12"></a>      --part &lt;PART_ID&gt;
-<a id="__codelineno-84-13" name="__codelineno-84-13" href="#__codelineno-84-13"></a>          Select the exact run part for inspection, or the expected current part for a control
-<a id="__codelineno-84-14" name="__codelineno-84-14" href="#__codelineno-84-14"></a>
-<a id="__codelineno-84-15" name="__codelineno-84-15" href="#__codelineno-84-15"></a>      --target &lt;NAME&gt;
-<a id="__codelineno-84-16" name="__codelineno-84-16" href="#__codelineno-84-16"></a>          Use this named target. If omitted, use the local controller
-<a id="__codelineno-84-17" name="__codelineno-84-17" href="#__codelineno-84-17"></a>
-<a id="__codelineno-84-18" name="__codelineno-84-18" href="#__codelineno-84-18"></a>      --after &lt;ID&gt;
-<a id="__codelineno-84-19" name="__codelineno-84-19" href="#__codelineno-84-19"></a>          List checkpoints strictly after this checkpoint ID
-<a id="__codelineno-84-20" name="__codelineno-84-20" href="#__codelineno-84-20"></a>
-<a id="__codelineno-84-21" name="__codelineno-84-21" href="#__codelineno-84-21"></a>      --limit &lt;COUNT&gt;
-<a id="__codelineno-84-22" name="__codelineno-84-22" href="#__codelineno-84-22"></a>          Maximum checkpoints to return, from 1 to 100. Defaults to 50
-<a id="__codelineno-84-23" name="__codelineno-84-23" href="#__codelineno-84-23"></a>
-<a id="__codelineno-84-24" name="__codelineno-84-24" href="#__codelineno-84-24"></a>  -h, --help
-<a id="__codelineno-84-25" name="__codelineno-84-25" href="#__codelineno-84-25"></a>          Print help (see a summary with '-h')
-</code></pre></div>
-<h3 id="zeroshot-export-workspace"><code>zeroshot export-workspace</code><a class="headerlink" href="#zeroshot-export-workspace" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-85-1" name="__codelineno-85-1" href="#__codelineno-85-1"></a>Download a retained workspace or selected checkpoint as a tar archive.
+<div class="highlight"><pre><span></span><code><a id="__codelineno-85-1" name="__codelineno-85-1" href="#__codelineno-85-1"></a>List one page of a run's saved workspace checkpoints as JSON.
 <a id="__codelineno-85-2" name="__codelineno-85-2" href="#__codelineno-85-2"></a>
-<a id="__codelineno-85-3" name="__codelineno-85-3" href="#__codelineno-85-3"></a>Requires an advertised export capability on a named hosted target. The output must not exist, including symlinks. It is published privately only after the entire transfer succeeds. Ctrl-C cancels the download and removes its temporary file. Does not restart the run or extract files.
+<a id="__codelineno-85-3" name="__codelineno-85-3" href="#__codelineno-85-3"></a>Each entry holds the graph state and the workspace as saved before its named node or outer parallel/map group. Select its checkpointId with `zeroshot resume RUN_ID --from-checkpoint ID`. Graph selection keeps current files; add --discard-workspace-changes to restore files too. When nextAfter is present, pass it as --after to fetch the next page. Local reads exit 0 and include controller.state and controller.observedAt when an unfinished run's controller is unavailable, without changing recorded state.
 <a id="__codelineno-85-4" name="__codelineno-85-4" href="#__codelineno-85-4"></a>
-<a id="__codelineno-85-5" name="__codelineno-85-5" href="#__codelineno-85-5"></a>Usage: zeroshot export-workspace [OPTIONS] --target &lt;NAME&gt; --output &lt;PATH&gt; &lt;RUN_ID&gt;
+<a id="__codelineno-85-5" name="__codelineno-85-5" href="#__codelineno-85-5"></a>Usage: zeroshot checkpoints [OPTIONS] &lt;RUN_ID&gt;
 <a id="__codelineno-85-6" name="__codelineno-85-6" href="#__codelineno-85-6"></a>
 <a id="__codelineno-85-7" name="__codelineno-85-7" href="#__codelineno-85-7"></a>Arguments:
 <a id="__codelineno-85-8" name="__codelineno-85-8" href="#__codelineno-85-8"></a>  &lt;RUN_ID&gt;
 <a id="__codelineno-85-9" name="__codelineno-85-9" href="#__codelineno-85-9"></a>          Public run ID
 <a id="__codelineno-85-10" name="__codelineno-85-10" href="#__codelineno-85-10"></a>
 <a id="__codelineno-85-11" name="__codelineno-85-11" href="#__codelineno-85-11"></a>Options:
-<a id="__codelineno-85-12" name="__codelineno-85-12" href="#__codelineno-85-12"></a>      --target &lt;NAME&gt;
-<a id="__codelineno-85-13" name="__codelineno-85-13" href="#__codelineno-85-13"></a>          Named hosted target, using its existing login or ZEROSHOT_API_KEY authentication
+<a id="__codelineno-85-12" name="__codelineno-85-12" href="#__codelineno-85-12"></a>      --part &lt;PART_ID&gt;
+<a id="__codelineno-85-13" name="__codelineno-85-13" href="#__codelineno-85-13"></a>          Select the exact run part for inspection, or the expected current part for a control
 <a id="__codelineno-85-14" name="__codelineno-85-14" href="#__codelineno-85-14"></a>
-<a id="__codelineno-85-15" name="__codelineno-85-15" href="#__codelineno-85-15"></a>      --from-checkpoint &lt;CHECKPOINT_ID&gt;
-<a id="__codelineno-85-16" name="__codelineno-85-16" href="#__codelineno-85-16"></a>          Export this entry checkpoint instead of the latest retained workspace
+<a id="__codelineno-85-15" name="__codelineno-85-15" href="#__codelineno-85-15"></a>      --target &lt;NAME&gt;
+<a id="__codelineno-85-16" name="__codelineno-85-16" href="#__codelineno-85-16"></a>          Use this named target. If omitted, use the local controller
 <a id="__codelineno-85-17" name="__codelineno-85-17" href="#__codelineno-85-17"></a>
-<a id="__codelineno-85-18" name="__codelineno-85-18" href="#__codelineno-85-18"></a>      --output &lt;PATH&gt;
-<a id="__codelineno-85-19" name="__codelineno-85-19" href="#__codelineno-85-19"></a>          Explicit destination path for the raw tar archive; must not exist
+<a id="__codelineno-85-18" name="__codelineno-85-18" href="#__codelineno-85-18"></a>      --after &lt;ID&gt;
+<a id="__codelineno-85-19" name="__codelineno-85-19" href="#__codelineno-85-19"></a>          List checkpoints strictly after this checkpoint ID
 <a id="__codelineno-85-20" name="__codelineno-85-20" href="#__codelineno-85-20"></a>
-<a id="__codelineno-85-21" name="__codelineno-85-21" href="#__codelineno-85-21"></a>  -h, --help
-<a id="__codelineno-85-22" name="__codelineno-85-22" href="#__codelineno-85-22"></a>          Print help (see a summary with '-h')
+<a id="__codelineno-85-21" name="__codelineno-85-21" href="#__codelineno-85-21"></a>      --limit &lt;COUNT&gt;
+<a id="__codelineno-85-22" name="__codelineno-85-22" href="#__codelineno-85-22"></a>          Maximum checkpoints to return, from 1 to 100. Defaults to 50
+<a id="__codelineno-85-23" name="__codelineno-85-23" href="#__codelineno-85-23"></a>
+<a id="__codelineno-85-24" name="__codelineno-85-24" href="#__codelineno-85-24"></a>  -h, --help
+<a id="__codelineno-85-25" name="__codelineno-85-25" href="#__codelineno-85-25"></a>          Print help (see a summary with '-h')
 </code></pre></div>
-<h3 id="zeroshot-discard-workspace"><code>zeroshot discard-workspace</code><a class="headerlink" href="#zeroshot-discard-workspace" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-86-1" name="__codelineno-86-1" href="#__codelineno-86-1"></a>Delete a retained target workspace or a finished local run's checkpoints.
+<h3 id="zeroshot-export-workspace"><code>zeroshot export-workspace</code><a class="headerlink" href="#zeroshot-export-workspace" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-86-1" name="__codelineno-86-1" href="#__codelineno-86-1"></a>Download a retained workspace or selected checkpoint as a tar archive.
 <a id="__codelineno-86-2" name="__codelineno-86-2" href="#__codelineno-86-2"></a>
-<a id="__codelineno-86-3" name="__codelineno-86-3" href="#__codelineno-86-3"></a>Locally, frees space retained by failed runs across their recovery lineage without reading or changing the checkout, ledger or logs. Delivery recovery state is kept. Running runs must be force-stopped first; interrupted restores must be resumed first. Local checkpoints never expire automatically. Resume with --restart keeps the current checkout.
+<a id="__codelineno-86-3" name="__codelineno-86-3" href="#__codelineno-86-3"></a>Requires an advertised export capability on a named hosted target. The output must not exist, including symlinks. It is published privately only after the entire transfer succeeds. Ctrl-C cancels the download and removes its temporary file. Does not restart the run or extract files.
 <a id="__codelineno-86-4" name="__codelineno-86-4" href="#__codelineno-86-4"></a>
-<a id="__codelineno-86-5" name="__codelineno-86-5" href="#__codelineno-86-5"></a>Usage: zeroshot discard-workspace [OPTIONS] &lt;RUN_ID&gt;
+<a id="__codelineno-86-5" name="__codelineno-86-5" href="#__codelineno-86-5"></a>Usage: zeroshot export-workspace [OPTIONS] --target &lt;NAME&gt; --output &lt;PATH&gt; &lt;RUN_ID&gt;
 <a id="__codelineno-86-6" name="__codelineno-86-6" href="#__codelineno-86-6"></a>
 <a id="__codelineno-86-7" name="__codelineno-86-7" href="#__codelineno-86-7"></a>Arguments:
 <a id="__codelineno-86-8" name="__codelineno-86-8" href="#__codelineno-86-8"></a>  &lt;RUN_ID&gt;
 <a id="__codelineno-86-9" name="__codelineno-86-9" href="#__codelineno-86-9"></a>          Public run ID
 <a id="__codelineno-86-10" name="__codelineno-86-10" href="#__codelineno-86-10"></a>
 <a id="__codelineno-86-11" name="__codelineno-86-11" href="#__codelineno-86-11"></a>Options:
-<a id="__codelineno-86-12" name="__codelineno-86-12" href="#__codelineno-86-12"></a>      --part &lt;PART_ID&gt;
-<a id="__codelineno-86-13" name="__codelineno-86-13" href="#__codelineno-86-13"></a>          Select the exact run part for inspection, or the expected current part for a control
+<a id="__codelineno-86-12" name="__codelineno-86-12" href="#__codelineno-86-12"></a>      --target &lt;NAME&gt;
+<a id="__codelineno-86-13" name="__codelineno-86-13" href="#__codelineno-86-13"></a>          Named hosted target, using its existing login or ZEROSHOT_API_KEY authentication
 <a id="__codelineno-86-14" name="__codelineno-86-14" href="#__codelineno-86-14"></a>
-<a id="__codelineno-86-15" name="__codelineno-86-15" href="#__codelineno-86-15"></a>      --target &lt;NAME&gt;
-<a id="__codelineno-86-16" name="__codelineno-86-16" href="#__codelineno-86-16"></a>          Use this named target. If omitted, use the local controller
+<a id="__codelineno-86-15" name="__codelineno-86-15" href="#__codelineno-86-15"></a>      --from-checkpoint &lt;CHECKPOINT_ID&gt;
+<a id="__codelineno-86-16" name="__codelineno-86-16" href="#__codelineno-86-16"></a>          Export this entry checkpoint instead of the latest retained workspace
 <a id="__codelineno-86-17" name="__codelineno-86-17" href="#__codelineno-86-17"></a>
-<a id="__codelineno-86-18" name="__codelineno-86-18" href="#__codelineno-86-18"></a>  -h, --help
-<a id="__codelineno-86-19" name="__codelineno-86-19" href="#__codelineno-86-19"></a>          Print help (see a summary with '-h')
+<a id="__codelineno-86-18" name="__codelineno-86-18" href="#__codelineno-86-18"></a>      --output &lt;PATH&gt;
+<a id="__codelineno-86-19" name="__codelineno-86-19" href="#__codelineno-86-19"></a>          Explicit destination path for the raw tar archive; must not exist
+<a id="__codelineno-86-20" name="__codelineno-86-20" href="#__codelineno-86-20"></a>
+<a id="__codelineno-86-21" name="__codelineno-86-21" href="#__codelineno-86-21"></a>  -h, --help
+<a id="__codelineno-86-22" name="__codelineno-86-22" href="#__codelineno-86-22"></a>          Print help (see a summary with '-h')
+</code></pre></div>
+<h3 id="zeroshot-discard-workspace"><code>zeroshot discard-workspace</code><a class="headerlink" href="#zeroshot-discard-workspace" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-87-1" name="__codelineno-87-1" href="#__codelineno-87-1"></a>Delete a retained target workspace or a finished local run's checkpoints.
+<a id="__codelineno-87-2" name="__codelineno-87-2" href="#__codelineno-87-2"></a>
+<a id="__codelineno-87-3" name="__codelineno-87-3" href="#__codelineno-87-3"></a>Locally, frees space retained by failed runs across their recovery lineage without reading or changing the checkout, ledger or logs. Delivery recovery state is kept. Running runs must be force-stopped first; interrupted restores must be resumed first. Local checkpoints never expire automatically. Resume with --restart keeps the current checkout.
+<a id="__codelineno-87-4" name="__codelineno-87-4" href="#__codelineno-87-4"></a>
+<a id="__codelineno-87-5" name="__codelineno-87-5" href="#__codelineno-87-5"></a>Usage: zeroshot discard-workspace [OPTIONS] &lt;RUN_ID&gt;
+<a id="__codelineno-87-6" name="__codelineno-87-6" href="#__codelineno-87-6"></a>
+<a id="__codelineno-87-7" name="__codelineno-87-7" href="#__codelineno-87-7"></a>Arguments:
+<a id="__codelineno-87-8" name="__codelineno-87-8" href="#__codelineno-87-8"></a>  &lt;RUN_ID&gt;
+<a id="__codelineno-87-9" name="__codelineno-87-9" href="#__codelineno-87-9"></a>          Public run ID
+<a id="__codelineno-87-10" name="__codelineno-87-10" href="#__codelineno-87-10"></a>
+<a id="__codelineno-87-11" name="__codelineno-87-11" href="#__codelineno-87-11"></a>Options:
+<a id="__codelineno-87-12" name="__codelineno-87-12" href="#__codelineno-87-12"></a>      --part &lt;PART_ID&gt;
+<a id="__codelineno-87-13" name="__codelineno-87-13" href="#__codelineno-87-13"></a>          Select the exact run part for inspection, or the expected current part for a control
+<a id="__codelineno-87-14" name="__codelineno-87-14" href="#__codelineno-87-14"></a>
+<a id="__codelineno-87-15" name="__codelineno-87-15" href="#__codelineno-87-15"></a>      --target &lt;NAME&gt;
+<a id="__codelineno-87-16" name="__codelineno-87-16" href="#__codelineno-87-16"></a>          Use this named target. If omitted, use the local controller
+<a id="__codelineno-87-17" name="__codelineno-87-17" href="#__codelineno-87-17"></a>
+<a id="__codelineno-87-18" name="__codelineno-87-18" href="#__codelineno-87-18"></a>  -h, --help
+<a id="__codelineno-87-19" name="__codelineno-87-19" href="#__codelineno-87-19"></a>          Print help (see a summary with '-h')
 </code></pre></div>
 <h3 id="zeroshot-version"><code>zeroshot version</code><a class="headerlink" href="#zeroshot-version" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-87-1" name="__codelineno-87-1" href="#__codelineno-87-1"></a>Print the Zeroshot version
-<a id="__codelineno-87-2" name="__codelineno-87-2" href="#__codelineno-87-2"></a>
-<a id="__codelineno-87-3" name="__codelineno-87-3" href="#__codelineno-87-3"></a>Usage: zeroshot version
-<a id="__codelineno-87-4" name="__codelineno-87-4" href="#__codelineno-87-4"></a>
-<a id="__codelineno-87-5" name="__codelineno-87-5" href="#__codelineno-87-5"></a>Options:
-<a id="__codelineno-87-6" name="__codelineno-87-6" href="#__codelineno-87-6"></a>  -h, --help
-<a id="__codelineno-87-7" name="__codelineno-87-7" href="#__codelineno-87-7"></a>          Print help
+<div class="highlight"><pre><span></span><code><a id="__codelineno-88-1" name="__codelineno-88-1" href="#__codelineno-88-1"></a>Print the Zeroshot version
+<a id="__codelineno-88-2" name="__codelineno-88-2" href="#__codelineno-88-2"></a>
+<a id="__codelineno-88-3" name="__codelineno-88-3" href="#__codelineno-88-3"></a>Usage: zeroshot version
+<a id="__codelineno-88-4" name="__codelineno-88-4" href="#__codelineno-88-4"></a>
+<a id="__codelineno-88-5" name="__codelineno-88-5" href="#__codelineno-88-5"></a>Options:
+<a id="__codelineno-88-6" name="__codelineno-88-6" href="#__codelineno-88-6"></a>  -h, --help
+<a id="__codelineno-88-7" name="__codelineno-88-7" href="#__codelineno-88-7"></a>          Print help
 </code></pre></div>
 <h3 id="zeroshot-help"><code>zeroshot help</code><a class="headerlink" href="#zeroshot-help" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-88-1" name="__codelineno-88-1" href="#__codelineno-88-1"></a>Print this message or the help of the given subcommand(s)
-<a id="__codelineno-88-2" name="__codelineno-88-2" href="#__codelineno-88-2"></a>
-<a id="__codelineno-88-3" name="__codelineno-88-3" href="#__codelineno-88-3"></a>Usage: zeroshot help [COMMAND]
-<a id="__codelineno-88-4" name="__codelineno-88-4" href="#__codelineno-88-4"></a>
-<a id="__codelineno-88-5" name="__codelineno-88-5" href="#__codelineno-88-5"></a>Commands:
-<a id="__codelineno-88-6" name="__codelineno-88-6" href="#__codelineno-88-6"></a>  cleanup            Explicitly remove managed publications and discardable checkpoint lineages retained for at least 60 days. Logs, ledgers, library files and live local outputs are kept
-<a id="__codelineno-88-7" name="__codelineno-88-7" href="#__codelineno-88-7"></a>  effect             Inspect and reconcile durable local script effects
-<a id="__codelineno-88-8" name="__codelineno-88-8" href="#__codelineno-88-8"></a>  file               Manage files and named directory trees on the selected target. Bytes stream outside graph JSON
-<a id="__codelineno-88-9" name="__codelineno-88-9" href="#__codelineno-88-9"></a>  memory             Initialize local Active Memory through the canonical skill
-<a id="__codelineno-88-10" name="__codelineno-88-10" href="#__codelineno-88-10"></a>  acp                Serve one local Zeroshot profile as an experimental ACP agent over stdio
-<a id="__codelineno-88-11" name="__codelineno-88-11" href="#__codelineno-88-11"></a>  ui                 Serve the local profile editor and live or recorded run history
-<a id="__codelineno-88-12" name="__codelineno-88-12" href="#__codelineno-88-12"></a>  target             Manage named targets or serve a direct target
-<a id="__codelineno-88-13" name="__codelineno-88-13" href="#__codelineno-88-13"></a>  delegation         Manage user or organization machine delegations and API keys
-<a id="__codelineno-88-14" name="__codelineno-88-14" href="#__codelineno-88-14"></a>  connection         Inspect and manage named runtime connections
-<a id="__codelineno-88-15" name="__codelineno-88-15" href="#__codelineno-88-15"></a>  profile            Manage reusable graph/runtime profiles
-<a id="__codelineno-88-16" name="__codelineno-88-16" href="#__codelineno-88-16"></a>  template           Inspect built-in graph templates
-<a id="__codelineno-88-17" name="__codelineno-88-17" href="#__codelineno-88-17"></a>  schema             Print offline JSON Schema from the installed graph and runtime types
-<a id="__codelineno-88-18" name="__codelineno-88-18" href="#__codelineno-88-18"></a>  stack              Validate, submit, and observe hosted stacks of dependent runs
-<a id="__codelineno-88-19" name="__codelineno-88-19" href="#__codelineno-88-19"></a>  run                Submit a graph run locally or to a named target
-<a id="__codelineno-88-20" name="__codelineno-88-20" href="#__codelineno-88-20"></a>  update             Update this executable and managed agent skills to the newest canonical release
-<a id="__codelineno-88-21" name="__codelineno-88-21" href="#__codelineno-88-21"></a>  list               List runs as JSON. Local reads never change run state
-<a id="__codelineno-88-22" name="__codelineno-88-22" href="#__codelineno-88-22"></a>  status             Read a run's current status as JSON. While finalizing, graphResult carries the recorded graph outcome; finished runs use terminalResult and separate native delivery evidence
-<a id="__codelineno-88-23" name="__codelineno-88-23" href="#__codelineno-88-23"></a>  watch              Follow durable status as NDJSON. graphResult appears when the graph ends; following continues until the run finishes, including its postmortem and finalization
-<a id="__codelineno-88-24" name="__codelineno-88-24" href="#__codelineno-88-24"></a>  logs               Follow a run's log stream as NDJSON
-<a id="__codelineno-88-25" name="__codelineno-88-25" href="#__codelineno-88-25"></a>  attach             Attach to an execution's interactive event stream as NDJSON
-<a id="__codelineno-88-26" name="__codelineno-88-26" href="#__codelineno-88-26"></a>  force-stop         Force a run to stop and write the result as JSON
-<a id="__codelineno-88-27" name="__codelineno-88-27" href="#__codelineno-88-27"></a>  suspend            Request suspension at the next checkpoint and print status immediately
-<a id="__codelineno-88-28" name="__codelineno-88-28" href="#__codelineno-88-28"></a>  steer              Send direction to agents or publish guidance to authorized graph networks
-<a id="__codelineno-88-29" name="__codelineno-88-29" href="#__codelineno-88-29"></a>  answer             Answer a suspended request from a JSON file and start its successor
-<a id="__codelineno-88-30" name="__codelineno-88-30" href="#__codelineno-88-30"></a>  inbox              Read pending requests or show the request made by one run. Reads never apply expiry
-<a id="__codelineno-88-31" name="__codelineno-88-31" href="#__codelineno-88-31"></a>  vectors            Read one page of the run vector record, or show an entry in full
-<a id="__codelineno-88-32" name="__codelineno-88-32" href="#__codelineno-88-32"></a>  resume             Continue or rewind a run, keeping its public ID and current workspace
-<a id="__codelineno-88-33" name="__codelineno-88-33" href="#__codelineno-88-33"></a>  checkpoints        List one page of a run's saved workspace checkpoints as JSON
-<a id="__codelineno-88-34" name="__codelineno-88-34" href="#__codelineno-88-34"></a>  export-workspace   Download a retained workspace or selected checkpoint as a tar archive
-<a id="__codelineno-88-35" name="__codelineno-88-35" href="#__codelineno-88-35"></a>  discard-workspace  Delete a retained target workspace or a finished local run's checkpoints
-<a id="__codelineno-88-36" name="__codelineno-88-36" href="#__codelineno-88-36"></a>  version            Print the Zeroshot version
-<a id="__codelineno-88-37" name="__codelineno-88-37" href="#__codelineno-88-37"></a>  help               Print this message or the help of the given subcommand(s)
+<div class="highlight"><pre><span></span><code><a id="__codelineno-89-1" name="__codelineno-89-1" href="#__codelineno-89-1"></a>Print this message or the help of the given subcommand(s)
+<a id="__codelineno-89-2" name="__codelineno-89-2" href="#__codelineno-89-2"></a>
+<a id="__codelineno-89-3" name="__codelineno-89-3" href="#__codelineno-89-3"></a>Usage: zeroshot help [COMMAND]
+<a id="__codelineno-89-4" name="__codelineno-89-4" href="#__codelineno-89-4"></a>
+<a id="__codelineno-89-5" name="__codelineno-89-5" href="#__codelineno-89-5"></a>Commands:
+<a id="__codelineno-89-6" name="__codelineno-89-6" href="#__codelineno-89-6"></a>  cleanup            Explicitly remove managed publications and discardable checkpoint lineages retained for at least 60 days. Logs, ledgers, library files and live local outputs are kept
+<a id="__codelineno-89-7" name="__codelineno-89-7" href="#__codelineno-89-7"></a>  effect             Inspect and reconcile durable local script effects
+<a id="__codelineno-89-8" name="__codelineno-89-8" href="#__codelineno-89-8"></a>  file               Manage files and named directory trees on the selected target. Bytes stream outside graph JSON
+<a id="__codelineno-89-9" name="__codelineno-89-9" href="#__codelineno-89-9"></a>  memory             Initialize local Active Memory through the canonical skill
+<a id="__codelineno-89-10" name="__codelineno-89-10" href="#__codelineno-89-10"></a>  acp                Serve one local Zeroshot profile as an experimental ACP agent over stdio
+<a id="__codelineno-89-11" name="__codelineno-89-11" href="#__codelineno-89-11"></a>  ui                 Serve the local profile editor and live or recorded run history
+<a id="__codelineno-89-12" name="__codelineno-89-12" href="#__codelineno-89-12"></a>  target             Manage named targets or serve a direct target
+<a id="__codelineno-89-13" name="__codelineno-89-13" href="#__codelineno-89-13"></a>  delegation         Manage user or organization machine delegations and API keys
+<a id="__codelineno-89-14" name="__codelineno-89-14" href="#__codelineno-89-14"></a>  connection         Inspect and manage named runtime connections
+<a id="__codelineno-89-15" name="__codelineno-89-15" href="#__codelineno-89-15"></a>  profile            Manage reusable graph/runtime profiles
+<a id="__codelineno-89-16" name="__codelineno-89-16" href="#__codelineno-89-16"></a>  template           Inspect built-in graph templates
+<a id="__codelineno-89-17" name="__codelineno-89-17" href="#__codelineno-89-17"></a>  schema             Print offline JSON Schema from the installed graph and runtime types
+<a id="__codelineno-89-18" name="__codelineno-89-18" href="#__codelineno-89-18"></a>  stack              Validate, submit, and observe hosted stacks of dependent runs
+<a id="__codelineno-89-19" name="__codelineno-89-19" href="#__codelineno-89-19"></a>  run                Submit a graph run locally or to a named target
+<a id="__codelineno-89-20" name="__codelineno-89-20" href="#__codelineno-89-20"></a>  update             Update this executable and managed agent skills to the newest canonical release
+<a id="__codelineno-89-21" name="__codelineno-89-21" href="#__codelineno-89-21"></a>  list               List runs as JSON. Local reads never change run state
+<a id="__codelineno-89-22" name="__codelineno-89-22" href="#__codelineno-89-22"></a>  status             Read a run's current status as JSON. While finalizing, graphResult carries the recorded graph outcome; finished runs use terminalResult and separate native delivery evidence
+<a id="__codelineno-89-23" name="__codelineno-89-23" href="#__codelineno-89-23"></a>  history            Read one bounded page of retained run history as JSON, without starting or recovering a controller
+<a id="__codelineno-89-24" name="__codelineno-89-24" href="#__codelineno-89-24"></a>  watch              Follow durable status as NDJSON. graphResult appears when the graph ends; following continues until the run finishes, including its postmortem and finalization
+<a id="__codelineno-89-25" name="__codelineno-89-25" href="#__codelineno-89-25"></a>  logs               Follow a run's log stream as NDJSON
+<a id="__codelineno-89-26" name="__codelineno-89-26" href="#__codelineno-89-26"></a>  attach             Attach to an execution's interactive event stream as NDJSON
+<a id="__codelineno-89-27" name="__codelineno-89-27" href="#__codelineno-89-27"></a>  force-stop         Force a run to stop and write the result as JSON
+<a id="__codelineno-89-28" name="__codelineno-89-28" href="#__codelineno-89-28"></a>  suspend            Request suspension at the next checkpoint and print status immediately
+<a id="__codelineno-89-29" name="__codelineno-89-29" href="#__codelineno-89-29"></a>  steer              Send direction to agents or publish guidance to authorized graph networks
+<a id="__codelineno-89-30" name="__codelineno-89-30" href="#__codelineno-89-30"></a>  answer             Answer a suspended request from a JSON file and start its successor
+<a id="__codelineno-89-31" name="__codelineno-89-31" href="#__codelineno-89-31"></a>  inbox              Read pending requests or show the request made by one run. Reads never apply expiry
+<a id="__codelineno-89-32" name="__codelineno-89-32" href="#__codelineno-89-32"></a>  vectors            Read one page of the run vector record, or show an entry in full
+<a id="__codelineno-89-33" name="__codelineno-89-33" href="#__codelineno-89-33"></a>  resume             Continue or rewind a run, keeping its public ID and current workspace
+<a id="__codelineno-89-34" name="__codelineno-89-34" href="#__codelineno-89-34"></a>  checkpoints        List one page of a run's saved workspace checkpoints as JSON
+<a id="__codelineno-89-35" name="__codelineno-89-35" href="#__codelineno-89-35"></a>  export-workspace   Download a retained workspace or selected checkpoint as a tar archive
+<a id="__codelineno-89-36" name="__codelineno-89-36" href="#__codelineno-89-36"></a>  discard-workspace  Delete a retained target workspace or a finished local run's checkpoints
+<a id="__codelineno-89-37" name="__codelineno-89-37" href="#__codelineno-89-37"></a>  version            Print the Zeroshot version
+<a id="__codelineno-89-38" name="__codelineno-89-38" href="#__codelineno-89-38"></a>  help               Print this message or the help of the given subcommand(s)
 </code></pre></div>
 
 
