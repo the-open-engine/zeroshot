@@ -74,7 +74,7 @@ impl Fixture {
         success(
             &Command::new("git")
                 .current_dir(&fixture.workspace)
-                .args(["add", "."])
+                .args(["add", "--", "seed"])
                 .output()
                 .unwrap(),
         );
@@ -291,6 +291,25 @@ impl Fixture {
     }
 }
 
+pub(super) fn receipt(output: &Output) -> String {
+    success(output);
+    serde_json::from_slice::<Value>(&output.stdout).unwrap()["currentPartId"]
+        .as_str()
+        .unwrap()
+        .into()
+}
+pub(super) fn settled(fixture: &Fixture, id: &str, phase: &str) -> Value {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let status = fixture.json(&["status", id]);
+        if status["status"]["phase"] == phase {
+            return status;
+        }
+        assert_ne!(status["status"]["phase"], "finished", "{status}");
+        assert!(Instant::now() < deadline, "{status}");
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
 pub(super) fn success(output: &Output) {
     assert!(
         output.status.success(),

@@ -543,6 +543,11 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   authoritative output validation, connection redaction and confirmed process-tree cleanup. It does
   not invoke a shell or inherit ambient provider keys. Local-only placement is enforced both before
   remote submission and at candidate construction. Keep service lifecycle outside the runtime.
+- An optional script `effect` reserves a host-scoped namespace and business key before launching the
+  step. Local controller state owns that SQLite journal outside checkpoints. Cached output goes through
+  current response validation. Missing receipts survive failures, restarts and rewinds. Operator
+  confirmation records evidence and never grants another invocation. Historical holds imported
+  from another controller occupy the same unique key and survive subsequent imports. See the runtime plan reference.
 - A `decision` runtime binding runs one TypeSafe-compatible System One Choice request on an
   existing verifier, without a harness, tools, host context, or Active Memory. The verifier's
   instructions supply its question and its single signal supplies the options, excluding the
@@ -1171,9 +1176,14 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   `AGY_CLI_DISABLE_AUTO_UPDATE=true`, so no turn replaces the executable its run checked;
   contained runs use the private session home.
 - Copilot uses the pinned CLI's headless JSON-RPC protocol 3 and caller-owned model IDs. Its
-  `github` lane retains native login; explicit OpenAI, Anthropic and OpenRouter lanes use native
-  BYOK; gateway selects its native API explicitly. Bedrock uses native BYOK Responses with the
-  regional AWS OpenAI-compatible endpoint and bearer credential, without a signing shim.
+  recovery guidance names verified CLI 1.0.103; Linux CLI 1.0.117 negotiates protocol 4 and is
+  refused. Version preflight stays independent of RPC validation. Retain `--no-auto-update` and
+  `COPILOT_AUTO_UPDATE=false` so a newer cached runtime cannot override the installed release.
+  Negotiation diagnostics distinguish unsupported numeric, missing and malformed versions without
+  echoing untrusted response values. Its `github` lane retains native login; explicit OpenAI,
+  Anthropic and OpenRouter lanes use native BYOK; gateway selects its native API explicitly.
+  Bedrock uses native BYOK Responses with the regional AWS OpenAI-compatible endpoint and bearer
+  credential, without a signing shim.
   Canonical local credentials and endpoints stay private, behind declared values. Endpoint aliases
   share precedence; switching endpoints clears stored headers before applying declared ones. Remote session synchronization is disabled with `--sync-session off`.
   Structured output and corrections share one session; node-instance
@@ -1601,6 +1611,8 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   Unfinished local CLI and UI history readers share the bounded portable-controller availability
   probe: original lease identity bound in readiness, read-only shared-lock probes, endpoint response
   and process evidence.
+  Windows availability probes retry busy named-pipe instances within the existing request deadline;
+  the gap before accept creates another instance does not establish unavailability.
   Missing/inaccessible/replaced evidence and live or reused PIDs remain unknown; only an absent
   process with its original released lease establishes lost. Availability is optional controller
   metadata with observedAt, never a durable status, terminal outcome or inferred death time.
@@ -2202,6 +2214,16 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   Ordinary runs retain run-scoped session keys.
 
 ## CLI and target contracts
+
+- Local `ZEROSHOT_WAIT_IN_PLACE_THRESHOLD` is an opt-in whole-second host setting from 1 through
+  2,592,000 (30 days); unset or empty keeps waits resident. Fresh and successor launches carry it
+  through the private controller bootstrap into the allocator's existing wait policy, never the
+  cleared child environment or graph/runtime/MCP contracts. Eligible waits at or above it suspend
+  only at a quiescent frontier after durable publication and cleanup. Eligibility uses the original
+  deadline and captured start time across persistence; elapsed completion still checks the live clock.
+  Explicit due-time continuation preserves absolute deadlines, completed work and current files,
+  including local ledger-only mode.
+  The setting does not schedule successors.
 
 - `resume --due` makes one local or named direct-target inventory pass and selects only current
   parts suspended for waits with recorded absolute deadlines at or before scan time. Each ordinary

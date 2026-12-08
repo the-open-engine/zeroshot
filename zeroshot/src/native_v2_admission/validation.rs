@@ -237,6 +237,21 @@ fn validate_binding_kinds(
                     .to_owned(),
             });
         }
+        if let NodeRuntimeBinding::Script {
+            effect: Some(effect),
+            ..
+        } = binding
+        {
+            let valid_key = matches!(&declaration.contract.input, PayloadType::Record { fields }
+                if fields.get(&effect.key_field).is_some_and(|field| field.required && field.value_type == PayloadType::String));
+            if declaration.kind != LeafKind::Step || !valid_key {
+                return Err(NativeV2AdmissionError::InvalidRuntimeBinding {
+                    node: declaration.name.clone(),
+                    detail: "a script effect requires a step with a required string key field"
+                        .to_owned(),
+                });
+            }
+        }
         if let NodeRuntimeBinding::Decision { .. } = binding {
             validate_decision_declaration(declaration, binding)?;
         }

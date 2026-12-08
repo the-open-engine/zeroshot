@@ -19,7 +19,7 @@ pub(super) const CLI_VERSION: crate::harnesses::HarnessCliVersion =
             let version = line.strip_prefix("GitHub Copilot CLI ").unwrap_or(line);
             crate::harnesses::cli_version::release(version.strip_suffix('.').unwrap_or(version))
         },
-        upgrade: "Upgrade with `npm install -g @github/copilot@latest`.",
+        upgrade: "Install the verified protocol-3 CLI with `npm install -g @github/copilot@1.0.103`; check `copilot --no-auto-update --version`.",
         local_environment: |native| {
             let mut environment = native.selected(super::command::LOCAL_ENVIRONMENT);
             environment.extend(native.selected(&["COPILOT_HOME"]));

@@ -276,6 +276,7 @@ fn review_bootstrap(fixture: &Fixture, bin: &Path) -> PortableControllerBootstra
         local_branch: None,
         checkpoint: None,
         preparation_timeout: Duration::from_secs(120),
+        wait_in_place_threshold: None,
         run_id: RunId::new("review-stop"),
         delivery_run_id: RunId::new("review-stop"),
         adopt_existing_delivery: false,

@@ -180,6 +180,7 @@ impl PortableRunController {
             prepared.paths.storage().join("checkpoints"),
         );
         allocator.input_owner = bootstrap.delivery_run_id.clone();
+        allocator.wait_in_place_threshold = bootstrap.wait_in_place_threshold;
         allocator.stopping = prepared.stopping.clone();
         allocator.workspace_lease = prepared_runtime.workspace_lease.clone();
         allocator.managed_workspace = prepared
@@ -910,6 +911,7 @@ fn explicit_force_stop(exit: RunRuntimeExit, stopping: Option<&watch::Receiver<b
 }
 
 struct SingleRunAllocator {
+    wait_in_place_threshold: Option<Duration>,
     input_owner: RunId,
     checkpoint_directory: PathBuf,
     managed_workspace: Option<PathBuf>,
@@ -932,6 +934,7 @@ impl SingleRunAllocator {
     ) -> Self {
         let (loss_sender, loss_receiver) = watch::channel(false);
         Self {
+            wait_in_place_threshold: None,
             input_owner: run_id.clone(),
             checkpoint_directory,
             managed_workspace: None,
@@ -1067,7 +1070,10 @@ impl CapsuleAllocator for SingleRunAllocator {
     }
 
     fn suspension_policy(&self) -> Option<crate::native_v2_wait::WaitPolicy> {
-        Some(Default::default())
+        Some(crate::native_v2_wait::WaitPolicy {
+            in_place_threshold: self.wait_in_place_threshold,
+            ..Default::default()
+        })
     }
     async fn claim_controller(
         &self,

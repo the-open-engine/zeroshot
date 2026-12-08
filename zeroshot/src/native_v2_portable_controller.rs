@@ -141,6 +141,8 @@ pub struct PortableControllerBootstrap {
     pub checkpoint: Option<crate::native_v2_supervisor::checkpoints::CheckpointRestore>,
     /// Bounds all preparation from controller start, including restoration and version probes.
     pub preparation_timeout: Duration,
+    /// Host-owned opt-in threshold; shorter waits remain resident. None has no limit.
+    pub wait_in_place_threshold: Option<Duration>,
     pub run_id: RunId,
     pub delivery_run_id: RunId,
     pub adopt_existing_delivery: bool,
@@ -168,6 +170,7 @@ impl fmt::Debug for PortableControllerBootstrap {
             .field("run_id", &self.run_id)
             .field("delivery_run_id", &self.delivery_run_id)
             .field("preparation_timeout", &self.preparation_timeout)
+            .field("wait_in_place_threshold", &self.wait_in_place_threshold)
             .field("submission", &self.submission)
             .field("environment", &self.environment)
             .field("native_environment_fields", &self.native_environment.len())

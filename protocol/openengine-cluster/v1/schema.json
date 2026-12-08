@@ -4625,6 +4625,16 @@
             "connections": {
               "$ref": "#/$defs/DeclaredConnections"
             },
+            "effect": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ScriptEffect"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "kind": {
               "const": "script",
               "type": "string"
@@ -7924,6 +7934,29 @@
       "maxItems": 128,
       "minItems": 1,
       "type": "array"
+    },
+    "ScriptEffect": {
+      "additionalProperties": false,
+      "description": "A shared action identity outside run and workspace history. The host supplies storage.",
+      "properties": {
+        "keyField": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$",
+          "type": "string"
+        },
+        "namespace": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "namespace",
+        "keyField"
+      ],
+      "type": "object"
     },
     "ServerCapabilities": {
       "additionalProperties": false,

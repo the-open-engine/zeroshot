@@ -92,6 +92,7 @@ const SUBMISSION_LOCK_FILE: &str = "submission.lock";
 const DEFAULT_READY_TIMEOUT: Duration = Duration::from_secs(10);
 const PREPARATION_TIMEOUT_ENV: &str = "ZEROSHOT_PREPARATION_TIMEOUT";
 const MAX_PREPARATION_TIMEOUT_SECONDS: u64 = 86_400;
+const WAIT_THRESHOLD_ENV: &str = "ZEROSHOT_WAIT_IN_PLACE_THRESHOLD";
 /// Lets a controller that reached its own preparation deadline stop its helpers, record why, and
 /// exit before the waiting CLI stops it.
 const CONTROLLER_STOP_GRACE: Duration = Duration::from_secs(30);
@@ -180,6 +181,7 @@ pub struct LocalCliBackend {
     git_program: PathBuf,
     ready_timeout: Duration,
     preparation_timeout: Duration,
+    wait_in_place_threshold: Option<Duration>,
     #[cfg(test)]
     fail_recovery_write: Option<RunId>,
 }
@@ -195,6 +197,9 @@ impl LocalCliBackend {
             ready_timeout: DEFAULT_READY_TIMEOUT,
             preparation_timeout: preparation_timeout(nonempty_environment(
                 PREPARATION_TIMEOUT_ENV,
+            ))?,
+            wait_in_place_threshold: wait_in_place_threshold(nonempty_environment(
+                WAIT_THRESHOLD_ENV,
             ))?,
             #[cfg(test)]
             fail_recovery_write: None,
@@ -217,6 +222,7 @@ impl LocalCliBackend {
             git_program,
             ready_timeout: DEFAULT_READY_TIMEOUT,
             preparation_timeout: DEFAULT_PREPARATION_TIMEOUT,
+            wait_in_place_threshold: None,
             #[cfg(test)]
             fail_recovery_write: None,
         }
@@ -552,6 +558,7 @@ impl LocalCliBackend {
                 ),
                 checkpoint,
                 preparation_timeout: self.preparation_timeout,
+                wait_in_place_threshold: self.wait_in_place_threshold,
                 run_id: prepared.run_id.clone(),
                 delivery_run_id: prepared.delivery_run_id,
                 adopt_existing_delivery,
@@ -1365,6 +1372,26 @@ fn preparation_timeout(value: Option<std::ffi::OsString>) -> Result<Duration, Na
         .ok_or_else(|| {
             NativeV2CliError::Usage(format!(
                 "{PREPARATION_TIMEOUT_ENV} must be a whole number of seconds from 1 to {MAX_PREPARATION_TIMEOUT_SECONDS}"
+            ))
+        })
+}
+
+fn wait_in_place_threshold(
+    value: Option<std::ffi::OsString>,
+) -> Result<Option<Duration>, NativeV2CliError> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let maximum = crate::native_v2_wait::MAX_WAIT_MILLIS / 1000;
+    value
+        .to_str()
+        .filter(|seconds| seconds.bytes().all(|byte| byte.is_ascii_digit()))
+        .and_then(|seconds| seconds.parse::<u64>().ok())
+        .filter(|seconds| (1..=maximum).contains(seconds))
+        .map(|seconds| Some(Duration::from_secs(seconds)))
+        .ok_or_else(|| {
+            NativeV2CliError::Usage(format!(
+                "{WAIT_THRESHOLD_ENV} must be a whole number of seconds from 1 to {maximum}"
             ))
         })
 }

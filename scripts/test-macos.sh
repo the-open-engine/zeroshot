@@ -125,6 +125,8 @@ cargo test --locked --package zeroshot --features ui --lib -- \
 cargo test --locked --package zeroshot --features ui --test native_v2_cli_portable inspection
 cargo test --locked --package zeroshot --lib --features ui native_v2_cli::local::
 cargo test --locked --package zeroshot --features ui --test native_v2_cli_portable startup::
+cargo test --locked --package zeroshot --features ui --lib -- \
+  native_v2_supervisor::tests::suspension_tests:: native_v2_portable_controller::tests::bootstrap_
 
 # Profile state and preflight definition snapshots
 cargo test --locked --package zeroshot --features ui --lib -- \

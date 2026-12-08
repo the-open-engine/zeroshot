@@ -100,7 +100,19 @@ fn the_helper_hands_antigravity_whole_texts_that_fit_one_answer_whatever_its_pro
             .filter_map(|step| step["userMessage"].as_str().map(str::to_owned))
             .collect()
     };
-    let first = answer();
+    // A timed-out callback returns an empty response and leaves its delivery pending.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let first = loop {
+        let reply = answer();
+        if reply != json!({}) {
+            break reply;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "pending delivery never arrived"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    };
     assert_eq!(
         first["injectSteps"][0],
         json!({"systemMessage":{"systemMessage":MEMORY}})

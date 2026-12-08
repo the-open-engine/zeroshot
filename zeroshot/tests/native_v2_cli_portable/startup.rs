@@ -20,6 +20,8 @@ mod resume_due;
 mod resume_runtime;
 #[path = "resume_runtime_refusal_tests.rs"]
 mod resume_runtime_refusal;
+#[path = "wait_threshold_tests.rs"]
+mod wait_threshold;
 #[path = "workspaces.rs"]
 mod workspaces;
 

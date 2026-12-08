@@ -354,15 +354,17 @@ async fn harness_with_options(
             } else {
                 json!({})
             };
-            if name == "wait"
-                || crate::native_v2_request::find(
-                    &graph.root,
-                    &NodeName::new(name.clone()).assert_value(),
+            if crate::native_v2_request::find(
+                &graph.root,
+                &NodeName::new(name.clone()).assert_value(),
+            )
+            .is_some_and(|node| {
+                matches!(
+                    node.worker.as_str(),
+                    crate::native_v2_request::ASK_WORKER_REF
+                        | crate::native_v2_wait::WAIT_WORKER_REF
                 )
-                .is_some_and(|node| {
-                    node.worker.as_str() == crate::native_v2_request::ASK_WORKER_REF
-                })
-            {
+            }) {
                 return (name, json!({"kind":"request"}));
             }
             (

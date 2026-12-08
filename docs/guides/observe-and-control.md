@@ -386,6 +386,28 @@ surviving history. Checkpoint and suspended continuations restore captured `node
 conversations; root restart starts new conversations. Operational receipts and token accounting
 remain cumulative across all work.
 
+Local waits stay in place by default. To release local controllers during long waits, set
+`ZEROSHOT_WAIT_IN_PLACE_THRESHOLD` to a whole number of seconds from `1` through `2592000`
+(30 days) when submitting or resuming:
+
+```console
+ZEROSHOT_WAIT_IN_PLACE_THRESHOLD=3600 zeroshot run --profile my-profile --title "Long wait"
+ZEROSHOT_WAIT_IN_PLACE_THRESHOLD=3600 zeroshot resume RUN_ID
+```
+
+Unset or empty keeps the default. Invalid values fail before a controller starts. This is a local
+host setting; named targets use their own host policy. Waits shorter than the threshold remain
+resident; eligible waits at or above it suspend once all active branches are quiescent. A short
+timer in a parallel or mapped group keeps that group resident until the timer settles.
+
+Suspension retains the original absolute `wait.dueAt` and completed work, then releases the
+controller and workspace lease after publication and cleanup. Local runs can retain continuation
+in their ledger even with workspace checkpoints disabled; this does not enable file restoration
+or change checkpoint requirements on hosted targets. `zeroshot resume RUN_ID` refuses before the
+deadline and continues after the wait once due, keeping current workspace files. Explicit restart
+and checkpoint selections still rewind graph execution. Set the threshold again on resume to
+apply it to later waits in the successor. This setting does not schedule resumption.
+
 To continue all due suspended waits in one pass, use:
 
 ```console
@@ -517,7 +539,8 @@ Running nodes finish. A parallel or mapped group can also stop with branches par
 or human requests once its runnable work drains. At the next checkpoint,
 status becomes `suspended`, with `reason`, `node` and `createdAt`. The controller exits and releases
 the workspace lock. A graph that finishes first keeps its ordinary result. Running status includes
-`suspendRequested` after the request. Suspension requires workspace checkpoints.
+`suspendRequested` after the request. Suspension requires checkpoint support; local controllers
+retain continuation metadata even when workspace snapshots are disabled.
 
 `zeroshot resume RUN_ID` returns the same `runId` and a new `currentPartId`. The part begins
 at the held-back node. It preserves workspace changes made after suspension and restores captured node-instance provider
