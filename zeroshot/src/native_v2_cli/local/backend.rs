@@ -587,6 +587,15 @@ impl LocalCliBackend {
 
 #[async_trait]
 impl NativeV2CliBackend for LocalCliBackend {
+    async fn run_history(
+        &self,
+        command: crate::native_v2_cli::RunHistoryCommand,
+    ) -> Result<serde_json::Value, NativeV2CliError> {
+        self.read_history(command)
+            .await
+            .map_err(history::history_error)
+    }
+
     type Watch = ChannelSubscription<CliRunWatchEventNotification>;
     type Logs = ChannelSubscription<RunLogEventNotification>;
     type Attach = ChannelSubscription<RunAttachEventNotification>;

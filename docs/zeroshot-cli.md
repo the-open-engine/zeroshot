@@ -31,6 +31,7 @@ Commands:
   update             Update this executable and managed agent skills to the newest canonical release
   list               List runs as JSON. Local reads never change run state
   status             Read a run's current status as JSON. While finalizing, graphResult carries the recorded graph outcome; finished runs use terminalResult and separate native delivery evidence
+  history            Read one bounded page of retained run history as JSON, without starting or recovering a controller
   watch              Follow durable status as NDJSON. graphResult appears when the graph ends; following continues until the run finishes, including its postmortem and finalization
   logs               Follow a run's log stream as NDJSON
   attach             Attach to an execution's interactive event stream as NDJSON
@@ -1797,6 +1798,36 @@ Options:
           Print help (see a summary with '-h')
 ```
 
+### `zeroshot history`
+
+```text
+Read one bounded page of retained run history as JSON, without starting or recovering a controller.
+
+Local runs only. By default, reads surviving history across continuation and rewind parts. Use --part for one exact ledger. A successful read exits 0, whatever the run's result.
+
+Usage: zeroshot history [OPTIONS] <RUN_ID>
+
+Arguments:
+  <RUN_ID>
+          Public run ID
+
+Options:
+      --part <PART_ID>
+          Select the exact run part for inspection, or the expected current part for a control
+
+      --target <NAME>
+          Use this named target. If omitted, use the local controller
+
+      --after <CURSOR>
+          Read strictly after this history cursor. Pass the page's nextCursor unchanged
+
+      --definition
+          Export the frozen admitted graph, runtime and initial input instead of history events
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
 ### `zeroshot watch`
 
 ```text
@@ -2347,6 +2378,7 @@ Commands:
   update             Update this executable and managed agent skills to the newest canonical release
   list               List runs as JSON. Local reads never change run state
   status             Read a run's current status as JSON. While finalizing, graphResult carries the recorded graph outcome; finished runs use terminalResult and separate native delivery evidence
+  history            Read one bounded page of retained run history as JSON, without starting or recovering a controller
   watch              Follow durable status as NDJSON. graphResult appears when the graph ends; following continues until the run finishes, including its postmortem and finalization
   logs               Follow a run's log stream as NDJSON
   attach             Attach to an execution's interactive event stream as NDJSON

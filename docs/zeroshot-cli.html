@@ -90,6 +90,7 @@ section { margin-block: 2.5rem; }
 <li><a href="#zeroshot-update"><code>zeroshot update</code></a></li>
 <li><a href="#zeroshot-list"><code>zeroshot list</code></a></li>
 <li><a href="#zeroshot-status"><code>zeroshot status</code></a></li>
+<li><a href="#zeroshot-history"><code>zeroshot history</code></a></li>
 <li><a href="#zeroshot-watch"><code>zeroshot watch</code></a></li>
 <li><a href="#zeroshot-logs"><code>zeroshot logs</code></a></li>
 <li><a href="#zeroshot-attach"><code>zeroshot attach</code></a></li>
@@ -136,6 +137,7 @@ Commands:
   update             Update this executable and managed agent skills to the newest canonical release
   list               List runs as JSON. Local reads never change run state
   status             Read a run&#39;s current status as JSON. While finalizing, graphResult carries the recorded graph outcome; finished runs use terminalResult and separate native delivery evidence
+  history            Read one bounded page of retained run history as JSON, without starting or recovering a controller
   watch              Follow durable status as NDJSON. graphResult appears when the graph ends; following continues until the run finishes, including its postmortem and finalization
   logs               Follow a run&#39;s log stream as NDJSON
   attach             Attach to an execution&#39;s interactive event stream as NDJSON
@@ -1628,6 +1630,32 @@ Options:
 
   -h, --help
           Print help (see a summary with &#39;-h&#39;)</code></pre></section>
+<section id="zeroshot-history"><h3><code>zeroshot history</code></h3>
+<pre><code>Read one bounded page of retained run history as JSON, without starting or recovering a controller.
+
+Local runs only. By default, reads surviving history across continuation and rewind parts. Use --part for one exact ledger. A successful read exits 0, whatever the run&#39;s result.
+
+Usage: zeroshot history [OPTIONS] &lt;RUN_ID&gt;
+
+Arguments:
+  &lt;RUN_ID&gt;
+          Public run ID
+
+Options:
+      --part &lt;PART_ID&gt;
+          Select the exact run part for inspection, or the expected current part for a control
+
+      --target &lt;NAME&gt;
+          Use this named target. If omitted, use the local controller
+
+      --after &lt;CURSOR&gt;
+          Read strictly after this history cursor. Pass the page&#39;s nextCursor unchanged
+
+      --definition
+          Export the frozen admitted graph, runtime and initial input instead of history events
+
+  -h, --help
+          Print help (see a summary with &#39;-h&#39;)</code></pre></section>
 <section id="zeroshot-watch"><h3><code>zeroshot watch</code></h3>
 <pre><code>Follow durable status as NDJSON. graphResult appears when the graph ends; following continues until the run finishes, including its postmortem and finalization
 
@@ -2100,6 +2128,7 @@ Commands:
   update             Update this executable and managed agent skills to the newest canonical release
   list               List runs as JSON. Local reads never change run state
   status             Read a run&#39;s current status as JSON. While finalizing, graphResult carries the recorded graph outcome; finished runs use terminalResult and separate native delivery evidence
+  history            Read one bounded page of retained run history as JSON, without starting or recovering a controller
   watch              Follow durable status as NDJSON. graphResult appears when the graph ends; following continues until the run finishes, including its postmortem and finalization
   logs               Follow a run&#39;s log stream as NDJSON
   attach             Attach to an execution&#39;s interactive event stream as NDJSON

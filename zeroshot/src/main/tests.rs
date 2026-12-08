@@ -104,6 +104,14 @@ fn assert_run_routing_follows_the_authored_target() {
         (&["watch", "run-1"], &["watch", "run-1", "--target", "prod"]),
         (&["logs", "run-1"], &["logs", "run-1", "--target", "prod"]),
         (
+            &["history", "run-1"],
+            &["history", "run-1", "--target", "prod"],
+        ),
+        (
+            &["history", "run-1", "--definition"],
+            &["history", "run-1", "--definition", "--target", "prod"],
+        ),
+        (
             &["attach", "run-1", "exec-1"],
             &["attach", "run-1", "exec-1", "--target", "prod"],
         ),

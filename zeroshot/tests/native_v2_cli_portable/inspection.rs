@@ -142,7 +142,7 @@ fn inspect_responding_controller(fixture: &Fixture, id: &str, execution: &str) {
     let original = tree(&storage);
     make_readonly(&original);
     let before = tree(&storage);
-    for command in ["status", "list", "checkpoints"] {
+    for command in ["status", "list", "checkpoints", "history"] {
         let arguments = if command == "list" {
             vec![command]
         } else {
@@ -156,6 +156,7 @@ fn inspect_responding_controller(fixture: &Fixture, id: &str, execution: &str) {
         };
         assert!(status.get("controller").is_none(), "{command}: {value}");
     }
+    fixture.json(&["history", id, "--definition"]);
     for command in ["watch", "logs", "attach"] {
         let arguments = if command == "attach" {
             vec![command, id, execution]
@@ -256,7 +257,15 @@ fn inspection_commands_are_read_only_and_keep_finished_exit_codes() {
         let original = tree(&storage);
         make_readonly(&original);
         let before = tree(&storage);
-        for command in ["status", "list", "checkpoints", "watch", "logs", "attach"] {
+        for command in [
+            "status",
+            "list",
+            "checkpoints",
+            "watch",
+            "logs",
+            "attach",
+            "history",
+        ] {
             let arguments = match command {
                 "list" => vec![command],
                 "attach" => vec![command, &id, &execution],
@@ -298,6 +307,7 @@ fn inspection_commands_are_read_only_and_keep_finished_exit_codes() {
                 }
             }
         }
+        fixture.json(&["history", &id, "--definition"]);
         let after = tree(&storage);
         for (path, entry) in original {
             std::fs::set_permissions(path, entry.permissions).unwrap();
@@ -485,3 +495,6 @@ fn inspection_list_warns_about_unreadable_runs_and_ignores_empty_directories() {
     assert!(!stderr.contains(empty), "{stderr}");
     assert_eq!(before, tree(&fixture.root.path("state/runs")));
 }
+
+#[path = "inspection/history.rs"]
+mod history;
