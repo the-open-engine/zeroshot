@@ -58,12 +58,12 @@ deliver
 ```bash
 npm install -g @the-open-engine-company/zeroshot
 echo '{"task": "Add JSON output to the status command and cover it with focused tests."}' > input.json
-echo '{"harness": "codex", "provider": "openai", "model": "YOUR_MODEL_ID", "effort": "high"}' > runtime.json
+echo '{"harness": "codex", "provider": "openai", "model": "gpt-6.1-sol", "effort": "high"}' > runtime.json
 zeroshot run --title "Add JSON status output" --template software-change --delivery none \
   --input input.json --uniform-runtime-config runtime.json --validate-only
 ```
 
-Replace `YOUR_MODEL_ID` with a model your installed Codex CLI supports. A valid request prints `{"valid":true}`; drop `--validate-only` to start the run. The worker edits the selected folder (`--cwd FOLDER`). `--delivery none` keeps the change local, so Git is optional; without it the run opens a pull request.
+Replace `gpt-6.1-sol` with any model your installed Codex CLI supports. A valid request prints `{"valid":true}`; drop `--validate-only` to start the run. The worker edits the selected folder (`--cwd FOLDER`). `--delivery none` keeps the change local, so Git is optional; without it the run opens a pull request.
 
 If setup or a run fails, tell us at https://theopenengine.com/discord.
 
