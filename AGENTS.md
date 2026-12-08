@@ -2760,6 +2760,8 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   the test PATH's actual interpreter before entering a pinned or cleared child environment.
 - Portable CLI/SDK boundary tests use the repository `.venv` when available, otherwise Python 3
   on PATH, and import the dependency-free SDK source against the just-built CLI.
+- Private-state test fixtures create temporary directories beneath the canonical temporary root,
+  including on macOS where its default spelling traverses symlinks. Storage link rejection stays enabled.
 - `.opcore.json` owns the full-source Opcore policy. PR quick checks run checksum-pinned Opcore Fast
   before queue admission. The reusable `.github/workflows/opcore.yml` checks the actual merge candidate
   with Fast and Cargo with warnings denied in merge-group/manual full CI. Both Fast passes skip

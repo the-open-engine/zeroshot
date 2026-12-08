@@ -32,7 +32,9 @@ pub(super) struct LocalFixture {
 
 impl LocalFixture {
     pub(super) fn new() -> Self {
-        let root = TemporaryDirectory::for_test("zv2l");
+        let root =
+            TemporaryDirectory::new_in("zv2l", &std::env::temp_dir().canonicalize().assert_value())
+                .assert_value();
         let repository = root.path("repository");
         let state = root.path("state");
         let bin = root.path("bin");
