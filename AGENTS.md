@@ -1599,6 +1599,8 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   Unfinished local CLI and UI history readers share the bounded portable-controller availability
   probe: original lease identity bound in readiness, read-only shared-lock probes, endpoint response
   and process evidence.
+  Windows availability probes retry busy named-pipe instances within the existing request deadline;
+  the gap before accept creates another instance does not establish unavailability.
   Missing/inaccessible/replaced evidence and live or reused PIDs remain unknown; only an absent
   process with its original released lease establishes lost. Availability is optional controller
   metadata with observedAt, never a durable status, terminal outcome or inferred death time.
@@ -2200,6 +2202,16 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   Ordinary runs retain run-scoped session keys.
 
 ## CLI and target contracts
+
+- Local `ZEROSHOT_WAIT_IN_PLACE_THRESHOLD` is an opt-in whole-second host setting from 1 through
+  2,592,000 (30 days); unset or empty keeps waits resident. Fresh and successor launches carry it
+  through the private controller bootstrap into the allocator's existing wait policy, never the
+  cleared child environment or graph/runtime/MCP contracts. Eligible waits at or above it suspend
+  only at a quiescent frontier after durable publication and cleanup. Eligibility uses the original
+  deadline and captured start time across persistence; elapsed completion still checks the live clock.
+  Explicit due-time continuation preserves absolute deadlines, completed work and current files,
+  including local ledger-only mode.
+  The setting does not schedule successors.
 
 - `resume --due` makes one local or named direct-target inventory pass and selects only current
   parts suspended for waits with recorded absolute deadlines at or before scan time. Each ordinary

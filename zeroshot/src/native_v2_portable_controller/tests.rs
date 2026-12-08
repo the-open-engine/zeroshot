@@ -192,6 +192,7 @@ pub(super) fn bootstrap(
 
         checkpoint: None,
         preparation_timeout: super::DEFAULT_PREPARATION_TIMEOUT,
+        wait_in_place_threshold: None,
         delivery_run_id: run_id.clone(),
         adopt_existing_delivery: false,
         run_id,
@@ -510,12 +511,43 @@ fn bootstrap_is_private_bounded_consumed_and_exact() {
         "headRevision":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "pullRequestId":"17"
     }));
     assert!(!format!("{bootstrap:?}").contains("private-value"));
+    bootstrap.wait_in_place_threshold = Some(Duration::from_secs(3600));
     write_bootstrap_file(&path, &bootstrap).assert_value_with("write bootstrap");
     let loaded = load_bootstrap_file(&path).assert_value_with("load bootstrap");
     assert_eq!(loaded.run_id, run_id);
     assert_eq!(loaded.native_environment, bootstrap.native_environment);
     assert_eq!(loaded.delivery_receipt, bootstrap.delivery_receipt);
+    assert_eq!(
+        loaded.wait_in_place_threshold,
+        bootstrap.wait_in_place_threshold
+    );
     assert!(!path.exists(), "bootstrap must be consumed exactly once");
+}
+
+#[test]
+fn bootstrap_wait_threshold_rejects_out_of_bounds_values() {
+    let root = TestDirectory::new("bootstrap-wait");
+    let workspace = root.child("workspace");
+    std::fs::create_dir(&workspace).assert_value();
+    let path = root.child("bootstrap.json");
+    let mut prepared = bootstrap(
+        RunId::new("bootstrap-wait"),
+        submission("bootstrap-wait"),
+        workspace,
+        root.child("state"),
+    );
+    for ms in [0, crate::native_v2_wait::MAX_WAIT_MILLIS + 1] {
+        prepared.wait_in_place_threshold = Some(Duration::from_millis(ms));
+        assert!(write_bootstrap_file(&path, &prepared).is_err());
+        assert!(!path.exists());
+        prepared.wait_in_place_threshold = None;
+        write_bootstrap_file(&path, &prepared).assert_value();
+        let mut value: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).assert_value()).assert_value();
+        value["waitInPlaceThresholdMs"] = serde_json::json!(ms);
+        std::fs::write(&path, serde_json::to_vec(&value).assert_value()).assert_value();
+        assert!(load_bootstrap_file(&path).is_err());
+    }
 }
 
 #[test]

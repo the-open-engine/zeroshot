@@ -219,7 +219,7 @@ async fn suspension_waits_for_all_map_waves() {
 
 #[tokio::test(start_paused = true)]
 async fn wait_shorter_than_threshold_stays_in_place() {
-    let (harness, clock) = waiting_duration(Some(Duration::from_secs(3600)), 59 * 60 * 1000).await;
+    let (harness, clock) = waiting_duration(Some(Duration::from_secs(1)), 999).await;
     let task = harness.spawn_drive();
     wait_active(&harness).await;
     assert!(
@@ -231,13 +231,163 @@ async fn wait_shorter_than_threshold_stays_in_place() {
             .suspension
             .is_none()
     );
-    clock.fetch_add(59 * 60 * 1000, Ordering::SeqCst);
+    clock.fetch_add(999, Ordering::SeqCst);
     tokio::time::advance(Duration::from_secs(60)).await;
     assert!(matches!(
         task.await.assert_value().assert_value(),
         TerminalResult::Succeeded { .. }
     ));
     assert_eq!(harness.driver.starts("after"), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn waits_at_or_above_threshold_suspend_with_original_deadlines() {
+    for duration in [1000, 1001] {
+        let (harness, clock) = waiting_duration(Some(Duration::from_secs(1)), duration).await;
+        let before = clock.load(Ordering::SeqCst);
+        assert!(matches!(
+            harness.supervisor.drive().await,
+            Err(NativeV2SupervisorError::Suspended)
+        ));
+        assert_eq!(clock.load(Ordering::SeqCst), before);
+        let snapshot = harness.supervisor.snapshot().await.assert_value();
+        assert!(
+            matches!(snapshot.suspension, Some(RunSuspension::Wait { wait, .. }) if wait.due_at.get() == before + duration as u64)
+        );
+        assert_eq!(harness.driver.starts("after"), 0);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn wait_threshold_survives_ledger_latency_but_elapsed_waits_complete() {
+    for (duration, latency) in [(1000, 2), (1001, 2), (1000, 1000), (1000, 1001)] {
+        let (mut harness, clock) = waiting_duration(Some(Duration::from_secs(1)), duration).await;
+        clock.store(
+            crate::native_v2_runner::current_timestamp().get() + 1000,
+            Ordering::SeqCst,
+        );
+        // Each append, including the wait vector, advances the supervisor's wall clock.
+        let append_clock = clock.clone();
+        harness.supervisor.ledger = Arc::new(harness.ledger.as_ref().clone().with_wall_clock(
+            Arc::new(move || {
+                UnixTimestampMillis::new(
+                    append_clock.fetch_add(latency, Ordering::SeqCst) + latency,
+                )
+                .assert_value()
+            }),
+        ));
+        let result = tokio::time::timeout(Duration::from_secs(1), harness.supervisor.drive())
+            .await
+            .assert_value();
+        let snapshot = harness.supervisor.snapshot().await.assert_value();
+        let tail = harness
+            .ledger
+            .snapshot_and_tail(&harness.supervisor.run_id, None)
+            .await
+            .assert_value();
+        let (due_at, recorded_at) = tail
+            .events
+            .iter()
+            .find_map(|record| match &record.event {
+                RunEvent::Vector { vector } => match vector.content {
+                    openengine_cluster_protocol::RunVectorContent::Wait { due_at, .. } => {
+                        Some((due_at, record.recorded_at.assert_value()))
+                    }
+                    _ => None,
+                },
+                _ => None,
+            })
+            .assert_value();
+        assert_eq!(recorded_at.get(), due_at.get() - duration as u64 + latency);
+        if latency < duration as u64 {
+            assert!(matches!(result, Err(NativeV2SupervisorError::Suspended)));
+            assert!(
+                matches!(snapshot.suspension, Some(RunSuspension::Wait { wait, .. }) if wait.due_at == due_at)
+            );
+            assert_eq!(harness.driver.starts("after"), 0);
+        } else {
+            assert!(matches!(
+                result.assert_value(),
+                TerminalResult::Succeeded { .. }
+            ));
+            assert!(snapshot.suspension.is_none());
+            assert_eq!(harness.driver.starts("after"), 1);
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn short_parallel_timer_settles_before_long_timer_suspension() {
+    let state = json!({"kind":"record","fields":{
+        "shortMs":{"required":true,"type":{"kind":"integer"}},
+        "longMs":{"required":true,"type":{"kind":"integer"}}
+    }});
+    let mut short = wait_node();
+    short["name"] = json!("short");
+    short["inputBindings"][0]["value"]["path"] = json!(["shortMs"]);
+    let mut long = wait_node();
+    long["inputBindings"][0]["value"]["path"] = json!(["longMs"]);
+    let parallel = json!({"kind":"par","name":"timers","state":state,
+        "branches":[short,long],"join":{"kind":"all"},"promotedStatePaths":[]});
+    let mut harness = harness(
+        graph(
+            sequence(
+                vec![parallel, step("after", 10000), succeed("done")],
+                state.clone(),
+            ),
+            state,
+        ),
+        json!({"shortMs":999,"longMs":1001}),
+        FakeDriver::default(),
+    )
+    .await;
+    let (supervisor, _) = super::checkpoint_tests::RecordingCheckpointStore::attach(&harness);
+    let clock = Arc::new(AtomicU64::new(1_762_905_600_000));
+    let read = clock.clone();
+    harness.supervisor = supervisor
+        .with_wait_threshold(Some(Duration::from_secs(1)))
+        .with_wall_clock(Arc::new(move || {
+            UnixTimestampMillis::new(read.load(Ordering::SeqCst)).assert_value()
+        }));
+    let task = harness.spawn_drive();
+    while harness
+        .supervisor
+        .snapshot()
+        .await
+        .assert_value()
+        .branches
+        .len()
+        != 2
+    {
+        tokio::task::yield_now().await;
+    }
+    assert!(!task.is_finished());
+    assert!(
+        harness
+            .supervisor
+            .snapshot()
+            .await
+            .assert_value()
+            .suspension
+            .is_none()
+    );
+    clock.fetch_add(999, Ordering::SeqCst);
+    tokio::time::advance(Duration::from_secs(60)).await;
+    assert!(matches!(
+        task.await.assert_value(),
+        Err(NativeV2SupervisorError::Suspended)
+    ));
+    let snapshot = harness.supervisor.snapshot().await.assert_value();
+    let short = snapshot
+        .executions
+        .values()
+        .find(|execution| execution.reference.node.as_str() == "short")
+        .assert_value();
+    assert!(short.outcome().is_some());
+    assert!(
+        matches!(snapshot.suspension, Some(RunSuspension::Wait { wait, .. }) if wait.due_at.get() == clock.load(Ordering::SeqCst) + 2)
+    );
+    assert_eq!(harness.driver.starts("after"), 0);
 }
 
 #[tokio::test(start_paused = true)]

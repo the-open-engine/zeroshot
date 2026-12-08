@@ -42,7 +42,23 @@ pub(crate) async fn check_controller_with_timeout(
     let mut timed_out = false;
     if ready.is_some() {
         let response = tokio::time::timeout(timeout, async {
+            #[cfg(not(windows))]
             let transport = connect_transport(paths).await.ok()?;
+            #[cfg(windows)]
+            let transport = loop {
+                match connect_transport(paths).await {
+                    Ok(transport) => break transport,
+                    Err(super::PortableControllerError::Io(error))
+                        if error.raw_os_error()
+                            == Some(windows_sys::Win32::Foundation::ERROR_PIPE_BUSY as i32) =>
+                    {
+                        // Another client can occupy the sole instance until accept creates
+                        // the next one. Keep that transient gap inside this probe's deadline.
+                        tokio::time::sleep(Duration::from_millis(20)).await;
+                    }
+                    Err(_) => return None,
+                }
+            };
             let status = ClusterClient::new(transport.as_ref())
                 .run_status(RunStatusParams::new(id.clone()))
                 .await
