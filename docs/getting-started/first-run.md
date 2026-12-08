@@ -53,8 +53,8 @@ node inputs; the whole submission must still fit within 2 MiB.
 ## 2. Pick the agent
 
 For OpenCode Go, use the [Go runtime example](../concepts/runtimes-and-connections.md#opencode-go).
-For the CLIs below, save the matching example as `runtime.json` and replace `YOUR_MODEL_ID`
-with a model your provider accepts.
+For the CLIs below, save the matching example as `runtime.json`. Each example uses a current
+model ID for that harness; replace it with any model your installed CLI and provider accept.
 
 === "Codex"
 
@@ -62,7 +62,7 @@ with a model your provider accepts.
     {
       "harness": "codex",
       "provider": "openai",
-      "model": "YOUR_MODEL_ID",
+      "model": "gpt-6.1-sol",
       "effort": "high"
     }
     ```
@@ -73,7 +73,7 @@ with a model your provider accepts.
     {
       "harness": "claude",
       "provider": "anthropic",
-      "model": "YOUR_MODEL_ID",
+      "model": "claude-sonnet-5-5",
       "effort": "high"
     }
     ```
@@ -84,7 +84,7 @@ with a model your provider accepts.
     {
       "harness": "copilot",
       "provider": "github",
-      "model": "YOUR_MODEL_ID"
+      "model": "auto"
     }
     ```
 
@@ -94,7 +94,7 @@ with a model your provider accepts.
     {
       "harness": "pi",
       "provider": "anthropic",
-      "model": "YOUR_MODEL_ID",
+      "model": "claude-sonnet-5-5",
       "effort": "high"
     }
     ```
@@ -105,7 +105,7 @@ with a model your provider accepts.
     {
       "harness": "antigravity",
       "provider": "google",
-      "model": "YOUR_MODEL_ID",
+      "model": "gemini-3.8-flash",
       "effort": "high"
     }
     ```
@@ -169,4 +169,7 @@ error records, then the `zeroshot logs` command that shows the rest.
 - **Research instead of change.** Select `--template auto-research` on `zeroshot run` for a default
   limit of ten iterations. Set `options.iterations` in the input to change the limit. Results stay under
   `.zeroshot/research`; add `--push` to publish each finalized iteration.
-- **Write your own graph.** [Build a review loop](../guides/review-loop.md) goes step by step.
+- **Customize reviewers or add human gates.** [Build a review loop](../guides/review-loop.md) walks
+  through custom reviewer instructions (for example permissions, billing or security checks) and
+  cross-vendor review; [Ask a person](../guides/ask-a-person.md) pauses a graph for human approval
+  or input.

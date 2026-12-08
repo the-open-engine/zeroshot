@@ -10,8 +10,9 @@ Install with Node.js 18 or newer:
 npm install --global @the-open-engine-company/zeroshot
 ```
 
-This installs the native CLI and its agent skills. Releases support Linux and macOS on x64 and
-arm64, and Windows on x64. The npm command uses Node.js to launch the bundled Rust executable.
+This installs the native CLI and its [agent skills](#agent-skills) (set
+`ZEROSHOT_SKIP_SKILLS=1` to install only the binary). Releases support Linux and macOS on x64
+and arm64, and Windows on x64. The npm command uses Node.js to launch the bundled Rust executable.
 
 To use zeroshot through ChatGPT, Codex or Claude without the CLI,
 [install the plugin](../guides/plugins.md).

@@ -188,7 +188,7 @@ The worker uses `node_instance`, so each loop pass continues the same provider c
 reviewers use `execution`, so each review starts a fresh session and does not see the previous pass.
 The graph state still carries the feedback explicitly either way.
 
-Replace `YOUR_MODEL_ID` with a model the provider accepts. Nodes can use different models, effort
+Replace `gpt-6.1-sol` with any model the provider accepts. Nodes can use different models, effort
 values, or [harnesses and providers](#cross-vendor-review); size applies to the whole run. The
 bindings omit `connections`, so a local Codex run reuses the Codex CLI's login, and a Docker or
 Platform target derives the canonical `OPENAI_API_KEY` requirement. See

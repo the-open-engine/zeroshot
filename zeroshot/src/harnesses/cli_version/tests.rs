@@ -244,6 +244,21 @@ fn native_version_syntax_rejects_prereleases_and_wrong_harness_output() {
         for invalid in ["", "unknown", "1.2", "1.2.3.4", "1.2.+3", "999.2.3-beta"] {
             assert!(version.accepts(&reported(descriptor.id, invalid)).is_none());
         }
+        let prerelease_detail = version.refusal(
+            &lane.to_string(),
+            Path::new(descriptor.executable),
+            &reported(descriptor.id, "999.2.3-alpha.1"),
+        );
+        assert!(
+            prerelease_detail.contains("prerelease builds are not accepted"),
+            "{prerelease_detail}"
+        );
+        let older_detail = version.refusal(
+            &lane.to_string(),
+            Path::new(descriptor.executable),
+            &reported(descriptor.id, "0.0.1"),
+        );
+        assert!(!older_detail.contains("prerelease"), "{older_detail}");
     }
 }
 
