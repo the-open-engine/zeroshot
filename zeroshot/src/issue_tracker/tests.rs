@@ -109,7 +109,6 @@ fn rejected_forms() {
         "https://github.com/acme/../issues/1",
         "https://github.com:444/acme/api/issues/1",
         "https://user@github.com/acme/api/issues/1",
-        "https://gitlab.com/acme/api/-/issues/1",
         "https://acme.atlassian.net.evil.com/projects/PAY/issues/PAY-1",
         "https://acme.atlassian.net/browse/PAY",
         "https://acme.atlassian.net/browse/1PAY-1",
@@ -173,4 +172,44 @@ fn github_issue_splits_its_key() {
         parsed("https://linear.app/a/issue/X-1").github_issue(),
         None
     );
+}
+
+#[test]
+fn forge_issue_links_are_canonical_and_do_not_claim_github_com_identity() {
+    for url in [
+        "https://tenant.ghe.com/acme/api/issues/12",
+        "https://ghe.example:8443/install/acme/api/issues/12",
+        "https://gitlab.com/acme/subgroup/issues/-/issues/12",
+        "https://gitlab.example/install/group/subgroup/api/-/issues/12",
+        "https://gitlab.com/group/subgroup/api/-/work_items/12",
+        "https://gitlab.example/install/group/subgroup/api/-/work_items/12",
+        "https://forge.example/install/acme/api/issues/12",
+    ] {
+        let issue = parsed(&format!("{url}/?view=1#comment"));
+        assert_eq!(issue.url, url);
+        assert_eq!(issue.tracker, IssueTracker::Forge);
+        assert_eq!(issue.github_issue(), None);
+        assert_eq!(parsed(&issue.url), issue);
+        assert!(matches!(
+            parse_issue_field(url),
+            Ok(Some(IssueField::Url(_)))
+        ));
+    }
+    for url in [
+        "http://ghe.example/acme/api/issues/12",
+        "https://user:password@ghe.example/acme/api/issues/12",
+        "https://ghe.example/acme/api/pull/12",
+        "https://forge.example/acme/api/pulls/12",
+        "https://gitlab.example/acme/api/-/merge_requests/12",
+        "https://gitlab.example/acme/api/-/issues/12/notes",
+        "https://gitlab.example/acme/api/-/issues/012",
+        "https://gitlab.example/acme/api/-/work_items/012",
+        "https://gitlab.example/acme/api/-/work_items/12/notes",
+        "https://ghe.example/install/../acme/api/issues/12",
+        "https://forge.example/acme%2Fapi/issues/12",
+        "https://forge.example/acme/api/issues/0",
+        "https://forge.example/acme/api/issues/12/extra",
+    ] {
+        assert!(parse_issue_url(url).is_err(), "{url}");
+    }
 }

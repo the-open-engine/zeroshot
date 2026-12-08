@@ -1,6 +1,9 @@
 use super::*;
 use crate::native_v2_cli::execution::{CliExecutionContext, execute_native_v2_cli_with_context};
 
+#[path = "review/forge.rs"]
+mod forge;
+
 #[test]
 fn review_url_input_and_default_comment_delivery_are_unambiguous() {
     let command = parse_native_v2_args(args(&[
@@ -425,6 +428,10 @@ fn task_from_accepts_tracker_issue_urls_in_canonical_form() {
             "https://linear.app/acme/issue/eng-42/add-a-parser",
             "https://linear.app/acme/issue/ENG-42",
         ),
+        (
+            "https://gitlab.com/acme/subgroup/api/-/issues/1?query=1#note",
+            "https://gitlab.com/acme/subgroup/api/-/issues/1",
+        ),
     ] {
         let directory = tempfile::tempdir().assert_value();
         let NativeV2CliCommand::Run(run) = task_from_command(
@@ -436,21 +443,19 @@ fn task_from_accepts_tracker_issue_urls_in_canonical_form() {
         };
         assert_eq!(run.input, RunInput::TaskFrom(canonical.to_owned()));
     }
-    for (url, expected) in [
-        (
-            "https://jira.acme.com/browse/PAY-412",
-            "Jira custom domains are not supported",
-        ),
-        (
-            "https://gitlab.com/acme/api/-/issues/1",
-            "--task-from requires a GitHub issue",
-        ),
-    ] {
-        let error = parse_native_v2_args(args(&["run", "--title", "x", "--task-from", url]))
-            .assert_error()
-            .to_string();
-        assert!(error.contains(expected), "{error}");
-    }
+    let error = parse_native_v2_args(args(&[
+        "run",
+        "--title",
+        "x",
+        "--task-from",
+        "https://jira.acme.com/browse/PAY-412",
+    ]))
+    .assert_error()
+    .to_string();
+    assert!(
+        error.contains("Jira custom domains are not supported"),
+        "{error}"
+    );
 }
 
 #[tokio::test]

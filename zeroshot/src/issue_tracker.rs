@@ -1,7 +1,7 @@
 //! Issue references that are independent of the forge receiving the code.
 //!
-//! Parsing is pure: no network, credentials, delivery or source-provider types. A run carries one
-//! issue as its canonical URL; the forge adapters decide how a review links to it.
+//! Parsing is pure: no network or credentials; forge URLs reuse the issue destination grammar.
+//! A run carries one issue as its canonical URL; the forge adapters decide how a review links to it.
 use url::Url;
 
 pub mod read;
@@ -12,6 +12,8 @@ const MAX_KEY_PREFIX_BYTES: usize = 255;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum IssueTracker {
     GitHub,
+    /// An instance-scoped code-forge issue; its URL alone does not select credentials.
+    Forge,
     Jira,
     Linear,
 }
@@ -21,6 +23,7 @@ impl IssueTracker {
     pub const fn name(self) -> &'static str {
         match self {
             Self::GitHub => "GitHub",
+            Self::Forge => "code forge",
             Self::Jira => "Jira",
             Self::Linear => "Linear",
         }
@@ -61,7 +64,7 @@ pub enum IssueField {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum IssueUrlError {
-    #[error("expected a GitHub, Jira Cloud or Linear issue URL")]
+    #[error("expected a code-forge, Jira Cloud or Linear issue URL")]
     Unsupported,
     #[error(
         "Jira custom domains are not supported; use the issue's https://<site>.atlassian.net/browse/<KEY-n> URL"
@@ -80,17 +83,13 @@ pub fn parse_issue_field(value: &str) -> Result<Option<IssueField>, IssueUrlErro
     parse_issue_url(value).map(|issue| Some(IssueField::Url(issue)))
 }
 
-/// Parses a GitHub, Jira Cloud or Linear issue URL into its canonical form.
+/// Parses an issue URL into its canonical form. Forge instance authorization happens before reads.
 pub fn parse_issue_url(value: &str) -> Result<IssueRef, IssueUrlError> {
     if value.len() > MAX_URL_BYTES || value.chars().any(char::is_control) {
         return Err(IssueUrlError::Unsupported);
     }
     let url = Url::parse(value).map_err(|_| IssueUrlError::Unsupported)?;
-    if url.scheme() != "https"
-        || url.port().is_some()
-        || !url.username().is_empty()
-        || url.password().is_some()
-    {
+    if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
         return Err(IssueUrlError::Unsupported);
     }
     let host = url.host_str().ok_or(IssueUrlError::Unsupported)?;
@@ -99,17 +98,61 @@ pub fn parse_issue_url(value: &str) -> Result<IssueRef, IssueUrlError> {
         .map(|segments| segments.filter(|segment| !segment.is_empty()).collect())
         .unwrap_or_else(Vec::new);
     let parsed = match host {
-        "github.com" => github(&segments),
-        "linear.app" => linear(&segments),
-        _ if jira_site(host) => jira(host, &url, &segments),
+        "github.com" if url.port().is_none() => github(&segments),
+        "linear.app" if url.port().is_none() => linear(&segments),
+        _ if jira_site(host) && url.port().is_none() => jira(host, &url, &segments),
         _ => {
             return Err(match segments.as_slice() {
                 ["browse", key] if tracker_key(key).is_some() => IssueUrlError::JiraCustomDomain,
-                _ => IssueUrlError::Unsupported,
+                _ => return forge_issue(value, &url).ok_or(IssueUrlError::Unsupported),
             });
         }
     };
     parsed.ok_or(IssueUrlError::Unsupported)
+}
+
+/// Reuse issue delivery's URL grammar. The inferred base is syntax only, never token authority.
+fn forge_issue(value: &str, url: &Url) -> Option<IssueRef> {
+    use openengine_cluster_protocol::SourceForgeBaseUrl;
+    let path = url.path().trim_end_matches('/');
+    let parts: Vec<_> = path.trim_start_matches('/').split('/').collect();
+    let gitlab = parts.contains(&"-");
+    let prefix = if gitlab {
+        "".to_owned()
+    } else {
+        let length = parts.len().checked_sub(4)?;
+        parts[..length].join("/")
+    };
+    let origin = url.origin().ascii_serialization();
+    // Keep the established public trackers' stricter grammars.
+    if ["github.com", "linear.app"].contains(&url.host_str()?) || jira_site(url.host_str()?) {
+        return None;
+    }
+    let base = if prefix.is_empty() {
+        origin
+    } else {
+        format!("{origin}/{prefix}")
+    };
+    let provider = if gitlab {
+        "source.gitlab"
+    } else {
+        "source.github"
+    };
+    let destination = crate::native_v2_issue_delivery::destination::classify_at(
+        value,
+        provider,
+        &SourceForgeBaseUrl::new(&base).ok()?,
+    )
+    .ok()?;
+    let number = destination.issue?;
+    Some(IssueRef {
+        tracker: IssueTracker::Forge,
+        site: base,
+        key: format!("{}#{number}", destination.repository),
+        url: url[..url::Position::AfterPath]
+            .trim_end_matches('/')
+            .to_owned(),
+    })
 }
 
 /// The review parser's repository grammar, so review and change graphs accept the same issues.

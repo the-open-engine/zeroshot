@@ -902,12 +902,22 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   native adapter. Source-less receipts omit `sourceRevision`.
 - `--task-from` prepares input before graph dispatch, shaped by the graph's initial input. A review
   graph (`url`/`context`) gets a GitHub issue/PR resolved into ordinary `url`/`context` input and
-  exact source. A change graph (`task`) gets a GitHub, Jira Cloud or Linear issue as quoted `task`
+  exact source. A change graph (`task`) gets a GitHub (including Enterprise), GitLab, configured
+  Forgejo, Jira Cloud or Linear issue as quoted `task`
   text (Jira/Linear read locally with `LINEAR_API_KEY` or `JIRA_EMAIL`/`JIRA_API_TOKEN`, comments
   only by authors who may edit the issue) plus its canonical URL in `issueNumber` when declared; the
-  source follows the ordinary rules. `issueNumber` accepts empty, a canonical number or an issue
+  source follows the ordinary rules. Non-GitHub.com forge issues are read locally through the
+  existing issue API, destination classifier and native host credential helpers. `GH_HOST`,
+  `GITLAB_HOST` and issue-reader-only `FORGEJO_HOST` bind ambient tokens to exact instances;
+  configured bases include installation prefixes. An explicit matching source instance can select
+  the issue instance too, while issue reads never replace the selected change repository.
+  Unknown/mismatched instances refuse before authenticated HTTP; Forgejo reads use `FORGEJO_TOKEN`.
+  Host selectors sharing an origin match complete installation scopes before refusing a mismatch.
+  Issue reads validate returned instance/repository/IID identity (GitHub repository names ignore
+  ASCII case) and retain the API's canonical link, including GitLab `/-/work_items/` issue URLs.
+  `issueNumber` accepts empty, a canonical number or an issue
   URL: a number or same-repository GitHub.com URL keeps `Closes #n` and the issue comment, Jira keys
-  lead the PR title, Linear adds `Fixes KEY`, others add `Issue: <url>`. Targets receive URL values
+  lead the PR title, Linear adds `Fixes KEY`, other forges add only `Issue: <url>`. Targets receive URL values
   only when they advertise `openengine.issue-references/v1`. Review context
   always includes `reviewScope`: empty for an issue, complete base/head identity for a PR.
   `issue-review` retains the basic issue-proposal report. `pr-review` requires complete PR scope

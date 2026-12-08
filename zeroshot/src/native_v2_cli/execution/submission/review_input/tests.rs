@@ -632,6 +632,7 @@ async fn change_retries_send_the_first_prepared_input() {
             github_token: None,
         },
         available: &no_environment,
+        forge_reader: None,
     };
     let directory = tempfile::tempdir().assert_value();
     let key = IdempotencyKey::new("change").assert_value();
@@ -671,16 +672,16 @@ async fn tracker_snapshots_stay_with_the_target_and_the_reading_credentials() {
     let namespace = |target, key| {
         let backend = backend.clone();
         async move {
-            tracker_namespace(&backend, target, &linear(key))
+            tracker_namespace(&backend, target, &linear(key), None)
                 .await
                 .assert_value()
         }
     };
     let first = namespace(Some("platform"), "lin_one").await;
-    assert!(
-        first
-            .as_deref()
-            .is_some_and(|value| value.starts_with("tracker:platform|"))
+    assert_eq!(
+        first.as_deref(),
+        Some("tracker:platform|\n\n\nlin_one"),
+        "existing tracker retries retain their original cache namespace"
     );
     assert_ne!(first, namespace(Some("platform"), "lin_two").await);
     assert_ne!(first, namespace(Some("staging"), "lin_one").await);
@@ -693,6 +694,7 @@ async fn tracker_snapshots_stay_with_the_target_and_the_reading_credentials() {
         &FakeBackend::default(),
         Some("platform"),
         &linear("lin_one"),
+        None,
     )
     .await
     .assert_value();
