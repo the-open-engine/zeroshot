@@ -1,4 +1,4 @@
-//! Issue mutations through the selected forge. No searching or mutation retries.
+//! Bounded issue reads and mutations through the selected forge. No searching or mutation retries.
 use std::collections::BTreeMap;
 use std::time::Duration;
 use openengine_cluster_protocol::SourceForgeIdentity;

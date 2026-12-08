@@ -8,7 +8,7 @@ use crate::native_v2_capsule::provider_process::LocalHarnessEnvironment;
 
 use super::{NativeContext, NativeV2CliError, GITHUB, GITLAB, local_message};
 
-const NATIVE_CONTEXT_FIELDS: &[&str] = &[
+pub(super) const NATIVE_CONTEXT_FIELDS: &[&str] = &[
     "HOME",
     "PATH",
     "GH_CONFIG_DIR",
@@ -39,7 +39,14 @@ fn environment_token_from_snapshot(
     environment: &LocalHarnessEnvironment,
 ) -> Result<Option<String>, NativeV2CliError> {
     let (selector, default_host, names): (&str, &str, &[&str]) = match provider {
-        GITHUB if hostname == "github.com" || hostname.ends_with(".ghe.com") => {
+        GITHUB
+            if openengine_cluster_protocol::SourceForgeBaseUrl::new(format!(
+                "https://{hostname}"
+            ))
+            .is_ok_and(|base| {
+                crate::source_code_provider::adapters::core::github::is_cloud(&base)
+            }) =>
+        {
             ("GH_HOST", "github.com", &["GH_TOKEN", "GITHUB_TOKEN"])
         }
         GITHUB => (
@@ -191,7 +198,7 @@ async fn capture_native(
     })
 }
 
-fn checked_token(value: &str) -> Result<&str, NativeV2CliError> {
+pub(super) fn checked_token(value: &str) -> Result<&str, NativeV2CliError> {
     if value.is_empty() || value.len() > 4096 || !value.bytes().all(|byte| byte.is_ascii_graphic())
     {
         return Err(local_message("native forge credential is invalid"));

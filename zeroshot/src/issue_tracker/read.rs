@@ -13,6 +13,7 @@ mod linear;
 mod task;
 
 pub use task::github_task;
+pub(crate) use task::issue_task;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
@@ -54,8 +55,8 @@ pub async fn read_task(
             let access = jira::Access::from_environment(issue, environment)?;
             jira::read(&http, &access, issue).await
         }
-        IssueTracker::GitHub => Err(IssueReadError::new(
-            "GitHub issues are resolved by the GitHub review resolver",
+        IssueTracker::GitHub | IssueTracker::Forge => Err(IssueReadError::new(
+            "code-forge issues require an instance-scoped reader",
         )),
     }
 }
