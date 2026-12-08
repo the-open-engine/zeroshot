@@ -381,10 +381,12 @@ fn rejected_enqueue() -> Value {
 }
 
 fn queued_check_rejection(name: &str) -> Value {
-    let mut rejected = rejected_enqueue();
-    rejected["errors"][0]["message"] =
-        json!(format!("Required status check \"{name}\" is queued."));
-    rejected
+    json!({
+        "data": {"enqueuePullRequest": null},
+        "errors": [{"type": "UNPROCESSABLE", "path": ["enqueuePullRequest"],
+            "locations": [{"line": 3, "column": 3}],
+            "message": format!("Pull request Required status check \"{name}\" is queued.")}]
+    })
 }
 
 fn queue_check_state(name: &str, status: &str) -> Value {
@@ -400,16 +402,25 @@ fn queue_check_state(name: &str, status: &str) -> Value {
 
 #[tokio::test]
 async fn queued_check_rerun_retries_on_same_authority_after_fresh_passing_checks() {
-    for name in ["semantic", "Build / Linux (🚀)"] {
+    for (prefix, name) in [
+        ("", "semantic"),
+        ("Pull request ", "semantic"),
+        ("", "Build / Linux (🚀)"),
+        ("Pull request ", "Build / Linux (🚀)"),
+    ] {
         let root = tempfile::tempdir().assert_value();
         let green = queue_check_state(name, "COMPLETED");
         let pending = queue_check_state(name, "QUEUED");
         let mut merged = queued(false, false);
         set_review_state(&mut merged, "MERGED", true);
         merged["data"]["repository"]["pullRequest"]["mergeCommit"] = json!({"oid":"c".repeat(40)});
+        let mut rejection = queued_check_rejection(name);
+        rejection["errors"][0]["message"] = json!(format!(
+            "{prefix}Required status check \"{name}\" is queued."
+        ));
         let action = format!(
-            "if [ ! -f \"$HOME/attempted\" ]; then printf seen > \"$HOME/attempted\"; {}; exit 1; fi; {}",
-            response(&queued_check_rejection(name)),
+            "if [ ! -f \"$HOME/attempted\" ]; then printf seen > \"$HOME/attempted\"; {}; exit 0; fi; {}",
+            response(&rejection),
             response(&enqueue_response())
         );
         let provider = queue_authority(
