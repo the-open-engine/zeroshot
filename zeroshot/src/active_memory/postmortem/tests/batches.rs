@@ -46,6 +46,7 @@ enum Answer {
     Foreign,
     RepositoryAlias,
     NodeOnly,
+    UnknownRunReference,
 }
 
 pub(super) struct BatchGate {
@@ -198,6 +199,16 @@ impl BatchGate {
         {
             assert!(assigned.contains_key(delivery["lesson"]["id"].as_str().assert_value()));
         }
+        let references = input["evidence"]["tool_observations"]
+            .as_array()
+            .assert_value()
+            .iter()
+            .map(|tool| format!("hook:{}", tool["seq"].as_u64().assert_value()))
+            .collect::<BTreeSet<_>>();
+        assert_eq!(
+            input["evidence"]["current_run_references"],
+            json!(references)
+        );
     }
 
     fn decisions(
@@ -255,6 +266,9 @@ impl BatchGate {
                     decisions[0]["references"] = json!(["repo:src/provider.rs", "node:worker"]);
                 }
                 Answer::NodeOnly => decisions[0]["references"] = json!(["node:worker"]),
+                Answer::UnknownRunReference => {
+                    decisions[0]["references"] = json!(["repository:src/provider.rs", "v2:999999"]);
+                }
                 Answer::Success => {}
             }
         }
@@ -319,6 +333,27 @@ async fn native_map_balances_empty_single_45_and_120_and_opens_independent_sessi
         (120, vec![30; 4]),
     ] {
         let (fixture, gate) = case(count, 8, Answer::Success).await;
+        if count == 45 {
+            fixture.substantial_exploration();
+            *fixture.source.deliveries.lock().assert_value() = [A, B]
+                .into_iter()
+                .enumerate()
+                .map(|(index, id)| crate::active_memory::LessonDelivery {
+                    lesson: crate::active_memory::LessonVersion {
+                        id: id.into(),
+                        revision: 1,
+                    },
+                    node_id: "worker".into(),
+                    execution_id: Some(1),
+                    tool_seq: Some(index as u64 + 1),
+                    trigger: crate::active_memory::RetrievalTrigger {
+                        kind: "file".into(),
+                        terms: Vec::new(),
+                        file: Some("src/provider.rs".into()),
+                    },
+                })
+                .collect();
+        }
         for index in 0..sizes.len() {
             gate.release(index);
         }
@@ -337,6 +372,18 @@ async fn native_map_balances_empty_single_45_and_120_and_opens_independent_sessi
             .iter()
             .flat_map(|input| input["supplied_lessons"].as_object().assert_value().keys())
             .collect::<BTreeSet<_>>();
+        if count == 45 {
+            let references = inputs
+                .iter()
+                .flat_map(|input| {
+                    input["evidence"]["current_run_references"]
+                        .as_array()
+                        .assert_value()
+                })
+                .map(|reference| reference.as_str().assert_value())
+                .collect::<BTreeSet<_>>();
+            assert_eq!(references, BTreeSet::from(["hook:1", "hook:2"]));
+        }
         assert_eq!(
             ids.len(),
             count,
@@ -378,6 +425,7 @@ async fn failed_incomplete_invalid_duplicate_and_foreign_batches_never_publish_p
         Answer::Foreign,
         Answer::RepositoryAlias,
         Answer::NodeOnly,
+        Answer::UnknownRunReference,
     ] {
         let (fixture, gate) = case(45, 8, answer).await;
         let drive = spawn(&fixture);

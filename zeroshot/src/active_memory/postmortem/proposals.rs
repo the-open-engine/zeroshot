@@ -424,6 +424,14 @@ impl<'a> ProposalContext<'a> {
             .cloned()
             .collect::<Vec<_>>();
         input["evidence"]["lesson_deliveries"] = json!(deliveries);
+        // Give reviewers exact citations, not receipt numbers to reinterpret as ledger cursors.
+        let references = tools
+            .iter()
+            .filter_map(|tool| tool["seq"].as_u64())
+            .map(|seq| format!("hook:{seq}"))
+            .filter(|reference| self.evidence.references.contains(reference))
+            .collect::<BTreeSet<_>>();
+        input["evidence"]["current_run_references"] = json!(references);
         input["evidence"]["tool_observations"] = json!(tools);
     }
 

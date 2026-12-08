@@ -90,7 +90,8 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   Repository postmortem maintenance runs a deterministic host code step followed by a native map of
   count-balanced batches of at most 30 cards. Related delivery triggers/files stay together where
   possible; missing historical triggers retain eligibility. Mapped reviewers use independent sessions
-  and the run's shared concurrency capacity, receive only assigned cards and matching receipts, and
+  and the run's shared concurrency capacity, receive only assigned cards, matching receipts and
+  exact citable receipt references, and
   can read one retained read-only evidence file. Delivery provenance records the actual selected
   retrieval match and available file, never inferred use. All assigned IDs must validate before the
   role's combined proposals enter revision-checked publication; one failed batch discards that role.

@@ -58,6 +58,7 @@ impl Role {
                 "Verify every concrete number, command, path and version, including conditional modes that invalidate blanket advice. ",
                 "Legacy source-position pointers require adapt or defer, even when locations still match: remove file:line, prose line numbers and #L links from title/recommendation while preserving stable paths and useful guidance. Never merely renumber. Adapt updates associations while preserving repository identity. ",
                 "Before returning, check EVERY decision's references: keep/adapt/retire must include repository:<root-relative-file> for a current file you actually read, for example repository:README.md. Spell repository: in full; repo: is invalid and the repository scope key is not a citation. ",
+                "Copy current-run citations from evidence.current_run_references or exact references inspected in retained evidence; tool_seq and execution_id are not v2 cursors. When source_basis is known, cite only tracked source paths, never generated runtime reports. ",
                 "Adapt/retire ALSO require current v2:<sequence>, node:<node_id> or hook:<seq> evidence; those references never replace the repository: file citation. Defer when verification is unavailable. One invalid decision rejects the entire repository role, including other completed batches.",
             ),
             Self::Graph => concat!(
