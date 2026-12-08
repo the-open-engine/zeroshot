@@ -44,6 +44,8 @@ enum Answer {
     Invalid,
     Duplicate,
     Foreign,
+    RepositoryAlias,
+    NodeOnly,
 }
 
 pub(super) struct BatchGate {
@@ -249,6 +251,10 @@ impl BatchGate {
                 Answer::Invalid => decisions[0]["action"] = json!("unknown"),
                 Answer::Duplicate => decisions.push(decisions[0].clone()),
                 Answer::Foreign => decisions[0]["id"] = json!(B),
+                Answer::RepositoryAlias => {
+                    decisions[0]["references"] = json!(["repo:src/provider.rs", "node:worker"]);
+                }
+                Answer::NodeOnly => decisions[0]["references"] = json!(["node:worker"]),
                 Answer::Success => {}
             }
         }
@@ -370,6 +376,8 @@ async fn failed_incomplete_invalid_duplicate_and_foreign_batches_never_publish_p
         Answer::Invalid,
         Answer::Duplicate,
         Answer::Foreign,
+        Answer::RepositoryAlias,
+        Answer::NodeOnly,
     ] {
         let (fixture, gate) = case(45, 8, answer).await;
         let drive = spawn(&fixture);
