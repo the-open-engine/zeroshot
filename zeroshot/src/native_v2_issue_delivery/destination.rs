@@ -70,7 +70,7 @@ pub(crate) fn classify_at(
     }
     let gitlab = provider == GITLAB_PROVIDER_ID;
     let (repository, issue) = if gitlab {
-        if let Some(index) = parts.iter().position(|p| *p == "-") {
+        if let Some(index) = parts.iter().rposition(|p| *p == "-") {
             if index < 2
                 || parts.len() != index + 3
                 || !matches!(parts[index + 1], "issues" | "work_items")

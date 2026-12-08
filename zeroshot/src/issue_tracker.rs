@@ -116,7 +116,10 @@ fn forge_issue(value: &str, url: &Url) -> Option<IssueRef> {
     use openengine_cluster_protocol::SourceForgeBaseUrl;
     let path = url.path().trim_end_matches('/');
     let parts: Vec<_> = path.trim_start_matches('/').split('/').collect();
-    let gitlab = parts.contains(&"-");
+    let gitlab = matches!(
+        parts.as_slice(),
+        [_, _, .., "-", "issues" | "work_items", _]
+    );
     let prefix = if gitlab {
         "".to_owned()
     } else {

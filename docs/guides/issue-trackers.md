@@ -33,7 +33,8 @@ Code-forge issues accept these canonical HTTPS forms, with optional query string
 GitLab also accepts canonical `/-/work_items/NUMBER` issue links. The task and delivery retain the
 canonical link returned by the issue API, including GitHub repository-name capitalization.
 
-Self-hosted bases may include installation prefixes and HTTPS ports. Configure the complete base,
+Self-hosted bases may include installation prefixes (including standalone `-` segments) and HTTPS
+ports. Configure the complete base,
 for example `https://gitlab.example/install`. The issue selects the task, while `--cwd` or
 `--target` with `--repository` still selects the repository to change, including another repository
 or forge. PR/MR URLs on other forges are not change-task inputs.

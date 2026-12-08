@@ -196,12 +196,17 @@ fn issue_urls_link_by_tracker_and_receiving_forge() {
 fn forge_issue_numbers_deliver_canonical_links_across_repositories_and_forges() {
     for url in [
         "https://tenant.ghe.com/acme/api/issues/12",
+        "https://tenant.ghe.com/acme/-/issues/12",
+        "https://ghe.example/acme/-/issues/12",
         "https://ghe.example:8443/install/acme/api/issues/12",
+        "https://ghe.example/-/install/acme/api/issues/12",
         "https://gitlab.com/group/subgroup/api/-/issues/12",
         "https://gitlab.example/install/group/api/-/issues/12",
         "https://gitlab.com/group/subgroup/api/-/work_items/12",
         "https://gitlab.example/install/group/api/-/work_items/12",
+        "https://gitlab.example/-/install/group/api/-/work_items/12",
         "https://forge.example/install/acme/api/issues/12",
+        "https://forge.example/-/install/acme/api/issues/12",
     ] {
         for github_com in [false, true] {
             let (title, source_issue, link) =

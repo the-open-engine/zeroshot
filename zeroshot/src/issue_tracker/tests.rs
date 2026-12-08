@@ -178,12 +178,20 @@ fn github_issue_splits_its_key() {
 fn forge_issue_links_are_canonical_and_do_not_claim_github_com_identity() {
     for url in [
         "https://tenant.ghe.com/acme/api/issues/12",
+        "https://tenant.ghe.com/acme/-/issues/12",
+        "https://ghe.example/acme/-/issues/12",
         "https://ghe.example:8443/install/acme/api/issues/12",
+        "https://ghe.example/-/install/acme/api/issues/12",
+        "https://ghe.example/install/-/acme/api/issues/12",
         "https://gitlab.com/acme/subgroup/issues/-/issues/12",
         "https://gitlab.example/install/group/subgroup/api/-/issues/12",
         "https://gitlab.com/group/subgroup/api/-/work_items/12",
         "https://gitlab.example/install/group/subgroup/api/-/work_items/12",
+        "https://gitlab.example/-/install/group/subgroup/api/-/issues/12",
+        "https://gitlab.example/install/-/group/subgroup/api/-/work_items/12",
         "https://forge.example/install/acme/api/issues/12",
+        "https://forge.example/-/install/acme/api/issues/12",
+        "https://forge.example/install/-/acme/api/issues/12",
     ] {
         let issue = parsed(&format!("{url}/?view=1#comment"));
         assert_eq!(issue.url, url);
@@ -199,9 +207,11 @@ fn forge_issue_links_are_canonical_and_do_not_claim_github_com_identity() {
         "http://ghe.example/acme/api/issues/12",
         "https://user:password@ghe.example/acme/api/issues/12",
         "https://ghe.example/acme/api/pull/12",
+        "https://ghe.example/-/install/acme/api/pull/12",
         "https://forge.example/acme/api/pulls/12",
         "https://gitlab.example/acme/api/-/merge_requests/12",
         "https://gitlab.example/acme/api/-/issues/12/notes",
+        "https://gitlab.example/-/install/acme/api/-/issues/12/notes",
         "https://gitlab.example/acme/api/-/issues/012",
         "https://gitlab.example/acme/api/-/work_items/012",
         "https://gitlab.example/acme/api/-/work_items/12/notes",
@@ -209,6 +219,7 @@ fn forge_issue_links_are_canonical_and_do_not_claim_github_com_identity() {
         "https://forge.example/acme%2Fapi/issues/12",
         "https://forge.example/acme/api/issues/0",
         "https://forge.example/acme/api/issues/12/extra",
+        "https://forge.example/-/install/acme/api/issues/12/extra",
     ] {
         assert!(parse_issue_url(url).is_err(), "{url}");
     }

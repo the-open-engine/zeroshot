@@ -147,6 +147,22 @@ async fn forge_issues_supply_real_tasks_without_selecting_the_change_repository(
             "git.example:443",
         ),
         (
+            "https://git.example/acme/-/issues/12",
+            "GH_HOST",
+            "git.example",
+            "GH_ENTERPRISE_TOKEN",
+            "/api/v3/repos/acme/-/issues/12",
+            "git.example:443",
+        ),
+        (
+            "https://tenant.ghe.com/acme/-/issues/12",
+            "GH_HOST",
+            "tenant.ghe.com",
+            "GH_TOKEN",
+            "/repos/acme/-/issues/12",
+            "api.tenant.ghe.com:443",
+        ),
+        (
             "https://tenant.ghe.com/acme/api/issues/12",
             "GH_HOST",
             "tenant.ghe.com",
@@ -234,6 +250,82 @@ async fn forge_issues_supply_real_tasks_without_selecting_the_change_repository(
                 .to_lowercase()
                 .contains("authorization: bearer matched-forge-token\r\n")
         );
+    }
+}
+
+#[tokio::test]
+async fn standalone_hyphens_in_installation_prefixes_keep_forge_routing() {
+    for (selector, credential, api) in [
+        ("GH_HOST", "GH_ENTERPRISE_TOKEN", "v3"),
+        ("GITLAB_HOST", "GITLAB_TOKEN", "v4"),
+        ("FORGEJO_HOST", "FORGEJO_TOKEN", "v1"),
+    ] {
+        for prefix in ["/-/install", "/install/-", "/-/issues"] {
+            let base = format!("https://git.example{prefix}");
+            let gitlab = selector == "GITLAB_HOST";
+            let (issue, route) = if gitlab {
+                (
+                    "acme/sub/api/-/work_items/12",
+                    "projects/acme%2Fsub%2Fapi/issues/12",
+                )
+            } else {
+                ("acme/api/issues/12", "repos/acme/api/issues/12")
+            };
+            let url = format!("{base}/{issue}");
+            let mut fixture = Fixture::new(&url, gitlab).await;
+            fixture.environment.insert(selector.into(), base);
+            fixture
+                .environment
+                .insert(credential.into(), "matched-forge-token".into());
+            let backend = FakeBackend::default();
+            let result = fixture
+                .execute(
+                    change_command(
+                        fixture._directory.path(),
+                        &format!("{url}?view=1#comment"),
+                        "software-change",
+                    ),
+                    &backend,
+                )
+                .await;
+            assert!(result.is_ok(), "{selector} {prefix}: {result:?}");
+            let calls = backend.calls();
+            let [Call::Submit { input, .. }] = calls.as_slice() else {
+                panic!("unexpected calls: {calls:?}")
+            };
+            assert_eq!(input["issueNumber"], url);
+            let task = input["task"].as_str().assert_value();
+            assert!(task.contains("# Real issue title\n\nReal issue body."));
+            assert!(task.ends_with(&format!("Issue: {url}\n")));
+            {
+                let requests = fixture.requests.lock().unwrap();
+                assert_eq!(requests.len(), 2, "{requests:?}");
+                assert!(requests[1].starts_with(&format!("GET {prefix}/api/{api}/{route} ")));
+                assert!(
+                    requests[1]
+                        .to_lowercase()
+                        .contains("authorization: bearer matched-forge-token\r\n")
+                );
+            }
+
+            // A syntactically valid prefix never authorizes a different installation.
+            fixture.environment.insert(
+                selector.into(),
+                "https://git.example/other-installation".into(),
+            );
+            let backend = FakeBackend::default();
+            assert!(
+                fixture
+                    .execute(
+                        change_command(fixture._directory.path(), &url, "software-change"),
+                        &backend,
+                    )
+                    .await
+                    .is_err()
+            );
+            assert!(backend.calls().is_empty());
+            assert_eq!(fixture.requests.lock().unwrap().len(), 2);
+        }
     }
 }
 

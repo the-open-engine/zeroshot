@@ -925,6 +925,8 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   the issue instance too, while issue reads never replace the selected change repository.
   Unknown/mismatched instances refuse before authenticated HTTP; Forgejo reads use `FORGEJO_TOKEN`.
   Host selectors sharing an origin match complete installation scopes before refusing a mismatch.
+  Issue syntax follows the final forge route; standalone `-` installation segments stay in the base.
+  GitLab inference requires a namespace and project before its delimiter; a GitHub repo may be `-`.
   Issue reads validate returned instance/repository/IID identity (GitHub repository names ignore
   ASCII case) and retain the API's canonical link, including GitLab `/-/work_items/` issue URLs.
   `issueNumber` accepts empty, a canonical number or an issue
