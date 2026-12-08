@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { spawnSync } = require('node:child_process');
+const childProcess = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -43,9 +43,9 @@ describe('npm binary shim', () => {
           t,
           `ulimit -c 0\nkill -s ${signal.slice(3)} $$`
         );
-        assert.equal(spawnSync(native).signal, signal);
+        assert.equal(childProcess.spawnSync(native).signal, signal);
 
-        const result = spawnSync(process.execPath, [launcher], { encoding: 'utf8' });
+        const result = childProcess.spawnSync(process.execPath, [launcher], { encoding: 'utf8' });
         assert.equal(result.error, undefined);
         assert.equal(result.stderr, '');
         assert.deepEqual(
@@ -73,6 +73,32 @@ describe('npm binary shim', () => {
       'zeroshot-v8.0.0-aarch64-apple-darwin.tar.gz'
     );
   });
+
+  for (const [platform, status, version, canDownload] of [
+    ['win32', null, null, false],
+    ['win32', 1, '2.56.1.windows.1', false],
+    ['win32', 0, '2.56.0.windows.1', false],
+    ['win32', 0, '2.56.1.windows.1', true],
+    ['win32', 0, '2.100.0.windows.1', true],
+    ['linux', null, null, true],
+  ]) {
+    it(`checks the Git prerequisite on ${platform} with version ${version} and exit ${status}`, async (t) => {
+      t.mock.property(process, 'platform', platform);
+      const git = t.mock.method(childProcess, 'spawnSync', () => ({
+        status,
+        stdout: version && `git version ${version}\n`,
+      }));
+      const fetchBuffer = t.mock.fn(() => {
+        throw new Error('download started');
+      });
+      await assert.rejects(
+        installer.install({ packageMetadata: { version: '8.0.0' }, arch: 'x64', fetchBuffer }),
+        canDownload ? /download started/ : /Install Git for Windows 2\.56\.1 or newer/
+      );
+      assert.equal(fetchBuffer.mock.callCount(), canDownload ? 1 : 0);
+      assert.equal(git.mock.callCount(), platform === 'win32' ? 1 : 0);
+    });
+  }
 
   it('matches the authoritative target manifest', () => {
     for (const target of distribution.targets) {
