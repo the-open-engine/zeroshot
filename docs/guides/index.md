@@ -16,7 +16,7 @@ Choose a guide to plan work, build a workflow or manage a run.
 - [Work with files and folders](file-workflows.md)
 - [Review an issue or PR](review.md)
 - [Review a PR in depth](code-review.md)
-- [Work from a Jira or Linear issue](issue-trackers.md)
+- [Work from an issue](issue-trackers.md)
 - [GitHub and GitLab delivery](forge-delivery.md)
 - [Submit a stack](stacks.md)
 - [Observe and control runs](observe-and-control.md)
