@@ -23,6 +23,11 @@ section { margin-block: 2.5rem; }
 <nav aria-label="Command index"><h2>Commands</h2><ul>
 <li><a href="#zeroshot"><code>zeroshot</code></a></li>
 <li><a href="#zeroshot-cleanup"><code>zeroshot cleanup</code></a></li>
+<li><a href="#zeroshot-effect"><code>zeroshot effect</code></a></li>
+<li><a href="#zeroshot-effect-import-holds"><code>zeroshot effect import-holds</code></a></li>
+<li><a href="#zeroshot-effect-status"><code>zeroshot effect status</code></a></li>
+<li><a href="#zeroshot-effect-confirm"><code>zeroshot effect confirm</code></a></li>
+<li><a href="#zeroshot-effect-help"><code>zeroshot effect help</code></a></li>
 <li><a href="#zeroshot-file"><code>zeroshot file</code></a></li>
 <li><a href="#zeroshot-file-stage"><code>zeroshot file stage</code></a></li>
 <li><a href="#zeroshot-file-list"><code>zeroshot file list</code></a></li>
@@ -115,6 +120,7 @@ Usage: zeroshot [COMMAND]
 
 Commands:
   cleanup            Explicitly remove managed publications and discardable checkpoint lineages retained for at least 60 days. Logs, ledgers, library files and live local outputs are kept
+  effect             Inspect and reconcile durable local script effects
   file               Manage files and named directory trees on the selected target. Bytes stream outside graph JSON
   memory             Initialize local Active Memory through the canonical skill
   acp                Serve one local Zeroshot profile as an experimental ACP agent over stdio
@@ -166,6 +172,84 @@ Options:
 
   -h, --help
           Print help</code></pre></section>
+<section id="zeroshot-effect"><h3><code>zeroshot effect</code></h3>
+<pre><code>Inspect and reconcile durable local script effects
+
+Usage: zeroshot effect &lt;COMMAND&gt;
+
+Commands:
+  import-holds  Atomically import existing reservations from a versioned JSON manifest before handing off execution
+  status        Look up a script effect and its input fingerprint in this host&#39;s journal
+  confirm       Record a provider-verified receipt for an existing reservation. Never schedules the script
+  help          Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help</code></pre></section>
+<section id="zeroshot-effect-import-holds"><h4><code>zeroshot effect import-holds</code></h4>
+<pre><code>Atomically import existing reservations from a versioned JSON manifest before handing off execution
+
+Usage: zeroshot effect import-holds &lt;NAMESPACE&gt; &lt;FILE&gt;
+
+Arguments:
+  &lt;NAMESPACE&gt;
+
+
+  &lt;FILE&gt;
+
+
+Options:
+  -h, --help
+          Print help</code></pre></section>
+<section id="zeroshot-effect-status"><h4><code>zeroshot effect status</code></h4>
+<pre><code>Look up a script effect and its input fingerprint in this host&#39;s journal
+
+Usage: zeroshot effect status &lt;NAMESPACE&gt; &lt;KEY&gt;
+
+Arguments:
+  &lt;NAMESPACE&gt;
+
+
+  &lt;KEY&gt;
+
+
+Options:
+  -h, --help
+          Print help</code></pre></section>
+<section id="zeroshot-effect-confirm"><h4><code>zeroshot effect confirm</code></h4>
+<pre><code>Record a provider-verified receipt for an existing reservation. Never schedules the script
+
+Usage: zeroshot effect confirm --fingerprint &lt;FINGERPRINT&gt; --receipt &lt;RECEIPT&gt; --evidence &lt;EVIDENCE&gt; &lt;NAMESPACE&gt; &lt;KEY&gt;
+
+Arguments:
+  &lt;NAMESPACE&gt;
+
+
+  &lt;KEY&gt;
+
+
+Options:
+      --fingerprint &lt;FINGERPRINT&gt;
+
+
+      --receipt &lt;RECEIPT&gt;
+          File containing exactly the step&#39;s JSON output
+
+      --evidence &lt;EVIDENCE&gt;
+          Provider evidence for this reconciliation, excluding credentials
+
+  -h, --help
+          Print help</code></pre></section>
+<section id="zeroshot-effect-help"><h4><code>zeroshot effect help</code></h4>
+<pre><code>Print this message or the help of the given subcommand(s)
+
+Usage: zeroshot effect help [COMMAND]
+
+Commands:
+  import-holds  Atomically import existing reservations from a versioned JSON manifest before handing off execution
+  status        Look up a script effect and its input fingerprint in this host&#39;s journal
+  confirm       Record a provider-verified receipt for an existing reservation. Never schedules the script
+  help          Print this message or the help of the given subcommand(s)</code></pre></section>
 <section id="zeroshot-file"><h3><code>zeroshot file</code></h3>
 <pre><code>Manage files and named directory trees on the selected target. Bytes stream outside graph JSON
 
@@ -2000,6 +2084,7 @@ Usage: zeroshot help [COMMAND]
 
 Commands:
   cleanup            Explicitly remove managed publications and discardable checkpoint lineages retained for at least 60 days. Logs, ledgers, library files and live local outputs are kept
+  effect             Inspect and reconcile durable local script effects
   file               Manage files and named directory trees on the selected target. Bytes stream outside graph JSON
   memory             Initialize local Active Memory through the canonical skill
   acp                Serve one local Zeroshot profile as an experimental ACP agent over stdio
