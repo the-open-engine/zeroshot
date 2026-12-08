@@ -923,7 +923,7 @@ async fn stderr_redacts_prefixed_escaped_pieces_and_deep_json_without_losing_con
 async fn stderr_overflow_drains_output_and_preserves_terminal_records() {
     use crate::native_v2_runner::DURABLE_OUTPUT_CAPACITY;
     use std::time::Duration;
-    assert!(stderr::MAX_STDERR_LINES + 4 < DURABLE_OUTPUT_CAPACITY);
+    const { assert!(stderr::MAX_STDERR_LINES + 4 < DURABLE_OUTPUT_CAPACITY) };
     for is_verifier in [false, true] {
         let directory = TestDirectory::new("script-stderr-overflow");
         let end = if is_verifier {

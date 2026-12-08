@@ -103,11 +103,17 @@ sys.exit(1)
         );
         assert!(!logs.contains("private-transfer-key"));
         assert!(logs.contains("script_timing"));
-        assert!(logs.contains(if mode == "stdin" {
-            "script stdin did not accept complete JSON input"
-        } else {
-            "script output exceeds 8 MiB"
-        }));
+        // Windows can acknowledge this input into Tokio's blocking write buffer before
+        // the child closes stdin. That yields an ordinary process failure instead of a
+        // transfer failure; oversized stdout still forces transfer cleanup on every OS.
+        assert!(
+            logs.contains(if mode == "stdin" {
+                "script stdin did not accept complete JSON input"
+            } else {
+                "script output exceeds 8 MiB"
+            }) || (cfg!(windows) && mode == "stdin" && logs.contains("script process failed")),
+            "unexpected failure diagnostic for {mode}: {logs}"
+        );
     }
 }
 
