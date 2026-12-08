@@ -22,6 +22,11 @@ fn only_issue_urls_bound_from_the_caller_need_the_capability() {
         "https://github.com/acme/api/issues/12",
         "https://acme.atlassian.net/browse/PAY-412",
         "https://linear.app/acme/issue/ENG-42/slug",
+        "https://tenant.ghe.com/acme/api/issues/12",
+        "https://ghe.example/install/acme/api/issues/12",
+        "https://gitlab.example/install/acme/sub/api/-/issues/12",
+        "https://gitlab.example/install/acme/sub/api/-/work_items/12",
+        "https://forge.example/acme/api/issues/12",
     ] {
         assert!(carries_issue_url(&graph, &change(value)), "{value}");
     }

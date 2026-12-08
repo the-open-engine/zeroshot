@@ -155,10 +155,10 @@ connection fields their own bindings declare.
 
 ## Scope and limits
 
-GitHub.com-only features include `--task-from` for GitHub URLs ([Jira and Linear
-issues](issue-trackers.md) work with every forge), Platform repository browsing and App/OAuth setup,
-inbound commands, and hosted [stacks](stacks.md). For GHE or GitLab comments, supply the graph input
-directly.
+Change graphs accept [issue input](issue-trackers.md) from every supported forge, Jira Cloud and
+Linear, independently of the repository receiving the change. GitHub.com-only features include
+`--task-from` review input, Platform repository browsing and App/OAuth setup, inbound commands, and
+hosted [stacks](stacks.md). For GHE or GitLab comments, supply the graph input directly.
 
 Before first publication, GitHub delivery reads merge-queue policy for the exact repository and
 configured target branch. A confirmed queue owns integration with newer target commits, so delivery
@@ -345,7 +345,8 @@ authority, use the `SSL_CERT_FILE` setting described above.
 
 The token is `FORGEJO_TOKEN` from the delivery connection: the default `forgejo` connection or the
 connection the delivery node declares, as shown for GitLab above. A self-hosted instance has no
-native login, so local runs read no ambient token and start no CLI for it. The scopes are
+native login, so Git delivery reads no ambient token and starts no CLI for it. Issue-input reads
+use the separate [host-bound environment setup](issue-trackers.md#credentials). The scopes are
 `read:user` and `write:repository`, and the token's user needs push access. `check_access` refuses a
 read-only token before agents start.
 

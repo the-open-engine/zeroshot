@@ -15,6 +15,10 @@ use super::{NativeV2CliError, local_message};
 mod process;
 use process::{environment_token, stored_token};
 
+#[path = "native_forge/issue.rs"]
+mod issue;
+pub(crate) use issue::IssueReader;
+
 const GITHUB: &str = "source.github";
 const GITLAB: &str = "source.gitlab";
 

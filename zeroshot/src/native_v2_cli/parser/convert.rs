@@ -649,17 +649,17 @@ fn run_input(
     }
 }
 
-/// The canonical `--task-from` URL: a GitHub issue or pull request, or a Jira or Linear issue.
+/// The canonical `--task-from` issue URL, or the existing GitHub.com review URL.
 fn task_url(url: &str) -> Result<String, NativeV2CliError> {
-    use crate::issue_tracker::{IssueTracker, IssueUrlError, parse_issue_url};
+    use crate::issue_tracker::{IssueUrlError, parse_issue_url};
     if let Ok(target) = crate::native_v2_review::parse_review_url(url) {
         return Ok(target.url);
     }
     match parse_issue_url(url) {
-        Ok(issue) if issue.tracker != IssueTracker::GitHub => Ok(issue.url),
+        Ok(issue) => Ok(issue.url),
         Err(error @ IssueUrlError::JiraCustomDomain) => Err(usage(error.to_string())),
         _ => Err(usage(
-            "--task-from requires a GitHub issue or pull-request URL, or a Jira Cloud or Linear issue URL",
+            "--task-from requires a code-forge issue URL, a GitHub pull-request URL, or a Jira Cloud or Linear issue URL",
         )),
     }
 }

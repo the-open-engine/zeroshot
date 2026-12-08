@@ -27,10 +27,19 @@ pub(crate) fn classify(
     value: &str,
     forge: &SourceForgeIdentity,
 ) -> Result<Destination, NodeRunnerError> {
+    let base = forge_base_url(forge).map_err(|_| failure("invalid source forge instance"))?;
+    classify_at(value, forge.provider.as_str(), &base)
+}
+
+/// Shared syntax for issue input and issue delivery; callers select the instance separately.
+pub(crate) fn classify_at(
+    value: &str,
+    provider: &str,
+    base: &openengine_cluster_protocol::SourceForgeBaseUrl,
+) -> Result<Destination, NodeRunnerError> {
     let invalid = || failure("expected a repository or issue HTTPS URL on the source forge");
     let value = value.split(['?', '#']).next().unwrap_or_default();
     let mut url = url::Url::parse(value).map_err(|_| invalid())?;
-    let base = forge_base_url(forge).map_err(|_| invalid())?;
     let base = url::Url::parse(base.as_str()).map_err(|_| invalid())?;
     if value.contains('%')
         || value.trim() != value
@@ -59,17 +68,20 @@ pub(crate) fn classify(
     {
         return Err(invalid());
     }
-    let gitlab = forge.provider.as_str() == GITLAB_PROVIDER_ID;
+    let gitlab = provider == GITLAB_PROVIDER_ID;
     let (repository, issue) = if gitlab {
-        if let Some(index) = parts.iter().position(|p| *p == "-") {
-            if index < 2 || parts.len() != index + 3 || parts[index + 1] != "issues" {
+        if let Some(index) = parts.iter().rposition(|p| *p == "-") {
+            if index < 2
+                || parts.len() != index + 3
+                || !matches!(parts[index + 1], "issues" | "work_items")
+            {
                 return Err(invalid());
             }
             (parts[..index].join("/"), Some(number(parts[index + 2])?))
         } else {
             (parts.join("/"), None)
         }
-    } else if [GITHUB_PROVIDER_ID, FORGEJO_PROVIDER_ID].contains(&forge.provider.as_str()) {
+    } else if [GITHUB_PROVIDER_ID, FORGEJO_PROVIDER_ID].contains(&provider) {
         match parts.as_slice() {
             [owner, repo] => (format!("{owner}/{repo}"), None),
             [owner, repo, "issues", id] => (format!("{owner}/{repo}"), Some(number(id)?)),

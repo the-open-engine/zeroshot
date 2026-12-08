@@ -54,6 +54,10 @@ cargo test --locked --package zeroshot --lib --features ui -- execution::process
 
 # Forge network and access
 cargo test --locked --package zeroshot --lib --features ui -- \
+  native_v2_cli::tests::review_tests::forge:: \
+  native_v2_cli::execution::submission::review_input::tests \
+  issue_tracker::tests native_v2_admission::issue_number::tests \
+  native_v2_delivery::adapter::input::tests \
   source_code_provider::adapters::core::network::tests \
   source_code_provider::adapters::core::github::access::tests \
   source_code_provider::adapters::core::github::api::tests \

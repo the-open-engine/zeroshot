@@ -43,13 +43,21 @@ pub(super) struct IssueText {
 
 /// A GitHub issue's task text: today's title and body, quoted the same way.
 pub fn github_task(title: &str, body: &str, url: &str) -> Result<String, IssueReadError> {
-    let key = crate::issue_tracker::parse_issue_url(url)
-        .map(|issue| issue.key)
-        .unwrap_or_else(|_| url.to_owned());
+    let issue = crate::issue_tracker::parse_issue_url(url)
+        .map_err(|error| IssueReadError::new(error.to_string()))?;
+    issue_task(&issue, title, body)
+}
+
+/// Title and body from a code forge, with the same quoting and bounds as GitHub.com.
+pub(crate) fn issue_task(
+    issue: &crate::issue_tracker::IssueRef,
+    title: &str,
+    body: &str,
+) -> Result<String, IssueReadError> {
     render(IssueText {
-        tracker: IssueTracker::GitHub,
-        key,
-        url: url.to_owned(),
+        tracker: issue.tracker,
+        key: issue.key.clone(),
+        url: issue.url.clone(),
         title: title.to_owned(),
         body: body.to_owned(),
         parent: None,
