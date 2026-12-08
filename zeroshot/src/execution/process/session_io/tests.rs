@@ -80,6 +80,7 @@ async fn stdout_and_stderr_read_failures_retain_the_io_cause() {
             message: "injected stderr cause",
         },
         std::sync::Arc::new(std::sync::Mutex::new(TailBuffer::new(16))),
+        None,
     )
     .await
     .assert_error()
@@ -162,7 +163,9 @@ async fn missing_child_pipes_report_immediate_static_failures() {
 
     let tail = std::sync::Arc::new(std::sync::Mutex::new(TailBuffer::new(16)));
     let (failures, mut failure_rx) = mpsc::unbounded_channel();
-    spawn_stderr_pump(None, tail, failures).await.assert_value();
+    spawn_stderr_pump(None, tail, failures, None)
+        .await
+        .assert_value();
     assert_eq!(
         failure_rx.recv().await.assert_value().into_detail(),
         "process stderr pipe is unavailable"
@@ -188,7 +191,7 @@ async fn ordinary_readers_and_writer_preserve_small_payloads_and_clean_shutdown(
     assert!(output_rx.recv().await.is_none());
 
     let tail = std::sync::Arc::new(std::sync::Mutex::new(TailBuffer::new(16)));
-    read_stderr(&b"stderr"[..], tail.clone())
+    read_stderr(&b"stderr"[..], tail.clone(), None)
         .await
         .assert_value();
     assert_eq!(
@@ -218,6 +221,53 @@ async fn ordinary_readers_and_writer_preserve_small_payloads_and_clean_shutdown(
     reader.read_to_end(&mut written).await.assert_value();
     assert_eq!(written, b"input");
     assert!(failure_rx.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn optional_stderr_stream_preserves_chunks_and_marks_only_normal_eof() {
+    let tail = Arc::new(Mutex::new(TailBuffer::new(16)));
+    let (output, mut receiver) = mpsc::channel(2);
+    read_stderr(&b"stderr"[..], tail.clone(), Some(output))
+        .await
+        .assert_value();
+    assert_eq!(
+        receiver
+            .recv()
+            .await
+            .assert_value()
+            .assert_value()
+            .as_slice(),
+        b"stderr"
+    );
+    assert!(receiver.recv().await.assert_value().is_none());
+    assert!(receiver.recv().await.is_none());
+    assert_eq!(tail.lock().assert_value().snapshot().bytes, b"stderr");
+
+    let (output, mut receiver) = mpsc::channel(1);
+    read_stderr(
+        FailingReader {
+            kind: io::ErrorKind::UnexpectedEof,
+            message: "failed",
+        },
+        tail.clone(),
+        Some(output),
+    )
+    .await
+    .assert_error();
+    assert!(
+        receiver.recv().await.is_none(),
+        "a failed read must not signal normal EOF"
+    );
+
+    // Closing an optional observer must still drain considerably more than a pipe can hold.
+    let (output, receiver) = mpsc::channel(1);
+    drop(receiver);
+    read_stderr(&vec![b'x'; 256 * 1024][..], tail.clone(), Some(output))
+        .await
+        .assert_value();
+    let snapshot = tail.lock().assert_value().snapshot();
+    assert_eq!(snapshot.bytes, vec![b'x'; 16]);
+    assert!(snapshot.truncated);
 }
 
 #[tokio::test]
