@@ -3094,9 +3094,26 @@ its saved cursor, removes the superseded suffix and appends replay. Steps and Gr
 surviving history. Checkpoint and suspended continuations restore captured <code>node_instance</code> provider
 conversations; root restart starts new conversations. Operational receipts and token accounting
 remain cumulative across all work.</p>
+<p>Local waits stay in place by default. To release local controllers during long waits, set
+<code>ZEROSHOT_WAIT_IN_PLACE_THRESHOLD</code> to a whole number of seconds from <code>1</code> through <code>2592000</code>
+(30 days) when submitting or resuming:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="go">ZEROSHOT_WAIT_IN_PLACE_THRESHOLD=3600 zeroshot run --profile my-profile --title "Long wait"</span>
+<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="go">ZEROSHOT_WAIT_IN_PLACE_THRESHOLD=3600 zeroshot resume RUN_ID</span>
+</code></pre></div>
+<p>Unset or empty keeps the default. Invalid values fail before a controller starts. This is a local
+host setting; named targets use their own host policy. Waits shorter than the threshold remain
+resident; eligible waits at or above it suspend once all active branches are quiescent. A short
+timer in a parallel or mapped group keeps that group resident until the timer settles.</p>
+<p>Suspension retains the original absolute <code>wait.dueAt</code> and completed work, then releases the
+controller and workspace lease after publication and cleanup. Local runs can retain continuation
+in their ledger even with workspace checkpoints disabled; this does not enable file restoration
+or change checkpoint requirements on hosted targets. <code>zeroshot resume RUN_ID</code> refuses before the
+deadline and continues after the wait once due, keeping current workspace files. Explicit restart
+and checkpoint selections still rewind graph execution. Set the threshold again on resume to
+apply it to later waits in the successor. This setting does not schedule resumption.</p>
 <p>To continue all due suspended waits in one pass, use:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="go">zeroshot resume --due</span>
-<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="go">zeroshot resume --due --target my-direct-target</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="go">zeroshot resume --due</span>
+<a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a><span class="go">zeroshot resume --due --target my-direct-target</span>
 </code></pre></div>
 <p>The command selects current parts suspended for a wait whose recorded absolute <code>wait.dueAt</code>
 is at or before the scan time. Future waits, request and command suspensions, running runs,
@@ -3116,7 +3133,7 @@ A failed action can also mean that a response was lost after admission; inspect 
 manual retry. Later batch invocations retain the existing interrupted-launch reconciliation.</p>
 <p>For cron, use an absolute executable path and the same state/configuration directories as your
 interactive CLI. For example, run every minute (replace the paths with your own):</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>* * * * * ZEROSHOT_STATE_DIR=/home/alice/.local/state/zeroshot ZEROSHOT_CONFIG_DIR=/home/alice/.config/zeroshot /usr/local/bin/zeroshot resume --due &gt;&gt; /home/alice/zeroshot-resume.log 2&gt;&amp;1
+<div class="highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a>* * * * * ZEROSHOT_STATE_DIR=/home/alice/.local/state/zeroshot ZEROSHOT_CONFIG_DIR=/home/alice/.config/zeroshot /usr/local/bin/zeroshot resume --due &gt;&gt; /home/alice/zeroshot-resume.log 2&gt;&amp;1
 </code></pre></div>
 <p>On macOS, a launchd job can use <code>ProgramArguments</code> containing the absolute executable path,
 <code>resume</code> and <code>--due</code>, with <code>StartInterval</code> set to <code>60</code>. Set the same state/configuration variables
@@ -3186,7 +3203,7 @@ export <code>GH_TOKEN</code> again and pass <code>--forward-gh-token</code> when
 instead of the target's stored <code>github</code> connection.</p>
 <h2 id="stop-only-with-explicit-intent">Stop only with explicit intent<a class="headerlink" href="#stop-only-with-explicit-intent" title="Permanent link">&para;</a></h2>
 <p><code>force-stop</code> is the destructive run-lifetime command:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="go">zeroshot force-stop RUN_ID</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="go">zeroshot force-stop RUN_ID</span>
 </code></pre></div>
 <p>The command asks the controller to stop active work and writes the resulting status as JSON. Read
 status first if another operator may already have stopped the run, or if it may have completed.</p>
@@ -3202,7 +3219,8 @@ Running nodes finish. A parallel or mapped group can also stop with branches par
 or human requests once its runnable work drains. At the next checkpoint,
 status becomes <code>suspended</code>, with <code>reason</code>, <code>node</code> and <code>createdAt</code>. The controller exits and releases
 the workspace lock. A graph that finishes first keeps its ordinary result. Running status includes
-<code>suspendRequested</code> after the request. Suspension requires workspace checkpoints.</p>
+<code>suspendRequested</code> after the request. Suspension requires checkpoint support; local controllers
+retain continuation metadata even when workspace snapshots are disabled.</p>
 <p><code>zeroshot resume RUN_ID</code> returns the same <code>runId</code> and a new <code>currentPartId</code>. The part begins
 at the held-back node. It preserves workspace changes made after suspension and restores captured node-instance provider
 conversations from the checkpoint. Unsupported or missing conversations start new with a system log.
@@ -3220,9 +3238,9 @@ target. Hosts advertise suspension with <code>openengine.run-suspension/v1</code
 <p>Every run has an ordered, durable vector record. All resume successors inherit their predecessor's
 entries unchanged. Suspension writes <code>suspend_request</code>, <code>suspension</code>, then the successor's
 <code>continuation</code>; wait nodes also write <code>wait</code> with their due time.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="go">zeroshot vectors RUN_ID --limit 50</span>
-<a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a><span class="go">zeroshot vectors RUN_ID --after ENTRY_ID --limit 100</span>
-<a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a><span class="go">zeroshot vectors show RUN_ID ENTRY_ID</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="go">zeroshot vectors RUN_ID --limit 50</span>
+<a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a><span class="go">zeroshot vectors RUN_ID --after ENTRY_ID --limit 100</span>
+<a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a><span class="go">zeroshot vectors show RUN_ID ENTRY_ID</span>
 </code></pre></div>
 <p>A page contains <code>runId</code>, <code>vectors</code> and an optional <code>nextAfter</code> cursor. Limits are 1 through 100.
 <code>show</code> reads the complete entry; unknown IDs fail as not found. Both commands are read-only and
@@ -3248,10 +3266,10 @@ In the live run view, the same URL follows the answer into the next part. Replay
 selected moment. A second question appears in order after the first answer. Earlier work keeps
 its original logs and usage, and a checkpoint retry marks where the graph started again.</p>
 <h2 id="steer-a-run">Steer a run<a class="headerlink" href="#steer-a-run" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="go">zeroshot steer RUN_ID "Prioritize the parser regression."</span>
-<a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a><span class="go">zeroshot steer RUN_ID --node e2e_tester "Use the E2E service on port 3000."</span>
-<a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a><span class="go">zeroshot steer RUN_ID --text-file direction.txt --target NAME</span>
-<a id="__codelineno-14-4" name="__codelineno-14-4" href="#__codelineno-14-4"></a><span class="go">printf '%s' 'Check the Windows path too.' | zeroshot steer RUN_ID --text-stdin</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a><span class="go">zeroshot steer RUN_ID "Prioritize the parser regression."</span>
+<a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a><span class="go">zeroshot steer RUN_ID --node e2e_tester "Use the E2E service on port 3000."</span>
+<a id="__codelineno-15-3" name="__codelineno-15-3" href="#__codelineno-15-3"></a><span class="go">zeroshot steer RUN_ID --text-file direction.txt --target NAME</span>
+<a id="__codelineno-15-4" name="__codelineno-15-4" href="#__codelineno-15-4"></a><span class="go">printf '%s' 'Check the Windows path too.' | zeroshot steer RUN_ID --text-stdin</span>
 </code></pre></div>
 <p>Supply exactly one text source. An admitted, running or suspended run accepts direction.
 Use the original run ID to steer the current part, including after a resume or answer. Steering
@@ -3295,17 +3313,17 @@ the message, OpenCode storing it, Antigravity's hook handing it to a model call,
 hook context, or Hermes confirming the retained notice. Receipts track delivery.
 The bounded listing reports omitted directions or older execution references. Read the complete
 record and full text with:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a><span class="go">zeroshot vectors RUN_ID</span>
-<a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a><span class="go">zeroshot vectors show RUN_ID STEER_ID</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a><span class="go">zeroshot vectors RUN_ID</span>
+<a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a><span class="go">zeroshot vectors show RUN_ID STEER_ID</span>
 </code></pre></div>
 <p>The record includes <code>steer</code> and <code>steer_receipt</code> entries in event order. Add <code>--target NAME</code> to these
 commands for a direct target advertising steering and run vectors.</p>
 <h3 id="send-a-peer-message">Send a peer message<a class="headerlink" href="#send-a-peer-message" title="Permanent link">&para;</a></h3>
 <p>A graph can declare <a href="../../reference/cluster/graph/#peer-networks">networks</a> for selected agents.
 An authorized publisher sends a message from its own running local execution:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a><span class="go">zeroshot steer "$ZEROSHOT_RUN_ID" --network review "The parser fix is ready for review."</span>
-<a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a><span class="go">zeroshot steer "$ZEROSHOT_RUN_ID" --network review --network implementers --mode standing \</span>
-<a id="__codelineno-16-3" name="__codelineno-16-3" href="#__codelineno-16-3"></a><span class="go">  "Keep the Windows path in scope."</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a><span class="go">zeroshot steer "$ZEROSHOT_RUN_ID" --network review "The parser fix is ready for review."</span>
+<a id="__codelineno-17-2" name="__codelineno-17-2" href="#__codelineno-17-2"></a><span class="go">zeroshot steer "$ZEROSHOT_RUN_ID" --network review --network implementers --mode standing \</span>
+<a id="__codelineno-17-3" name="__codelineno-17-3" href="#__codelineno-17-3"></a><span class="go">  "Keep the Windows path in scope."</span>
 </code></pre></div>
 <p>Repeat <code>--network</code> to address several networks. The command accepts the same text, file and stdin
 sources as human steering. Each recipient receives the message once even when it belongs to
@@ -3353,7 +3371,7 @@ outcome, inspect the run vectors before sending the message again.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-12-07">7 December 2026</time>
+    Last updated <time datetime="2026-12-08">8 December 2026</time>
   </span>
 
     
