@@ -3029,9 +3029,19 @@ The output and diagnostic must satisfy the verifier's respective schemas. Missin
 envelope fields, undeclared labels and invalid types produce <code>malformed</code>. Signals feed existing
 choice guards and remain observable in durable run history, just as agent verifier signals do.</p>
 <p>Process input and output are each bounded at 8 MiB. A result must also fit the ledger's
-1 MiB serialized completion event, including execution metadata. Complete stderr is retained
-as bounded diagnostics with resolved connection values redacted. Truncated stderr is omitted because its cut boundary
-may split a credential. A nonzero exit becomes <code>crash</code>, and invalid or oversized
+1 MiB serialized completion event, including execution metadata. Stderr streams live to logs and
+attach as newline-delimited records, with a trailing partial line flushed at normal EOF. Each line
+has a 16 KiB byte limit; oversized lines are discarded completely with one <code>diagnostics omitted</code>
+notice. Resolved connection values, including multiline pieces and escaped forms, are redacted
+before log bounding, including each multiline piece's escaped forms and Unicode escapes in
+prefixed diagnostics, malformed JSON and deeply nested records. Matching preserves other text
+and does not depend on parsing a complete JSON document.
+A redacted top-level JSON object with <code>"event":"progress"</code> or <code>"event":"action"</code>
+is an info record; all other stderr is logged at error level. Each execution emits at most 1,000
+stderr records (including omission notices), then one overflow notice, while continuing to drain
+the pipe. Cancellation stops live emission and preserves process cleanup and terminal diagnostics.
+Stderr continues draining during process cleanup after a failed input or output transfer.
+A nonzero exit becomes <code>crash</code>, and invalid or oversized
 JSON becomes <code>malformed</code>. The ordinary graph error and retry rules apply. Cancellation and the
 node's optional <code>timeoutMs</code> terminate the process tree through the shared process runner.
 Linux cleanup also covers detached descendants and controller death; Windows uses Job Objects.
@@ -3135,7 +3145,11 @@ accepted the operation. Only return success from the script after obtaining the 
 provider or grants a new attempt. The journal is local to this host. Separate hosts executing
 the same operation need a shared external reservation authority.</p>
 <p>When moving from another controller, export its already-used and unresolved keys in a JSON manifest:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="p">{</span><span class="nt">"version"</span><span class="p">:</span><span class="mi">1</span><span class="p">,</span><span class="nt">"namespace"</span><span class="p">:</span><span class="s2">"billing.create-invoice"</span><span class="p">,</span><span class="nt">"holds"</span><span class="p">:[{</span><span class="nt">"key"</span><span class="p">:</span><span class="s2">"invoice-42"</span><span class="p">,</span><span class="nt">"evidence"</span><span class="p">:</span><span class="s2">"previous provider journal entry 731"</span><span class="p">}]}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="p">{</span>
+<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="w">  </span><span class="nt">"version"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span>
+<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a><span class="w">  </span><span class="nt">"namespace"</span><span class="p">:</span><span class="w"> </span><span class="s2">"billing.create-invoice"</span><span class="p">,</span>
+<a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a><span class="w">  </span><span class="nt">"holds"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="w"> </span><span class="nt">"key"</span><span class="p">:</span><span class="w"> </span><span class="s2">"invoice-42"</span><span class="p">,</span><span class="w"> </span><span class="nt">"evidence"</span><span class="p">:</span><span class="w"> </span><span class="s2">"previous provider journal entry 731"</span><span class="w"> </span><span class="p">}]</span>
+<a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a><span class="p">}</span>
 </code></pre></div>
 <p>Drain the source controller before taking the final snapshot. Run
 <code>zeroshot effect import-holds billing.create-invoice holds.json</code> against the destination controller.
