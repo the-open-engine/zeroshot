@@ -31,7 +31,7 @@ impl PrivateRoot {
 }
 
 fn private_root() -> PrivateRoot {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
     let path = directory.path().join("private");
     crate::execution::platform::create_private_directory(&path).unwrap();
     PrivateRoot {
@@ -606,6 +606,12 @@ fn storage_rejects_symlinks_hardlinks_and_public_modes() {
     symlink(&path, &link).unwrap();
     assert!(matches!(
         ActiveMemoryStore::open(&link),
+        Err(ActiveMemoryError::UnsafeStorage)
+    ));
+    let parent_link = root.path().join("linked-parent");
+    symlink(root.path(), &parent_link).unwrap();
+    assert!(matches!(
+        ActiveMemoryStore::open(&parent_link.join("memory.sqlite")),
         Err(ActiveMemoryError::UnsafeStorage)
     ));
     let hardlink = root.path().join("hardlink.sqlite");
