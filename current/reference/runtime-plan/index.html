@@ -3237,6 +3237,10 @@ usage begins at zero; Active Memory delivery sets begin fresh even for a continu
 </tr>
 </tbody>
 </table>
+<p>Use <code>execution</code> on reviewers when you want an independent check with no leftover context from
+earlier passes, and <code>node_instance</code> on workers or long-context reviewers when retaining the
+provider conversation matters more for cached-input token savings. Graph loop limits apply per
+run, so restarting an exhausted run begins a fresh review budget.</p>
 <p>If a reused session is lost, zeroshot fails that execution with <code>session_lost</code>. It does not open a
 replacement session silently.</p>
 <h3 id="decision"><code>decision</code><a class="headerlink" href="#decision" title="Permanent link">&para;</a></h3>
@@ -3766,6 +3770,8 @@ reserves <code>providers</code>, <code>agents</code>, <code>plugins</code> and <
 options. Native user and project configuration can still supply these settings.</p>
 <p>Codex <code>exec</code> subcommand tokens (<code>resume</code>, <code>fork</code>, <code>review</code>, <code>help</code>) are runtime-owned anywhere
 in <code>args</code>; if a native option needs one as a literal value, use its <code>--option=value</code> form.
+For Codex sandbox overrides, pass <code>["--config", "sandbox_mode=\"...\""]</code> instead of
+<code>--sandbox</code>, which Codex rejects on <code>codex exec resume</code>.
 Codex prompt attachments (<code>--image</code>/<code>-i</code>) are also runtime-owned. Claude reserves <code>--from-pr</code>, <code>--teleport</code>, <code>--system-prompt-file</code>
 and <code>--append-system-prompt-file</code> to preserve session and prompt ownership.</p>
 <p>Generated review-loop reviewers and built-in auxiliary memory agents retain inherited <code>harnessConfig</code>,

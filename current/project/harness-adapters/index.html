@@ -2566,7 +2566,9 @@ is refused with the lane, executable, reported version, supported range and inst
 </tbody>
 </table>
 <p>An open upper bound accepts newer releases at version preflight; an exclusive upper bound marks a
-known incompatibility. Claude retains its first-turn check using the same range declaration.
+known incompatibility. Version preflight requires a stable numeric <code>MAJOR.MINOR.PATCH</code> release and
+rejects prerelease builds such as <code>-alpha</code> or <code>-beta</code>. Claude retains its first-turn check using
+the same range declaration.
 Contained Claude launches disable the native auto-updater to preserve the image's exact tested pin.</p>
 <p>Copilot independently requires numeric integer <code>protocolVersion: 3</code> at session connection. Passing
 version preflight does not establish RPC compatibility. Isolated, unauthenticated headless connections
