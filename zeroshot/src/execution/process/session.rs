@@ -333,6 +333,26 @@ impl LocalProcessRunner {
         command: ProcessSessionCommand,
         cancellation: DriverCancellation,
     ) -> Result<ProcessSession, ProcessRunnerError> {
+        self.open_session(command, cancellation, None).await
+    }
+
+    /// Opts local scripts into bounded stderr delivery while retaining ordinary diagnostics.
+    /// A `None` item marks normal EOF; channel closure alone does not prove complete output.
+    pub(crate) async fn open_with_stderr(
+        &self,
+        command: ProcessSessionCommand,
+        cancellation: DriverCancellation,
+        stderr: mpsc::Sender<Option<ProcessOutputChunk>>,
+    ) -> Result<ProcessSession, ProcessRunnerError> {
+        self.open_session(command, cancellation, Some(stderr)).await
+    }
+
+    async fn open_session(
+        &self,
+        command: ProcessSessionCommand,
+        cancellation: DriverCancellation,
+        stderr_output: Option<mpsc::Sender<Option<ProcessOutputChunk>>>,
+    ) -> Result<ProcessSession, ProcessRunnerError> {
         command.validate()?;
 
         let mut recovery = spawn_contained_process(&command, self.containment).await?;
@@ -359,8 +379,12 @@ impl LocalProcessRunner {
         )));
 
         let stdout_task = spawn_stdout_pump(stdout, stdout_tx, io_failure_tx.clone());
-        let stderr_task =
-            spawn_stderr_pump(stderr, Arc::clone(&stderr_tail), io_failure_tx.clone());
+        let stderr_task = spawn_stderr_pump(
+            stderr,
+            Arc::clone(&stderr_tail),
+            io_failure_tx.clone(),
+            stderr_output,
+        );
         let writer_task = spawn_writer(stdin, stdin_rx, writer_stop_rx, io_failure_tx);
         let (child, process_tree) = recovery.disarm().ok_or_else(|| {
             ProcessRunnerError::Io("process recovery state was incomplete".to_owned())
