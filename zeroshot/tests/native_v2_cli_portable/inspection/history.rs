@@ -16,7 +16,8 @@ struct Retained {
 impl Retained {
     async fn new(fixture: &Fixture, ending: &str) -> Self {
         let id = RunId::new(uuid::Uuid::now_v7().to_string());
-        let storage = fixture.root.path(&format!("state/runs/{}", id.as_str()));
+        // cmd.exe's mklink requires native separators when testing redirected storage.
+        let storage = fixture.root.path("state").join("runs").join(id.as_str());
         std::fs::create_dir_all(&storage).unwrap();
         let read = |name| {
             serde_json::from_slice::<Value>(&std::fs::read(fixture.root.path(name)).unwrap())
