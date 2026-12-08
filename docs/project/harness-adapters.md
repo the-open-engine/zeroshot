@@ -36,10 +36,27 @@ is refused with the lane, executable, reported version, supported range and inst
 | `hermes`      | 0.22.5  | 0.22.6                    | Live memory/session/verifier contract; 0.22.6 breaks native agent cleanup |
 | `opencode`    | 2.4.0   | Open                      | Declared Copilot token and native plugin hooks                            |
 
-An open upper bound accepts newer releases; an exclusive upper bound marks a known incompatibility.
-Copilot also checks its RPC protocol at session connection. Claude retains its first-turn check using
-the same range declaration. Contained Claude launches disable the native auto-updater to preserve the
-image's exact tested pin.
+An open upper bound accepts newer releases at version preflight; an exclusive upper bound marks a
+known incompatibility. Claude retains its first-turn check using the same range declaration.
+Contained Claude launches disable the native auto-updater to preserve the image's exact tested pin.
+
+Copilot independently requires numeric integer `protocolVersion: 3` at session connection. Passing
+version preflight does not establish RPC compatibility. Isolated, unauthenticated headless connections
+on Linux x86_64 verified these exact releases:
+
+| Copilot CLI | RPC protocol | Negotiation result |
+| ----------- | ------------ | ------------------ |
+| 1.0.103     | 3            | Accepted           |
+| 1.0.117     | 4            | Rejected           |
+
+These checks verify negotiation only, not authenticated model execution. They do not establish a
+contiguous supported range. For the verified protocol-3 release, install
+`npm install -g @github/copilot@1.0.103` and check `copilot --no-auto-update --version` using the same
+executable selected for Zeroshot.
+
+The Copilot launcher can select a newer, previously downloaded runtime from its cache, even after
+installing an older npm package. Zeroshot passes `--no-auto-update` and sets
+`COPILOT_AUTO_UPDATE=false` to retain the installed runtime without deleting shared user caches.
 
 Local builds enable `contributed-harnesses` by default. Platform and the default target image disable
 default features and independently admit only the core registry. Targets advertise enabled pairs

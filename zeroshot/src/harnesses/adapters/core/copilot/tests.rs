@@ -970,9 +970,87 @@ async fn grammar_compilation_rate_limit_cancellation_during_backoff_does_not_res
 }
 
 #[tokio::test]
+async fn protocol_negotiation_rejects_bad_results_before_starting_a_session() {
+    for (result, reason) in [
+        (json!({"protocolVersion": 2}), "received protocol 2"),
+        (json!({"protocolVersion": 4}), "received protocol 4"),
+        (json!({}), "protocolVersion is missing"),
+        (
+            json!({"protocolVersion": null}),
+            "protocolVersion is malformed",
+        ),
+        (
+            json!({"protocolVersion": "3"}),
+            "protocolVersion is malformed",
+        ),
+        (
+            json!({"protocolVersion": 3.0}),
+            "protocolVersion is malformed",
+        ),
+        (
+            json!({"protocolVersion": 3.5}),
+            "protocolVersion is malformed",
+        ),
+        (
+            json!({"protocolVersion": "untrusted-response-secret\n"}),
+            "protocolVersion is malformed",
+        ),
+        (json!(null), "connect result is malformed"),
+        (
+            json!([{"protocolVersion": 3}]),
+            "connect result is malformed",
+        ),
+    ] {
+        let fixture = Fixture::with_values(
+            "connect_reply_fixture",
+            BTreeMap::from([("PROTOCOL_RESULT".to_owned(), result.to_string())]),
+        )
+        .await;
+        let (events, outcome) = complete(fixture.start(1).await).await;
+        let Err(NodeRunnerError::DriverDetail(error)) = outcome else {
+            panic!("expected protocol detail: {outcome:?}");
+        };
+        assert!(error.contains(reason), "{error}");
+        assert!(error.contains("requires RPC protocol 3"), "{error}");
+        assert!(error.contains("@github/copilot@1.0.103"), "{error}");
+        assert!(error_output(&events).is_empty());
+        assert!(!format!("{events:?} {error}").contains("untrusted-response-secret"));
+        assert!(!format!("{events:?} {error}").contains("gho_fake-secret"));
+        let capture = fixture.capture();
+        assert_eq!(method_count(&capture, "connect"), 1);
+        for method in ["session.create", "session.resume", "session.send"] {
+            assert_eq!(method_count(&capture, method), 0);
+        }
+    }
+}
+
+#[tokio::test]
+async fn protocol_negotiation_retains_transport_failure_diagnostics() {
+    for (mode, detail) in [
+        ("protocol_eof", "Copilot exited before replying to connect"),
+        (
+            "protocol_truncated",
+            "Copilot RPC stream ended inside a message",
+        ),
+    ] {
+        let fixture = Fixture::new(mode).await;
+        let (events, outcome) = complete(fixture.start(1).await).await;
+        let Err(NodeRunnerError::DriverDetail(error)) = outcome else {
+            panic!("expected transport detail: {outcome:?}");
+        };
+        assert!(error.contains(detail), "{error}");
+        assert!(!error.contains("requires RPC protocol 3"), "{error}");
+        assert!(error_output(&events).is_empty());
+        assert!(!format!("{events:?} {error}").contains("gho_fake-secret"));
+        assert_eq!(method_count(&fixture.capture(), "session.create"), 0);
+        assert_eq!(method_count(&fixture.capture(), "session.send"), 0);
+    }
+}
+
+#[tokio::test]
 async fn fails_closed_on_protocol_identity_and_provider_errors() {
     for (mode, detail) in [
-        ("version", "is incompatible; install CLI 1.0.86"),
+        ("version", "requires RPC protocol 3; received protocol 99"),
         ("identity", "Copilot returned a different session"),
         ("error", "rejected [REDACTED]"),
         ("http_400", "HTTP 400: Invalid JSON schema"),
@@ -1112,7 +1190,7 @@ async fn terminal_failure_returns_detail_with_no_durable_consumer() {
     drop(handle.take_initial_output().assert_value());
     let error = handle.completion().await.assert_error();
     assert!(matches!(error, NodeRunnerError::DriverDetail(ref detail)
-        if detail.contains("is incompatible; install CLI 1.0.86")));
+        if detail.contains("requires RPC protocol 3; received protocol 99")));
     assert!(!error.to_string().contains("gho_fake-secret"));
 }
 

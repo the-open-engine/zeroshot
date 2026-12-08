@@ -540,9 +540,21 @@ fn dispatch_action(message: &Value) -> DispatchAction {
 }
 
 fn validate_protocol_version(connected: &Value) -> Result<(), NodeRunnerError> {
-    (connected["protocolVersion"].as_u64() == Some(3))
-        .then_some(())
-        .ok_or_else(|| failure("Copilot RPC protocol version is incompatible; install CLI 1.0.86"))
+    let detail = match connected.as_object() {
+        Some(result) => match result.get("protocolVersion") {
+            Some(version) => match version.as_u64() {
+                Some(3) => return Ok(()),
+                Some(version) => format!("received protocol {version}"),
+                None => "protocolVersion is malformed (expected an unsigned integer)".to_owned(),
+            },
+            None => "protocolVersion is missing".to_owned(),
+        },
+        None => "connect result is malformed (expected an object)".to_owned(),
+    };
+    Err(failure(format!(
+        "Copilot requires RPC protocol 3; {detail}. {}",
+        super::registration::CLI_VERSION.upgrade,
+    )))
 }
 
 fn validate_session_identity(created: &Value, expected: &str) -> Result<(), NodeRunnerError> {

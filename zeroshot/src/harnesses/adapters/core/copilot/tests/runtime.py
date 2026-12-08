@@ -72,6 +72,12 @@ while (message := read()) is not None:
         with open(os.environ["CAPTURE_PATH"], "a", encoding="utf-8") as capture:
             capture.write(json.dumps(message) + "\n")
     if method == "connect":
+        if mode == "protocol_eof":
+            break
+        if mode == "protocol_truncated":
+            sys.stdout.buffer.write(b"Content-Length: 100\r\n\r\n{")
+            sys.stdout.buffer.flush()
+            break
         if mode == "version":
             print("launch note: gho_fake-secret", file=sys.stderr, flush=True)
         if mode == "http_400_stderr_grammar":
@@ -81,6 +87,8 @@ while (message := read()) is not None:
                 flush=True,
             )
         result = {"protocolVersion": 99 if mode == "version" else 3}
+        if mode == "connect_reply_fixture":
+            result = json.loads(os.environ["PROTOCOL_RESULT"])
     elif method in ("session.create", "session.resume"):
         assert "COPILOT_GITHUB_TOKEN" not in os.environ
         assert "COPILOT_GITHUB_TOKEN_EXPIRES_AT" not in os.environ

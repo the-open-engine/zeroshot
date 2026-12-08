@@ -154,15 +154,83 @@ fn coverage_contract_rpc_stderr_diagnostics_mark_truncated_and_complete_tails() 
 }
 
 #[test]
-fn coverage_contract_rpc_protocol_session_and_dispatch_decisions_fail_closed() {
-    validate_protocol_version(&json!({"protocolVersion": 3})).assert_value();
-    for value in [
-        json!({}),
-        json!({"protocolVersion": 2}),
-        json!({"protocolVersion": "3"}),
+fn protocol_negotiation_diagnostics_distinguish_unsupported_missing_and_malformed_results() {
+    validate_protocol_version(&json!({"protocolVersion": 3, "future": true})).assert_value();
+    for (value, reason) in [
+        (json!({"protocolVersion": 2}), "received protocol 2"),
+        (json!({"protocolVersion": 4}), "received protocol 4"),
+        (json!({"protocolVersion": 0}), "received protocol 0"),
+        (
+            json!({"protocolVersion": u64::MAX}),
+            "received protocol 18446744073709551615",
+        ),
+        (
+            json!({"other": "untrusted-response-secret"}),
+            "protocolVersion is missing",
+        ),
+        (
+            json!({"protocolVersion": null}),
+            "protocolVersion is malformed",
+        ),
+        (
+            json!({"protocolVersion": "3"}),
+            "protocolVersion is malformed",
+        ),
+        (
+            json!({"protocolVersion": "untrusted-response-secret\n"}),
+            "protocolVersion is malformed",
+        ),
+        (
+            json!({"protocolVersion": 3.0}),
+            "protocolVersion is malformed",
+        ),
+        (
+            json!({"protocolVersion": 3.5}),
+            "protocolVersion is malformed",
+        ),
+        (
+            json!({"protocolVersion": -1}),
+            "protocolVersion is malformed",
+        ),
+        (
+            json!({"protocolVersion": true}),
+            "protocolVersion is malformed",
+        ),
+        (
+            json!({"protocolVersion": []}),
+            "protocolVersion is malformed",
+        ),
+        (
+            json!({"protocolVersion": {"secret": "untrusted-response-secret"}}),
+            "protocolVersion is malformed",
+        ),
+        (json!(null), "connect result is malformed"),
+        (
+            json!([{"protocolVersion": 3}]),
+            "connect result is malformed",
+        ),
+        (json!(3), "connect result is malformed"),
+        (json!(true), "connect result is malformed"),
+        (
+            json!("untrusted-response-secret"),
+            "connect result is malformed",
+        ),
     ] {
-        assert!(validate_protocol_version(&value).is_err());
+        let detail = validate_protocol_version(&value).assert_error().to_string();
+        assert!(detail.contains("requires RPC protocol 3"), "{detail}");
+        assert!(detail.contains(reason), "{detail}");
+        assert!(detail.contains("@github/copilot@1.0.103"), "{detail}");
+        assert!(
+            detail.contains("copilot --no-auto-update --version"),
+            "{detail}"
+        );
+        assert!(!detail.contains("untrusted-response-secret"), "{detail}");
+        assert!(!detail.contains("1.0.86"), "{detail}");
     }
+}
+
+#[test]
+fn coverage_contract_rpc_session_and_dispatch_decisions_fail_closed() {
     validate_session_identity(&json!({"sessionId": "expected"}), "expected").assert_value();
     assert!(validate_session_identity(&json!({}), "expected").is_err());
     assert!(validate_session_identity(&json!({"sessionId": "other"}), "expected").is_err());
