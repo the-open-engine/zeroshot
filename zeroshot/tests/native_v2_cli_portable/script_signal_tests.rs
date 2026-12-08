@@ -6,6 +6,112 @@ use zeroshot_engine::native_v2_observability::NativeV2Observability;
 use zeroshot_engine::v2_run_ledger::sqlite::SqliteRunLedger;
 
 #[test]
+fn script_stderr_survives_input_failure_and_oversized_stdout() {
+    for mode in ["stdin", "stdout"] {
+        let fixture = Fixture::new();
+        let python = fixture
+            .sdk_command("import sys; print(sys.executable)")
+            .output()
+            .unwrap();
+        success(&python);
+        let python = String::from_utf8(python.stdout).unwrap();
+        let mut graph: Value =
+            serde_json::from_slice(&std::fs::read(fixture.root.path("graph.json")).unwrap())
+                .unwrap();
+        let payload =
+            json!({"kind":"record","fields":{"blob":{"type":{"kind":"string"},"required":true}}});
+        graph["initialInput"] = payload.clone();
+        graph["root"]["state"] = payload.clone();
+        graph["root"]["children"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("instructions");
+        graph["root"]["children"][0]["input"] = payload.clone();
+        graph["root"]["children"][0]["inputBindings"] =
+            json!([{"target":["blob"],"value":{"source":"state","path":["blob"]}}]);
+        graph["root"]["children"][1]["state"] = payload;
+        fixture.write("graph.json", &graph);
+        fixture.write("input.json", &json!({"blob":"x".repeat(256 * 1024)}));
+        let source = format!(
+            r#"
+import os, sys, time, json
+print(json.dumps({{'event':'progress','message':'after-transfer-progress'}}), file=sys.stderr, flush=True)
+print('after-transfer-error ' + os.environ['SCRIPT_TOKEN'], file=sys.stderr, flush=True)
+sys.stderr.write('after-transfer-partial')
+sys.stderr.flush()
+if {mode:?} == 'stdin': os.close(0)
+else:
+    sys.stdin.read()
+    sys.stdout.buffer.write(b'x' * (8 * 1024 * 1024 + 1))
+    sys.stdout.flush()
+    sys.stdout.close()
+# Keep the emitted partial line pending until cleanup closes stderr.
+time.sleep(0.1)
+sys.exit(1)
+"#
+        );
+        fixture.write(
+            "runtime.json",
+            &json!({
+                "harness":"codex","provider":"openai","size":"host","workspaceCheckpoints":false,
+                "activeMemory":{"repository":false,"graph":false},
+                "globalAgents":{"postmortem":{"enabled":false}},
+                "nodes":{"worker":{"kind":"script","connections":{"openai":["SCRIPT_TOKEN"]},
+                    "command":[python.trim(),"-X","utf8","-c",source]}}
+            }),
+        );
+        let finished = fixture
+            .run_command("finish", false)
+            .env("SCRIPT_TOKEN", "private-transfer-key")
+            .output()
+            .unwrap();
+        assert_eq!(finished.status.code(), Some(1), "{finished:?}");
+        let receipt: Value =
+            serde_json::from_slice(finished.stdout.split(|byte| *byte == b'\n').next().unwrap())
+                .unwrap();
+        let logs = fixture
+            .command(&["logs", receipt["runId"].as_str().unwrap()])
+            .output()
+            .unwrap();
+        success(&logs);
+        let logs = String::from_utf8(logs.stdout).unwrap();
+        let mut found = Vec::new();
+        for line in logs.lines() {
+            let record: Value = serde_json::from_str(line).unwrap();
+            let message = record["record"]["message"].as_str().unwrap().trim_end();
+            if message.contains("after-transfer-") {
+                if message.starts_with('{') {
+                    let event: Value = serde_json::from_str(message).unwrap();
+                    assert_eq!(
+                        event,
+                        json!({"event":"progress","message":"after-transfer-progress"})
+                    );
+                    found.push(("progress".to_owned(), record["record"]["level"].clone()));
+                } else {
+                    found.push((message.to_owned(), record["record"]["level"].clone()));
+                }
+            }
+        }
+        assert_eq!(
+            found,
+            vec![
+                ("progress".to_owned(), json!("info")),
+                ("after-transfer-error [REDACTED]".to_owned(), json!("error")),
+                ("after-transfer-partial".to_owned(), json!("error")),
+            ],
+            "transfer diagnostics must persist exactly once: {mode}"
+        );
+        assert!(!logs.contains("private-transfer-key"));
+        assert!(logs.contains("script_timing"));
+        assert!(logs.contains(if mode == "stdin" {
+            "script stdin did not accept complete JSON input"
+        } else {
+            "script output exceeds 8 MiB"
+        }));
+    }
+}
+
+#[test]
 fn script_stderr_reaches_logs_and_attach_before_exit() {
     use std::time::{Duration, Instant};
 

@@ -162,6 +162,7 @@ A redacted top-level JSON object with `"event":"progress"` or `"event":"action"`
 is an info record; all other stderr is logged at error level. Each execution emits at most 1,000
 stderr records (including omission notices), then one overflow notice, while continuing to drain
 the pipe. Cancellation stops live emission and preserves process cleanup and terminal diagnostics.
+Stderr continues draining during process cleanup after a failed input or output transfer.
 A nonzero exit becomes `crash`, and invalid or oversized
 JSON becomes `malformed`. The ordinary graph error and retry rules apply. Cancellation and the
 node's optional `timeoutMs` terminate the process tree through the shared process runner.

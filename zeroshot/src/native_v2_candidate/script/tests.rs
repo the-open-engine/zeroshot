@@ -484,6 +484,87 @@ async fn truncated_stderr_cannot_publish_a_credential_fragment() {
 }
 
 #[tokio::test]
+async fn transfer_errors_drain_pending_stderr_once_before_returning() {
+    use std::time::Duration;
+    for mode in ["stdin", "stdout", "closed-stderr"] {
+        let directory = TestDirectory::new("script-transfer-stderr");
+        let source = format!(
+            r#"#!/usr/bin/env python3
+import os,sys
+if {mode:?} == 'closed-stderr': os.close(2)
+else:
+    sys.stderr.write('{{"event":"progress"}}\nstartup-error '+os.environ['SCRIPT_TOKEN']+'\ntrailing-diagnostic')
+    sys.stderr.flush()
+if {mode:?} == 'stdin':
+    os.close(0)
+    sys.exit(1)
+sys.stdin.read()
+sys.stdout.buffer.write(b'x' * (8 * 1024 * 1024 + 1))
+"#
+        );
+        let executable = directory.write_executable("worker", &python3_script(&source));
+        let adapter = ScriptAdapter::new(directory.path().to_owned(), None);
+        let invocation = invocation(
+            &adapter,
+            vec![executable.to_string_lossy().into_owned()],
+            json!({"data":"x".repeat(256 * 1024)}),
+        )
+        .await;
+        let specification = adapter.specification(&invocation).unwrap();
+        let input = serde_json::to_vec(&invocation.node.input).unwrap();
+        let (_cancel, control, mut durable) =
+            crate::native_v2_runner::test_support::control_with_capacity(1);
+        let task =
+            tokio::spawn(
+                async move { run_process(specification, &input, &invocation, &control).await },
+            );
+        // Hold the consumer while the child rejects input or exceeds stdout's limit. The
+        // pending stderr frame must survive that failure, including its normal-EOF suffix.
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let mut records = Vec::new();
+        while let Ok(record) = tokio::time::timeout(Duration::from_secs(10), durable.recv_output())
+            .await
+            .unwrap()
+        {
+            records.push((record.stream, record.text));
+        }
+        let output = task.await.unwrap().unwrap();
+        let (code, message) = output.transfer.unwrap_err();
+        assert!(output.process.cleanup.proves_tree_empty());
+        assert_eq!(
+            (code, message),
+            if mode == "stdin" {
+                (
+                    WorkerErrorCode::Crash,
+                    "script stdin did not accept complete JSON input",
+                )
+            } else {
+                (WorkerErrorCode::Malformed, "script output exceeds 8 MiB")
+            }
+        );
+        assert_eq!(
+            records,
+            if mode == "closed-stderr" {
+                vec![]
+            } else {
+                vec![
+                    (
+                        LiveOutputStream::Output,
+                        "{\"event\":\"progress\"}".to_owned(),
+                    ),
+                    (
+                        LiveOutputStream::Error,
+                        "startup-error [REDACTED]".to_owned(),
+                    ),
+                    (LiveOutputStream::Error, "trailing-diagnostic".to_owned()),
+                ]
+            },
+            "{mode}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn stderr_frames_fragmented_utf8_and_discards_whole_oversized_lines() {
     use crate::v2_run_ledger::MAX_SAFE_LOG_BYTES;
     let (_cancel, control, mut durable) =

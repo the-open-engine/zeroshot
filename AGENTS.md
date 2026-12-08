@@ -539,6 +539,8 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   other stderr uses Error. Count omission notices in the 1,000-record execution cap, emit one
   overflow notice, and keep draining. Reserve durable queue space for terminal records, stop
   live publication on cancellation, and never republish the retained stderr tail.
+  Keep the same stderr reader alive through process release after stdin/stdout transfer errors;
+  drain pending frames alongside cleanup and never poll an already completed reader again.
   Successful verifier outcomes count as successful script timing. See the complete signal-routing
   example in [the runtime plan reference](docs/reference/runtime-plan.md#script).
   Its portable signal/history regression stays in the `tool_activity` suite selected by macOS CI.

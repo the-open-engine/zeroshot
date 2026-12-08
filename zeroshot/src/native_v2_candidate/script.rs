@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use futures_util::{FutureExt, future::FusedFuture};
 use openengine_cluster_protocol::{WorkerErrorCode, WorkerOutcome};
 
 use super::stateless::StatelessSession;
@@ -274,6 +275,8 @@ async fn run_process(
             }
         })?;
     let stdout = process.detach_stdout();
+    let stderr = stderr::read(stderr_rx, &invocation.environment, control).fuse();
+    tokio::pin!(stderr);
     let transfer = async {
         send_process_input(&mut process, input).await.map_err(|_| {
             ScriptIoError::Transfer((
@@ -285,17 +288,26 @@ async fn run_process(
     let exchange = tokio::try_join!(
         transfer,
         async { read_stdout(stdout).await.map_err(ScriptIoError::Transfer) },
+        async { (&mut stderr).await.map_err(ScriptIoError::Log) },
+    );
+    // A failed input/output transfer must not drop the current stderr frame. Keep draining
+    // it while cleanup stops the child, without polling an already completed reader again.
+    let (completion, diagnostics) = tokio::join!(
         async {
-            stderr::read(stderr_rx, &invocation.environment, control)
-                .await
-                .map_err(ScriptIoError::Log)
+            if exchange.is_ok() {
+                process.wait().await
+            } else {
+                process.release().await
+            }
+        },
+        async {
+            if stderr.is_terminated() {
+                Ok(())
+            } else {
+                stderr.await
+            }
         },
     );
-    let completion = if exchange.is_ok() {
-        process.wait().await
-    } else {
-        process.release().await
-    };
     let completion = completion.map_err(|_| NodeRunnerError::CleanupUnconfirmed)?;
     if !completion.cleanup.proves_tree_empty() {
         return Err(NodeRunnerError::CleanupUnconfirmed);
@@ -303,6 +315,7 @@ async fn run_process(
     if control.is_cancelled() || completion.cancelled {
         return Err(NodeRunnerError::Cancelled);
     }
+    diagnostics?;
     let transfer = match exchange {
         Ok(((), bytes, ())) => Ok(bytes),
         Err(ScriptIoError::Transfer(failure)) => Err(failure),
