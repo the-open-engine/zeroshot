@@ -151,9 +151,18 @@ envelope fields, undeclared labels and invalid types produce `malformed`. Signal
 choice guards and remain observable in durable run history, just as agent verifier signals do.
 
 Process input and output are each bounded at 8 MiB. A result must also fit the ledger's
-1 MiB serialized completion event, including execution metadata. Complete stderr is retained
-as bounded diagnostics with resolved connection values redacted. Truncated stderr is omitted because its cut boundary
-may split a credential. A nonzero exit becomes `crash`, and invalid or oversized
+1 MiB serialized completion event, including execution metadata. Stderr streams live to logs and
+attach as newline-delimited records, with a trailing partial line flushed at normal EOF. Each line
+has a 16 KiB byte limit; oversized lines are discarded completely with one `diagnostics omitted`
+notice. Resolved connection values, including multiline pieces and escaped forms, are redacted
+before log bounding, including each multiline piece's escaped forms and Unicode escapes in
+prefixed diagnostics, malformed JSON and deeply nested records. Matching preserves other text
+and does not depend on parsing a complete JSON document.
+A redacted top-level JSON object with `"event":"progress"` or `"event":"action"`
+is an info record; all other stderr is logged at error level. Each execution emits at most 1,000
+stderr records (including omission notices), then one overflow notice, while continuing to drain
+the pipe. Cancellation stops live emission and preserves process cleanup and terminal diagnostics.
+A nonzero exit becomes `crash`, and invalid or oversized
 JSON becomes `malformed`. The ordinary graph error and retry rules apply. Cancellation and the
 node's optional `timeoutMs` terminate the process tree through the shared process runner.
 Linux cleanup also covers detached descendants and controller death; Windows uses Job Objects.
@@ -280,7 +289,11 @@ the same operation need a shared external reservation authority.
 When moving from another controller, export its already-used and unresolved keys in a JSON manifest:
 
 ```json
-{"version":1,"namespace":"billing.create-invoice","holds":[{"key":"invoice-42","evidence":"previous provider journal entry 731"}]}
+{
+  "version": 1,
+  "namespace": "billing.create-invoice",
+  "holds": [{ "key": "invoice-42", "evidence": "previous provider journal entry 731" }]
+}
 ```
 
 Drain the source controller before taking the final snapshot. Run

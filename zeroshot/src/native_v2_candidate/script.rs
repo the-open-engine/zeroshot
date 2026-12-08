@@ -27,6 +27,8 @@ use crate::v2_run_ledger::{RunEvent, validate_event};
 
 use crate::script_effects as effects;
 
+mod stderr;
+
 pub(crate) struct ScriptAdapter {
     effects_root: Option<PathBuf>,
     workspace: PathBuf,
@@ -156,7 +158,6 @@ impl ScriptAdapter {
             return Err(NodeRunnerError::Cancelled);
         }
         let output = run_process(specification, &input, invocation, control).await?;
-        publish_stderr(&output.process, &invocation.environment, control).await?;
         let bytes = match output.transfer {
             Ok(bytes) => bytes,
             Err((code, message)) => return fail(control, code, message).await,
@@ -242,6 +243,11 @@ async fn parse_output(
 
 type ScriptTransfer = Result<Vec<u8>, (WorkerErrorCode, &'static str)>;
 
+enum ScriptIoError {
+    Transfer((WorkerErrorCode, &'static str)),
+    Log(NodeRunnerError),
+}
+
 struct ScriptOutput {
     process: crate::execution::process::ProcessSessionOutput,
     transfer: ScriptTransfer,
@@ -253,8 +259,9 @@ async fn run_process(
     invocation: &DriverInvocation,
     control: &DriverControl,
 ) -> Result<ScriptOutput, NodeRunnerError> {
+    let (stderr_tx, stderr_rx) = tokio::sync::mpsc::channel(1);
     let mut process = LocalProcessRunner::new()
-        .open(specification, control.cancellation())
+        .open_with_stderr(specification, control.cancellation(), stderr_tx)
         .await
         .map_err(|error| {
             if error.launch_evidence() == ProcessLaunchEvidence::MayHaveStarted {
@@ -269,13 +276,21 @@ async fn run_process(
     let stdout = process.detach_stdout();
     let transfer = async {
         send_process_input(&mut process, input).await.map_err(|_| {
-            (
+            ScriptIoError::Transfer((
                 WorkerErrorCode::Crash,
                 "script stdin did not accept complete JSON input",
-            )
+            ))
         })
     };
-    let exchange = tokio::try_join!(transfer, read_stdout(stdout));
+    let exchange = tokio::try_join!(
+        transfer,
+        async { read_stdout(stdout).await.map_err(ScriptIoError::Transfer) },
+        async {
+            stderr::read(stderr_rx, &invocation.environment, control)
+                .await
+                .map_err(ScriptIoError::Log)
+        },
+    );
     let completion = if exchange.is_ok() {
         process.wait().await
     } else {
@@ -288,30 +303,15 @@ async fn run_process(
     if control.is_cancelled() || completion.cancelled {
         return Err(NodeRunnerError::Cancelled);
     }
+    let transfer = match exchange {
+        Ok(((), bytes, ())) => Ok(bytes),
+        Err(ScriptIoError::Transfer(failure)) => Err(failure),
+        Err(ScriptIoError::Log(error)) => return Err(error),
+    };
     Ok(ScriptOutput {
         process: completion,
-        transfer: exchange.map(|((), bytes)| bytes),
+        transfer,
     })
-}
-
-async fn publish_stderr(
-    output: &crate::execution::process::ProcessSessionOutput,
-    environment: &ResolvedEnvironment,
-    control: &DriverControl,
-) -> Result<(), NodeRunnerError> {
-    if output.stderr_tail_truncated {
-        // A byte-truncated tail can start inside a credential. Omit it entirely.
-        return log(
-            control,
-            "script stderr exceeded the retained diagnostic tail (diagnostics omitted)",
-        )
-        .await;
-    }
-    let stderr = redact(&String::from_utf8_lossy(&output.stderr_tail), environment);
-    if !stderr.is_empty() {
-        log(control, &stderr).await?;
-    }
-    Ok(())
 }
 
 fn process_failure(

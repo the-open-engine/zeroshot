@@ -484,6 +484,474 @@ async fn truncated_stderr_cannot_publish_a_credential_fragment() {
 }
 
 #[tokio::test]
+async fn stderr_frames_fragmented_utf8_and_discards_whole_oversized_lines() {
+    use crate::v2_run_ledger::MAX_SAFE_LOG_BYTES;
+    let (_cancel, control, mut durable) =
+        crate::native_v2_runner::test_support::control_with_capacity(16);
+    let mut lines = stderr::StderrLines::new(&stderr_environment(&[]));
+    for byte in "é🙂\n".as_bytes() {
+        lines.push(&[*byte], &control).await.unwrap();
+    }
+    lines
+        .push(&vec![b'x'; MAX_SAFE_LOG_BYTES], &control)
+        .await
+        .unwrap();
+    lines.push(b"\n", &control).await.unwrap();
+    for suffix in [b"\n".as_slice(), b"".as_slice()] {
+        lines
+            .push(&vec![b's'; MAX_SAFE_LOG_BYTES], &control)
+            .await
+            .unwrap();
+        lines.push(b"secret-fragment", &control).await.unwrap();
+        lines.push(suffix, &control).await.unwrap();
+    }
+    // This last oversized line is terminated by EOF, not a newline.
+    lines.publish(&control).await.unwrap();
+    assert_eq!(durable.recv_output().await.unwrap().text, "é🙂");
+    assert_eq!(
+        durable.recv_output().await.unwrap().text,
+        "x".repeat(MAX_SAFE_LOG_BYTES)
+    );
+    for _ in 0..2 {
+        assert_eq!(
+            durable.recv_output().await.unwrap().text,
+            "script stderr line exceeded 16 KiB (diagnostics omitted)"
+        );
+    }
+    // A fresh framer also preserves trailing partial lines and bounds lossy UTF-8 expansion.
+    let mut lines = stderr::StderrLines::new(&stderr_environment(&[]));
+    lines
+        .push(&vec![0xff; MAX_SAFE_LOG_BYTES], &control)
+        .await
+        .unwrap();
+    lines.publish(&control).await.unwrap();
+    let text = durable.recv_output().await.unwrap().text;
+    assert!(text.len() <= MAX_SAFE_LOG_BYTES);
+    assert!(text.contains("[middle truncated]"));
+}
+
+#[tokio::test]
+async fn stderr_routes_only_redacted_top_level_progress_and_action_objects() {
+    let (_cancel, control, mut durable) =
+        crate::native_v2_runner::test_support::control_with_capacity(16);
+    let mut lines = stderr::StderrLines::new(&stderr_environment(&[]));
+    for (line, stream) in [
+        (r#"{"event":"progress"}"#, LiveOutputStream::Output),
+        (r#"{"event":"action"}"#, LiveOutputStream::Output),
+        (r#"{"event":"other"}"#, LiveOutputStream::Error),
+        (r#"[{"event":"progress"}]"#, LiveOutputStream::Error),
+        (r#"{"nested":{"event":"action"}}"#, LiveOutputStream::Error),
+        (r#"{"event":"progress""#, LiveOutputStream::Error),
+        ("plain text", LiveOutputStream::Error),
+        ("", LiveOutputStream::Error),
+    ] {
+        lines
+            .push(format!("{line}\n").as_bytes(), &control)
+            .await
+            .unwrap();
+        let output = durable.recv_output().await.unwrap();
+        assert_eq!(output.stream, stream, "{line}");
+        assert_eq!(output.text, line);
+    }
+}
+
+#[tokio::test]
+async fn script_stderr_streams_before_exit_for_steps_and_verifiers() {
+    use std::time::Duration;
+    for is_verifier in [false, true] {
+        let directory = TestDirectory::new("script-live");
+        let result = if is_verifier {
+            r#"{"output":{"result":"ok"},"signals":{"status":"ready"},"diagnostic":null}"#
+        } else {
+            r#"{"result":"ok"}"#
+        };
+        let (adapter, invocation) = prepared(&directory, &format!(
+            "import pathlib,time\nprint('live-progress',file=sys.stderr,flush=True)\nwhile not pathlib.Path('release').exists(): time.sleep(0.01)\nsys.stderr.write('trailing-partial')\nprint('{result}')\n"
+        )).await;
+        let invocation = if is_verifier {
+            verifier(invocation)
+        } else {
+            invocation
+        };
+        let (cancel, control, mut durable) =
+            crate::native_v2_runner::test_support::control_with_capacity(16);
+        let task = tokio::spawn(async move { adapter.run(invocation, control).await });
+        let live = tokio::time::timeout(Duration::from_secs(10), durable.recv_output()).await;
+        // Always unblock the process before asserting the before-exit observation.
+        let still_running = !task.is_finished();
+        std::fs::write(directory.child("release"), "ready").unwrap();
+        if live.is_err() {
+            cancel.send(true).unwrap();
+        }
+        let outcome = tokio::time::timeout(Duration::from_secs(10), task)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(live.unwrap().unwrap().text, "live-progress");
+        assert!(still_running);
+        assert!(outcome.unwrap().error_code().is_none());
+        assert_eq!(
+            durable.recv_output().await.unwrap().text,
+            "trailing-partial"
+        );
+    }
+}
+
+#[tokio::test]
+async fn script_stderr_redacts_multiline_overlapping_and_escaped_credentials() {
+    use openengine_cluster_protocol::EnvironmentVariableName as Name;
+    let directory = TestDirectory::new("script-live-redaction");
+    let (adapter, mut invocation) = prepared(&directory,
+        "import os,json\na=os.environ['SCRIPT_TOKEN']\nb=os.environ['SCRIPT_OTHER']\nfor text in [a+'\\n',json.dumps(a)+'\\n',a[:5]+b+'\\n']:\n for byte in text.encode():\n  os.write(2,bytes([byte]))\nprint('{\"result\":\"ok\"}')\n"
+    ).await;
+    invocation.node.binding = serde_json::from_value(json!({
+        "kind":"script","command":[directory.child("worker")],
+        "connections":{"fixture":["SCRIPT_TOKEN","SCRIPT_OTHER"]}
+    }))
+    .unwrap();
+    let secret = "left-private\"\\\nright-private\r\t\u{8}\u{c}";
+    invocation.environment = ResolvedEnvironment::exact(
+        &invocation.node.binding,
+        BTreeMap::from([
+            (Name::new("SCRIPT_TOKEN").unwrap(), secret.to_owned()),
+            (
+                Name::new("SCRIPT_OTHER").unwrap(),
+                "private-overlap".to_owned(),
+            ),
+        ]),
+    )
+    .unwrap();
+    let (outcome, mut durable) = run_script(&adapter, invocation).await;
+    assert!(outcome.error_code().is_none());
+    let mut texts = Vec::new();
+    while let Ok(output) = durable.recv_output().await {
+        texts.push(output.text);
+    }
+    let text = texts.join("\n");
+    for fragment in ["left-private", "right-private", "private-overlap"] {
+        assert!(!text.contains(fragment), "credential leaked");
+    }
+    assert!(text.contains("[REDACTED]"));
+
+    let (_cancel, control, mut durable) =
+        crate::native_v2_runner::test_support::control_with_capacity(16);
+    let mut lines = stderr::StderrLines::new(&stderr_environment(&[("TOKEN", secret)]));
+    lines
+        .push(format!("{secret:?}\n").as_bytes(), &control)
+        .await
+        .unwrap();
+    assert_eq!(durable.recv_output().await.unwrap().text, "\"[REDACTED]\"");
+
+    // Partial overlaps and self-overlapping occurrences are masked in the original line.
+    let (_cancel, control, mut durable) =
+        crate::native_v2_runner::test_support::control_with_capacity(16);
+    let mut lines = stderr::StderrLines::new(&stderr_environment(&[
+        ("SCRIPT_TOKEN", "ababa"),
+        ("SCRIPT_OTHER", "babac"),
+    ]));
+    lines.push(b"abababac\n", &control).await.unwrap();
+    assert_eq!(durable.recv_output().await.unwrap().text, "[REDACTED]");
+
+    // Routing reads the redacted object, so a credential used as an event value grants no
+    // structured-progress classification. Redaction expansion is bounded after masking.
+    let mut lines = stderr::StderrLines::new(&stderr_environment(&[
+        ("TOKEN", "progress"),
+        ("SHORT", "x"),
+    ]));
+    lines
+        .push(b"{\"event\":\"progress\"}\n", &control)
+        .await
+        .unwrap();
+    assert_eq!(
+        durable.recv_output().await.unwrap().stream,
+        LiveOutputStream::Error
+    );
+    lines
+        .push("x ".repeat(8000).as_bytes(), &control)
+        .await
+        .unwrap();
+    lines.publish(&control).await.unwrap();
+    let output = durable.recv_output().await.unwrap();
+    assert!(output.text.len() <= crate::v2_run_ledger::MAX_SAFE_LOG_BYTES);
+    assert!(output.text.contains("[middle truncated]"));
+    assert!(!output.text.contains('x'));
+}
+
+fn stderr_environment(values: &[(&str, &str)]) -> ResolvedEnvironment {
+    let names = values.iter().map(|(name, _)| *name).collect::<Vec<_>>();
+    let connections = if names.is_empty() {
+        json!({})
+    } else {
+        json!({"fixture":names})
+    };
+    let binding = serde_json::from_value(json!({"kind":"script","command":["unused"],
+        "connections":connections}))
+    .unwrap();
+    ResolvedEnvironment::exact(
+        &binding,
+        values
+            .iter()
+            .map(|(name, value)| {
+                (
+                    EnvironmentVariableName::new(*name).unwrap(),
+                    (*value).to_owned(),
+                )
+            })
+            .collect(),
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn stderr_redacts_decoded_json_keys_strings_and_multiline_pieces() {
+    let unicode = "credential-é-🔐-tail";
+    let multiline = "first-\"\\\nsecond-quote\"\\end";
+    let environment = stderr_environment(&[
+        ("UNICODE", unicode),
+        ("MULTILINE", multiline),
+        ("LEFT", "ababa"),
+        ("RIGHT", "babac"),
+        ("SLASH", "private/path"),
+    ]);
+    let text = json!({
+        "event":"progress", "token":format!("prefix {unicode} suffix"),
+        "pieces":multiline.split('\n').collect::<Vec<_>>(),
+        "nested":[{(unicode):multiline.split('\n').nth(1).unwrap()}],
+        "overlap":"abababac", "slash":"private/path",
+    })
+    .to_string()
+    .replace('é', r"\u00e9")
+    .replace('🔐', r"\uD83D\uDD10")
+    .replace("abababac", r"ab\u0061babac")
+    .replace("private/path", r"private\/path");
+    let (_cancel, control, mut durable) =
+        crate::native_v2_runner::test_support::control_with_capacity(16);
+    let mut lines = stderr::StderrLines::new(&environment);
+    lines
+        .push(format!("{text}\n").as_bytes(), &control)
+        .await
+        .unwrap();
+    let output = durable.recv_output().await.unwrap();
+    assert_eq!(output.stream, LiveOutputStream::Output);
+    assert_eq!(
+        serde_json::from_str::<Value>(&output.text).unwrap(),
+        json!({
+            "event":"progress", "token":"prefix [REDACTED] suffix",
+            "pieces":["[REDACTED]","[REDACTED]"],
+            "nested":[{"[REDACTED]":"[REDACTED]"}],
+            "overlap":"[REDACTED]", "slash":"[REDACTED]",
+        })
+    );
+
+    // Event routing also uses decoded redaction. Raw credentials that include JSON syntax
+    // must not prevent an independently escaped credential from being masked.
+    for (environment, text, keeps_progress) in [
+        (
+            stderr_environment(&[("EVENT", "progress")]),
+            r#"{"event":"\u0070rogress"}"#.to_owned(),
+            false,
+        ),
+        (
+            stderr_environment(&[("QUOTE", "\""), ("UNICODE", unicode)]),
+            text,
+            true,
+        ),
+        (
+            stderr_environment(&[("DOCUMENT", "{\"event\":\"progress\"}")]),
+            "{\"event\":\"progress\"}".to_owned(),
+            false,
+        ),
+    ] {
+        let mut lines = stderr::StderrLines::new(&environment);
+        lines
+            .push(format!("{text}\n").as_bytes(), &control)
+            .await
+            .unwrap();
+        let output = durable.recv_output().await.unwrap();
+        assert_eq!(output.stream, LiveOutputStream::Error);
+        assert_eq!(output.text.contains("progress"), keeps_progress);
+        assert!(!output.text.contains("credential-"));
+    }
+}
+
+#[tokio::test]
+async fn stderr_redacts_prefixed_escaped_pieces_and_deep_json_without_losing_context() {
+    let unicode = "credential-é-🔐-tail";
+    let multiline = "first-\"\\\nsecond-quote\"\\end\r\t\u{8}\u{c}";
+    let environment = stderr_environment(&[
+        ("UNICODE", unicode),
+        ("MULTILINE", multiline),
+        ("LEFT", "ababa"),
+        ("RIGHT", "babac"),
+    ]);
+    let (_cancel, control, mut durable) =
+        crate::native_v2_runner::test_support::control_with_capacity(32);
+    let mut lines = stderr::StderrLines::new(&environment);
+    for piece in std::iter::once(multiline).chain(multiline.split('\n')) {
+        let debug = format!("{piece:?}");
+        let json = serde_json::to_string(piece).unwrap();
+        for quoted in [debug, json] {
+            // Bare escaped fragments and quoted strings both occur in prefixed diagnostics.
+            for escaped in [&quoted[1..quoted.len() - 1], &quoted] {
+                let text = format!("diagnostic={escaped}\n");
+                // A complete multiline value's debug/JSON spellings stay on one line.
+                lines.push(text.as_bytes(), &control).await.unwrap();
+                let output = durable.recv_output().await.unwrap();
+                assert_eq!(output.stream, LiveOutputStream::Error);
+                assert!(matches!(
+                    output.text.as_str(),
+                    "diagnostic=[REDACTED]" | "diagnostic=\"[REDACTED]\""
+                ));
+            }
+        }
+    }
+    for (text, expected) in [
+        (
+            r"é🙂 diagnostic=credential-\u00e9-\ud83d\udd10-tail / done",
+            "é🙂 diagnostic=[REDACTED] / done",
+        ),
+        (
+            r#"malformed={"token":"credential-\u00e9-\uD83D\uDD10-tail""#,
+            "malformed={\"token\":\"[REDACTED]\"",
+        ),
+        (r"overlap=ab\u0061babac", "overlap=[REDACTED]"),
+        (
+            r"invalid=\uD83D-credential-\u00e9-\ud83d\udd10-tail-\uZZZZ",
+            r"invalid=\uD83D-[REDACTED]-\uZZZZ",
+        ),
+    ] {
+        lines
+            .push(format!("{text}\n").as_bytes(), &control)
+            .await
+            .unwrap();
+        assert_eq!(durable.recv_output().await.unwrap().text, expected);
+    }
+    for depth in [140, 4000] {
+        let start = format!("{{\"event\":\"progress\",\"value\":{}", "[".repeat(depth));
+        let end = format!("{}}}", "]".repeat(depth));
+        let text = format!("{start}\"credential-\\u00e9-\\ud83d\\udd10-tail\"{end}\n");
+        assert!(text.len() < crate::v2_run_ledger::MAX_SAFE_LOG_BYTES);
+        lines.push(text.as_bytes(), &control).await.unwrap();
+        let output = durable.recv_output().await.unwrap();
+        assert_eq!(output.text, format!("{start}\"[REDACTED]\"{end}"));
+        assert_eq!(output.stream, LiveOutputStream::Output);
+    }
+}
+
+#[tokio::test]
+async fn stderr_overflow_drains_output_and_preserves_terminal_records() {
+    use crate::native_v2_runner::DURABLE_OUTPUT_CAPACITY;
+    use std::time::Duration;
+    assert!(stderr::MAX_STDERR_LINES + 4 < DURABLE_OUTPUT_CAPACITY);
+    for is_verifier in [false, true] {
+        let directory = TestDirectory::new("script-stderr-overflow");
+        let end = if is_verifier {
+            "print('{\"output\":{\"result\":\"ok\"},\"signals\":{\"status\":\"ready\"},\"diagnostic\":null}')"
+        } else {
+            "sys.exit(1)"
+        };
+        let (adapter, invocation) = prepared(&directory, &format!(
+            "sys.stderr.write('x' * (16 * 1024 + 1) + '\\n')\nfor _ in range(20000): sys.stderr.write('drain-progress' * 8 + '\\n')\n{end}\n"
+        )).await;
+        let invocation = if is_verifier {
+            verifier(invocation)
+        } else {
+            invocation
+        };
+        let (_cancel, control, mut durable) =
+            crate::native_v2_runner::test_support::control_with_capacity(DURABLE_OUTPUT_CAPACITY);
+        // Deliberately leave the durable queue undrained until the child finishes.
+        let outcome =
+            tokio::time::timeout(Duration::from_secs(20), adapter.run(invocation, control))
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(
+            outcome.error_code(),
+            if is_verifier {
+                None
+            } else {
+                Some(WorkerErrorCode::Crash)
+            }
+        );
+        let mut outputs = Vec::new();
+        while let Ok(output) = durable.recv_output().await {
+            outputs.push(output);
+        }
+        assert_eq!(outputs.len(), stderr::MAX_STDERR_LINES + 3);
+        assert!(outputs[0].text.contains("line exceeded"));
+        assert!(
+            outputs[stderr::MAX_STDERR_LINES]
+                .text
+                .contains("live line limit exceeded")
+        );
+        assert!(outputs.last().unwrap().text.contains("script_timing"));
+        assert_eq!(
+            outputs
+                .iter()
+                .filter(|output| output.text.contains("live line limit exceeded"))
+                .count(),
+            1
+        );
+        assert!(
+            outputs[stderr::MAX_STDERR_LINES + 1]
+                .text
+                .contains(if is_verifier {
+                    "signals"
+                } else {
+                    "process failed"
+                })
+        );
+    }
+}
+
+#[tokio::test]
+async fn cancellation_stops_saturated_live_stderr_and_cleans_descendants() {
+    use std::time::Duration;
+    let directory = TestDirectory::new("script-stderr-cancel");
+    let (adapter, invocation) = prepared(&directory,
+        "import os,pathlib,subprocess\nchild=subprocess.Popen([sys.executable,'-c','import time; time.sleep(60)'])\npathlib.Path('pids.tmp').write_text(str(os.getpid())+' '+str(child.pid))\npathlib.Path('pids.tmp').replace('pids')\nwhile True: sys.stderr.write('saturated-output\\n'); sys.stderr.flush()\n"
+    ).await;
+    let (cancel, control, mut durable) =
+        crate::native_v2_runner::test_support::control_with_capacity(1);
+    let task = tokio::spawn(async move { adapter.run(invocation, control).await });
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !directory.child("pids").exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    durable.wait_until_saturated().await;
+    cancel.send(true).unwrap();
+    assert!(matches!(
+        tokio::time::timeout(Duration::from_secs(10), task)
+            .await
+            .unwrap()
+            .unwrap(),
+        Err(NodeRunnerError::Cancelled)
+    ));
+    let pids = std::fs::read_to_string(directory.child("pids")).unwrap();
+    for pid in pids
+        .split_whitespace()
+        .map(|pid| pid.parse::<i32>().unwrap())
+    {
+        assert_eq!(
+            unsafe { libc::kill(pid, 0) },
+            -1,
+            "script descendant survived cancellation"
+        );
+        assert_eq!(
+            std::io::Error::last_os_error().raw_os_error(),
+            Some(libc::ESRCH)
+        );
+    }
+    while let Ok(output) = durable.recv_output().await {
+        assert!(!output.text.contains("saturated-output"));
+    }
+}
+
+#[tokio::test]
 async fn schema_diagnostics_redact_credentials_before_truncation() {
     let directory = TestDirectory::new("script-schema-secret");
     let (adapter, mut invocation) = prepared(

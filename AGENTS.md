@@ -529,6 +529,16 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   every declared signal present and its label validated by the existing verifier response contract.
   Verifier results use the shared log/failure-context bridge with resolved connection redactions.
   Parser diagnostics redact literal and Rust-debug-escaped connection values before truncation.
+  Scripts opt into the process runner's bounded stderr stream; other callers retain tail-only
+  behavior. Newline frames hold at most 16 KiB, flush partial lines only at normal EOF, and omit
+  oversized lines entirely. Redact multiline connection pieces and literal/escaped overlapping
+  values before log bounding and JSON event routing. Include escaped forms of each multiline
+  piece and map decoded JSON-escape matches onto original bytes, independently of document
+  shape/depth; union raw and decoded overlaps before replacing anything. Top-level event routing
+  validates other fields as raw JSON without building a recursive tree. Progress/action events use Info;
+  other stderr uses Error. Count omission notices in the 1,000-record execution cap, emit one
+  overflow notice, and keep draining. Reserve durable queue space for terminal records, stop
+  live publication on cancellation, and never republish the retained stderr tail.
   Successful verifier outcomes count as successful script timing. See the complete signal-routing
   example in [the runtime plan reference](docs/reference/runtime-plan.md#script).
   Its portable signal/history regression stays in the `tool_activity` suite selected by macOS CI.
