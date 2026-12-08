@@ -25,7 +25,10 @@ use crate::native_v2_runner::{
 };
 use crate::v2_run_ledger::{RunEvent, validate_event};
 
+use crate::script_effects as effects;
+
 pub(crate) struct ScriptAdapter {
+    effects_root: Option<PathBuf>,
     workspace: PathBuf,
     environment: BTreeMap<String, String>,
 }
@@ -70,9 +73,15 @@ impl ScriptAdapter {
         );
         let environment = script_environment(&captured);
         Self {
+            effects_root: None,
             workspace,
             environment,
         }
+    }
+
+    pub(super) fn with_effects_root(mut self, root: Option<PathBuf>) -> Self {
+        self.effects_root = root;
+        self
     }
 
     fn specification(
@@ -108,6 +117,9 @@ impl ScriptAdapter {
         invocation: &DriverInvocation,
         control: &DriverControl,
     ) -> Result<WorkerOutcome, NodeRunnerError> {
+        if control.is_cancelled() {
+            return Err(NodeRunnerError::Cancelled);
+        }
         let specification = self.specification(invocation)?;
         let input =
             serde_json::to_vec(&invocation.node.input).map_err(|_| NodeRunnerError::Driver)?;
@@ -119,6 +131,30 @@ impl ScriptAdapter {
             )
             .await;
         }
+        let reservation = if let NodeRuntimeBinding::Script {
+            effect: Some(effect),
+            ..
+        } = &invocation.node.binding
+        {
+            match effects::reserve(self.effects_root.as_deref(), effect, &invocation.node.input)
+                .await
+            {
+                Ok(effects::Reservation::Existing(bytes)) => {
+                    return parse_output(&bytes, invocation, control, &self.workspace).await;
+                }
+                Ok(effects::Reservation::Granted(grant)) => Some(grant),
+                Err(error) => {
+                    return fail(control, WorkerErrorCode::Refusal, &error.to_string()).await;
+                }
+            }
+        } else {
+            None
+        };
+        // A stop can arrive while waiting for another process's durable reservation.
+        // Leave any granted action held and decline to start the provider process.
+        if control.is_cancelled() {
+            return Err(NodeRunnerError::Cancelled);
+        }
         let output = run_process(specification, &input, invocation, control).await?;
         publish_stderr(&output.process, &invocation.environment, control).await?;
         let bytes = match output.transfer {
@@ -128,7 +164,18 @@ impl ScriptAdapter {
         if let Some((code, message)) = process_failure(&output.process) {
             return fail(control, code, message).await;
         }
-        parse_output(&bytes, invocation, control, &self.workspace).await
+        let outcome = parse_output(&bytes, invocation, control, &self.workspace).await?;
+        if let Some(grant) = reservation {
+            if outcome.error_code().is_none() && grant.confirm(bytes).await.is_err() {
+                return fail(
+                    control,
+                    WorkerErrorCode::Refusal,
+                    "script effect receipt could not be confirmed",
+                )
+                .await;
+            }
+        }
+        Ok(outcome)
     }
 }
 

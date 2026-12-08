@@ -7,25 +7,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(super) fn receipt(output: &std::process::Output) -> String {
-    success(output);
-    serde_json::from_slice::<Value>(&output.stdout).unwrap()["currentPartId"]
-        .as_str()
-        .unwrap()
-        .into()
-}
-pub(super) fn settled(fixture: &Fixture, id: &str, phase: &str) -> Value {
-    let deadline = Instant::now() + Duration::from_secs(60);
-    loop {
-        let status = fixture.json(&["status", id]);
-        if status["status"]["phase"] == phase {
-            return status;
-        }
-        assert_ne!(status["status"]["phase"], "finished", "{status}");
-        assert!(Instant::now() < deadline, "{status}");
-        std::thread::sleep(Duration::from_millis(25));
-    }
-}
+use crate::fixture::{receipt, settled};
+
 fn await_file(path: &Path) {
     let deadline = Instant::now() + Duration::from_secs(60);
     while !path.exists() {

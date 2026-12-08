@@ -1,5 +1,5 @@
 //! Request and final artifacts bound to accepted file inputs and answers publish their bytes.
-use super::file_inputs::{receipt, settled};
+use crate::fixture::{receipt, settled};
 use super::{Fixture, success};
 use serde_json::{Value, json};
 use std::fs;

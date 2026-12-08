@@ -62,6 +62,7 @@ impl Cli {
 impl CliCommand {
     fn into_command(self) -> Result<NativeV2CliCommand, NativeV2CliError> {
         match self {
+            Self::Effect { command } => Ok(NativeV2CliCommand::Effect(command)),
             Self::Memory { command } => Ok(NativeV2CliCommand::Memory(command)),
             Self::Schema { command } => Ok(NativeV2CliCommand::Schema(command)),
             Self::Interface(command) => command.into_command(),

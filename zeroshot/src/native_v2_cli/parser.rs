@@ -41,6 +41,11 @@ enum CliCommand {
         #[arg(long)]
         all: bool,
     },
+    /// Inspect and reconcile durable local script effects.
+    Effect {
+        #[command(subcommand)]
+        command: super::EffectCommand,
+    },
     /// Manage files and named directory trees on the selected target. Bytes stream outside graph JSON.
     File {
         #[command(subcommand)]

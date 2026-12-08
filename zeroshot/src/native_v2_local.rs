@@ -611,6 +611,10 @@ fn build_local_candidate_config(
                     storage,
                     native_environment,
                 )?,
+                script_effects_root: storage
+                    .parent()
+                    .and_then(Path::parent)
+                    .map(|root| root.join("script-effects")),
                 local_git_environment: Some(native_environment.clone()),
                 ..Default::default()
             },
@@ -633,6 +637,10 @@ fn build_local_candidate_config(
                 token: github_token.map(Arc::<str>::from),
                 token_file: github_token_file,
                 validator: delivery_validator,
+                script_effects_root: storage
+                    .parent()
+                    .and_then(Path::parent)
+                    .map(|root| root.join("script-effects")),
                 local_git_environment: Some(native_environment.clone()),
             },
         )
