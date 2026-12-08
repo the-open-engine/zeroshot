@@ -86,8 +86,16 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   repository-qualified graph lessons; each scope's opt-out disables its maintenance and discovery.
   Adaptation provenance names the responsible scoped maintenance specialist. Maintenance uses
   complete byte-bounded batches and requires exactly one decision per supplied ID, bound by the host to its frozen revision; omitted
-  or duplicate decisions cannot count as completed reconciliation. The host owns revision preconditions
-  and increments; agents do not echo or propose revision counters, while prior initialization responses
+  or duplicate decisions cannot count as completed reconciliation.
+  Repository postmortem maintenance runs a deterministic host code step followed by a native map of
+  count-balanced batches of at most 30 cards. Related delivery triggers/files stay together where
+  possible; missing historical triggers retain eligibility. Mapped reviewers use independent sessions
+  and the run's shared concurrency capacity, receive only assigned cards, matching receipts and
+  exact citable receipt references, and
+  can read one retained read-only evidence file. Delivery provenance records the actual selected
+  retrieval match and available file, never inferred use. All assigned IDs must validate before the
+  role's combined proposals enter revision-checked publication; one failed batch discards that role.
+  The host owns revision preconditions and increments; agents do not echo or propose revision counters, while prior initialization responses
   with an explicit revision remain accepted only when it matches the frozen supplied version. Maintenance consolidates redundant
   paraphrases only within the same repository or exact graph/node/repository-qualified scope, retaining
   one canonical recommendation and all useful detail while deciding every supplied ID. Discovery
@@ -2773,6 +2781,8 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   the test PATH's actual interpreter before entering a pinned or cleared child environment.
 - Portable CLI/SDK boundary tests use the repository `.venv` when available, otherwise Python 3
   on PATH, and import the dependency-free SDK source against the just-built CLI.
+- Private-state test fixtures create temporary directories beneath the canonical temporary root,
+  including on macOS where its default spelling traverses symlinks. Storage link rejection stays enabled.
 - `.opcore.json` owns the full-source Opcore policy. PR quick checks run checksum-pinned Opcore Fast
   before queue admission. The reusable `.github/workflows/opcore.yml` checks the actual merge candidate
   with Fast and Cargo with warnings denied in merge-group/manual full CI. Both Fast passes skip

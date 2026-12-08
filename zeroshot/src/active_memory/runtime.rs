@@ -317,6 +317,7 @@ struct ExposureState {
     /// no longer holds them.
     unkept: BTreeMap<String, (u64, BTreeSet<LessonVersion>)>,
     supplied: BTreeSet<LessonVersion>,
+    deliveries: BTreeMap<LessonVersion, super::LessonDelivery>,
     unavailable: bool,
     observation_seq: u64,
     observations: VecDeque<ToolObservation>,
@@ -335,13 +336,13 @@ struct RunMemorySource {
 }
 
 impl RunMemorySource {
-    fn observe_tool(&self, query: &HookQuery, retrieval: &RetrievalQuery) {
+    fn observe_tool(&self, query: &HookQuery, retrieval: &RetrievalQuery) -> Option<u64> {
         let Ok(mut state) = self.state.lock() else {
-            return;
+            return None;
         };
         let Some(seq) = state.observation_seq.checked_add(1) else {
             state.unavailable = true;
-            return;
+            return None;
         };
         state.observation_seq = seq;
         if state.observations.len() == MAX_TOOL_OBSERVATIONS {
@@ -356,12 +357,13 @@ impl RunMemorySource {
             tool_name: crate::native_v2_runner::bounded_log_text(query.tool_name.clone(), 96),
             paths: observed_paths(retrieval),
         });
+        Some(seq)
     }
 
     /// `unkept` names the execution of a tool call whose harness does not keep what it is given.
     fn select(
         &self,
-        session: &str,
+        (session, node_id, execution_id, tool_seq): (&str, &str, Option<u64>, Option<u64>),
         (budget, unkept): (usize, Option<u64>),
         select: impl FnOnce(usize, &BTreeSet<LessonVersion>) -> RetrievalResult,
     ) -> String {
@@ -388,8 +390,24 @@ impl RunMemorySource {
             None => state.sessions.entry(session.to_owned()).or_default(),
         };
         let result = select(budget, delivered);
-        let versions: Vec<_> = result.cards.into_iter().map(|card| card.version).collect();
+        let versions: Vec<_> = result
+            .cards
+            .iter()
+            .map(|card| card.version.clone())
+            .collect();
         delivered.extend(versions.iter().cloned());
+        for card in result.cards {
+            state
+                .deliveries
+                .entry(card.version.clone())
+                .or_insert(super::LessonDelivery {
+                    lesson: card.version,
+                    node_id: node_id.to_owned(),
+                    execution_id,
+                    tool_seq,
+                    trigger: card.trigger,
+                });
+        }
         state.supplied.extend(versions);
         result.context
     }
@@ -417,13 +435,18 @@ impl ActiveMemorySource for RunMemorySource {
         let mut fields = 0;
         collect_tool_input(&input, &mut retrieval, &mut fields, 0);
         append_bounded(&mut retrieval.text, &query.tool_name);
-        self.observe_tool(query, &retrieval);
+        let tool_seq = self.observe_tool(query, &retrieval);
         if !self.repository_enabled {
             return String::new();
         }
         let unkept = (!query.context_kept).then_some(query.execution_id);
         self.select(
-            &query.session_key,
+            (
+                &query.session_key,
+                &query.node_id,
+                Some(query.execution_id),
+                tool_seq,
+            ),
             (self.hook_budget, unkept),
             |budget, delivered| self.index.retrieve(&retrieval, budget, delivered),
         )
@@ -434,7 +457,7 @@ impl ActiveMemorySource for RunMemorySource {
             return String::new();
         }
         self.select(
-            session_key,
+            (session_key, node_id, None, None),
             (self.node_budget, None),
             |budget, delivered| self.index.graph_guidance(node_id, budget, delivered),
         )
@@ -457,6 +480,12 @@ fn decoded_input(input: &Value) -> Cow<'_, Value> {
 }
 
 impl SuppliedLessonSource for RunMemorySource {
+    fn deliveries(&self) -> Vec<super::LessonDelivery> {
+        self.state
+            .lock()
+            .map(|state| state.deliveries.values().cloned().collect())
+            .unwrap_or_default()
+    }
     fn tool_observations(&self) -> Vec<ToolObservation> {
         self.state
             .lock()

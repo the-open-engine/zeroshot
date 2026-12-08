@@ -31,7 +31,7 @@ impl PrivateRoot {
 }
 
 fn private_root() -> PrivateRoot {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
     let path = directory.path().join("private");
     crate::execution::platform::create_private_directory(&path).unwrap();
     PrivateRoot {
@@ -397,6 +397,19 @@ fn ranking_uses_strongest_match_and_stable_id_ties() {
         ]
     );
     assert_eq!(result.bytes_used, result.context.len());
+    assert_eq!(
+        result
+            .cards
+            .iter()
+            .map(|card| card.trigger.kind.as_str())
+            .collect::<Vec<_>>(),
+        ["file", "file", "folder", "identifier", "keyword_group"]
+    );
+    assert_eq!(result.cards[0].trigger.terms, ["src/a.rs"]);
+    assert_eq!(result.cards[2].trigger.file.as_deref(), Some("src/a.rs"));
+    assert_eq!(result.cards[2].trigger.terms, ["src"]);
+    assert!(result.cards[3].trigger.file.is_none());
+    assert_eq!(result.cards[4].trigger.terms, ["claude", "bedrock"]);
 }
 
 #[test]
@@ -593,6 +606,12 @@ fn storage_rejects_symlinks_hardlinks_and_public_modes() {
     symlink(&path, &link).unwrap();
     assert!(matches!(
         ActiveMemoryStore::open(&link),
+        Err(ActiveMemoryError::UnsafeStorage)
+    ));
+    let parent_link = root.path().join("linked-parent");
+    symlink(root.path(), &parent_link).unwrap();
+    assert!(matches!(
+        ActiveMemoryStore::open(&parent_link.join("memory.sqlite")),
         Err(ActiveMemoryError::UnsafeStorage)
     ));
     let hardlink = root.path().join("hardlink.sqlite");

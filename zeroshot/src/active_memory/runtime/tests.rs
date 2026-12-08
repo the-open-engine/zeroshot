@@ -104,6 +104,14 @@ fn carrier_reuses_workdir_and_deduplicates_within_each_provider_session() {
             .contains("Preserve sibling guards")
     );
     assert_eq!(source.manifest().unwrap().lessons.len(), 1);
+    let deliveries = source.deliveries();
+    assert_eq!(deliveries.len(), 1);
+    assert_eq!(deliveries[0].lesson.id, "runtime-recall");
+    assert_eq!(deliveries[0].trigger.kind, "file");
+    assert_eq!(deliveries[0].trigger.file.as_deref(), Some("src/guard.rs"));
+    assert_eq!(deliveries[0].node_id, "worker");
+    assert_eq!(deliveries[0].execution_id, Some(1));
+    assert_eq!(deliveries[0].tool_seq, Some(1));
 }
 
 // Copilot applies hook context to the turn in progress and writes none of it to its session: a
@@ -473,7 +481,7 @@ fn fresh_execution_sessions_receive_graph_guidance_again() {
 
 #[test]
 fn preparation_requires_host_storage_and_rejects_invalid_or_checkout_owned_paths() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
     let workspace = directory.path().join("checkout");
     std::fs::create_dir(&workspace).unwrap();
     let storage = directory.path().join("memory").join("lessons.sqlite3");
@@ -537,7 +545,7 @@ fn preparation_requires_host_storage_and_rejects_invalid_or_checkout_owned_paths
 
 #[test]
 fn prepared_memory_keeps_a_frozen_snapshot_after_another_run_updates_the_store() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
     let workspace = directory.path().join("checkout");
     std::fs::create_dir(&workspace).unwrap();
     let storage = directory.path().join("memory").join("lessons.sqlite3");
@@ -589,7 +597,7 @@ fn prepared_memory_keeps_a_frozen_snapshot_after_another_run_updates_the_store()
 
 #[test]
 fn workspace_memory_recalls_graph_lessons_without_inventing_a_repository_scope() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
     let workspace = directory.path().join("files");
     std::fs::create_dir(&workspace).unwrap();
     let storage = directory.path().join("memory/lessons.sqlite3");
@@ -720,7 +728,7 @@ impl crate::native_v2_runner::SessionFactory for NoModelStartup {
 #[tokio::test]
 async fn wrappers_preserve_runner_admission_and_postmortem_opt_out_without_model_startup() {
     for enabled in [true, false] {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
         let workspace = directory.path().join("checkout");
         std::fs::create_dir(&workspace).unwrap();
         let storage = directory.path().join("memory").join("lessons.sqlite3");

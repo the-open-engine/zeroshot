@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn exported_task_digest_binds_the_complete_original_definition_file() {
-    let temporary = tempfile::tempdir().unwrap();
+    let temporary = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
     let directory = temporary.path().join("session");
     files::create_directory(&directory).unwrap();
     let definition_path = directory.join("original-definition.json");

@@ -27,10 +27,11 @@ async fn maintenance_batches_cover_all_supplied_lessons_and_reject_an_incomplete
             assert!(retained.is_empty(), "every supplied lesson must be retired");
         }
         let all_inputs = fixture.driver.maintenance_inputs.lock().assert_value();
-        let inputs = all_inputs
+        let mut inputs = all_inputs
             .iter()
             .filter(|input| input["role"] == "active_memory_repository_maintenance")
             .collect::<Vec<_>>();
+        inputs.sort_by_key(|input| input["maintenance_batch"]["index"].as_u64());
         assert!(
             inputs.len() > 1,
             "the manifest must exceed one context budget"
@@ -58,8 +59,8 @@ async fn maintenance_batches_cover_all_supplied_lessons_and_reject_an_incomplete
         );
         assert_eq!(
             fixture.driver.closed.load(Ordering::SeqCst),
-            5,
-            "maintenance batches reuse their specialist session"
+            inputs.len() + 4,
+            "repository batches use independent specialist sessions"
         );
     }
 }
@@ -214,7 +215,7 @@ async fn rediscovery_of_a_retired_id_stops_without_repeating_unchanged_model_wor
     fixture.output("repository", json!({"lessons":[finding]}));
     fixture.drive().await;
     assert!(fixture.lessons().await.is_empty());
-    assert_eq!(fixture.driver.globals.load(Ordering::SeqCst), 4);
+    assert_eq!(fixture.driver.globals.load(Ordering::SeqCst), 3);
     let page = fixture
         .ledger
         .snapshot_and_tail(&fixture.run_id, None)
@@ -309,4 +310,35 @@ async fn cancel_pending<F: std::future::Future>(work: F, cancel: watch::Sender<b
     tokio::time::timeout(std::time::Duration::from_secs(1), work)
         .await
         .assert_value()
+}
+
+#[tokio::test]
+async fn refresh_preserves_retirement_without_recreating_or_reviewing_the_lesson() {
+    let fixture = fixture(Default::default(), Some(seed_lesson()), true).await;
+    fixture
+        .store
+        .lock()
+        .await
+        .apply_batch(&[LessonMutation::Delete {
+            id: "existing-provider-lesson".to_owned(),
+            expected_revision: 1,
+        }])
+        .assert_value();
+    fixture.drive().await;
+    assert!(fixture.lessons().await.is_empty());
+    let retired = fixture
+        .store
+        .lock()
+        .await
+        .record("existing-provider-lesson")
+        .assert_value()
+        .assert_value();
+    assert_eq!(retired.version.revision, 2);
+    assert!(retired.lesson.is_none());
+    let inputs = fixture.driver.maintenance_inputs.lock().assert_value();
+    assert!(
+        !inputs
+            .iter()
+            .any(|input| input["role"] == "active_memory_repository_maintenance")
+    );
 }

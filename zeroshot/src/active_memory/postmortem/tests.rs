@@ -12,6 +12,7 @@ use super::*;
 use tokio::sync::Mutex;
 use crate::active_memory::{ActiveMemoryStore, SqliteMemoryBackend};
 
+mod batches;
 mod deadline;
 mod diagnostics;
 mod discovery_citations;
@@ -37,8 +38,12 @@ use crate::v2_run_ledger::fake::FakeRunLedger;
 struct Source {
     manifest: Option<SuppliedMemoryManifest>,
     observations: StdMutex<Vec<ToolObservation>>,
+    deliveries: StdMutex<Vec<crate::active_memory::LessonDelivery>>,
 }
 impl SuppliedLessonSource for Source {
+    fn deliveries(&self) -> Vec<crate::active_memory::LessonDelivery> {
+        self.deliveries.lock().assert_value().clone()
+    }
     fn manifest(&self) -> Option<SuppliedMemoryManifest> {
         self.manifest.clone()
     }
@@ -56,6 +61,9 @@ struct HeldRole {
 
 #[derive(Default)]
 struct Driver {
+    batch_gate: StdMutex<Option<Arc<batches::BatchGate>>>,
+    replay_records: AtomicUsize,
+    opened: StdMutex<Vec<(String, u64)>>,
     fail_before_start: std::sync::atomic::AtomicBool,
     fail_without_answer: std::sync::atomic::AtomicBool,
     outputs: StdMutex<BTreeMap<String, Value>>,
@@ -70,30 +78,6 @@ struct Driver {
     maintenance_omit: StdMutex<Option<String>>,
     maintenance_inputs: StdMutex<Vec<Value>>,
     concurrent_store: StdMutex<Option<Arc<Mutex<ActiveMemoryStore>>>>,
-}
-
-#[async_trait]
-impl SessionFactory for Driver {
-    async fn open(
-        &self,
-        invocation: &NodeInvocation,
-        _: &ResolvedEnvironment,
-    ) -> Result<Arc<dyn NodeSession>, NodeRunnerError> {
-        if invocation
-            .reference
-            .node
-            .as_str()
-            .starts_with("active_memory_")
-            && self.fail_before_start.load(Ordering::SeqCst)
-        {
-            return Err(NodeRunnerError::DriverDetail(
-                "native session initialization refused".into(),
-            ));
-        }
-        Ok(Arc::new(CountingSession {
-            closed: self.closed.clone(),
-        }))
-    }
 }
 
 #[async_trait]
@@ -122,11 +106,27 @@ impl NodeDriver for Driver {
             control
                 .emit(LiveOutput::new(LiveOutputStream::System, text)?)
                 .await?;
+            for index in 0..self.replay_records.load(Ordering::SeqCst) {
+                control
+                    .emit(LiveOutput::new(
+                        LiveOutputStream::System,
+                        format!(
+                            "Synthetic tool investigation {index}: {}",
+                            "credential selector boundary evidence ".repeat(24)
+                        ),
+                    )?)
+                    .await?;
+            }
             return Ok(WorkerOutcome::Verified {
                 output: Value::Null,
                 artifacts: Vec::new(),
             });
         }
+        let gate = self.batch_gate.lock().assert_value().clone();
+        let _activity = match &gate {
+            Some(gate) => Some(gate.enter().await),
+            None => None,
+        };
         check_dispatch(&invocation);
         if self.fail_without_answer.load(Ordering::SeqCst) {
             return Err(NodeRunnerError::DriverDetail(
@@ -161,13 +161,16 @@ impl NodeDriver for Driver {
         } else {
             json!({"lessons":[]})
         };
-        let output = self
+        let mut output = self
             .outputs
             .lock()
             .assert_value()
             .get(&name)
             .cloned()
             .unwrap_or(fallback);
+        if let Some(gate) = &gate {
+            output = gate.answer(&invocation, &control, output).await?;
+        }
         let held = *self.hold.lock().assert_value();
         let context: Value =
             serde_json::from_str(invocation.node.input["context"].as_str().assert_value())
@@ -397,6 +400,15 @@ async fn fixture_with_lessons(
     seeds: Vec<LessonDraft>,
     manifest_known: bool,
 ) -> Fixture {
+    fixture_with_limit(settings, seeds, manifest_known, 64).await
+}
+
+async fn fixture_with_limit(
+    settings: ActiveMemoryConfig,
+    seeds: Vec<LessonDraft>,
+    manifest_known: bool,
+    max_concurrency: u64,
+) -> Fixture {
     let directory =
         tempfile::tempdir_in(std::env::temp_dir().canonicalize().assert_value()).assert_value();
     let workspace = directory.path().join("workspace");
@@ -415,7 +427,7 @@ async fn fixture_with_lessons(
                     "input":{"kind":"null"},"output":{"kind":"null"},"inputBindings":[],"writeBindings":[],"attempts":1},
                 {"kind":"succeed","name":"done","output":{"kind":"null"},"bindings":[]}
             ]}},
-        "runtime":{"harness":"codex","provider":"openai","size":"small","activeMemory":settings,
+        "runtime":{"harness":"codex","provider":"openai","size":"small","activeMemory":settings,"maxConcurrency":max_concurrency,
             "nodes":{"worker":{"kind":"agent","model":"opaque-test-model","connections":{},"sessionScope":"node_instance"}}}
     })).assert_value();
     let admitted = NativeV2Admission.admit(submission).await.assert_value();
@@ -460,6 +472,7 @@ async fn fixture_with_lessons(
     let source = Arc::new(Source {
         manifest,
         observations: StdMutex::new(Vec::new()),
+        deliveries: StdMutex::new(Vec::new()),
     });
     let postmortem = Arc::new(BuiltinPostmortem::new(BuiltinPostmortemConfig {
         store: SqliteMemoryBackend::shared(store.clone()),
@@ -709,8 +722,8 @@ async fn four_specialists_share_run_authority_and_publish_scoped_lessons_without
     fixture.output("repository", json!({"lessons":[candidate("worker")]}));
     fixture.output("graph", json!({"lessons":[candidate("worker")]}));
     fixture.drive().await;
-    assert_eq!(fixture.driver.globals.load(Ordering::SeqCst), 4);
-    assert_eq!(fixture.driver.closed.load(Ordering::SeqCst), 5);
+    assert_eq!(fixture.driver.globals.load(Ordering::SeqCst), 3);
+    assert_eq!(fixture.driver.closed.load(Ordering::SeqCst), 4);
     let lessons = fixture.lessons().await;
     assert_eq!(lessons.len(), 2);
     assert!(
@@ -739,7 +752,7 @@ async fn four_specialists_share_run_authority_and_publish_scoped_lessons_without
             .assert_value()
             .output_tokens
             .get(),
-        5
+        4
     );
     let slots = fixture.driver.slots.lock().assert_value();
     assert!(
@@ -844,7 +857,7 @@ async fn collection_respects_independent_scope_opt_outs_and_total_opt_out() {
     .await;
     fixture.output("graph", json!({"lessons":[candidate("worker")]}));
     fixture.drive().await;
-    assert_eq!(fixture.driver.globals.load(Ordering::SeqCst), 2);
+    assert_eq!(fixture.driver.globals.load(Ordering::SeqCst), 1);
     assert!(fixture.lessons().await.is_empty());
     let fixture = self::fixture(
         ActiveMemoryConfig {
@@ -885,7 +898,7 @@ async fn global_usage_is_recorded_separately_from_graph_execution_history() {
             .iter()
             .filter(|event| matches!(event.event, RunEvent::RunTokenUsageObserved { .. }))
             .count(),
-        4
+        3
     );
 }
 
@@ -1264,30 +1277,6 @@ async fn publication_conflict_reinvokes_maintenance_and_preserves_new_discoverie
             .values()
             .any(|change| !change["run_finding"].is_null())
     }));
-}
-
-#[tokio::test]
-async fn refresh_reports_retirement_without_recreating_the_lesson() {
-    let fixture = fixture(Default::default(), Some(seed_lesson()), true).await;
-    fixture
-        .store
-        .lock()
-        .await
-        .apply_batch(&[LessonMutation::Delete {
-            id: "existing-provider-lesson".to_owned(),
-            expected_revision: 1,
-        }])
-        .assert_value();
-    fixture.drive().await;
-    assert!(fixture.lessons().await.is_empty());
-    let inputs = fixture.driver.maintenance_inputs.lock().assert_value();
-    let change = inputs
-        .iter()
-        .find_map(|input| input["lesson_changes"].get("existing-provider-lesson"))
-        .assert_value();
-    assert_eq!(change["before"]["revision"], 1);
-    assert!(change["current"].is_null());
-    assert_eq!(change["worker_received"], true);
 }
 
 #[tokio::test]
