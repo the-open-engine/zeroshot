@@ -46,7 +46,15 @@ impl LocalCliBackend {
             Some(RuntimeStatusReader::Local(self.state_root.clone())),
         );
         if command.definition {
-            let definition = serde_json::to_value(service.definition(&part).await?)?;
+            let mut definition = service.definition(&part).await?;
+            if timeline.is_some() {
+                let previous = self.previous_usage(&family, &part).await?;
+                crate::v2_run_ledger::merge_usage(
+                    &mut definition.metadata.token_usage,
+                    previous.as_ref(),
+                )?;
+            }
+            let definition = serde_json::to_value(definition)?;
             return match timeline {
                 Some(timeline) => timeline
                     .definition(family.root(), family.current(), definition)

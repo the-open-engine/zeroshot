@@ -1,9 +1,9 @@
 //! Exercise the shipped reader over retained ledgers; no controller or provider is started.
 use super::*;
-use openengine_cluster_protocol::{RunId, UnixTimestampMillis};
+use openengine_cluster_protocol::{RunId, TokenCount, UnixTimestampMillis};
 use serde_json::json;
 use zeroshot_engine::native_v2_admission::NativeV2Admission;
-use zeroshot_engine::native_v2_contract::RunSubmission;
+use zeroshot_engine::native_v2_contract::{RunSubmission, TokenUsageDelta};
 use zeroshot_engine::v2_run_ledger::{CreateRun, RunEvent, RunLedger, sqlite::SqliteRunLedger};
 
 struct Retained {
@@ -460,6 +460,71 @@ async fn history_follows_continuations_and_rewinds_but_exact_parts_remain_readab
         history(&fixture, &first.id, &["--definition"])["currentPartId"],
         rewind.id.as_str()
     );
+    assert_eq!(before, tree(&fixture.root.path("state")));
+}
+
+#[tokio::test]
+async fn history_definitions_aggregate_usage_without_hiding_incomplete_predecessors() {
+    let fixture = Fixture::new();
+    let first = Retained::new(&fixture, "running").await;
+    let second = Retained::new(&fixture, "running").await;
+    for (run, input, complete) in [(&first, 100, false), (&second, 200, true)] {
+        let mut events = vec![RunEvent::RunTokenUsageObserved {
+            usage: Some(TokenUsageDelta {
+                input_tokens: TokenCount::new(input).unwrap(),
+                output_tokens: TokenCount::new(input / 10).unwrap(),
+                cache_read_input_tokens: Some(TokenCount::new(input / 5).unwrap()),
+                cache_creation_input_tokens: Some(TokenCount::new(input / 20).unwrap()),
+            }),
+        }];
+        if !complete {
+            events.push(RunEvent::RunTokenUsageObserved { usage: None });
+        }
+        events.push(
+            serde_json::from_value(if complete {
+                json!({"kind":"terminal","result":{"status":"succeeded","output":null}})
+            } else {
+                json!({"kind":"suspended","suspension":{"reason":"command","node":"worker","createdAt":123_000}})
+            })
+            .unwrap(),
+        );
+        run.ledger.append(&run.id, events).await.unwrap();
+    }
+    first.link(&fixture, None, Some(&second));
+    second.link(&fixture, Some(&first), None);
+    let before = tree(&fixture.root.path("state"));
+    let expected = json!({
+        "inputTokens":300,"outputTokens":30,"cacheReadInputTokens":60,
+        "cacheCreationInputTokens":15,"complete":false
+    });
+    for addressed in [&first, &second] {
+        let status = fixture.json(&["status", addressed.id.as_str()]);
+        assert_eq!(status["status"]["metadata"]["tokenUsage"], expected);
+        for part in [&first, &second] {
+            let exact = history(
+                &fixture,
+                &addressed.id,
+                &["--part", part.id.as_str(), "--definition"],
+            );
+            let usage = part
+                .ledger
+                .get(&part.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .snapshot
+                .token_usage;
+            assert_eq!(exact["runId"], part.id.as_str());
+            assert_eq!(
+                exact["metadata"]["tokenUsage"],
+                serde_json::to_value(usage).unwrap()
+            );
+        }
+        let definition = history(&fixture, &addressed.id, &["--definition"]);
+        assert_eq!(definition["runId"], first.id.as_str());
+        assert_eq!(definition["currentPartId"], second.id.as_str());
+        assert_eq!(definition["metadata"]["tokenUsage"], expected);
+    }
     assert_eq!(before, tree(&fixture.root.path("state")));
 }
 
