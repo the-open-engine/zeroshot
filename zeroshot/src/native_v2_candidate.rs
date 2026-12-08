@@ -227,6 +227,7 @@ pub(crate) struct TrustedDeliveryCapabilities {
     pub(crate) token_file: Option<TrustedGitHubTokenFile>,
     pub(crate) validator: Option<TrustedDeliveryValidator>,
     // Private bootstrap context, never part of authored or durable candidate configuration.
+    pub(crate) script_effects_root: Option<PathBuf>,
     pub(crate) local_git_environment: Option<BTreeMap<String, String>>,
 }
 
@@ -264,10 +265,13 @@ fn build_candidate(
         if !placement.is_local() {
             return Err(NativeV2CandidateError::ScriptLocalOnly);
         }
-        Some(script::ScriptAdapter::new(
-            config.workspace.clone(),
-            trusted.local_git_environment.as_ref(),
-        ))
+        Some(
+            script::ScriptAdapter::new(
+                config.workspace.clone(),
+                trusted.local_git_environment.as_ref(),
+            )
+            .with_effects_root(trusted.script_effects_root),
+        )
     } else {
         None
     };

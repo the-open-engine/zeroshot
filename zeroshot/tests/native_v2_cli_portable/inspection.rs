@@ -1,5 +1,5 @@
 //! Native command exit codes and filesystem invariance for retained local inspection.
-use super::fixture::{Fixture, success};
+use super::fixture::{Fixture, receipt, settled, success};
 use fs2::FileExt;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -451,18 +451,15 @@ fn inspection_retains_controller_failure_after_a_fatal_ledger_write() {
 #[test]
 fn inspection_list_warns_about_unreadable_runs_and_ignores_empty_directories() {
     let fixture = Fixture::new();
-    let output = fixture.run("finish", false);
-    success(&output);
-    let receipt: Value =
-        serde_json::from_slice(output.stdout.split(|b| *b == b'\n').next().unwrap()).unwrap();
-    let id = receipt["runId"].as_str().unwrap();
-    wait_released(&fixture.root.path(&format!("state/runs/{id}")));
-    let other = fixture.run("finish", false);
-    success(&other);
-    let receipt: Value =
-        serde_json::from_slice(other.stdout.split(|b| *b == b'\n').next().unwrap()).unwrap();
-    let unreadable = receipt["runId"].as_str().unwrap();
-    wait_released(&fixture.root.path(&format!("state/runs/{unreadable}")));
+    let finished = || {
+        let id = receipt(&fixture.run("finish", true));
+        let status = settled(&fixture, &id, "finished");
+        assert_eq!(status["status"]["terminalResult"]["status"], "succeeded");
+        wait_released(&fixture.root.path(&format!("state/runs/{id}")));
+        id
+    };
+    let id = finished();
+    let unreadable = finished();
     let empty = "0199f33f-3b44-7d21-9000-000000000062";
     // Portable private-directory creation is covered by the backend's empty-directory test.
     #[cfg(unix)]
@@ -482,7 +479,7 @@ fn inspection_list_warns_about_unreadable_runs_and_ignores_empty_directories() {
     assert_eq!(result["runs"][0]["runId"], id);
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(
-        stderr.contains(unreadable) && stderr.contains("SQLite"),
+        stderr.contains(&unreadable) && stderr.contains("SQLite"),
         "{stderr}"
     );
     assert!(!stderr.contains(empty), "{stderr}");

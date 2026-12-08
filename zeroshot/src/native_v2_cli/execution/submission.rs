@@ -162,6 +162,14 @@ pub fn try_execute_native_v2_static_with_terminal(
         return Ok(Some(CliOutcome::Completed));
     }
     let outcome = match command {
+        NativeV2CliCommand::Effect(command) => {
+            let root = crate::native_v2_cli::default_local_state_root()?.join("script-effects");
+            write_json(
+                output,
+                &crate::script_effects::inspect_or_confirm(&root, command)?,
+            )?;
+            CliOutcome::Completed
+        }
         NativeV2CliCommand::StackValidate { file } => {
             return super::stacks::validate_file(file, output).map(Some);
         }
