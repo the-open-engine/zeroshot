@@ -1,9 +1,8 @@
 # Zeroshot target Helm chart
 
-The chart needs a Linux amd64 node and a writable volume that
-supports POSIX ownership and permissions. The target starts as root to launch isolated worker UIDs,
-so the namespace must allow root containers.
-If you change the release name, use lowercase letters, digits, and hyphens, starting with a letter.
+The chart runs one direct target on a Linux amd64 node. Use a writable volume with POSIX ownership
+and permissions, and a namespace that allows root containers. The target starts as root to launch
+isolated worker UIDs.
 
 ```sh
 helm upgrade --install zeroshot-target \
@@ -12,39 +11,36 @@ helm upgrade --install zeroshot-target \
 kubectl --namespace zeroshot port-forward service/zeroshot-target 8080:8080
 ```
 
-Helm selects the newest stable release. To pin the chart and its matching image, pass
-`--version X.Y.Z` on install or upgrade. To try the source chart, use
-`./charts/zeroshot-target` from the repository root in place of the OCI URL.
+Pass `--version X.Y.Z` to pin the chart and matching image. To test the source chart, replace the
+OCI URL with `./charts/zeroshot-target`. To deploy a rebuilt image, set `image.tag` and, if needed,
+`image.repository`. A custom release name must start with a lowercase letter and contain only
+lowercase letters, digits and hyphens.
 
-Use a Zeroshot CLI release that matches the target image. In a second terminal, register and
-check the target. The UI at `http://127.0.0.1:8080/ui/` shows profiles and run history. For a
-different local port, set `publicOrigin` to the matching loopback URL.
+Keep the port forward open. In a second terminal, use a matching CLI release to register the target.
 
 ```sh
 zeroshot target add kubernetes --url http://127.0.0.1:8080 --direct
 zeroshot list --target kubernetes
 ```
 
-Pass `--target kubernetes` to run and observation commands. See
-[source and credentials](../../docs/concepts/targets.md#source-and-delivery-credentials).
+Use `--target kubernetes` for runs and observation. Open `http://127.0.0.1:8080/ui/` for profiles
+and run history. [Source and credentials](../../docs/concepts/targets.md#source-and-delivery-credentials)
 
-Any workload that can reach the ClusterIP Service can submit runs, even when you access it through
-port forwarding. Use a trusted cluster or restrict access with network policy. For an authenticated
-proxy, restrict direct access to the Service, set `publicOrigin` to the client-facing HTTPS origin,
-preserve the client-facing `Host` header, and forward WebSocket upgrades on `/native-v2/oecp`.
+## Access and storage
 
-Set `image.tag`, `resources`, `storage.size`, and `storage.storageClassName` as needed in a values
-file and pass it with `-f values.yaml`. Quote image tags. The chart pins the default image to its
-`appVersion` and uses the cluster's default storage class. An existing claim's storage class is
-fixed. Its size can increase if the storage class supports expansion.
+Any workload that can reach the ClusterIP Service can submit runs. Restrict access with network
+policy or use a trusted cluster. Behind an authenticated proxy, restrict direct Service access,
+preserve the client-facing `Host` and forward WebSocket upgrades on `/native-v2/oecp`. Set
+`publicOrigin` to the browser's exact origin when changing the forwarded port or using HTTPS.
 
-Upgrades that replace the pod mark interrupted runs as lost.
-Use `zeroshot resume RUN_ID --target kubernetes` when a checkpoint is available. The volume preserves
-profiles and run history, and Helm retains the claim when uninstalling. Reinstall under the same
-release name and namespace with the original storage values to reuse it. Use
-`helm uninstall zeroshot-target --namespace zeroshot --cascade foreground --wait` to wait for the
-old pod to stop before reinstalling.
+Override `image.tag`, `resources`, `storage.size` or `storage.storageClassName` with `-f values.yaml`.
+Quote image tags. By default the chart uses its `appVersion` and the cluster's default storage class.
+An existing claim's class is fixed. It can grow if the storage class supports expansion.
 
-The image includes Docker CLI, Buildx, and Compose. Operators provide a daemon reachable by the
-run's worker UID. Compose bind mounts require paths that the daemon can access at the same absolute
-location. See [Docker access](../../docker/zeroshot-target/README.md#environment-scripts-and-docker).
+Replacing the pod marks interrupted runs as lost. Recover with `zeroshot resume RUN_ID --target
+kubernetes` when a checkpoint is available. Helm retains the claim on uninstall. To reuse profiles
+and history, run `helm uninstall zeroshot-target --namespace zeroshot --cascade foreground --wait`,
+then reinstall with the same release name, namespace and storage values.
+
+For Docker workloads, provide a daemon reachable by the worker UID. Compose bind mounts need the
+same absolute path on the daemon host. [Docker access](../../docker/zeroshot-target/README.md#environment-scripts-and-docker)

@@ -1,28 +1,19 @@
 # Released wire-contract control
 
-This isolated Cargo workspace uses unmodified client, protocol and server crates from Zeroshot
-v17.1.1 (`15e17f792359cf6f6a0358918ad6146da57fb32f`) and actual pre-workspace main
-(`79ccf9effe15a47cf44b893421320816f8c1ce6f`), which already supports run parts and artifacts. Keeping its lockfile separate avoids ambiguous
-package selectors in the product workspace. No provider credentials or live gateway are needed.
-
-From the repository root:
+This Cargo workspace tests current client, protocol and server crates against Zeroshot v17.1.1 and
+a revision of `main` before workspace support. The [manifest](Cargo.toml)
+records the full commits. Its separate lockfile keeps released dependencies out of the product
+workspace. Run the controls from the repository root without provider credentials.
 
 ```sh
-cargo test --locked --manifest-path crates/openengine-cluster-testkit/tests/released-wire-contract/Cargo.toml --target-dir target --jobs 1
+cargo test --locked --manifest-path crates/openengine-cluster-testkit/tests/released-wire-contract/Cargo.toml --target-dir target/wire-contract/released --jobs 1
 ```
 
-The controls exercise version rejection at NDJSON and WebSocket initialization in both directions.
-Actual-main discovery identifiers also require bidirectional direct/hosted upgrades. Its strict
-status/list/watch readers reject workspace data while accepting the same payloads with only
-`workspace` removed; part identity remains intact. Same-version readers retain workspace fields.
-A stored continuation from the release round-trips through the current reader with its original ID
-and predecessor.
+The tests exercise NDJSON and WebSocket initialization in both directions. Older readers must
+reject incompatible workspace fields and preserve part identity when those fields are absent.
+The current reader must preserve a released continuation's ID and predecessor.
 
-The protocol's `native_v2_observation` integration suite invokes these controls together with the
-current runtime and HTTP wire-contract tests. That existing suite runs in the Linux, Windows and
-macOS CI lanes. Child Cargo commands select only the leaf tests and use one build worker in the
-`wire-contract/current` and `wire-contract/released` subdirectories of the Cargo target directory.
-This preserves the surrounding job's CLI feature profile and keeps each Cargo workspace's build
-artifacts independent. They never select the parent observation suite.
-The Windows test script prebuilds the leaf tests before its bounded native execution host starts.
-Child commands clear parent-package Cargo metadata so build scripts reuse those prebuilds.
+The [protocol observation suite](../../../openengine-cluster-protocol/tests/native_v2_observation/wire_contract.rs)
+runs these controls alongside the current runtime and HTTP wire tests. It builds `current` and
+`released` separately below `CARGO_TARGET_DIR/wire-contract`. Run the native suite locally on
+Linux or macOS as described in the [workspace Rust checks](../../../../zeroshot/AGENTS.md#rust-changes).

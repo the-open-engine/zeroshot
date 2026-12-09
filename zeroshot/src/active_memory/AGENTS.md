@@ -1,0 +1,16 @@
+# Active Memory
+
+Keep memory host-owned and outside the checkout. Bind graph lessons to the compiled graph and node,
+including repository qualification when present. Repository lessons need verified repository
+identity. Respect each scope's recall and collection settings. Keep the native tool-call carrier
+available for steering when both memory scopes are off.
+[Lifecycle and storage](../../../docs/reference/active-memory.md)
+
+Use observed completions, tool receipts and source revisions for discoveries. Record a lesson as
+delivered only when a receipt confirms it. At maintenance, bind each
+decision to the frozen lesson revision and commit a specialist's complete batch set atomically.
+Preserve tombstones on conflict and defer destructive changes without verified source ancestry.
+[Postmortem](postmortem/) · [Store](store.rs)
+
+Memory work can add usage and diagnostics after the graph finishes. Preserve the latched graph
+outcome. Test cancellation and partial publication at the [backend boundary](backend/).

@@ -457,17 +457,23 @@ describe('v8 hard cutover contract', () => {
 
   it('keeps repository-owned agent guidance aligned with v8', () => {
     const agents = read('AGENTS.md');
-    const claude = read('CLAUDE.md');
+    assert.match(agents, /@the-open-engine-company\/zeroshot/);
+    assert.match(agents, /ghcr\.io\/the-open-engine\/zeroshot-target/);
+    assert.match(agents, /the-open-engine-zeroshot/);
+    assert.match(agents, /main/);
+  });
 
-    for (const guidance of [agents, claude]) {
-      assert.match(guidance, /@the-open-engine-company\/zeroshot/);
-      assert.match(guidance, /ghcr\.io\/the-open-engine\/zeroshot-target/);
-      assert.match(guidance, /the-open-engine-zeroshot/);
-      assert.match(guidance, /main/);
+  it('loads the sibling AGENTS.md in every Claude guide', () => {
+    const guides = execFileSync(
+      'git',
+      ['ls-files', '-z', '--', ':(glob)**/AGENTS.md', ':(glob)**/CLAUDE.md'],
+      { cwd: root, encoding: 'utf8' }
+    )
+      .split('\0')
+      .filter(Boolean);
+    for (const dir of new Set(guides.map((file) => path.dirname(file)))) {
+      assert.ok(fs.existsSync(path.join(root, dir, 'AGENTS.md')), dir);
+      assert.equal(read(path.join(dir, 'CLAUDE.md')).trimEnd(), '@AGENTS.md', dir);
     }
-    assert.doesNotMatch(claude, /npm i -g @the-open-engine\/zeroshot/);
-    assert.doesNotMatch(claude, /cluster-templates\/base-templates/);
-    assert.doesNotMatch(claude, /Feature branches merge into `dev`/);
-    assert.doesNotMatch(claude, /semantic-release publishes/);
   });
 });
