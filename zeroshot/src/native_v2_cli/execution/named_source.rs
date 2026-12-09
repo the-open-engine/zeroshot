@@ -109,6 +109,7 @@ async fn resolve_context_repository(
         .and_then(|source| source.resolved.remote.as_ref())
         .and_then(|remote| remote.connection.clone());
     Ok(ResolvedSource {
+        comparison: None,
         repository: SourceRepositoryId::new(
             repository
                 .repository_path()
@@ -175,6 +176,7 @@ where
         git_credentials,
         source: NamedRunSource {
             resolved: ResolvedSource {
+                comparison: None,
                 repository,
                 branch,
                 revision,
@@ -228,7 +230,7 @@ async fn selected_repository(
     Ok((repository, remote, metadata))
 }
 
-fn source_credentials<F>(
+pub(super) fn source_credentials<F>(
     remote: Option<&ResolvedGitRemote>,
     provided: &RunConnectionValues,
     available: &F,

@@ -94,6 +94,11 @@ fn host_selectors_normalize_https_authority_without_widening_it() {
         (
             "https://forge.example.test/install/",
             "forge.example.test",
+            false,
+        ),
+        (
+            "https://forge.example.test/install/",
+            "https://forge.example.test/install",
             true,
         ),
         ("forge.example.test:8443", "forge.example.test:8443", true),

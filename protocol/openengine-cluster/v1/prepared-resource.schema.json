@@ -1,0 +1,236 @@
+{
+  "$defs": {
+    "ResolvedGitRemote": {
+      "additionalProperties": false,
+      "description": "Credential-free Git locator. Git effects use this transport; forge operations use `forge`.",
+      "properties": {
+        "connection": {
+          "description": "Explicit source-only connection authority; omitted for public or native local Git.",
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "forge": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SourceForgeIdentity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "url": {
+          "allOf": [
+            {
+              "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$"
+            },
+            {
+              "if": {
+                "pattern": "://"
+              },
+              "then": {
+                "pattern": "^(https|ssh)://"
+              }
+            }
+          ],
+          "maxLength": 2048,
+          "minLength": 1,
+          "not": {
+            "pattern": "^[A-Za-z]:"
+          },
+          "pattern": "^(?:https://(?:\\[[A-Za-z0-9%:._-]+\\]|[^/@:?#\\\\\\s-][^/@:?#\\\\\\s]*)(?::[0-9]+)?(?:/[^?#\\\\\\s]*)?|ssh://(?:[^/@:?#\\\\\\s]+@)?(?:\\[[A-Za-z0-9%:._-]+\\]|[^/@:?#\\\\\\s-][^/@:?#\\\\\\s]*)(?::[0-9]+)?(?:/[^?#\\\\\\s]*)?|(?:[^/@:?#\\\\\\s]+@)?(?:\\[[A-Za-z0-9%:._-]+\\]|[^/@:?#\\\\\\s-][^/@:?#\\\\\\s]*):(?:[^/:?#\\\\\\s][^?#\\\\\\s]*|/(?:[^/?#\\\\\\s][^?#\\\\\\s]*)?))$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "type": "object"
+    },
+    "ResolvedSource": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/ResolvedSourceWire"
+        },
+        {
+          "else": {
+            "properties": {
+              "repository": {
+                "pattern": "^[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}$"
+              }
+            }
+          },
+          "if": {
+            "properties": {
+              "remote": {
+                "type": "object"
+              }
+            },
+            "required": [
+              "remote"
+            ]
+          }
+        }
+      ]
+    },
+    "ResolvedSourceWire": {
+      "additionalProperties": false,
+      "properties": {
+        "branch": {
+          "maxLength": 255,
+          "minLength": 1,
+          "type": "string"
+        },
+        "comparison": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SourceComparison"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "remote": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResolvedGitRemote"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "repository": {
+          "maxLength": 255,
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$",
+          "type": "string"
+        },
+        "revision": {
+          "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "repository",
+        "branch",
+        "revision"
+      ],
+      "type": "object"
+    },
+    "ResourceKind": {
+      "enum": [
+        "issue",
+        "pull_request"
+      ],
+      "type": "string"
+    },
+    "SourceComparison": {
+      "additionalProperties": false,
+      "description": "The admitted source supplies the base repository and branch and the exact head commit.\nThese extra facts identify the comparison to materialize from that repository.",
+      "properties": {
+        "baseRevision": {
+          "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$",
+          "type": "string"
+        },
+        "headBranch": {
+          "maxLength": 255,
+          "minLength": 1,
+          "type": "string"
+        },
+        "headRepository": {
+          "maxLength": 255,
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$",
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "url",
+        "baseRevision",
+        "headRepository",
+        "headBranch"
+      ],
+      "type": "object"
+    },
+    "SourceForgeIdentity": {
+      "additionalProperties": false,
+      "description": "Optional forge identity selects one registered source-code adapter.",
+      "properties": {
+        "baseUrl": {
+          "description": "Canonical web base, including an optional installation path prefix.\nOmission selects the adapter's public service default when one exists.",
+          "maxLength": 2048,
+          "minLength": 8,
+          "pattern": "^https://[^\\s?#@]+$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "provider": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$",
+          "type": "string"
+        },
+        "repository": {
+          "maxLength": 255,
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider",
+        "repository"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Only graph-declared fields are returned. Source is independent of the graph's JSON input.",
+  "properties": {
+    "initialInput": true,
+    "kind": {
+      "$ref": "#/$defs/ResourceKind"
+    },
+    "source": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ResolvedSource"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "url": {
+      "type": "string"
+    },
+    "warnings": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "url",
+    "kind",
+    "initialInput"
+  ],
+  "title": "PreparedResource",
+  "type": "object"
+}

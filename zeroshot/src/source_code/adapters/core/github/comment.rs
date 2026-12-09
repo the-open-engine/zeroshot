@@ -25,7 +25,9 @@ pub(crate) fn comment_destination_at(
 ) -> Option<SourceCommentDestination> {
     let url = super::super::instance::public_discussion_url(value)?;
     let base_url = url::Url::parse(base.as_str()).ok()?;
-    if url.origin() != base_url.origin() || base_url.path() != "/" {
+    if url.origin() != base_url.origin()
+        || super::instance::is_cloud(base) && base_url.path() != "/"
+    {
         return None;
     }
     let path = super::super::instance::strip_base_path(url.path(), base_url.path())?;
@@ -70,15 +72,9 @@ fn api_base(destination: &SourceCommentDestination) -> Option<String> {
         .base_url
         .as_deref()
         .unwrap_or("https://github.com");
-    let url = url::Url::parse(base).ok()?;
-    let host = url.host_str()?;
-    Some(if base == "https://github.com" {
-        "https://api.github.com".to_owned()
-    } else if host.ends_with(".ghe.com") {
-        format!("https://api.{host}")
-    } else {
-        format!("{base}/api/v3")
-    })
+    let base = openengine_cluster_protocol::SourceForgeBaseUrl::new(base).ok()?;
+    let (rest, _) = super::api_urls(&base).ok()?;
+    Some(rest.as_str().trim_end_matches('/').to_owned())
 }
 
 pub(crate) fn valid_github_permalink(
@@ -91,6 +87,7 @@ pub(crate) fn valid_github_permalink(
             actual
                 .repository
                 .eq_ignore_ascii_case(&destination.repository)
+                && actual.kind == destination.kind
                 && actual.discussion_id == destination.discussion_id
         })
 }
@@ -174,6 +171,7 @@ struct CommentWire {
     id: u64,
     html_url: String,
     issue_url: String,
+    created_at: Option<String>,
     body: String,
     user: ActorWire,
 }
@@ -210,6 +208,7 @@ fn decode_comment(
         url: wire.html_url,
         discussion_url: destination.url.clone(),
         author: wire.user.node_id,
+        created_at: wire.created_at,
         body: wire.body,
     })
 }
@@ -338,6 +337,23 @@ impl SourceCommentAuthority for GhCliDeliveryAuthority {
         decode_comment(value, destination)
     }
 
+    async fn verify_destination(
+        &self,
+        destination: &SourceCommentDestination,
+        credential: SourceDeliveryCredential<'_>,
+    ) -> Result<(), SourceDeliveryError> {
+        let path = repository_path(
+            &destination.repository,
+            &["issues", &destination.discussion_id],
+        )?;
+        let issue = self
+            .bounded_json(Request::get(&path), credential, MAX_COMMENT_RESPONSE_BYTES)
+            .await?;
+        let number = super::super::positive_id(&destination.discussion_id)
+            .ok_or(SourceDeliveryError::Rejected)?;
+        super::super::verify_numbered_discussion(&issue, number, destination.kind)
+    }
+
     async fn verify_review_scope(
         &self,
         destination: &SourceCommentDestination,
@@ -347,7 +363,7 @@ impl SourceCommentAuthority for GhCliDeliveryAuthority {
         validate_comment_review_scope(destination, scope)?;
         let fields = scope.as_object().ok_or(SourceDeliveryError::Rejected)?;
         if fields.is_empty() {
-            return Ok(());
+            return self.verify_destination(destination, credential).await;
         }
         let path = repository_path(
             &destination.repository,

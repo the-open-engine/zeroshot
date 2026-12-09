@@ -1,6 +1,5 @@
 //! Freeze only profile preparation; the target remains the authority for submission receipts.
 use std::fs::File;
-use std::io::Read;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -14,9 +13,10 @@ use crate::execution::platform::{FileAccess, lock_is_contended, private_director
 use crate::native_v2_cli::{
     NativeV2CliBackend, NativeV2CliError, ProfileQualifier, RunCommand, RunSelection,
 };
-use crate::native_v2_cli::support::{CommitPaths, cleanup_temporary, write_and_commit};
+use crate::native_v2_cli::support::{CommitPaths, cleanup_temporary, io, write_and_commit};
 
-const MAX_BYTES: usize = 4 * 1024 * 1024;
+use crate::native_v2_cli::snapshot::{MAX_SNAPSHOT_BYTES as MAX_BYTES, read_private};
+const INVALID: &str = "saved profile retry preparation is invalid or exceeds its bound";
 type Selection = (Option<RunProfileName>, Option<RunProfileScope>);
 
 #[derive(Deserialize, Serialize)]
@@ -97,20 +97,9 @@ impl ProfileRetry {
     pub(in crate::native_v2_cli::execution::submission) fn read(
         &self,
     ) -> Result<Option<ResolvedRunProfile>, NativeV2CliError> {
-        let file = match private_file(&self.destination, FileAccess::Read) {
-            Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(io(error)),
+        let Some(saved): Option<SavedProfile> = read_private(&self.destination, INVALID)? else {
+            return Ok(None);
         };
-        let mut bytes = Vec::new();
-        file.take((MAX_BYTES + 1) as u64)
-            .read_to_end(&mut bytes)
-            .map_err(io)?;
-        if bytes.len() > MAX_BYTES {
-            return Err(invalid());
-        }
-        let saved: SavedProfile =
-            openengine_cluster_protocol::bounded_json_from_slice(&bytes).map_err(|_| invalid())?;
         if saved.selection != self.selection {
             return Err(NativeV2CliError::Usage(
                 "submission key already belongs to a different profile selection".into(),
@@ -153,12 +142,7 @@ impl ProfileRetry {
 }
 
 fn invalid() -> NativeV2CliError {
-    NativeV2CliError::Usage(
-        "saved profile retry preparation is invalid or exceeds its bound".into(),
-    )
-}
-fn io(error: std::io::Error) -> NativeV2CliError {
-    NativeV2CliError::Local(error.to_string())
+    NativeV2CliError::Usage(INVALID.into())
 }
 
 #[cfg(test)]

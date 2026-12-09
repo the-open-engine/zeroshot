@@ -37,6 +37,7 @@ struct BoardComment {
     work_item_id: u64,
     text: String,
     created_by: Actor,
+    created_date: Option<String>,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -53,6 +54,7 @@ pub(super) struct Actor {
 pub(super) struct Note {
     pub(super) id: u64,
     pub(super) parent_comment_id: u64,
+    pub(super) published_date: Option<String>,
     pub(super) author: Actor,
     pub(super) content: Option<String>,
     pub(super) comment_type: String,
@@ -83,7 +85,14 @@ impl Thread {
         }
         let root = self.comments.iter().find(|c| c.parent_comment_id == 0);
         root.and_then(|n| n.text().map(|body| (n, body)))
-            .map(|(n, body)| comment(dest, self.id, &n.author.id, body.into()))
+            .map(|(n, body)| {
+                comment(
+                    dest,
+                    self.id,
+                    (&n.author.id, n.published_date.clone()),
+                    body.into(),
+                )
+            })
             .transpose()
     }
 }
@@ -91,7 +100,7 @@ impl Thread {
 fn comment(
     dest: &SourceCommentDestination,
     id: u64,
-    author: &str,
+    (author, created_at): (&str, Option<String>),
     body: String,
 ) -> Result<SourceComment, Error> {
     if id == 0 || !valid_actor(author) || body.len() > 128 * 1024 {
@@ -102,6 +111,7 @@ fn comment(
         url: permalink(dest, &id.to_string()),
         discussion_url: dest.url.clone(),
         author: author.to_string(),
+        created_at,
         body,
     })
 }
@@ -132,7 +142,12 @@ impl BoardComment {
         if self.work_item_id != number(&dest.discussion_id)? {
             return Err(Error::identity("Azure changed the work item of a comment"));
         }
-        comment(dest, self.id, &self.created_by.id, board_text(&self.text))
+        comment(
+            dest,
+            self.id,
+            (&self.created_by.id, self.created_date),
+            board_text(&self.text),
+        )
     }
 }
 

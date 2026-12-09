@@ -1,5 +1,18 @@
 use super::*;
 
+#[test]
+fn legacy_confirmed_issue_urls_preserve_the_hosted_storage_limit() {
+    let prefix = "https://gitlab.example/";
+    for size in [2049, 8192, 8193] {
+        let url = format!("{prefix}{}", "a".repeat(size - prefix.len()));
+        let bytes = serde_json::to_vec(&url).unwrap();
+        let record: IssuePublication = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(record.validate().is_ok(), size <= 8192);
+    }
+    let control = IssuePublication::Confirmed(format!("{prefix}issue\n1"));
+    assert!(control.validate().is_err());
+}
+
 #[tokio::test]
 async fn local_issue_records_reject_corruption_and_failed_commits_without_acknowledging() {
     use crate::execution::platform::{self, FileAccess};
@@ -11,11 +24,21 @@ async fn local_issue_records_reject_corruption_and_failed_commits_without_acknow
     let key = digest(&json!("write"));
     let url = "https://forge.example/prefix/acme/project/issues/1";
     for invalid in ["../escape".to_owned(), "g".repeat(64)] {
-        assert!(store.lookup(&invalid).await.is_err());
-        assert!(store.record(&invalid, url).await.is_err());
+        assert!(store.load(&invalid).await.is_err());
+        assert!(
+            store
+                .compare_and_set(
+                    &invalid,
+                    None,
+                    Some(&IssuePublication::Confirmed(url.into()))
+                )
+                .await
+                .is_err()
+        );
     }
     assert!(!root.exists());
-    assert_eq!(store.lookup(&key).await.unwrap(), None);
+    assert_eq!(store.load(&key).await.unwrap(), None);
+    store.compare_and_set(&key, None, None).await.unwrap();
 
     platform::private_directory(&root).unwrap();
     let path = root.join(format!("{key}.json"));
@@ -23,24 +46,32 @@ async fn local_issue_records_reject_corruption_and_failed_commits_without_acknow
         let mut file = platform::private_file(&path, FileAccess::CreateNew).unwrap();
         file.write_all(bytes).unwrap();
         drop(file);
-        assert!(store.lookup(&key).await.is_err());
+        assert!(store.load(&key).await.is_err());
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
         std::fs::remove_file(&path).unwrap();
     }
 
     std::fs::create_dir(&path).unwrap();
-    assert!(store.lookup(&key).await.is_err());
-    assert!(store.record(&key, url).await.is_err());
+    assert!(store.load(&key).await.is_err());
+    assert!(
+        store
+            .compare_and_set(&key, None, Some(&IssuePublication::Confirmed(url.into())))
+            .await
+            .is_err()
+    );
     assert!(path.is_dir());
-    assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
+    assert!(root.join(format!("{key}.lock")).is_file());
     std::fs::remove_dir(&path).unwrap();
-    store.record(&key, url).await.unwrap();
+    store
+        .compare_and_set(&key, None, Some(&IssuePublication::Confirmed(url.into())))
+        .await
+        .unwrap();
     assert_eq!(
         LocalIssuePublicationStore::new(root)
-            .lookup(&key)
+            .load(&key)
             .await
             .unwrap(),
-        Some(url.to_owned())
+        Some(IssuePublication::Confirmed(url.into()))
     );
 
     let blocked = temp.path().join("blocked");
@@ -48,7 +79,12 @@ async fn local_issue_records_reject_corruption_and_failed_commits_without_acknow
     file.write_all(b"preserved").unwrap();
     drop(file);
     let store = LocalIssuePublicationStore::new(blocked.clone());
-    assert!(store.record(&key, url).await.is_err());
+    assert!(
+        store
+            .compare_and_set(&key, None, Some(&IssuePublication::Confirmed(url.into())))
+            .await
+            .is_err()
+    );
     assert_eq!(std::fs::read(blocked).unwrap(), b"preserved");
 }
 
@@ -109,7 +145,7 @@ fn issue_api_refuses_invalid_instance_and_network_configuration() {
         IssueApi::new(&source, ForgeNetwork::default())
             .err()
             .unwrap()
-            .contains("root HTTPS instance URL")
+            .contains("GitHub Cloud requires its root instance URL")
     );
 
     let temp = tempfile::tempdir().unwrap();
@@ -126,49 +162,29 @@ fn issue_api_refuses_invalid_instance_and_network_configuration() {
 }
 
 #[test]
-fn adapter_construction_requires_a_complete_source_forge() {
+fn issue_driver_retains_only_the_selected_source_as_the_legacy_default() {
     let mut admitted = crate::native_v2_runner::test_support::admitted();
     for provider in ["source.github", "source.gitlab", "source.forgejo"] {
-        admitted.source = Some(
-            serde_json::from_value(json!({
-                "repository":"acme/project","branch":"main",
-                "revision":"0123456789abcdef0123456789abcdef01234567",
-                "remote":{"url":format!("{REPO}.git"),"forge":forge(provider)}
-            }))
-            .unwrap(),
+        admitted.source = Some(serde_json::from_value(json!({"repository":"acme/project","branch":"main","revision":"a".repeat(40),"remote":{"url":format!("{REPO}.git"),"forge":forge(provider)}})).unwrap());
+        let driver = IssueDriver::new(
+            &admitted,
+            Arc::new(Store::default()),
+            ForgeNetwork::default(),
+            &openengine_cluster_protocol::RunId::new("test"),
         );
-        let adapter = IssueDeliveryAdapter::new(
+        assert_eq!(driver.source, Some(forge(provider)));
+    }
+    admitted.source = None;
+    assert!(
+        IssueDriver::new(
             &admitted,
             Arc::new(Store::default()),
             ForgeNetwork::default(),
+            &openengine_cluster_protocol::RunId::new("test")
         )
-        .unwrap();
-        assert_eq!(adapter.forge, forge(provider));
-    }
-    let mut no_forge = admitted.source.clone();
-    no_forge.as_mut().unwrap().remote.as_mut().unwrap().forge = None;
-    admitted.source.as_mut().unwrap().remote = None;
-    let adapter = IssueDeliveryAdapter::new(
-        &admitted,
-        Arc::new(Store::default()),
-        ForgeNetwork::default(),
-    )
-    .unwrap();
-    assert_eq!(
-        serde_json::to_value(&adapter.forge).unwrap(),
-        json!({"provider":"source.github","repository":"acme/project"})
+        .source
+        .is_none()
     );
-    for source in [None, no_forge] {
-        admitted.source = source;
-        let error = IssueDeliveryAdapter::new(
-            &admitted,
-            Arc::new(Store::default()),
-            ForgeNetwork::default(),
-        )
-        .err()
-        .unwrap();
-        assert!(error.to_string().contains("requires a source forge"));
-    }
 }
 
 #[tokio::test]
@@ -268,20 +284,16 @@ async fn malformed_successful_creates_stop_without_records_and_can_be_retried() 
                 "{error}"
             );
             assert_eq!(calls.load(Ordering::SeqCst), 1);
-            assert!(store.values.lock().unwrap().is_empty());
-            let WorkerOutcome::Verifier { output, .. } = run(&adapter, input).await.unwrap() else {
-                panic!("expected issue output");
-            };
-            assert_eq!(output["issues"].as_array().unwrap().len(), 2);
-            assert_eq!(calls.load(Ordering::SeqCst), 4);
-            assert_eq!(store.values.lock().unwrap().len(), 3);
+            assert_eq!(store.values.lock().unwrap().len(), 1);
+            assert!(run(&adapter, input).await.is_err());
+            assert_eq!(calls.load(Ordering::SeqCst), 1);
             server.abort();
         }
     }
 }
 
 #[tokio::test]
-async fn a_create_with_a_lost_durable_log_is_unrecorded_and_sent_again() {
+async fn a_lost_durable_log_cannot_duplicate_a_confirmed_create() {
     for provider in ["source.github", "source.gitlab", "source.forgejo"] {
         let store = Arc::new(Store::default());
         let fixture = fixture(provider, store.clone()).await;
@@ -297,9 +309,8 @@ async fn a_create_with_a_lost_durable_log_is_unrecorded_and_sent_again() {
                 .is_err()
         );
         assert_eq!(fixture.calls.lock().unwrap().len(), 1);
-        assert!(store.values.lock().unwrap().is_empty());
         run(&fixture.adapter, input).await.unwrap();
-        assert_eq!(fixture.calls.lock().unwrap().len(), 2);
+        assert_eq!(fixture.calls.lock().unwrap().len(), 1);
         assert_eq!(store.values.lock().unwrap().len(), 1);
     }
 }

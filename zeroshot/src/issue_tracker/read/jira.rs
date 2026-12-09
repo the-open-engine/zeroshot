@@ -10,6 +10,7 @@ use super::{IssueReadError, IssueTask, MAX_COMMENT_PAGES, Reply, adf, optional, 
 use crate::issue_tracker::{IssueRef, IssueTracker};
 
 const COMMENT_PAGE: usize = 25;
+pub(in crate::issue_tracker) type Tenant = Option<(String, String)>;
 /// Distinct accounts checked for Edit issues; comments by further accounts are left out.
 const MAX_AUTHOR_CHECKS: usize = 100;
 
@@ -17,7 +18,7 @@ pub(super) struct Access {
     /// REST base: the site, or the API gateway that scoped tokens and service accounts need.
     api: String,
     /// The site's tenant URL and the expected cloud ID when the gateway is used.
-    tenant: Option<(String, String)>,
+    tenant: Tenant,
     email: String,
     token: String,
 }
@@ -30,27 +31,17 @@ impl Access {
         let email = required(environment, "JIRA_EMAIL")?;
         let token = required(environment, "JIRA_API_TOKEN")?;
         let cloud = optional(environment, "JIRA_CLOUD_ID")?;
-        if cloud.as_deref().is_some_and(|id| {
-            id.len() > 64
-                || !id
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-        }) {
-            return Err(IssueReadError::new("JIRA_CLOUD_ID is malformed"));
-        }
+        let (api, tenant) = endpoint(&issue.site, cloud.as_deref())?;
         Ok(Self {
-            api: cloud.as_ref().map_or_else(
-                || issue.site.clone(),
-                |id| format!("https://api.atlassian.com/ex/jira/{id}"),
-            ),
-            tenant: cloud.map(|id| (format!("{}/_edge/tenant_info", issue.site), id)),
+            api,
+            tenant,
             email,
             token,
         })
     }
 
     #[cfg(test)]
-    pub(super) fn fixture(api: &str, tenant: Option<(String, String)>) -> Self {
+    pub(super) fn fixture(api: &str, tenant: Tenant) -> Self {
         Self {
             api: api.to_owned(),
             tenant,
@@ -58,6 +49,23 @@ impl Access {
             token: "token".to_owned(),
         }
     }
+}
+
+pub(in crate::issue_tracker) fn endpoint(
+    site: &str,
+    cloud: Option<&str>,
+) -> Result<(String, Tenant), IssueReadError> {
+    let Some(id) = cloud else {
+        return Ok((site.to_owned(), None));
+    };
+    if id.is_empty() || id.len() > 64 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    {
+        return Err(IssueReadError::new("JIRA_CLOUD_ID is malformed"));
+    }
+    Ok((
+        format!("https://api.atlassian.com/ex/jira/{id}"),
+        Some((format!("{site}/_edge/tenant_info"), id.to_owned())),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -102,6 +110,7 @@ struct CommentPage {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CommentWire {
+    id: String,
     author: Option<Author>,
     update_author: Option<Author>,
     body: Value,
@@ -145,10 +154,10 @@ pub(super) async fn read(
     let (comments, total) = read_comments(http, access, &current.key).await?;
     let unread = (total > comments.len()).then_some(Some(total - comments.len()));
     let authority = authorize(http, access, &current.key, comments).await?;
-    let text = render(IssueText {
+    render(IssueText {
         tracker: IssueTracker::Jira,
         key: current.key.clone(),
-        url: current.url.clone(),
+        url: current.url,
         title: found.fields.summary,
         body: found
             .fields
@@ -169,17 +178,12 @@ pub(super) async fn read(
         unauthorized: authority.unauthorized,
         unchecked: authority.unchecked,
         unread,
-        authority_note: authority.refused.clone(),
-    })?;
-    Ok(IssueTask {
-        url: current.url,
-        text,
-        warnings: authority.refused.into_iter().collect(),
+        authority_note: authority.refused,
     })
 }
 
 /// The gateway reads whichever site the cloud ID names, so it must name the pasted site.
-async fn verify_tenant(
+pub(in crate::issue_tracker) async fn verify_tenant(
     http: &reqwest::Client,
     tenant: &str,
     cloud: &str,
@@ -282,6 +286,7 @@ async fn authorize(
         }
         match verdict {
             Some(true) => authority.kept.push(Comment {
+                id: comment.id,
                 author: author.display_name.unwrap_or(author.account_id),
                 created: comment.created,
                 body: adf::to_markdown(&comment.body),

@@ -8,6 +8,7 @@ use crate::source_code_provider::adapters::core::{
 };
 use crate::source_code_provider::*;
 
+use crate::source_code_provider::adapters::SourceAdapterContext;
 use super::provider::ForgejoSourceProvider;
 use super::{FORGEJO_CONNECTION, FORGEJO_PROVIDER_ID, FORGEJO_TOKEN_FIELD, register};
 
@@ -31,7 +32,7 @@ fn identified(remote: &str, base: &str) -> Option<String> {
 }
 
 #[test]
-fn f1_descriptor_registers_the_five_declared_capabilities() {
+fn descriptor_registers_the_declared_capabilities() {
     let provider = provider();
     let reference = provider_reference();
     assert_eq!(provider.descriptor().provider(), &reference);
@@ -40,6 +41,7 @@ fn f1_descriptor_registers_the_five_declared_capabilities() {
     let declared = provider.descriptor().profile(&profile).assert_value();
     let capabilities = [
         SourceCapability::Read,
+        SourceCapability::Comment,
         SourceCapability::Push,
         SourceCapability::PullRequest,
         SourceCapability::Checks,
@@ -52,7 +54,6 @@ fn f1_descriptor_registers_the_five_declared_capabilities() {
     for capability in [
         SourceCapability::Branch,
         SourceCapability::Commit,
-        SourceCapability::Comment,
         SourceCapability::AutoMerge,
         SourceCapability::MergeQueue,
     ] {
@@ -63,13 +64,31 @@ fn f1_descriptor_registers_the_five_declared_capabilities() {
     }
 
     let mut registry = SourceCodeProviderRegistry::new();
-    register(&mut registry, None, None, None).assert_value();
+    register(
+        &mut registry,
+        SourceAdapterContext {
+            source: None,
+            transport: None,
+        },
+        None,
+        None,
+    )
+    .assert_value();
     assert_eq!(
         registry.descriptor(&reference).assert_value(),
         provider.descriptor()
     );
     assert_eq!(
-        register(&mut registry, None, None, None).assert_error(),
+        register(
+            &mut registry,
+            SourceAdapterContext {
+                source: None,
+                transport: None
+            },
+            None,
+            None
+        )
+        .assert_error(),
         SourceRegistryError::DuplicateRegistration {
             provider: reference,
         }
@@ -211,9 +230,12 @@ fn f8_a_git_only_selection_builds_no_forgejo_client() {
     let mut registry = SourceCodeProviderRegistry::new();
     register(
         &mut registry,
-        Some(&source),
-        Some(&transport),
+        SourceAdapterContext {
+            source: Some(&source),
+            transport: Some(&transport),
+        },
         Some(&selection("source.git")),
+        None,
     )
     .assert_value();
     let provider = registry.lookup(&provider_reference()).assert_value();
@@ -227,9 +249,12 @@ fn f9_a_forgejo_selection_with_broken_network_settings_is_unavailable_delivery()
     let mut registry = SourceCodeProviderRegistry::new();
     let error = register(
         &mut registry,
-        Some(&source),
-        Some(&transport),
+        SourceAdapterContext {
+            source: Some(&source),
+            transport: Some(&transport),
+        },
         Some(&selection(FORGEJO_PROVIDER_ID)),
+        None,
     )
     .assert_error();
     assert!(
@@ -245,9 +270,12 @@ fn f10_a_forgejo_selection_builds_the_delivery_authority() {
     let mut registry = SourceCodeProviderRegistry::new();
     register(
         &mut registry,
-        Some(&source),
-        Some(&transport),
+        SourceAdapterContext {
+            source: Some(&source),
+            transport: Some(&transport),
+        },
         Some(&selection(FORGEJO_PROVIDER_ID)),
+        None,
     )
     .assert_value();
     let provider = registry.lookup(&provider_reference()).assert_value();

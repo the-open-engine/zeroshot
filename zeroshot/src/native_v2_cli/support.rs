@@ -39,8 +39,8 @@ pub(super) fn remove_abandoned_temporaries(
     root: &Path,
     store: &str,
 ) -> Result<(), NativeV2CliError> {
-    for entry in std::fs::read_dir(root).map_err(local_io)? {
-        let entry = entry.map_err(local_io)?;
+    for entry in std::fs::read_dir(root).map_err(io)? {
+        let entry = entry.map_err(io)?;
         let name = entry.file_name();
         let abandoned = name
             .to_str()
@@ -53,7 +53,7 @@ pub(super) fn remove_abandoned_temporaries(
         if abandoned {
             match std::fs::remove_file(entry.path()) {
                 Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                    return Err(local_io(error));
+                    return Err(io(error));
                 }
                 _ => {}
             }
@@ -74,16 +74,12 @@ pub(super) fn write_and_commit(
     paths: CommitPaths<'_>,
 ) -> Result<(), NativeV2CliError> {
     let mut writer = BufWriter::new(file);
-    writer.write_all(contents).map_err(local_io)?;
-    writer.flush().map_err(local_io)?;
-    writer.get_ref().sync_all().map_err(local_io)?;
+    writer.write_all(contents).map_err(io)?;
+    writer.flush().map_err(io)?;
+    writer.get_ref().sync_all().map_err(io)?;
     drop(writer);
     crate::execution::platform::commit_file(paths.temporary, paths.destination, paths.parent)
-        .map_err(local_io)
-}
-
-fn local_io(error: std::io::Error) -> NativeV2CliError {
-    NativeV2CliError::Local(error.to_string())
+        .map_err(io)
 }
 
 pub(crate) fn default_local_state_root() -> Result<PathBuf, NativeV2CliError> {
@@ -125,3 +121,10 @@ fn default_unix_state_root() -> Result<PathBuf, NativeV2CliError> {
 #[cfg(test)]
 #[path = "support/tests.rs"]
 mod tests;
+
+pub(super) fn invalid(message: &str) -> NativeV2CliError {
+    NativeV2CliError::Usage(message.to_owned())
+}
+pub(super) fn io(error: std::io::Error) -> NativeV2CliError {
+    NativeV2CliError::Local(error.to_string())
+}

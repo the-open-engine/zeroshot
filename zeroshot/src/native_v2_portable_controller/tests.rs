@@ -158,6 +158,7 @@ pub(super) fn submission(key: &str) -> RunSubmission {
             BTreeMap::new(),
         ),
         source: Some(ResolvedSource {
+            comparison: None,
             remote: None,
 
             repository: SourceRepositoryId::new("open-engine/zeroshot")

@@ -1,4 +1,4 @@
-//! Azure DevOps Services locators. The organization is part of the credential boundary.
+//! Azure DevOps Services organization and Server collection locators.
 use openengine_cluster_protocol::SourceForgeBaseUrl;
 use percent_encoding::percent_decode_str;
 use url::Url;
@@ -31,6 +31,37 @@ pub(crate) fn is_org(base: &SourceForgeBaseUrl) -> bool {
         == Some(base)
 }
 
+/// Azure DevOps Server uses the configured HTTPS collection URL, including its virtual directory.
+fn collection(url: &Url, parts: &[&str]) -> Option<SourceForgeBaseUrl> {
+    if url.scheme() != "https" || parts.is_empty() || parts.iter().any(|part| name(part).is_none())
+    {
+        return None;
+    }
+    if url.host_str()? == "dev.azure.com" {
+        if url.port().is_some() {
+            return None;
+        }
+        let [org] = parts else { return None };
+        return organization(org);
+    }
+    SourceForgeBaseUrl::new(format!(
+        "{}/{}",
+        url.origin().ascii_serialization(),
+        parts.join("/")
+    ))
+    .ok()
+}
+
+pub(super) fn is_collection(base: &SourceForgeBaseUrl) -> bool {
+    let Ok(url) = Url::parse(base.as_str()) else {
+        return false;
+    };
+    url.path_segments()
+        .and_then(|s| collection(&url, &s.collect::<Vec<_>>()))
+        .as_ref()
+        == Some(base)
+}
+
 fn name(encoded: &str) -> Option<String> {
     let name = percent_decode_str(encoded).decode_utf8().ok()?;
     (!name.is_empty()
@@ -52,10 +83,19 @@ pub(crate) fn clone_url(value: &str) -> Option<String> {
 
 pub(crate) fn repo_reference(remote: &str) -> Option<(SourceForgeBaseUrl, String)> {
     let url = super::super::instance::remote_url(remote)?;
+    let parts = url.path_segments()?.collect::<Vec<_>>();
+    if let [prefix @ .., project, "_git", repo] = parts.as_slice()
+        && !prefix.is_empty()
+        && !url.host_str()?.ends_with(".visualstudio.com")
+    {
+        return Some((
+            collection(&url, prefix)?,
+            format!("{}/{}", name(project)?, name(repo)?),
+        ));
+    }
     if url.port().is_some() {
         return None;
     }
-    let parts = url.path_segments()?.collect::<Vec<_>>();
     let (org, project, repo) = repository_parts(&url, &parts)?;
     Some((
         organization(org)?,
@@ -85,31 +125,26 @@ pub(crate) fn web_url(base: &SourceForgeBaseUrl, parts: &[&str]) -> Option<Url> 
     Some(url)
 }
 
-fn public_url(value: &str) -> Option<Url> {
-    let url = super::super::instance::public_discussion_url(value)?;
-    (url.origin().ascii_serialization() == "https://dev.azure.com").then_some(url)
-}
-
 pub(crate) fn project_reference(value: &str) -> Option<(SourceForgeBaseUrl, String)> {
-    let url = public_url(value)?;
+    let url = super::super::instance::public_discussion_url(value)?;
     let parts: Vec<_> = url.path_segments()?.collect();
-    let [org, project] = parts.as_slice() else {
-        return None;
-    };
-    Some((organization(org)?, name(project)?))
+    let (project, prefix) = parts.split_last()?;
+    Some((collection(&url, prefix)?, name(project)?))
 }
 
 pub(crate) fn discussion(value: &str) -> Option<SourceCommentDestination> {
-    let url = public_url(value)?;
+    let url = super::super::instance::public_discussion_url(value)?;
     let parts: Vec<_> = url.path_segments()?.collect();
-    let [org, project, resource @ ..] = parts.as_slice() else {
-        return None;
-    };
+    let marker = parts
+        .iter()
+        .rposition(|p| matches!(*p, "_git" | "_workitems"))?;
+    let (identity, resource) = parts.split_at(marker);
+    let (project, prefix) = identity.split_last()?;
     let (kind, repository, id) = resource_identity(project, resource)?;
     Some(SourceCommentDestination {
         provider: SourceProviderRef::new(SourceProviderId::new(AZURE_DEVOPS_PROVIDER_ID).ok()?, 1)
             .ok()?,
-        base_url: Some(organization(org)?.to_string()),
+        base_url: Some(collection(&url, prefix)?.to_string()),
         repository,
         discussion_id: id.into(),
         kind,
@@ -133,4 +168,47 @@ fn resource_identity<'a>(
     };
     let number = id.parse::<u32>().ok()?;
     (number > 0 && number.to_string() == id).then_some((kind, repository, id))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn server_collection_preserves_virtual_directory_and_port() {
+        let base =
+            SourceForgeBaseUrl::new("https://azure.test:8443/tfs/DefaultCollection").unwrap();
+        let project = format!("{base}/My%20Project");
+        assert_eq!(
+            project_reference(&project),
+            Some((base.clone(), "My Project".into()))
+        );
+        let repo = format!("{project}/_git/App");
+        assert_eq!(
+            repo_reference(&repo),
+            Some((base.clone(), "My Project/App".into()))
+        );
+        for url in [
+            format!("{repo}/pullrequest/2"),
+            format!("{project}/_workitems/edit/3"),
+        ] {
+            assert_eq!(
+                discussion(&url).unwrap().base_url.as_deref(),
+                Some(base.as_str())
+            );
+        }
+        assert!(is_collection(&base));
+        assert!(!is_org(&base));
+    }
+
+    #[test]
+    fn hosted_urls_cannot_drop_untrusted_port_or_adopt_nested_collection() {
+        for url in [
+            "https://dev.azure.com:8443/acme/p/_git/r",
+            "https://dev.azure.com/other/acme/p/_git/r",
+        ] {
+            assert!(repo_reference(url).is_none());
+        }
+        assert!(repo_reference("https://dev.azure.com/acme/_git/r").is_some());
+    }
 }

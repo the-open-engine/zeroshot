@@ -20,6 +20,42 @@ struct CheckoutScope {
 pub(crate) fn checkout_references(
     admitted: &AdmittedRun,
 ) -> Result<Vec<String>, ReviewResolveError> {
+    use crate::source_code_provider::adapters::core;
+    let Some(source) = &admitted.source else {
+        return Ok(Vec::new());
+    };
+    if let Some(comparison) = &source.comparison {
+        let forge = core::source_forge(source).ok_or(ReviewResolveError::Identity)?;
+        let destination = core::comment_destination_for(&comparison.url, &forge)
+            .map_err(|_| ReviewResolveError::Identity)?;
+        if destination.kind != crate::source_code_provider::SourceDiscussionKind::PullRequest
+            || !super::resource::same_repository(
+                &forge,
+                &destination.repository,
+                source.repository.as_str(),
+            )
+        {
+            return Err(ReviewResolveError::Identity);
+        }
+        let number = destination.discussion_id;
+        let head = match forge.provider.as_str() {
+            core::GITHUB_PROVIDER_ID
+            | crate::source_code_provider::adapters::contributed::forgejo::FORGEJO_PROVIDER_ID => {
+                format!("refs/pull/{number}/head")
+            }
+            core::GITLAB_PROVIDER_ID => format!("refs/merge-requests/{number}/head"),
+            core::AZURE_DEVOPS_PROVIDER_ID => source.revision.to_string(),
+            _ => return Err(ReviewResolveError::Identity),
+        };
+        return Ok(vec![comparison.base_revision.to_string(), head]);
+    }
+    // Resource-aware requests carry their Git comparison on the source. A publication
+    // connection may point at a different installation or at an issue tracker.
+    if crate::native_v2_admission::named_comment(&admitted.runtime)
+        .map_err(|_| ReviewResolveError::Identity)?
+    {
+        return Ok(Vec::new());
+    }
     let Some(input) = crate::native_v2_admission::admitted_comment_input(admitted)
         .map_err(|_| ReviewResolveError::Identity)?
     else {
@@ -31,10 +67,6 @@ pub(crate) fn checkout_references(
     if scope.as_object().is_some_and(serde_json::Map::is_empty) {
         return Ok(Vec::new());
     }
-    // Every source-bearing scoped review must inspect the captured head before agents run.
-    let Some(source) = admitted.source.as_ref() else {
-        return Ok(Vec::new());
-    };
     let scope = source_scope(scope, source)?;
     // Only the existing GitHub.com resolver prepares provider-specific comparison refs.
     // Other publishers still verify the captured scope through their forge API.
@@ -145,6 +177,29 @@ async fn local_checkout_authority(
     bootstrap: &PortableControllerBootstrap,
 ) -> Result<(Option<String>, Option<GitTransportCredentials>), PortableControllerError> {
     use crate::native_v2_delivery::{github_git_token, resolved_git_credentials};
+    if let Some(source) = &admitted.source
+        && source.comparison.is_some()
+    {
+        let credentials = bootstrap
+            .environment
+            .resolve_git_source()
+            .await?
+            .or_else(|| bootstrap.git_credentials.clone());
+        let token = if github_com_source(source) && credentials.is_none() {
+            match &bootstrap.github_token {
+                Some(token) => Some(token.clone()),
+                None => bootstrap
+                    .github_token_file
+                    .as_ref()
+                    .map(|f| f.read())
+                    .transpose()
+                    .map_err(|_| PortableControllerError::RuntimeUnavailable)?,
+            }
+        } else {
+            None
+        };
+        return Ok((token, credentials));
+    }
     let publisher = crate::native_v2_admission::comment_node(&admitted.graph.root)
         .ok_or(PortableControllerError::RuntimeUnavailable)?;
     let binding = admitted

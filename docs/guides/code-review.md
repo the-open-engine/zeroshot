@@ -68,8 +68,7 @@ The supplied plan also turns off [Active Memory](active-memory.md): reviews neit
 collect lessons, and no postmortem runs after the review. Remove the `activeMemory` and
 `globalAgents` sections from your copy to use the defaults again.
 
-Comment delivery uses the `github` connection's `GH_TOKEN`, as for `pr-review`. Publication
-credentials belong to the native node and are not declared on the review agents.
+The example publishes with the `github` connection's `GH_TOKEN`. For another installation, bind its named connection and credential fields on the native `deliver` node. Use `--task-connection` to select the reader independently. [Connection fields](issue-trackers.md#read-credentials)
 
 ## Run the review
 
@@ -95,8 +94,7 @@ explicitly preserve the supplied opt-out default.
 ## Input and result
 
 The input and result match [`pr-review`](review.md#input-and-result). `--task-from` captures
-`{url, context}` with the PR title and body, the complete `context.reviewScope`, and the linked
-issues. Optional caller `instructions` can narrow the review or declare a partial implementation.
+`{url, context}` with the PR title and body, the complete `context.reviewScope`, and the visible linked issues. `linkedIssuesStatus` records a partial or unavailable native link set. Optional caller `instructions` can narrow the review or declare a partial implementation.
 Like `pr-review`, the template requires comment delivery. The result retains the comment
 `receipt`, and each agent's findings stay in run history.
 

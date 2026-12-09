@@ -44,6 +44,7 @@ pub(super) fn resolved_git_source(
         |forge| Ok(forge.repository.clone()),
     )?;
     Ok(ResolvedSource {
+        comparison: None,
         repository,
         branch: SourceBranchId::new(branch).map_err(|_| LocalCompositionError::ResolvedSource)?,
         revision: SourceRevisionId::new(revision)

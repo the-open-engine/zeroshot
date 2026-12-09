@@ -73,6 +73,7 @@ impl NativeV2CliBackend for InProcessCliBackend {
                 initial_input: intent.initial_input,
                 runtime: intent.runtime,
                 source: Some(ResolvedSource {
+                    comparison: None,
                     remote: None,
 
                     repository: SourceRepositoryId::new("acme/project")

@@ -9,10 +9,11 @@ fn azure_adapter(project_url: &str) -> IssueDeliveryAdapter {
         base_url: Some(base_url),
     };
     IssueDeliveryAdapter {
+        lineage: openengine_cluster_protocol::RunId::new("test-run"),
         api: IssueApi::new(&forge, ForgeNetwork::default()).unwrap(),
         forge,
         store: Arc::new(Store::default()),
-        serial: Mutex::default(),
+        serial: Default::default(),
     }
 }
 

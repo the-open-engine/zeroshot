@@ -71,8 +71,10 @@ async fn supported_versions_precede_writes_and_are_cached_with_installation_pref
                 .lock()
                 .unwrap()
                 .push((request.method.clone(), request.uri.path().to_owned()));
-            if request.method == Method::GET {
-                assert_eq!(request.uri.path(), version_path);
+            if request.method == Method::GET && request.uri.path() != version_path {
+                let (_, number) = request.uri.path().rsplit_once("/issues/").unwrap();
+                Json(json!({"number":number.parse::<u64>().unwrap()})).into_response()
+            } else if request.method == Method::GET {
                 Json(json!({field:version})).into_response()
             } else {
                 Json(json!({"iid":10,"number":10})).into_response()
@@ -102,18 +104,18 @@ async fn supported_versions_precede_writes_and_are_cached_with_installation_pref
             .iter()
             .map(|call| call.0.clone())
             .collect::<Vec<_>>();
-        assert_eq!(
-            methods,
-            [
+        let expected = if provider == "source.gitlab" {
+            vec![Method::GET, Method::POST, Method::PUT]
+        } else {
+            vec![
                 Method::GET,
                 Method::POST,
-                if provider == "source.gitlab" {
-                    Method::PUT
-                } else {
-                    Method::PATCH
-                }
+                Method::GET,
+                Method::GET,
+                Method::PATCH,
             ]
-        );
+        };
+        assert_eq!(methods, expected);
         server.abort();
     }
 }
@@ -128,7 +130,9 @@ async fn failed_version_checks_can_be_retried_without_recording_writes() {
         let received = calls.clone();
         let server = tokio::spawn(http_fixture::serve(listener, move |request| {
             received.lock().unwrap().push(request.method.clone());
-            Json(if request.method == Method::GET {
+            Json(if request.uri.path().ends_with("/issues/10") {
+                json!({"number":10})
+            } else if request.method == Method::GET {
                 json!({field:if upgraded.load(Ordering::SeqCst) {version} else {old}})
             } else {
                 json!({"iid":10,"number":10})
@@ -144,10 +148,11 @@ async fn failed_version_checks_can_be_retried_without_recording_writes() {
         supported.store(true, Ordering::SeqCst);
         run(&adapter, input.clone()).await.unwrap();
         run(&adapter, input).await.unwrap();
-        assert_eq!(
-            *calls.lock().unwrap(),
-            [Method::GET, Method::GET, Method::POST]
-        );
+        let mut expected = vec![Method::GET, Method::GET, Method::POST];
+        if provider != "source.gitlab" {
+            expected.push(Method::GET);
+        }
+        assert_eq!(*calls.lock().unwrap(), expected);
         server.abort();
     }
 }

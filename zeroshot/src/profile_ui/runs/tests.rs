@@ -57,6 +57,7 @@ async fn history_stream(client: &reqwest::Client, origin: &str, id: &RunId) -> r
 
 fn repository_source() -> ResolvedSource {
     ResolvedSource {
+        comparison: None,
         remote: None,
         repository: SourceRepositoryId::new("open-engine/test-matrix").assert_value(),
         branch: SourceBranchId::new("main").assert_value(),

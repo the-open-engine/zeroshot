@@ -597,7 +597,7 @@ impl RunArgs {
             source_forge,
             title: RunTitle::new(self.title)
                 .map_err(|error| usage(format!("invalid --title: {error}")))?,
-            input: run_input(self.input, self.task_from)?,
+            input: run_input(self.input, self.task_from, self.task_connection)?,
             environment: if self.no_environment {
                 Some(crate::native_v2_cli::RunEnvironmentInput::Empty)
             } else {
@@ -641,27 +641,28 @@ fn source_forge(
 fn run_input(
     file: Option<PathBuf>,
     url: Option<String>,
+    connection: Option<String>,
 ) -> Result<crate::native_v2_cli::RunInput, NativeV2CliError> {
-    match (file, url) {
-        (Some(path), None) => Ok(crate::native_v2_cli::RunInput::File(path)),
-        (None, Some(url)) => task_url(&url).map(crate::native_v2_cli::RunInput::TaskFrom),
-        _ => Err(usage("exactly one of --input or --task-from is required")),
+    use crate::native_v2_cli::RunInput;
+    if let Some(url) = url {
+        let connection = connection
+            .map(openengine_cluster_protocol::ConnectionKey::new)
+            .transpose()
+            .map_err(|e| usage(format!("invalid --task-connection: {e}")))?;
+        return Ok(RunInput::TaskFrom {
+            url: task_url(&url)?,
+            input: file,
+            connection,
+        });
     }
+    file.map(RunInput::File)
+        .ok_or_else(|| usage("--input or --task-from is required"))
 }
 
-/// The canonical `--task-from` issue URL, or the existing GitHub.com review URL.
 fn task_url(url: &str) -> Result<String, NativeV2CliError> {
-    use crate::issue_tracker::{IssueUrlError, parse_issue_url};
-    if let Ok(target) = crate::native_v2_review::parse_review_url(url) {
-        return Ok(target.url);
-    }
-    match parse_issue_url(url) {
-        Ok(issue) => Ok(issue.url),
-        Err(error @ IssueUrlError::JiraCustomDomain) => Err(usage(error.to_string())),
-        _ => Err(usage(
-            "--task-from requires a code-forge issue URL, a GitHub pull-request URL, or a Jira Cloud or Linear issue URL",
-        )),
-    }
+    crate::native_v2_review::resource::resource_url(url)
+        .map(|(url, _)| url)
+        .map_err(usage)
 }
 
 struct RunSelectionArgs<'a> {

@@ -10,6 +10,8 @@ use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 
 mod problem;
+mod resource;
+pub use resource::{PreparedResource, ResourceKind, ResourceRequest, SourceComparison};
 mod run_sizes;
 
 pub use run_sizes::{
@@ -29,6 +31,7 @@ use crate::{
 
 pub const TARGET_DISCOVERY_PATH: &str = "/.well-known/zeroshot-native-v2";
 pub const TARGET_RUN_PATH: &str = "/native-v2/run";
+pub const TARGET_RESOURCE_RESOLUTION_PATH: &str = "/native-v2/resources/resolve";
 pub const TARGET_TASK_RESOLUTION_PATH: &str = "/native-v2/tasks/resolve";
 pub const TARGET_SESSION_PATH: &str = "/native-v2/oecp-session";
 pub const TARGET_OECP_PATH: &str = "/native-v2/oecp";
@@ -721,6 +724,8 @@ pub struct TargetGitTransportDiscovery {
 
 pub const ISSUE_DELIVERY_KIND: &str = "openengine.issue-delivery/v1";
 pub const COMMENT_DELIVERY_KIND: &str = "openengine.comment-delivery/v1";
+pub const RESOURCE_DELIVERY_KIND: &str = "openengine.resource-delivery/v1";
+pub const RESOURCE_RESOLUTION_KIND: &str = "openengine.resource-resolution/v1";
 pub const TASK_RESOLUTION_KIND: &str = "openengine.task-resolution/v1";
 
 /// Frozen marker; routes and future capability details belong in separate extensions.
@@ -826,7 +831,11 @@ pub struct TargetDiscoveryExtensions {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub issue_delivery: Option<TargetIssueDeliveryDiscovery>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub resource_delivery: Option<TargetIssueDeliveryDiscovery>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub task_resolution: Option<TargetTaskResolutionDiscovery>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resource_resolution: Option<TargetTaskResolutionDiscovery>,
 }
 
 /// One discovery document for direct Docker targets and OAuth-hosted targets.
@@ -893,8 +902,10 @@ impl TargetDiscoveryExtensions {
             && self.run_workspaces.is_none()
             && self.git_transport.is_none()
             && self.issue_delivery.is_none()
+            && self.resource_delivery.is_none()
             && self.comment_delivery.is_none()
             && self.task_resolution.is_none()
+            && self.resource_resolution.is_none()
     }
 }
 
@@ -949,6 +960,14 @@ impl TargetDiscoveryDocument {
     }
 
     #[must_use]
+    pub fn with_resource_delivery(mut self) -> Self {
+        self.extensions.resource_delivery = Some(TargetIssueDeliveryDiscovery {
+            kind: RESOURCE_DELIVERY_KIND.into(),
+        });
+        self
+    }
+
+    #[must_use]
     pub fn with_issue_delivery(mut self) -> Self {
         self.extensions.issue_delivery = Some(TargetIssueDeliveryDiscovery {
             kind: ISSUE_DELIVERY_KIND.into(),
@@ -960,6 +979,15 @@ impl TargetDiscoveryDocument {
     pub fn with_comment_delivery(mut self) -> Self {
         self.extensions.comment_delivery = Some(TargetCommentDeliveryDiscovery {
             kind: COMMENT_DELIVERY_KIND.to_owned(),
+        });
+        self
+    }
+
+    #[must_use]
+    pub fn with_resource_resolution(mut self) -> Self {
+        self.extensions.resource_resolution = Some(TargetTaskResolutionDiscovery {
+            kind: RESOURCE_RESOLUTION_KIND.into(),
+            resolve: TARGET_RESOURCE_RESOLUTION_PATH.into(),
         });
         self
     }

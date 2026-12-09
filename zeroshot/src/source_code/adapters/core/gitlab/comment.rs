@@ -145,6 +145,7 @@ fn as_comment(note: Note, destination: &SourceCommentDestination) -> SourceComme
         url: format!("{}#note_{}", destination.url, note.id),
         discussion_url: destination.url.clone(),
         author: note.author.id.to_string(),
+        created_at: note.created_at,
         body: note.body,
     }
 }

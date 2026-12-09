@@ -253,6 +253,7 @@ impl SourceCommentAuthority for Forge {
             },
             discussion_url: destination.url.clone(),
             author: "ACTOR_ID".into(),
+            created_at: None,
             // Model the server's storage normalization independently of request preparation.
             body: if destination.provider.id().as_str()
                 == crate::source_code_provider::adapters::core::GITLAB_PROVIDER_ID
@@ -456,7 +457,7 @@ fn prepared_record(
 ) -> PublicationRecord {
     adapter
         .prepare_publication(
-            invocation,
+            CommentEffect::Report(invocation.node.reference.node.as_str()),
             serde_json::from_value(invocation.node.input.clone()).unwrap(),
             "ACTOR_ID".into(),
         )
@@ -657,6 +658,7 @@ fn case_variant_input_accepts_canonical_comment_permalink_without_relaxing_ident
     assert!(is_matching_success_receipt(&value, destination, None));
     for url in [
         "https://github.com/Acme/Other/pull/17#issuecomment-23",
+        "https://github.com/Acme/Project/issues/17#issuecomment-23",
         "https://github.com/Acme/Project/pull/18#issuecomment-23",
         "https://github.com/Acme/Project/pull/17#issuecomment-24",
         "https://github.com/Acme/Project/PULL/17#issuecomment-23",
@@ -1246,7 +1248,7 @@ async fn untrusted_forge_actor_and_confirmed_comment_identity_cannot_grant_a_rec
     ] {
         let error = adapter
             .prepare_publication(
-                &turn,
+                CommentEffect::Report(turn.node.reference.node.as_str()),
                 serde_json::from_value(input.clone()).unwrap(),
                 author,
             )
@@ -1260,7 +1262,7 @@ async fn untrusted_forge_actor_and_confirmed_comment_identity_cannot_grant_a_rec
     }
     let publication = adapter
         .prepare_publication(
-            &turn,
+            CommentEffect::Report(turn.node.reference.node.as_str()),
             serde_json::from_value(input).unwrap(),
             "ACTOR_ID".into(),
         )

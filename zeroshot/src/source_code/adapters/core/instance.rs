@@ -65,7 +65,9 @@ pub(super) fn strip_base_path<'a>(path: &'a str, base: &str) -> Option<&'a str> 
     path.strip_prefix(base)?.strip_prefix('/')
 }
 
-pub(super) fn public_discussion_url(value: &str) -> Option<url::Url> {
+pub(in crate::source_code_provider::adapters) fn public_discussion_url(
+    value: &str,
+) -> Option<url::Url> {
     if value.len() > 2048 || value.chars().any(char::is_control) {
         return None;
     }

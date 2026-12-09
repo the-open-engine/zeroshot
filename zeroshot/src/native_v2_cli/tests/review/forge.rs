@@ -350,6 +350,9 @@ async fn task_only_graph_reads_the_selected_forge_instance() {
         fixture
             .environment
             .insert("FORGEJO_TOKEN".into(), "matched-forge-token".into());
+        fixture
+            .environment
+            .insert("FORGEJO_HOST".into(), base.into());
         if independent_issue {
             fixture
                 .environment
@@ -490,6 +493,7 @@ async fn source_selection_cannot_rebind_issue_credentials() {
             "https://other.example/install",
             "FORGEJO_TOKEN",
         ),
+        ("source.forgejo", "FORGEJO_HOST", "", "FORGEJO_TOKEN"),
     ] {
         let mut fixture = Fixture::new(url, false).await;
         fixture.environment.insert(selector.into(), base.into());
@@ -822,6 +826,87 @@ async fn disjoint_installations_on_one_origin_select_only_the_complete_instance(
                 .to_lowercase()
                 .contains(&format!("authorization: bearer {token}\r\n")),
             "{requests:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn report_only_pull_request_reads_survive_a_deleted_fork() {
+    use openengine_cluster_protocol::{
+        EnvironmentVariableName, FieldName, PayloadType, RecordField, ResourceRequest,
+        StaticConnectionValues,
+    };
+    let base = "https://git.example";
+    for (provider, url, key, body) in [
+        (
+            "source.github",
+            "https://git.example/acme/app/pull/12",
+            "GH_TOKEN",
+            json!({"number":12,"head":{"repo":null}}),
+        ),
+        (
+            "source.gitlab",
+            "https://git.example/acme/app/-/merge_requests/12",
+            "GITLAB_TOKEN",
+            json!({"iid":12,"source_project_id":null}),
+        ),
+        (
+            "source.forgejo",
+            "https://git.example/acme/app/pulls/12",
+            "FORGEJO_TOKEN",
+            json!({"number":12,"head":null}),
+        ),
+    ] {
+        let mut body = body;
+        body["web_url"] = json!(url);
+        body["html_url"] = json!(url);
+        body["title"] = json!("Archived change");
+        body["body"] = json!("Original proposal.");
+        body["description"] = body["body"].clone();
+        let fixture = Fixture::with_body(body).await;
+        let connection = StaticConnectionValues::new(
+            [
+                (key, "checked-token"),
+                ("RESOURCE_PROVIDER", provider),
+                ("RESOURCE_BASE_URL", base),
+            ]
+            .into_iter()
+            .map(|(k, v)| (EnvironmentVariableName::new(k).unwrap(), v.to_owned()))
+            .collect(),
+        )
+        .unwrap();
+        let request = ResourceRequest {
+            submission_key: None,
+            url: url.to_owned(),
+            connection: None,
+            branch: None,
+            revision: None,
+            input: PayloadType::Record {
+                fields: BTreeMap::from([(
+                    FieldName::new("task").unwrap(),
+                    RecordField {
+                        required: true,
+                        value_type: PayloadType::String,
+                    },
+                )]),
+            },
+        };
+        let prepared = crate::native_v2_review::resource::resolve_connection(
+            &request,
+            &connection,
+            &crate::native_v2_review::resource::ResourceNetwork::from_snapshot(
+                &fixture.environment,
+            ),
+        )
+        .await
+        .unwrap();
+        let task = prepared.initial_input["task"].as_str().unwrap();
+        assert!(task.contains("Archived change") && task.contains("Original proposal."));
+        assert!(prepared.source.is_none());
+        assert_eq!(
+            fixture.requests.lock().unwrap().len(),
+            2,
+            "one CONNECT and one PR read"
         );
     }
 }

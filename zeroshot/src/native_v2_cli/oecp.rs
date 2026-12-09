@@ -166,6 +166,17 @@ where
             .await
     }
 
+    async fn resolve_resource(
+        &self,
+        target: Option<&str>,
+        request: openengine_cluster_protocol::ResourceRequest,
+        runtime: &openengine_cluster_protocol::RuntimePlan,
+    ) -> Result<Option<openengine_cluster_protocol::PreparedResource>, NativeV2CliError> {
+        self.connector
+            .resolve_resource(require_named_target(target)?, request, runtime)
+            .await
+    }
+
     async fn resolve_review(
         &self,
         target: Option<&str>,

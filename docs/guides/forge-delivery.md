@@ -4,18 +4,16 @@ description: 'Set up GitHub, GitLab, Azure DevOps and Forgejo delivery with nati
 
 # Forge delivery
 
-GitHub, GitLab and Azure DevOps Services use the same delivery nodes for PR/MR creation, merging,
-and issue or review comments. Self-hosted Forgejo uses them for pull request creation, required
-checks and merging, and issue nodes; see [Forgejo](#forgejo).
-Azure Boards work items serve as issues for Azure Repos.
+GitHub, GitLab, Forgejo and Azure Repos use the same delivery nodes for pull requests, merge checks and conversation comments. Issue nodes also work with Azure Boards work items, Jira Cloud projects and Linear teams.
 
-| Service                                     | Minimum version | API credential       |
-| ------------------------------------------- | --------------- | -------------------- |
-| GitHub.com / Enterprise Cloud (`*.ghe.com`) | Hosted service  | `GH_TOKEN`           |
-| GitHub Enterprise Server                    | 3.22.2          | `GH_TOKEN`           |
-| GitLab.com / self-managed GitLab            | 19.5.1          | `GITLAB_TOKEN`       |
-| Azure DevOps Services                       | Hosted service  | `AZURE_DEVOPS_TOKEN` |
-| Self-hosted Forgejo                         | 16.0.0          | `FORGEJO_TOKEN`      |
+| Service                                     | Minimum version   | API credential       |
+| ------------------------------------------- | ----------------- | -------------------- |
+| GitHub.com / Enterprise Cloud (`*.ghe.com`) | Hosted service    | `GH_TOKEN`           |
+| GitHub Enterprise Server                    | 3.22.2            | `GH_TOKEN`           |
+| GitLab.com / self-managed GitLab            | 19.5.1            | `GITLAB_TOKEN`       |
+| Azure DevOps Services                       | Hosted service    | `AZURE_DEVOPS_TOKEN` |
+| Azure DevOps Server                         | 2022.1 (REST 7.1) | `AZURE_DEVOPS_TOKEN` |
+| Self-hosted Forgejo                         | 16.0.0            | `FORGEJO_TOKEN`      |
 
 Instances must be reachable over HTTPS with certificate verification enabled. Local delivery honors
 the invoking shell's `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY`, their lower-case forms,
@@ -28,8 +26,8 @@ directory before a delivery worktree is created.
 
 Older or unidentifiable servers fail version checks. Use a web base without a trailing slash,
 including any GitLab or Forgejo installation prefix (such as `https://gitlab.example/install`).
-GitHub Git and conversation-comment delivery use a root web URL. Issue nodes also support Enterprise
-installation prefixes.
+Use the root web URL for GitHub.com and GitHub Enterprise Cloud. For Enterprise Server, specify the
+full installation URL, including a path prefix when the instance uses one.
 
 ## Local setup
 
@@ -114,7 +112,7 @@ zeroshot run --title "Example change" --input task.json \
 Use `source.github` for GitHub. The paired flags select the current remote's forge; they do not change
 the remote. Supply them for GitLab installation prefixes.
 
-## Azure DevOps Services
+## Azure DevOps
 
 Sign in with `az login` to use your Microsoft Entra account for local delivery. Zeroshot requests
 an access token for Azure DevOps at admission. For runs that may outlive that token, use a
@@ -131,6 +129,8 @@ automatically. The named-target identity uses `source.azure-devops`, `baseUrl` o
 `https://dev.azure.com/ORG` and `repository` of `PROJECT/REPO`. Spaces in project and repository
 names are URL-encoded in links and plain text in the repository ID.
 
+Azure DevOps Server uses the HTTPS collection URL, including the virtual directory, such as `https://devops.example/tfs/DefaultCollection`. Select `source.azure-devops` and that full base URL, and bind a Server PAT to the collection. Install its CA on the executor when the certificate uses a private CA.
+
 Azure Repos checks the active pull request and its target branch policies before completing it.
 Build validation verifies the build definition, repository and temporary merge commit. Required
 external statuses must identify the current PR iteration. A status published only on the PR,
@@ -146,7 +146,10 @@ Automated review feedback uses the author's Azure identity, license and effectiv
 permission on the target repository. The delivery credential needs access to identities, member
 entitlements and repository permissions to verify other authors. Azure serves identity and
 entitlement reads at `vssps.dev.azure.com` and `vsaex.dev.azure.com` under the same organization.
-Threads whose participants cannot be verified require a maintainer.
+On Server 2022.1, the collection can verify the authenticated actor’s **Contribute** permission.
+Server manages other users’ access levels separately and lacks the Services entitlement endpoint.
+Their feedback remains available in the discussion and requires a maintainer to authorize repairs.
+[Server access levels](https://learn.microsoft.com/en-us/azure/devops/organizations/security/change-access-levels?view=azure-devops-server)
 
 ## Docker and Platform
 
@@ -190,10 +193,7 @@ connection fields their own bindings declare.
 
 ## Scope and limits
 
-Change graphs accept [issue input](issue-trackers.md) from every supported forge, Jira Cloud and
-Linear, independently of the repository receiving the change. GitHub.com-only features include
-`--task-from` review input, Platform repository browsing and App/OAuth setup, inbound commands, and
-hosted [stacks](stacks.md). For GitHub Enterprise, GitLab or Azure DevOps comments, supply the graph input directly.
+`--task-from` accepts issue and PR URLs on the supported forges, plus Jira Cloud and Linear issue URLs. The graph's declared fields select the task text, review context and optional comparison. A read connection, Git checkout and publication node can use three different installations. [Resource inputs and credentials](issue-trackers.md)
 
 Before first publication, GitHub delivery reads merge-queue policy for the exact repository and
 configured target branch. A confirmed queue owns integration with newer target commits, so delivery
@@ -380,8 +380,7 @@ authority, use the `SSL_CERT_FILE` setting described above.
 
 The token is `FORGEJO_TOKEN` from the delivery connection: the default `forgejo` connection or the
 connection the delivery node declares, as shown for GitLab above. A self-hosted instance has no
-native login, so Git delivery reads no ambient token and starts no CLI for it. Issue-input reads
-use the separate [host-bound environment setup](issue-trackers.md#credentials). The scopes are
+native login. To supply an environment token, set `FORGEJO_HOST` to the exact installation URL and `FORGEJO_TOKEN` to its token. See [read credentials](issue-trackers.md#read-credentials). The scopes are
 `read:user` and `write:repository`, and the token's user needs push access. `check_access` refuses a
 read-only token before agents start.
 
@@ -415,7 +414,7 @@ waits.
 ## Issue nodes
 
 `builtin.issue-delivery.write@1` is a trusted verifier that files issues and updates existing
-issues on the run's source forge. It uses no agent or model. Bind it with:
+issues in authorized repositories, projects and teams. It uses no agent or model. Bind it with:
 
 ```json
 {
@@ -426,7 +425,27 @@ issues on the run's source forge. It uses no agent or model. Bind it with:
 }
 ```
 
-`destinations` defaults to the source repository; an explicit empty list permits no destination.
+For a source-independent write, select one named connection per node. For example, the following binding authorizes Jira writes in the `PAY` project. Set the named fields in the connection and keep the token out of the graph.
+
+```json
+{
+  "kind": "issue_delivery",
+  "destinations": ["https://acme.atlassian.net/projects/PAY"],
+  "connections": {
+    "roadmap": [
+      "RESOURCE_PROVIDER",
+      "RESOURCE_BASE_URL",
+      "JIRA_EMAIL",
+      "JIRA_API_TOKEN",
+      "JIRA_CLOUD_ID"
+    ]
+  }
+}
+```
+
+`RESOURCE_PROVIDER` is `tracker.jira` here. Use `tracker.linear` with `LINEAR_API_KEY` and a `https://linear.app/WORKSPACE/team/TEAM` destination for Linear. A named forge connection uses its `source.*` provider and API token. Declare `RESOURCE_WEB_URL` on the same connection when accepting a verified alias. Nodes using named resource credentials require explicit destinations. One graph can bind separate nodes to different installations. [Connection fields](issue-trackers.md#read-credentials)
+
+With a source-bound forge connection, `destinations` defaults to the source repository. An explicit empty list grants zero destinations.
 For Azure Boards, the default destination is the source repository's **project**. To allow another
 project in the same organization, list its project URL, for example `https://dev.azure.com/acme/Roadmap`.
 A project destination permits writes to work items throughout that project, including items used by
@@ -468,15 +487,14 @@ The input has one field, `issues`, normally bound from upstream structured outpu
 }
 ```
 
-A repository URL requires `title`, and accepts `body`, `labels` and `comments`. An issue URL
-accepts only `labels`, `removeLabels`, `comments` and `close`. Existing titles and bodies cannot
-be edited. Optional `null` values mean absent. Unknown fields and a label in both label lists
+A container URL requires `title` and accepts `body`, `labels` and `comments`. An issue URL accepts `title`, `body`, `labels`, `removeLabels`, `comments` and `close`. Supply only the fields you want to change. Optional `null` values mean absent. Unknown fields and a label in both label lists
 are refused. GitHub and Forgejo issue paths are `/owner/repo/issues/NUMBER`; GitLab uses
-`/group/subgroup/project/-/issues/IID`. Query strings and fragments are dropped. Pull request
-and merge request URL forms are refused. Self-hosted source base URLs may include an installation
-prefix, including GitHub Enterprise; destinations include that same prefix.
-**On GitHub and Forgejo, an issue URL whose number
-belongs to a pull request acts on that pull request.**
+`/group/subgroup/project/-/issues/IID`. Query strings and fragments are dropped. A named forge
+connection with an explicit repository destination also accepts native pull request or merge request
+URLs for entries containing only `comments`. Each comment uses the standalone publisher's identity
+and recovery checks. Self-hosted destinations include the installation prefix.
+On GitHub and Forgejo, the node checks the issue number and resource type before modifying
+an existing issue. An issue URL that identifies a pull request fails that entry.
 
 The node checks the entire list before the first write. Every local refusal identifies its entry
 and writes nothing. `maxIssues` defaults to 10 and permits 1–1,000 entries per execution. Each of
@@ -488,6 +506,8 @@ Use `https://dev.azure.com/ORG/PROJECT/_workitems/edit/NUMBER` for updates. Labe
 `System.Tags`. Closing selects a state in the work item type's `Completed` category. The node
 checks the work item's project and revision before changing it.
 
+Jira can select a project issue type through `JIRA_ISSUE_TYPE`. Pass required create and transition fields as JSON objects keyed by Jira field IDs via `JIRA_CREATE_FIELDS` and `JIRA_TRANSITION_FIELDS`. Use `JIRA_DONE_TRANSITION` or `LINEAR_DONE_STATE` to select a specific completed outcome when the destination offers several. Linear labels belong to its workspace or team.
+
 New issues are created with their labels, then comments are posted in order. Existing issues add
 labels, remove labels, post comments in order, then close last. An entry stops at its first failure.
 Removing a label the issue does not carry and closing an already closed issue succeed. Labels
@@ -495,24 +515,29 @@ are tried without creating label definitions or checking permissions beforehand.
 unknown labels as part of its issue API operation. Forgejo needs label IDs, so the node reads and
 caches each repository's label catalogue per execution; an unknown added label fails that entry
 before filing. In a live GitHub test, creating an issue with an unknown label under a token with
-repository write access also created that label. GitHub may silently drop labels the token cannot
-set; that is accepted. The node never calls a label-definition mutation endpoint itself.
+repository write access also created that label. The node reads back GitHub labels after a requested change. If GitHub silently
+drops one, the entry fails and reports its name. A continuation can repair the labels on the
+recorded issue. The node never calls a label-definition mutation endpoint itself.
 
 Not-found, gone, locked and validation refusals fail that entry and allow later entries to run.
 Long forge reasons may be abbreviated in diagnostics; this does not stop later entries.
 Every failed entry and its forge reason are recorded separately in the run log. The final error
 carries a bounded summary and points to those logs, which also list issue URLs written, including
 partial entries. Authentication rejection, rate limits, server errors and network failures stop the list.
-Continuing the run sends what remains. There is no automatic mutation retry.
+A definitive refusal leaves the write available on continuation. The node reserves each issue creation
+and comment in durable lineage storage before submitting it. If execution loses the response, Jira
+Cloud checks the operation property, creator and content in the bound project or issue. Linear checks
+the caller-assigned UUID, creator, content and destination. A later continuation can recover a Jira
+issue after it appears in project search. On other forges an ambiguous issue creation or managed issue
+comment stops with `delivery_unconfirmed`. Verify the issue or comment at the reported destination.
+Continuing that attempted write preserves the reservation and does not send a duplicate.
 
-Confirmed issue creations and comments are recorded outside workspace rollback, per run lineage
-and logical node, across loops, mapped items and continuations. Creation identity is destination,
-title and body. Comment identity is issue, text and occurrence among identical comments in its entry.
-Repeating a created issue with extra comments sends only the new comments. Label changes and close
-are sent again. If execution stops after a write but before its record is durable, the next execution
-sends that write again: one duplicate per interruption is possible. There is no attempted state,
-hidden text marker or forge search. All issue-node writes in a run are serial; GitHub content creation
-is paced. GitLab quick-action lines in descriptions and comments are escaped so text stays literal.
+Issue creation identity includes the logical node, destination, title and body. Comment identity
+includes the node, issue, text and occurrence among identical comments in the entry. Repeating a
+created issue with extra comments sends only the new comments. Edit, label and close operations run
+again. A confirmed URL survives workspace rollback, loops, mapped items and continuations. Issue
+nodes serialize writes in a run and pace GitHub content creation. GitLab quick-action lines in
+descriptions and comments are escaped so the text stays literal.
 
 Output is exactly `{"issues":[{"url":"https://github.com/acme/roadmap/issues/123"}]}`: one issue
 web URL per input entry, in order. It contains no comment URLs. The schemas are exposed as

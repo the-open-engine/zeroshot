@@ -958,6 +958,21 @@ fn receipt_matches_admission(admitted: &AdmittedRun, output: &Value) -> bool {
             .and_then(|source| crate::native_v2_delivery::source_target(source, mode).ok())
             .is_some_and(|target| is_matching_success_receipt(output, mode, &target));
     }
+    if crate::native_v2_admission::named_comment(&admitted.runtime).unwrap_or(false) {
+        return crate::native_v2_admission::comment_target(
+            &admitted.graph.root,
+            &admitted.initial_input,
+        )
+        .ok()
+        .flatten()
+        .is_some_and(|target| {
+            crate::native_v2_comment_delivery::matches_named_receipt(
+                output,
+                target.url,
+                admitted.source.as_ref().map(|s| s.revision.as_str()),
+            )
+        });
+    }
     let Ok(Some(comment)) = crate::native_v2_admission::admitted_comment_input(admitted) else {
         return false;
     };

@@ -381,19 +381,27 @@ fn build_client(builder: ClientBuilder) -> Result<Client, SourceDeliveryError> {
 
 pub(crate) fn api_urls(base: &SourceForgeBaseUrl) -> Result<(Url, Url), SourceDeliveryError> {
     let mut rest = Url::parse(base.as_str()).map_err(|_| SourceDeliveryError::Rejected)?;
-    if rest.scheme() != "https" || !bare_root(&rest) {
+    if rest.scheme() != "https" {
         return Err(SourceDeliveryError::identity(
-            "GitHub requires a root HTTPS instance URL",
+            "GitHub requires an HTTPS instance URL",
         ));
     }
     let host = rest.host_str().ok_or(SourceDeliveryError::Rejected)?;
     let graphql = if host == "github.com" || host.ends_with(".ghe.com") {
+        if !bare_root(&rest) {
+            return Err(SourceDeliveryError::identity(
+                "GitHub Cloud requires its root instance URL",
+            ));
+        }
         let api_host = format!("api.{host}");
         rest.set_host(Some(&api_host))
             .map_err(|_| SourceDeliveryError::Rejected)?;
         rest.join("graphql")
     } else {
-        rest.set_path("/api/v3/");
+        rest.path_segments_mut()
+            .map_err(|_| SourceDeliveryError::Rejected)?
+            .pop_if_empty()
+            .extend(["api", "v3", ""]);
         rest.join("../graphql")
     }
     .map_err(|_| SourceDeliveryError::Rejected)?;

@@ -55,3 +55,10 @@ the [Zeroshot release archive](https://github.com/the-open-engine/zeroshot/relea
 your platform into `target/debug/` (or `$CARGO_TARGET_DIR/debug/`) and give it execute permission.
 Run the [native workspace checks](../CONTRIBUTING.md#validation) on Linux or macOS. Windows has
 no supported local test runner. UI service changes also need the [feature-enabled checks](../ui/README.md#verification).
+
+## Resource resolution
+
+Resolve `--task-from` through the [shared resource projection](src/native_v2_review/resource.rs).
+Select the connection by installation, freeze the PR comparison in the source and authorize each
+write at its destination. Local, direct and embedded targets use the same graph fields and adapters.
+[Supported inputs and connection fields](../docs/guides/issue-trackers.md)

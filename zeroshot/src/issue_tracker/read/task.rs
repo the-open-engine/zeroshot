@@ -12,8 +12,11 @@ pub(super) struct Linked {
     pub(super) title: String,
 }
 
+#[derive(serde::Serialize)]
 pub(super) struct Comment {
+    pub(super) id: String,
     pub(super) author: String,
+    #[serde(rename = "createdAt")]
     pub(super) created: String,
     pub(super) body: String,
 }
@@ -70,19 +73,36 @@ pub(crate) fn issue_task(
         unread: None,
         authority_note: None,
     })
+    .map(|prepared| prepared.text)
 }
 
-pub(super) fn render(issue: IssueText) -> Result<String, IssueReadError> {
-    if issue.title.trim().is_empty()
-        || issue.title.len() > MAX_TITLE_BYTES
-        || issue.body.len() > MAX_BODY_BYTES
-    {
-        return Err(IssueReadError::new(format!(
-            "{} issue {} has an empty title, a title over 4 KiB or a description over 256 KiB",
-            issue.tracker.name(),
-            issue.key
-        )));
+fn validate_text(title: &str, body: &str) -> Result<(), IssueReadError> {
+    if title.trim().is_empty() || title.len() > MAX_TITLE_BYTES || body.len() > MAX_BODY_BYTES {
+        return Err(IssueReadError::new(
+            "resource has an empty title, a title over 4 KiB or a description over 256 KiB",
+        ));
     }
+    Ok(())
+}
+
+pub(crate) fn pull_request_task(
+    title: &str,
+    body: &str,
+    url: &str,
+) -> Result<String, IssueReadError> {
+    validate_text(title, body)?;
+    let text = format!(
+        "Review pull request {url}. The title and description below are quoted from the forge.\n\n# {}\n\n{body}",
+        one_line(title)
+    );
+    if encoded(&text) > MAX_TASK_JSON_BYTES {
+        return Err(IssueReadError::new("pull request task exceeds 512 KiB"));
+    }
+    Ok(text)
+}
+
+pub(super) fn render(issue: IssueText) -> Result<super::IssueTask, IssueReadError> {
+    validate_text(&issue.title, &issue.body)?;
     let mut text = header(&issue);
     let footer = format!("\nIssue: {}\n", issue.url);
     let fixed = encoded(&text)
@@ -118,7 +138,18 @@ pub(super) fn render(issue: IssueText) -> Result<String, IssueReadError> {
     }
     text.push_str(&notes(&issue, cut));
     text.push_str(&footer);
-    Ok(text)
+    let discussion = serde_json::json!({
+        "comments": issue.comments.iter().take(kept.len()).rev().collect::<Vec<_>>(),
+        "order":"oldest_first", "omitted": cut > 0 || issue.unauthorized > 0 || issue.unchecked > 0 || issue.unread.is_some() || issue.authority_note.is_some(),
+    });
+    Ok(super::IssueTask {
+        discussion,
+        url: issue.url,
+        title: issue.title,
+        body: issue.body,
+        text,
+        warnings: issue.authority_note.into_iter().collect(),
+    })
 }
 
 fn header(issue: &IssueText) -> String {

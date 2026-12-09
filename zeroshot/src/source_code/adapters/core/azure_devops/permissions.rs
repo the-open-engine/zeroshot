@@ -17,6 +17,15 @@ pub(super) async fn can_contribute(
     cred: SourceDeliveryCredential<'_>,
 ) -> Result<bool, SourceDeliveryError> {
     let (author, caller) = subject;
+    if !super::urls::is_org(api.organization()) {
+        // Server exposes permissions and license assignments separately. The current authenticated
+        // actor can be checked directly; Services' per-user entitlement API is unavailable here.
+        return if author == caller && valid_actor(caller) {
+            caller_contribute(api, repo, cred).await
+        } else {
+            Ok(false)
+        };
+    }
     match effective_permission(api, repo, author, cred).await {
         Err(error) if error.api_status() == Some(403) && author == caller => {
             caller_contribute(api, repo, cred).await

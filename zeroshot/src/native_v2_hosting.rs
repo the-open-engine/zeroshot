@@ -271,6 +271,43 @@ impl TargetControllerFactory for ProductionTargetControllerFactory {
         true
     }
 
+    fn supports_resource_delivery(&self) -> bool {
+        true
+    }
+
+    fn supports_resource_resolution(
+        &self,
+        authentication: openengine_cluster_protocol::TargetAuthentication,
+    ) -> bool {
+        !matches!(
+            authentication,
+            openengine_cluster_protocol::TargetAuthentication::HostedOauth
+        )
+    }
+
+    async fn resolve_resource(
+        &self,
+        identity: &openengine_cluster_server::identity::ConnectionIdentity,
+        request: openengine_cluster_protocol::ResourceRequest,
+    ) -> Result<openengine_cluster_protocol::PreparedResource, TargetAuthorityError> {
+        let key = request.connection.as_ref().ok_or_else(|| {
+            TargetAuthorityError::invalid("select a target read connection with --task-connection")
+        })?;
+        let values = crate::native_v2_cli::local::connections::read_named(
+            &self.config.storage_root.join("resource-connections"),
+            key,
+        )
+        .map_err(|_| TargetAuthorityError::invalid("resource connection is unavailable"))?;
+        crate::native_v2_cli::snapshot::resolve_named(
+            &self.config.storage_root,
+            (identity.tenant().as_str(), identity.principal().as_str()),
+            &request,
+            (&values, &self.config.forge_network),
+        )
+        .await
+        .map_err(|e| TargetAuthorityError::invalid(e.to_string()))
+    }
+
     fn supports_task_resolution(
         &self,
         authentication: openengine_cluster_protocol::TargetAuthentication,

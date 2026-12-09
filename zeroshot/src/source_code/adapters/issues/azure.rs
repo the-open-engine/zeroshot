@@ -119,7 +119,7 @@ pub(crate) async fn create(
         })?;
     let mut fields = vec![field("System.Title", json!(entry.title))];
     if let Some(body) = &entry.body {
-        fields.extend(markdown("System.Description", body));
+        fields.extend(text_field(api, "System.Description", body));
     }
     if let Some(tags) = &entry.labels
         && !tags.is_empty()
@@ -157,7 +157,9 @@ fn entity(value: &str) -> Option<char> {
 }
 pub(crate) fn decode_text(raw: &str) -> String {
     let mut text = String::with_capacity(raw.len());
-    let mut rest = raw;
+    // Explicit line breaks in Server HTML. Decode before entities so literal `<br>` survives.
+    let html = raw.replace("<br>", "\n");
+    let mut rest = html.as_str();
     while let Some((prefix, tail)) = rest.split_once('&') {
         text.push_str(prefix);
         let decoded = tail
@@ -176,19 +178,25 @@ pub(crate) fn decode_text(raw: &str) -> String {
     text.push_str(rest);
     text
 }
-fn markdown(name: &str, text: &str) -> [Value; 2] {
+fn text_field(api: &Api, name: &str, text: &str) -> Vec<Value> {
     // Work item update sanitizes HTML even in Markdown mode, including angle brackets inside code.
     let text = text
         .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;");
-    [
-        json!({"op":"add","path":format!("/multilineFieldsFormat/{name}"),"value":"Markdown"}),
-        field(name, json!(text)),
-    ]
+    if urls::is_org(api.organization()) {
+        vec![
+            json!({"op":"add","path":format!("/multilineFieldsFormat/{name}"),"value":"Markdown"}),
+            field(name, json!(text)),
+        ]
+    } else {
+        // Server 2022.1 accepts HTML only and refuses the Services format operation.
+        vec![field(name, json!(text.replace('\n', "<br>")))]
+    }
 }
 
 pub(crate) enum Change<'a> {
+    Edit(&'a IssueEntry),
     Tags(&'a IssueEntry),
     Close,
 }
@@ -215,7 +223,7 @@ pub(crate) async fn append_comment(
     text: &str,
     cred: SourceDeliveryCredential<'_>,
 ) -> Result<u64, SourceDeliveryError> {
-    let updated = patch(api, item, markdown("System.History", text).into(), cred).await?;
+    let updated = patch(api, item, text_field(api, "System.History", text), cred).await?;
     updated["commentVersionRef"]["commentId"]
         .as_u64()
         .filter(|id| *id > 0)
@@ -259,6 +267,21 @@ impl Change<'_> {
     ) -> Result<Vec<Value>, SourceDeliveryError> {
         let fields = &item["fields"];
         let updates = match self {
+            Change::Edit(entry) => {
+                let mut edits = Vec::new();
+                if let Some(title) = &entry.title
+                    && fields["System.Title"].as_str() != Some(title)
+                {
+                    edits.push(field("System.Title", json!(title)));
+                }
+                if let Some(body) = &entry.body
+                    && decode_text(fields["System.Description"].as_str().unwrap_or_default())
+                        != *body
+                {
+                    edits.extend(text_field(api, "System.Description", body));
+                }
+                edits
+            }
             Change::Tags(entry) => {
                 let existing = fields["System.Tags"].as_str().unwrap_or_default();
                 let tags = updated_tags(existing, entry);
@@ -382,3 +405,7 @@ fn linked_issue(
     }
     Some((d.discussion_id.parse().ok()?, Some(d.repository)))
 }
+
+#[cfg(test)]
+#[path = "azure_tests.rs"]
+mod tests;

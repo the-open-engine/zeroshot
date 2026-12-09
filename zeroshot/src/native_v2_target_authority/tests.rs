@@ -342,6 +342,7 @@ fn request() -> TargetRunRequest {
                 BTreeMap::new(),
             ),
             source: Some(ResolvedSource {
+                comparison: None,
                 repository: SourceRepositoryId::new("owner/repo").assert_value(),
                 branch: SourceBranchId::new("main").assert_value(),
                 revision: SourceRevisionId::new("0123456789abcdef0123456789abcdef01234567")

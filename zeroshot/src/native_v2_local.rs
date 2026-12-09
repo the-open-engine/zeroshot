@@ -582,6 +582,7 @@ fn build_local_candidate_config(
         delivery_run_id: &delivery_run_id,
         storage,
         runtime_home: &runtime_home,
+        network: native_environment,
     })?;
     let config = NativeV2CandidateConfig {
         active_memory,
@@ -784,15 +785,17 @@ pub(crate) fn check_delivery_executables(
     native_environment: &BTreeMap<String, String>,
     working_directory: &Path,
 ) -> Result<(), LocalCompositionError> {
-    crate::native_v2_admission::resolve_comment_input_at(
-        &submission.graph.root,
-        &submission.initial_input,
-        submission
-            .source
-            .as_ref()
-            .and_then(|source| source.remote.as_ref())
-            .and_then(|remote| remote.forge.as_ref()),
-    )?;
+    if !crate::native_v2_admission::named_comment(&submission.runtime)? {
+        crate::native_v2_admission::resolve_comment_input_at(
+            &submission.graph.root,
+            &submission.initial_input,
+            submission
+                .source
+                .as_ref()
+                .and_then(|source| source.remote.as_ref())
+                .and_then(|remote| remote.forge.as_ref()),
+        )?;
+    }
     let required = crate::native_v2_admission::delivery_capabilities(&submission.graph.root);
     match &submission.source {
         Some(_) if !required.is_empty() => {
@@ -838,6 +841,7 @@ struct LocalCommentRequest<'a> {
     delivery_run_id: &'a RunId,
     storage: &'a Path,
     runtime_home: &'a Path,
+    network: &'a BTreeMap<String, String>,
 }
 
 fn local_comment_delivery(
@@ -848,17 +852,21 @@ fn local_comment_delivery(
         delivery_run_id,
         storage,
         runtime_home,
+        network,
     } = request;
     use crate::native_v2_comment_delivery::{
         LocalCommentPublicationStore, NativeV2CommentDeliveryConfig,
     };
-    use crate::source_code_provider::adapters::core::{GhCliAuthorityConfig, comment_authority_for};
-    let Some(input) = crate::native_v2_admission::admitted_comment_input(admitted)? else {
+    use crate::source_code_provider::adapters::core::GhCliAuthorityConfig;
+    let Some(input) =
+        crate::native_v2_admission::comment_target(&admitted.graph.root, &admitted.initial_input)?
+    else {
         return Ok(None);
     };
     let config = GhCliAuthorityConfig::hosted(runtime_home.to_owned());
-    let authority = comment_authority_for(config, &input.destination)
-        .map_err(|_| LocalCompositionError::ResolvedSource)?;
+    let authority =
+        crate::native_v2_comment_delivery::CommentAuthority::select(config, network, admitted)
+            .map_err(|_| LocalCompositionError::ResolvedSource)?;
     let state = storage
         .parent()
         .and_then(Path::parent)
@@ -868,7 +876,7 @@ fn local_comment_delivery(
     Ok(Some(NativeV2CandidateCommentDelivery {
         config: NativeV2CommentDeliveryConfig {
             delivery_run_id: delivery_run_id.clone(),
-            expected_url: input.url,
+            expected_url: input.url.to_owned(),
             expected_review_scope: input.review_scope,
             source_revision: admitted
                 .source
@@ -887,11 +895,8 @@ fn local_issue_delivery(
     lineage: &RunId,
     storage: &Path,
     environment: &BTreeMap<String, String>,
-) -> Result<Option<Arc<crate::native_v2_issue_delivery::IssueDeliveryAdapter>>, LocalCompositionError>
-{
-    use crate::native_v2_issue_delivery::{
-        has_issues, IssueDeliveryAdapter, LocalIssuePublicationStore,
-    };
+) -> Result<Option<Arc<crate::native_v2_issue_delivery::IssueDriver>>, LocalCompositionError> {
+    use crate::native_v2_issue_delivery::{has_issues, IssueDriver, LocalIssuePublicationStore};
     if !has_issues(admitted) {
         return Ok(None);
     }
@@ -901,13 +906,13 @@ fn local_issue_delivery(
         .ok_or(LocalCompositionError::Storage)?
         .join("issue-publications")
         .join(lineage.as_str());
-    let adapter = IssueDeliveryAdapter::new(
+    let adapter = IssueDriver::new(
         admitted,
         Arc::new(LocalIssuePublicationStore::new(root)),
         crate::source_code_provider::adapters::core::network::ForgeNetwork::from_snapshot(
             environment,
         ),
-    )
-    .map_err(|_| LocalCompositionError::ResolvedSource)?;
+        lineage,
+    );
     Ok(Some(Arc::new(adapter)))
 }

@@ -5,15 +5,16 @@ use std::time::Duration;
 use reqwest::header::HeaderMap;
 
 use super::{IssueRef, IssueTracker};
+use crate::source_code_provider::adapters::core::network::ForgeNetwork;
 use crate::http_body::{BodyFailure, bounded_body};
 
-mod adf;
-mod jira;
-mod linear;
+pub(super) mod adf;
+pub(super) mod jira;
+pub(super) mod linear;
 mod task;
 
 pub use task::github_task;
-pub(crate) use task::issue_task;
+pub(crate) use task::pull_request_task;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
@@ -25,7 +26,10 @@ const MAX_COMMENT_PAGES: usize = 10;
 pub struct IssueTask {
     /// Moved issues report their current key, so this can differ from the URL that was read.
     pub url: String,
+    pub title: String,
+    pub body: String,
     pub text: String,
+    pub discussion: serde_json::Value,
     /// Shown to the person starting the run; the task text records the same facts.
     pub warnings: Vec<String>,
 }
@@ -45,7 +49,42 @@ pub async fn read_task(
     issue: &IssueRef,
     environment: &dyn Fn(&str) -> Option<OsString>,
 ) -> Result<IssueTask, IssueReadError> {
-    let http = client()?;
+    let network = crate::source_code_provider::adapters::core::network::NETWORK_FIELDS
+        .iter()
+        .filter_map(|field| environment(field).map(|v| ((*field).to_owned(), v)))
+        .map(|(key, value)| {
+            value
+                .into_string()
+                .map(|v| (key, v))
+                .map_err(|_| IssueReadError::new("tracker network settings require UTF-8"))
+        })
+        .collect::<Result<_, _>>()?;
+    read_task_with_network(
+        issue,
+        &|name| environment(name),
+        &ForgeNetwork::from_snapshot(&network),
+    )
+    .await
+}
+
+pub(crate) async fn read_task_with_network(
+    issue: &IssueRef,
+    environment: &(impl Fn(&str) -> Option<OsString> + ?Sized),
+    network: &ForgeNetwork,
+) -> Result<IssueTask, IssueReadError> {
+    let http = network
+        .client(http_builder())
+        .map_err(|_| IssueReadError::new("tracker network configuration is unavailable"))?
+        .build()
+        .map_err(|_| IssueReadError::new("HTTP client is unavailable"))?;
+    read_task_using(http, issue, &|name| environment(name)).await
+}
+
+async fn read_task_using(
+    http: reqwest::Client,
+    issue: &IssueRef,
+    environment: &impl Fn(&str) -> Option<OsString>,
+) -> Result<IssueTask, IssueReadError> {
     match issue.tracker {
         IssueTracker::Linear => {
             let key = required(environment, "LINEAR_API_KEY")?;
@@ -107,14 +146,17 @@ fn rate_limited(tracker: &str, retry_seconds: Option<u64>) -> IssueReadError {
 }
 
 /// One bounded response: status, headers and a body of at most `MAX_RESPONSE_BYTES`.
-struct Reply {
-    status: u16,
+pub(super) struct Reply {
+    pub(super) status: u16,
     headers: HeaderMap,
     body: Vec<u8>,
 }
 
 impl Reply {
-    fn json<T: serde::de::DeserializeOwned>(&self, what: &str) -> Result<T, IssueReadError> {
+    pub(super) fn json<T: serde::de::DeserializeOwned>(
+        &self,
+        what: &str,
+    ) -> Result<T, IssueReadError> {
         serde_json::from_slice(&self.body)
             .map_err(|_| IssueReadError::new(format!("{what} returned an unexpected response")))
     }
@@ -130,16 +172,24 @@ impl Reply {
     }
 }
 
-fn client() -> Result<reqwest::Client, IssueReadError> {
+pub(super) fn http_builder() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .timeout(TIMEOUT)
         .redirect(reqwest::redirect::Policy::none())
         .user_agent(concat!("zeroshot/", env!("CARGO_PKG_VERSION")))
+}
+
+#[cfg(test)]
+fn client() -> Result<reqwest::Client, IssueReadError> {
+    http_builder()
         .build()
         .map_err(|_| IssueReadError::new("HTTP client is unavailable"))
 }
 
-async fn send(request: reqwest::RequestBuilder, what: &str) -> Result<Reply, IssueReadError> {
+pub(super) async fn send(
+    request: reqwest::RequestBuilder,
+    what: &str,
+) -> Result<Reply, IssueReadError> {
     let response = request
         .send()
         .await

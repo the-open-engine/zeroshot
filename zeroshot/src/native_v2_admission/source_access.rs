@@ -79,6 +79,15 @@ pub fn delivery_credential_destinations(
 ) -> Result<Destinations, NativeV2AdmissionError> {
     let mut destinations: Destinations = BTreeMap::new();
     for binding in submission.runtime.nodes().values() {
+        // Named resource connections supply and check their own installation. Forge defaults
+        // belong only to source-backed delivery and the legacy comment URL binding.
+        if matches!(
+            binding,
+            NodeRuntimeBinding::IssueDelivery { .. } | NodeRuntimeBinding::CommentDelivery { .. }
+        ) && crate::native_v2_issue_delivery::access::named(binding).map_err(invalid)?
+        {
+            continue;
+        }
         let Some(destination) = binding_destination(submission, binding)? else {
             continue;
         };

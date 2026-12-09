@@ -3,6 +3,28 @@ use openengine_cluster_testkit::assertions::AssertValue;
 use serde_json::json;
 
 #[test]
+fn shared_issue_endpoints_require_the_requested_discussion_kind_and_number() {
+    for (url, is_pull) in [
+        ("https://github.com/org/repo/issues/17", false),
+        ("https://github.com/org/repo/pull/17", true),
+    ] {
+        let destination = github::comment_destination(url).assert_value();
+        for (wire, valid) in [
+            (json!({"number":17}), !is_pull),
+            (json!({"number":17,"pull_request":{}}), is_pull),
+            (json!({"number":17,"pull_request":false}), false),
+            (json!({"number":18}), false),
+            (json!({}), false),
+        ] {
+            assert_eq!(
+                verify_numbered_discussion(&wire, 17, destination.kind).is_ok(),
+                valid
+            );
+        }
+    }
+}
+
+#[test]
 fn prefixed_github_instances_bind_to_the_selected_repository() {
     let base = openengine_cluster_protocol::SourceForgeBaseUrl::new(
         "https://ghe.example:8443/services/git",

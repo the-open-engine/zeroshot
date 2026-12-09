@@ -6,7 +6,7 @@ use tokio::process::Command;
 
 use crate::native_v2_capsule::provider_process::LocalHarnessEnvironment;
 
-use super::{NativeContext, NativeV2CliError, AZURE, GITHUB, GITLAB, local_message};
+use super::{NativeContext, NativeV2CliError, AZURE, GITHUB, GITLAB, FORGEJO, local_message};
 
 pub(super) const NATIVE_CONTEXT_FIELDS: &[&str] = &[
     "HOME",
@@ -39,23 +39,13 @@ fn environment_token_from_snapshot(
     hostname: &str,
     environment: &LocalHarnessEnvironment,
 ) -> Result<Option<String>, NativeV2CliError> {
-    if provider == AZURE {
-        return environment
-            .get("AZURE_DEVOPS_ORG")
-            .filter(|org| org.trim_end_matches('/') == hostname)
-            .and_then(|_| environment.get("AZURE_DEVOPS_TOKEN"))
-            .map(|token| checked_token(provider, token).map(str::to_owned))
-            .transpose();
-    }
+    let Some(base) = environment_base(hostname) else {
+        return Ok(None);
+    };
     let (selector, default_host, names): (&str, &str, &[&str]) = match provider {
-        GITHUB
-            if openengine_cluster_protocol::SourceForgeBaseUrl::new(format!(
-                "https://{hostname}"
-            ))
-            .is_ok_and(|base| {
-                crate::source_code_provider::adapters::core::github::is_cloud(&base)
-            }) =>
-        {
+        AZURE => ("AZURE_DEVOPS_ORG", "", &["AZURE_DEVOPS_TOKEN"]),
+        FORGEJO => ("FORGEJO_HOST", "", &["FORGEJO_TOKEN"]),
+        GITHUB if crate::source_code_provider::adapters::core::github::is_cloud(&base) => {
             ("GH_HOST", "github.com", &["GH_TOKEN", "GITHUB_TOKEN"])
         }
         GITHUB => (
@@ -73,7 +63,7 @@ fn environment_token_from_snapshot(
     let selected = environment
         .get(selector)
         .map_or(default_host, String::as_str);
-    if environment_hostname(selected).as_deref() != Some(hostname) {
+    if environment_base(selected).as_ref() != Some(&base) {
         return Ok(None);
     }
     names
@@ -84,8 +74,12 @@ fn environment_token_from_snapshot(
 }
 
 // Caller input can choose a destination, but cannot choose the authority of an ambient token.
-fn environment_hostname(value: &str) -> Option<String> {
-    if value.bytes().any(|byte| byte.is_ascii_whitespace()) {
+fn environment_base(value: &str) -> Option<openengine_cluster_protocol::SourceForgeBaseUrl> {
+    if value.bytes().any(|b| b.is_ascii_whitespace())
+        || value
+            .split('/')
+            .any(|segment| matches!(segment, "." | ".."))
+    {
         return None;
     }
     let address = if value.contains("://") {
@@ -94,20 +88,7 @@ fn environment_hostname(value: &str) -> Option<String> {
         format!("https://{value}")
     };
     let parsed = url::Url::parse(&address).ok()?;
-    if parsed.scheme() != "https"
-        || !parsed.username().is_empty()
-        || parsed.password().is_some()
-        || parsed.query().is_some()
-        || parsed.fragment().is_some()
-    {
-        return None;
-    }
-    let host = parsed.host()?;
-    Some(
-        parsed
-            .port()
-            .map_or_else(|| host.to_string(), |port| format!("{host}:{port}")),
-    )
+    openengine_cluster_protocol::SourceForgeBaseUrl::new(parsed.as_str().trim_end_matches('/')).ok()
 }
 
 pub(super) async fn stored_token(

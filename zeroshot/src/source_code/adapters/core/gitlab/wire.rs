@@ -255,6 +255,7 @@ pub(super) struct Note {
     pub id: u64,
     pub author: Actor,
     pub body: String,
+    pub created_at: Option<String>,
     pub noteable_type: String,
     pub noteable_id: u64,
     pub project_id: u64,

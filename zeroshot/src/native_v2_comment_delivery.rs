@@ -21,11 +21,14 @@ use crate::source_code_provider::{
 };
 
 pub mod contract;
+mod driver;
+pub use driver::CommentAuthority;
+pub(crate) use driver::CommentDriver;
 mod store;
 pub use contract::*;
 pub use store::*;
 
-const MAX_BODY_BYTES: usize = 60 * 1024;
+pub(crate) const MAX_BODY_BYTES: usize = 60 * 1024;
 const MAX_COMMENT_PAGES: u32 = 100;
 const MARKER_PREFIX: &str = "<!-- zeroshot-comment:v1:";
 
@@ -41,6 +44,11 @@ struct Confirmation<'a> {
     intended: PublicationRecord,
     comment: SourceComment,
     destination: &'a SourceCommentDestination,
+}
+
+enum CommentEffect<'a> {
+    Report(&'a str),
+    Note(&'a str),
 }
 
 struct PreparedPublication {
@@ -98,6 +106,7 @@ pub struct NativeV2CommentDeliveryConfig {
 pub struct NativeV2CommentDeliveryAdapter {
     config: Arc<NativeV2CommentDeliveryConfig>,
     authority: Arc<dyn SourceCommentAuthority>,
+    destination: Option<SourceCommentDestination>,
     store: Arc<dyn CommentPublicationStore>,
     token: Option<Arc<str>>,
     token_file: Option<TrustedGitHubTokenFile>,
@@ -113,6 +122,7 @@ impl NativeV2CommentDeliveryAdapter {
         Self {
             config: Arc::new(config),
             authority,
+            destination: None,
             store,
             token: None,
             token_file: None,
@@ -165,9 +175,40 @@ impl NativeV2CommentDeliveryAdapter {
         control: &DriverControl,
     ) -> Result<WorkerOutcome, NodeRunnerError> {
         let input = self.prepare_input(invocation)?;
-        let mut credentials = Credentials::new(self, &invocation.environment)?;
+        self.publish_body(
+            CommentEffect::Report(invocation.node.reference.node.as_str()),
+            input,
+            (&invocation.environment, control),
+        )
+        .await
+    }
+
+    pub(crate) async fn publish_note(
+        &self,
+        body: &str,
+        execution: (&ResolvedEnvironment, &str),
+        control: &DriverControl,
+    ) -> Result<WorkerOutcome, NodeRunnerError> {
+        let (environment, key) = execution;
+        let input = contract::CommentInput {
+            url: self.config.expected_url.clone(),
+            body: body.to_owned(),
+            review_scope: None,
+        };
+        self.publish_body(CommentEffect::Note(key), input, (environment, control))
+            .await
+    }
+
+    async fn publish_body(
+        &self,
+        effect: CommentEffect<'_>,
+        input: contract::CommentInput,
+        execution: (&ResolvedEnvironment, &DriverControl),
+    ) -> Result<WorkerOutcome, NodeRunnerError> {
+        let (environment, control) = execution;
+        let mut credentials = Credentials::new(self, environment)?;
         let author = self.authenticated_actor(&mut credentials, control).await?;
-        let publication = self.prepare_publication(invocation, input, author)?;
+        let publication = self.prepare_publication(effect, input, author)?;
         let previous = self.store.load().await.map_err(store_failure)?;
         if let Some(outcome) = self
             .reuse_confirmed(&publication, previous.as_ref(), (&mut credentials, control))
@@ -224,27 +265,35 @@ impl NativeV2CommentDeliveryAdapter {
 
     fn prepare_publication(
         &self,
-        invocation: &DriverInvocation,
+        effect: CommentEffect<'_>,
         input: contract::CommentInput,
         author: String,
     ) -> Result<PreparedPublication, NodeRunnerError> {
         if !valid_id(&author) {
             return Err(failure("invalid comment author identity"));
         }
-        let destination = self
-            .authority
-            .resolve_destination(&input.url)
-            .map_err(|error| failure(error.to_string()))?
-            .map(Ok)
-            .unwrap_or_else(|| {
-                crate::source_code_provider::adapters::core::comment_destination(&input.url)
-                    .map_err(|error| failure(error.to_string()))
-            })?;
-        let marker = marker(
-            &self.config.delivery_run_id,
-            invocation.node.reference.node.as_str(),
-        );
-        let body = finalized_body(&input, &marker, self.config.source_revision.as_deref());
+        let destination = if let Some(dest) = &self.destination {
+            dest.clone()
+        } else {
+            self.authority
+                .resolve_destination(&input.url)
+                .map_err(|error| failure(error.to_string()))?
+                .map(Ok)
+                .unwrap_or_else(|| {
+                    crate::source_code_provider::adapters::core::comment_destination(&input.url)
+                        .map_err(|error| failure(error.to_string()))
+                })?
+        };
+        let key = match effect {
+            CommentEffect::Report(node) | CommentEffect::Note(node) => node,
+        };
+        let marker = marker(&self.config.delivery_run_id, key);
+        let body = match effect {
+            CommentEffect::Report(_) => {
+                finalized_body(&input, &marker, self.config.source_revision.as_deref())
+            }
+            CommentEffect::Note(_) => format!("{}\n\n{marker}", input.body),
+        };
         let body = self
             .authority
             .prepare_comment_body(&body)
@@ -261,7 +310,7 @@ impl NativeV2CommentDeliveryAdapter {
         }
         let record = PublicationRecord {
             version: 1,
-            url: input.url,
+            url: destination.url.clone(),
             destination: Some(destination.clone()),
             marker,
             body_hash: hash(&body),
@@ -473,17 +522,32 @@ impl NativeV2CommentDeliveryAdapter {
         result.map_err(|error| credentials.failure(error))
     }
 
+    async fn verify_destination(
+        &self,
+        publication: &PreparedPublication,
+        credential: SourceDeliveryCredential<'_>,
+    ) -> Result<(), SourceDeliveryError> {
+        match &publication.scope {
+            Some(scope) => {
+                self.authority
+                    .verify_review_scope(&publication.destination, scope, credential)
+                    .await
+            }
+            None => {
+                self.authority
+                    .verify_destination(&publication.destination, credential)
+                    .await
+            }
+        }
+    }
+
     async fn read_scope(
         &self,
         publication: &PreparedPublication,
         credentials: &mut Credentials<'_>,
     ) -> Result<(), NodeRunnerError> {
-        let Some(scope) = &publication.scope else {
-            return Ok(());
-        };
         let result = match self
-            .authority
-            .verify_review_scope(&publication.destination, scope, credentials.current())
+            .verify_destination(publication, credentials.current())
             .await
         {
             Err(error)
@@ -491,8 +555,7 @@ impl NativeV2CommentDeliveryAdapter {
                     .refresh_read_auth(&error, (credentials, &publication.record.author))
                     .await? =>
             {
-                self.authority
-                    .verify_review_scope(&publication.destination, scope, credentials.current())
+                self.verify_destination(publication, credentials.current())
                     .await
             }
             result => result,
@@ -738,9 +801,19 @@ pub(crate) fn valid_comment_permalink(
     id: &str,
     value: &str,
 ) -> bool {
-    crate::source_code_provider::adapters::core::valid_comment_permalink(destination, id, value)
+    crate::issue_tracker::write::valid_permalink(destination, id, value)
+        || crate::source_code_provider::adapters::core::valid_comment_permalink(
+            destination,
+            id,
+            value,
+        )
 }
 
+fn valid_destination(destination: &SourceCommentDestination) -> bool {
+    crate::native_v2_issue_delivery::access::tracker_comment(&destination.url).as_ref()
+        == Some(destination)
+        || crate::source_code_provider::adapters::core::valid_comment_destination(destination)
+}
 fn finalized_body(input: &contract::CommentInput, marker: &str, revision: Option<&str>) -> String {
     let mut body = format!("Zeroshot report for {}", input.url);
     let comparison = input.review_scope.as_ref().and_then(|scope| {
@@ -828,6 +901,18 @@ impl NodeSession for CommentSession {
         self.0.store(false, Ordering::SeqCst);
     }
 }
+fn open_comment_session(
+    invocation: &NodeInvocation,
+) -> Result<Arc<dyn NodeSession>, NodeRunnerError> {
+    if !matches!(
+        invocation.binding,
+        NodeRuntimeBinding::CommentDelivery { .. }
+    ) || invocation.worker.as_str() != COMMENT_DELIVERY_WORKER_REF
+    {
+        return Err(NodeRunnerError::InvalidRole);
+    }
+    Ok(Arc::new(CommentSession(AtomicBool::new(true))))
+}
 #[async_trait]
 impl SessionFactory for NativeV2CommentDeliveryAdapter {
     async fn open(
@@ -835,14 +920,7 @@ impl SessionFactory for NativeV2CommentDeliveryAdapter {
         invocation: &NodeInvocation,
         _environment: &ResolvedEnvironment,
     ) -> Result<Arc<dyn NodeSession>, NodeRunnerError> {
-        if !matches!(
-            invocation.binding,
-            NodeRuntimeBinding::CommentDelivery { .. }
-        ) || invocation.worker.as_str() != COMMENT_DELIVERY_WORKER_REF
-        {
-            return Err(NodeRunnerError::InvalidRole);
-        }
-        Ok(Arc::new(CommentSession(AtomicBool::new(true))))
+        open_comment_session(invocation)
     }
 }
 #[async_trait]

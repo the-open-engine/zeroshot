@@ -148,6 +148,7 @@ pub(super) fn submission(runtime: RuntimePlan, revision: &str, key: &str) -> Run
         initial_input: Value::Null,
         runtime,
         source: Some(ResolvedSource {
+            comparison: None,
             remote: None,
             repository: SourceRepositoryId::new("acme/project").assert_value_with("repository"),
             branch: SourceBranchId::new("main").assert_value_with("branch"),

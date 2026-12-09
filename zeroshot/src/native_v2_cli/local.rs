@@ -53,7 +53,7 @@ mod state;
 use state::*;
 
 #[path = "local/connections.rs"]
-mod connections;
+pub(crate) mod connections;
 use connections::LocalConnectionStore;
 
 #[path = "local/backend.rs"]

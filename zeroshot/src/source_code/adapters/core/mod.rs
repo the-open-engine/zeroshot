@@ -28,11 +28,32 @@ use provider::{CoreSourceProvider, ProviderKind};
 pub const AZURE_DEVOPS_PROVIDER_ID: &str = "source.azure-devops";
 
 /// Forge IDs returned as strings must be canonical positive decimal numbers.
-fn positive_id(value: &str) -> Option<u64> {
+pub(in crate::source_code_provider::adapters) fn positive_id(value: &str) -> Option<u64> {
     value
         .parse::<u64>()
         .ok()
         .filter(|id| *id > 0 && id.to_string() == value)
+}
+
+/// GitHub and Forgejo expose both issues and PRs through the numbered issues endpoint.
+/// The endpoint binds the repository. Its discriminator identifies what a comment would modify.
+pub(in crate::source_code_provider::adapters) fn verify_numbered_discussion(
+    value: &serde_json::Value,
+    number: u64,
+    expected: SourceDiscussionKind,
+) -> Result<(), SourceDeliveryError> {
+    let kind = match &value["pull_request"] {
+        serde_json::Value::Object(_) => SourceDiscussionKind::PullRequest,
+        serde_json::Value::Null => SourceDiscussionKind::Issue,
+        _ => return Err(SourceDeliveryError::Rejected),
+    };
+    if number > 0 && value["number"].as_u64() == Some(number) && kind == expected {
+        Ok(())
+    } else {
+        Err(SourceDeliveryError::identity(
+            "issue or pull request differs from the comment destination",
+        ))
+    }
 }
 
 pub const GIT_PROVIDER_ID: &str = "source.git";
@@ -274,6 +295,7 @@ fn maintained_registry(
         &mut registry,
         super::SourceAdapterContext { source, transport },
         Some(selected),
+        authorities.comment,
     )?;
     Ok(registry)
 }
@@ -589,11 +611,20 @@ pub fn comment_destination_for(
     url: &str,
     forge: &openengine_cluster_protocol::SourceForgeIdentity,
 ) -> Result<SourceCommentDestination, SourceDeliveryFactoryError> {
-    let selected = SourceProviderRef::new(SourceProviderId::new(forge.provider.as_str())?, 1)?;
+    discussion_at(url, forge.provider.as_str(), &forge_base_url(forge)?)
+}
+
+/// Parse a discussion against an independently selected provider and installation.
+pub(crate) fn discussion_at(
+    url: &str,
+    provider: &str,
+    base: &openengine_cluster_protocol::SourceForgeBaseUrl,
+) -> Result<SourceCommentDestination, SourceDeliveryFactoryError> {
+    let selected = SourceProviderRef::new(SourceProviderId::new(provider)?, 1)?;
     let registry = maintained_registry(None, SourceAuthorities::default(), &selected, None)?;
     registry
         .lookup(&selected)?
-        .comment_destination_at(url, forge_base_url(forge)?.as_str())
+        .comment_destination_at(url, base.as_str())
         .ok_or(SourceDeliveryFactoryError::Instance(
             "comment URL does not belong to the admitted forge instance",
         ))
@@ -678,7 +709,17 @@ pub(crate) fn comment_authority_with_network(
     destination: &SourceCommentDestination,
     network: Option<&BTreeMap<String, String>>,
 ) -> Result<Arc<dyn SourceCommentAuthority>, SourceDeliveryFactoryError> {
-    let network = network.map(network::ForgeNetwork::from_snapshot);
+    comment_authority_on_network(
+        config,
+        destination,
+        network.map(network::ForgeNetwork::from_snapshot),
+    )
+}
+pub(crate) fn comment_authority_on_network(
+    config: GhCliAuthorityConfig,
+    destination: &SourceCommentDestination,
+    network: Option<network::ForgeNetwork>,
+) -> Result<Arc<dyn SourceCommentAuthority>, SourceDeliveryFactoryError> {
     if !valid_comment_destination(destination) {
         return Err(SourceDeliveryFactoryError::RemoteIdentity);
     }
@@ -689,28 +730,35 @@ pub(crate) fn comment_authority_with_network(
             .ok_or(SourceDeliveryFactoryError::RemoteIdentity)?,
     )
     .map_err(|_| SourceDeliveryFactoryError::RemoteIdentity)?;
-    let authority: Arc<dyn SourceCommentAuthority> =
-        if destination.provider.id().as_str() == GITHUB_PROVIDER_ID {
-            Arc::new(
-                GhCliDeliveryAuthority::new(config)
-                    .with_network(network.unwrap_or_default())
-                    .with_base_url(base)?,
-            )
-        } else if destination.provider.id().as_str() == AZURE_DEVOPS_PROVIDER_ID {
-            Arc::new(azure_devops::AzureDevOpsAuthority::new(
-                base,
-                None,
-                network.unwrap_or_default(),
-            )?)
-        } else if destination.provider.id().as_str() == GITLAB_PROVIDER_ID {
-            let authority = gitlab::GitLabDeliveryAuthority::new(base, None)?;
-            Arc::new(match network {
-                Some(network) => authority.with_network(network)?,
-                None => authority,
-            })
-        } else {
-            return Err(SourceDeliveryFactoryError::ForgeRequired);
-        };
+    let authority: Arc<dyn SourceCommentAuthority> = if destination.provider.id().as_str()
+        == GITHUB_PROVIDER_ID
+    {
+        Arc::new(
+            GhCliDeliveryAuthority::new(config)
+                .with_network(network.unwrap_or_default())
+                .with_base_url(base)?,
+        )
+    } else if destination.provider.id().as_str() == AZURE_DEVOPS_PROVIDER_ID {
+        Arc::new(azure_devops::AzureDevOpsAuthority::new(
+            base,
+            None,
+            network.unwrap_or_default(),
+        )?)
+    } else if destination.provider.id().as_str() == super::contributed::forgejo::FORGEJO_PROVIDER_ID
+    {
+        Arc::new(
+            super::contributed::forgejo::ForgejoDeliveryAuthority::new(base, None)?
+                .with_network(network.unwrap_or_default())?,
+        )
+    } else if destination.provider.id().as_str() == GITLAB_PROVIDER_ID {
+        let authority = gitlab::GitLabDeliveryAuthority::new(base, None)?;
+        Arc::new(match network {
+            Some(network) => authority.with_network(network)?,
+            None => authority,
+        })
+    } else {
+        return Err(SourceDeliveryFactoryError::ForgeRequired);
+    };
     let registry = maintained_registry(
         None,
         SourceAuthorities {

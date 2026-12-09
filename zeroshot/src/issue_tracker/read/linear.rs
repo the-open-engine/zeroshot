@@ -8,10 +8,10 @@ use super::task::{Comment, IssueText, Linked, render};
 use super::{IssueReadError, IssueTask, MAX_COMMENT_PAGES, Reply};
 use crate::issue_tracker::{IssueRef, IssueTracker};
 
-pub(super) const ENDPOINT: &str = "https://api.linear.app/graphql";
+pub(in crate::issue_tracker) const ENDPOINT: &str = "https://api.linear.app/graphql";
 
 const COMMENTS: &str = "comments(first: 50, after: $after, orderBy: createdAt) { \
-     nodes { createdAt body user { name active } externalUser { id } } \
+     nodes { id createdAt body user { name active } externalUser { id } } \
      pageInfo { hasNextPage endCursor } }";
 
 #[derive(Deserialize)]
@@ -41,6 +41,7 @@ struct Attachment {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CommentNode {
+    id: String,
     created_at: String,
     body: String,
     user: Option<User>,
@@ -131,7 +132,7 @@ pub(super) async fn read(
     render(IssueText {
         tracker: IssueTracker::Linear,
         key: found.identifier,
-        url: url.clone(),
+        url,
         title: found.title,
         body: found.description.unwrap_or_default(),
         parent: found.parent.map(linked),
@@ -148,11 +149,6 @@ pub(super) async fn read(
         unchecked: 0,
         unread,
         authority_note: None,
-    })
-    .map(|text| IssueTask {
-        url,
-        text,
-        warnings: Vec::new(),
     })
 }
 
@@ -178,6 +174,7 @@ fn authorized(nodes: Vec<CommentNode>) -> (Vec<Comment>, usize) {
         .into_iter()
         .filter_map(|node| match node.user {
             Some(user) if user.active && node.external_user.is_none() => Some(Comment {
+                id: node.id,
                 author: user.name,
                 created: node.created_at,
                 body: node.body,

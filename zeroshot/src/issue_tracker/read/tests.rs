@@ -85,7 +85,7 @@ fn jira_issue() -> IssueRef {
 }
 
 fn linear_comment(body: &str, created: &str, user: Value, external: Value) -> Value {
-    json!({"createdAt": created, "body": body, "user": user, "externalUser": external})
+    json!({"id":created,"createdAt": created, "body": body, "user": user, "externalUser": external})
 }
 
 fn active(name: &str) -> Value {
@@ -229,6 +229,7 @@ fn adf(text: &str) -> Value {
 
 fn jira_comment(text: &str, account: &str, kind: &str) -> Value {
     json!({
+        "id":format!("comment-{account}"),
         "author": {"accountId": account, "accountType": kind, "displayName": account.to_uppercase()},
         "body": adf(text),
         "created": "2026-12-04T10:00:00.000+0000"
@@ -572,6 +573,7 @@ fn credentials_come_from_the_environment() {
 #[test]
 fn long_comment_threads_keep_the_newest_within_the_input_bound() {
     let comment = |index: usize| task::Comment {
+        id: index.to_string(),
         author: format!("author {index}"),
         created: format!("t{index}"),
         body: "x".repeat(100 * 1024),
@@ -592,7 +594,8 @@ fn long_comment_threads_keep_the_newest_within_the_input_bound() {
         unread: None,
         authority_note: None,
     })
-    .assert_value();
+    .assert_value()
+    .text;
     assert!(serde_json::to_string(&text).assert_value().len() <= 512 * 1024);
     assert!(text.contains("--- comment by author 0 at t0 ---"));
     assert!(text.contains("--- comment by author 4 at t4 ---"));

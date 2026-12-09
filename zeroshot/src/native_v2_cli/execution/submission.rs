@@ -119,7 +119,7 @@ where
     if !run.validate_only {
         return Ok(None);
     }
-    if matches!(run.input, super::super::RunInput::TaskFrom(_)) {
+    if matches!(run.input, super::super::RunInput::TaskFrom { .. }) {
         return Ok(None);
     }
     let RunSelection::Inline { graph, runtime } = &run.selection else {
@@ -239,7 +239,7 @@ where
     let initial_input = match (input.initial_input, &run.input) {
         (Some(prepared), _) => prepared,
         (None, super::super::RunInput::File(path)) => read_json("input", path)?,
-        (None, super::super::RunInput::TaskFrom(_)) => {
+        (None, super::super::RunInput::TaskFrom { .. }) => {
             return Err(NativeV2CliError::Usage(
                 "--task-from input was not resolved".to_owned(),
             ));
@@ -287,7 +287,11 @@ where
         return Ok((RunConnectionValues::new(), None));
     }
     let connections = select_connections(&intent.runtime, intent.environment.as_ref(), available)?;
-    Ok((connections, github_token))
+    // A source-free publisher uses its declared node connection. There is no Git transport.
+    Ok((
+        connections,
+        github_token.filter(|_| run.workspace.is_none()),
+    ))
 }
 
 async fn prepare_validated_submission_with_environment<F>(
@@ -412,6 +416,14 @@ where
     let required_capabilities =
         crate::native_v2_admission::delivery_capabilities(&params.intent.graph.root);
     let lookup_token = branch_tip_lookup_token(run, params, shell)?;
+    if let Some(source) = &params.source {
+        params.git_credentials = named_source::source_credentials(
+            source.resolved.remote.as_ref(),
+            &params.connections,
+            outbound,
+        )?;
+        select_source_connections(params)?;
+    }
     if params.source.is_none()
         && let Some(selected) = named_source::resolve(
             named_source::NamedSourceRequest {
@@ -706,8 +718,6 @@ fn validate_workspace_options(run: &RunCommand) -> Result<(), NativeV2CliError> 
         || run.source_connection.is_some()
         || run.source_forge.is_some()
         || run.worktree.is_some()
-        || run.forward_github_token
-        || matches!(run.input, super::super::RunInput::TaskFrom(_))
     {
         return Err(NativeV2CliError::Usage(
             "workspace mode rejects Git source, worktree and delivery flags".into(),

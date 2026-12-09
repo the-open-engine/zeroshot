@@ -262,3 +262,52 @@ async fn gitlab_route_words_are_admitted_as_repository_and_subgroup_names() {
         }
     }
 }
+
+#[tokio::test]
+async fn independent_issue_nodes_require_destinations_and_keep_credentials_in_one_connection() {
+    let mut submission = issue_submission(
+        issue_graph(vec![issue_node("file"), succeed("done")]),
+        runtime(&["file"]),
+    );
+    submission.source = None;
+    let binding = |dest: Value, keys: Value| {
+        serde_json::from_value(
+            json!({"kind":"issue_delivery","destinations":dest,"connections":keys}),
+        )
+        .unwrap()
+    };
+    let keys =
+        json!({"bugs":["RESOURCE_PROVIDER","RESOURCE_BASE_URL","JIRA_EMAIL","JIRA_API_TOKEN"]});
+    for dest in [
+        json!(["https://acme.atlassian.net/projects/OPS"]),
+        json!([]),
+    ] {
+        submission
+            .runtime
+            .nodes_mut()
+            .insert(named("file"), binding(dest, keys.clone()));
+        assert!(
+            delivery_credential_destinations(&submission)
+                .unwrap()
+                .is_empty()
+        );
+        NativeV2Admission.admit(submission.clone()).await.unwrap();
+    }
+    for (dest, keys) in [
+        (Value::Null, keys.clone()),
+        (
+            json!(["https://token@example.com/projects/OPS"]),
+            keys.clone(),
+        ),
+        (
+            json!(["https://acme.atlassian.net/projects/OPS"]),
+            json!({"bugs":["RESOURCE_PROVIDER","RESOURCE_BASE_URL"],"other":["JIRA_API_TOKEN"]}),
+        ),
+    ] {
+        submission
+            .runtime
+            .nodes_mut()
+            .insert(named("file"), binding(dest, keys));
+        assert!(NativeV2Admission.admit(submission.clone()).await.is_err());
+    }
+}

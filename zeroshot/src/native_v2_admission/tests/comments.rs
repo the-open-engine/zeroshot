@@ -506,3 +506,25 @@ async fn publisher_contract_cannot_redefine_its_input_receipt_signals_or_diagnos
         ));
     }
 }
+
+#[tokio::test]
+async fn standalone_tracker_comments_require_a_bound_resource_connection() {
+    let mut request = comment_submission();
+    request.initial_input["url"] = json!("https://acme.atlassian.net/browse/OPS-3");
+    assert!(NativeV2Admission.admit(request.clone()).await.is_err());
+    let binding=serde_json::from_value(json!({"kind":"comment_delivery","connections":{"bugs":["RESOURCE_PROVIDER","RESOURCE_BASE_URL","JIRA_EMAIL","JIRA_API_TOKEN"]}})).unwrap();
+    request
+        .runtime
+        .nodes_mut()
+        .insert(named("deliver"), binding);
+    let admitted = NativeV2Admission.admit(request).await.unwrap();
+    let d = admitted_comment_input(&admitted)
+        .unwrap()
+        .unwrap()
+        .destination;
+    assert_eq!(d.provider.id().as_str(), "tracker.jira");
+    assert_eq!(
+        (d.repository.as_str(), d.discussion_id.as_str()),
+        ("OPS", "3")
+    );
+}

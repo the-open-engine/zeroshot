@@ -1,4 +1,4 @@
-//! Versioned, organization-bound Azure DevOps Services REST requests. Continuations are data,
+//! Versioned Azure DevOps REST requests bound to the admitted organization or collection. Continuations are data,
 //! never links to follow with credentials.
 use std::time::Duration;
 use openengine_cluster_protocol::SourceForgeBaseUrl;
@@ -99,9 +99,9 @@ impl Api {
         base: &SourceForgeBaseUrl,
         network: ForgeNetwork,
     ) -> Result<Self, SourceDeliveryError> {
-        if !super::urls::is_org(base) {
+        if !super::urls::is_collection(base) {
             return Err(SourceDeliveryError::identity(
-                "Azure DevOps requires a canonical organization URL",
+                "Azure DevOps requires a canonical organization or collection URL",
             ));
         }
         let client = network
@@ -133,8 +133,16 @@ impl Api {
         }
         let mut url =
             super::urls::web_url(&self.base, req.parts).ok_or(SourceDeliveryError::Rejected)?;
-        url.set_host(Some(req.service.host()))
-            .map_err(|_| SourceDeliveryError::Rejected)?;
+        if super::urls::is_org(&self.base) {
+            url.set_host(Some(req.service.host()))
+                .map_err(|_| SourceDeliveryError::Rejected)?;
+        } else if matches!(req.service, Service::Entitlement) {
+            // Server licenses are not exposed through the hosted user-entitlements service.
+            return Err(SourceDeliveryError::api(
+                Some(404),
+                "Azure Server user entitlement is unavailable",
+            ));
+        }
         url.query_pairs_mut()
             .extend_pairs(req.query)
             .append_pair("api-version", req.version);

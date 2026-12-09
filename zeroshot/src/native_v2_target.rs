@@ -234,6 +234,19 @@ where
             .map_err(|error| self.authority.redact_error(error).into_cli(&target))
     }
 
+    async fn resolve_resource(
+        &self,
+        name: &str,
+        request: openengine_cluster_protocol::ResourceRequest,
+        runtime: &openengine_cluster_protocol::RuntimePlan,
+    ) -> Result<Option<openengine_cluster_protocol::PreparedResource>, NativeV2CliError> {
+        let target = self.target(name)?;
+        self.authority
+            .resolve_resource(&target, request, runtime)
+            .await
+            .map_err(|error| self.authority.redact_error(error).into_cli(&target))
+    }
+
     async fn resolve_review(
         &self,
         name: &str,

@@ -60,6 +60,10 @@ trait ProfileBody: serde::Serialize + Sync {
         false
     }
 
+    fn requires_comparison(&self) -> bool {
+        false
+    }
+
     fn issue_references(&self) -> bool {
         false
     }
@@ -69,6 +73,12 @@ impl ProfileBody for RunProfileListRequest {}
 impl ProfileBody for RunProfileSelector {}
 impl ProfileBody for RunProfileDefaultRequest {}
 impl ProfileBody for RunProfileRunRequest {
+    fn requires_comparison(&self) -> bool {
+        self.source
+            .iter()
+            .chain(&self.context_sources)
+            .any(|s| s.comparison.is_some())
+    }
     fn requires_workspaces(&self) -> bool {
         self.workspace.is_some()
     }
@@ -140,6 +150,7 @@ impl TargetHttpControlAuthority {
             &controller,
             RequestCapabilities {
                 run_workspaces: input.requires_workspaces(),
+                resource_resolution: input.requires_comparison(),
                 issue_references: input.issue_references(),
                 ..RequestCapabilities::default()
             },

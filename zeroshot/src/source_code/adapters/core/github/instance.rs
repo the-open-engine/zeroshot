@@ -10,12 +10,7 @@ impl GhCliDeliveryAuthority {
     }
 
     pub fn with_base_url(mut self, base: SourceForgeBaseUrl) -> Result<Self, SourceDeliveryError> {
-        let url = url::Url::parse(base.as_str()).map_err(|_| SourceDeliveryError::Rejected)?;
-        if url.path() != "/" {
-            return Err(SourceDeliveryError::identity(
-                "GitHub requires a root instance base URL",
-            ));
-        }
+        super::api_urls(&base)?;
         self.base_url = base;
         self.instance_verified = Arc::new(tokio::sync::OnceCell::new());
         self.http = Arc::new(tokio::sync::OnceCell::new());

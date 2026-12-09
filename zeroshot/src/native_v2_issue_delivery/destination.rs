@@ -13,11 +13,12 @@ pub(crate) struct Destination {
     pub repository: String,
     pub repository_url: String,
     pub issue: Option<u64>,
-    issue_route: &'static str,
+    issue_prefix: String,
+    pub(super) pull: Option<crate::source_code_provider::SourceCommentDestination>,
 }
 impl Destination {
     pub fn issue_url(&self, number: u64) -> String {
-        format!("{}/{}/{number}", self.repository_url, self.issue_route)
+        format!("{}{number}", self.issue_prefix)
     }
 }
 
@@ -36,6 +37,12 @@ pub(crate) fn classify_at(
     base: &openengine_cluster_protocol::SourceForgeBaseUrl,
 ) -> Result<Destination, NodeRunnerError> {
     let invalid = || failure("expected a repository or issue HTTPS URL on the source forge");
+    if matches!(
+        provider,
+        crate::issue_tracker::write::JIRA | crate::issue_tracker::write::LINEAR
+    ) {
+        return tracker_at(value, provider, base.as_str()).ok_or_else(invalid);
+    }
     let value = value.split(['?', '#']).next().unwrap_or_default();
     if provider == AZURE_DEVOPS_PROVIDER_ID {
         return azure_destination(value.trim_end_matches('/'), base).ok_or_else(invalid);
@@ -95,10 +102,15 @@ pub(crate) fn classify_at(
         return Err(invalid());
     }
     Ok(Destination {
+        issue_prefix: format!(
+            "{}/{repository}/{}/",
+            base.as_str().trim_end_matches('/'),
+            if gitlab { "-/issues" } else { "issues" }
+        ),
         repository_url: format!("{}/{}", base.as_str().trim_end_matches('/'), repository),
         repository,
         issue,
-        issue_route: if gitlab { "-/issues" } else { "issues" },
+        pull: None,
     })
 }
 fn number(value: &str) -> Result<u64, NodeRunnerError> {
@@ -128,8 +140,86 @@ fn azure_destination(
     };
     (org == *base).then_some(Destination {
         repository_url: urls::web_url(base, &[&project])?.to_string(),
+        issue_prefix: format!("{}/_workitems/edit/", urls::web_url(base, &[&project])?),
         repository: project,
         issue,
-        issue_route: "_workitems/edit",
+        pull: None,
+    })
+}
+
+fn tracker_at(value: &str, provider: &str, base: &str) -> Option<Destination> {
+    use crate::issue_tracker::{parse_issue_url, write::JIRA};
+    let (collection, route) = if provider == JIRA {
+        ("projects", "browse")
+    } else {
+        ("team", "issue")
+    };
+    let project = value.strip_prefix(&format!("{base}/{collection}/"));
+    let issue = match project {
+        Some(key) => parse_issue_url(&format!("{base}/{route}/{key}-1")),
+        None => parse_issue_url(value),
+    }
+    .ok()?;
+    let dest = crate::issue_tracker::write::comment_destination(&issue)?;
+    if issue.site != base
+        || dest.provider.id().as_str() != provider
+        || project.is_some_and(|p| !p.eq_ignore_ascii_case(&dest.repository))
+    {
+        return None;
+    }
+    let number = dest.discussion_id.parse().ok()?;
+    Some(Destination {
+        repository_url: format!("{base}/{collection}/{}", dest.repository),
+        issue_prefix: format!("{base}/{route}/{}-", dest.repository),
+        repository: dest.repository,
+        issue: project.is_none().then_some(number),
+        pull: None,
+    })
+}
+
+pub(super) fn named_container(
+    value: &str,
+    provider: &str,
+    base: &openengine_cluster_protocol::SourceForgeBaseUrl,
+) -> Result<Destination, NodeRunnerError> {
+    if provider == AZURE_DEVOPS_PROVIDER_ID
+        && let Some((org, repo)) = urls::repo_reference(value)
+        && org == *base
+        && value.contains("/_git/")
+    {
+        return Ok(Destination {
+            repository: repo,
+            repository_url: value.to_owned(),
+            issue: None,
+            issue_prefix: String::new(),
+            pull: None,
+        });
+    }
+    let dest = classify_at(value, provider, base)?;
+    if dest.issue.is_some() {
+        return Err(failure("destinations must identify containers"));
+    }
+    Ok(dest)
+}
+pub(super) fn pull_destination(
+    d: crate::source_code_provider::SourceCommentDestination,
+) -> Option<Destination> {
+    if d.kind != crate::source_code_provider::SourceDiscussionKind::PullRequest {
+        return None;
+    }
+    let base = d.base_url.as_ref()?;
+    let repository_url = if d.provider.id().as_str() == AZURE_DEVOPS_PROVIDER_ID {
+        let (repo, _) = d.url.rsplit_once("/pullrequest/")?;
+        repo.to_string()
+    } else {
+        format!("{base}/{}", d.repository)
+    };
+    let (prefix, n) = d.url.rsplit_once('/')?;
+    Some(Destination {
+        repository: d.repository.clone(),
+        repository_url,
+        issue: Some(n.parse().ok()?),
+        issue_prefix: format!("{prefix}/"),
+        pull: Some(d),
     })
 }

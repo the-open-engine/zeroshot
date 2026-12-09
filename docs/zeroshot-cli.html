@@ -1357,7 +1357,7 @@ Commands:
 
 Local runs use --cwd or the invoking folder; Git worktrees use their root. Local Git delivery requires an attached, committed branch and an HTTPS/SSH remote. PR/merge also require a supported forge. Named repository runs require a committed Git source. Local workspaces must not overlap Zeroshot state. Local delivery commits on the checked-out branch and pushes that same branch, including existing unpushed commits. PR/merge targets a different upstream branch, or the remote&#39;s default branch; starting on that target is refused. Start from a feature branch or use --worktree. Explicit --push can publish any branch, including main, without force-pushing. --worktree creates a retained worktree and managed run branch from local HEAD by default. --worktree-base remote fetches the invoking branch&#39;s upstream and requires one to be set. Worktree PR/merge targets the invoking branch&#39;s upstream, or its name without an upstream. Preparation verifies the target before agents start. Worktrees contain committed files only; dependencies and untracked resources are not copied or installed. Resume reuses the same workspace and attached branch without rewinding shared refs. Remove worktrees explicitly.
 
-Select --workspace for delivery-free file work without a Git source. Locally it uses the exact invoking folder or --cwd in place, including a Git subfolder. --copy-workspace freezes that folder&#39;s contents into a disposable managed copy. --workspace-placement managed starts empty, or accepts repeated --workspace-seed user:PATH / org:PATH selections from target files (append #MEMBER to select a subtree). Files keep their basename; folders keep their name and descendants. Named targets always use managed placement. Inputs are pinned before acceptance; later library edits do not change the run. Workspace mode rejects delivery, Git source flags, and context repositories. Managed copies reject external Git administration such as linked worktree .git pointers; use in-place placement or select files without Git metadata. Only graph memory applies.
+Select --workspace for file work without a Git source. Locally it uses the exact invoking folder or --cwd in place, including a Git subfolder. --copy-workspace freezes that folder&#39;s contents into a disposable managed copy. --workspace-placement managed starts empty, or accepts repeated --workspace-seed user:PATH / org:PATH selections from target files (append #MEMBER to select a subtree). Files keep their basename; folders keep their name and descendants. Named targets always use managed placement. Inputs are pinned before acceptance; later library edits do not change the run. Workspace mode supports issue and comment delivery. It rejects Git delivery, Git source flags, and context repositories. Managed copies reject external Git administration such as linked worktree .git pointers; use in-place placement or select files without Git metadata. Only graph memory applies.
 
 A foreground run follows NDJSON events until completion or suspension. Suspension exits 0. --detach returns after submission. It prints graphResult when the graph ends and keeps waiting through the Active Memory postmortem and finalization; its exit code follows the final terminalResult. Ctrl-C before the submission attempt begins cancels the command; once it begins, Ctrl-C waits for the receipt and then detaches. During observation, Ctrl-C detaches without stopping the run.
 
@@ -1387,10 +1387,13 @@ Options:
           - code-review:     Review a PR with parallel specialist reviewers, verify their findings, and post one report
 
       --input &lt;FILE&gt;
-          Load the graph&#39;s initial input from this JSON file
+          Load graph input from JSON. With --task-from, supply only additional graph fields
 
       --task-from &lt;URL&gt;
-          Resolve a GitHub, GitLab, Azure Boards, Forgejo, Jira Cloud or Linear issue URL into a change task, or a GitHub.com issue/pull-request URL into review input, before starting
+          Read an issue or pull request into the task, url, context and issueNumber fields the graph declares
+
+      --task-connection &lt;KEY&gt;
+          Read the URL using this connection at the selected target
 
       --runtime-config &lt;FILE&gt;
           Load an exact secret-free runtime plan from this JSON file
@@ -1418,7 +1421,7 @@ Options:
           Working folder (default: invoking folder). File arguments stay relative to the invoking folder
 
       --workspace
-          Execute without a Git source or delivery
+          Execute without a Git source. Issue and comment delivery can use destination connections
 
       --workspace-placement &lt;WORKSPACE_PLACEMENT&gt;
           Workspace placement; defaults to in-place locally and managed on targets

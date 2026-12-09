@@ -3,6 +3,8 @@ use openengine_cluster_protocol::{ResolvedSource, SourceBranchId, SourceRevision
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 mod checkout;
+pub(crate) mod forge;
+pub mod resource;
 pub(crate) use checkout::{checkout_references, prepare_local_checkout};
 pub(crate) const LOCAL_CHECKOUT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 

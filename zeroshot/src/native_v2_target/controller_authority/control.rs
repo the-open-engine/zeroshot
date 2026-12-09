@@ -112,6 +112,16 @@ impl TargetControlAuthority for TargetHttpControlAuthority {
             .map(Some)
     }
 
+    async fn resolve_resource(
+        &self,
+        target: &TargetRecord,
+        request: openengine_cluster_protocol::ResourceRequest,
+        runtime: &openengine_cluster_protocol::RuntimePlan,
+    ) -> Result<Option<openengine_cluster_protocol::PreparedResource>, TargetAuthorityError> {
+        self.resolve_resource_request(target, request, runtime)
+            .await
+    }
+
     async fn resolve_review(
         &self,
         target: &TargetRecord,

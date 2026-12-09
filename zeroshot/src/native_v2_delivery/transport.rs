@@ -648,6 +648,7 @@ fn valid_checkout_reference(value: &str) -> bool {
     }
     value
         .strip_prefix("refs/pull/")
+        .or_else(|| value.strip_prefix("refs/merge-requests/"))
         .and_then(|value| value.strip_suffix("/head"))
         .is_some_and(|number| {
             !number.starts_with('0')

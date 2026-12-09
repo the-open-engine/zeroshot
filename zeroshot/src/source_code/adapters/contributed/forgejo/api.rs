@@ -196,24 +196,8 @@ impl Api {
     ) -> Result<Vec<T>, SourceDeliveryError> {
         let mut collected = Vec::new();
         for page in 1..=PAGE_LIMIT {
-            let response = self
-                .response(
-                    request
-                        .clone()
-                        .query("limit", PAGE_SIZE.to_string())
-                        .query("page", page.to_string()),
-                    credential,
-                )
-                .await?;
-            let total = self.total_count(response.headers(), credential)?;
-            let bytes = self
-                .response_bytes(response, credential, RESPONSE_LIMIT)
-                .await?;
-            let values: Vec<T> = self.parse_json(&bytes, credential)?;
+            let (values, total) = self.page(request.clone(), page, credential).await?;
             let count = values.len();
-            if count > PAGE_SIZE {
-                return Err(self.api_error("Forgejo page exceeded its item bound", credential));
-            }
             collected.extend(values);
             if collected.len() > total {
                 return Err(self.api_error(
@@ -241,6 +225,27 @@ impl Api {
             format!("Forgejo pagination exceeded its consecutive page bound of {PAGE_LIMIT}"),
             credential,
         ))
+    }
+
+    pub(super) async fn page<T: DeserializeOwned>(
+        &self,
+        request: ApiRequest<'_>,
+        page: u32,
+        credential: SourceDeliveryCredential<'_>,
+    ) -> Result<(Vec<T>, usize), SourceDeliveryError> {
+        let request = request
+            .query("limit", PAGE_SIZE.to_string())
+            .query("page", page.to_string());
+        let response = self.response(request, credential).await?;
+        let total = self.total_count(response.headers(), credential)?;
+        let bytes = self
+            .response_bytes(response, credential, RESPONSE_LIMIT)
+            .await?;
+        let values: Vec<T> = self.parse_json(&bytes, credential)?;
+        if values.len() > PAGE_SIZE {
+            return Err(self.api_error("Forgejo page exceeded its item bound", credential));
+        }
+        Ok((values, total))
     }
 
     pub(super) async fn empty(
