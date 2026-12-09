@@ -67,8 +67,8 @@ async fn serve_supported(
     })
     .await;
 }
-#[test]
-fn every_local_refusal_preflights_the_complete_list() {
+#[tokio::test]
+async fn every_local_refusal_preflights_the_complete_list() {
     let adapter = adapter("source.github", Arc::new(Store::default()));
     let good = json!({"url":REPO,"title":"new"});
     let bad = vec![
@@ -89,26 +89,30 @@ fn every_local_refusal_preflights_the_complete_list() {
     ];
     for bad in bad {
         let error = adapter
-            .prepare(&json!({"issues":[good,bad]}), &binding())
+            .prepare(&json!({"issues":[good,bad]}), &binding(), None)
+            .await
             .unwrap_err();
         assert!(error.to_string().contains("entry 2"), "{error}");
     }
     assert!(
         adapter
-            .prepare(&json!({"issues":[]}), &binding())
+            .prepare(&json!({"issues":[]}), &binding(), None)
+            .await
             .unwrap()
             .is_empty()
     );
     let nulls = json!({"url":format!("{REPO}/issues/1"),"title":null,"body":null,"labels":null,"removeLabels":null,"comments":null,"close":null});
     assert!(
         adapter
-            .prepare(&json!({"issues":[nulls]}), &binding())
+            .prepare(&json!({"issues":[nulls]}), &binding(), None)
+            .await
             .is_ok()
     );
     let new = json!({"url":REPO,"title":"x".repeat(100_000),"body":"b".repeat(100_000),"labels":vec!["x";100],"comments":vec!["long text";100]});
     assert!(
         adapter
-            .prepare(&json!({"issues":[new]}), &binding())
+            .prepare(&json!({"issues":[new]}), &binding(), None)
+            .await
             .is_ok()
     );
     let items = vec![json!({"url":format!("{REPO}/issues/1")}); 1000];
@@ -116,14 +120,16 @@ fn every_local_refusal_preflights_the_complete_list() {
         serde_json::from_value(json!({"kind":"issue_delivery","maxIssues":1000})).unwrap();
     assert_eq!(
         adapter
-            .prepare(&json!({"issues":items}), &max)
+            .prepare(&json!({"issues":items}), &max, None)
+            .await
             .unwrap()
             .len(),
         1000
     );
     assert!(
         adapter
-            .prepare(&json!({"issues":vec![good;11]}), &binding())
+            .prepare(&json!({"issues":vec![good;11]}), &binding(), None)
+            .await
             .is_err()
     );
     for n in [0, 1001] {
@@ -197,8 +203,8 @@ fn url_grammar_is_bound_to_the_exact_source_instance() {
         "group/sub/project"
     );
 }
-#[test]
-fn gitlab_repository_names_are_not_issue_or_merge_request_routes() {
+#[tokio::test]
+async fn gitlab_repository_names_are_not_issue_or_merge_request_routes() {
     let mut adapter = adapter("source.gitlab", Arc::new(Store::default()));
     for repository in [
         "acme/issues",
@@ -232,7 +238,9 @@ fn gitlab_repository_names_are_not_issue_or_merge_request_routes() {
                 .prepare(
                     &json!({"issues":[{"url":url,"title":"new"},{"url":issue}]}),
                     &binding,
+                    None,
                 )
+                .await
                 .unwrap();
         }
         for route in [
@@ -889,6 +897,7 @@ async fn cancellation_interrupts_a_stalled_forgejo_label_read_before_filing() {
     server.abort();
 }
 
+mod azure;
 mod boundaries;
 mod failures;
 mod versions;

@@ -251,3 +251,14 @@ fn credential_helper_refuses_duplicate_passwords_and_changed_authority() {
         "private-token",
     );
 }
+
+#[test]
+fn entra_tokens_with_large_claim_sets_fit_within_the_azure_bound() {
+    let token = "A".repeat(8192);
+    assert!(checked_token(AZURE, &token).is_ok());
+    assert!(checked_token(GITHUB, &token).is_err());
+    let forgejo = crate::source_code_provider::adapters::contributed::forgejo::FORGEJO_PROVIDER_ID;
+    assert!(checked_token(forgejo, "private-token").is_ok());
+    assert!(checked_token(forgejo, &token).is_err());
+    assert!(checked_token(AZURE, &"A".repeat(16 * 1024 + 1)).is_err());
+}

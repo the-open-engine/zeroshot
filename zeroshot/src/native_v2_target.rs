@@ -725,7 +725,11 @@ where
         // Uniform plans restore canonical forge connection names. A renamed connection may
         // forward only a token field already authorized for this target, never a new secret.
         use zeroshot_engine::source_code_provider::adapters::core;
-        for provider in [core::GITHUB_PROVIDER_ID, core::GITLAB_PROVIDER_ID] {
+        for provider in [
+            core::GITHUB_PROVIDER_ID,
+            core::GITLAB_PROVIDER_ID,
+            core::AZURE_DEVOPS_PROVIDER_ID,
+        ] {
             let Some((key, field)) =
                 core::forge_connection_requirement(provider).map_err(|_| {
                     cli_target_error(TargetConnectorError::RecoveryAuthorizationMismatch)

@@ -1544,7 +1544,7 @@ Options:
           Load the graph's initial input from this JSON file
 
       --task-from <URL>
-          Resolve a GitHub, GitLab, Forgejo, Jira Cloud or Linear issue URL into a change task, or a GitHub.com issue/pull-request URL into review input, before starting
+          Resolve a GitHub, GitLab, Azure Boards, Forgejo, Jira Cloud or Linear issue URL into a change task, or a GitHub.com issue/pull-request URL into review input, before starting
 
       --runtime-config <FILE>
           Load an exact secret-free runtime plan from this JSON file

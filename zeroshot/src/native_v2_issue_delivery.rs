@@ -14,7 +14,7 @@ use crate::native_v2_runner::{
     SessionFactory, LiveOutput, LiveOutputStream,
 };
 use crate::source_code_provider::adapters::{
-    issues::{IssueApi, IssueFailure, IssueRequest},
+    issues::{azure, IssueApi, IssueFailure, IssueRequest},
     core::network::ForgeNetwork,
 };
 pub mod contract;
@@ -62,10 +62,11 @@ impl IssueDeliveryAdapter {
             serial: Mutex::new(None),
         })
     }
-    fn prepare(
+    async fn prepare(
         &self,
         input: &Value,
         binding: &NodeRuntimeBinding,
+        token: Option<&str>,
     ) -> Result<Vec<(IssueEntry, Destination)>, NodeRunnerError> {
         let NodeRuntimeBinding::IssueDelivery {
             max_issues,
@@ -87,43 +88,58 @@ impl IssueDeliveryAdapter {
                 usize::from(*max_issues) + 1
             )));
         }
-        let allowed = allowed_destinations(&self.forge, destinations.as_deref())?;
-        list.iter()
-            .enumerate()
-            .map(|(index, value)| {
-                let result = (|| {
-                    if !value.is_object() {
-                        return Err(failure("issue entry must be an object"));
-                    }
-                    let entry: IssueEntry = serde_json::from_value(value.clone())
-                        .map_err(|_| failure("invalid or unknown issue fields"))?;
-                    let destination = classify(&entry.url, &self.forge)?;
-                    validate_entry(&entry, &destination)?;
-                    if !allowed.contains(&destination.repository_url) {
-                        return Err(failure("URL is outside destinations"));
-                    }
-                    Ok((entry, destination))
-                })();
-                result.map_err(|e| failure(format!("issues entry {}: {e}", index + 1)))
-            })
-            .collect()
+        let mut allowed = allowed_destinations(&self.forge, destinations.as_deref())?;
+        let mut entries = Vec::with_capacity(list.len());
+        for (index, value) in list.iter().enumerate() {
+            let result = self.prepare_entry(value, &mut allowed, token).await;
+            entries.push(result.map_err(|e| failure(format!("issues entry {}: {e}", index + 1)))?);
+        }
+        Ok(entries)
+    }
+
+    async fn prepare_entry(
+        &self,
+        value: &Value,
+        allowed: &mut BTreeMap<String, Destination>,
+        token: Option<&str>,
+    ) -> Result<(IssueEntry, Destination), NodeRunnerError> {
+        if !value.is_object() {
+            return Err(failure("issue entry must be an object"));
+        }
+        let entry: IssueEntry = serde_json::from_value(value.clone())
+            .map_err(|_| failure("invalid or unknown issue fields"))?;
+        let mut dest = classify(&entry.url, &self.forge)?;
+        validate_entry(&entry, &dest)?;
+        if let Some(api) = &self.api.boards {
+            validate_tags(&entry)?;
+            if !allowed.contains_key(&dest.repository) {
+                let matched = azure::allowed_project(api, &dest.repository, allowed, token).await?;
+                allowed.insert(dest.repository.clone(), matched);
+            }
+        }
+        let scope = allowed
+            .get(&dest.repository)
+            .ok_or_else(|| failure("URL is outside destinations"))?;
+        dest.repository.clone_from(&scope.repository);
+        dest.repository_url.clone_from(&scope.repository_url);
+        Ok((entry, dest))
     }
     async fn publish(
         &self,
         invocation: &DriverInvocation,
         control: &DriverControl,
     ) -> Result<WorkerOutcome, NodeRunnerError> {
-        let entries = self.prepare(&invocation.node.input, &invocation.node.binding)?;
+        let field = EnvironmentVariableName::new(self.api.credential_field().map_err(failure)?)
+            .map_err(|_| NodeRunnerError::Driver)?;
+        let token = invocation.environment.get(&field).filter(|t| !t.is_empty());
+        let entries = tokio::select! { biased;
+            _=cancelled(control)=>return Err(NodeRunnerError::Cancelled),
+            result=self.prepare(&invocation.node.input, &invocation.node.binding, token)=>result?,
+        };
         if entries.is_empty() {
             return Ok(outcome(Vec::new()));
         }
-        let field = EnvironmentVariableName::new(self.api.credential_field().map_err(failure)?)
-            .map_err(|_| NodeRunnerError::Driver)?;
-        let token = invocation
-            .environment
-            .get(&field)
-            .filter(|t| !t.is_empty())
-            .ok_or_else(|| failure("issue delivery forge token is missing"))?;
+        let token = token.ok_or_else(|| failure("issue delivery forge token is missing"))?;
         let mut guard = tokio::select! {
             _=cancelled(control)=>return Err(NodeRunnerError::Cancelled),
             guard=self.serial.lock()=>guard,
@@ -191,7 +207,6 @@ impl IssueDeliveryAdapter {
     async fn write_entry(&self, mut write: EntryWrite<'_>) -> Result<String, IssueFailure> {
         let entry = write.entry;
         let node = write.node;
-        let token = write.token;
         let control = write.control;
         let mut destination = write.destination.clone();
         let create_key = digest(&json!([
@@ -215,28 +230,10 @@ impl IssueDeliveryAdapter {
             destination = self.recorded_destination(&url, &destination)?;
         } else if destination.issue.is_none() {
             self.pause(&mut write).await?;
-            let response = self
-                .request(
-                    control,
-                    IssueRequest {
-                        method: Method::POST,
-                        path: &self.api.issue_path(&destination),
-                        body: Some(self.api.create_body(entry, &label_ids)),
-                        token,
-                    },
-                )
-                .await;
+            let response = self.create(&write, &label_ids).await;
             self.content_finished(&mut write);
-            let value = response?;
-            let number = value[if self.api.gitlab() { "iid" } else { "number" }]
-                .as_u64()
-                .filter(|n| *n > 0)
-                .ok_or_else(|| {
-                    IssueFailure::unavailable(
-                        "create response has no issue number; write unrecorded",
-                    )
-                })?;
-            let url = destination.issue_url(number, self.api.gitlab());
+            let number = response?;
+            let url = destination.issue_url(number);
             self.log(control, &url).await?;
             self.store
                 .record(&create_key, &url)
@@ -248,7 +245,6 @@ impl IssueDeliveryAdapter {
             destination
                 .issue
                 .ok_or_else(|| IssueFailure::unavailable("missing issue number"))?,
-            self.api.gitlab(),
         );
         if entry.title.is_none() || reused {
             self.change_labels(&write, &destination, &label_ids).await?;
@@ -268,26 +264,7 @@ impl IssueDeliveryAdapter {
                 continue;
             }
             self.pause(&mut write).await?;
-            let mut path = self.api.issue_path(&destination);
-            path.push(
-                if self.api.gitlab() {
-                    "notes"
-                } else {
-                    "comments"
-                }
-                .into(),
-            );
-            let response = self
-                .request(
-                    control,
-                    IssueRequest {
-                        method: Method::POST,
-                        path: &path,
-                        body: Some(self.api.comment_body(text)),
-                        token,
-                    },
-                )
-                .await;
+            let response = self.comment(&write, &destination, text).await;
             self.content_finished(&mut write);
             response?;
             self.log(control, &url).await?;
@@ -297,29 +274,105 @@ impl IssueDeliveryAdapter {
                 .map_err(IssueFailure::unavailable)?;
         }
         if entry.close == Some(true) {
-            let body = if self.api.gitlab() {
-                json!({"state_event":"close"})
-            } else {
-                json!({"state":"closed"})
-            };
-            let method = if self.api.gitlab() {
-                Method::PUT
-            } else {
-                Method::PATCH
-            };
-            self.request(
-                control,
-                IssueRequest {
-                    method,
-                    path: &self.api.issue_path(&destination),
-                    body: Some(body),
-                    token,
-                },
-            )
-            .await?;
+            self.close(&write, &destination).await?;
             self.log(control, &url).await?;
         }
         Ok(url)
+    }
+    async fn create(&self, write: &EntryWrite<'_>, label_ids: &[u64]) -> Result<u64, IssueFailure> {
+        if let Some(api) = &self.api.boards {
+            return during(
+                write.control,
+                azure::create(api, write.destination, write.entry, write.credential()),
+            )
+            .await;
+        }
+        let value = self
+            .request(
+                write.control,
+                IssueRequest {
+                    method: Method::POST,
+                    path: &self.api.issue_path(write.destination),
+                    body: Some(self.api.create_body(write.entry, label_ids)),
+                    token: write.token,
+                },
+            )
+            .await?;
+        value[if self.api.gitlab() { "iid" } else { "number" }]
+            .as_u64()
+            .filter(|n| *n > 0)
+            .ok_or_else(|| {
+                IssueFailure::unavailable("create response has no issue number; write unrecorded")
+            })
+    }
+    async fn comment(
+        &self,
+        write: &EntryWrite<'_>,
+        destination: &Destination,
+        text: &str,
+    ) -> Result<(), IssueFailure> {
+        if let Some(api) = &self.api.boards {
+            return during(write.control, async {
+                let id = destination
+                    .issue
+                    .ok_or(crate::source_code_provider::SourceDeliveryError::Rejected)?;
+                let item =
+                    azure::work_item(api, &destination.repository, id, write.credential()).await?;
+                azure::append_comment(api, &item, text, write.credential())
+                    .await
+                    .map(|_| ())
+            })
+            .await;
+        }
+        let mut path = self.api.issue_path(destination);
+        path.push(
+            if self.api.gitlab() {
+                "notes"
+            } else {
+                "comments"
+            }
+            .into(),
+        );
+        self.request(
+            write.control,
+            IssueRequest {
+                method: Method::POST,
+                path: &path,
+                body: Some(self.api.comment_body(text)),
+                token: write.token,
+            },
+        )
+        .await
+        .map(|_| ())
+    }
+    async fn close(
+        &self,
+        write: &EntryWrite<'_>,
+        destination: &Destination,
+    ) -> Result<(), IssueFailure> {
+        if let Some(api) = &self.api.boards {
+            return during(
+                write.control,
+                azure::change(api, destination, azure::Change::Close, write.credential()),
+            )
+            .await;
+        }
+        let (method, body) = if self.api.gitlab() {
+            (Method::PUT, json!({"state_event":"close"}))
+        } else {
+            (Method::PATCH, json!({"state":"closed"}))
+        };
+        self.request(
+            write.control,
+            IssueRequest {
+                method,
+                path: &self.api.issue_path(destination),
+                body: Some(body),
+                token: write.token,
+            },
+        )
+        .await
+        .map(|_| ())
     }
     fn recorded_destination(
         &self,
@@ -372,6 +425,27 @@ impl IssueDeliveryAdapter {
         let mut path = self.api.issue_path(destination);
         let add = write.entry.labels.as_deref().unwrap_or_default();
         let remove = write.entry.remove_labels.as_deref().unwrap_or_default();
+        if let Some(api) = &self.api.boards {
+            if add.is_empty() && remove.is_empty() {
+                return Ok(());
+            }
+            during(
+                write.control,
+                azure::change(
+                    api,
+                    destination,
+                    azure::Change::Tags(write.entry),
+                    write.credential(),
+                ),
+            )
+            .await?;
+            return self
+                .log(
+                    write.control,
+                    &destination.issue_url(destination.issue.unwrap_or_default()),
+                )
+                .await;
+        }
         if self.api.gitlab() {
             for (field, labels) in [("add_labels", add), ("remove_labels", remove)] {
                 if !labels.is_empty() {
@@ -387,7 +461,7 @@ impl IssueDeliveryAdapter {
                     .await?;
                     self.log(
                         write.control,
-                        &destination.issue_url(destination.issue.unwrap_or_default(), true),
+                        &destination.issue_url(destination.issue.unwrap_or_default()),
                     )
                     .await?;
                 }
@@ -412,7 +486,7 @@ impl IssueDeliveryAdapter {
                 .await?;
                 self.log(
                     write.control,
-                    &destination.issue_url(destination.issue.unwrap_or_default(), false),
+                    &destination.issue_url(destination.issue.unwrap_or_default()),
                 )
                 .await?;
             }
@@ -460,7 +534,7 @@ impl IssueDeliveryAdapter {
                 }
                 self.log(
                     write.control,
-                    &destination.issue_url(destination.issue.unwrap_or_default(), false),
+                    &destination.issue_url(destination.issue.unwrap_or_default()),
                 )
                 .await?;
             }
@@ -472,10 +546,7 @@ impl IssueDeliveryAdapter {
         control: &DriverControl,
         request: IssueRequest<'_>,
     ) -> Result<Value, IssueFailure> {
-        tokio::select! { biased;
-            _=cancelled(control)=>Err(IssueFailure::unavailable("issue delivery cancelled")),
-            result=self.api.request(request)=>result,
-        }
+        during(control, self.api.request(request)).await
     }
     async fn pause(&self, write: &mut EntryWrite<'_>) -> Result<(), IssueFailure> {
         if self.api.github() {
@@ -512,6 +583,20 @@ struct EntryWrite<'a> {
     control: &'a DriverControl,
     next_content: &'a mut Option<Instant>,
     label_cache: &'a mut BTreeMap<String, BTreeMap<String, u64>>,
+}
+impl EntryWrite<'_> {
+    fn credential(&self) -> crate::source_code_provider::SourceDeliveryCredential<'_> {
+        crate::source_code_provider::SourceDeliveryCredential::token(self.token)
+    }
+}
+async fn during<T, E: Into<IssueFailure>>(
+    control: &DriverControl,
+    request: impl Future<Output = Result<T, E>>,
+) -> Result<T, IssueFailure> {
+    tokio::select! { biased;
+        _=cancelled(control)=>Err(IssueFailure::unavailable("issue delivery cancelled")),
+        result=request=>result.map_err(Into::into),
+    }
 }
 async fn cancelled(control: &DriverControl) {
     let mut control = control.clone();
@@ -562,18 +647,51 @@ fn validate_entry(entry: &IssueEntry, destination: &Destination) -> Result<(), N
     }
     Ok(())
 }
+fn validate_tags(entry: &IssueEntry) -> Result<(), NodeRunnerError> {
+    let add = entry.labels.as_deref().unwrap_or_default();
+    let remove = entry.remove_labels.as_deref().unwrap_or_default();
+    for tag in add.iter().chain(remove) {
+        if tag.is_empty()
+            || tag.trim() != tag
+            || tag.contains([',', ';'])
+            || tag.chars().any(char::is_control)
+            || tag.chars().count() > 400
+        {
+            return Err(failure("invalid Azure Boards tag"));
+        }
+    }
+    if remove
+        .iter()
+        .any(|r| add.iter().any(|a| a.eq_ignore_ascii_case(r)))
+    {
+        return Err(failure("tag appears in both labels and removeLabels"));
+    }
+    Ok(())
+}
 pub(crate) fn allowed_destinations(
     forge: &SourceForgeIdentity,
     values: Option<&[String]>,
-) -> Result<Vec<String>, NodeRunnerError> {
-    let default = format!(
-        "{}/{}",
-        crate::source_code_provider::adapters::core::forge_base_url(forge)
-            .map_err(|e| failure(e.to_string()))?
+) -> Result<BTreeMap<String, Destination>, NodeRunnerError> {
+    use crate::source_code_provider::adapters::core::{
+        azure_devops::urls, forge_base_url, AZURE_DEVOPS_PROVIDER_ID,
+    };
+    let base = forge_base_url(forge).map_err(|e| failure(e.to_string()))?;
+    let default = if forge.provider.as_str() == AZURE_DEVOPS_PROVIDER_ID {
+        let (project, _) = forge
+            .repository
             .as_str()
-            .trim_end_matches('/'),
-        forge.repository.as_str()
-    );
+            .split_once('/')
+            .ok_or_else(|| failure("expected Azure project/repository identity"))?;
+        urls::web_url(&base, &[project])
+            .ok_or_else(|| failure("invalid Azure project URL"))?
+            .to_string()
+    } else {
+        format!(
+            "{}/{}",
+            base.as_str().trim_end_matches('/'),
+            forge.repository.as_str()
+        )
+    };
     values
         .unwrap_or(&[default])
         .iter()
@@ -582,7 +700,7 @@ pub(crate) fn allowed_destinations(
             if destination.issue.is_some() {
                 return Err(failure("destinations must contain repository URLs"));
             }
-            Ok(destination.repository_url)
+            Ok((destination.repository.clone(), destination))
         })
         .collect()
 }

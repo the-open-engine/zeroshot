@@ -540,6 +540,18 @@ pub struct SourceDeliveryRead<'a> {
     pub include_review: bool,
 }
 
+impl SourceReviewRequest {
+    pub(crate) fn review_read(&self) -> SourceDeliveryRead<'_> {
+        SourceDeliveryRead {
+            target: &self.target,
+            head_branch: &self.head_branch,
+            known_review: self.known_review.as_ref(),
+            include_review: true,
+            include_terminal_reviews: self.include_terminal_reviews,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SourceDeliverySnapshot {
     pub review: Option<SourceReviewObservation>,

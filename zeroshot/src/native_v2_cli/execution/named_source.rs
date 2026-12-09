@@ -457,13 +457,13 @@ async fn eligible_repository(
 }
 
 async fn remote_location(root: &Path, remote: &str) -> Result<GitRemoteUrl, NativeV2CliError> {
-    if let Ok(url) = GitRemoteUrl::new(remote) {
+    if let Ok(url) = crate::source_code_provider::adapters::core::instance::git_remote(remote) {
         return Ok(url);
     }
     let url = git_at(root, &["remote", "get-url", remote])
         .await
         .map_err(|_| source_error("could not read the selected Git remote"))?;
-    GitRemoteUrl::new(url.trim())
+    crate::source_code_provider::adapters::core::instance::git_remote(url.trim())
         .map_err(|_| source_error("the selected remote must be credential-free HTTPS or SSH"))
 }
 
@@ -553,11 +553,7 @@ async fn remote_tip(
             &fallback_url
         }
     };
-    let remote = if GitRemoteUrl::new(location).is_ok() {
-        location.to_owned()
-    } else {
-        remote_location(selection.root, location).await?.to_string()
-    };
+    let remote = remote_location(selection.root, location).await?.to_string();
     let (transport, _private) = selection_transport(selection.root, &remote)?;
     let credential = crate::native_v2_delivery::transport::source_credential(
         selection.token.unwrap_or(""),

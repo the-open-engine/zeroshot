@@ -31,7 +31,11 @@ impl IssueReader {
             environment: &environment,
             directory: &directory,
         };
-        let forge = match configured(issue, selected, &environment)? {
+        let forge = match azure_forge(issue, &environment)? {
+            Some(forge) => Some(forge),
+            None => configured(issue, selected, &environment)?,
+        };
+        let forge = match forge {
             Some(forge) => forge,
             None => {
                 // Only per-host native logins can identify an otherwise unknown GitHub/GitLab host.
@@ -57,7 +61,7 @@ impl IssueReader {
         } else {
             token_for(&forge, context).await?
         };
-        super::process::checked_token(&token)?;
+        super::process::checked_token(forge.provider.as_str(), &token)?;
         let api = IssueApi::new(&forge, ForgeNetwork::from_snapshot(&environment))
             .map_err(local_message)?;
         Ok(Self {
@@ -82,6 +86,40 @@ impl IssueReader {
     }
 
     pub(crate) async fn read(&self) -> Result<IssueTask, NativeV2CliError> {
+        if let Some(api) = &self.api.boards {
+            use crate::source_code_provider::adapters::issues::azure;
+            let id = self
+                .destination
+                .issue
+                .ok_or_else(|| local_message("missing Azure work item ID"))?;
+            let found = azure::work_item(
+                api,
+                &self.destination.repository,
+                id,
+                crate::source_code_provider::SourceDeliveryCredential::token(&self.token),
+            )
+            .await
+            .map_err(|e| local_message(e.to_string()))?;
+            let url = self.destination.issue_url(id);
+            let issue = crate::issue_tracker::parse_issue_url(&url)
+                .map_err(|e| local_message(e.to_string()))?;
+            let title = found["fields"]["System.Title"]
+                .as_str()
+                .ok_or_else(|| local_message("Azure work item has no title"))?;
+            // Work item text is HTML-sanitized even when the project uses Markdown.
+            let body = azure::decode_text(
+                found["fields"]["System.Description"]
+                    .as_str()
+                    .unwrap_or_default(),
+            );
+            let text = crate::issue_tracker::read::issue_task(&issue, title, &body)
+                .map_err(|e| local_message(e.to_string()))?;
+            return Ok(IssueTask {
+                url,
+                text,
+                warnings: Vec::new(),
+            });
+        }
         let found = self
             .api
             .request(IssueRequest {
@@ -143,6 +181,8 @@ fn snapshot(
         .iter()
         .chain(crate::source_code_provider::adapters::core::network::NETWORK_FIELDS)
         .chain(&[
+            "AZURE_DEVOPS_ORG",
+            "AZURE_DEVOPS_TOKEN",
             "GH_HOST",
             "GITLAB_HOST",
             "FORGEJO_HOST",
@@ -163,6 +203,34 @@ fn snapshot(
                 .map_err(|_| local_message("forge environment is not valid UTF-8"))
         })
         .collect()
+}
+
+fn azure_forge(
+    issue: &IssueRef,
+    environment: &BTreeMap<String, String>,
+) -> Result<Option<SourceForgeIdentity>, NativeV2CliError> {
+    if let Ok(base) = SourceForgeBaseUrl::new(&issue.site)
+        && crate::source_code_provider::adapters::core::azure_devops::urls::is_org(&base)
+    {
+        if environment
+            .get("AZURE_DEVOPS_ORG")
+            .is_some_and(|org| !org.is_empty() && org.trim_end_matches('/') != base.as_str())
+        {
+            return Err(local_message(
+                "work item is outside the configured Azure DevOps organization",
+            ));
+        }
+        let dest =
+            classify_at(&issue.url, AZURE, &base).map_err(|e| local_message(e.to_string()))?;
+        return Ok(Some(SourceForgeIdentity {
+            provider: openengine_cluster_protocol::SourceForgeProviderId::new(AZURE)
+                .map_err(|e| local_message(e.to_string()))?,
+            repository: openengine_cluster_protocol::SourceRepositoryId::new(dest.repository)
+                .map_err(|e| local_message(e.to_string()))?,
+            base_url: Some(base),
+        }));
+    }
+    Ok(None)
 }
 
 fn configured(
@@ -260,3 +328,7 @@ fn bind(
         GitRemoteUrl::new(destination.repository_url).map_err(|e| local_message(e.to_string()))?;
     forge_identity_for(&remote, provider, base).map_err(|e| local_message(e.to_string()))
 }
+
+#[cfg(test)]
+#[path = "issue_tests.rs"]
+mod tests;

@@ -36,7 +36,7 @@ pub(in crate::source_code_provider::adapters) fn repository_at_remote(
     valid_repository_path(path).then(|| path.to_owned())
 }
 
-fn remote_url(value: &str) -> Option<url::Url> {
+pub(super) fn remote_url(value: &str) -> Option<url::Url> {
     let remote = GitRemoteUrl::new(value).ok()?;
     if remote.as_str().contains("://") {
         return url::Url::parse(remote.as_str()).ok();
@@ -78,6 +78,17 @@ pub(super) fn public_discussion_url(value: &str) -> Option<url::Url> {
         && parsed.fragment().is_none()
         && parsed.as_str() == value)
         .then_some(parsed)
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct CapturedScope {
+    pub(super) base_repository: String,
+    pub(super) base_branch: String,
+    pub(super) base_revision: String,
+    pub(super) head_repository: String,
+    pub(super) head_branch: String,
+    pub(super) head_revision: String,
 }
 
 /// Common captured comparison fields, independent of a forge's repository grammar.
@@ -126,4 +137,13 @@ fn valid_scope_field(name: &str, value: &str) -> bool {
     } else {
         crate::source_code_provider::valid_delivery_repository(value)
     }
+}
+
+/// Admits Git locators at CLI input boundaries. Azure's clone dialog includes a public
+/// organization name in its remote, which is excluded from the protocol value.
+pub(crate) fn git_remote(
+    value: &str,
+) -> Result<GitRemoteUrl, openengine_cluster_protocol::NativeV2RunValueError> {
+    GitRemoteUrl::new(value)
+        .or_else(|e| super::azure_devops::urls::clone_url(value).map_or(Err(e), GitRemoteUrl::new))
 }

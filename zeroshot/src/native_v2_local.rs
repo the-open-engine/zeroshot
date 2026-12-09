@@ -351,7 +351,7 @@ fn resolve_relative_home_overrides(
     crate::harnesses::HarnessRegistry::local()
         .normalize_local(environment, invoking_directory)
         .map_err(LocalCompositionError::Harness)?;
-    for name in ["GH_CONFIG_DIR", "GLAB_CONFIG_DIR"] {
+    for name in ["GH_CONFIG_DIR", "GLAB_CONFIG_DIR", "AZURE_CONFIG_DIR"] {
         let Some(value) = environment.get_mut(name) else {
             continue;
         };

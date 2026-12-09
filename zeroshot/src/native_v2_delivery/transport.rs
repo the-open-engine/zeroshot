@@ -458,7 +458,8 @@ impl GitTransport {
             .and_then(GitCommandOutput::require_success);
         match result {
             Ok(_) => self.confirm_ref(branch, revision, credential).await,
-            Err(failure) => {
+            Err(mut failure) => {
+                failure.classify_branch_policy(branch, revision);
                 self.record_push_failure(&failure);
                 if failure.cleanup_unconfirmed {
                     return Err(failure.into());

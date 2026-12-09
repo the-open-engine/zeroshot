@@ -786,7 +786,7 @@ fn run_route(
 }
 
 fn parse_repository(value: String) -> Result<RunRepository, NativeV2CliError> {
-    if let Ok(remote) = openengine_cluster_protocol::GitRemoteUrl::new(&value) {
+    if let Ok(remote) = crate::source_code_provider::adapters::core::instance::git_remote(&value) {
         return Ok(RunRepository::Git(remote));
     }
     let github = crate::source_code_provider::adapters::core::github_repository_reference(

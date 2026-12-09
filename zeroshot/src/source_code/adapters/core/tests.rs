@@ -563,3 +563,47 @@ async fn source_less_core_provider_refuses_every_source_operation() {
         assert!(provider.operate(&operation, workspace).await.is_err());
     }
 }
+
+#[test]
+fn azure_clone_urls_bind_the_org_project_and_repository() {
+    let base =
+        openengine_cluster_protocol::SourceForgeBaseUrl::new("https://dev.azure.com/example")
+            .assert_value();
+    for org in ["-bad", "bad-", &"a".repeat(50)] {
+        let remote = format!("https://dev.azure.com/{org}/P/_git/R");
+        assert!(azure_devops::urls::repo_reference(&remote).is_none());
+    }
+    for remote in [
+        "https://dev.azure.com/example/My%20Project/MyRepo", // missing _git
+        "https://user@example.visualstudio.com/My%20Project/_git/MyRepo",
+        "https://token@dev.azure.com/example/My%20Project/_git/MyRepo",
+        "https://example:token@dev.azure.com/example/My%20Project/_git/MyRepo",
+        "https://dev.azure.com/example/nested%2Fproject/_git/MyRepo",
+    ] {
+        assert!(
+            instance::git_remote(remote)
+                .ok()
+                .and_then(
+                    |remote| forge_identity_for(&remote, AZURE_DEVOPS_PROVIDER_ID, &base).ok()
+                )
+                .is_none(),
+            "{remote}"
+        );
+    }
+    for remote in [
+        "https://example@dev.azure.com/example/My%20Project/_git/MyRepo",
+        "https://example.visualstudio.com/My%20Project/_git/MyRepo",
+        "git@ssh.dev.azure.com:v3/example/My%20Project/MyRepo",
+        "git@vs-ssh.visualstudio.com:v3/example/My%20Project/MyRepo",
+    ] {
+        let url = instance::git_remote(remote).assert_value();
+        let forge = forge_identity(&url).assert_value().assert_value();
+        assert_eq!(forge.provider.as_str(), AZURE_DEVOPS_PROVIDER_ID);
+        assert_eq!(forge.repository.as_str(), "My Project/MyRepo");
+        assert_eq!(forge.base_url.as_ref(), Some(&base));
+        let other =
+            openengine_cluster_protocol::SourceForgeBaseUrl::new("https://dev.azure.com/another")
+                .assert_value();
+        assert!(forge_identity_for(&url, AZURE_DEVOPS_PROVIDER_ID, &other).is_err());
+    }
+}

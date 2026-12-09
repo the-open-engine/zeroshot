@@ -833,7 +833,10 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   Maintained implementations live in `source_code/adapters/core`; contributed implementations
   live in `source_code/adapters/contributed`. Git is shared transport; forge adapters supply review,
   checks, and merge behavior through the existing delivery nodes and opaque repository/review IDs.
-  GitHub and GitLab are maintained forges. Self-hosted Forgejo 16.0.0 or newer is the
+  GitHub, GitLab and Azure DevOps Services are maintained forges. Azure uses a canonical organization
+  base (`https://dev.azure.com/ORG`), decoded `PROJECT/REPO` identity and the `AZURE_DEVOPS_TOKEN`
+  connection field for an Entra token or PAT. Work items belong to the project. Local `az login` resolves forge API access
+  independently of the Git transport. Self-hosted Forgejo 16.0.0 or newer is the
   contributed adapter `source.forgejo`. Internal registry composition passes the selected provider
   separately from the public registration context. Forgejo builds its delivery authority and
   HTTP client only when selected, and reads `FORGEJO_TOKEN` from the delivery connection. GitLab
@@ -1895,7 +1898,7 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   without interpolating their unbounded response text;
   unfamiliar failures use the existing optional `repair_required` signal. After exact-ref
   confirmation, only the exact forge-authored branch-protection and push-permission texts in
-  `git_diagnostic.rs` (relayed `remote:` lines or GitHub's SSH `ERROR:` lines) become
+  `git_diagnostic.rs` (relayed `remote:` lines, GitHub SSH `ERROR:` lines or Azure's `TF402455` on the exact pushed ref) become
   `policy_refusal`, never repair. Other `!` ref-status rejections first follow ordinary repair;
   repeating the same branch, revision and status reason ends as a plain `refusal`, preserving work
   for resume. Compare complete raw ref-status evidence before credential redaction, never variable

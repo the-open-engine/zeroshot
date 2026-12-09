@@ -627,7 +627,7 @@ impl<'a> Credentials<'a> {
         let declared = environment.get(&name);
         let token = if let Some(token) = declared {
             if token.is_empty()
-                || token.len() > 4096
+                || token.len() > crate::native_v2_delivery::forge_token_limit(name.as_str())
                 || !token.bytes().all(|byte| byte.is_ascii_graphic())
             {
                 return Err(failure("declared comment credential is invalid"));
@@ -675,7 +675,7 @@ impl<'a> Credentials<'a> {
             .get(&name)
             .filter(|value| {
                 !value.is_empty()
-                    && value.len() <= 4096
+                    && value.len() <= crate::native_v2_delivery::forge_token_limit(name.as_str())
                     && value.bytes().all(|byte| byte.is_ascii_graphic())
             })
             .ok_or_else(|| failure("comment credential refresh returned no valid authority"))?

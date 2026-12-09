@@ -139,7 +139,7 @@ zeroshot it
 To edit a graph directly in JSON, follow the [review loop guide](docs/guides/review-loop.md), which
 includes runnable graph, input and runtime files.
 
-### Start from Jira, Linear or GitHub issues
+### Start a run from an issue
 
 Pass an issue URL with `--task-from` to pull the task before a run starts and link the delivered
 pull request back to the tracker ([issue tracker guide](docs/guides/issue-trackers.md)).
@@ -207,7 +207,7 @@ Run any built-in graph as is, or copy it in `zeroshot ui` as the start of your o
   another's work on OpenAI, Anthropic, Google, OpenRouter, Bedrock, Foundry or custom endpoints.
 - [Delivery](docs/guides/forge-delivery.md) lets a run push a branch, open a PR, open and merge
   under repository rules, file or update forge issues, or leave edits in your folder, across GitHub,
-  GitHub Enterprise, GitLab and contributed Forgejo.
+  GitHub Enterprise, GitLab, Azure DevOps Services and contributed Forgejo.
   [Jira and Linear](docs/guides/issue-trackers.md) issues can supply the task with references added
   to the delivered PR, without writing to either tracker.
 - [Plans](docs/guides/planning.md) break large changes into verifiable increments, with

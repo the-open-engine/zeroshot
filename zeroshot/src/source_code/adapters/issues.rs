@@ -11,6 +11,8 @@ use super::{
 use crate::native_v2_issue_delivery::{contract::IssueEntry, destination::Destination};
 use crate::source_code_provider::SourceDeliveryCredential;
 
+pub(crate) mod azure;
+
 const RESPONSE_LIMIT: usize = 8 * 1024 * 1024;
 
 pub(crate) struct IssueRequest<'a> {
@@ -21,6 +23,7 @@ pub(crate) struct IssueRequest<'a> {
 }
 
 pub(crate) struct IssueApi {
+    pub(crate) boards: Option<super::core::azure_devops::api::Api>,
     client: Client,
     endpoint: Url,
     provider: String,
@@ -49,6 +52,7 @@ impl IssueApi {
         let provider = forge.provider.as_str().to_owned();
         let cloud_github = provider == GITHUB_PROVIDER_ID && super::core::github::is_cloud(&base);
         let endpoint = match provider.as_str() {
+            super::core::AZURE_DEVOPS_PROVIDER_ID => base.to_string(),
             GITHUB_PROVIDER_ID if cloud_github => super::core::github::api_urls(&base)
                 .map_err(|e| e.to_string())?
                 .0
@@ -72,6 +76,10 @@ impl IssueApi {
             .build()
             .map_err(|_| "cannot build issue HTTP client".to_owned())?;
         Ok(Self {
+            boards: (provider == super::core::AZURE_DEVOPS_PROVIDER_ID)
+                .then(|| super::core::azure_devops::api::Api::new(&base, network.clone()))
+                .transpose()
+                .map_err(|e| e.to_string())?,
             client,
             endpoint: Url::parse(&endpoint).map_err(|_| "invalid issue API base")?,
             provider,
@@ -81,7 +89,7 @@ impl IssueApi {
         })
     }
     pub async fn require_supported(&self, token: &str) -> Result<(), IssueFailure> {
-        if self.cloud_github {
+        if self.cloud_github || self.boards.is_some() {
             return Ok(());
         }
         self.verified
@@ -120,7 +128,7 @@ impl IssueApi {
         self.provider == GITHUB_PROVIDER_ID
     }
     pub fn forgejo(&self) -> bool {
-        !self.gitlab() && !self.github()
+        self.provider == super::contributed::forgejo::FORGEJO_PROVIDER_ID
     }
     pub fn credential_field(&self) -> Result<&'static str, String> {
         super::core::forge_credential_field(&self.provider)
@@ -296,6 +304,7 @@ impl IssueApi {
     ) -> Result<(Value, bool), IssueFailure> {
         // Keep the shared exchange/error classification, with query parameters encoded by Url.
         let mut api = Self {
+            boards: self.boards.clone(),
             client: self.client.clone(),
             endpoint: self.endpoint.clone(),
             provider: self.provider.clone(),
@@ -335,3 +344,14 @@ impl IssueApi {
 
 #[cfg(test)]
 mod tests;
+
+impl From<crate::source_code_provider::SourceDeliveryError> for IssueFailure {
+    fn from(error: crate::source_code_provider::SourceDeliveryError) -> Self {
+        let status = error.api_status();
+        Self {
+            stop: !matches!(status, Some(400 | 404 | 409 | 410 | 412 | 422 | 423)),
+            message: error.to_string(),
+            status,
+        }
+    }
+}

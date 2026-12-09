@@ -106,7 +106,8 @@ fn remote_url(
 ) -> Result<GitRemoteUrl, LocalCompositionError> {
     let remote = git_line(git_program, workspace, &["remote", "get-url", name])
         .map_err(|_| LocalCompositionError::RepositoryIdentity)?;
-    GitRemoteUrl::new(remote).map_err(|_| LocalCompositionError::RepositoryIdentity)
+    crate::source_code_provider::adapters::core::instance::git_remote(&remote)
+        .map_err(|_| LocalCompositionError::RepositoryIdentity)
 }
 
 fn transport_repository(

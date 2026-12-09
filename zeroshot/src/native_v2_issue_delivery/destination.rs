@@ -3,7 +3,8 @@ use openengine_cluster_protocol::SourceForgeIdentity;
 use super::failure;
 use crate::native_v2_runner::NodeRunnerError;
 use crate::source_code_provider::adapters::core::{
-    forge_base_url, GITHUB_PROVIDER_ID, GITLAB_PROVIDER_ID,
+    azure_devops::urls, forge_base_url, AZURE_DEVOPS_PROVIDER_ID, GITHUB_PROVIDER_ID,
+    GITLAB_PROVIDER_ID,
 };
 use crate::source_code_provider::adapters::contributed::forgejo::FORGEJO_PROVIDER_ID;
 
@@ -12,14 +13,11 @@ pub(crate) struct Destination {
     pub repository: String,
     pub repository_url: String,
     pub issue: Option<u64>,
+    issue_route: &'static str,
 }
 impl Destination {
-    pub fn issue_url(&self, number: u64, gitlab: bool) -> String {
-        format!(
-            "{}{}/issues/{number}",
-            self.repository_url,
-            if gitlab { "/-" } else { "" }
-        )
+    pub fn issue_url(&self, number: u64) -> String {
+        format!("{}/{}/{number}", self.repository_url, self.issue_route)
     }
 }
 
@@ -39,6 +37,9 @@ pub(crate) fn classify_at(
 ) -> Result<Destination, NodeRunnerError> {
     let invalid = || failure("expected a repository or issue HTTPS URL on the source forge");
     let value = value.split(['?', '#']).next().unwrap_or_default();
+    if provider == AZURE_DEVOPS_PROVIDER_ID {
+        return azure_destination(value.trim_end_matches('/'), base).ok_or_else(invalid);
+    }
     let mut url = url::Url::parse(value).map_err(|_| invalid())?;
     let base = url::Url::parse(base.as_str()).map_err(|_| invalid())?;
     if value.contains('%')
@@ -97,6 +98,7 @@ pub(crate) fn classify_at(
         repository_url: format!("{}/{}", base.as_str().trim_end_matches('/'), repository),
         repository,
         issue,
+        issue_route: if gitlab { "-/issues" } else { "issues" },
     })
 }
 fn number(value: &str) -> Result<u64, NodeRunnerError> {
@@ -105,4 +107,29 @@ fn number(value: &str) -> Result<u64, NodeRunnerError> {
         .ok()
         .filter(|n| *n > 0 && n.to_string() == value)
         .ok_or_else(|| failure("issue number must be a positive integer"))
+}
+
+fn azure_destination(
+    value: &str,
+    base: &openengine_cluster_protocol::SourceForgeBaseUrl,
+) -> Option<Destination> {
+    let (org, project, issue) = if let Some(d) = urls::discussion(value) {
+        if d.kind != crate::source_code_provider::SourceDiscussionKind::Issue {
+            return None;
+        }
+        (
+            openengine_cluster_protocol::SourceForgeBaseUrl::new(d.base_url?).ok()?,
+            d.repository,
+            Some(d.discussion_id.parse().ok()?),
+        )
+    } else {
+        let (org, project) = urls::project_reference(value)?;
+        (org, project, None)
+    };
+    (org == *base).then_some(Destination {
+        repository_url: urls::web_url(base, &[&project])?.to_string(),
+        repository: project,
+        issue,
+        issue_route: "_workitems/edit",
+    })
 }

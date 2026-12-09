@@ -754,7 +754,7 @@ struct RunArgs {
     )]
     input: Option<PathBuf>,
 
-    /// Resolve a GitHub, GitLab, Forgejo, Jira Cloud or Linear issue URL into a change task,
+    /// Resolve a GitHub, GitLab, Azure Boards, Forgejo, Jira Cloud or Linear issue URL into a change task,
     /// or a GitHub.com issue/pull-request URL into review input, before starting.
     #[arg(long, value_name = "URL", required_unless_present = "input")]
     task_from: Option<String>,

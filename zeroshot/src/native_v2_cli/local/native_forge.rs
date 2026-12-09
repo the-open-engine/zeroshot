@@ -19,6 +19,7 @@ use process::{environment_token, stored_token};
 mod issue;
 pub(crate) use issue::IssueReader;
 
+const AZURE: &str = crate::source_code_provider::adapters::core::AZURE_DEVOPS_PROVIDER_ID;
 const GITHUB: &str = "source.github";
 const GITLAB: &str = "source.gitlab";
 
@@ -171,10 +172,11 @@ fn instance_hostname(base: &str) -> Result<String, NativeV2CliError> {
         .map_or_else(|| host.to_string(), |port| format!("{host}:{port}")))
 }
 
-fn credential_field(forge: &SourceForgeIdentity) -> Option<&'static str> {
-    match forge.provider.as_str() {
+fn credential_field(provider: &str) -> Option<&'static str> {
+    match provider {
         GITHUB => Some("GH_TOKEN"),
         GITLAB => Some("GITLAB_TOKEN"),
+        AZURE => Some("AZURE_DEVOPS_TOKEN"),
         _ => None,
     }
 }
@@ -248,7 +250,7 @@ fn native_values(
     forge: &SourceForgeIdentity,
     token: String,
 ) -> Result<StaticConnectionValues, NativeV2CliError> {
-    let field = credential_field(forge)
+    let field = credential_field(forge.provider.as_str())
         .ok_or_else(|| local_message("selected forge has no native credential field"))?;
     let field =
         EnvironmentVariableName::new(field).map_err(|error| local_message(error.to_string()))?;
@@ -260,7 +262,17 @@ pub(super) async fn token_for(
     forge: &SourceForgeIdentity,
     context: NativeContext<'_>,
 ) -> Result<String, NativeV2CliError> {
-    let host = instance_hostname(base_url(forge)?.as_str())?;
+    let base = base_url(forge)?;
+    let host = if forge.provider.as_str() == AZURE {
+        if !crate::source_code_provider::adapters::core::azure_devops::urls::is_org(&base) {
+            return Err(local_message(
+                "Azure DevOps login requires a dev.azure.com organization URL",
+            ));
+        }
+        base.to_string()
+    } else {
+        instance_hostname(base.as_str())?
+    };
     if let Some(token) = environment_token(forge.provider.as_str(), &host, context.environment)? {
         return Ok(token);
     }
@@ -268,7 +280,7 @@ pub(super) async fn token_for(
         .await?
         .ok_or_else(|| local_message(format!(
             "forge login for {host} is unavailable; sign in with {} or supply its delivery connection",
-            if forge.provider.as_str() == GITLAB { "glab" } else { "gh" },
+            match forge.provider.as_str() { AZURE => "az", GITLAB => "glab", _ => "gh" },
         )))
 }
 
@@ -285,7 +297,7 @@ fn missing_forge_connections(
     for binding in submission.runtime.nodes().values() {
         let forge = binding_forge(submission, binding)?;
         let Some(forge) = forge else { continue };
-        let Some(field) = credential_field(&forge) else {
+        let Some(field) = credential_field(forge.provider.as_str()) else {
             continue;
         };
         for (key, names) in binding.declared_connections().iter() {

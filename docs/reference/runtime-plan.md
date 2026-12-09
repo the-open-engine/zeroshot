@@ -658,10 +658,10 @@ reviewer already handle the round records and delivery description.
 `single-worker` has no delivery modes.
 
 The CLI inserts a `git_delivery` binding. PR and merge delivery resolve the default connection for
-the selected GitHub or GitLab repository when the binding has no explicit connection. Git
+the selected forge repository when the binding has no explicit connection. Git
 transport uses the selected [source credentials](../concepts/targets.md#source-and-delivery-credentials).
 `--no-pr-feedback` (requires pull-request or merge delivery) sets `pullRequestFeedback` to `ignore`.
-See [delivery feedback](execution.md#delivery-feedback) for GitHub and GitLab authorization
+See [delivery feedback](execution.md#delivery-feedback) for forge authorization
 rules and lookup failure behavior.
 
 A uniform configuration binds the added agent nodes too. An exact `--runtime-config` must bind

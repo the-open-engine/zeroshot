@@ -1,10 +1,10 @@
 ---
-description: 'Start a change from a GitHub, GitLab, Forgejo, Jira Cloud or Linear issue and link the delivered PR or MR back to it.'
+description: 'Start a change from a GitHub, GitLab, Azure Boards, Forgejo, Jira Cloud or Linear issue and link the delivered PR or MR back to it.'
 ---
 
 # Work from an issue
 
-`--task-from` reads a GitHub, GitLab, Forgejo, Jira Cloud or Linear issue before the run starts and
+`--task-from` reads a GitHub, GitLab, Azure Boards, Forgejo, Jira Cloud or Linear issue before the run starts and
 makes it the `task` of a change graph such as `software-change`. With PR/MR delivery, the review links back
 to the issue.
 
@@ -24,11 +24,12 @@ Review graphs (`pr-review`, `issue-review`, `code-review`) still take GitHub.com
 
 Code-forge issues accept these canonical HTTPS forms, with optional query strings or fragments:
 
-| Forge                                             | Issue URL                                             |
-| ------------------------------------------------- | ----------------------------------------------------- |
-| GitHub.com, Enterprise Server or Enterprise Cloud | `https://HOST/OWNER/REPO/issues/NUMBER`               |
-| GitLab.com or self-managed GitLab                 | `https://HOST/GROUP/SUBGROUP/PROJECT/-/issues/NUMBER` |
-| Configured Forgejo                                | `https://HOST/OWNER/REPO/issues/NUMBER`               |
+| Forge                                             | Issue URL                                                  |
+| ------------------------------------------------- | ---------------------------------------------------------- |
+| GitHub.com, Enterprise Server or Enterprise Cloud | `https://HOST/OWNER/REPO/issues/NUMBER`                    |
+| GitLab.com or self-managed GitLab                 | `https://HOST/GROUP/SUBGROUP/PROJECT/-/issues/NUMBER`      |
+| Azure Boards                                      | `https://dev.azure.com/ORG/PROJECT/_workitems/edit/NUMBER` |
+| Configured Forgejo                                | `https://HOST/OWNER/REPO/issues/NUMBER`                    |
 
 GitLab also accepts canonical `/-/work_items/NUMBER` issue links. The task and delivery retain the
 canonical link returned by the issue API, including GitHub repository-name capitalization.
@@ -51,6 +52,7 @@ targets. The credentials stay there; the run receives only the task text.
 | GitHub Enterprise Cloud  | Matching `GH_HOST` and `GH_TOKEN` or `GITHUB_TOKEN`, or the host's `gh` login                                                                   |
 | GitHub Enterprise Server | Matching `GH_HOST` and `GH_ENTERPRISE_TOKEN` or `GITHUB_ENTERPRISE_TOKEN`, or the host's `gh` login                                             |
 | GitLab                   | `GITLAB_TOKEN` (`GITLAB_ACCESS_TOKEN` or `OAUTH_TOKEN` also work); self-managed hosts require matching `GITLAB_HOST` or a per-host `glab` login |
+| Azure Boards             | `az login`, or `AZURE_DEVOPS_ORG` and `AZURE_DEVOPS_TOKEN` for that organization                                                                |
 | Forgejo                  | `FORGEJO_HOST` and `FORGEJO_TOKEN`                                                                                                              |
 
 Host selectors accept a hostname or an HTTPS base URL, including the installation prefix. A matching
@@ -108,6 +110,8 @@ It also accepts an issue URL you pass directly with `--input`.
 | GitHub.com, same repository             | `Closes #n` and a comment on the issue, as for a number                                |
 | GitHub, another repository (GitHub.com) | `Closes OWNER/REPOSITORY#n`                                                            |
 | GitHub.com, delivered to another forge  | `Issue: <url>`                                                                         |
+| Azure Boards, same Azure project        | `Issue: <canonical-url>` and a native work item link on the pull request               |
+| Azure Boards, another project or forge  | `Issue: <canonical-url>` in the PR/MR body                                             |
 | GitHub Enterprise, GitLab or Forgejo    | `Issue: <canonical-url>` in the PR/MR body, including when delivery uses another forge |
 
 Jira's and Linear's GitHub integrations pick up these references; Linear's closes the issue when the
