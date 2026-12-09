@@ -118,9 +118,9 @@ Ask your agent to use the `zeroshot-memory-init` skill to learn from completed l
 `zeroshot update` installs managed skills by default. See
 [skill installation](../reference/installation.md#managed-skills) for the opt-out.
 
-The skill inventories local history across repositories, discovers lessons, checks them against
-current source and publishes them together. Keep the selected checkouts stable during its final
-review and publication. It does not clone repositories, pull changes or change branches.
+The skill inventories local runs and publishes the reviewed lessons together. Repository runs
+require their recorded checkouts to stay stable through final review and publication. Workspace runs can
+contribute graph lessons even after a managed folder is deleted.
 Docker and Platform history are outside this workflow.
 
 The skill uses this resumable command:
@@ -131,8 +131,8 @@ zeroshot memory init --directory /path/to/session --ignore-repos owner/repo,othe
 ```
 
 Choose a session directory outside checkouts. Ignore values must match inventory aliases exactly;
-saved exclusions apply when resuming. Unavailable checkouts and unusable runs are reported as
-exclusions. `phase: complete` returns the publication receipt; repeating a completed session does
+saved exclusions apply when resuming. The inventory lists excluded runs and their reasons.
+`phase: complete` returns the publication receipt; repeating a completed session does
 not publish twice.
 
 See [history initialization](../reference/active-memory.md#history-initialization) for alias matching,

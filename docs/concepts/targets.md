@@ -10,8 +10,8 @@ graph and models.
 | Target                        | Use it for                              | Source                                             |
 | ----------------------------- | --------------------------------------- | -------------------------------------------------- |
 | Local                         | Work in a folder on your machine        | Your existing files, including uncommitted changes |
-| Direct (Docker or Kubernetes) | Run on infrastructure you manage        | An exact committed Git revision                    |
-| Hosted                        | Use a service such as zeroshot Platform | An exact committed Git revision                    |
+| Direct (Docker or Kubernetes) | Run on infrastructure you manage        | An exact Git revision or a managed file workspace  |
+| Hosted                        | Use a service such as zeroshot Platform | An exact Git revision or a managed file workspace  |
 
 Local and Direct targets work without a zeroshot Platform account.
 [See what the CLI connects to.](../reference/installation.md#network-access)
@@ -96,12 +96,15 @@ Docker must be running. The restart policy recovers from reboots and unexpected 
 manual stop, use `docker start zeroshot-target`. Interrupted runs are marked lost. If recovery data
 exists, start a successor with `zeroshot resume RUN_ID --target local-target`.
 
-Direct and hosted runs use an exact committed Git revision from the remote. `--cwd` chooses the
-client checkout used to select that source. Its upstream takes precedence; otherwise zeroshot
-selects the unique eligible HTTPS or SSH remote. For ambiguous remotes, set an upstream or pass
+Git-backed runs on direct and hosted targets use an exact remote revision. PR review URLs supply
+the source directly. When selecting source from a client checkout, `--cwd` chooses that checkout.
+Its upstream takes precedence. Otherwise zeroshot selects the unique eligible HTTPS or SSH remote.
+For ambiguous remotes, set an upstream or pass
 `--repository` with a credential-free clone URL or GitHub `owner/name`. Use `--branch` and
 `--revision` to select a branch and exact commit. Detached worktrees need repository and branch
 overrides. Generic Git transport requires a target advertising `openengine.git-transport/v1`.
+
+Targets that support [managed file workspaces](execution.md#file-workspaces) can run without a Git source.
 
 If a submission reply is lost, zeroshot retries with the same submission key. If it still cannot
 confirm the result, check `zeroshot list --target NAME` or rerun with the reported
