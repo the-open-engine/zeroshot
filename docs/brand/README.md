@@ -43,9 +43,10 @@ both feature GIFs from their frozen SVGs.
 
 ## Re-render a masthead, banner or social image
 
-The HTML sources use local fonts and images. With the Playwright installation above, run the
-following from the repository root. Substitute the source, selector, output and viewport for
-the asset you need. Append `light` or `dark` for a social image.
+The HTML sources use local fonts and images, except Spline Sans in `zeroshot-og.html`, which loads
+from Google Fonts. With the Playwright installation above, run the following from the repository
+root. Substitute the source, selector, output and viewport for the asset you need. Append `light` or
+`dark` for a social image.
 
 ```sh
 node - docs/brand/zeroshot-lockup.html '#lockup' docs/brand/zeroshot-lockup.png 840 104 <<'JS'
@@ -80,6 +81,7 @@ JS
 | `zeroshot-hero-mobile.html`       | `.hero`                                | `zeroshot-hero-mobile.png`      | 561 × 701  |
 | `social/buttons.html`             | `#discord-cta`, `#zeroshot-site`, `#x` | `social/<id>-<theme>.png`       | 480 × 160  |
 | `social/starred-by.html`          | `.strip`                               | `social/starred-by-<theme>.png` | 1100 × 300 |
+| `zeroshot-og.html`                | `.og`                                  | `zeroshot-og.png`               | 1200 × 630 |
 
 ## Asset provenance
 
@@ -88,8 +90,10 @@ JS
   [Reenie Beanie](https://github.com/google/fonts/tree/main/ofl/reeniebeanie),
   [Spline Sans](https://github.com/google/fonts/tree/main/ofl/splinesans) and
   [Caveat](https://github.com/google/fonts/tree/main/ofl/caveat), with their SIL Open Font Licenses.
-- `assets/fraunces.ttf` is a modified Fraunces SemiBold: f, j and their ligatures have a plain stem
-  and hook instead of ball terminals. Keep that change when updating the font from upstream.
+- `assets/fraunces.ttf` is a modified Fraunces SemiBold, and `assets/fraunces-latin.woff2` and
+  `assets/fraunces-italic-latin.woff2` are the same change to the variable roman and italic Latin
+  subsets: f, j and their ligatures have a plain stem and hook instead of ball terminals. Keep that
+  change when updating the font from upstream.
 - The [starred-by strip](social/starred-by.html) names companies that individual stargazers listed
   on their GitHub profiles. Its marks come from Simple Icons (CC0), including the v11 Amazon and
   Microsoft marks.
