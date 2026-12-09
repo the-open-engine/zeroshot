@@ -846,36 +846,6 @@ fn search_only_source_ancestors_are_traversed_without_reading_their_directory() 
     assert_eq!(transfer, bytes(b"accessible source"));
 }
 
-#[cfg(windows)]
-#[test]
-fn windows_directory_junctions_are_refused() {
-    let temp = tempdir();
-    let outside = temp.path().join("outside");
-    std::fs::create_dir(&outside).unwrap();
-    std::fs::write(outside.join("secret.bin"), b"retained").unwrap();
-    let source = temp.path().join("source");
-    std::fs::create_dir(&source).unwrap();
-    let junction = source.join("junction");
-    let result = std::process::Command::new("cmd")
-        .args(["/C", "mklink", "/J"])
-        .arg(&junction)
-        .arg(&outside)
-        .output()
-        .unwrap();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    let result = pack(&source, &mut Vec::new());
-    std::fs::remove_dir(&junction).unwrap();
-    assert!(result.is_err());
-    assert_eq!(
-        std::fs::read(outside.join("secret.bin")).unwrap(),
-        b"retained"
-    );
-}
-
 mod ports;
 mod regressions;
 

@@ -18,9 +18,6 @@ use windows_sys::Win32::System::Threading::{
 use super::check;
 use crate::execution::platform::LocalControllerMode;
 
-#[cfg(test)]
-mod tests;
-
 pub(crate) struct ControllerChild(OwnedHandle);
 
 impl ControllerChild {

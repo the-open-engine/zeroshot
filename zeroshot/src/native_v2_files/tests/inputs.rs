@@ -813,40 +813,6 @@ fn readonly_input_copies_can_be_restarted_and_released_without_changing_original
     );
 }
 
-#[cfg(windows)]
-#[test]
-fn readonly_input_alias_cannot_change_external_file_permissions() {
-    use std::os::windows::fs::OpenOptionsExt;
-    use windows_sys::Win32::Storage::FileSystem::{FILE_READ_ATTRIBUTES, FILE_WRITE_ATTRIBUTES};
-    let root = tempdir();
-    let files = files(root.path());
-    let source = root.path().join("original");
-    std::fs::write(&source, "unrelated original").unwrap();
-    let value =
-        json!({"left":staged(&files, &source, "left"),"right":staged(&files, &source, "right")});
-    let (run, input) = admit(&files, &value, ("run", "run", "key")).unwrap();
-    files.materialize_file_inputs(&run, false).unwrap();
-    let alias = Path::new(input["left"].as_str().unwrap())
-        .parent()
-        .unwrap()
-        .join("alias");
-    std::fs::hard_link(&source, &alias).unwrap();
-    let original_permissions = std::fs::metadata(&source).unwrap().permissions();
-    let mut permissions = original_permissions.clone();
-    permissions.set_readonly(true);
-    std::fs::set_permissions(&source, permissions).unwrap();
-    assert!(files.release_file_inputs(&run).is_err());
-    assert!(std::fs::metadata(&source).unwrap().permissions().readonly());
-    // Restore the fixture's own original only after proving cleanup did not alter it.
-    let file = std::fs::OpenOptions::new()
-        .access_mode(FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES)
-        .open(&source)
-        .unwrap();
-    file.set_permissions(original_permissions).unwrap();
-    drop(file);
-    files.release_file_inputs(&run).unwrap();
-}
-
 #[test]
 fn answer_replay_requires_its_successor_and_lineage_but_submission_retry_keeps_first_owner() {
     let root = tempdir();

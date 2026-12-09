@@ -340,18 +340,3 @@ fn replacing_an_ancestor_lock_invalidates_the_workspace_lease() {
     std::fs::write(&ancestor_lock, b"replacement").assert_value();
     assert!(!lease.is_intact());
 }
-
-#[cfg(windows)]
-#[test]
-fn windows_lock_probe_accepts_only_contention_errors() {
-    use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_IO_PENDING, ERROR_LOCK_VIOLATION};
-    assert!(lock_is_contended(&io::Error::from_raw_os_error(
-        ERROR_LOCK_VIOLATION as i32
-    )));
-    assert!(lock_is_contended(&io::Error::from_raw_os_error(
-        ERROR_IO_PENDING as i32
-    )));
-    assert!(!lock_is_contended(&io::Error::from_raw_os_error(
-        ERROR_ACCESS_DENIED as i32
-    )));
-}

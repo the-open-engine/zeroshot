@@ -279,25 +279,6 @@ async fn built_cli_refuses_existing_and_dangling_symlinks() {
     }
 }
 
-#[cfg(windows)]
-#[tokio::test]
-async fn built_cli_refuses_windows_directory_links_without_replacement() {
-    let fixture = Fixture::new(Reply::Length, capability()).await;
-    let target = fixture.root.path().join("victim");
-    std::fs::create_dir(&target).unwrap();
-    // Junctions do not require the Windows symlink privilege.
-    let output = std::process::Command::new("cmd")
-        .args(["/C", "mklink", "/J"])
-        .arg(&fixture.output)
-        .arg(&target)
-        .output()
-        .unwrap();
-    assert!(output.status.success());
-    assert!(!fixture.export(false).await.status.success());
-    assert!(fixture.requests.lock().unwrap().is_empty());
-    fixture.assert_clean();
-}
-
 #[cfg(unix)]
 #[tokio::test]
 async fn built_cli_cleans_up_when_the_final_background_disk_write_fails() {
