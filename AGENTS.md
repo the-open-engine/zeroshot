@@ -2785,10 +2785,8 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   including on macOS where its default spelling traverses symlinks. Storage link rejection stays enabled.
 - `.opcore.json` owns the full-source Opcore policy. PR quick checks run checksum-pinned Opcore Fast
   before queue admission. The reusable `.github/workflows/opcore.yml` checks the actual merge candidate
-  with Fast and Cargo with warnings denied in merge-group/manual full CI. Both Fast passes skip
-  root-README-only changes identified by the shared CI classifier. Cargo uses the complete checkout
-  because Opcore's Rust snapshot omits embedded Python assets. The two exact PowerShell exclusions
-  reflect unsupported parsing; the Windows native CI lane still runs those scripts.
+  with Fast in merge-group/manual full CI; it does not run Cargo. Both Fast passes skip
+  root-README-only changes identified by the shared CI classifier.
 - Local pre-commit and pre-push hooks share the CI classifier's root-README-only shortcut.
   Empty or unavailable push history runs the full tooling suite. Only new branches may use the
   merge base with `origin/main`; a missing existing remote commit must never use that fallback.

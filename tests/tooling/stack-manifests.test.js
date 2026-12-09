@@ -111,8 +111,16 @@ it('shows stack manifests and their documented order in the stack guide', () => 
   const guide = read('docs/guides/stacks.md');
   const manifests = stackManifests(guide);
   assert.ok(manifests.length > 0, 'the guide shows a stack manifest');
-  if (manifests.some((manifest) => manifest.delivery === 'stacked_pull_requests')) {
-    const documented = jsonBlocks(guide).filter((value) => Array.isArray(value.order));
+  const documented = jsonBlocks(guide).filter((value) => Array.isArray(value.order));
+  for (const manifest of manifests.filter((value) => value.delivery === 'stacked_pull_requests')) {
     assert.equal(documented.length, 1, 'the guide documents one stacked order');
+    const { order } = documented[0];
+    const ids = Object.keys(manifest.runs);
+    assert.deepEqual([...order].sort(), [...ids].sort(), 'the order lists every run once');
+    for (const [id, run] of Object.entries(manifest.runs)) {
+      for (const need of run.needs ?? []) {
+        assert.ok(order.indexOf(need) < order.indexOf(id), `${need} comes before ${id}`);
+      }
+    }
   }
 });
