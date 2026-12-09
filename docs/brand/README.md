@@ -88,6 +88,8 @@ JS
   [Reenie Beanie](https://github.com/google/fonts/tree/main/ofl/reeniebeanie),
   [Spline Sans](https://github.com/google/fonts/tree/main/ofl/splinesans) and
   [Caveat](https://github.com/google/fonts/tree/main/ofl/caveat), with their SIL Open Font Licenses.
+- `assets/fraunces.ttf` is a modified Fraunces SemiBold: f, j and their ligatures have a plain stem
+  and hook instead of ball terminals. Keep that change when updating the font from upstream.
 - The [starred-by strip](social/starred-by.html) names companies that individual stargazers listed
   on their GitHub profiles. Its marks come from Simple Icons (CC0), including the v11 Amazon and
   Microsoft marks.
