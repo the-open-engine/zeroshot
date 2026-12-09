@@ -324,7 +324,7 @@ it('makes README checks mandatory and gates heavy Opcore steps with the shared c
   const heavy = opcore.jobs.check.steps.filter(
     (step) => step.uses?.startsWith('dtolnay/') || /opcore|cargo/.test(step.run ?? '')
   );
-  assert.equal(heavy.length, 5);
+  assert.equal(heavy.length, 4);
   for (const step of heavy) assert.equal(step.if, "steps.paths.outputs.readme_only != 'true'");
 
   const prSteps = ci.jobs['quick-check'].steps;

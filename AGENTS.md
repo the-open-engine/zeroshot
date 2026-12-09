@@ -2932,9 +2932,9 @@ python -m mkdocs build --strict
   head to complete; findings remain review input for the worker rather than automatic CI failures.
   Merge groups use the completed PR gate because Greptile does not review merge-group commits.
   `.github/ci-path-classifier.js` owns fail-closed path routing and cross-lane producer/consumer
-  dependencies. CI does not run the native product suites: no Linux or Windows workspace tests,
-  macOS regressions or Rust coverage. Native changes select the target image lane plus the Python
-  and repository-tooling lanes that depend on them. Run native checks locally on Linux or macOS
+  dependencies. CI does not build or test the native product: no workspace tests, `cargo check`,
+  macOS regressions, Rust coverage or target image. Native changes select the Python and
+  repository-tooling lanes that depend on them; the release workflow still builds the image. Run native checks locally on Linux or macOS
   before delivery with `cargo test --workspace`. Windows has no supported local test runner: Cargo
   runs test processes in a Job that forbids the detached controllers the portable tests launch.
   Conversation and checkout-preservation fixtures launch outside their explicit `--cwd` workspace
