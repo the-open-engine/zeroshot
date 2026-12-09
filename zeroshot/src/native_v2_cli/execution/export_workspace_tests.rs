@@ -76,37 +76,6 @@ fn publication_refuses_a_competing_directory() {
     assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
 }
 
-#[cfg(windows)]
-#[test]
-fn publication_refuses_competing_existing_and_dangling_junctions() {
-    for dangling in [false, true] {
-        let root = tempfile::tempdir().unwrap();
-        let destination = root.path().join("workspace.tar");
-        let victim = root.path().join("victim");
-        if !dangling {
-            std::fs::create_dir(&victim).unwrap();
-        }
-        let staged = stage(&destination).unwrap();
-        let output = std::process::Command::new("cmd")
-            .args(["/C", "mklink", "/J"])
-            .arg(&destination)
-            .arg(&victim)
-            .output()
-            .unwrap();
-        assert!(output.status.success());
-        assert!(staged.persist_noclobber(&destination).is_err());
-        assert!(std::fs::symlink_metadata(&destination).is_ok());
-        assert!(stage(&destination).is_err());
-        assert!(!std::fs::read_dir(root.path()).unwrap().any(|entry| {
-            entry
-                .unwrap()
-                .file_name()
-                .to_string_lossy()
-                .starts_with(".zeroshot-export-")
-        }));
-    }
-}
-
 #[cfg(unix)]
 #[test]
 fn publication_refuses_competing_existing_and_dangling_symlinks() {

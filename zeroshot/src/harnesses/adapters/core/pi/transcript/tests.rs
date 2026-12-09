@@ -1,7 +1,7 @@
 //! Tests for `native_v2_pi/transcript.rs`.
 //!
 //! Kept outside the production-named source file so production coverage totals exclude them
-//! (`AGENTS.md`, `COVERAGE_IGNORE_REGEX` in `.github/workflows/coverage.yml`).
+//! (`AGENTS.md`).
 
 use super::{PiTranscript, ProviderTranscript, assistant_text, parse_usage};
 use crate::native_v2_runner::LiveOutputStream;

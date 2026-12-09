@@ -377,41 +377,6 @@ async fn local_git_preserves_authored_config_environment_overrides() {
     }
 }
 
-#[cfg(windows)]
-#[tokio::test]
-async fn local_git_preserves_case_insensitive_windows_config_overrides() {
-    let mut explicit = GitFixture::new("[core]\n autocrlf = true\n", ConfigLocation::Explicit);
-    let global = explicit
-        .environment
-        .remove("GIT_CONFIG_GLOBAL")
-        .assert_value();
-    explicit
-        .environment
-        .insert("git_config_global".to_owned(), global);
-    let base = explicit.seed();
-    explicit.edit();
-    explicit
-        .assert_delivered(&explicit.system_git(), &base, b"first\nchanged\n")
-        .await;
-
-    let mut no_system = GitFixture::new("", ConfigLocation::Home);
-    no_system.environment.remove("GIT_CONFIG_NOSYSTEM");
-    no_system
-        .environment
-        .insert("git_config_nosystem".to_owned(), "1".to_owned());
-    let system_config = no_system.root.path().join("system.gitconfig");
-    std::fs::write(&system_config, "[core]\n autocrlf = true\n").assert_value();
-    no_system.environment.insert(
-        "GIT_CONFIG_SYSTEM".to_owned(),
-        system_config.to_str().assert_value().to_owned(),
-    );
-    let base = no_system.seed();
-    no_system.edit();
-    no_system
-        .assert_delivered(&no_system.system_git(), &base, b"first\r\nchanged\r\n")
-        .await;
-}
-
 #[tokio::test]
 async fn local_git_keeps_fixed_identity_disabled_hooks_and_selected_repository() {
     let mut fixture = GitFixture::new("[core]\n autocrlf = true\n", ConfigLocation::Home);

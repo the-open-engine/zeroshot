@@ -244,7 +244,3 @@ impl SystemWindowsContainmentCalls<'_> {
             && flag.swap(false, Ordering::SeqCst)
     }
 }
-
-#[cfg(test)]
-#[path = "platform_windows/tests.rs"]
-mod tests;

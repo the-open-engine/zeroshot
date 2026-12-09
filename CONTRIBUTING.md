@@ -26,7 +26,7 @@ no GitHub login or token is required.
 
 ```bash
 npm ci
-cargo test --workspace # Unix; Windows: powershell -NoProfile -File scripts/test-windows.ps1
+cargo test --workspace # Linux and macOS; Windows has no supported test runner
 python -m venv sdks/python/.venv
 sdks/python/.venv/bin/python -m pip install -e 'sdks/python[dev]' -r docs/requirements.lock
 ```
@@ -56,7 +56,7 @@ Start with the narrowest relevant command, then run broader checks before handof
 ```bash
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace # Unix; Windows: powershell -NoProfile -File scripts/test-windows.ps1
+cargo test --workspace # Linux and macOS; Windows has no supported test runner
 RUSTDOCFLAGS=-Dwarnings cargo doc --workspace --no-deps
 
 npm run lint

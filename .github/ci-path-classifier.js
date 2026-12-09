@@ -6,7 +6,6 @@ const SHARED_PATHS = new Set([
   '.github/ci-path-classifier.js',
   '.github/select-ci-lanes.sh',
   '.github/workflows/ci.yml',
-  '.github/workflows/coverage.yml',
   '.github/workflows/opcore.yml',
   '.github/workflows/release.yml',
 ]);
@@ -14,14 +13,11 @@ const SHARED_PATHS = new Set([
 const NATIVE_PREFIXES = ['crates/', 'docker/zeroshot-target/', 'protocol/', 'ui/', 'zeroshot/'];
 const NATIVE_PATHS = new Set([
   '.dockerignore',
-  '.github/scripts/test-windows-host.ps1',
   'Cargo.lock',
   'Cargo.toml',
   'clippy.toml',
   'rust-toolchain.toml',
   'rustfmt.toml',
-  'scripts/test-macos.sh',
-  'scripts/test-windows.ps1',
   'tests/tooling/smoke-ui.js',
 ]);
 

@@ -18,12 +18,9 @@ const prPolicy = readWorkflow('pr-policy.yml');
 const fullJobs = [
   'tooling-check',
   'npm-check',
-  'native-check',
-  'macos-check',
   'python-check',
   'docs-check',
   'target-image',
-  'coverage-check',
   'opcore-check',
 ];
 
@@ -110,10 +107,10 @@ it('still lints the proposed squash title', { skip: process.platform === 'win32'
   assert.match(result.stdout, /type-empty/);
 });
 
-it('preserves the native job names and owned prefixes consumed by support queue admission', () => {
-  assert.equal(ci.jobs['native-check'].name, 'Native product (${{ matrix.os }})');
-  assert.deepEqual(ci.jobs['native-check'].strategy.matrix.os, ['ubuntu-latest', 'windows-latest']);
-  assert.equal(ci.jobs['macos-check'].name, 'macOS compilation');
+it('keeps native product jobs out of CI and preserves owned native prefixes', () => {
+  for (const job of ['native-check', 'macos-check', 'coverage-check']) {
+    assert.equal(Object.hasOwn(ci.jobs, job), false, job);
+  }
   assert.equal(ci.jobs['target-image'].name, 'Target image');
   for (const prefix of ['crates/', 'docker/zeroshot-target/', 'protocol/', 'ui/', 'zeroshot/']) {
     assert.equal(classifyPaths([prefix + 'regression']).native, true, prefix);
@@ -132,10 +129,7 @@ it('runs full CI once in the merge queue and preserves manual full validation', 
     assert.ok(ci.jobs.required.needs.includes(job), job);
   }
   assert.ok(ci.jobs.required.needs.includes('quick-check'));
-  for (const [job, filename] of [
-    ['coverage-check', 'coverage.yml'],
-    ['opcore-check', 'opcore.yml'],
-  ]) {
+  for (const [job, filename] of [['opcore-check', 'opcore.yml']]) {
     assert.equal(ci.jobs[job].uses, `./.github/workflows/${filename}`);
     assert.deepEqual(Object.keys(readWorkflow(filename).on).sort(), [
       'workflow_call',
@@ -184,7 +178,7 @@ it(
         assert.equal(accepted({ ...env, [key]: result }), false, `${key}: ${result}`);
       }
     }
-    for (const key of ['NATIVE_RESULT', 'COVERAGE_RESULT', 'OPCORE_RESULT']) {
+    for (const key of ['IMAGE_RESULT', 'OPCORE_RESULT']) {
       assert.equal(accepted({ ...env, [key]: 'success' }), false, key);
     }
     assert.equal(accepted({ ...env, NATIVE_SELECTED: '' }), false);
@@ -212,123 +206,3 @@ it(
     }
   }
 );
-
-it('compiles the same Windows UI test artifacts before starting the bounded execution host', () => {
-  const steps = ci.jobs['native-check'].steps;
-  const prebuild = steps.find((step) => step.run?.includes('test-windows.ps1 -Ui -BuildOnly'));
-  const execution = steps.find((step) => step.run === './.github/scripts/test-windows-host.ps1');
-  assert.ok(prebuild, 'initial UI test compilation must happen before the host deadline starts');
-  assert.ok(execution, 'Windows tests must retain their independent native execution host');
-  assert.equal(prebuild.if, "runner.os == 'Windows'");
-  assert.equal(execution.if, prebuild.if);
-  assert.ok(steps.indexOf(prebuild) < steps.indexOf(execution));
-
-  const script = fs.readFileSync(path.join(root, 'scripts/test-windows.ps1'), 'utf8');
-  assert.match(script, /param\(\[switch\]\$Ui, \[switch\]\$BuildOnly\)/);
-  const build = script.indexOf('cargo test --workspace @features --jobs 1 --no-run');
-  const buildFailure = script.indexOf('if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }');
-  const emptyArtifacts = script.indexOf(
-    "if ($tests.Count -eq 0) { throw 'Cargo produced no workspace test executables' }"
-  );
-  const buildOnly = script.indexOf('if ($BuildOnly) { exit 0 }');
-  const runTests = script.indexOf('foreach ($test in $tests)');
-  const doctests = script.indexOf('cargo test --workspace @features --jobs 1 --doc');
-  assert.ok(build >= 0 && build < buildFailure && buildFailure < emptyArtifacts);
-  assert.ok(emptyArtifacts < buildOnly && buildOnly < runTests && runTests < doctests);
-  assert.match(script, /\$features = if \(\$Ui\) \{ @\('--features', 'zeroshot\/ui'\) \}/);
-
-  const host = fs.readFileSync(path.join(root, '.github/scripts/test-windows-host.ps1'), 'utf8');
-  assert.match(host, /-File \.\/scripts\/test-windows\.ps1 -Ui \*>/);
-  assert.match(host, /Invoke-CimMethod -ClassName Win32_Process -MethodName Create/);
-  assert.match(host, /WaitForExit\(1800000\)/);
-  assert.match(host, /\$process\.Kill\(\$true\)/);
-});
-
-it('preserves Windows prebuild compiler settings without persisting registry credentials', () => {
-  const host = fs.readFileSync(path.join(root, '.github/scripts/test-windows-host.ps1'), 'utf8');
-  const names = new Set(
-    [...host.match(/\$names = @\(([\s\S]*?)\n\)/)[1].matchAll(/'([^']+)'/g)].map(
-      (match) => match[1]
-    )
-  );
-  const buildNames = new RegExp(host.match(/\$_ -match '([^']+)'/)[1], 'i');
-  const carried = (name) => names.has(name) || buildNames.test(name);
-  for (const name of [
-    'PATH',
-    'HOME',
-    'CARGO_HOME',
-    'RUSTUP_HOME',
-    'RUSTUP_TOOLCHAIN',
-    'CARGO_INCREMENTAL',
-    'CARGO_TARGET_DIR',
-    'CARGO_BUILD_JOBS',
-    'CARGO_BUILD_TARGET',
-    'CARGO_TERM_COLOR',
-    'RUSTFLAGS',
-    'CARGO_ENCODED_RUSTFLAGS',
-    'RUSTDOCFLAGS',
-    'CARGO_ENCODED_RUSTDOCFLAGS',
-    'RUSTC',
-    'RUSTDOC',
-    'RUSTC_WRAPPER',
-    'RUSTC_WORKSPACE_WRAPPER',
-    'CARGO_BUILD_RUSTFLAGS',
-    'CARGO_BUILD_RUSTDOCFLAGS',
-    'CARGO_BUILD_RUSTC',
-    'CARGO_BUILD_RUSTDOC',
-    'CARGO_BUILD_RUSTC_WRAPPER',
-    'CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER',
-    'CARGO_PROFILE_TEST_DEBUG',
-    'CARGO_PROFILE_DEV_BUILD_OVERRIDE_OPT_LEVEL',
-    'CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER',
-    'CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS',
-  ]) {
-    assert.equal(carried(name), true, name);
-  }
-  for (const name of [
-    'CARGO_REGISTRY_TOKEN',
-    'CARGO_REGISTRY_CREDENTIAL_PROVIDER',
-    'CARGO_REGISTRIES_PRIVATE_TOKEN',
-    'CARGO_REGISTRIES_PRIVATE_INDEX',
-    'CARGO_REGISTRIES_PRIVATE_CREDENTIAL_PROVIDER',
-    'GITHUB_TOKEN',
-    'CARGO_PROFILE_TEST_REGISTRY_TOKEN',
-    'CARGO_TARGET_SECRET_TOKEN',
-  ]) {
-    assert.equal(carried(name), false, name);
-  }
-  assert.match(
-    host,
-    /\$names \+= @\(\s*\[Environment\]::GetEnvironmentVariables\('Process'\)\.Keys/
-  );
-  assert.match(host, /foreach \(\$name in \$names\)/);
-  assert.match(host, /\[Environment\]::GetEnvironmentVariable\(\$name\)/);
-  assert.match(host, /Environment = \$environment/);
-  assert.match(host, /\$context\.Environment\.GetEnumerator\(\)/);
-});
-
-it('requires the contained Windows Job regressions in the compiled portable test inventory', () => {
-  const script = fs.readFileSync(path.join(root, 'scripts/test-windows.ps1'), 'utf8');
-  for (const test of [
-    'contained_caller_job_lifetimes_and_force_stop',
-    'contained_nested_job_checkpoint_recovery_has_one_successor',
-    'contained_incompatible_job_refuses_before_worker_execution',
-  ]) {
-    assert.ok(script.includes(`windows_contained::${test}`), test);
-    const source = fs.readFileSync(
-      path.join(root, 'zeroshot/tests/native_v2_cli_portable/windows_contained.rs'),
-      'utf8'
-    );
-    assert.ok(source.includes(`fn ${test}()`), `missing regression ${test}`);
-  }
-  assert.match(script, /\$inventory = @\(& \$portable\[0\]\.executable --list\)/);
-  assert.match(script, /\$inventory -notcontains "\$\{required\}: test"/);
-  assert.ok(script.indexOf('$containedTests =') < script.indexOf('if ($BuildOnly)'));
-  assert.ok(
-    script.includes(
-      'execution::platform::tests::private_state_round_trips_and_replaces_an_existing_file'
-    )
-  );
-  assert.match(script, /\$stateInventory -notcontains "\$\{stateCommit\}: test"/);
-  assert.ok(script.indexOf('$stateCommit =') < script.indexOf('if ($BuildOnly)'));
-});

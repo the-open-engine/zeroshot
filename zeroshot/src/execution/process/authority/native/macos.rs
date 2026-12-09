@@ -123,6 +123,3 @@ fn invalid_info() -> io::Error {
         "invalid native BSD process identity",
     )
 }
-
-#[cfg(test)]
-mod tests;

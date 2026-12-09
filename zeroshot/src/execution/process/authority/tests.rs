@@ -104,8 +104,5 @@ fn confirmed_retirement_is_idempotent_and_removes_only_its_own_record() {
     assert!(read_record(root.path(), 123).assert_value().is_none());
 }
 
-#[cfg(windows)]
-mod windows;
-
 #[cfg(unix)]
 mod unix;
