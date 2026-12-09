@@ -2827,7 +2827,7 @@ complete PID markers atomically before asserting cleanup.
 ```bash
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace # Unix; Windows: powershell -NoProfile -File scripts/test-windows.ps1
+cargo test --workspace
 RUSTDOCFLAGS=-Dwarnings cargo doc --workspace --no-deps
 
 npm run lint
@@ -2934,8 +2934,7 @@ python -m mkdocs build --strict
   `.github/ci-path-classifier.js` owns fail-closed path routing and cross-lane producer/consumer
   dependencies. CI does not run the native product suites: no Linux or Windows workspace tests,
   macOS regressions or Rust coverage. Native changes select only the target image lane. Run native
-  checks locally before delivery: `cargo test --workspace`, `scripts/test-macos.sh` on macOS, and
-  `scripts/test-windows.ps1` on Windows.
+  checks locally before delivery with `cargo test --workspace`.
   Conversation and checkout-preservation fixtures launch outside their explicit `--cwd` workspace
   so those profiles also stay out of checkpoints, byte comparisons and storage-growth measurements.
   Keep Rust test implementations in `tests/`, `tests.rs`,
