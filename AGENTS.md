@@ -2916,8 +2916,8 @@ python -m mkdocs build --strict
   image argument or environment layer. `build-restic.sh OUTPUT_ROOT --source-only` stages verified
   source for Go-only builders, which consume `ZEROSHOT_RESTIC_SOURCE_ARCHIVE` and recheck its pin.
 - CI has native, Python, repository-tooling, npm-package, and strict-documentation lanes plus stable
-  aggregate `required`. Pull requests run formatting, lightweight tooling and CI contract checks,
-  then wait for authenticated exact-head Greptile completion. Full applicable lanes run only for
+  aggregate `required`. Pull requests run formatting, lightweight tooling and CI contract checks.
+  Full applicable lanes run only for
   merge groups or manual dispatch; ordinary main pushes do not repeat pre-merge validation.
   Reusable Opcore participates in the full-CI aggregate. The aggregate rejects
   missing, failed and unexpectedly skipped checks for the selected event and paths.
@@ -2926,9 +2926,6 @@ python -m mkdocs build --strict
   applicable lane. `.github/select-ci-lanes.sh` shares history selection between CI and Opcore;
   empty, unavailable, or manually dispatched history selects full checks. The README lane participates
   in `required`, and missing or failed results block delivery.
-  On PRs, that aggregate waits for Greptile's latest review check on the exact
-  head to complete; findings remain review input for the worker rather than automatic CI failures.
-  Merge groups use the completed PR gate because Greptile does not review merge-group commits.
   `.github/ci-path-classifier.js` owns fail-closed path routing and cross-lane producer/consumer
   dependencies. CI does not build or test the native product: no workspace tests, `cargo check`,
   macOS regressions, Rust coverage or target image. Native changes select the Python and
