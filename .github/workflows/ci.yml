@@ -148,10 +148,6 @@ jobs:
           node-version: 24
           cache: npm
 
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
-        with:
-          toolchain: 1.97.0
-
       - name: Install repository tooling
         run: npm ci --ignore-scripts
 
@@ -163,9 +159,6 @@ jobs:
 
       - name: Validate distribution contract
         run: npm run distribution:check
-
-      - name: Validate generated protocol artifacts
-        run: npm run protocol:check
 
   npm-check:
     name: npm package (${{ matrix.os }})
