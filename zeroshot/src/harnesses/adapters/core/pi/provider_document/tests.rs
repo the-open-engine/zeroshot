@@ -1,7 +1,7 @@
 //! Tests for `native_v2_pi/provider_document.rs`.
 //!
 //! Kept outside the production-named source file so production coverage totals exclude them
-//! (`AGENTS.md`, `COVERAGE_IGNORE_REGEX` in `.github/workflows/coverage.yml`).
+//! (`AGENTS.md`).
 //!
 //! These assertions are portable, so unlike the adapter's own test file they are not gated to Unix.
 

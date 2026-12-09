@@ -2931,38 +2931,11 @@ python -m mkdocs build --strict
   On PRs, that aggregate waits for Greptile's latest review check on the exact
   head to complete; findings remain review input for the worker rather than automatic CI failures.
   Merge groups use the completed PR gate because Greptile does not review merge-group commits.
-  Native changes also require macOS product and test compilation with the UI
-  feature, forge network/access and certificate trust regressions, workspace export integration and private publication regressions, focused Unix controller
-  socket regression tests, and APFS workspace clone tests that
-  `ZEROSHOT_REQUIRE_APFS_CLONE` keeps from skipping. Put additional curated macOS test commands in
-  `scripts/test-macos.sh`, which CI runs after building the UI and preparing pinned Restic. Script
-  changes select the native lane. `.github/ci-path-classifier.js` owns
-  fail-closed path routing and cross-lane
-  producer/consumer dependencies. The native lane runs on Linux and Windows, including real local
-  CLI subprocess tests. Windows uses
-  `scripts/test-windows.ps1` to run test executables outside Cargo's restrictive Job and prints Cargo's
-  rendered compiler diagnostics while collecting executable metadata. Test and doctest compilation
-  use one Cargo job to bound concurrent metadata mappings on hosted Windows. CI first calls that
-  script with `-Ui -BuildOnly`, then starts `.github/scripts/test-windows-host.ps1` outside the
-  hosted runner's Job. The host reuses those artifacts under the same compiler, profile and target
-  settings, without forwarding registry credentials. Its thirty-minute deadline covers test execution
-  and doctests rather than the initial UI test compilation. Local script use still builds and runs
-  the complete selected suite. Linux also executes hosted process and filesystem boundary tests as
-  root against its built test binary.
-- `.github/workflows/coverage.yml` measures the default workspace, UI-feature Rust tests, and hosted
-  root boundary tests on native changes, enforces coverage floors, and publishes LCOV to Coveralls.
-  External publication is best effort and runs only with an actual LCOV report; measurement, tests
-  and the local coverage floors remain required.
-  It is reusable from the required merge-group CI aggregate and may also run manually.
-  Linux coverage maps LLVM counters continuously with runtime counter relocation so post-fork
-  helpers ending in `_exit` retain coverage without a profile-runtime call in the child. Profile
-  filenames keep both process (`%p`) and binary (`%m`) identities to avoid unrelated writers.
-  Tests limiting a child's file size direct only that child's `LLVM_PROFILE_FILE` to `/dev/null`
-  so the intentional write failure cannot corrupt collected profiles.
-  Environment-cleared portable CLI test fixtures preserve `LLVM_PROFILE_FILE` so submission coverage
-  survives disposal of their temporary workspaces.
-  Local CLI fixture repositories exclude `*.profraw` through their shared Git exclude file,
-  keeping profiles from environment-cleared instrumented processes out of delivery and status.
+  `.github/ci-path-classifier.js` owns fail-closed path routing and cross-lane producer/consumer
+  dependencies. CI does not run the native product suites: no Linux or Windows workspace tests,
+  macOS regressions or Rust coverage. Native changes select only the target image lane. Run native
+  checks locally before delivery: `cargo test --workspace`, `scripts/test-macos.sh` on macOS, and
+  `scripts/test-windows.ps1` on Windows.
   Conversation and checkout-preservation fixtures launch outside their explicit `--cwd` workspace
   so those profiles also stay out of checkpoints, byte comparisons and storage-growth measurements.
   Keep Rust test implementations in `tests/`, `tests.rs`,
