@@ -2,6 +2,7 @@
 use serde_json::{Map, Value};
 use openengine_cluster_protocol::{PayloadType, RecordField, ResolvedSource};
 pub use crate::source_code_provider::adapters::core::network::ForgeNetwork as ResourceNetwork;
+pub use crate::issue_tracker::installation::{ResourceOrigins, resource_origins};
 pub use openengine_cluster_protocol::{PreparedResource, ResourceKind, ResourceRequest};
 
 /// Verified adapter output. `context` holds native facts shared across graph projections.

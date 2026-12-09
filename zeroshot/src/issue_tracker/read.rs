@@ -87,7 +87,7 @@ async fn read_task_using(
 ) -> Result<IssueTask, IssueReadError> {
     match issue.tracker {
         IssueTracker::Linear => {
-            let key = required(environment, "LINEAR_API_KEY")?;
+            let key = required(environment, linear::TOKEN_FIELD)?;
             linear::read(&http, linear::ENDPOINT, issue, &key).await
         }
         IssueTracker::Jira => {

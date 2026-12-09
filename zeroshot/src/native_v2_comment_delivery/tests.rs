@@ -157,6 +157,7 @@ struct Forge {
     reject_reads: AtomicBool,
     reject_actors: AtomicBool,
     reject_scope: AtomicBool,
+    wrong_kind: AtomicBool,
     endless_pages: AtomicBool,
     unclean_post: AtomicBool,
     cancel_after_create: Mutex<Option<tokio::sync::watch::Sender<bool>>>,
@@ -293,6 +294,16 @@ impl SourceCommentAuthority for Forge {
             .find(|comment| comment.id == id)
             .cloned()
             .ok_or(SourceDeliveryError::Rejected)
+    }
+    async fn verify_destination(
+        &self,
+        _destination: &SourceCommentDestination,
+        _credential: SourceDeliveryCredential<'_>,
+    ) -> Result<(), SourceDeliveryError> {
+        if self.wrong_kind.load(Ordering::SeqCst) {
+            return Err(SourceDeliveryError::identity("unexpected discussion kind"));
+        }
+        Ok(())
     }
     async fn verify_review_scope(
         &self,
@@ -573,19 +584,33 @@ async fn modified_confirmed_comment_is_not_an_authoritative_receipt() {
 }
 
 #[tokio::test]
-async fn stale_scope_refuses_before_durable_create_intent() {
-    let (_temp, forge, mut adapter) = fixture();
-    forge.stale_scope.store(true, Ordering::SeqCst);
-    Arc::make_mut(&mut adapter.config).expected_review_scope = Some(json!({}));
-    let error = run(
-        &adapter,
-        json!({"url":URL,"body":"report","reviewScope":{}}),
-    )
-    .await
-    .unwrap_err();
-    assert!(error.to_string().contains("review_scope_changed"));
-    assert!(adapter.store.load().await.unwrap().is_none());
-    assert_eq!(forge.creates.load(Ordering::SeqCst), 0);
+async fn destination_checks_guard_scanning_and_creation() {
+    for (wrong_kind, expected_error) in [
+        (true, "unexpected discussion kind"),
+        (false, "review_scope_changed"),
+    ] {
+        let (_temp, forge, mut adapter) = fixture();
+        let mut input = json!({"url":URL,"body":"report"});
+        if wrong_kind {
+            forge.wrong_kind.store(true, Ordering::SeqCst);
+        } else {
+            forge.stale_scope.store(true, Ordering::SeqCst);
+            input["reviewScope"] = json!({});
+            Arc::make_mut(&mut adapter.config).expected_review_scope =
+                Some(input["reviewScope"].clone());
+        }
+        let failure = run(&adapter, input).await.unwrap_err();
+        assert!(failure.to_string().contains(expected_error));
+        assert_eq!(
+            (
+                forge.scans.load(Ordering::SeqCst),
+                forge.creates.load(Ordering::SeqCst)
+            ),
+            (usize::from(!wrong_kind), 0),
+            "wrong kind must fail before scanning; a stale head must fail before posting"
+        );
+        assert!(adapter.store.load().await.unwrap().is_none());
+    }
 }
 
 #[tokio::test]

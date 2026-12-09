@@ -333,6 +333,8 @@ impl NativeV2CommentDeliveryAdapter {
         context: (&mut Credentials<'_>, &DriverControl),
     ) -> Result<WorkerOutcome, NodeRunnerError> {
         let (credentials, control) = context;
+        active(control)?;
+        self.read_scope(&publication, credentials, None).await?;
         if let Some(comment) = self
             .reconcile(publication.borrowed(), credentials, control)
             .await?
@@ -376,7 +378,10 @@ impl NativeV2CommentDeliveryAdapter {
     ) -> Result<(), NodeRunnerError> {
         let (credentials, control) = context;
         active(control)?;
-        self.read_scope(publication, credentials).await?;
+        if let Some(scope) = &publication.scope {
+            self.read_scope(publication, credentials, Some(scope))
+                .await?;
+        }
         active(control)?;
         self.store
             .compare_and_set(previous, &publication.record)
@@ -447,6 +452,8 @@ impl NativeV2CommentDeliveryAdapter {
             return Ok(false);
         }
         self.verify_actor(credentials, &publication.record.author)
+            .await?;
+        self.read_scope(publication, credentials, publication.scope.as_ref())
             .await?;
         let mut ready = publication.record.clone();
         ready.status = PublicationStatus::Ready;
@@ -526,8 +533,9 @@ impl NativeV2CommentDeliveryAdapter {
         &self,
         publication: &PreparedPublication,
         credential: SourceDeliveryCredential<'_>,
+        scope: Option<&Value>,
     ) -> Result<(), SourceDeliveryError> {
-        match &publication.scope {
+        match scope {
             Some(scope) => {
                 self.authority
                     .verify_review_scope(&publication.destination, scope, credential)
@@ -545,9 +553,10 @@ impl NativeV2CommentDeliveryAdapter {
         &self,
         publication: &PreparedPublication,
         credentials: &mut Credentials<'_>,
+        scope: Option<&Value>,
     ) -> Result<(), NodeRunnerError> {
         let result = match self
-            .verify_destination(publication, credentials.current())
+            .verify_destination(publication, credentials.current(), scope)
             .await
         {
             Err(error)
@@ -555,7 +564,7 @@ impl NativeV2CommentDeliveryAdapter {
                     .refresh_read_auth(&error, (credentials, &publication.record.author))
                     .await? =>
             {
-                self.verify_destination(publication, credentials.current())
+                self.verify_destination(publication, credentials.current(), scope)
                     .await
             }
             result => result,

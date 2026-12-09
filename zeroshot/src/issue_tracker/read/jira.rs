@@ -9,6 +9,7 @@ use super::task::{Comment, IssueText, Linked, render};
 use super::{IssueReadError, IssueTask, MAX_COMMENT_PAGES, Reply, adf, optional, required, send};
 use crate::issue_tracker::{IssueRef, IssueTracker};
 
+pub(in crate::issue_tracker) const TOKEN_FIELD: &str = "JIRA_API_TOKEN";
 const COMMENT_PAGE: usize = 25;
 pub(in crate::issue_tracker) type Tenant = Option<(String, String)>;
 /// Distinct accounts checked for Edit issues; comments by further accounts are left out.
@@ -29,7 +30,7 @@ impl Access {
         environment: &dyn Fn(&str) -> Option<OsString>,
     ) -> Result<Self, IssueReadError> {
         let email = required(environment, "JIRA_EMAIL")?;
-        let token = required(environment, "JIRA_API_TOKEN")?;
+        let token = required(environment, TOKEN_FIELD)?;
         let cloud = optional(environment, "JIRA_CLOUD_ID")?;
         let (api, tenant) = endpoint(&issue.site, cloud.as_deref())?;
         Ok(Self {

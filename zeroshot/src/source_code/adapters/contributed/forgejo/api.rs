@@ -227,7 +227,7 @@ impl Api {
         ))
     }
 
-    pub(super) async fn page<T: DeserializeOwned>(
+    async fn page<T: DeserializeOwned>(
         &self,
         request: ApiRequest<'_>,
         page: u32,
@@ -236,16 +236,24 @@ impl Api {
         let request = request
             .query("limit", PAGE_SIZE.to_string())
             .query("page", page.to_string());
+        let (values, total) = self.counted_list(request, credential).await?;
+        if values.len() > PAGE_SIZE {
+            return Err(self.api_error("Forgejo page exceeded its item bound", credential));
+        }
+        Ok((values, total))
+    }
+
+    pub(super) async fn counted_list<T: DeserializeOwned>(
+        &self,
+        request: ApiRequest<'_>,
+        credential: SourceDeliveryCredential<'_>,
+    ) -> Result<(Vec<T>, usize), SourceDeliveryError> {
         let response = self.response(request, credential).await?;
         let total = self.total_count(response.headers(), credential)?;
         let bytes = self
             .response_bytes(response, credential, RESPONSE_LIMIT)
             .await?;
-        let values: Vec<T> = self.parse_json(&bytes, credential)?;
-        if values.len() > PAGE_SIZE {
-            return Err(self.api_error("Forgejo page exceeded its item bound", credential));
-        }
-        Ok((values, total))
+        Ok((self.parse_json(&bytes, credential)?, total))
     }
 
     pub(super) async fn empty(

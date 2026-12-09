@@ -49,15 +49,7 @@ impl TrackerApi {
         field: &dyn Fn(&str) -> Option<&'a str>,
         network: ForgeNetwork,
     ) -> Result<Self, Error> {
-        let probe = match provider {
-            JIRA => format!("{site}/browse/TEST-1"),
-            LINEAR => format!("{site}/issue/TEST-1"),
-            _ => return Err(Error::Rejected),
-        };
-        let issue = parse_issue_url(&probe).map_err(|_| Error::Rejected)?;
-        if issue.site != site || provider_id(issue.tracker) != Some(provider) {
-            return Err(Error::Rejected);
-        }
+        validate_site(provider, site)?;
         let backend = match provider {
             JIRA => Backend::Jira(Box::new(jira::Jira::new(site, field)?)),
             _ => Backend::Linear(field("LINEAR_DONE_STATE").map(str::to_owned)),
@@ -180,6 +172,18 @@ impl TrackerApi {
         }
     }
 }
+pub(super) fn validate_site(provider: &str, site: &str) -> Result<(), Error> {
+    let probe = match provider {
+        JIRA => format!("{site}/browse/TEST-1"),
+        LINEAR => format!("{site}/issue/TEST-1"),
+        _ => return Err(Error::Rejected),
+    };
+    let issue = parse_issue_url(&probe).map_err(|_| Error::Rejected)?;
+    (issue.site == site && provider_id(issue.tracker) == Some(provider))
+        .then_some(())
+        .ok_or(Error::Rejected)
+}
+
 fn provider_id(tracker: IssueTracker) -> Option<&'static str> {
     match tracker {
         IssueTracker::Jira => Some(JIRA),
@@ -329,8 +333,8 @@ impl SourceCommentAuthority for TrackerApi {
     }
     fn comment_credential_field(&self) -> &'static str {
         match self.backend {
-            Backend::Jira(_) => "JIRA_API_TOKEN",
-            Backend::Linear(_) => "LINEAR_API_KEY",
+            Backend::Jira(_) => read::jira::TOKEN_FIELD,
+            Backend::Linear(_) => read::linear::TOKEN_FIELD,
         }
     }
     async fn actor(&self, cred: Credential<'_>) -> Result<String, Error> {

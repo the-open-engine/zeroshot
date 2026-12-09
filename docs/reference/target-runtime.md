@@ -553,6 +553,9 @@ It selects the authorized connection in that scope and passes its private values
 settings to `native_v2_review::resource::resolve_connection`. `ResourceNetwork` accepts the host’s
 proxy and CA settings or a DNS resolver that vets the addresses used for direct connections. The
 host must also authorize literal IP endpoints and configure any proxy to enforce its egress policy.
+Hosts can call `resource_origins` with the installation fields to obtain the credential field,
+its authenticated HTTPS origins and any additional anonymous verification origin. This includes
+the API hosts derived from GitHub Enterprise Cloud and Azure DevOps Services installations.
 A host accepting keyed requests must retain
 the result for retries within that authority. `source.comparison` travels with the run even when the graph
 has no publisher. Git transport uses the source connection. Nodes select their own write credentials.

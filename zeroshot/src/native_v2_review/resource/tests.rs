@@ -230,3 +230,99 @@ async fn host_resolver_controls_forge_and_tracker_api_connections() {
         );
     }
 }
+#[test]
+fn installation_origins_match_the_authenticated_api_and_anonymous_tenant_check() {
+    for (provider, base, field, origins) in [
+        (
+            "source.github",
+            "https://github.com",
+            "GH_TOKEN",
+            &["https://api.github.com"][..],
+        ),
+        (
+            "source.github",
+            "https://org.ghe.com",
+            "GH_TOKEN",
+            &["https://api.org.ghe.com"],
+        ),
+        (
+            "source.github",
+            "https://git.example:8443/prefix",
+            "GH_TOKEN",
+            &["https://git.example:8443"],
+        ),
+        (
+            "source.gitlab",
+            "https://git.example/root",
+            "GITLAB_TOKEN",
+            &["https://git.example"],
+        ),
+        (
+            "source.forgejo",
+            "https://forge.example/root",
+            "FORGEJO_TOKEN",
+            &["https://forge.example"],
+        ),
+        (
+            "source.azure-devops",
+            "https://dev.azure.com/org",
+            "AZURE_DEVOPS_TOKEN",
+            &[
+                "https://dev.azure.com",
+                "https://vssps.dev.azure.com",
+                "https://vsaex.dev.azure.com",
+            ],
+        ),
+        (
+            "source.azure-devops",
+            "https://server.example/tfs/Collection",
+            "AZURE_DEVOPS_TOKEN",
+            &["https://server.example"],
+        ),
+        (
+            "tracker.linear",
+            "https://linear.app/org",
+            "LINEAR_API_KEY",
+            &["https://api.linear.app"],
+        ),
+        (
+            "tracker.jira",
+            "https://org.atlassian.net",
+            "JIRA_API_TOKEN",
+            &["https://api.atlassian.com"],
+        ),
+    ] {
+        let routes = super::resource_origins(|name| match name {
+            "RESOURCE_PROVIDER" => Some(provider),
+            "RESOURCE_BASE_URL" => Some(base),
+            "RESOURCE_WEB_URL" => Some("https://alias.example"),
+            "JIRA_CLOUD_ID" => Some("abc-123"),
+            _ => None,
+        })
+        .unwrap();
+        assert_eq!(routes.credential_field, field);
+        assert_eq!(routes.authenticated, origins);
+        assert_eq!(
+            routes.anonymous.as_deref(),
+            (provider == "tracker.jira").then_some(base)
+        );
+    }
+}
+
+#[test]
+fn resource_origins_require_a_supported_installation_and_scope_jira_site_tokens() {
+    let routes = |provider, base| {
+        super::resource_origins(|name| match name {
+            "RESOURCE_PROVIDER" => provider,
+            "RESOURCE_BASE_URL" => base,
+            _ => None,
+        })
+    };
+    let site = "https://org.atlassian.net";
+    let jira = routes(Some("tracker.jira"), Some(site)).unwrap();
+    assert_eq!(jira.authenticated, [site]);
+    assert!(jira.anonymous.is_none());
+    assert!(routes(None, Some(site)).is_err());
+    assert!(routes(Some("source.forgejo"), None).is_err());
+    assert!(routes(Some("source.unknown"), Some(site)).is_err());
+}

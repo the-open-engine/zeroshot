@@ -8,6 +8,7 @@ use super::task::{Comment, IssueText, Linked, render};
 use super::{IssueReadError, IssueTask, MAX_COMMENT_PAGES, Reply};
 use crate::issue_tracker::{IssueRef, IssueTracker};
 
+pub(in crate::issue_tracker) const TOKEN_FIELD: &str = "LINEAR_API_KEY";
 pub(in crate::issue_tracker) const ENDPOINT: &str = "https://api.linear.app/graphql";
 
 const COMMENTS: &str = "comments(first: 50, after: $after, orderBy: createdAt) { \

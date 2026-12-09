@@ -33,6 +33,19 @@ impl Service {
     }
 }
 
+pub(crate) fn origins(base: &SourceForgeBaseUrl) -> Result<Vec<String>, SourceDeliveryError> {
+    if !super::urls::is_collection(base) {
+        return Err(SourceDeliveryError::Rejected);
+    }
+    if super::urls::is_org(base) {
+        return Ok([Service::Core, Service::Identity, Service::Entitlement]
+            .map(|service| format!("https://{}", service.host()))
+            .into());
+    }
+    let url = reqwest::Url::parse(base.as_str()).map_err(|_| SourceDeliveryError::Rejected)?;
+    Ok(vec![url.origin().ascii_serialization()])
+}
+
 pub(crate) struct ApiRequest<'a> {
     service: Service,
     method: Method,
