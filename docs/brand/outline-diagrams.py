@@ -1,7 +1,7 @@
 """Export editable SVG labels as paths so GitHub needs no font downloads.
 
 Install fonttools==4.63.0 outside the product environment, then run this file.
-The editable inputs are diagram-sources/*.svg; outputs are docs/assets/*.svg.
+The editable inputs are diagram-sources/zeroshot-workflow*.svg; outputs are in docs/assets/.
 """
 from pathlib import Path
 import xml.etree.ElementTree as ET
@@ -53,7 +53,7 @@ def export_diagrams():
     fonts = {key: TTFont(ROOT / 'assets' / name) for key, name in FONTS.items()}
     destination = ROOT.parent / 'assets'
     destination.mkdir(exist_ok=True)
-    for source in sorted((ROOT / 'diagram-sources').glob('*.svg')):
+    for source in sorted((ROOT / 'diagram-sources').glob('zeroshot-workflow*.svg')):
         tree = ET.parse(source)
         labels = list(tree.getroot().iter(f'{{{NS}}}text'))
         for element in labels:

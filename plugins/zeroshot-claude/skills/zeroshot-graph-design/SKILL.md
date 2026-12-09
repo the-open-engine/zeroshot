@@ -5,7 +5,8 @@ description: Design or revise a Zeroshot graph through a guided interview ground
 
 # Zeroshot graph design
 
-Help the user design a lean graph they understand and can reuse. Keep the conversation short and opinionated: inspect what you can, propose sensible defaults, and ask about choices that materially change the design. Graph design does not authorize starting a run.
+Design a reusable graph. Ask only about choices that change its behavior. Starting a run requires
+a separate request.
 
 ## Confirm the starting point
 
@@ -33,13 +34,9 @@ Do not ask for harnesses, models, or effort yet.
 
 ## Inspect and propose
 
-Read applicable repository guidance, manifests, scripts, CI workflows, test configuration, and enough representative code to identify the stack and normal development workflow. Use read-only inspection; designing a graph does not require running the test suite or changing application code.
-
-Ask for unavailable evidence needed to choose meaningful checks. Label a provisional graph and its
-unresolved facts; do not claim to have inspected inaccessible files or invent test commands. Missing
-evidence needed for a runnable profile remains a blocking question.
-
-Infer what the user would almost always check after a code change. Ground the proposal in concrete commands and file paths, and label uncertain assumptions. Distinguish routine checks from checks that depend on the affected code:
+Read repository guidance, scripts, CI and representative code. Identify routine and change-specific
+checks by command and path. Use read-only inspection. If evidence is missing, label the draft
+provisional and ask for what you need before offering a runnable profile.
 
 - Use the repository's own build, formatting, lint, type, and test commands where applicable. Scope expensive suites according to its established workflow.
 - For a UI, consider browser interaction, visual inspection, accessibility, and existing end-to-end tests. Identify the main flows worth checking; do not add a browser node merely because a dependency mentions a UI framework.
@@ -47,8 +44,6 @@ Infer what the user would almost always check after a code change. Ground the pr
 - Translate common manual verification into concrete agent actions when tools permit. If a required check needs human judgment, offer an ask node. If it needs unavailable services or credentials, surface that dependency and ask how to handle it. Missing evidence cannot count as a pass.
 
 For code-change graphs, ask: "How should runs deliver changes: leave them local, push a branch, open a PR, or merge?" Reuse any earlier choice and include delivery in the proposal.
-
-Propose a complete first draft using the evidence. Ask focused follow-ups only where the answer would change the graph; avoid making the user describe facts you can inspect.
 
 Issue-writing workflows can use the trusted `builtin.issue-delivery.write@1` verifier with an
 `issue_delivery` binding, without giving a forge token to an agent. Bind its `issues` list from
@@ -61,11 +56,10 @@ See [forge delivery](https://zeroshot.sh/docs/current/guides/forge-delivery/#iss
 
 ## Keep the graph lean
 
-Start with an implement/repair worker followed by independent review, looping on actionable feedback until the required reviewers accept. Combine responsibilities when one reviewer can cover them well; add nodes only for distinct work or verification that earns a separate pass.
-
-Parallelize independent work and reviews. Keep overlapping edits and checks that compete for mutable resources sequential unless they have suitable isolation. Avoid routing trees, coordinator layers, and separate planning or reporting agents without a concrete need.
-
-The worker must receive every relevant rejection. Repairs trigger fresh review of the resulting workspace; success requires all required reviewers to accept that version. Keep environment failures distinct from code defects.
+Start with an implement/repair worker and independent review. Send every relevant rejection to the
+worker. Re-review repairs until all required reviewers accept the same workspace. Route
+environment failures separately from code defects. Add a node only for distinct work or checks.
+Parallelize independent reviews and serialize work that competes for mutable resources.
 
 Write concise node prompts with the task, responsibility, applicable checks, and expected result. Reviewers inspect and verify without repairing the change; remind them that other nodes may execute concurrently. Keep Git commands out of reviewer prompts; use files and observable outputs. Pass task and feedback through graph inputs rather than repeating them in long prompts. Resolve material ambiguities during the interview because runtime agents are non-interactive.
 
@@ -100,59 +94,56 @@ Only after the user is happy with both graph and instructions, ask:
 
 > Which harness, model, provider, and effort would you like? You can use one configuration for all agent nodes or specify them per node. Effort can also stay at the harness default.
 
-Reuse choices already supplied. Confirm the provider when needed to form a valid harness/provider lane. Keep model identifiers exactly as authored; do not infer providers from model names or invent a model catalog. Resolve incomplete choices before producing a runnable runtime plan.
-
-Accept ordinary model names and resolve their technical IDs from existing configuration or official provider documentation. If the provider is unclear, ask only for the provider; do not ask the user for a model ID.
+Reuse supplied choices and exact model IDs. Resolve ordinary model names through configuration or
+official provider documentation. If the provider is unclear, ask which one before producing the plan.
 
 Prefer a continuing worker session and fresh independent reviewer sessions when supported, unless the user chooses otherwise. If runtime constraints require changing the graph or instructions, show the revision and get agreement on it before finalizing.
 
 ## Prepare the profile
 
 For MCP, read `get_authoring_catalog` for the connected server's graph/runtime schemas and
-templates; validate the resulting documents with `validate_profile`. Use each tool's typed input
-schema, without a generic `request` or `action` wrapper. For CLI, use installed help and
-version-matched documentation as the contract. The official [review-loop guide](https://the-open-engine.github.io/zeroshot/current/guides/review-loop/) and [runtime-plan reference](https://the-open-engine.github.io/zeroshot/current/reference/runtime-plan/) describe the separate graph and runtime documents; check compatibility with the chosen server or installed version.
+templates. Use each tool's typed input schema, without a generic `request` or `action` wrapper.
+For CLI, use installed help and version-matched documentation. See the
+[review-loop guide](https://the-open-engine.github.io/zeroshot/current/guides/review-loop/) and
+[runtime-plan reference](https://the-open-engine.github.io/zeroshot/current/reference/runtime-plan/).
 
 Produce `graph.json` and `runtime.json` in the user's chosen location, or a dedicated local artifact directory if none was specified. When no writable checkout exists, return portable JSON text or downloadable artifacts and say where they exist; do not claim repository writes. Preserve the reviewed node instructions verbatim. Bind every executable node and connect reviewer verdicts and diagnostics to the loop's acceptance condition and repair feedback. Give bound exhaustion and execution failures explicit unsuccessful outcomes.
 
-Use supported validation that does not start a run, subject to repository guidance. Report what was actually validated; JSON parsing alone does not prove graph admission. If Zeroshot or full validation is unavailable, still provide the design and files and state the remaining validation clearly.
+Validate the exact graph and runtime for the intended target without starting a run. Use
+`validate_profile` over MCP. Reuse a successful check unless the graph, runtime or target changes.
+If admission validation is unavailable, deliver the design and files and say which checks ran.
 
-## Final step: save, configure, and explain how to run
+## Save the profile
 
-Suggest a name and offer local, Platform user, or Platform organization storage. Use `platform` for
-the built-in remote CLI target unless another target is specified. A local profile requires CLI
-access; MCP saves to the user's chosen Platform scope.
+Suggest a name and storage scope. CLI supports local and Platform storage. MCP saves to Platform
+user or organization scope. Check access and name conflicts at the destination using the current
+session. Confirm only unresolved choices, including replacement. After saving, read back the
+profile and compare its node instructions and runtime with the agreed version. Keep the draft
+if validation or saving fails. Change the default only at the user's request.
 
-For MCP:
+### MCP
 
-1. Inspect access and name conflicts with `list_profiles`/`get_profile` in the intended scope. Reuse
-   the current authorized organization; ask only if the destination is unresolved. Confirm the
-   name, scope, and any replacement once; an explicit save instruction counts as confirmation.
-2. Validate the exact graph/runtime with `validate_profile`, then call `save_profile` with `scope`,
-   `name`, `graph`, and `runtime`. Read it back with `get_profile` and compare the agreed node
-   instructions and runtime choices. Retain the draft if validation or saving fails. Only call
-   `set_default_profile` when the user requests that default change.
-3. Inspect required named credentials with `list_connections`. When values are missing, link to
-   [Platform](https://app.zeroshot.sh) Connections or a verified browser setup URL. Never request
-   keys in chat or tool arguments. MCP authorization does not configure runtime providers.
-4. Return the saved selector, minimal `initialInput` matching its schema, and the source fields a
-   future run needs: repository, branch, and exact committed revision. Explain that an authorized
-   run uses `submit_profile_run`; hand execution to the `zeroshot` skill only when requested.
+Check with `list_profiles` and `get_profile`. Pass `scope`, `name`, `graph` and `runtime`
+to `save_profile` and read back with `get_profile`. Use `set_default_profile` for a requested
+default. Check required credentials with `list_connections`. For missing credentials, link to
+[Platform Connections](https://app.zeroshot.sh) or a verified setup URL. Return the selector,
+minimal `initialInput` and the repository, branch and exact commit needed by `submit_profile_run`.
+Hand off to the `zeroshot` skill when the user requests execution.
 
-The remaining save commands apply to CLI access; a successful MCP save needs no CLI installation.
+### CLI
 
-Before asking for login or an organization, check existing access with `zeroshot profile list --target TARGET --scope SCOPE`. Reuse the session and selected organization; ask only if unresolved. Follow host credential-store guidance if login is needed.
+Check with `zeroshot profile list`. Save with
+`zeroshot profile set NAME --graph graph.json --runtime-config runtime.json` and read back with
+`zeroshot profile show NAME`. For a requested default, use `zeroshot profile default NAME`.
+For Platform, add `--target platform --scope SCOPE` to each command, using the user's target name
+if specified. Follow host credential-store guidance if login is needed.
 
-Check name conflicts, then confirm the name, destination, and any replacement once. An explicit save instruction counts as confirmation. Save with `zeroshot profile set NAME --graph graph.json --runtime-config runtime.json`, adding `--target TARGET --scope SCOPE` for platform storage. Read back and verify the saved profile; retain the draft and report any failure.
-
-Ask whether the saved profile should become the default, naming the affected scope. If yes, use `zeroshot profile default NAME` with the matching target/scope flags. Reuse an earlier default decision.
-
-Inspect the effective runtime's required environment/connection fields and existing configuration. If values are missing, ask how the user wants to provide them:
+Check the runtime's required connection fields. If any are missing, ask how to supply them.
 
 - Printed CLI setup commands: use `zeroshot connection set KEY --field FIELD` with repeated hidden prompts and the correct target/scope. Include every connection field because `set` replaces the connection.
 - Platform UI: link to `https://app.zeroshot.sh/orgs/ORG_ID/connections?scope=SCOPE` using verified values, or link to [Platform](https://app.zeroshot.sh) and direct the user to Connections.
 - At run startup: print a command that prompts without echo and supplies the required variables only to that run.
 
-Never request secret values in chat or embed them in printed commands. Skip this question when no values are missing.
+Keep secret values out of chat, tool arguments and printed commands.
 
 Finish with a copyable `zeroshot run` command containing the saved profile selector, title, input file, and target where applicable, plus minimal input JSON matching the graph. Include startup prompts if chosen. Do not start the run unless explicitly requested.

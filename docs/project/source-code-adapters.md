@@ -14,9 +14,9 @@ PR, and merge nodes keep their receipt, repair, cancellation, and recovery behav
 | Checkout and push over HTTPS or SSH          | Shared Git transport     |
 | Review creation, checks, feedback, and merge | Registered forge adapter |
 
-GitHub (including Enterprise) and GitLab have maintained delivery adapters. Other Git hosts can
-use checkout and push; their review and merge APIs need an adapter. See
-[GitHub and GitLab delivery](../guides/forge-delivery.md) for setup and version requirements.
+GitHub (including Enterprise) and GitLab have maintained delivery adapters. Self-hosted Forgejo
+has a contributed adapter. Other Git hosts support checkout and push through the shared transport
+and need an adapter for review and merge. [GitHub, GitLab and Forgejo delivery](../guides/forge-delivery.md)
 
 ## Ownership and registration
 

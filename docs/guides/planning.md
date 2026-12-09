@@ -137,8 +137,8 @@ in the plan starts a run by itself.
 
 ## Run dependent plans as a stack
 
-When the skill splits work into plans linked by `depends_on`, it offers to write a
-[stack](stacks.md) manifest next to them, `.zeroshot/plans/<id>.stack.json`, named after the first
+For linked plans that share a repository, base branch and profile, the skill offers to write a
+[stack](stacks.md) manifest beside them, `.zeroshot/plans/<id>.stack.json`, named after the first
 plan. The manifest has one run per plan, named after the plan's id, whose task is that plan's Goal,
 Context, Acceptance criteria, Constraints, Decided approach and Decisions. Its `needs` lists
 `depends_on` plans within the stack. Build and merge external prerequisites before submission.

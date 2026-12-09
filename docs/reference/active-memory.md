@@ -183,9 +183,11 @@ opaque `repo:...` namespace. A short folder name excludes every matching reposit
 match the exact authored root name or graph hash reported in the inventory; original profile names
 are not retained in historical admission. There is no `--cwd` flag.
 
-The first call creates a private session outside repository checkouts and inventories finished local
-native runs across all repositories. Each run carries its own repository namespace, aliases,
-workspace, graph name and hash. Checkouts are resolved from recorded workspace metadata, with
+The first call creates a private session outside checkouts and inventories finished local native runs.
+Workspace-mode runs have `repository: null`. With graph memory enabled, they can contribute
+unqualified graph lessons even if the recorded workspace is gone.
+
+For repository-mode runs, checkouts are resolved from recorded workspace metadata, with
 current remote identity checked against admitted sources. Admissions without a remote are matched
 against repository IDs independently resolved from the current checkout or its registered remote;
 folder names and historical display aliases cannot prove identity. A historical remote, when present,
@@ -204,7 +206,7 @@ calls and uses no provider credentials. Host subagents use the host's model conn
 The newest selected run for each repository supplies its recorded current checkout for maintenance.
 Graph maintenance covers each exact graph and repository scope; unqualified graph cards shared by
 several repositories are reconciled once. Repository cards stay within their own repository.
-Specialist contexts never include another repository's cards. Every selected checkout is fingerprinted,
+Specialist contexts never include another repository's cards. Each selected repository checkout is fingerprinted,
 and all mutations across repositories publish in one transaction after complete maintenance coverage.
 Remote and runtime namespace identities are rechecked before review and publication, including
 changes to Git configuration that leave tracked files unchanged. If a selected checkout disappears or

@@ -5,13 +5,8 @@ description: Use Zeroshot to prepare, run, observe, or troubleshoot explicit mul
 
 # Zeroshot
 
-Zeroshot executes an explicit graph of software agents. Workers make changes; independent verifiers
-judge the evidence, and the graph decides when to repair or deliver. A successful run means the
-graph reached its declared outcome; it does not always mean a pull request was created or merged.
-
-Steps can also be scripts, people or timed waits.
-[What a graph is made of](https://zeroshot.sh/docs/current/concepts/graphs/)
-lists every building block.
+Zeroshot runs authored graphs of agents, scripts, human decisions and timed waits. Report the
+graph's declared outcome and check delivery separately before claiming a PR was created or merged.
 
 Use the connected server's tool schemas for MCP calls and installed CLI help for CLI commands.
 
@@ -23,10 +18,8 @@ execution. An explicit CLI request, including `--target platform`, keeps native 
 no MCP connection. Otherwise use the available access for the user's chosen target. Never turn a
 Platform request into local execution because remote access is missing.
 
-For MCP, use Shape the task and Platform through MCP below. The remaining command examples apply
-to CLI access. Use the server's logical tool names; discover their client-qualified names instead
-of assuming a prefix such as `mcp__zeroshot__`. If plugin and user-scope copies of this skill both
-exist, follow one workflow and submit once.
+For MCP, shape the task and use the Platform through MCP instructions below. Discover qualified
+tool names from the server. If plugin and user-scope copies both exist, submit once.
 
 ## Shape the task
 
@@ -50,10 +43,10 @@ When the work is vague or large enough to need agreed acceptance criteria, sugge
 with the separate `zeroshot-plan` skill and let the user choose; do not start planning unasked. When
 a plan file exists (`.zeroshot/plans/<id>.md`), use its Goal, Context, Acceptance criteria,
 Constraints, Decided approach and Decisions as the task. Criteria marked `Check (manual):` need a
-person or another environment: tell the run to list them rather than verify them. If the plan lists
-`depends_on`, confirm with the user that those plans are built and merged before starting it, and
-include any constraints they share that the plan does not repeat, or submit the dependent plans
-together as a stack on Platform (see Submit a stack).
+person or another environment: tell the run to list them rather than verify them. Carry forward any
+constraints from `depends_on` plans. Check that prerequisites outside the run or stack have been
+built and merged. Dependent plans sharing a repository, base branch and profile can run together
+in a [Platform stack](#submit-a-stack).
 
 Never start a Zeroshot run merely because the skill is available. The user must ask to use Zeroshot.
 A worker already executing inside a Zeroshot run should perform its assigned work directly, not start
@@ -120,9 +113,9 @@ supported CLI path when the user asks for one of those workflows; do not claim r
   Git worktrees use their root. File arguments stay relative to the invoking folder. Runs without
   Git delivery need no repository. Keep workspace and active Zeroshot state disjoint; use an external
   `ZEROSHOT_STATE_DIR` when necessary.
-- Zeroshot Platform is built in. Sign in once with `zeroshot target login platform`, then use
-  `--target platform` explicitly on Platform commands. Platform setup (organizations, GitHub App,
-  connections) is documented at https://app.zeroshot.sh/docs.
+- Zeroshot Platform is built in. Try the requested read with `--target platform` using the existing
+  login or configured `ZEROSHOT_API_KEY`. If human login is required, follow the host's credential-store
+  instructions before `zeroshot target login platform`. [Platform setup](https://app.zeroshot.sh/docs)
 - Do not add or set up the built-in Platform target. Named targets store endpoints and login identity,
   not repository configuration.
 
@@ -154,10 +147,13 @@ When no saved profile fits and the user has not asked for Platform, run the buil
 `software-change` graph locally. Its default publishes a PR. For local-only work, use
 `--delivery none` as shown below; that mode needs only the harness's native login.
 
-1. The worker edits the selected folder in place. Stop if it has uncommitted changes, and start
-   from a fresh branch when the folder is a Git repository.
+1. An in-place `--delivery none` run can use existing edits. Preserve unrelated changes. Local
+   push, PR and merge delivery require a clean invoking checkout, including with `--worktree`.
+   For an in-place PR or merge, use a branch distinct from its target.
 2. Write the shaped task to an input file outside the workspace, for example
    `{"task": "Add JSON output to the status command and cover it with focused tests."}`.
+   For a [GitHub, GitLab, Forgejo, Jira Cloud or Linear issue](https://zeroshot.sh/docs/current/guides/issue-trackers/),
+   pass `--task-from URL` in place of `--input INPUT.json`.
 3. Write a uniform runtime file for the harness you are running in, with your own model identifier
    unless the user names another. Local Claude Code and Codex lanes reuse their native login:
 
@@ -190,10 +186,11 @@ When no saved profile fits and the user has not asked for Platform, run the buil
 
 ## Review an issue or pull request
 
-The `pr-review`, `code-review` and `issue-review` templates post reports as comments by default.
-PR review classifies whether reproduction is necessary, runs required full-stack checks (including
-a browser for UI changes), then checks the diff and linked issue coverage. Its final report is concise. `code-review` takes the same PR input and runs parallel specialist reviewers whose verified findings become one comment. Both PR templates use comment delivery; issue review also supports `--delivery none` for a report without publication. Supply an issue or PR URL through `--task-from`, which resolves
-title/body and pins source before execution:
+The review templates take GitHub.com URLs. `pr-review` checks reproduction, the diff and linked
+issues, including browser checks for UI changes. `code-review` runs specialist reviewers on the
+same PR input. Both publish one report as a comment. `issue-review` posts an issue comment by
+default and accepts `--delivery none` for a report without publication. `--task-from` resolves the title and
+body and pins the source before execution.
 
 ```console
 zeroshot run --title "Review PR 123" --template pr-review \
@@ -202,21 +199,21 @@ zeroshot run --title "Review PR 123" --template pr-review \
   --submission-key review-pr-123
 ```
 
-Use `issue-review` for an issue URL; its basic issue workflow is separate. PR intake captures linked
-issue text before execution. Local reviews require clean tracked files and, for a PR, a checkout already at its head. Comment
+Local reviews require clean tracked files and, for a PR, a checkout already at its head. Comment
 publication uses the declared `github.GH_TOKEN` connection. Use `--target platform` for hosted source
 preparation and credential resolution. With a saved review profile, use `--profile` instead of the
 template/runtime/delivery flags. Validate first with `--validate-only`; retry uncertain submission
-using the same key and configuration. A successful review may report defects; success confirms
-publication. Ordinary `--input FILE` passes the graph's JSON input unchanged and excludes
+using the same key and configuration. A published review can report defects. Ordinary `--input FILE`
+passes the graph's JSON input unchanged and excludes
 `--task-from`. Worker nodes have no mandatory `task` field.
 
 ## Adapt the graph
 
-When the user wants to change what gets checked, start from the built-in graph rather than writing
-one from scratch:
+Edit the selected graph. To customize the built-in `software-change` graph, start with its export.
 
-1. Export it with `zeroshot template show software-change > graph.json`.
+1. Select delivery at export. For local-only work, use
+   `zeroshot template show software-change --delivery none > graph.json`. For push, PR or merge
+   delivery, use `--push`, `--pr` or `--ship` in place of `--delivery none`.
 2. Make the change the user asked for: add a reviewer with one job (security, an end-to-end test
    that boots the app, design), or change the loop's `maxIterations`. Different models or harnesses
    per node need a full `--runtime-config` plan instead of the uniform file. The
@@ -228,19 +225,16 @@ one from scratch:
    bindings run locally only. For a decision a person must make, use an ask node. For a delay, use
    a wait node. The uniform file supplies the request binding for both.
    [What a graph is made of](https://zeroshot.sh/docs/current/concepts/graphs/) shows where each can go.
-4. Validate by replacing `--template software-change` with `--graph graph.json` in the run command
-   above (and the uniform file with `--runtime-config PLAN.json` when step 3 added a script), then
-   run it.
-5. Save it so later requests use it, with `--runtime-config PLAN.json` in place of the uniform file
-   when nodes use different models or harnesses, or when the graph has a script node:
+4. Validate the edited graph. For per-node runtimes or script bindings, substitute
+   `--runtime-config PLAN.json` for the uniform config.
 
    ```console
-   zeroshot profile set NAME --graph graph.json \
-     --uniform-runtime-config RUNTIME.json --default
+   zeroshot run --title "TASK" --graph graph.json --input INPUT.json \
+     --uniform-runtime-config RUNTIME.json --validate-only
    ```
 
-6. When runs keep failing the same way, or a problem gets past the reviewers, suggest the reviewer
-   that would catch it and ask before changing the graph.
+Return the validated graph. Start a run, save a profile or set a default only when the user requests
+that action. If repeated failures expose a gap in review, suggest the check that would catch it.
 
 ## Prepare the execution environment
 
@@ -257,20 +251,18 @@ Docker target with its own environment. For Docker or Platform, pass
 ```
 
 Platform resolves an omitted environment from the repository's User default, then Org default, then
-Base. `--no-environment` bypasses defaults. Choose saved environments through Platform's UI or API;
-the CLI accepts a concrete JSON file. Local runs use the invoking machine and reject setup/startup
-and hook connections.
+Base. `--no-environment` bypasses defaults. Choose saved environments through Platform's UI or API.
+The CLI accepts a concrete JSON file.
 
-Setup runs as root before checkout or restoration, so it cannot read repository files. Startup
-runs as the workspace user in the checkout; workers and reviewers share its dependencies and
-services. Recovery keeps the current workspace by default and runs setup and startup again.
-Graph selection is independent of files; explicit discard restores checkpoint files or the original
-prepared files at root. Checkpoint continuations restore supported provider conversations; root
-restart starts new ones. Running services are not restored. Docker targets run an optional
-`teardown` script at the end of every attempt, before services stop, with 60 seconds; Platform
-refuses it for now.
+On Docker or Platform, setup runs as root before checkout and startup runs as the workspace user
+after checkout or recovery. Install shared executables in `$ZEROSHOT_TOOLS/bin` and project
+dependencies in the workspace. Root setup changes a direct target container shared by its runs.
+On local Linux and macOS, both hooks run as the invoking user in the final checkout and can use
+declared hook connections. Windows local runs reject hooks and hook connections.
 
-Put shared executables in `$ZEROSHOT_TOOLS/bin` and project dependencies in the workspace.
+Setup and startup repeat on resume. Start services in startup. Local and Docker attempts run optional
+`teardown` with a 60-second deadline. Platform rejects teardown. Checkpoint continuations restore
+supported provider conversations. A root restart starts fresh sessions.
 
 Snapshots include ignored directories such as `target/` and `node_modules/`. Without cloning or
 reflinks, allow space for another full workspace copy during staging, plus checkpoint storage.
@@ -279,7 +271,6 @@ keeping generated directories outside the workspace where practical.
 
 Shell exports do not persist between hooks or agents; use `variables` for nonsecret values and
 `connections` for required secret field names. Hook connections and node connections are separate.
-On a direct Docker target, root setup changes the container shared by its runs.
 
 Preparation failures stop before agent execution without spending repair attempts. Inspect the
 failed phase and logs; fix the environment instead of requesting unrelated code repairs. Resume
@@ -322,23 +313,26 @@ zeroshot run --title "TASK" --profile org:NAME --input input.json \
 still be fetched from the target first, so this command requires Platform access. It does not prove
 connection availability.
 
-For named targets, `--cwd` selects the client Git checkout. Zeroshot prefers its attached upstream,
-then a unique eligible HTTPS/SSH remote. Docker and Platform still require an exact committed Git
-source. Detached worktrees require repository and branch overrides. `--repository` accepts GitHub
-`owner/name` or a credential-free HTTPS/SSH clone URL. Override source only when needed:
+Repository-mode runs on named targets use an exact committed revision. When selecting source from
+a checkout, `--cwd` chooses the folder. Zeroshot prefers its attached upstream, then a unique
+eligible HTTPS/SSH remote. Detached worktrees require repository and branch overrides.
+`--repository` accepts GitHub `owner/name` or a credential-free HTTPS/SSH clone URL.
+Override source only when needed:
 
 ```console
 --target platform --repository OWNER/REPOSITORY --branch BRANCH --revision SHA
 ```
 
-Git push uses shared transport and needs no GitHub API. PR and merge require a registered forge;
-GitHub is maintained today. `--source-connection KEY` authorizes source-only HTTPS
+Git push uses shared transport. PR and merge require a registered forge. Check the host’s adapter
+support for [GitHub, GitLab and Forgejo](https://zeroshot.sh/docs/current/guides/forge-delivery/).
+`--source-connection KEY` authorizes source-only HTTPS
 (`GIT_USERNAME`, `GIT_PASSWORD`) or pinned SSH (`GIT_SSH_PRIVATE_KEY`, `GIT_SSH_KNOWN_HOSTS`)
 credentials. Generic forms require the target's `openengine.git-transport/v1` capability.
 
-Named targets receive the remote revision, not uncommitted files. Check dirty or unpushed work and
-never push or omit it without authorization. Confirm the exact repository, branch, revision, target,
-profile, and delivery intent reported for the run.
+When selecting source from a checkout, check whether the remote revision includes the requested
+work. Get authorization before pushing or omitting any of it. A target that advertises
+[file workspaces](https://zeroshot.sh/docs/current/concepts/execution/#file-workspaces) accepts
+`--workspace` without Git source or delivery.
 
 ## Submit a stack
 
