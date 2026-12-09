@@ -1152,7 +1152,7 @@
   <span class="md-ellipsis">
     
   
-    GitHub, GitLab and Forgejo delivery
+    Forge delivery
   
 
     
@@ -2509,8 +2509,7 @@ Set the same field in a uniform runtime file to use this policy with <code>--uni
 <p>The supplied plan also turns off <a href="../active-memory/">Active Memory</a>: reviews neither read nor
 collect lessons, and no postmortem runs after the review. Remove the <code>activeMemory</code> and
 <code>globalAgents</code> sections from your copy to use the defaults again.</p>
-<p>Comment delivery uses the <code>github</code> connection's <code>GH_TOKEN</code>, as for <code>pr-review</code>. Publication
-credentials belong to the native node and are not declared on the review agents.</p>
+<p>The example publishes with the <code>github</code> connection's <code>GH_TOKEN</code>. For another installation, bind its named connection and credential fields on the native <code>deliver</code> node. Use <code>--task-connection</code> to select the reader independently. <a href="../issue-trackers/#read-credentials">Connection fields</a></p>
 <h2 id="run-the-review">Run the review<a class="headerlink" href="#run-the-review" title="Permanent link">&para;</a></h2>
 <p>Select a checkout at the PR head with no tracked changes. zeroshot refuses a mismatch instead of
 switching or resetting the worktree.</p>
@@ -2529,8 +2528,7 @@ checkout is unnecessary. Legacy template catalogs keep checkpoints enabled; supp
 explicitly preserve the supplied opt-out default.</p>
 <h2 id="input-and-result">Input and result<a class="headerlink" href="#input-and-result" title="Permanent link">&para;</a></h2>
 <p>The input and result match <a href="../review/#input-and-result"><code>pr-review</code></a>. <code>--task-from</code> captures
-<code>{url, context}</code> with the PR title and body, the complete <code>context.reviewScope</code>, and the linked
-issues. Optional caller <code>instructions</code> can narrow the review or declare a partial implementation.
+<code>{url, context}</code> with the PR title and body, the complete <code>context.reviewScope</code>, and the visible linked issues. <code>linkedIssuesStatus</code> records a partial or unavailable native link set. Optional caller <code>instructions</code> can narrow the review or declare a partial implementation.
 Like <code>pr-review</code>, the template requires comment delivery. The result retains the comment
 <code>receipt</code>, and each agent's findings stay in run history.</p>
 <p>With prepared JSON passed through <code>--input</code>, the local checkout's upstream must name the captured
@@ -2555,7 +2553,7 @@ PR base branch, for example <code>origin/main</code>. <code>--task-from</code> s
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-11-22">22 November 2026</time>
+    Last updated <time datetime="2026-12-09">9 December 2026</time>
   </span>
 
     

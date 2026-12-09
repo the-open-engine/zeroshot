@@ -1057,7 +1057,7 @@
   <span class="md-ellipsis">
     
   
-    GitHub, GitLab and Forgejo delivery
+    Forge delivery
   
 
     
@@ -1648,6 +1648,17 @@
         
       </ul>
     </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#resource-resolution-before-submission" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Resource resolution before submission
+      
+    </span>
+  </a>
   
 </li>
       
@@ -2770,6 +2781,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#resource-resolution-before-submission" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Resource resolution before submission
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -2862,7 +2884,7 @@ the submission key, so retrying after a lost acknowledgement keeps the same byte
 lands at its basename in the fresh root, with folders preserving their descendants and empty
 folders. Duplicate or unrepresentable root names fail admission. Local <code>copyRoot</code> instead freezes
 the selected working folder's contents at the new root. These forms require managed placement.</p>
-<p>Validation follows saved-profile expansion and rejects delivery nodes, Git source options and
+<p>Validation follows saved-profile expansion and rejects Git delivery, Git source options and
 environment <code>contextRepositories</code> before source access or allocation. Setup/startup remain owned
 by the run environment; inputs are installed before startup. Status and history carry workspace
 identity independently of the optional Git source. Workspace runs use graph memory only.</p>
@@ -3227,6 +3249,27 @@ values. The interface adds no action buttons. V1 histories remain readable but t
 not prove a canonical rewind boundary.</p>
 <p>These contracts are verified with frozen v1 and v2 fixtures. They do not imply that a deployed host
 advertises v2; tools must inspect the deployed discovery/tool schema.</p>
+<h2 id="resource-resolution-before-submission">Resource resolution before submission<a class="headerlink" href="#resource-resolution-before-submission" title="Permanent link">&para;</a></h2>
+<p>A target advertises <code>extensions.resourceResolution</code> with kind <code>openengine.resource-resolution/v1</code> and
+its resolution endpoint. A client posts a <code>ResourceRequest</code> containing the HTTPS resource <code>url</code>, the
+graph's <code>input</code> schema and optionally <code>connection</code>, <code>submissionKey</code>, <code>branch</code> or <code>revision</code>. Branch
+and revision select an issue's checkout. A PR supplies its own immutable comparison. The result
+contains the canonical <code>url</code>, resource <code>kind</code>, projected <code>initialInput</code>, optional <code>source</code> and <code>warnings</code>.
+The CLI combines disjoint authored fields with that projection before applying the complete input schema.</p>
+<p>An embedded host receives the authenticated principal and tenant at <code>TargetControllerFactory::resolve_resource</code>.
+It selects the authorized connection in that scope and passes its private values and operator network
+settings to <code>native_v2_review::resource::resolve_connection</code>. <code>ResourceNetwork</code> accepts the host’s
+proxy and CA settings or a DNS resolver that vets the addresses used for direct connections. The
+host must also authorize literal IP endpoints and configure any proxy to enforce its egress policy.
+Hosts can call <code>resource_origins</code> with the installation fields to obtain the credential field,
+its authenticated HTTPS origins and any additional anonymous verification origin. This includes
+the API hosts derived from GitHub Enterprise Cloud and Azure DevOps Services installations.
+A host accepting keyed requests must retain
+the result for retries within that authority. <code>source.comparison</code> travels with the run even when the graph
+has no publisher. Git transport uses the source connection. Nodes select their own write credentials.
+The original GitHub task-resolution extension continues to serve clients using its request and response.
+<a href="https://github.com/the-open-engine/zeroshot/blob/main/protocol/openengine-cluster/v1/resource-request.schema.json">Resource request schema</a> · <a href="https://github.com/the-open-engine/zeroshot/blob/main/protocol/openengine-cluster/v1/prepared-resource.schema.json">Prepared resource schema</a></p>
+<p>A target implementing destination-bound issue and comment nodes advertises <code>extensions.resourceDelivery</code> with kind <code>openengine.resource-delivery/v1</code>. Clients check this before collecting connection fields. The host provides the native node with exactly its declared fields at execution and uses a durable publication store across controller restarts. Source-independent writes also work in file workspaces. <a href="../runtime-plan/#issue_delivery">Delivery bindings</a></p>
 
 
 
@@ -3247,7 +3290,7 @@ advertises v2; tools must inspect the deployed discovery/tool schema.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-12-06">6 December 2026</time>
+    Last updated <time datetime="2026-12-09">9 December 2026</time>
   </span>
 
     

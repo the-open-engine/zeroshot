@@ -5,8 +5,12 @@
          <lastmod>2026-12-09</lastmod>
     </url>
     <url>
+         <loc>https://zeroshot.sh/docs/current/CLAUDE/</loc>
+         <lastmod>2026-12-09</lastmod>
+    </url>
+    <url>
          <loc>https://zeroshot.sh/docs/current/zeroshot-cli/</loc>
-         <lastmod>2026-12-08</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/zeroshot-distribution/</loc>
@@ -18,7 +22,7 @@
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/concepts/execution/</loc>
-         <lastmod>2026-12-06</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/concepts/graphs/</loc>
@@ -58,7 +62,7 @@
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/guides/code-review/</loc>
-         <lastmod>2026-11-22</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/guides/file-workflows/</loc>
@@ -66,11 +70,11 @@
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/guides/forge-delivery/</loc>
-         <lastmod>2026-12-08</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/guides/issue-trackers/</loc>
-         <lastmod>2026-12-08</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/guides/observe-and-control/</loc>
@@ -98,7 +102,7 @@
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/guides/review/</loc>
-         <lastmod>2026-12-05</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/guides/runtime-environments/</loc>
@@ -130,7 +134,7 @@
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/reference/execution/</loc>
-         <lastmod>2026-12-02</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/reference/installation/</loc>
@@ -142,7 +146,7 @@
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/reference/runtime-plan/</loc>
-         <lastmod>2026-12-08</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/reference/target-files/</loc>
@@ -150,7 +154,7 @@
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/reference/target-runtime/</loc>
-         <lastmod>2026-12-06</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/reference/cluster/admission/</loc>

@@ -6,7 +6,7 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="Set up GitHub, GitLab and Forgejo delivery with native CLI logins or token connections.">
+        <meta name="description" content="Set up GitHub, GitLab, Azure DevOps and Forgejo delivery with native CLI logins or token connections.">
       
       
       
@@ -26,7 +26,7 @@
       <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.7">
     
     
-  <title>GitHub, GitLab and Forgejo delivery | zeroshot docs</title>
+  <title>Forge delivery | zeroshot docs</title>
 
     
       <link rel="stylesheet" href="../../assets/stylesheets/main.ec1eaa64.min.css">
@@ -62,19 +62,19 @@
     
     <meta property="og:type" content="article">
     <meta property="og:site_name" content="zeroshot">
-    <meta property="og:title" content="GitHub, GitLab and Forgejo delivery | zeroshot docs">
-    <meta property="og:description" content="Set up GitHub, GitLab and Forgejo delivery with native CLI logins or token connections.">
+    <meta property="og:title" content="Forge delivery | zeroshot docs">
+    <meta property="og:description" content="Set up GitHub, GitLab, Azure DevOps and Forgejo delivery with native CLI logins or token connections.">
     <meta property="og:url" content="https://zeroshot.sh/docs/current/guides/forge-delivery/">
     <meta property="og:image" content="https://zeroshot.sh/og.jpg">
     <meta property="og:image:width" content="1200">
     <meta property="og:image:height" content="630">
     <meta name="twitter:card" content="summary_large_image">
-    <meta name="twitter:title" content="GitHub, GitLab and Forgejo delivery | zeroshot docs">
-    <meta name="twitter:description" content="Set up GitHub, GitLab and Forgejo delivery with native CLI logins or token connections.">
+    <meta name="twitter:title" content="Forge delivery | zeroshot docs">
+    <meta name="twitter:description" content="Set up GitHub, GitLab, Azure DevOps and Forgejo delivery with native CLI logins or token connections.">
     <meta name="twitter:image" content="https://zeroshot.sh/og.jpg">
     
       
-      <script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "item": "https://zeroshot.sh/docs/current/", "name": "zeroshot docs", "position": 1}, {"@type": "ListItem", "item": "https://zeroshot.sh/docs/current/guides/forge-delivery/", "name": "GitHub, GitLab and Forgejo delivery", "position": 2}]}</script>
+      <script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "item": "https://zeroshot.sh/docs/current/", "name": "zeroshot docs", "position": 1}, {"@type": "ListItem", "item": "https://zeroshot.sh/docs/current/guides/forge-delivery/", "name": "Forge delivery", "position": 2}]}</script>
     
   
 
@@ -97,7 +97,7 @@
     <div data-md-component="skip">
       
         
-        <a href="#github-gitlab-and-forgejo-delivery" class="md-skip">
+        <a href="#forge-delivery" class="md-skip">
           Skip to content
         </a>
       
@@ -137,7 +137,7 @@
         <div class="md-header__topic" data-md-component="header-topic">
           <span class="md-ellipsis">
             
-              GitHub, GitLab and Forgejo delivery
+              Forge delivery
             
           </span>
         </div>
@@ -1068,7 +1068,7 @@
   <span class="md-ellipsis">
     
   
-    GitHub, GitLab and Forgejo delivery
+    Forge delivery
   
 
     
@@ -1086,7 +1086,7 @@
   <span class="md-ellipsis">
     
   
-    GitHub, GitLab and Forgejo delivery
+    Forge delivery
   
 
     
@@ -1118,6 +1118,17 @@
     <span class="md-ellipsis">
       
         Local setup
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#azure-devops" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Azure DevOps
       
     </span>
   </a>
@@ -2415,6 +2426,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#azure-devops" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Azure DevOps
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#docker-and-platform" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2478,11 +2500,8 @@
   
 
 
-<h1 id="github-gitlab-and-forgejo-delivery">GitHub, GitLab and Forgejo delivery<a class="headerlink" href="#github-gitlab-and-forgejo-delivery" title="Permanent link">&para;</a></h1>
-<p>GitHub.com, GitHub Enterprise, and GitLab use the same delivery nodes for PR/MR creation, merging,
-and issue or review comments. Self-hosted Forgejo uses them for pull request creation, required
-checks and merging, and issue nodes; see <a href="#forgejo">Forgejo</a>.
-Issue nodes support all three forges; conversation-comment delivery retains its existing support.</p>
+<h1 id="forge-delivery">Forge delivery<a class="headerlink" href="#forge-delivery" title="Permanent link">&para;</a></h1>
+<p>GitHub, GitLab, Forgejo and Azure Repos use the same delivery nodes for pull requests, merge checks and conversation comments. Issue nodes also work with Azure Boards work items, Jira Cloud projects and Linear teams.</p>
 <table>
 <thead>
 <tr>
@@ -2508,6 +2527,16 @@ Issue nodes support all three forges; conversation-comment delivery retains its 
 <td><code>GITLAB_TOKEN</code></td>
 </tr>
 <tr>
+<td>Azure DevOps Services</td>
+<td>Hosted service</td>
+<td><code>AZURE_DEVOPS_TOKEN</code></td>
+</tr>
+<tr>
+<td>Azure DevOps Server</td>
+<td>2022.1 (REST 7.1)</td>
+<td><code>AZURE_DEVOPS_TOKEN</code></td>
+</tr>
+<tr>
 <td>Self-hosted Forgejo</td>
 <td>16.0.0</td>
 <td><code>FORGEJO_TOKEN</code></td>
@@ -2517,15 +2546,15 @@ Issue nodes support all three forges; conversation-comment delivery retains its 
 <p>Instances must be reachable over HTTPS with certificate verification enabled. Local delivery honors
 the invoking shell's <code>HTTPS_PROXY</code>, <code>HTTP_PROXY</code>, <code>ALL_PROXY</code>, <code>NO_PROXY</code>, their lower-case forms,
 <code>SSL_CERT_FILE</code> and <code>SSL_CERT_DIR</code>. Git transport, the early forge check and delivery use the same
-captured settings, including after resume. GitHub and GitLab API requests use the captured proxy
-and CA settings. Both accept private CA certificates from the named PEM file or certificate
-directories and support <code>socks5://</code> and <code>socks5h://</code> proxy URLs. An unreadable certificate file
+captured settings, including after resume. The GitHub, GitLab and Azure API clients accept private
+CA certificates from the named PEM file or certificate directories and support <code>socks5://</code> and
+<code>socks5h://</code> proxy URLs. An unreadable certificate file
 is reported by name. Proxy credentials stay private. Relative CA paths are anchored to the invoking
 directory before a delivery worktree is created.</p>
 <p>Older or unidentifiable servers fail version checks. Use a web base without a trailing slash,
 including any GitLab or Forgejo installation prefix (such as <code>https://gitlab.example/install</code>).
-GitHub Git and conversation-comment delivery use a root web URL. Issue nodes also support Enterprise
-installation prefixes.</p>
+Use the root web URL for GitHub.com and GitHub Enterprise Cloud. For Enterprise Server, specify the
+full installation URL, including a path prefix when the instance uses one.</p>
 <h2 id="local-setup">Local setup<a class="headerlink" href="#local-setup" title="Permanent link">&para;</a></h2>
 <p>Before agents start, local <code>--pr</code> and <code>--ship</code> runs make one authenticated, read-only forge request
 to check connectivity, token acceptance, project readability and the supported server version.
@@ -2586,7 +2615,7 @@ values take precedence; partial connections fail. Ambient tokens are bound to <c
 <code>*.ghe.com</code>, require a matching selector, a per-host CLI login, or declared connection values.
 Use <code>repo</code> and <code>read:org</code> for a classic GitHub PAT,
 or <code>api</code> and <code>write_repository</code> for a GitLab PAT. Git fetch and push must also work.</p>
-<p>GitHub.com and GitLab.com remotes identify themselves automatically. Other hosts need a configured
+<p>GitHub.com, GitLab.com and Azure DevOps Services remotes identify themselves automatically. Other hosts need a configured
 <code>gh</code>/<code>glab</code> login or explicit selection; a host configured in both CLIs needs explicit selection:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="go">zeroshot run --title "Example change" --input task.json \</span>
 <a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="go">  --template software-change --uniform-runtime-config runtime.json --pr \</span>
@@ -2594,6 +2623,39 @@ or <code>api</code> and <code>write_repository</code> for a GitLab PAT. Git fetc
 </code></pre></div>
 <p>Use <code>source.github</code> for GitHub. The paired flags select the current remote's forge; they do not change
 the remote. Supply them for GitLab installation prefixes.</p>
+<h2 id="azure-devops">Azure DevOps<a class="headerlink" href="#azure-devops" title="Permanent link">&para;</a></h2>
+<p>Sign in with <code>az login</code> to use your Microsoft Entra account for local delivery. Zeroshot requests
+an access token for Azure DevOps at admission. For runs that may outlive that token, use a
+personal access token (PAT) valid for the run or a hosted connection that refreshes it. For a
+declared connection, put the access token in
+<code>azure-devops.AZURE_DEVOPS_TOKEN</code>. For a shell token, set <code>AZURE_DEVOPS_ORG</code> to the complete
+organization URL alongside <code>AZURE_DEVOPS_TOKEN</code>. Git fetch and push use your existing Git
+credential helper, SSH key, or the source connection's Git credentials. For PR delivery, grant
+Code read/write and Build read access for build validation. Boards mutations need Work Items
+read/write access.</p>
+<p>Azure HTTPS and <code>git@ssh.dev.azure.com:v3/ORG/PROJECT/REPO</code> clone URLs select the provider
+automatically. The named-target identity uses <code>source.azure-devops</code>, <code>baseUrl</code> of
+<code>https://dev.azure.com/ORG</code> and <code>repository</code> of <code>PROJECT/REPO</code>. Spaces in project and repository
+names are URL-encoded in links and plain text in the repository ID.</p>
+<p>Azure DevOps Server uses the HTTPS collection URL, including the virtual directory, such as <code>https://devops.example/tfs/DefaultCollection</code>. Select <code>source.azure-devops</code> and that full base URL, and bind a Server PAT to the collection. Install its CA on the executor when the certificate uses a private CA.</p>
+<p>Azure Repos checks the active pull request and its target branch policies before completing it.
+Build validation verifies the build definition, repository and temporary merge commit. Required
+external statuses must identify the current PR iteration. A status published only on the PR,
+without an iteration, leaves delivery waiting. Completion binds the reviewed
+source commit and confirms the resulting merge commit. The Azure completion API has no atomic
+check for the target branch. Avoid retargeting a PR during completion. Zeroshot checks the target
+before and after the write and reports a mismatch if another editor changes it in that window.
+Azure keeps linked work items open on PR completion. Use an issue node with <code>close: true</code> to
+transition a specific item. See Microsoft’s <a href="https://learn.microsoft.com/en-us/rest/api/azure/devops/git/pull-requests/update?view=azure-devops-rest-7.1">completion API</a>
+and <a href="https://learn.microsoft.com/en-us/azure/devops/repos/git/pull-request-status#iteration-status">iteration status documentation</a>.</p>
+<p>Automated review feedback uses the author's Azure identity, license and effective <strong>Contribute</strong>
+permission on the target repository. The delivery credential needs access to identities, member
+entitlements and repository permissions to verify other authors. Azure serves identity and
+entitlement reads at <code>vssps.dev.azure.com</code> and <code>vsaex.dev.azure.com</code> under the same organization.
+On Server 2022.1, the collection can verify the authenticated actor’s <strong>Contribute</strong> permission.
+Server manages other users’ access levels separately and lacks the Services entitlement endpoint.
+Their feedback remains available in the discussion and requires a maintainer to authorize repairs.
+<a href="https://learn.microsoft.com/en-us/azure/devops/organizations/security/change-access-levels?view=azure-devops-server">Server access levels</a></p>
 <h2 id="docker-and-platform">Docker and Platform<a class="headerlink" href="#docker-and-platform" title="Permanent link">&para;</a></h2>
 <p>Contained runs need an exact Git source. Set <code>remote.forge</code> to the provider, repository and HTTPS
 web base, separately from the Git locator:</p>
@@ -2619,7 +2681,7 @@ web base, separately from the Git locator:</p>
 <a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="w">  </span><span class="nt">"connections"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"company-forge"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"GITLAB_TOKEN"</span><span class="p">]</span><span class="w"> </span><span class="p">}</span>
 <a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="p">}</span>
 </code></pre></div>
-<p>Default API connections are <code>github.GH_TOKEN</code>, <code>gitlab.GITLAB_TOKEN</code> and <code>forgejo.FORGEJO_TOKEN</code>;
+<p>Default API connections are <code>github.GH_TOKEN</code>, <code>gitlab.GITLAB_TOKEN</code>, <code>azure-devops.AZURE_DEVOPS_TOKEN</code> and <code>forgejo.FORGEJO_TOKEN</code>;
 explicit bindings keep their names.
 Named targets read the declared field names for both submission and resume. Native CLI aliases such
 as <code>GH_ENTERPRISE_TOKEN</code> and <code>GITLAB_ACCESS_TOKEN</code> apply only to local runs.
@@ -2627,10 +2689,7 @@ One static connection can hold both transport and API fields; inline run values 
 <code>GH_TOKEN</code>. An API field alone does not authorize a private clone or push. Agents receive only the
 connection fields their own bindings declare.</p>
 <h2 id="scope-and-limits">Scope and limits<a class="headerlink" href="#scope-and-limits" title="Permanent link">&para;</a></h2>
-<p>Change graphs accept <a href="../issue-trackers/">issue input</a> from every supported forge, Jira Cloud and
-Linear, independently of the repository receiving the change. GitHub.com-only features include
-<code>--task-from</code> review input, Platform repository browsing and App/OAuth setup, inbound commands, and
-hosted <a href="../stacks/">stacks</a>. For GHE or GitLab comments, supply the graph input directly.</p>
+<p><code>--task-from</code> accepts issue and PR URLs on the supported forges, plus Jira Cloud and Linear issue URLs. The graph's declared fields select the task text, review context and optional comparison. A read connection, Git checkout and publication node can use three different installations. <a href="../issue-trackers/">Resource inputs and credentials</a></p>
 <p>Before first publication, GitHub delivery reads merge-queue policy for the exact repository and
 configured target branch. A confirmed queue owns integration with newer target commits, so delivery
 publishes the reviewed candidate without a local target merge or a review round caused only by target
@@ -2652,7 +2711,7 @@ including generic pre-receive hook messages, first return to the repair loop. If
 push has the same branch, revision and reason in Git's ref-status line, delivery stops with a plain
 refusal, preserving the work. Changing server messages outside that status line do not reset the
 rule. A different revision or reason gets another repair attempt; a successful or exact-ref-confirmed
-push clears the rejection. This applies to GitHub, GitLab and plain Git delivery. Push failures
+push clears the rejection. This applies to GitHub, GitLab, Azure Repos and plain Git delivery. Push failures
 without a rejected ref-status line retain their existing handling.</p>
 <p>Resume starts with fresh rejection memory. Once the cause is removed,
 <a href="../observe-and-control/#restart-or-resume-a-failed-run">select the <code>deliver</code> checkpoint</a> with
@@ -2788,8 +2847,7 @@ with the equivalent <code>forge</code> object in a source file, as shown for Git
 authority, use the <code>SSL_CERT_FILE</code> setting described above.</p>
 <p>The token is <code>FORGEJO_TOKEN</code> from the delivery connection: the default <code>forgejo</code> connection or the
 connection the delivery node declares, as shown for GitLab above. A self-hosted instance has no
-native login, so Git delivery reads no ambient token and starts no CLI for it. Issue-input reads
-use the separate <a href="../issue-trackers/#credentials">host-bound environment setup</a>. The scopes are
+native login. To supply an environment token, set <code>FORGEJO_HOST</code> to the exact installation URL and <code>FORGEJO_TOKEN</code> to its token. See <a href="../issue-trackers/#read-credentials">read credentials</a>. The scopes are
 <code>read:user</code> and <code>write:repository</code>, and the token's user needs push access. <code>check_access</code> refuses a
 read-only token before agents start.</p>
 <p>Required checks come from the rule in effect for the target branch, read through the branch
@@ -2814,7 +2872,7 @@ branch rule blocks outdated branches, and merge queues. A pull request blocked o
 waits.</p>
 <h2 id="issue-nodes">Issue nodes<a class="headerlink" href="#issue-nodes" title="Permanent link">&para;</a></h2>
 <p><code>builtin.issue-delivery.write@1</code> is a trusted verifier that files issues and updates existing
-issues on the run's source forge. It uses no agent or model. Bind it with:</p>
+issues in authorized repositories, projects and teams. It uses no agent or model. Bind it with:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="p">{</span>
 <a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="w">  </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"issue_delivery"</span><span class="p">,</span>
 <a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="w">  </span><span class="nt">"maxIssues"</span><span class="p">:</span><span class="w"> </span><span class="mi">10</span><span class="p">,</span>
@@ -2822,52 +2880,76 @@ issues on the run's source forge. It uses no agent or model. Bind it with:</p>
 <a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="w">  </span><span class="nt">"connections"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"github"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"GH_TOKEN"</span><span class="p">]</span><span class="w"> </span><span class="p">}</span>
 <a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="p">}</span>
 </code></pre></div>
-<p><code>destinations</code> defaults to the source repository; an explicit empty list permits no destination.
-All destinations must be repository URLs on the source forge's provider and web base; a source
-without a remote is on GitHub.com.
+<p>For a source-independent write, select one named connection per node. For example, the following binding authorizes Jira writes in the <code>PAY</code> project. Set the named fields in the connection and keep the token out of the graph.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="p">{</span>
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="w">  </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"issue_delivery"</span><span class="p">,</span>
+<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="w">  </span><span class="nt">"destinations"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"https://acme.atlassian.net/projects/PAY"</span><span class="p">],</span>
+<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="w">  </span><span class="nt">"connections"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="w">    </span><span class="nt">"roadmap"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+<a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a><span class="w">      </span><span class="s2">"RESOURCE_PROVIDER"</span><span class="p">,</span>
+<a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a><span class="w">      </span><span class="s2">"RESOURCE_BASE_URL"</span><span class="p">,</span>
+<a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a><span class="w">      </span><span class="s2">"JIRA_EMAIL"</span><span class="p">,</span>
+<a id="__codelineno-7-9" name="__codelineno-7-9" href="#__codelineno-7-9"></a><span class="w">      </span><span class="s2">"JIRA_API_TOKEN"</span><span class="p">,</span>
+<a id="__codelineno-7-10" name="__codelineno-7-10" href="#__codelineno-7-10"></a><span class="w">      </span><span class="s2">"JIRA_CLOUD_ID"</span>
+<a id="__codelineno-7-11" name="__codelineno-7-11" href="#__codelineno-7-11"></a><span class="w">    </span><span class="p">]</span>
+<a id="__codelineno-7-12" name="__codelineno-7-12" href="#__codelineno-7-12"></a><span class="w">  </span><span class="p">}</span>
+<a id="__codelineno-7-13" name="__codelineno-7-13" href="#__codelineno-7-13"></a><span class="p">}</span>
+</code></pre></div>
+<p><code>RESOURCE_PROVIDER</code> is <code>tracker.jira</code> here. Use <code>tracker.linear</code> with <code>LINEAR_API_KEY</code> and a <code>https://linear.app/WORKSPACE/team/TEAM</code> destination for Linear. A named forge connection uses its <code>source.*</code> provider and API token. Declare <code>RESOURCE_WEB_URL</code> on the same connection when accepting a verified alias. Nodes using named resource credentials require explicit destinations. One graph can bind separate nodes to different installations. <a href="../issue-trackers/#read-credentials">Connection fields</a></p>
+<p>With a source-bound forge connection, <code>destinations</code> defaults to the source repository. An explicit empty list grants zero destinations.
+For Azure Boards, the default destination is the source repository's <strong>project</strong>. To allow another
+project in the same organization, list its project URL, for example <code>https://dev.azure.com/acme/Roadmap</code>.
+A project destination permits writes to work items throughout that project, including items used by
+other repositories. Other forges use repository URLs on the source forge's provider and web base.
+A source without a remote is on GitHub.com.
 GitHub Enterprise, GitLab subgroups and HTTPS instances installed under a path prefix are supported.
 GitLab namespace and project names such as <code>issues</code> or <code>commit</code> are accepted; <code>/-/</code> separates
 project routes from repository paths.
+Azure Boards uses <code>azure-devops.AZURE_DEVOPS_TOKEN</code> with Work Items read/write access.
 Use <code>gitlab.GITLAB_TOKEN</code> or <code>forgejo.FORGEJO_TOKEN</code> for those forges. GitHub tokens need
 <strong>Issues: write</strong>, GitLab tokens need <strong>api</strong> scope (a project token reaches only its own project),
 and Forgejo tokens need <strong>write:issue</strong>, with access to each destination.</p>
 <p>Before the first issue write, the node checks the server version using the same supported versions
 listed above. Unsupported or unidentifiable servers refuse the list without writing. This read-only
 check is cancellable and cached for the running controller; a resumed controller checks again.
-GitHub Cloud does not need Enterprise metadata. Empty lists and local input refusals make no request.</p>
+Azure DevOps Services and GitHub Cloud do not require a server-version lookup. Empty lists and local input refusals make no request.</p>
 <p>The input has one field, <code>issues</code>, normally bound from upstream structured output or run input:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="p">{</span>
-<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="w">  </span><span class="nt">"issues"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
-<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="w">    </span><span class="p">{</span>
-<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="w">      </span><span class="nt">"url"</span><span class="p">:</span><span class="w"> </span><span class="s2">"https://github.com/acme/roadmap"</span><span class="p">,</span>
-<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="w">      </span><span class="nt">"title"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Checkout fails for large carts"</span><span class="p">,</span>
-<a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a><span class="w">      </span><span class="nt">"body"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Steps to reproduce…"</span><span class="p">,</span>
-<a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a><span class="w">      </span><span class="nt">"labels"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"bug"</span><span class="p">],</span>
-<a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a><span class="w">      </span><span class="nt">"comments"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"First note"</span><span class="p">,</span><span class="w"> </span><span class="s2">"Second note"</span><span class="p">]</span>
-<a id="__codelineno-7-9" name="__codelineno-7-9" href="#__codelineno-7-9"></a><span class="w">    </span><span class="p">},</span>
-<a id="__codelineno-7-10" name="__codelineno-7-10" href="#__codelineno-7-10"></a><span class="w">    </span><span class="p">{</span>
-<a id="__codelineno-7-11" name="__codelineno-7-11" href="#__codelineno-7-11"></a><span class="w">      </span><span class="nt">"url"</span><span class="p">:</span><span class="w"> </span><span class="s2">"https://github.com/acme/roadmap/issues/123#issuecomment-9"</span><span class="p">,</span>
-<a id="__codelineno-7-12" name="__codelineno-7-12" href="#__codelineno-7-12"></a><span class="w">      </span><span class="nt">"labels"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"confirmed"</span><span class="p">],</span>
-<a id="__codelineno-7-13" name="__codelineno-7-13" href="#__codelineno-7-13"></a><span class="w">      </span><span class="nt">"removeLabels"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"needs-triage"</span><span class="p">],</span>
-<a id="__codelineno-7-14" name="__codelineno-7-14" href="#__codelineno-7-14"></a><span class="w">      </span><span class="nt">"comments"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"Fixed by this run."</span><span class="p">],</span>
-<a id="__codelineno-7-15" name="__codelineno-7-15" href="#__codelineno-7-15"></a><span class="w">      </span><span class="nt">"close"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span>
-<a id="__codelineno-7-16" name="__codelineno-7-16" href="#__codelineno-7-16"></a><span class="w">    </span><span class="p">}</span>
-<a id="__codelineno-7-17" name="__codelineno-7-17" href="#__codelineno-7-17"></a><span class="w">  </span><span class="p">]</span>
-<a id="__codelineno-7-18" name="__codelineno-7-18" href="#__codelineno-7-18"></a><span class="p">}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="p">{</span>
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="w">  </span><span class="nt">"issues"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="w">    </span><span class="p">{</span>
+<a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a><span class="w">      </span><span class="nt">"url"</span><span class="p">:</span><span class="w"> </span><span class="s2">"https://github.com/acme/roadmap"</span><span class="p">,</span>
+<a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a><span class="w">      </span><span class="nt">"title"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Checkout fails for large carts"</span><span class="p">,</span>
+<a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a><span class="w">      </span><span class="nt">"body"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Steps to reproduce…"</span><span class="p">,</span>
+<a id="__codelineno-8-7" name="__codelineno-8-7" href="#__codelineno-8-7"></a><span class="w">      </span><span class="nt">"labels"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"bug"</span><span class="p">],</span>
+<a id="__codelineno-8-8" name="__codelineno-8-8" href="#__codelineno-8-8"></a><span class="w">      </span><span class="nt">"comments"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"First note"</span><span class="p">,</span><span class="w"> </span><span class="s2">"Second note"</span><span class="p">]</span>
+<a id="__codelineno-8-9" name="__codelineno-8-9" href="#__codelineno-8-9"></a><span class="w">    </span><span class="p">},</span>
+<a id="__codelineno-8-10" name="__codelineno-8-10" href="#__codelineno-8-10"></a><span class="w">    </span><span class="p">{</span>
+<a id="__codelineno-8-11" name="__codelineno-8-11" href="#__codelineno-8-11"></a><span class="w">      </span><span class="nt">"url"</span><span class="p">:</span><span class="w"> </span><span class="s2">"https://github.com/acme/roadmap/issues/123#issuecomment-9"</span><span class="p">,</span>
+<a id="__codelineno-8-12" name="__codelineno-8-12" href="#__codelineno-8-12"></a><span class="w">      </span><span class="nt">"labels"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"confirmed"</span><span class="p">],</span>
+<a id="__codelineno-8-13" name="__codelineno-8-13" href="#__codelineno-8-13"></a><span class="w">      </span><span class="nt">"removeLabels"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"needs-triage"</span><span class="p">],</span>
+<a id="__codelineno-8-14" name="__codelineno-8-14" href="#__codelineno-8-14"></a><span class="w">      </span><span class="nt">"comments"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"Fixed by this run."</span><span class="p">],</span>
+<a id="__codelineno-8-15" name="__codelineno-8-15" href="#__codelineno-8-15"></a><span class="w">      </span><span class="nt">"close"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span>
+<a id="__codelineno-8-16" name="__codelineno-8-16" href="#__codelineno-8-16"></a><span class="w">    </span><span class="p">}</span>
+<a id="__codelineno-8-17" name="__codelineno-8-17" href="#__codelineno-8-17"></a><span class="w">  </span><span class="p">]</span>
+<a id="__codelineno-8-18" name="__codelineno-8-18" href="#__codelineno-8-18"></a><span class="p">}</span>
 </code></pre></div>
-<p>A repository URL requires <code>title</code>, and accepts <code>body</code>, <code>labels</code> and <code>comments</code>. An issue URL
-accepts only <code>labels</code>, <code>removeLabels</code>, <code>comments</code> and <code>close</code>. Existing titles and bodies cannot
-be edited. Optional <code>null</code> values mean absent. Unknown fields and a label in both label lists
+<p>A container URL requires <code>title</code> and accepts <code>body</code>, <code>labels</code> and <code>comments</code>. An issue URL accepts <code>title</code>, <code>body</code>, <code>labels</code>, <code>removeLabels</code>, <code>comments</code> and <code>close</code>. Supply only the fields you want to change. Optional <code>null</code> values mean absent. Unknown fields and a label in both label lists
 are refused. GitHub and Forgejo issue paths are <code>/owner/repo/issues/NUMBER</code>; GitLab uses
-<code>/group/subgroup/project/-/issues/IID</code>. Query strings and fragments are dropped. Pull request
-and merge request URL forms are refused. Self-hosted source base URLs may include an installation
-prefix, including GitHub Enterprise; destinations include that same prefix.
-<strong>On GitHub and Forgejo, an issue URL whose number
-belongs to a pull request acts on that pull request.</strong></p>
+<code>/group/subgroup/project/-/issues/IID</code>. Query strings and fragments are dropped. A named forge
+connection with an explicit repository destination also accepts native pull request or merge request
+URLs for entries containing only <code>comments</code>. Each comment uses the standalone publisher's identity
+and recovery checks. Self-hosted destinations include the installation prefix.
+On GitHub and Forgejo, the node checks the issue number and resource type before modifying
+an existing issue. An issue URL that identifies a pull request fails that entry.</p>
 <p>The node checks the entire list before the first write. Every local refusal identifies its entry
 and writes nothing. <code>maxIssues</code> defaults to 10 and permits 1–1,000 entries per execution. Each of
 <code>labels</code>, <code>removeLabels</code> and <code>comments</code> permits 100 items per entry. There is no separate text-size
 limit: the existing 1 MiB node-input ceiling and the forge's own limits apply. An empty list succeeds.</p>
+<p>Azure Boards creates the project's default requirement type (for example, User Story in Agile).
+Use <code>https://dev.azure.com/ORG/PROJECT/_workitems/edit/NUMBER</code> for updates. Labels map to
+<code>System.Tags</code>. Closing selects a state in the work item type's <code>Completed</code> category. The node
+checks the work item's project and revision before changing it.</p>
+<p>Jira can select a project issue type through <code>JIRA_ISSUE_TYPE</code>. Pass required create and transition fields as JSON objects keyed by Jira field IDs via <code>JIRA_CREATE_FIELDS</code> and <code>JIRA_TRANSITION_FIELDS</code>. Use <code>JIRA_DONE_TRANSITION</code> or <code>LINEAR_DONE_STATE</code> to select a specific completed outcome when the destination offers several. Linear labels belong to its workspace or team.</p>
 <p>New issues are created with their labels, then comments are posted in order. Existing issues add
 labels, remove labels, post comments in order, then close last. An entry stops at its first failure.
 Removing a label the issue does not carry and closing an already closed issue succeed. Labels
@@ -2875,22 +2957,27 @@ are tried without creating label definitions or checking permissions beforehand.
 unknown labels as part of its issue API operation. Forgejo needs label IDs, so the node reads and
 caches each repository's label catalogue per execution; an unknown added label fails that entry
 before filing. In a live GitHub test, creating an issue with an unknown label under a token with
-repository write access also created that label. GitHub may silently drop labels the token cannot
-set; that is accepted. The node never calls a label-definition mutation endpoint itself.</p>
+repository write access also created that label. The node reads back GitHub labels after a requested change. If GitHub silently
+drops one, the entry fails and reports its name. A continuation can repair the labels on the
+recorded issue. The node never calls a label-definition mutation endpoint itself.</p>
 <p>Not-found, gone, locked and validation refusals fail that entry and allow later entries to run.
 Long forge reasons may be abbreviated in diagnostics; this does not stop later entries.
 Every failed entry and its forge reason are recorded separately in the run log. The final error
 carries a bounded summary and points to those logs, which also list issue URLs written, including
 partial entries. Authentication rejection, rate limits, server errors and network failures stop the list.
-Continuing the run sends what remains. There is no automatic mutation retry.</p>
-<p>Confirmed issue creations and comments are recorded outside workspace rollback, per run lineage
-and logical node, across loops, mapped items and continuations. Creation identity is destination,
-title and body. Comment identity is issue, text and occurrence among identical comments in its entry.
-Repeating a created issue with extra comments sends only the new comments. Label changes and close
-are sent again. If execution stops after a write but before its record is durable, the next execution
-sends that write again: one duplicate per interruption is possible. There is no attempted state,
-hidden text marker or forge search. All issue-node writes in a run are serial; GitHub content creation
-is paced. GitLab quick-action lines in descriptions and comments are escaped so text stays literal.</p>
+A definitive refusal leaves the write available on continuation. The node reserves each issue creation
+and comment in durable lineage storage before submitting it. If execution loses the response, Jira
+Cloud checks the operation property, creator and content in the bound project or issue. Linear checks
+the caller-assigned UUID, creator, content and destination. A later continuation can recover a Jira
+issue after it appears in project search. On other forges an ambiguous issue creation or managed issue
+comment stops with <code>delivery_unconfirmed</code>. Verify the issue or comment at the reported destination.
+Continuing that attempted write preserves the reservation and does not send a duplicate.</p>
+<p>Issue creation identity includes the logical node, destination, title and body. Comment identity
+includes the node, issue, text and occurrence among identical comments in the entry. Repeating a
+created issue with extra comments sends only the new comments. Edit, label and close operations run
+again. A confirmed URL survives workspace rollback, loops, mapped items and continuations. Issue
+nodes serialize writes in a run and pace GitHub content creation. GitLab quick-action lines in
+descriptions and comments are escaped so the text stays literal.</p>
 <p>Output is exactly <code>{"issues":[{"url":"https://github.com/acme/roadmap/issues/123"}]}</code>: one issue
 web URL per input entry, in order. It contains no comment URLs. The schemas are exposed as
 <code>native_v2_issue_delivery::issue_input_schema</code> and <code>issue_result_schema</code>; declare no verifier
@@ -2923,7 +3010,7 @@ refuse before work starts.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-12-08">8 December 2026</time>
+    Last updated <time datetime="2026-12-09">9 December 2026</time>
   </span>
 
     
