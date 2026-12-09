@@ -98,8 +98,8 @@ Start native background services in `startup` and wait for readiness before the 
 The service processes belong to the run and survive agent steps. Keep them in the startup
 process tree. Run cleanup stops them after the optional `teardown` script.
 
-`teardown` runs once per attempt after environment preparation begins, locally and on Docker
-targets of this release or newer. It runs after success, setup or startup failure, graph failure,
+`teardown` runs once per attempt after environment preparation begins, locally, on Docker
+targets of this release or newer and on Zeroshot Platform. It runs after success, setup or startup failure, graph failure,
 force-stop, and suspension. It gets a separate 60-second deadline; a failure is reported in the run
 logs and keeps the original result.
 A controller crash or machine loss can interrupt cleanup. On resume, the new attempt reuses the
@@ -206,7 +206,7 @@ Hooks receive `ZEROSHOT_RUN_ID`, which names the attempt. On Docker targets of t
 newer, teardown runs as the workspace user in the workspace after agents stop, with the variables,
 hook connections and `ZEROSHOT_*` values that startup received. It lacks `ZEROSHOT_INPUTS` and
 `ZEROSHOT_CONTEXT` when startup never began. Credentials are not fetched again. Its own process
-tree stops when it exits. Zeroshot Platform and older target images refuse `teardown` for now.
+tree stops when it exits. Older target images refuse `teardown`.
 
 Setup prepares the execution environment before recovery. Recovery reuses prepared workspace and
 mutable-input bytes, then runs startup again, so services come back in every attempt. Startup must

@@ -1555,7 +1555,7 @@ Options:
       --environment <FILE>
           Load setup, startup, teardown, public variables, and hook connections from JSON.
 
-          Teardown runs at the end of each attempt, before startup services stop, in local runs and on Docker targets; Zeroshot Platform refuses it for now.
+          Teardown runs at the end of each attempt, before startup services stop, in local runs, on Docker targets and on Zeroshot Platform.
 
       --no-environment
           Send an empty environment ({}) to bypass the target's configured default
