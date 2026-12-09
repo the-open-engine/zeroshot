@@ -423,7 +423,8 @@ impl SourceCommentAuthority for AzureDevOpsAuthority {
         let note = match dest.kind {
             SourceDiscussionKind::Issue => {
                 let item = self.bound_item(dest, cred).await?;
-                let id = append_comment(&self.api, &item, &board_marker(body, true), cred).await?;
+                let id = append_comment(&self.api, &item, (&board_marker(body, true), None), cred)
+                    .await?;
                 self.read_board_comment(dest, &id.to_string(), cred).await?
             }
             SourceDiscussionKind::PullRequest => self.create_pr_comment(dest, body, cred).await?,

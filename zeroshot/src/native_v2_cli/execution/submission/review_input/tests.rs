@@ -206,6 +206,59 @@ fn initialize_repository(directory: &std::path::Path) {
 }
 
 #[tokio::test]
+async fn local_review_accepts_the_azure_clone_dialog_remote() {
+    let directory = tempfile::tempdir().assert_value();
+    let path = directory.path();
+    initialize_repository(path);
+    git(
+        path,
+        &[
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "fixture",
+        ],
+    );
+    let head = git(path, &["rev-parse", "HEAD"]);
+    let mut source = serde_json::from_value(json!({
+        "repository": "Engineering/Widget", "branch": "main", "revision": head,
+        "remote": {"url": "https://dev.azure.com/acme/Engineering/_git/Widget",
+                   "forge": {"provider": "source.azure-devops", "repository": "Engineering/Widget",
+                             "baseUrl": "https://dev.azure.com/acme"}}
+    }))
+    .assert_value();
+    let input = json!({});
+    git(
+        path,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://acme@dev.azure.com/acme/Engineering/_git/Widget",
+        ],
+    );
+    inspect_local_review(path, &input, &mut source, true)
+        .await
+        .assert_value();
+    git(
+        path,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://other@dev.azure.com/acme/Engineering/_git/Widget",
+        ],
+    );
+    assert!(
+        inspect_local_review(path, &input, &mut source, true)
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
 async fn named_issue_review_freezes_the_local_checkout_revision_across_submissions() {
     let directory = tempfile::tempdir().assert_value();
     initialize_repository(directory.path());

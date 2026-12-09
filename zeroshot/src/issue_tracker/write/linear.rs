@@ -110,10 +110,9 @@ impl TrackerApi {
     pub(super) async fn linear_create(
         &self,
         project: &str,
-        request: (&IssueEntry, &str),
+        (entry, attempt): (&IssueEntry, IssueAttempt<'_>),
         cred: Credential<'_>,
     ) -> Result<u64, Error> {
-        let (entry, operation) = request;
         let data = self
             .graph(
                 "query($id:String!){organization{urlKey} team(id:$id){id key}}",
@@ -130,10 +129,12 @@ impl TrackerApi {
         let labels = self
             .label_ids(team_id, entry.labels.as_deref().unwrap_or_default(), cred)
             .await?;
+        let operation = attempt.operation;
         let input = json!({"id":operation,"teamId":team_id,"title":entry.title,"description":entry.body,"labelIds":labels});
         let mutation = format!(
             "mutation($input:IssueCreateInput!){{issueCreate(input:$input){{success issue{{{ISSUE}}}}}}}"
         );
+        attempt.reserve.await?;
         let v = self.graph(&mutation, json!({"input":input}), cred).await?;
         let issue = result(&v, "issueCreate", "issue")?;
         if issue["team"]["id"] != team_id {
@@ -252,15 +253,17 @@ impl TrackerApi {
     ) -> Result<SourceCommentPage, Error> {
         let key = self.require(dest)?.key;
         let (notes, has_more) = match op {
-            NoteOp::Create(body, operation) => {
+            NoteOp::Create(body, attempt) => {
                 let issue = self.linear_issue(&key, cred).await?;
                 let mut input = json!({"issueId":text(&issue,"id")?,"body":body});
-                if let Some(id) = operation {
-                    input["id"] = json!(id);
-                }
+                let operation = attempt.as_ref().map(|a| a.operation);
                 let mutation = format!(
                     "mutation($input:CommentCreateInput!){{commentCreate(input:$input){{success comment{{{COMMENT}}}}}}}"
                 );
+                if let Some(attempt) = attempt {
+                    input["id"] = json!(attempt.operation);
+                    attempt.reserve.await?;
+                }
                 let v = self.graph(&mutation, json!({"input":input}), cred).await?;
                 let note = result(&v, "commentCreate", "comment")?;
                 if operation.is_some_and(|id| note["id"] != id) {

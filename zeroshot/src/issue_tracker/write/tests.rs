@@ -2,6 +2,13 @@ use std::collections::BTreeMap;
 use super::*;
 use serde_json::json;
 
+fn attempt(operation: &str) -> IssueAttempt<'_> {
+    IssueAttempt {
+        operation,
+        reserve: Box::pin(async { Ok(()) }),
+    }
+}
+
 #[test]
 fn receipts_bind_an_exact_issue_and_comment() {
     for (url, id, suffix) in [
@@ -86,7 +93,7 @@ async fn live_tracker_writes_and_comment_recovery() {
         )
         .unwrap();
         let n = api
-            .create(&collection, (&entry, &operation), cred)
+            .create(&collection, (&entry, attempt(&operation)), cred)
             .await
             .unwrap();
         let key = format!("{project}-{n}");
@@ -121,7 +128,7 @@ async fn live_tracker_writes_and_comment_recovery() {
             "A managed issue comment <T> & metadata",
             comment_operation.as_str(),
         );
-        api.managed_comment(&destination, managed, cred)
+        api.managed_comment(&destination, (managed.0, attempt(managed.1)), cred)
             .await
             .unwrap();
         api.recover_comment(&destination, (managed.0, managed.1, &actor), cred)

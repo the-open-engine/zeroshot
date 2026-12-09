@@ -554,7 +554,7 @@ async fn inspect_local_review(
         let matches = remotes
             .lines()
             .filter_map(|l| l.split_whitespace().nth(1))
-            .filter_map(|r| openengine_cluster_protocol::GitRemoteUrl::new(r).ok())
+            .filter_map(|r| core::instance::git_remote(r).ok())
             .filter_map(|r| core::forge_identity_for(&r, forge.provider.as_str(), &base).ok())
             .any(|f| {
                 let same = |repo| {

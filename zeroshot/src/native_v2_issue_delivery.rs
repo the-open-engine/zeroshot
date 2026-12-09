@@ -340,31 +340,40 @@ impl IssueDeliveryAdapter {
                 } else {
                     None
                 };
-                let record = IssuePublication::Attempted {
+                IssuePublication::Attempted {
                     author,
                     operation: publication_id()?,
-                };
-                self.store
-                    .compare_and_set(key, None, Some(&record))
-                    .await
-                    .map_err(IssueFailure::unavailable)?;
-                record
+                }
             }
         };
         let IssuePublication::Attempted { operation, author } = &record else {
             unreachable!()
         };
+        let mut reserved = false;
         let result = if reused {
             self.recover_effect(write, effect, (operation, author.as_deref()))
                 .await
         } else {
+            let attempt = IssueAttempt {
+                operation,
+                reserve: Box::pin(async {
+                    self.store
+                        .compare_and_set(key, None, Some(&record))
+                        .await
+                        .map_err(|error| {
+                            crate::source_code_provider::SourceDeliveryError::api(None, error)
+                        })?;
+                    reserved = true;
+                    Ok(())
+                }),
+            };
             let response = match effect {
                 IssueEffect::Create(labels) => self
-                    .create(write, (labels, operation))
+                    .create(write, (labels, attempt))
                     .await
                     .map(|n| write.destination.issue_url(n)),
                 IssueEffect::Comment(dest, body) => self
-                    .comment(write, dest, (body, operation))
+                    .comment(write, dest, (body, attempt))
                     .await
                     .map(|()| dest.issue_url(dest.issue.expect("comment on resolved issue"))),
             };
@@ -374,7 +383,7 @@ impl IssueDeliveryAdapter {
         let url = match result {
             Ok(url) => url,
             Err(e) => {
-                if !reused
+                if reserved
                     && e.status
                         .is_some_and(|s| (400..500).contains(&s) && s != 408)
                 {
@@ -439,15 +448,15 @@ impl IssueDeliveryAdapter {
     async fn create(
         &self,
         write: &EntryWrite<'_>,
-        labels_and_operation: (&[u64], &str),
+        labels_and_attempt: (&[u64], IssueAttempt<'_>),
     ) -> Result<u64, IssueFailure> {
-        let (label_ids, operation) = labels_and_operation;
+        let (label_ids, attempt) = labels_and_attempt;
         if let Some(api) = &self.api.tracker {
             return during(
                 write.control,
                 api.create(
                     write.destination,
-                    (write.entry, operation),
+                    (write.entry, attempt),
                     write.credential(),
                 ),
             )
@@ -456,10 +465,16 @@ impl IssueDeliveryAdapter {
         if let Some(api) = &self.api.boards {
             return during(
                 write.control,
-                azure::create(api, write.destination, write.entry, write.credential()),
+                azure::create(
+                    api,
+                    write.destination,
+                    (write.entry, attempt),
+                    write.credential(),
+                ),
             )
             .await;
         }
+        attempt.reserve.await?;
         let value = self
             .request(
                 write.control,
@@ -482,9 +497,8 @@ impl IssueDeliveryAdapter {
         &self,
         write: &EntryWrite<'_>,
         destination: &Destination,
-        comment: (&str, &str),
+        comment: (&str, IssueAttempt<'_>),
     ) -> Result<(), IssueFailure> {
-        let (text, _) = comment;
         if let Some(api) = &self.api.tracker {
             return during(
                 write.control,
@@ -492,6 +506,7 @@ impl IssueDeliveryAdapter {
             )
             .await;
         }
+        let (text, attempt) = comment;
         if let Some(api) = &self.api.boards {
             return during(write.control, async {
                 let id = destination
@@ -499,7 +514,7 @@ impl IssueDeliveryAdapter {
                     .ok_or(crate::source_code_provider::SourceDeliveryError::Rejected)?;
                 let item =
                     azure::work_item(api, &destination.repository, id, write.credential()).await?;
-                azure::append_comment(api, &item, text, write.credential())
+                azure::append_comment(api, &item, (text, Some(attempt)), write.credential())
                     .await
                     .map(|_| ())
             })
@@ -514,6 +529,7 @@ impl IssueDeliveryAdapter {
             }
             .into(),
         );
+        attempt.reserve.await?;
         self.request(
             write.control,
             IssueRequest {
@@ -831,6 +847,14 @@ impl IssueDeliveryAdapter {
 enum IssueEffect<'a> {
     Create(&'a [u64]),
     Comment(&'a Destination, &'a str),
+}
+/// Providers reserve after read-only checks and immediately before their first mutation.
+pub(crate) struct IssueAttempt<'a> {
+    pub operation: &'a str,
+    pub reserve: futures_util::future::BoxFuture<
+        'a,
+        Result<(), crate::source_code_provider::SourceDeliveryError>,
+    >,
 }
 struct EntryWrite<'a> {
     entry: &'a IssueEntry,

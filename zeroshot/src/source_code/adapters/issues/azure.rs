@@ -2,7 +2,7 @@
 use std::collections::BTreeMap;
 use reqwest::Method;
 use serde_json::{Value, json};
-use crate::native_v2_issue_delivery::{contract::IssueEntry, destination::Destination};
+use crate::native_v2_issue_delivery::{IssueAttempt, contract::IssueEntry, destination::Destination};
 use crate::source_code_provider::{
     SourceDeliveryCredential, SourceDeliveryError, SourceReviewRequest, SourceDiscussionKind,
 };
@@ -96,9 +96,10 @@ fn verify(item: &Value, project: &str, id: Option<u64>) -> Result<u64, SourceDel
 pub(crate) async fn create(
     api: &Api,
     dest: &Destination,
-    entry: &IssueEntry,
+    request: (&IssueEntry, IssueAttempt<'_>),
     cred: SourceDeliveryCredential<'_>,
 ) -> Result<u64, SourceDeliveryError> {
+    let (entry, attempt) = request;
     let project = &dest.repository;
     let category: Value = api
         .json(
@@ -126,6 +127,7 @@ pub(crate) async fn create(
     {
         fields.push(field("System.Tags", json!(tags.join("; "))));
     }
+    attempt.reserve.await?;
     let value = api
         .json(
             ApiRequest::write(
@@ -212,7 +214,7 @@ pub(crate) async fn change(
     let item = work_item(api, project, id, cred).await?;
     let updates = change.operations(api, &item, cred).await?;
     if !updates.is_empty() {
-        patch(api, &item, updates, cred).await?;
+        patch(api, &item, (updates, None), cred).await?;
     }
     Ok(())
 }
@@ -220,10 +222,17 @@ pub(crate) async fn change(
 pub(crate) async fn append_comment(
     api: &Api,
     item: &Value,
-    text: &str,
+    comment: (&str, Option<IssueAttempt<'_>>),
     cred: SourceDeliveryCredential<'_>,
 ) -> Result<u64, SourceDeliveryError> {
-    let updated = patch(api, item, text_field(api, "System.History", text), cred).await?;
+    let (text, attempt) = comment;
+    let updated = patch(
+        api,
+        item,
+        (text_field(api, "System.History", text), attempt),
+        cred,
+    )
+    .await?;
     updated["commentVersionRef"]["commentId"]
         .as_u64()
         .filter(|id| *id > 0)
@@ -233,7 +242,7 @@ pub(crate) async fn append_comment(
 async fn patch(
     api: &Api,
     item: &Value,
-    updates: Vec<Value>,
+    change: (Vec<Value>, Option<IssueAttempt<'_>>),
     cred: SourceDeliveryCredential<'_>,
 ) -> Result<Value, SourceDeliveryError> {
     let project = item["fields"]["System.TeamProject"]
@@ -242,7 +251,10 @@ async fn patch(
     let id = item["id"].as_u64().ok_or(SourceDeliveryError::Rejected)?;
     let rev = item["rev"].as_u64().ok_or(SourceDeliveryError::Rejected)?;
     let mut ops = vec![json!({"op":"test","path":"/rev","value":rev})];
-    ops.extend(updates);
+    ops.extend(change.0);
+    if let Some(attempt) = change.1 {
+        attempt.reserve.await?;
+    }
     let item = api
         .json(
             ApiRequest::write(
@@ -376,7 +388,9 @@ pub(crate) async fn link_pull_request(
         return Ok(());
     }
     let relation = json!({"op":"add","path":"/relations/-","value":{"rel":"ArtifactLink","url":artifact,"attributes":{"name":"Pull Request"}}});
-    patch(api, &item, vec![relation], cred).await.map(|_| ())
+    patch(api, &item, (vec![relation], None), cred)
+        .await
+        .map(|_| ())
 }
 
 fn linked_issue(

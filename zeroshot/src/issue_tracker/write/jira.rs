@@ -158,10 +158,9 @@ impl TrackerApi {
     pub(super) async fn jira_create(
         &self,
         project: &str,
-        request: (&IssueEntry, &str),
+        (entry, attempt): (&IssueEntry, IssueAttempt<'_>),
         cred: Credential<'_>,
     ) -> Result<u64, Error> {
-        let (entry, operation) = request;
         let v = self
             .jira((Method::GET, None), &format!("project/{project}"), cred)
             .await?;
@@ -201,6 +200,8 @@ impl TrackerApi {
         }
         self.jira_create_fields(project, text(ty, "id")?, (&fields, cred))
             .await?;
+        let operation = attempt.operation;
+        attempt.reserve.await?;
         let result = self
             .jira(
                 (Method::POST, Some(json!({"fields":fields,"properties":[{"key":PUBLICATION,"value":{"operation":operation}}]}))),
@@ -373,10 +374,12 @@ impl TrackerApi {
         let issue = self.jira_issue(&self.require(dest)?.key, cred).await?;
         let path = format!("issue/{}/comment", text(&issue, "id")?);
         let (values, has_more) = match op {
-            NoteOp::Create(body, operation) => {
+            NoteOp::Create(body, attempt) => {
                 let mut payload = json!({"body":document(body)});
-                if let Some(op) = operation {
-                    payload["properties"] = json!([{"key":PUBLICATION,"value":{"operation":op}}]);
+                if let Some(attempt) = attempt {
+                    payload["properties"] =
+                        json!([{"key":PUBLICATION,"value":{"operation":attempt.operation}}]);
+                    attempt.reserve.await?;
                 }
                 (
                     vec![

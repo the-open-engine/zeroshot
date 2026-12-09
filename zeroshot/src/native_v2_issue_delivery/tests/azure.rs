@@ -49,6 +49,75 @@ async fn azure_issue_destinations_preserve_project_and_organization() {
     }
 }
 
+#[tokio::test]
+async fn azure_read_failures_leave_create_and_comment_retryable() {
+    let temp = tempfile::tempdir().unwrap();
+    let ca = temp.path().join("ca.pem");
+    let (listener, _) = http_fixture::loopback().await;
+    let project = format!(
+        "https://{}/collection/Project",
+        listener.local_addr().unwrap()
+    );
+    let tls = http_fixture::loopback_tls(&ca);
+    let writes = Arc::new(AtomicUsize::new(0));
+    let observed = writes.clone();
+    let fail_read = AtomicBool::new(true);
+    let server = tokio::spawn(http_fixture::serve_tls(listener, tls, move |req| {
+        let item = json!({"id":7,"rev":1,"fields":{"System.TeamProject":"Project"}});
+        match req.method {
+            Method::GET if fail_read.swap(false, Ordering::SeqCst) => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!("metadata unavailable")),
+            )
+                .into_response(),
+            Method::GET if req.uri.path().contains("/workitemtypecategories/") => {
+                Json(json!({"defaultWorkItemType":{"name":"Task"}})).into_response()
+            }
+            Method::GET => Json(item).into_response(),
+            Method::POST => {
+                observed.fetch_add(1, Ordering::SeqCst);
+                fail_read.store(true, Ordering::SeqCst);
+                Json(item).into_response()
+            }
+            Method::PATCH => {
+                observed.fetch_add(1, Ordering::SeqCst);
+                http_fixture::Response::disconnected()
+            }
+            _ => StatusCode::NOT_FOUND.into_response(),
+        }
+    }));
+    let store = Arc::new(Store::default());
+    let mut adapter = azure_adapter(&project);
+    adapter.store = store.clone();
+    let network = ForgeNetwork::from_snapshot(&BTreeMap::from([(
+        "SSL_CERT_FILE".into(),
+        ca.display().to_string(),
+    )]));
+    adapter.api = IssueApi::new(&adapter.forge, network).unwrap();
+    let input =
+        json!({"issues":[{"url":project,"title":"retry metadata","comments":["retry item read"]}]});
+
+    // The category lookup failed before create, then the item lookup failed before comment.
+    for expected in 0..2 {
+        let error = run(&adapter, input.clone()).await.unwrap_err().to_string();
+        assert!(error.contains("metadata unavailable"), "{error}");
+        assert_eq!(writes.load(Ordering::SeqCst), expected);
+        assert_eq!(store.values.lock().unwrap().len(), expected);
+    }
+    // The PATCH was sent and its response dropped. A later execution must keep that intent.
+    assert!(run(&adapter, input.clone()).await.is_err());
+    assert_eq!(writes.load(Ordering::SeqCst), 2);
+    assert!(
+        run(&adapter, input)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("delivery_unconfirmed")
+    );
+    assert_eq!(writes.load(Ordering::SeqCst), 2);
+    server.abort();
+}
+
 async fn publish(adapter: &IssueDeliveryAdapter, token: &str, input: Value) -> String {
     let mut call = invocation(adapter, input).await;
     call.environment = ResolvedEnvironment::exact(

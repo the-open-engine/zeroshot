@@ -3,7 +3,7 @@ use async_trait::async_trait;
 use reqwest::Client;
 use serde_json::Value;
 use super::{IssueRef, IssueTracker, parse_issue_url, read};
-use crate::native_v2_issue_delivery::{contract::IssueEntry, destination::Destination};
+use crate::native_v2_issue_delivery::{IssueAttempt, contract::IssueEntry, destination::Destination};
 use crate::native_v2_runner::ResolvedEnvironment;
 use crate::source_code_provider::{
     SourceComment, SourceCommentAuthority, SourceCommentDestination, SourceCommentPage,
@@ -83,7 +83,7 @@ impl TrackerApi {
     pub(crate) async fn create(
         &self,
         dest: &Destination,
-        request: (&IssueEntry, &str),
+        request: (&IssueEntry, IssueAttempt<'_>),
         cred: Credential<'_>,
     ) -> Result<u64, Error> {
         match &self.backend {
@@ -115,7 +115,7 @@ impl TrackerApi {
     pub(crate) async fn managed_comment(
         &self,
         dest: &Destination,
-        comment: (&str, &str),
+        comment: (&str, IssueAttempt<'_>),
         cred: Credential<'_>,
     ) -> Result<(), Error> {
         self.notes(
@@ -286,7 +286,7 @@ async fn request(req: reqwest::RequestBuilder, provider: &str) -> Result<Value, 
 enum NoteOp<'a> {
     List(u32),
     Get(&'a str),
-    Create(&'a str, Option<&'a str>),
+    Create(&'a str, Option<IssueAttempt<'a>>),
 }
 impl TrackerApi {
     async fn notes(
