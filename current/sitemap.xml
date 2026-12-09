@@ -2,7 +2,7 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
     <url>
          <loc>https://zeroshot.sh/docs/current/</loc>
-         <lastmod>2026-12-02</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/zeroshot-cli/</loc>
@@ -30,7 +30,7 @@
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/concepts/targets/</loc>
-         <lastmod>2026-11-27</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/getting-started/first-run/</loc>
@@ -42,7 +42,7 @@
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/guides/</loc>
-         <lastmod>2026-12-08</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/guides/acp/</loc>
@@ -50,7 +50,7 @@
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/guides/active-memory/</loc>
-         <lastmod>2026-11-22</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/guides/ask-a-person/</loc>
@@ -78,7 +78,7 @@
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/guides/planning/</loc>
-         <lastmod>2026-12-02</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/guides/plugins-review/</loc>
@@ -118,7 +118,7 @@
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/project/source-code-adapters/</loc>
-         <lastmod>2026-11-27</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/project/versioning/</loc>
@@ -126,7 +126,7 @@
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/reference/active-memory/</loc>
-         <lastmod>2026-12-07</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/reference/execution/</loc>
@@ -194,6 +194,6 @@
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/reference/python/results/</loc>
-         <lastmod>2026-12-05</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
 </urlset>

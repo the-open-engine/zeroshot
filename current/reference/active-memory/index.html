@@ -1057,7 +1057,7 @@
   <span class="md-ellipsis">
     
   
-    GitHub and GitLab delivery
+    GitHub, GitLab and Forgejo delivery
   
 
     
@@ -2673,9 +2673,10 @@ checkout folder name, absolute checkout path, admitted repository name, forge <c
 opaque <code>repo:...</code> namespace. A short folder name excludes every matching repository. Graph values
 match the exact authored root name or graph hash reported in the inventory; original profile names
 are not retained in historical admission. There is no <code>--cwd</code> flag.</p>
-<p>The first call creates a private session outside repository checkouts and inventories finished local
-native runs across all repositories. Each run carries its own repository namespace, aliases,
-workspace, graph name and hash. Checkouts are resolved from recorded workspace metadata, with
+<p>The first call creates a private session outside checkouts and inventories finished local native runs.
+Workspace-mode runs have <code>repository: null</code>. With graph memory enabled, they can contribute
+unqualified graph lessons even if the recorded workspace is gone.</p>
+<p>For repository-mode runs, checkouts are resolved from recorded workspace metadata, with
 current remote identity checked against admitted sources. Admissions without a remote are matched
 against repository IDs independently resolved from the current checkout or its registered remote;
 folder names and historical display aliases cannot prove identity. A historical remote, when present,
@@ -2692,7 +2693,7 @@ calls and uses no provider credentials. Host subagents use the host's model conn
 <p>The newest selected run for each repository supplies its recorded current checkout for maintenance.
 Graph maintenance covers each exact graph and repository scope; unqualified graph cards shared by
 several repositories are reconciled once. Repository cards stay within their own repository.
-Specialist contexts never include another repository's cards. Every selected checkout is fingerprinted,
+Specialist contexts never include another repository's cards. Each selected repository checkout is fingerprinted,
 and all mutations across repositories publish in one transaction after complete maintenance coverage.
 Remote and runtime namespace identities are rechecked before review and publication, including
 changes to Git configuration that leave tracked files unchanged. If a selected checkout disappears or
@@ -2760,7 +2761,7 @@ of memory cards and have their own limits.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-12-07">7 December 2026</time>
+    Last updated <time datetime="2026-12-09">9 December 2026</time>
   </span>
 
     

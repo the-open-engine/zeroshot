@@ -1057,7 +1057,7 @@
   <span class="md-ellipsis">
     
   
-    GitHub and GitLab delivery
+    GitHub, GitLab and Forgejo delivery
   
 
     
@@ -1722,6 +1722,39 @@
     <span class="md-ellipsis">
       
         <code class="doc-symbol doc-symbol-toc doc-symbol-class"></code>&nbsp;ActiveExecution
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#zeroshot.Checkpoint" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        <code class="doc-symbol doc-symbol-toc doc-symbol-class"></code>&nbsp;Checkpoint
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#zeroshot.CheckpointsPage" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        <code class="doc-symbol doc-symbol-toc doc-symbol-class"></code>&nbsp;CheckpointsPage
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#zeroshot.ControllerObservation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        <code class="doc-symbol doc-symbol-toc doc-symbol-class"></code>&nbsp;ControllerObservation
       
     </span>
   </a>
@@ -2688,6 +2721,39 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#zeroshot.Checkpoint" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        <code class="doc-symbol doc-symbol-toc doc-symbol-class"></code>&nbsp;Checkpoint
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#zeroshot.CheckpointsPage" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        <code class="doc-symbol doc-symbol-toc doc-symbol-class"></code>&nbsp;CheckpointsPage
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#zeroshot.ControllerObservation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        <code class="doc-symbol doc-symbol-toc doc-symbol-class"></code>&nbsp;ControllerObservation
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#zeroshot.ExhaustedLoop" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3089,6 +3155,260 @@
           <div class="doc-md-description">
             <p>Ledger recording time of NodeStarted in Unix milliseconds, or None when
 unknown. This is not a precise provider start measurement.</p>
+          </div>
+        </li>
+    </ul>
+
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+
+
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-class">
+
+
+
+<h2 id="zeroshot.Checkpoint" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-class"></code>              <code class="highlight language-python"><span class="n">Checkpoint</span><span class="p">(</span><span class="o">*</span><span class="p">,</span> <span class="nb">id</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">sequence</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">node</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">map_indices</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="o">...</span><span class="p">],</span> <span class="n">loop_iterations</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="o">...</span><span class="p">],</span> <span class="n">created_at</span><span class="p">:</span> <span class="nb">int</span><span class="p">)</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-dataclass"><code>dataclass</code></small>
+  </span>
+
+<a href="#zeroshot.Checkpoint" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+
+
+
+        <p>A surviving entry checkpoint; IDs are opaque and never reused.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <ul>
+        <li class="doc-section-item field-body">
+            <b><code>id</code></b>
+              (<code><span title="str">str</span></code>)
+          –
+          <div class="doc-md-description">
+            <p>Stable checkpoint identity.</p>
+          </div>
+        </li>
+        <li class="doc-section-item field-body">
+            <b><code>sequence</code></b>
+              (<code><span title="int">int</span></code>)
+          –
+          <div class="doc-md-description">
+            <p>Increasing sequence in its inventory.</p>
+          </div>
+        </li>
+        <li class="doc-section-item field-body">
+            <b><code>node</code></b>
+              (<code><span title="str">str</span></code>)
+          –
+          <div class="doc-md-description">
+            <p>Entry node or atomic group.</p>
+          </div>
+        </li>
+        <li class="doc-section-item field-body">
+            <b><code>map_indices</code></b>
+              (<code><span title="tuple">tuple</span>[<span title="int">int</span>, ...]</code>)
+          –
+          <div class="doc-md-description">
+            <p>Mapped occurrence.</p>
+          </div>
+        </li>
+        <li class="doc-section-item field-body">
+            <b><code>loop_iterations</code></b>
+              (<code><span title="tuple">tuple</span>[<span title="int">int</span>, ...]</code>)
+          –
+          <div class="doc-md-description">
+            <p>Enclosing loop iterations.</p>
+          </div>
+        </li>
+        <li class="doc-section-item field-body">
+            <b><code>created_at</code></b>
+              (<code><span title="int">int</span></code>)
+          –
+          <div class="doc-md-description">
+            <p>Recording time in Unix milliseconds.</p>
+          </div>
+        </li>
+    </ul>
+
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+
+
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-class">
+
+
+
+<h2 id="zeroshot.CheckpointsPage" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-class"></code>              <code class="highlight language-python"><span class="n">CheckpointsPage</span><span class="p">(</span><span class="o">*</span><span class="p">,</span> <span class="n">run_id</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">checkpoints</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="n">Checkpoint</span><span class="p">,</span> <span class="o">...</span><span class="p">],</span> <span class="n">next_after</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span><span class="p">)</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-dataclass"><code>dataclass</code></small>
+  </span>
+
+<a href="#zeroshot.CheckpointsPage" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+
+
+
+        <p>One ordered page; v1 inventories retain their legacy per-part meaning.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <ul>
+        <li class="doc-section-item field-body">
+            <b><code>run_id</code></b>
+              (<code><span title="str">str</span></code>)
+          –
+          <div class="doc-md-description">
+            <p>Logical public run ID.</p>
+          </div>
+        </li>
+        <li class="doc-section-item field-body">
+            <b><code>checkpoints</code></b>
+              (<code><span title="tuple">tuple</span>[<a class="autorefs autorefs-internal" title="              Checkpoint(*, id: str, sequence: int, node: str, map_indices: tuple[int, ...], loop_iterations: tuple[int, ...], created_at: int)
+
+  
+      dataclass
+   (zeroshot.checkpoints.Checkpoint)" href="#zeroshot.Checkpoint">Checkpoint</a>, ...]</code>)
+          –
+          <div class="doc-md-description">
+            <p>Retained checkpoints in increasing sequence order.</p>
+          </div>
+        </li>
+        <li class="doc-section-item field-body">
+            <b><code>next_after</code></b>
+              (<code><span title="str">str</span> | None</code>)
+          –
+          <div class="doc-md-description">
+            <p>Cursor for the next page, if any.</p>
+          </div>
+        </li>
+    </ul>
+
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+
+
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-class">
+
+
+
+<h2 id="zeroshot.ControllerObservation" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-class"></code>              <code class="highlight language-python"><span class="n">ControllerObservation</span><span class="p">(</span><span class="o">*</span><span class="p">,</span> <span class="n">state</span><span class="p">:</span> <span class="n">Literal</span><span class="p">[</span><span class="s1">'lost'</span><span class="p">,</span> <span class="s1">'unknown'</span><span class="p">],</span> <span class="n">observed_at</span><span class="p">:</span> <span class="nb">int</span><span class="p">)</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-dataclass"><code>dataclass</code></small>
+  </span>
+
+<a href="#zeroshot.ControllerObservation" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+
+
+
+        <p>Local controller availability, separate from durable run status.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <ul>
+        <li class="doc-section-item field-body">
+            <b><code>state</code></b>
+              (<code><span title="typing.Literal">Literal</span>[&#39;lost&#39;, &#39;unknown&#39;]</code>)
+          –
+          <div class="doc-md-description">
+            <p>lost when absence is confirmed, otherwise unknown.</p>
+          </div>
+        </li>
+        <li class="doc-section-item field-body">
+            <b><code>observed_at</code></b>
+              (<code><span title="int">int</span></code>)
+          –
+          <div class="doc-md-description">
+            <p>Time of this check as Unix epoch milliseconds, not the death time.</p>
           </div>
         </li>
     </ul>
@@ -4094,7 +4414,11 @@ references. Managed addresses use their producing part ID for file retrieval.</p
         </li>
         <li class="doc-section-item field-body">
             <b><code>controller</code></b>
-              (<code><span title="zeroshot.runs.ControllerObservation">ControllerObservation</span> | None</code>, default:
+              (<code><a class="autorefs autorefs-internal" title="              ControllerObservation(*, state: Literal['lost', 'unknown'], observed_at: int)
+
+  
+      dataclass
+   (zeroshot.runs.ControllerObservation)" href="#zeroshot.ControllerObservation">ControllerObservation</a> | None</code>, default:
                   <code>None</code>
 )
           –
@@ -4499,7 +4823,11 @@ None for human direction.</p>
         </li>
         <li class="doc-section-item field-body">
             <b><code>controller</code></b>
-              (<code><span title="zeroshot.runs.ControllerObservation">ControllerObservation</span> | None</code>, default:
+              (<code><a class="autorefs autorefs-internal" title="              ControllerObservation(*, state: Literal['lost', 'unknown'], observed_at: int)
+
+  
+      dataclass
+   (zeroshot.runs.ControllerObservation)" href="#zeroshot.ControllerObservation">ControllerObservation</a> | None</code>, default:
                   <code>None</code>
 )
           –
@@ -5733,7 +6061,7 @@ metadata retains destination names and the originating node, node instance and e
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-12-05">5 December 2026</time>
+    Last updated <time datetime="2026-12-09">9 December 2026</time>
   </span>
 
     
