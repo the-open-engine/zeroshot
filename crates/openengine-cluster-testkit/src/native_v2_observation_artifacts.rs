@@ -130,6 +130,7 @@ fn title() -> RunTitle {
 
 pub fn native_v2_source_fixture() -> ResolvedSource {
     ResolvedSource {
+        comparison: None,
         repository: SourceRepositoryId::new("open-engine/zeroshot").assert_value(),
         branch: SourceBranchId::new("main").assert_value(),
         revision: SourceRevisionId::new("0123456789abcdef0123456789abcdef01234567").assert_value(),

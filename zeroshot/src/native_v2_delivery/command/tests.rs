@@ -691,3 +691,13 @@ async fn fixed_identity_wins_over_global_and_environment_git_configuration() {
         );
     }
 }
+
+#[test]
+fn azure_push_policy_matches_only_the_intended_ref_before_redaction() {
+    let mut failure = failure("");
+    failure.classify_stdout("!\t123:refs/heads/main\t[remote rejected] (TF402455: Pushes to this branch are not permitted; you must use a pull request to update this branch.)",true,|_| "redacted".into());
+    failure.classify_branch_policy("other", "123");
+    assert!(!failure.policy_rejected());
+    failure.classify_branch_policy("main", "123");
+    assert!(failure.policy_rejected());
+}

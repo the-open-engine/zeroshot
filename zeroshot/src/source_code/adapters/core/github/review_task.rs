@@ -22,6 +22,7 @@ const MAX_BODY_BYTES: usize = 1024 * 1024;
 #[path = "review_task/pull.rs"]
 mod pull;
 use pull::resolve_pull;
+pub(crate) use pull::PR_QUERY;
 
 pub(crate) fn parse_url(value: &str) -> Result<ReviewTarget, ReviewResolveError> {
     let url = validated_url(value)?;
@@ -199,6 +200,7 @@ async fn issue_source(
     };
     let revision = issue_revision(metadata, target, request.revision.as_ref(), &branch).await?;
     Ok(ResolvedSource {
+        comparison: None,
         repository: SourceRepositoryId::new(repository.full_name)
             .map_err(|_| ReviewResolveError::Identity)?,
         branch,

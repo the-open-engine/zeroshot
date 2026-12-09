@@ -43,6 +43,7 @@ fn agent_binding() -> NodeRuntimeBinding {
 
 fn source() -> ResolvedSource {
     ResolvedSource {
+        comparison: None,
         remote: None,
 
         repository: SourceRepositoryId::new("acme/project").assert_value(),

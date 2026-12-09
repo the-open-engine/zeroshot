@@ -447,8 +447,7 @@ may require exactly one delivery node; zeroshot Platform quick runs require one.
 ### `issue_delivery`
 
 Binds `builtin.issue-delivery.write@1`, a trusted verifier without instructions, model, lane or
-provider session. Settings are `maxIssues` (default 10, range 1–1,000), `destinations` (repository
-URLs, default source repository), and forge `connections`. Its input is `issues`, its output is
+provider session. Settings are `maxIssues` (default 10, range 1–1,000), `destinations` (repository, Boards/Jira project, or Linear team URLs), and `connections`. Source-bound forge nodes default to the source repository or Azure project. A named resource connection requires explicit destinations. Its input is `issues`, its output is
 `issues: [{url}]`, its signals are empty and its diagnostic type is null. It may execute in loops,
 maps and after delivery, and does not satisfy a required-delivery policy. See
 [Issue nodes](../guides/forge-delivery.md#issue-nodes) for the complete contract.
@@ -463,7 +462,7 @@ The node reads a required discussion `url` and report `body`, plus optional capt
 Its URL and present scope bind directly from required caller input; they cannot change before
 publication. A graph permits one trusted delivery node, and comment publication must follow all
 other executable work and cleanup, outside loops and maps. The confirmed native result appears in `status.metadata.deliveryReceipt`, independently of
-graph-authored terminal output. See [Review an issue or pull request](../guides/review.md).
+graph-authored terminal output. Declare the installation fields and token of a named resource connection to publish independently of the checkout. The receipt then includes `destinationBinding` with the requested URL, provider and canonical base. See [Review an issue or pull request](../guides/review.md).
 
 ## Per-node lanes
 
@@ -658,10 +657,10 @@ reviewer already handle the round records and delivery description.
 `single-worker` has no delivery modes.
 
 The CLI inserts a `git_delivery` binding. PR and merge delivery resolve the default connection for
-the selected GitHub or GitLab repository when the binding has no explicit connection. Git
+the selected forge repository when the binding has no explicit connection. Git
 transport uses the selected [source credentials](../concepts/targets.md#source-and-delivery-credentials).
 `--no-pr-feedback` (requires pull-request or merge delivery) sets `pullRequestFeedback` to `ignore`.
-See [delivery feedback](execution.md#delivery-feedback) for GitHub and GitLab authorization
+See [delivery feedback](execution.md#delivery-feedback) for forge authorization
 rules and lookup failure behavior.
 
 A uniform configuration binds the added agent nodes too. An exact `--runtime-config` must bind

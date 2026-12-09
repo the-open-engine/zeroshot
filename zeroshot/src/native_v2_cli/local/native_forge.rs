@@ -17,10 +17,13 @@ use process::{environment_token, stored_token};
 
 #[path = "native_forge/issue.rs"]
 mod issue;
-pub(crate) use issue::IssueReader;
+pub(crate) use issue::ResourceReader;
 
+const AZURE: &str = crate::source_code_provider::adapters::core::AZURE_DEVOPS_PROVIDER_ID;
 const GITHUB: &str = "source.github";
 const GITLAB: &str = "source.gitlab";
+const FORGEJO: &str =
+    crate::source_code_provider::adapters::contributed::forgejo::FORGEJO_PROVIDER_ID;
 
 pub(crate) fn needs_forge(capabilities: &[crate::source_code_provider::SourceCapability]) -> bool {
     capabilities.iter().any(|capability| {
@@ -171,12 +174,9 @@ fn instance_hostname(base: &str) -> Result<String, NativeV2CliError> {
         .map_or_else(|| host.to_string(), |port| format!("{host}:{port}")))
 }
 
-fn credential_field(forge: &SourceForgeIdentity) -> Option<&'static str> {
-    match forge.provider.as_str() {
-        GITHUB => Some("GH_TOKEN"),
-        GITLAB => Some("GITLAB_TOKEN"),
-        _ => None,
-    }
+fn credential_field(provider: &str) -> Result<Option<&'static str>, NativeV2CliError> {
+    crate::source_code_provider::adapters::core::forge_credential_field(provider)
+        .map_err(|err| local_message(err.to_string()))
 }
 
 fn base_url(forge: &SourceForgeIdentity) -> Result<SourceForgeBaseUrl, NativeV2CliError> {
@@ -248,7 +248,7 @@ fn native_values(
     forge: &SourceForgeIdentity,
     token: String,
 ) -> Result<StaticConnectionValues, NativeV2CliError> {
-    let field = credential_field(forge)
+    let field = credential_field(forge.provider.as_str())?
         .ok_or_else(|| local_message("selected forge has no native credential field"))?;
     let field =
         EnvironmentVariableName::new(field).map_err(|error| local_message(error.to_string()))?;
@@ -260,15 +260,38 @@ pub(super) async fn token_for(
     forge: &SourceForgeIdentity,
     context: NativeContext<'_>,
 ) -> Result<String, NativeV2CliError> {
-    let host = instance_hostname(base_url(forge)?.as_str())?;
-    if let Some(token) = environment_token(forge.provider.as_str(), &host, context.environment)? {
+    let base = base_url(forge)?;
+    let host = if forge.provider.as_str() == AZURE {
+        base.to_string()
+    } else {
+        instance_hostname(base.as_str())?
+    };
+    if let Some(token) =
+        environment_token(forge.provider.as_str(), base.as_str(), context.environment)?
+    {
         return Ok(token);
+    }
+    if forge.provider.as_str() == FORGEJO {
+        return Err(local_message(
+            "Forgejo requires FORGEJO_HOST and FORGEJO_TOKEN for the selected installation",
+        ));
+    }
+    if forge.provider.as_str() == AZURE {
+        if !crate::source_code_provider::adapters::core::azure_devops::urls::is_org(&base) {
+            return Err(local_message(
+                "Azure DevOps Server requires AZURE_DEVOPS_ORG and a PAT scoped to that collection",
+            ));
+        }
+    } else if !url::Url::parse(base.as_str()).is_ok_and(|u| u.path() == "/") {
+        return Err(local_message(
+            "a forge under an installation prefix requires a token scoped to its full base URL",
+        ));
     }
     stored_token(forge.provider.as_str(), &host, context)
         .await?
         .ok_or_else(|| local_message(format!(
             "forge login for {host} is unavailable; sign in with {} or supply its delivery connection",
-            if forge.provider.as_str() == GITLAB { "glab" } else { "gh" },
+            match forge.provider.as_str() { AZURE => "az", GITLAB => "glab", _ => "gh" },
         )))
 }
 
@@ -283,9 +306,19 @@ fn missing_forge_connections(
         .map(|(key, names)| (key, names.into_iter().collect()))
         .collect();
     for binding in submission.runtime.nodes().values() {
+        if !binding
+            .declared_connections()
+            .iter()
+            .any(|(key, _)| missing.contains(key))
+        {
+            continue;
+        }
+        if binding.uses_resource_connection() {
+            continue;
+        }
         let forge = binding_forge(submission, binding)?;
         let Some(forge) = forge else { continue };
-        let Some(field) = credential_field(&forge) else {
+        let Some(field) = credential_field(forge.provider.as_str())? else {
             continue;
         };
         for (key, names) in binding.declared_connections().iter() {

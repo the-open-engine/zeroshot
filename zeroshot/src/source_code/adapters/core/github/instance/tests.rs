@@ -81,7 +81,7 @@ fn ghe_receipt_links_preserve_the_admitted_instance() {
     );
     assert!(
         authority
-            .with_base_url(SourceForgeBaseUrl::new("https://ghe.example/path").assert_value())
+            .with_base_url(SourceForgeBaseUrl::new("https://github.com/path").assert_value())
             .is_err()
     );
 }

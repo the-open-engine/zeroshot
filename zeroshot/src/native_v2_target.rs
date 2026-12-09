@@ -234,6 +234,19 @@ where
             .map_err(|error| self.authority.redact_error(error).into_cli(&target))
     }
 
+    async fn resolve_resource(
+        &self,
+        name: &str,
+        request: openengine_cluster_protocol::ResourceRequest,
+        runtime: &openengine_cluster_protocol::RuntimePlan,
+    ) -> Result<Option<openengine_cluster_protocol::PreparedResource>, NativeV2CliError> {
+        let target = self.target(name)?;
+        self.authority
+            .resolve_resource(&target, request, runtime)
+            .await
+            .map_err(|error| self.authority.redact_error(error).into_cli(&target))
+    }
+
     async fn resolve_review(
         &self,
         name: &str,
@@ -725,7 +738,11 @@ where
         // Uniform plans restore canonical forge connection names. A renamed connection may
         // forward only a token field already authorized for this target, never a new secret.
         use zeroshot_engine::source_code_provider::adapters::core;
-        for provider in [core::GITHUB_PROVIDER_ID, core::GITLAB_PROVIDER_ID] {
+        for provider in [
+            core::GITHUB_PROVIDER_ID,
+            core::GITLAB_PROVIDER_ID,
+            core::AZURE_DEVOPS_PROVIDER_ID,
+        ] {
             let Some((key, field)) =
                 core::forge_connection_requirement(provider).map_err(|_| {
                     cli_target_error(TargetConnectorError::RecoveryAuthorizationMismatch)

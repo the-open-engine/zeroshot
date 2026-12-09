@@ -80,7 +80,9 @@ pub(super) struct ControllerDescriptor {
     pub(super) run_workspaces: bool,
     pub(super) comment_delivery: bool,
     pub(super) issue_delivery: bool,
+    pub(super) resource_delivery: bool,
     pub(super) task_resolution: Option<Url>,
+    pub(super) resource_resolution: Option<Url>,
 }
 
 pub(super) fn build_controller_descriptor(
@@ -148,6 +150,13 @@ pub(super) fn build_controller_descriptor(
         .filter(|routes| routes.kind == openengine_cluster_protocol::TASK_RESOLUTION_KIND)
         .map(|routes| same_origin_path(origin, &routes.resolve))
         .transpose()?;
+    let resource_resolution = wire
+        .extensions
+        .resource_resolution
+        .as_ref()
+        .filter(|routes| routes.kind == openengine_cluster_protocol::RESOURCE_RESOLUTION_KIND)
+        .map(|routes| same_origin_path(origin, &routes.resolve))
+        .transpose()?;
     let run_profiles = build_profiles_descriptor(origin, &wire.extensions)?;
     Ok(ControllerDescriptor {
         run_profiles,
@@ -211,12 +220,20 @@ pub(super) fn build_controller_descriptor(
         git_transport,
         run_workspaces,
         comment_delivery,
+        resource_delivery: wire
+            .extensions
+            .resource_delivery
+            .as_ref()
+            .is_some_and(|marker| {
+                marker.kind == openengine_cluster_protocol::RESOURCE_DELIVERY_KIND
+            }),
         issue_delivery: wire
             .extensions
             .issue_delivery
             .as_ref()
             .is_some_and(|marker| marker.kind == openengine_cluster_protocol::ISSUE_DELIVERY_KIND),
         task_resolution,
+        resource_resolution,
     })
 }
 

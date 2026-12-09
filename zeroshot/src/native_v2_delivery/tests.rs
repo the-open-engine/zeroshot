@@ -1450,6 +1450,7 @@ mod contributed_delivery;
 
 fn source_for_revision(revision: &str) -> Option<ResolvedSource> {
     Some(ResolvedSource {
+        comparison: None,
         remote: None,
         repository: SourceRepositoryId::new("acme/project").assert_value(),
         branch: SourceBranchId::new("main").assert_value(),

@@ -1,26 +1,18 @@
-//! Local issue reads use the same instance binding, native credentials and HTTP adapter as delivery.
+//! Bind native read credentials to the complete installation before invoking its adapter.
 use std::ffi::OsString;
-
 use super::*;
-use crate::issue_tracker::{IssueRef, read::IssueTask};
 use crate::native_v2_cli::RunSourceForge;
-use crate::native_v2_issue_delivery::destination::{Destination, classify, classify_at};
-use crate::source_code_provider::adapters::{
-    core::{forge_identity_for, network::ForgeNetwork},
-    contributed::forgejo::FORGEJO_PROVIDER_ID,
-    issues::{IssueApi, IssueRequest},
-};
+use crate::native_v2_review::resource::{ResourceRequest, ResourceSnapshot};
+use crate::source_code_provider::adapters::{core, contributed::forgejo::FORGEJO_PROVIDER_ID};
 
-pub(crate) struct IssueReader {
+pub(crate) struct ResourceReader {
     forge: SourceForgeIdentity,
-    destination: Destination,
     token: String,
-    api: IssueApi,
+    environment: BTreeMap<String, String>,
 }
-
-impl IssueReader {
+impl ResourceReader {
     pub(crate) async fn new(
-        issue: &IssueRef,
+        url: &str,
         selected: Option<&RunSourceForge>,
         available: &dyn Fn(&str) -> Option<OsString>,
     ) -> Result<Self, NativeV2CliError> {
@@ -31,111 +23,57 @@ impl IssueReader {
             environment: &environment,
             directory: &directory,
         };
-        let forge = match configured(issue, selected, &environment)? {
+        let forge = match configured(url, selected, &environment)? {
             Some(forge) => forge,
             None => {
-                // Only per-host native logins can identify an otherwise unknown GitHub/GitLab host.
-                let repository = issue
-                    .key
-                    .rsplit_once('#')
-                    .ok_or_else(|| local_message("invalid forge issue"))?
-                    .0;
-                let remote = GitRemoteUrl::new(format!("{}/{repository}", issue.site))
+                // A stored per-host login identifies an unknown GitHub or GitLab installation.
+                let (path, _) = url
+                    .rsplit_once('/')
+                    .ok_or_else(|| local_message("invalid resource URL"))?;
+                let (repository, _) = path
+                    .rsplit_once('/')
+                    .ok_or_else(|| local_message("invalid resource URL"))?;
+                let remote = GitRemoteUrl::new(repository.trim_end_matches("/-"))
                     .map_err(|e| local_message(e.to_string()))?;
                 let identified = identify_remote(&remote, context).await?;
-                bind(issue, identified.provider.as_str(), &base_url(&identified)?)?
+                bind(url, identified.provider.as_str(), &base_url(&identified)?)?
             }
         };
-        let destination = classify(&issue.url, &forge).map_err(|e| local_message(e.to_string()))?;
-        // No credential is looked up until the complete host, port and installation path match.
-        let token = if forge.provider.as_str() == FORGEJO_PROVIDER_ID {
-            environment
-                .get("FORGEJO_TOKEN")
-                .filter(|token| !token.is_empty())
-                .cloned()
-                .ok_or_else(|| local_message("FORGEJO_TOKEN is required to read this issue"))?
-        } else {
-            token_for(&forge, context).await?
-        };
-        super::process::checked_token(&token)?;
-        let api = IssueApi::new(&forge, ForgeNetwork::from_snapshot(&environment))
-            .map_err(local_message)?;
+        let token = token_for(&forge, context).await?;
+        process::checked_token(forge.provider.as_str(), &token)?;
         Ok(Self {
             forge,
-            destination,
             token,
-            api,
+            environment,
         })
     }
-
-    /// Private identity passed only to the existing hashed retry-cache namespace.
     pub(crate) fn cache_identity(&self) -> String {
         format!(
             "{}\n{}\n{}",
             self.forge.provider,
-            self.forge
-                .base_url
-                .as_ref()
-                .map_or("", |base| base.as_str()),
+            self.forge.base_url.as_ref().map_or("", |b| b.as_str()),
             self.token
         )
     }
-
-    pub(crate) async fn read(&self) -> Result<IssueTask, NativeV2CliError> {
-        let found = self
-            .api
-            .request(IssueRequest {
-                method: reqwest::Method::GET,
-                path: &self.api.issue_path(&self.destination),
-                body: None,
-                token: &self.token,
-            })
-            .await
-            .map_err(|error| local_message(error.message))?;
-        let (number, url, body) = if self.api.gitlab() {
-            ("iid", "web_url", "description")
-        } else {
-            ("number", "html_url", "body")
-        };
-        let invalid =
-            || local_message("forge issue response changed identity or omitted its title/body");
-        let canonical = found[url]
-            .as_str()
-            .and_then(|url| crate::issue_tracker::parse_issue_url(url).ok())
-            .ok_or_else(invalid)?;
-        let observed = classify(&canonical.url, &self.forge).map_err(|_| invalid())?;
-        let same_repository = if self.forge.provider.as_str() == GITHUB {
-            observed
-                .repository
-                .eq_ignore_ascii_case(&self.destination.repository)
-        } else {
-            observed.repository == self.destination.repository
-        };
-        if found
-            .get("pull_request")
-            .is_some_and(|value| !value.is_null())
-            || found[number].as_u64() != self.destination.issue
-            || observed.issue != self.destination.issue
-            || !same_repository
-        {
-            return Err(invalid());
-        }
-        let title = found["title"].as_str().ok_or_else(invalid)?;
-        let body = match found.get(body) {
-            Some(serde_json::Value::String(body)) => body.as_str(),
-            Some(serde_json::Value::Null) => "",
-            _ => return Err(invalid()),
-        };
-        let text = crate::issue_tracker::read::issue_task(&canonical, title, body)
-            .map_err(|e| local_message(e.to_string()))?;
-        Ok(IssueTask {
-            url: canonical.url,
-            text,
-            warnings: Vec::new(),
-        })
+    pub(crate) async fn read(
+        &self,
+        request: &ResourceRequest,
+    ) -> Result<ResourceSnapshot, NativeV2CliError> {
+        crate::native_v2_review::forge::read(
+            request,
+            self.forge.provider.as_str(),
+            &base_url(&self.forge)?,
+            (
+                &self.token,
+                &crate::native_v2_review::resource::ResourceNetwork::from_snapshot(
+                    &self.environment,
+                ),
+            ),
+        )
+        .await
+        .map_err(local_message)
     }
 }
-
 fn snapshot(
     available: &dyn Fn(&str) -> Option<OsString>,
 ) -> Result<BTreeMap<String, String>, NativeV2CliError> {
@@ -143,6 +81,8 @@ fn snapshot(
         .iter()
         .chain(crate::source_code_provider::adapters::core::network::NETWORK_FIELDS)
         .chain(&[
+            "AZURE_DEVOPS_ORG",
+            "AZURE_DEVOPS_TOKEN",
             "GH_HOST",
             "GITLAB_HOST",
             "FORGEJO_HOST",
@@ -166,31 +106,17 @@ fn snapshot(
 }
 
 fn configured(
-    issue: &IssueRef,
+    url: &str,
     selected: Option<&RunSourceForge>,
     environment: &BTreeMap<String, String>,
 ) -> Result<Option<SourceForgeIdentity>, NativeV2CliError> {
-    let origin = url::Url::parse(&issue.url)
-        .map_err(|_| local_message("invalid forge issue"))?
+    let origin = url::Url::parse(url)
+        .map_err(|_| local_message("invalid forge URL"))?
         .origin();
-    if let Some(selected) = selected
-        && url::Url::parse(selected.base_url.as_str()).is_ok_and(|base| base.origin() == origin)
-        && classify_at(&issue.url, selected.provider.as_str(), &selected.base_url)
-            .is_ok_and(|destination| destination.issue.is_some())
-    {
-        let selector = match selected.provider.as_str() {
-            GITHUB => "GH_HOST",
-            GITLAB => "GITLAB_HOST",
-            _ => "FORGEJO_HOST",
-        };
-        // Source flags cannot rebind a token already assigned to a different issue instance.
-        if environment.get(selector).is_none_or(String::is_empty) {
-            return bind(issue, selected.provider.as_str(), &selected.base_url).map(Some);
-        }
-    }
     let mut matched = None;
     let mut same_origin = false;
     for (selector, provider) in [
+        ("AZURE_DEVOPS_ORG", AZURE),
         ("GH_HOST", GITHUB),
         ("GITLAB_HOST", GITLAB),
         ("FORGEJO_HOST", FORGEJO_PROVIDER_ID),
@@ -214,12 +140,12 @@ fn configured(
             .map_err(|_| local_message(format!("invalid {selector} instance URL")))?;
         if url::Url::parse(base.as_str()).is_ok_and(|base| base.origin() == origin) {
             same_origin = true;
-            let Ok(forge) = bind(issue, provider, &base) else {
+            let Ok(forge) = bind(url, provider, &base) else {
                 continue;
             };
             if matched.replace(forge).is_some() {
                 return Err(local_message(
-                    "multiple forge host selectors match this issue; select one instance",
+                    "multiple forge host selectors match this resource; select one instance",
                 ));
             }
         }
@@ -229,34 +155,47 @@ fn configured(
     }
     if same_origin {
         return Err(local_message(
-            "issue URL does not match the configured forge instance",
+            "resource URL does not match the configured forge instance",
         ));
     }
-    let host = origin.ascii_serialization();
-    let base = SourceForgeBaseUrl::new(host).map_err(|_| local_message("invalid issue origin"))?;
-    let provider = if base.as_str() == "https://gitlab.com" {
-        Some(GITLAB)
-    } else if crate::source_code_provider::adapters::core::github::is_cloud(&base) {
-        Some(GITHUB)
-    } else {
-        None
-    };
-    provider
-        .map(|provider| bind(issue, provider, &base))
-        .transpose()
+    if let Some(selected) = selected
+        && url.starts_with(&format!("{}/", selected.base_url))
+    {
+        return bind(url, selected.provider.as_str(), &selected.base_url).map(Some);
+    }
+    if let Ok(destination) = core::comment_destination(url)
+        && let Some(base) = destination.base_url
+    {
+        let base = SourceForgeBaseUrl::new(base).map_err(|e| local_message(e.to_string()))?;
+        return bind(url, destination.provider.id().as_str(), &base).map(Some);
+    }
+    Ok(None)
 }
 
 fn bind(
-    issue: &IssueRef,
+    url: &str,
     provider: &str,
     base: &SourceForgeBaseUrl,
 ) -> Result<SourceForgeIdentity, NativeV2CliError> {
-    let destination = classify_at(&issue.url, provider, base)
-        .map_err(|_| local_message("issue URL does not match the configured forge instance"))?;
-    if destination.issue.is_none() {
-        return Err(local_message("expected a forge issue URL"));
-    }
-    let remote =
-        GitRemoteUrl::new(destination.repository_url).map_err(|e| local_message(e.to_string()))?;
-    forge_identity_for(&remote, provider, base).map_err(|e| local_message(e.to_string()))
+    let repository = if let Ok(destination) =
+        crate::native_v2_issue_delivery::destination::classify_at(url, provider, base)
+        && destination.issue.is_some()
+    {
+        destination.repository
+    } else {
+        core::discussion_at(url, provider, base)
+            .map_err(|e| local_message(e.to_string()))?
+            .repository
+    };
+    Ok(SourceForgeIdentity {
+        provider: openengine_cluster_protocol::SourceForgeProviderId::new(provider)
+            .map_err(|e| local_message(e.to_string()))?,
+        repository: openengine_cluster_protocol::SourceRepositoryId::new(repository)
+            .map_err(|e| local_message(e.to_string()))?,
+        base_url: Some(base.clone()),
+    })
 }
+
+#[cfg(test)]
+#[path = "issue_tests.rs"]
+mod tests;

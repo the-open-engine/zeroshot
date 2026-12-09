@@ -67,14 +67,16 @@ async fn direct_resume_runtime_accepts_forge_default_names_without_expanding_sec
     let target = direct_target("http://127.0.0.1:8080");
     registry.insert(target.clone()).assert_value();
     let run_id = run_request().run_id;
-    let original =
-        serde_json::from_value(serde_json::json!({"custom-forge":["GITLAB_TOKEN"]})).assert_value();
+    let original = serde_json::from_value(
+        serde_json::json!({"custom-forge":["GITLAB_TOKEN"],"custom-azure":["AZURE_DEVOPS_TOKEN"]}),
+    )
+    .assert_value();
     registry
         .record_recovery_authorization(&target.id, &run_id, &original)
         .assert_value();
     let dialer = FakeDialer::default();
     let expected: RunConnectionRequirements = serde_json::from_value(serde_json::json!({
-        "gitlab":["GITLAB_TOKEN"],"new-provider":["ANTHROPIC_API_KEY"]
+        "gitlab":["GITLAB_TOKEN"],"azure-devops":["AZURE_DEVOPS_TOKEN"],"new-provider":["ANTHROPIC_API_KEY"]
     }))
     .assert_value();
     *dialer.resume_requirements.lock().assert_value() = Some(expected.clone());

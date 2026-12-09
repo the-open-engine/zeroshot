@@ -220,8 +220,8 @@ core adapters only. Check [harness support](../project/harness-adapters.md) befo
 
 ## Source and delivery credentials
 
-Local Git operations can reuse your Git authentication. PR and merge delivery support GitHub and
-GitLab; other Git hosts support checkout and push. See [forge setup](../guides/forge-delivery.md).
+Local Git operations can reuse your Git authentication. GitHub, GitLab, Azure DevOps and Forgejo
+support PR or merge request delivery. Other Git hosts support checkout and push. [Forge setup](../guides/forge-delivery.md)
 
 In-place local delivery commits on the checked-out branch and pushes to the remote branch with the
 same name, including any existing unpushed commits. `--pr` and `--ship` target a different upstream

@@ -96,6 +96,7 @@ fn agent_binding() -> NodeRuntimeBinding {
 
 pub(super) fn resolved_source() -> ResolvedSource {
     ResolvedSource {
+        comparison: None,
         repository: SourceRepositoryId::new("acme/project").assert_value(),
         branch: SourceBranchId::new("main").assert_value(),
         revision: SourceRevisionId::new("a".repeat(40)).assert_value(),

@@ -201,6 +201,7 @@ pub(super) async fn admitted(kind: RuntimePlanKind) -> AdmittedRun {
             initial_input: json!({}),
             runtime: runtime(kind),
             source: Some(ResolvedSource {
+                comparison: None,
                 remote: None,
 
                 repository: SourceRepositoryId::new("acme/project").assert_value_with("repository"),

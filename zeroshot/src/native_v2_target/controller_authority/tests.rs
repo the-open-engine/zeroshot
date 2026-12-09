@@ -267,3 +267,20 @@ fn issue_urls_require_their_exact_discovery_marker() {
     assert!(require_request_capabilities(&descriptor(changed), required).is_err());
     require_request_capabilities(&without_marker(), RequestCapabilities::default()).assert_value();
 }
+
+#[test]
+fn older_issue_targets_refuse_destination_connections_before_submission() {
+    let old = TargetDiscoveryDocument::direct(TargetAuthentication::None).with_issue_delivery();
+    let runtime = runtime(
+        json!({"kind":"issue_delivery", "connections":{"board":["RESOURCE_PROVIDER","RESOURCE_BASE_URL","GITLAB_TOKEN"]}}),
+    );
+    let error = require_runtime_capabilities(&descriptor(old.clone()), &runtime).assert_error();
+    assert!(
+        error
+            .to_string()
+            .contains(openengine_cluster_protocol::RESOURCE_DELIVERY_KIND),
+        "{error}"
+    );
+    require_runtime_capabilities(&descriptor(old.with_resource_delivery()), &runtime)
+        .assert_value();
+}

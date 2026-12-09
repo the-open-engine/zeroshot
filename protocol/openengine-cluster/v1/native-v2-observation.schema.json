@@ -1483,6 +1483,17 @@
           "minLength": 1,
           "type": "string"
         },
+        "comparison": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SourceComparison"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "remote": {
           "anyOf": [
             {
@@ -3097,6 +3108,37 @@
       },
       "required": [
         "placement"
+      ],
+      "type": "object"
+    },
+    "SourceComparison": {
+      "additionalProperties": false,
+      "description": "The admitted source supplies the base repository and branch and the exact head commit.\nThese extra facts identify the comparison to materialize from that repository.",
+      "properties": {
+        "baseRevision": {
+          "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$",
+          "type": "string"
+        },
+        "headBranch": {
+          "maxLength": 255,
+          "minLength": 1,
+          "type": "string"
+        },
+        "headRepository": {
+          "maxLength": 255,
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$",
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "url",
+        "baseRevision",
+        "headRepository",
+        "headBranch"
       ],
       "type": "object"
     },

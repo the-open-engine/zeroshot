@@ -1,4 +1,5 @@
 use super::*;
+use super::store::IssuePublication;
 use crate::source_code_provider::adapters::core::http_fixture::Json;
 use openengine_cluster_protocol::{
     NodeName, WorkerRef, SourceForgeProviderId, SourceRepositoryId, SourceForgeBaseUrl,
@@ -22,19 +23,33 @@ fn binding() -> NodeRuntimeBinding {
 }
 #[derive(Default)]
 struct Store {
-    values: StdMutex<BTreeMap<String, String>>,
+    values: StdMutex<BTreeMap<String, IssuePublication>>,
     fail: AtomicBool,
 }
 #[async_trait]
 impl IssuePublicationStore for Store {
-    async fn lookup(&self, key: &str) -> Result<Option<String>, String> {
+    async fn load(&self, key: &str) -> Result<Option<IssuePublication>, String> {
         Ok(self.values.lock().unwrap().get(key).cloned())
     }
-    async fn record(&self, key: &str, url: &str) -> Result<(), String> {
-        if self.fail.swap(false, Ordering::SeqCst) {
-            return Err("interrupted before recording".into());
+    async fn compare_and_set(
+        &self,
+        key: &str,
+        expected: Option<&IssuePublication>,
+        next: Option<&IssuePublication>,
+    ) -> Result<(), String> {
+        let mut records = self.values.lock().unwrap();
+        if records.get(key) != expected {
+            return Err("concurrent publication".into());
         }
-        self.values.lock().unwrap().insert(key.into(), url.into());
+        if matches!(next, Some(IssuePublication::Confirmed(_)))
+            && self.fail.swap(false, Ordering::SeqCst)
+        {
+            return Err("interrupted before confirmation".into());
+        }
+        match next {
+            Some(record) => records.insert(key.into(), record.clone()),
+            None => records.remove(key),
+        };
         Ok(())
     }
 }
@@ -42,10 +57,11 @@ fn adapter(provider: &str, store: Arc<dyn IssuePublicationStore>) -> IssueDelive
     let forge = forge(provider);
     let api = IssueApi::new(&forge, ForgeNetwork::default()).unwrap();
     IssueDeliveryAdapter {
+        lineage: openengine_cluster_protocol::RunId::new("test-run"),
         forge,
         api,
         store,
-        serial: Mutex::new(None),
+        serial: Arc::new(Mutex::new(None)),
     }
 }
 async fn serve_supported(
@@ -61,14 +77,20 @@ async fn serve_supported(
     http_fixture::serve(listener, move |request| {
         if request.method == Method::GET && request.uri.path().ends_with(path) {
             Json(version.clone()).into_response()
+        } else if request.method == Method::GET
+            && provider != "source.gitlab"
+            && let Some((_, number)) = request.uri.path().rsplit_once("/issues/")
+            && let Ok(number) = number.parse::<u64>()
+        {
+            Json(json!({"number":number, "labels":[{"name":"bug"}]})).into_response()
         } else {
             handler(request)
         }
     })
     .await;
 }
-#[test]
-fn every_local_refusal_preflights_the_complete_list() {
+#[tokio::test]
+async fn every_local_refusal_preflights_the_complete_list() {
     let adapter = adapter("source.github", Arc::new(Store::default()));
     let good = json!({"url":REPO,"title":"new"});
     let bad = vec![
@@ -76,8 +98,6 @@ fn every_local_refusal_preflights_the_complete_list() {
         json!({"url":REPO}),
         json!({"url":REPO,"title":"x","removeLabels":[]}),
         json!({"url":REPO,"title":"x","close":false}),
-        json!({"url":format!("{REPO}/issues/1"),"title":"edit"}),
-        json!({"url":format!("{REPO}/issues/1"),"body":"edit"}),
         json!({"url":format!("{REPO}/issues/1"),"labels":["same"],"removeLabels":["same"]}),
         json!({"url":format!("{REPO}/issues/1"),"extra":1}),
         json!({"url":format!("{REPO}/pull/1")}),
@@ -89,26 +109,30 @@ fn every_local_refusal_preflights_the_complete_list() {
     ];
     for bad in bad {
         let error = adapter
-            .prepare(&json!({"issues":[good,bad]}), &binding())
+            .prepare(&json!({"issues":[good,bad]}), &binding(), None)
+            .await
             .unwrap_err();
         assert!(error.to_string().contains("entry 2"), "{error}");
     }
     assert!(
         adapter
-            .prepare(&json!({"issues":[]}), &binding())
+            .prepare(&json!({"issues":[]}), &binding(), None)
+            .await
             .unwrap()
             .is_empty()
     );
     let nulls = json!({"url":format!("{REPO}/issues/1"),"title":null,"body":null,"labels":null,"removeLabels":null,"comments":null,"close":null});
     assert!(
         adapter
-            .prepare(&json!({"issues":[nulls]}), &binding())
+            .prepare(&json!({"issues":[nulls]}), &binding(), None)
+            .await
             .is_ok()
     );
     let new = json!({"url":REPO,"title":"x".repeat(100_000),"body":"b".repeat(100_000),"labels":vec!["x";100],"comments":vec!["long text";100]});
     assert!(
         adapter
-            .prepare(&json!({"issues":[new]}), &binding())
+            .prepare(&json!({"issues":[new]}), &binding(), None)
+            .await
             .is_ok()
     );
     let items = vec![json!({"url":format!("{REPO}/issues/1")}); 1000];
@@ -116,14 +140,16 @@ fn every_local_refusal_preflights_the_complete_list() {
         serde_json::from_value(json!({"kind":"issue_delivery","maxIssues":1000})).unwrap();
     assert_eq!(
         adapter
-            .prepare(&json!({"issues":items}), &max)
+            .prepare(&json!({"issues":items}), &max, None)
+            .await
             .unwrap()
             .len(),
         1000
     );
     assert!(
         adapter
-            .prepare(&json!({"issues":vec![good;11]}), &binding())
+            .prepare(&json!({"issues":vec![good;11]}), &binding(), None)
+            .await
             .is_err()
     );
     for n in [0, 1001] {
@@ -197,8 +223,8 @@ fn url_grammar_is_bound_to_the_exact_source_instance() {
         "group/sub/project"
     );
 }
-#[test]
-fn gitlab_repository_names_are_not_issue_or_merge_request_routes() {
+#[tokio::test]
+async fn gitlab_repository_names_are_not_issue_or_merge_request_routes() {
     let mut adapter = adapter("source.gitlab", Arc::new(Store::default()));
     for repository in [
         "acme/issues",
@@ -232,7 +258,9 @@ fn gitlab_repository_names_are_not_issue_or_merge_request_routes() {
                 .prepare(
                     &json!({"issues":[{"url":url,"title":"new"},{"url":issue}]}),
                     &binding,
+                    None,
                 )
+                .await
                 .unwrap();
         }
         for route in [
@@ -373,7 +401,7 @@ async fn all_forges_create_comment_update_remove_and_close_in_order() {
         } else {
             format!("{REPO}/issues/2")
         };
-        let result=run(&fixture.adapter,json!({"issues":[{"url":REPO,"title":"new","body":"/close","labels":["bug"],"comments":["first","/assign"]},{"url":issue,"labels":["bug"],"removeLabels":["old","absent"],"comments":["last"],"close":true}]})).await.unwrap();
+        let result=run(&fixture.adapter,json!({"issues":[{"url":REPO,"title":"new","body":"/close","labels":["bug"],"comments":["first","/assign"]},{"url":issue,"title":"edited title","body":"/assign","labels":["bug"],"removeLabels":["old","absent"],"comments":["last"],"close":true}]})).await.unwrap();
         let WorkerOutcome::Verifier { output, .. } = result else {
             panic!()
         };
@@ -447,24 +475,36 @@ async fn all_forges_create_comment_update_remove_and_close_in_order() {
             .collect();
         let expected = match provider {
             "source.gitlab" => vec![
+                (
+                    "PUT",
+                    "",
+                    json!({"title":"edited title","description":"\\/assign"}),
+                ),
                 ("PUT", "", json!({"add_labels":"bug"})),
                 ("PUT", "", json!({"remove_labels":"old,absent"})),
                 ("POST", "/notes", json!({"body":"last"})),
                 ("PUT", "", json!({"state_event":"close"})),
             ],
             "source.forgejo" => vec![
+                (
+                    "PATCH",
+                    "",
+                    json!({"title":"edited title","body":"/assign"}),
+                ),
                 ("POST", "/labels", json!({"labels":[41]})),
                 ("DELETE", "/labels/42", Value::Null),
-                ("GET", "", Value::Null),
                 ("POST", "/comments", json!({"body":"last"})),
                 ("PATCH", "", json!({"state":"closed"})),
             ],
             _ => vec![
+                (
+                    "PATCH",
+                    "",
+                    json!({"title":"edited title","body":"/assign"}),
+                ),
                 ("POST", "/labels", json!({"labels":["bug"]})),
                 ("DELETE", "/labels/old", Value::Null),
-                ("GET", "", Value::Null),
                 ("DELETE", "/labels/absent", Value::Null),
-                ("GET", "", Value::Null),
                 ("POST", "/comments", json!({"body":"last"})),
                 ("PATCH", "", json!({"state":"closed"})),
             ],
@@ -499,24 +539,30 @@ async fn repeats_extra_comments_and_parallel_invocations_do_not_duplicate_confir
     assert_eq!(calls.len(), 4);
 }
 #[tokio::test]
-async fn unrecorded_create_is_sent_again_and_local_records_survive_reopening() {
+async fn unconfirmed_create_is_not_resent_and_local_records_survive_reopening() {
     let store = Arc::new(Store::default());
     store.fail.store(true, Ordering::SeqCst);
     let fixture = fixture("source.gitlab", store).await;
     let input = json!({"issues":[{"url":REPO,"title":"retry"}]});
     assert!(run(&fixture.adapter, input.clone()).await.is_err());
-    assert!(run(&fixture.adapter, input).await.is_ok());
-    assert_eq!(fixture.calls.lock().unwrap().len(), 2);
+    assert!(run(&fixture.adapter, input).await.is_err());
+    assert_eq!(fixture.calls.lock().unwrap().len(), 1);
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("records");
     let key = digest(&json!("key"));
     LocalIssuePublicationStore::new(root.clone())
-        .record(&key, "https://forge.example/prefix/acme/project/issues/1")
+        .compare_and_set(
+            &key,
+            None,
+            Some(&IssuePublication::Confirmed(
+                "https://forge.example/prefix/acme/project/issues/1".into(),
+            )),
+        )
         .await
         .unwrap();
     assert!(
         LocalIssuePublicationStore::new(root)
-            .lookup(&key)
+            .load(&key)
             .await
             .unwrap()
             .is_some()
@@ -548,6 +594,11 @@ async fn entry_errors_continue_but_unusable_forges_stop_and_resume_unrecorded_wo
                 if stopped { 1 } else { 2 }
             );
             fixture.status.store(0, Ordering::SeqCst);
+            if status == 500 {
+                assert!(run(&fixture.adapter, input).await.is_err());
+                assert_eq!(fixture.calls.lock().unwrap().len(), 1);
+                continue;
+            }
             run(&fixture.adapter, input).await.unwrap();
             assert_eq!(
                 fixture
@@ -599,15 +650,20 @@ async fn invalid_later_entries_and_empty_input_never_contact_the_forge() {
 }
 
 #[tokio::test]
-async fn unrecorded_comment_is_resent_without_an_attempted_state() {
+async fn failed_comment_confirmation_keeps_the_reservation_and_refuses_a_duplicate_post() {
     let store = Arc::new(Store::default());
     store.fail.store(true, Ordering::SeqCst);
     let fixture = fixture("source.gitlab", store).await;
     let input = json!({"issues":[{"url":format!("{REPO}/-/issues/1"),"comments":["resend"]}]});
     assert!(run(&fixture.adapter, input.clone()).await.is_err());
-    run(&fixture.adapter, input.clone()).await.unwrap();
-    run(&fixture.adapter, input).await.unwrap();
-    assert_eq!(fixture.calls.lock().unwrap().len(), 2);
+    assert!(
+        run(&fixture.adapter, input)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("unconfirmed")
+    );
+    assert_eq!(fixture.calls.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -621,15 +677,20 @@ async fn parallel_lists_hold_the_serial_lane_through_durable_confirmation() {
     }
     #[async_trait]
     impl IssuePublicationStore for PausedStore {
-        async fn lookup(&self, key: &str) -> Result<Option<String>, String> {
-            self.store.lookup(key).await
+        async fn load(&self, key: &str) -> Result<Option<IssuePublication>, String> {
+            self.store.load(key).await
         }
-        async fn record(&self, key: &str, url: &str) -> Result<(), String> {
-            if !self.first.swap(true, Ordering::SeqCst) {
+        async fn compare_and_set(
+            &self,
+            key: &str,
+            expected: Option<&IssuePublication>,
+            next: Option<&IssuePublication>,
+        ) -> Result<(), String> {
+            if expected.is_some() && !self.first.swap(true, Ordering::SeqCst) {
                 self.entered.notify_one();
                 self.release.notified().await;
             }
-            self.store.record(key, url).await
+            self.store.compare_and_set(key, expected, next).await
         }
     }
     let store = Arc::new(PausedStore::default());
@@ -830,9 +891,8 @@ async fn network_failure_stops_the_list_and_a_later_execution_finishes_it() {
     assert!(error.contains("forge network failure") && error.contains("stopped the list"));
     assert_eq!(count.load(Ordering::SeqCst), 1);
     unavailable.store(false, Ordering::SeqCst);
-    run(&adapter, input.clone()).await.unwrap();
-    run(&adapter, input).await.unwrap();
-    assert_eq!(count.load(Ordering::SeqCst), 3);
+    assert!(run(&adapter, input).await.is_err());
+    assert_eq!(count.load(Ordering::SeqCst), 1);
     task.abort();
 }
 
@@ -843,7 +903,9 @@ async fn retained_records_cannot_redirect_writes_outside_the_entry_destination()
     let input = json!({"issues":[{"url":REPO,"title":"original","comments":["original"]}]});
     run(&fixture.adapter, input.clone()).await.unwrap();
     for value in store.values.lock().unwrap().values_mut() {
-        *value = value.replace("acme/project", "acme/other");
+        if let IssuePublication::Confirmed(url) = value {
+            *url = url.replace("acme/project", "acme/other");
+        }
     }
     let error = run(&fixture.adapter, input).await.unwrap_err().to_string();
     assert!(error.contains("does not match its destination"));
@@ -889,6 +951,9 @@ async fn cancellation_interrupts_a_stalled_forgejo_label_read_before_filing() {
     server.abort();
 }
 
+mod azure;
 mod boundaries;
 mod failures;
+mod numbered;
+mod trackers;
 mod versions;

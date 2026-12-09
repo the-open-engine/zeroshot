@@ -310,11 +310,35 @@ impl NativeV2TargetServer {
             TARGET_PRIVATE_BOOTSTRAP_PATH => self.handle_private_bootstrap(request).await,
             history::DEFINITION_PATH | history::PAGE_PATH => self.handle_history(request).await,
             RUN_PATH => self.handle_run(request).await,
+            openengine_cluster_protocol::TARGET_RESOURCE_RESOLUTION_PATH => {
+                self.handle_resource_resolution(request).await
+            }
             openengine_cluster_protocol::TARGET_TASK_RESOLUTION_PATH => {
                 self.handle_task_resolution(request).await
             }
             SESSION_PATH => self.handle_session(request).await,
             _ => not_found_response(),
+        }
+    }
+
+    async fn handle_resource_resolution(&self, request: HttpRequest) -> HttpResponse {
+        if !self
+            .target
+            .factory
+            .supports_resource_resolution(self.access.authentication())
+        {
+            return not_found_response();
+        }
+        let identity = match self.authenticate_control(&request.head).await {
+            Ok(identity) => identity,
+            Err(error) => return authority_error_response(error),
+        };
+        let Ok(input) = openengine_cluster_protocol::bounded_json_from_slice(&request.body) else {
+            return invalid_request_response("resource resolution request is malformed");
+        };
+        match self.target.factory.resolve_resource(&identity, input).await {
+            Ok(resource) => HttpResponse::private_json(200, &resource),
+            Err(error) => authority_error_response(error),
         }
     }
 
@@ -522,6 +546,9 @@ impl NativeV2TargetServer {
         if self.target.supports_git_transport() {
             document = document.with_git_transport();
         }
+        if self.target.factory.supports_resource_delivery() {
+            document = document.with_resource_delivery();
+        }
         if self.target.supports_issue_delivery() {
             document = document.with_issue_delivery();
         }
@@ -534,6 +561,14 @@ impl NativeV2TargetServer {
         {
             document = document.with_task_resolution();
         }
+        if self
+            .target
+            .factory
+            .supports_resource_resolution(self.access.authentication())
+        {
+            document = document.with_resource_resolution();
+        }
+
         if self.workspace_recovery() {
             document = document.with_workspace_recovery().with_resume_runtime();
         }

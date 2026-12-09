@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use crate::native_v2_contract::ResolvedSource;
 use crate::source_code_provider::{
     CanonicalRepository, SourceCapability, SourceCodeProvider, SourceContractError,
-    SourceDeliveryAuthority, SourceFailureMessage, SourceGitCheckout,
+    SourceDeliveryAuthority, SourceCommentAuthority, SourceFailureMessage, SourceGitCheckout,
     SourceIdentifyRepositoryRequest, SourceInspectRepositoryRequest,
     SourceMaterializationDestination, SourceMaterializationReceipt, SourceMaterializeRequest,
     SourceOperationInspection, SourceOperationReceipt, SourceOperationRequest,
@@ -24,12 +24,14 @@ pub(super) struct ForgejoSourceProvider {
     descriptor: SourceProviderDescriptor,
     source: Option<ResolvedSource>,
     authority: Option<Arc<dyn SourceDeliveryAuthority>>,
+    comments: Option<Arc<dyn SourceCommentAuthority>>,
 }
 
 impl ForgejoSourceProvider {
     pub(super) fn new(source: Option<&ResolvedSource>) -> Result<Self, SourceContractError> {
         let capabilities = [
             SourceCapability::Read,
+            SourceCapability::Comment,
             SourceCapability::Push,
             SourceCapability::PullRequest,
             SourceCapability::Checks,
@@ -44,19 +46,11 @@ impl ForgejoSourceProvider {
                 SourceProfileDescriptor::new(capabilities, Default::default())?,
             )]),
         )?;
-        let stored = source
-            .filter(|source| {
-                source
-                    .remote
-                    .as_ref()
-                    .and_then(|remote| remote.forge.as_ref())
-                    .is_some_and(|forge| forge.provider.as_str() == FORGEJO_PROVIDER_ID)
-            })
-            .cloned();
         Ok(Self {
             descriptor,
-            source: stored,
+            source: source.cloned(),
             authority: None,
+            comments: None,
         })
     }
 
@@ -65,8 +59,10 @@ impl ForgejoSourceProvider {
     pub(super) fn with_authority(
         mut self,
         authority: Option<Arc<dyn SourceDeliveryAuthority>>,
+        comments: Option<Arc<dyn SourceCommentAuthority>>,
     ) -> Self {
         self.authority = authority;
+        self.comments = comments;
         self
     }
 }
@@ -95,6 +91,45 @@ impl SourceCodeProvider for ForgejoSourceProvider {
         SourceRepositoryId::new(repository).ok()
     }
 
+    fn comment_destination_at(
+        &self,
+        raw: &str,
+        base: &str,
+    ) -> Option<crate::source_code_provider::SourceCommentDestination> {
+        use crate::source_code_provider::{SourceCommentDestination, SourceDiscussionKind};
+        let url = instance::public_discussion_url(raw)?;
+        let path = url.as_str().strip_prefix(base)?.strip_prefix('/')?;
+        let parts: Vec<_> = path.split('/').collect();
+        let [owner, repo, kind, number] = parts.as_slice() else {
+            return None;
+        };
+        let kind = match *kind {
+            "pulls" => SourceDiscussionKind::PullRequest,
+            "issues" => SourceDiscussionKind::Issue,
+            _ => return None,
+        };
+        let repository = self.repository_from_remote_at(&format!("{base}/{owner}/{repo}"), base)?;
+        crate::source_code_provider::adapters::core::positive_id(number)?;
+        Some(SourceCommentDestination {
+            provider: self.descriptor.provider().clone(),
+            base_url: Some(base.into()),
+            repository: repository.to_string(),
+            discussion_id: number.to_string(),
+            kind,
+            url: raw.into(),
+        })
+    }
+    fn comment_authority(&self) -> Option<Arc<dyn SourceCommentAuthority>> {
+        self.comments.clone()
+    }
+    fn valid_comment_permalink(
+        &self,
+        destination: &crate::source_code_provider::SourceCommentDestination,
+        id: &str,
+        url: &str,
+    ) -> bool {
+        super::comments::valid_permalink(destination, id, url)
+    }
     fn default_forge_connection(&self) -> Option<(&'static str, &'static str)> {
         Some((FORGEJO_CONNECTION, FORGEJO_TOKEN_FIELD))
     }

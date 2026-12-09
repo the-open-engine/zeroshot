@@ -76,6 +76,7 @@ pub(crate) use profiles::{profile_revision, ProfileSaveConflict};
 mod profile_contract;
 pub use profile_contract::*;
 
+pub(crate) mod snapshot;
 mod support;
 use support::{absolute_user_path, nonempty_environment};
 pub(crate) use support::default_local_state_root;
@@ -196,7 +197,11 @@ pub struct RunSourceForge {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RunInput {
     File(PathBuf),
-    TaskFrom(String),
+    TaskFrom {
+        url: String,
+        input: Option<PathBuf>,
+        connection: Option<ConnectionKey>,
+    },
 }
 
 impl From<PathBuf> for RunInput {
@@ -817,6 +822,15 @@ pub trait NativeV2CliBackend: Send + Sync {
         _github_token: Option<&str>,
     ) -> Result<Option<String>, NativeV2CliError> {
         Ok(target.is_none().then(|| "local".to_owned()))
+    }
+
+    async fn resolve_resource(
+        &self,
+        _target: Option<&str>,
+        _request: openengine_cluster_protocol::ResourceRequest,
+        _runtime: &openengine_cluster_protocol::RuntimePlan,
+    ) -> Result<Option<openengine_cluster_protocol::PreparedResource>, NativeV2CliError> {
+        Ok(None)
     }
 
     async fn resolve_review(

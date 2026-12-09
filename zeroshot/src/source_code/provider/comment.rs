@@ -31,6 +31,8 @@ pub struct SourceComment {
     pub discussion_url: String,
     /// Provider-stable actor identity, not a display name.
     pub author: String,
+    /// Native creation time when the provider supplied it.
+    pub created_at: Option<String>,
     pub body: String,
 }
 
@@ -91,6 +93,15 @@ pub trait SourceCommentAuthority: Send + Sync {
         id: &str,
         credential: SourceDeliveryCredential<'_>,
     ) -> Result<SourceComment, SourceDeliveryError>;
+
+    /// Verify the addressed resource when the provider shares an issue/PR write endpoint.
+    async fn verify_destination(
+        &self,
+        _destination: &SourceCommentDestination,
+        _credential: SourceDeliveryCredential<'_>,
+    ) -> Result<(), SourceDeliveryError> {
+        Ok(())
+    }
 
     async fn verify_review_scope(
         &self,

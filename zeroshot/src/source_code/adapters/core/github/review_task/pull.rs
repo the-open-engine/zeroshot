@@ -1,7 +1,7 @@
 //! One bounded snapshot of PR source identity and its formal linked requirements.
 use super::*;
 
-const PR_QUERY: &str = r#"query ZeroshotPrReview($owner: String!, $name: String!, $number: Int!) {
+pub(crate) const PR_QUERY: &str = r#"query ZeroshotPrReview($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       number url title body
@@ -80,6 +80,7 @@ fn prepare_pull(pull: Pull, target: &ReviewTarget) -> Result<ResolvedParts, Revi
 
 fn source(pull: &Pull) -> Result<ResolvedSource, ReviewResolveError> {
     Ok(ResolvedSource {
+        comparison: None,
         repository: SourceRepositoryId::new(pull.base_repository.name_with_owner.clone())
             .map_err(|_| ReviewResolveError::Identity)?,
         branch: pull.base_ref_name.clone(),

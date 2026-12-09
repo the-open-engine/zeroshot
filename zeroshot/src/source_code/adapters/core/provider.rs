@@ -2,13 +2,14 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use crate::native_v2_contract::ResolvedSource;
 use crate::source_code_provider::provider::*;
-use super::{GIT_PROVIDER_ID, GITHUB_PROVIDER_ID, GITLAB_PROVIDER_ID};
+use super::{AZURE_DEVOPS_PROVIDER_ID, GIT_PROVIDER_ID, GITHUB_PROVIDER_ID, GITLAB_PROVIDER_ID};
 
 #[derive(Clone, Copy)]
 pub(super) enum ProviderKind {
     Git,
     GitHub,
     GitLab,
+    AzureDevOps,
 }
 impl ProviderKind {
     pub(super) const fn id(self) -> &'static str {
@@ -16,13 +17,16 @@ impl ProviderKind {
             Self::Git => GIT_PROVIDER_ID,
             Self::GitHub => GITHUB_PROVIDER_ID,
             Self::GitLab => GITLAB_PROVIDER_ID,
+            Self::AzureDevOps => AZURE_DEVOPS_PROVIDER_ID,
         }
     }
     fn capabilities(self) -> Vec<SourceCapability> {
         use SourceCapability::*;
         match self {
             Self::Git => vec![Read, Push],
-            Self::GitLab => vec![Read, Comment, Push, PullRequest, Checks, Merge],
+            Self::GitLab | Self::AzureDevOps => {
+                vec![Read, Comment, Push, PullRequest, Checks, Merge]
+            }
             Self::GitHub => vec![
                 Read,
                 Comment,
@@ -97,6 +101,7 @@ impl SourceCodeProvider for CoreSourceProvider {
             ProviderKind::Git => None,
             ProviderKind::GitHub => super::github::comment_destination(url),
             ProviderKind::GitLab => super::gitlab::comment_destination(url),
+            ProviderKind::AzureDevOps => super::azure_devops::urls::discussion(url),
         }
     }
     fn comment_destination_at(&self, url: &str, base: &str) -> Option<SourceCommentDestination> {
@@ -105,6 +110,8 @@ impl SourceCodeProvider for CoreSourceProvider {
             ProviderKind::Git => None,
             ProviderKind::GitHub => super::github::comment_destination_at(url, &base),
             ProviderKind::GitLab => super::gitlab::comment_destination_at(url, &base),
+            ProviderKind::AzureDevOps => super::azure_devops::urls::discussion(url)
+                .filter(|d| d.base_url.as_deref() == Some(base.as_str())),
         }
     }
     fn valid_comment_permalink(
@@ -117,6 +124,9 @@ impl SourceCodeProvider for CoreSourceProvider {
             ProviderKind::Git => false,
             ProviderKind::GitHub => super::github::valid_comment_permalink(destination, id, url),
             ProviderKind::GitLab => super::gitlab::valid_comment_permalink(destination, id, url),
+            ProviderKind::AzureDevOps => {
+                super::azure_devops::comments::valid_comment_permalink(destination, id, url)
+            }
         }
     }
     fn comment_authority(&self) -> Option<Arc<dyn SourceCommentAuthority>> {
@@ -127,6 +137,7 @@ impl SourceCodeProvider for CoreSourceProvider {
             ProviderKind::Git => None,
             ProviderKind::GitHub => Some(("github", "GH_TOKEN")),
             ProviderKind::GitLab => Some(("gitlab", "GITLAB_TOKEN")),
+            ProviderKind::AzureDevOps => Some(("azure-devops", "AZURE_DEVOPS_TOKEN")),
         }
     }
     fn repository_from_remote(&self, remote: &str) -> Option<SourceRepositoryId> {
@@ -135,6 +146,10 @@ impl SourceCodeProvider for CoreSourceProvider {
             ProviderKind::GitHub => {
                 return super::github_repository_reference(remote)
                     .and_then(|repository| SourceRepositoryId::new(repository).ok());
+            }
+            ProviderKind::AzureDevOps => {
+                return super::azure_devops::urls::repo_reference(remote)
+                    .and_then(|(_, repo)| SourceRepositoryId::new(repo).ok());
             }
             ProviderKind::GitLab => "https://gitlab.com",
         };
@@ -146,6 +161,9 @@ impl SourceCodeProvider for CoreSourceProvider {
             ProviderKind::Git => None,
             ProviderKind::GitHub => super::github_repository_reference_at(remote, &base),
             ProviderKind::GitLab => super::gitlab::repository_reference(remote, &base),
+            ProviderKind::AzureDevOps => super::azure_devops::urls::repo_reference(remote)
+                .filter(|(org, _)| org == &base)
+                .map(|(_, repo)| repo),
         }?;
         SourceRepositoryId::new(repository).ok()
     }
@@ -159,7 +177,7 @@ impl SourceCodeProvider for CoreSourceProvider {
         let source = self.source.as_ref().ok_or_else(unavailable)?;
         let repository = match self.kind {
             ProviderKind::Git => source.repository.as_str(),
-            ProviderKind::GitHub | ProviderKind::GitLab => source
+            ProviderKind::GitHub | ProviderKind::GitLab | ProviderKind::AzureDevOps => source
                 .remote
                 .as_ref()
                 .and_then(|r| r.forge.as_ref())

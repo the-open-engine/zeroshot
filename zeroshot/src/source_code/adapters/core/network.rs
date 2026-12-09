@@ -20,8 +20,10 @@ pub(crate) const NETWORK_FIELDS: &[&str] = &[
 ];
 
 #[derive(Clone, Default)]
-pub(crate) struct ForgeNetwork {
+/// Host-owned HTTP proxy, TLS roots and DNS policy for forge and tracker clients.
+pub struct ForgeNetwork {
     values: BTreeMap<String, String>,
+    resolver: Option<std::sync::Arc<dyn reqwest::dns::Resolve>>,
 }
 
 impl std::fmt::Debug for ForgeNetwork {
@@ -31,7 +33,8 @@ impl std::fmt::Debug for ForgeNetwork {
 }
 
 impl ForgeNetwork {
-    pub(crate) fn from_snapshot(snapshot: &BTreeMap<String, String>) -> Self {
+    /// Capture only the supported network settings from a trusted host environment.
+    pub fn from_snapshot(snapshot: &BTreeMap<String, String>) -> Self {
         let native = LocalHarnessEnvironment::new(snapshot.clone());
         let values = NETWORK_FIELDS
             .iter()
@@ -42,7 +45,20 @@ impl ForgeNetwork {
                     .map(|value| ((*name).to_owned(), value.clone()))
             })
             .collect();
-        Self { values }
+        Self {
+            values,
+            resolver: None,
+        }
+    }
+
+    /// Use the host's DNS policy for all direct HTTP requests, including related API hosts.
+    /// Hosts must authorize literal IP endpoints separately and trust any configured proxy.
+    pub fn with_dns_resolver(
+        mut self,
+        resolver: std::sync::Arc<dyn reqwest::dns::Resolve>,
+    ) -> Self {
+        self.resolver = Some(resolver);
+        self
     }
 
     /// Anchor CA overrides once in the caller snapshot, before selecting or creating a workspace.
@@ -76,6 +92,9 @@ impl ForgeNetwork {
     ) -> Result<ClientBuilder, SourceDeliveryError> {
         // Never consult the detached controller's proxy environment or OS proxy configuration.
         builder = builder.no_proxy();
+        if let Some(resolver) = &self.resolver {
+            builder = builder.dns_resolver2(resolver.clone());
+        }
         let bypass = self
             .value("NO_PROXY", "no_proxy")
             .and_then(NoProxy::from_string);

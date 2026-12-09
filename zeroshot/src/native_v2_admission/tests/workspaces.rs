@@ -93,7 +93,7 @@ async fn nested_saved_profile_delivery_is_rejected_after_expansion_without_sourc
     assert!(
         error
             .to_string()
-            .contains("workspace mode does not support delivery"),
+            .contains("Git delivery requires a repository workspace"),
         "{error}"
     );
 }

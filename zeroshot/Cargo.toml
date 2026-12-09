@@ -48,6 +48,7 @@ keyring = { workspace = true, features = [
 openengine-cluster-protocol.workspace = true
 openengine_cluster_client.workspace = true
 openengine-cluster-server.workspace = true
+percent-encoding = "2.3"
 rusqlite.workspace = true
 self-replace.workspace = true
 reqwest = { workspace = true, features = ["socks"] }

@@ -113,7 +113,25 @@ pub trait TargetControllerFactory: Send + Sync {
         false
     }
 
+    fn supports_resource_delivery(&self) -> bool {
+        false
+    }
+
     /// A hosted resolver selects credentials from its own authenticated owner scope.
+    fn supports_resource_resolution(&self, _authentication: TargetAuthentication) -> bool {
+        false
+    }
+
+    async fn resolve_resource(
+        &self,
+        _identity: &openengine_cluster_server::identity::ConnectionIdentity,
+        _request: openengine_cluster_protocol::ResourceRequest,
+    ) -> Result<openengine_cluster_protocol::PreparedResource, TargetAuthorityError> {
+        Err(TargetAuthorityError::unavailable(
+            "resource resolution is unsupported",
+        ))
+    }
+
     fn supports_task_resolution(&self, _authentication: TargetAuthentication) -> bool {
         false
     }
@@ -334,6 +352,18 @@ impl NativeV2TargetAuthority {
         {
             return Err(TargetAuthorityError::invalid(
                 "this target does not support disabling workspace checkpoints",
+            ));
+        }
+        if !self.factory.supports_resource_delivery()
+            && request
+                .submission
+                .runtime
+                .nodes()
+                .values()
+                .any(openengine_cluster_protocol::NodeRuntimeBinding::uses_resource_connection)
+        {
+            return Err(TargetAuthorityError::invalid(
+                "destination-bound publication requires openengine.resource-delivery/v1",
             ));
         }
         require_issue_records(&request, self.factory.supports_issue_delivery())?;

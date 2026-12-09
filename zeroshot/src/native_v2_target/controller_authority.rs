@@ -76,6 +76,7 @@ struct RequestCapabilities<'a> {
     git_transport: bool,
     run_workspaces: bool,
     task_resolution: bool,
+    resource_resolution: bool,
     issue_references: bool,
     request_ask: bool,
     request_wait: bool,
@@ -470,6 +471,12 @@ impl TargetHttpControlAuthority {
                 git_transport: request.requires_git_transport(),
                 run_workspaces: request.submission.workspace.is_some(),
                 task_resolution: false,
+                resource_resolution: request
+                    .submission
+                    .source
+                    .iter()
+                    .chain(&request.submission.context_sources)
+                    .any(|s| s.comparison.is_some()),
                 issue_references: zeroshot_engine::native_v2_admission::carries_issue_url(
                     &request.submission.graph,
                     &request.submission.initial_input,
@@ -644,6 +651,11 @@ fn require_request_capabilities(
             "target cannot link issue URLs yet (openengine.issue-references/v1); run locally, or give issueNumber a GitHub issue number or leave it empty",
         ));
     }
+    if capabilities.resource_resolution && controller.resource_resolution.is_none() {
+        return Err(authority_error(
+            "captured comparisons require openengine.resource-resolution/v1",
+        ));
+    }
     if capabilities.task_resolution && controller.task_resolution.is_none() {
         return Err(authority_error(
             "target does not advertise task resolution (openengine.task-resolution/v1)",
@@ -706,6 +718,16 @@ fn require_runtime_capabilities(
     {
         return Err(authority_error(
             "target does not support decision models (openengine.decision-models/v1)",
+        ));
+    }
+    if !controller.resource_delivery
+        && runtime
+            .nodes()
+            .values()
+            .any(openengine_cluster_protocol::NodeRuntimeBinding::uses_resource_connection)
+    {
+        return Err(authority_error(
+            "target does not advertise openengine.resource-delivery/v1",
         ));
     }
     if runtime.nodes().values().any(|binding| {

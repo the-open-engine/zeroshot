@@ -66,6 +66,7 @@ pub(super) fn test_connection_values(value: &str) -> StaticConnectionValues {
 
 pub(super) fn source() -> ResolvedSource {
     ResolvedSource {
+        comparison: None,
         remote: None,
         repository: SourceRepositoryId::new("owner/repo").assert_value_with("repository"),
         branch: SourceBranchId::new("main").assert_value_with("branch"),

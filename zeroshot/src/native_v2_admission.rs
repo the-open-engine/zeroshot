@@ -365,14 +365,26 @@ impl NativeV2Admission {
         )
         .map_err(|error| NativeV2AdmissionError::InvalidEnvironment(error.to_string()))?;
         validate_source_delivery_with_registry(source.as_ref(), &prepared.graph, context.source)?;
-        comment::resolve_comment_input_at(
-            &prepared.graph.root,
-            &prepared.initial_input,
-            source
-                .as_ref()
-                .and_then(|source| source.remote.as_ref())
-                .and_then(|remote| remote.forge.as_ref()),
-        )?;
+        if !comment::named_comment(&prepared.runtime)? {
+            let comment = comment::resolve_comment_input_at(
+                &prepared.graph.root,
+                &prepared.initial_input,
+                source
+                    .as_ref()
+                    .and_then(|source| source.remote.as_ref())
+                    .and_then(|remote| remote.forge.as_ref()),
+            )?;
+            if comment.as_ref().is_some_and(|i| {
+                matches!(
+                    i.destination.provider.id().as_str(),
+                    crate::issue_tracker::write::JIRA | crate::issue_tracker::write::LINEAR
+                )
+            }) {
+                return Err(NativeV2AdmissionError::InvalidCommentDelivery(
+                    "tracker comments require a named resource connection".into(),
+                ));
+            }
+        }
         issue::validate_destinations(&prepared.runtime, source.as_ref())?;
         let verified = verify_submission(&prepared).await?;
 
@@ -516,7 +528,7 @@ fn prepare_submission(
     );
     validate_delivery_concurrency(&graph.root)?;
     comment::validate_comment_profile(&graph)?;
-    comment::validate_comment_input_shape(&graph.root, &initial_input)?;
+    comment::validate_comment_input_shape(&graph.root, &initial_input, &runtime)?;
 
     Ok(PreparedSubmission {
         title,
@@ -581,7 +593,9 @@ mod issue_number;
 pub use issue_number::{carries_issue_url, input_names_issue_url};
 mod source_access;
 pub use source_access::{delivery_credential_destinations, materialize_delivery_access};
-pub(crate) use comment::{resolve_comment_input_at, admitted_comment_input, comment_node};
+pub(crate) use comment::{
+    resolve_comment_input_at, admitted_comment_input, named_comment, comment_node, comment_target,
+};
 mod concurrency;
 mod loop_limits;
 mod networks;
@@ -773,9 +787,9 @@ pub fn validate_workspace_mode(
     workspace
         .validate()
         .map_err(|error| NativeV2AdmissionError::InvalidEnvironment(error.into()))?;
-    if !delivery_capabilities(&graph.root).is_empty() || comment_node(&graph.root).is_some() {
+    if !delivery_capabilities(&graph.root).is_empty() {
         return Err(NativeV2AdmissionError::InvalidEnvironment(
-            "workspace mode does not support delivery".into(),
+            "Git delivery requires a repository workspace".into(),
         ));
     }
     if environment.is_some_and(|environment| !environment.context_repositories.is_empty()) {

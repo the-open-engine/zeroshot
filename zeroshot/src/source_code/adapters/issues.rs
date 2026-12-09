@@ -11,6 +11,8 @@ use super::{
 use crate::native_v2_issue_delivery::{contract::IssueEntry, destination::Destination};
 use crate::source_code_provider::SourceDeliveryCredential;
 
+pub(crate) mod azure;
+
 const RESPONSE_LIMIT: usize = 8 * 1024 * 1024;
 
 pub(crate) struct IssueRequest<'a> {
@@ -21,8 +23,11 @@ pub(crate) struct IssueRequest<'a> {
 }
 
 pub(crate) struct IssueApi {
+    pub(crate) tracker: Option<crate::issue_tracker::write::TrackerApi>,
+    pub(crate) boards: Option<super::core::azure_devops::api::Api>,
     client: Client,
     endpoint: Url,
+    graphql: Option<Url>,
     provider: String,
     network: ForgeNetwork,
     cloud_github: bool,
@@ -45,23 +50,44 @@ impl IssueFailure {
 }
 impl IssueApi {
     pub fn new(forge: &SourceForgeIdentity, network: ForgeNetwork) -> Result<Self, String> {
+        Self::build(forge, network, None)
+    }
+    pub(crate) fn with_tracker(
+        forge: &SourceForgeIdentity,
+        network: ForgeNetwork,
+        tracker: crate::issue_tracker::write::TrackerApi,
+    ) -> Result<Self, String> {
+        Self::build(forge, network, Some(tracker))
+    }
+    fn build(
+        forge: &SourceForgeIdentity,
+        network: ForgeNetwork,
+        tracker: Option<crate::issue_tracker::write::TrackerApi>,
+    ) -> Result<Self, String> {
         let base = forge_base_url(forge).map_err(|e| e.to_string())?;
         let provider = forge.provider.as_str().to_owned();
         let cloud_github = provider == GITHUB_PROVIDER_ID && super::core::github::is_cloud(&base);
+        let github = (provider == GITHUB_PROVIDER_ID)
+            .then(|| super::core::github::api_urls(&base))
+            .transpose()
+            .map_err(|e| e.to_string())?;
         let endpoint = match provider.as_str() {
-            GITHUB_PROVIDER_ID if cloud_github => super::core::github::api_urls(&base)
-                .map_err(|e| e.to_string())?
+            _ if tracker.is_some() => base.to_string(),
+            super::core::AZURE_DEVOPS_PROVIDER_ID => base.to_string(),
+            GITHUB_PROVIDER_ID => github
+                .as_ref()
+                .expect("GitHub endpoints selected")
                 .0
                 .as_str()
                 .trim_end_matches('/')
                 .to_owned(),
-            GITHUB_PROVIDER_ID => format!("{}/api/v3", base.as_str().trim_end_matches('/')),
             GITLAB_PROVIDER_ID => format!("{}/api/v4", base.as_str().trim_end_matches('/')),
             super::contributed::forgejo::FORGEJO_PROVIDER_ID => {
                 format!("{}/api/v1", base.as_str().trim_end_matches('/'))
             }
             _ => return Err("source forge does not support issue delivery".into()),
         };
+        let graphql = github.map(|(_, graphql)| graphql);
         let client = network
             .client(
                 Client::builder()
@@ -72,7 +98,13 @@ impl IssueApi {
             .build()
             .map_err(|_| "cannot build issue HTTP client".to_owned())?;
         Ok(Self {
+            tracker,
+            boards: (provider == super::core::AZURE_DEVOPS_PROVIDER_ID)
+                .then(|| super::core::azure_devops::api::Api::new(&base, network.clone()))
+                .transpose()
+                .map_err(|e| e.to_string())?,
             client,
+            graphql,
             endpoint: Url::parse(&endpoint).map_err(|_| "invalid issue API base")?,
             provider,
             network,
@@ -80,8 +112,20 @@ impl IssueApi {
             verified: tokio::sync::OnceCell::new(),
         })
     }
+    pub(crate) fn comment_authority(
+        &self,
+        dest: &crate::source_code_provider::SourceCommentDestination,
+    ) -> Result<std::sync::Arc<dyn crate::source_code_provider::SourceCommentAuthority>, IssueFailure>
+    {
+        super::core::comment_authority_on_network(
+            super::core::GhCliAuthorityConfig::hosted(Default::default()),
+            dest,
+            Some(self.network.clone()),
+        )
+        .map_err(|e| IssueFailure::unavailable(e.to_string()))
+    }
     pub async fn require_supported(&self, token: &str) -> Result<(), IssueFailure> {
-        if self.cloud_github {
+        if self.cloud_github || self.boards.is_some() || self.tracker.is_some() {
             return Ok(());
         }
         self.verified
@@ -120,9 +164,13 @@ impl IssueApi {
         self.provider == GITHUB_PROVIDER_ID
     }
     pub fn forgejo(&self) -> bool {
-        !self.gitlab() && !self.github()
+        self.provider == super::contributed::forgejo::FORGEJO_PROVIDER_ID
     }
     pub fn credential_field(&self) -> Result<&'static str, String> {
+        if let Some(tracker) = &self.tracker {
+            use crate::source_code_provider::SourceCommentAuthority;
+            return Ok(tracker.comment_credential_field());
+        }
         super::core::forge_credential_field(&self.provider)
             .map_err(|e| e.to_string())?
             .ok_or_else(|| "source forge has no token credential".to_owned())
@@ -145,6 +193,56 @@ impl IssueApi {
         }
         path
     }
+    pub(crate) async fn numbered_issue(
+        &self,
+        dest: &Destination,
+        token: &str,
+    ) -> Result<Value, IssueFailure> {
+        let number = dest
+            .issue
+            .ok_or_else(|| IssueFailure::unavailable("missing issue number"))?;
+        let value = self
+            .request(IssueRequest {
+                method: Method::GET,
+                path: &self.issue_path(dest),
+                body: None,
+                token,
+            })
+            .await?;
+        super::core::verify_numbered_discussion(
+            &value,
+            number,
+            crate::source_code_provider::SourceDiscussionKind::Issue,
+        )
+        .map_err(|_| IssueFailure {
+            stop: false,
+            message: format!("{} is not the requested issue", dest.issue_url(number)),
+            status: None,
+        })?;
+        Ok(value)
+    }
+    pub(crate) async fn github_graphql(
+        &self,
+        query: &str,
+        variables: Value,
+        token: &str,
+    ) -> Result<Value, IssueFailure> {
+        let url = self
+            .graphql
+            .clone()
+            .ok_or_else(|| IssueFailure::unavailable("forge does not support GitHub GraphQL"))?;
+        self.send(
+            url,
+            IssueRequest {
+                method: Method::POST,
+                path: &[],
+                body: Some(json!({"query":query,"variables":variables})),
+                token,
+            },
+        )
+        .await
+        .map(|(v, _)| v)
+    }
     pub async fn request(&self, request: IssueRequest<'_>) -> Result<Value, IssueFailure> {
         self.request_reply(request).await.map(|(value, _)| value)
     }
@@ -152,16 +250,38 @@ impl IssueApi {
         &self,
         request: IssueRequest<'_>,
     ) -> Result<(Value, bool), IssueFailure> {
-        let IssueRequest {
-            method,
-            path,
-            body,
-            token,
-        } = request;
+        self.request_query(request, &[]).await
+    }
+    pub(crate) async fn request_query(
+        &self,
+        request: IssueRequest<'_>,
+        query: &[(&str, &str)],
+    ) -> Result<(Value, bool), IssueFailure> {
+        if self.tracker.is_some() {
+            return Err(IssueFailure::unavailable(
+                "invalid forge operation on tracker connection",
+            ));
+        }
         let mut url = self.endpoint.clone();
         url.path_segments_mut()
             .map_err(|_| IssueFailure::unavailable("invalid issue API URL"))?
-            .extend(path);
+            .extend(request.path);
+        if !query.is_empty() {
+            url.query_pairs_mut().extend_pairs(query.iter().copied());
+        }
+        self.send(url, request).await
+    }
+    async fn send(
+        &self,
+        url: Url,
+        request: IssueRequest<'_>,
+    ) -> Result<(Value, bool), IssueFailure> {
+        let IssueRequest {
+            method,
+            body,
+            token,
+            ..
+        } = request;
         let mut request = self
             .client
             .request(method, url)
@@ -211,6 +331,11 @@ impl IssueApi {
             .get("link")
             .and_then(|h| h.to_str().ok())
             .is_some_and(|link| link.split(',').any(|part| part.contains("rel=\"next\"")));
+        let more = more
+            || response
+                .headers()
+                .get("x-next-page")
+                .is_some_and(|v| !v.is_empty());
         // Like comment delivery, leave room for the forge to echo and render the admitted text.
         let bytes = crate::http_body::bounded_body(response, RESPONSE_LIMIT)
             .await
@@ -294,25 +419,15 @@ impl IssueApi {
         page: u64,
         token: &str,
     ) -> Result<(Value, bool), IssueFailure> {
-        // Keep the shared exchange/error classification, with query parameters encoded by Url.
-        let mut api = Self {
-            client: self.client.clone(),
-            endpoint: self.endpoint.clone(),
-            provider: self.provider.clone(),
-            network: self.network.clone(),
-            cloud_github: self.cloud_github,
-            verified: self.verified.clone(),
-        };
-        api.endpoint
-            .query_pairs_mut()
-            .append_pair("limit", "100")
-            .append_pair("page", &page.to_string());
-        api.request_reply(IssueRequest {
-            method: Method::GET,
-            path,
-            body: None,
-            token,
-        })
+        self.request_query(
+            IssueRequest {
+                method: Method::GET,
+                path,
+                body: None,
+                token,
+            },
+            &[("limit", "100"), ("page", &page.to_string())],
+        )
         .await
     }
     pub fn create_body(&self, entry: &IssueEntry, label_ids: &[u64]) -> Value {
@@ -333,5 +448,48 @@ impl IssueApi {
     }
 }
 
+pub(crate) fn verify_github_labels(
+    observed: &Value,
+    entry: &IssueEntry,
+) -> Result<(), IssueFailure> {
+    let labels = observed["labels"]
+        .as_array()
+        .ok_or_else(|| IssueFailure::unavailable("GitHub issue response omitted labels"))?;
+    let names = labels
+        .iter()
+        .map(|label| {
+            label["name"]
+                .as_str()
+                .ok_or_else(|| IssueFailure::unavailable("invalid GitHub label name"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    for (expected, requested) in [(true, &entry.labels), (false, &entry.remove_labels)] {
+        for name in requested.iter().flatten() {
+            if names.iter().any(|s| s.eq_ignore_ascii_case(name)) != expected {
+                return Err(IssueFailure {
+                    stop: false,
+                    message: format!(
+                        "GitHub did not {} the requested label {name}",
+                        if expected { "apply" } else { "remove" }
+                    ),
+                    status: None,
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests;
+
+impl From<crate::source_code_provider::SourceDeliveryError> for IssueFailure {
+    fn from(error: crate::source_code_provider::SourceDeliveryError) -> Self {
+        let status = error.api_status();
+        Self {
+            stop: !matches!(status, Some(400 | 404 | 409 | 410 | 412 | 422 | 423)),
+            message: error.to_string(),
+            status,
+        }
+    }
+}

@@ -35,6 +35,42 @@ mod harnesses;
 
 use fixtures::*;
 
+#[tokio::test]
+async fn named_resource_lookup_preserves_checkout_access_to_storage() {
+    use openengine_cluster_server::identity::{
+        ConnectionIdentity, ConnectionIdentityConfig, PrincipalId, TenantId,
+    };
+    let root = TestDirectory::new("hosted-resource-connections");
+    let storage = prepare_storage_root(&root.path().to_owned()).assert_value();
+    let factory = ProductionTargetControllerFactory::new(capsule_config(storage.clone()));
+    let identity = ConnectionIdentity::new(ConnectionIdentityConfig {
+        principal: PrincipalId::new("operator"),
+        tenant: TenantId::new("target"),
+        issued_at_ms: None,
+        expires_at_ms: u64::MAX,
+        binding_attributes: Default::default(),
+    });
+    let request = serde_json::from_value(json!({"url":"https://github.com/test/repo/issues/1", "connection":"missing", "input":{"kind":"string"}})).assert_value();
+    let error = factory
+        .resolve_resource(&identity, request)
+        .await
+        .assert_error_with("missing connection");
+    assert!(
+        error
+            .message()
+            .contains("resource connection is unavailable")
+    );
+    for (directory, mode) in [
+        (&storage, 0o711),
+        (&storage.join("resource-connections"), 0o700),
+    ] {
+        assert_eq!(
+            fs::metadata(directory).assert_value().permissions().mode() & 0o777,
+            mode
+        );
+    }
+}
+
 #[test]
 fn contained_submissions_reject_source_absence_before_materializing_provider_access() {
     let mut request = submission(runtime(BTreeSet::new()), &"a".repeat(40), "local-folder");
@@ -580,6 +616,7 @@ async fn repository_resolution_and_installation_preserve_the_exact_revision() {
     let pool = test_process_pool();
     let source = path_source(&repository.remote);
     let feature = openengine_cluster_protocol::ResolvedSource {
+        comparison: None,
         remote: None,
         repository: openengine_cluster_protocol::SourceRepositoryId::new("acme/project")
             .assert_value_with("repository"),

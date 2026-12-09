@@ -362,6 +362,8 @@ endpoint = sys.argv[2]
 posted = fixture.with_suffix('.posted')
 if endpoint == 'graphql':
     result = {'data': {'viewer': {'id': 'HOST_ACTOR'}}}
+elif endpoint == 'repos/acme/project/issues/17':
+    result = {'number': 17, 'pull_request': {}}
 elif endpoint == 'repos/acme/project/pulls/17':
     result = json.loads(fixture.with_suffix('.scope').read_text())
 elif endpoint == 'repos/acme/project/issues/17/comments?per_page=100&page=1':

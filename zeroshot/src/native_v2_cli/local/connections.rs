@@ -29,6 +29,20 @@ pub(super) struct LocalConnectionStore {
     root: PathBuf,
 }
 
+/// One operator-configured connection. The caller authorizes its destination before using a secret.
+pub(crate) fn read_named(
+    root: &std::path::Path,
+    key: &ConnectionKey,
+) -> Result<StaticConnectionValues, NativeV2CliError> {
+    let store = LocalConnectionStore::new(root.to_owned());
+    let lock = store.lock()?;
+    FileExt::lock_shared(&lock).map_err(local_io)?;
+    store
+        .read()?
+        .remove(key)
+        .ok_or_else(|| local_message(format!("unknown resource connection {key}")))
+}
+
 impl LocalConnectionStore {
     pub(super) fn new(root: PathBuf) -> Self {
         Self { root }

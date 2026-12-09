@@ -6,12 +6,13 @@ use tokio::process::Command;
 
 use crate::native_v2_capsule::provider_process::LocalHarnessEnvironment;
 
-use super::{NativeContext, NativeV2CliError, GITHUB, GITLAB, local_message};
+use super::{NativeContext, NativeV2CliError, AZURE, GITHUB, GITLAB, FORGEJO, local_message};
 
 pub(super) const NATIVE_CONTEXT_FIELDS: &[&str] = &[
     "HOME",
     "PATH",
     "GH_CONFIG_DIR",
+    "AZURE_CONFIG_DIR",
     "GLAB_CONFIG_DIR",
     "XDG_CONFIG_HOME",
     "XDG_RUNTIME_DIR",
@@ -38,15 +39,13 @@ fn environment_token_from_snapshot(
     hostname: &str,
     environment: &LocalHarnessEnvironment,
 ) -> Result<Option<String>, NativeV2CliError> {
+    let Some(base) = environment_base(hostname) else {
+        return Ok(None);
+    };
     let (selector, default_host, names): (&str, &str, &[&str]) = match provider {
-        GITHUB
-            if openengine_cluster_protocol::SourceForgeBaseUrl::new(format!(
-                "https://{hostname}"
-            ))
-            .is_ok_and(|base| {
-                crate::source_code_provider::adapters::core::github::is_cloud(&base)
-            }) =>
-        {
+        AZURE => ("AZURE_DEVOPS_ORG", "", &["AZURE_DEVOPS_TOKEN"]),
+        FORGEJO => ("FORGEJO_HOST", "", &["FORGEJO_TOKEN"]),
+        GITHUB if crate::source_code_provider::adapters::core::github::is_cloud(&base) => {
             ("GH_HOST", "github.com", &["GH_TOKEN", "GITHUB_TOKEN"])
         }
         GITHUB => (
@@ -64,19 +63,23 @@ fn environment_token_from_snapshot(
     let selected = environment
         .get(selector)
         .map_or(default_host, String::as_str);
-    if environment_hostname(selected).as_deref() != Some(hostname) {
+    if environment_base(selected).as_ref() != Some(&base) {
         return Ok(None);
     }
     names
         .iter()
         .find_map(|name| environment.get(name))
-        .map(|value| checked_token(value).map(str::to_owned))
+        .map(|value| checked_token(provider, value).map(str::to_owned))
         .transpose()
 }
 
 // Caller input can choose a destination, but cannot choose the authority of an ambient token.
-fn environment_hostname(value: &str) -> Option<String> {
-    if value.bytes().any(|byte| byte.is_ascii_whitespace()) {
+fn environment_base(value: &str) -> Option<openengine_cluster_protocol::SourceForgeBaseUrl> {
+    if value.bytes().any(|b| b.is_ascii_whitespace())
+        || value
+            .split('/')
+            .any(|segment| matches!(segment, "." | ".."))
+    {
         return None;
     }
     let address = if value.contains("://") {
@@ -85,20 +88,7 @@ fn environment_hostname(value: &str) -> Option<String> {
         format!("https://{value}")
     };
     let parsed = url::Url::parse(&address).ok()?;
-    if parsed.scheme() != "https"
-        || !parsed.username().is_empty()
-        || parsed.password().is_some()
-        || parsed.query().is_some()
-        || parsed.fragment().is_some()
-    {
-        return None;
-    }
-    let host = parsed.host()?;
-    Some(
-        parsed
-            .port()
-            .map_or_else(|| host.to_string(), |port| format!("{host}:{port}")),
-    )
+    openengine_cluster_protocol::SourceForgeBaseUrl::new(parsed.as_str().trim_end_matches('/')).ok()
 }
 
 pub(super) async fn stored_token(
@@ -107,6 +97,7 @@ pub(super) async fn stored_token(
     context: NativeContext<'_>,
 ) -> Result<Option<String>, NativeV2CliError> {
     let executable = match provider {
+        AZURE => "az",
         GITHUB => "gh",
         GITLAB => "glab",
         _ => return Ok(None),
@@ -131,7 +122,7 @@ fn decode_native_output(
             "native forge credential response exceeded its bound",
         ));
     }
-    let token = if provider == GITHUB {
+    let token = if provider != GITLAB {
         output.stdout().trim().to_owned()
     } else {
         git_credential_token(output.stdout(), hostname)?
@@ -139,7 +130,7 @@ fn decode_native_output(
     if token.is_empty() {
         return Ok(None);
     }
-    checked_token(&token).map(|token| Some(token.to_owned()))
+    checked_token(provider, &token).map(|token| Some(token.to_owned()))
 }
 
 fn native_command(executable: &str, context: NativeContext<'_>) -> Option<Command> {
@@ -174,7 +165,21 @@ async fn capture_native(
     provider: &str,
     hostname: &str,
 ) -> Result<crate::native_v2_delivery::command::GitCommandOutput, NativeV2CliError> {
-    let output = if provider == GITHUB {
+    let output = if provider == AZURE {
+        command.args([
+            "account",
+            "get-access-token",
+            "--resource",
+            "499b84ac-1321-427f-aa17-267ca6975798",
+            "--query",
+            "accessToken",
+            "--output",
+            "tsv",
+            "--only-show-errors",
+        ]);
+        crate::native_v2_delivery::command::capture_sensitive(command, Duration::from_secs(30), &[])
+            .await
+    } else if provider == GITHUB {
         command.args(["auth", "token", "--hostname", hostname]);
         crate::native_v2_delivery::command::capture_sensitive(command, Duration::from_secs(10), &[])
             .await
@@ -198,8 +203,16 @@ async fn capture_native(
     })
 }
 
-pub(super) fn checked_token(value: &str) -> Result<&str, NativeV2CliError> {
-    if value.is_empty() || value.len() > 4096 || !value.bytes().all(|byte| byte.is_ascii_graphic())
+pub(super) fn checked_token<'a>(
+    provider: &str,
+    value: &'a str,
+) -> Result<&'a str, NativeV2CliError> {
+    let limit = crate::native_v2_delivery::forge_token_limit(
+        crate::source_code_provider::adapters::core::forge_credential_field(provider)
+            .map_err(|e| local_message(e.to_string()))?
+            .ok_or_else(|| local_message("forge has no delivery credential"))?,
+    );
+    if value.is_empty() || value.len() > limit || !value.bytes().all(|byte| byte.is_ascii_graphic())
     {
         return Err(local_message("native forge credential is invalid"));
     }

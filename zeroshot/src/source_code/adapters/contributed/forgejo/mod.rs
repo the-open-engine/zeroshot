@@ -23,6 +23,7 @@ mod checks_tests;
 mod ci;
 #[cfg(test)]
 mod ci_tests;
+mod comments;
 #[cfg(test)]
 mod http_fixture;
 mod merge;
@@ -36,7 +37,7 @@ mod review_tests;
 mod tests;
 mod wire;
 
-use self::authority::ForgejoDeliveryAuthority;
+pub(crate) use self::authority::ForgejoDeliveryAuthority;
 
 pub(crate) const FORGEJO_PROVIDER_ID: &str = "source.forgejo";
 pub(crate) const FORGEJO_CONNECTION: &str = "forgejo";
@@ -44,10 +45,11 @@ pub(crate) const FORGEJO_TOKEN_FIELD: &str = "FORGEJO_TOKEN";
 
 pub(crate) fn register(
     registry: &mut SourceCodeProviderRegistry,
-    source: Option<&ResolvedSource>,
-    transport: Option<&GitTransport>,
+    context: crate::source_code_provider::adapters::SourceAdapterContext<'_>,
     selected: Option<&SourceProviderRef>,
+    comments: Option<Arc<dyn crate::source_code_provider::SourceCommentAuthority>>,
 ) -> Result<(), SourceRegistryError> {
+    let crate::source_code_provider::adapters::SourceAdapterContext { source, transport } = context;
     let stored = source.filter(|source| {
         source
             .remote
@@ -65,9 +67,13 @@ pub(crate) fn register(
     };
     // Every descriptor value is static and valid, so no contract-error conversion is needed.
     registry.register(Arc::new(
-        provider::ForgejoSourceProvider::new(source)
+        provider::ForgejoSourceProvider::new(stored)
             .expect("static provider descriptor")
-            .with_authority(authority),
+            .with_authority(
+                authority,
+                comments
+                    .filter(|_| selected.is_some_and(|s| s.id().as_str() == FORGEJO_PROVIDER_ID)),
+            ),
     ))
 }
 

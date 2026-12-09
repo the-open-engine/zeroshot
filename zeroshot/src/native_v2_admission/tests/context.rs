@@ -30,6 +30,7 @@ async fn context_sources_require_complete_ordered_pins_after_environment_selecti
         vec![pin.clone(), pin.clone()],
         vec![resolved_source()],
         vec![ResolvedSource {
+            comparison: None,
             branch: openengine_cluster_protocol::SourceBranchId::new("other").assert_value(),
             ..pin.clone()
         }],

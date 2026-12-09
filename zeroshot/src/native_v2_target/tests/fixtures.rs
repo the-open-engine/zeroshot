@@ -487,6 +487,7 @@ pub(super) fn run_request() -> PreparedRunRequest {
         github_token: None,
         source: Some(zeroshot_engine::native_v2_cli::NamedRunSource {
             resolved: ResolvedSource {
+                comparison: None,
                 remote: None,
                 repository: SourceRepositoryId::new("open-engine/zeroshot").assert_value(),
                 branch: SourceBranchId::new("feature").assert_value(),
@@ -514,6 +515,7 @@ pub(super) fn exact_run_request() -> TargetRunRequest {
             initial_input: request.intent.initial_input,
             runtime: request.intent.runtime,
             source: Some(ResolvedSource {
+                comparison: None,
                 repository: SourceRepositoryId::new("open-engine/zeroshot").assert_value(),
                 branch: SourceBranchId::new("feature").assert_value(),
                 revision: SourceRevisionId::new("0123456789abcdef0123456789abcdef01234567")

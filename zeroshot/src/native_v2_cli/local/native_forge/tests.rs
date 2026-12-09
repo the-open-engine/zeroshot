@@ -900,3 +900,36 @@ async fn a_shared_connection_with_additional_fields_cannot_be_filled_from_native
         .resolve_submission(&submission, &supplied)
         .assert_error();
 }
+
+#[tokio::test]
+async fn azure_shell_tokens_require_the_exact_organization() {
+    let root = tempfile::tempdir().assert_value();
+    let environment = BTreeMap::from([
+        (
+            "AZURE_DEVOPS_ORG".into(),
+            "https://dev.azure.com/selected".into(),
+        ),
+        ("AZURE_DEVOPS_TOKEN".into(), "only-for-selected".into()),
+        ("PATH".into(), root.path().display().to_string()),
+    ]);
+    let context = NativeContext {
+        environment: &environment,
+        directory: root.path(),
+    };
+    let owned = fixture_forge(AZURE, "dev.azure.com/selected");
+    assert_eq!(
+        token_for(&owned, context).await.assert_value(),
+        "only-for-selected"
+    );
+    for other in [
+        "dev.azure.com/another",
+        "dev.azure.com",
+        "untrusted.example/selected",
+    ] {
+        assert!(
+            token_for(&fixture_forge(AZURE, other), context)
+                .await
+                .is_err()
+        );
+    }
+}

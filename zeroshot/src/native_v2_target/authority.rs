@@ -49,6 +49,15 @@ pub trait TargetControlAuthority: Send + Sync {
         Ok(None)
     }
 
+    async fn resolve_resource(
+        &self,
+        _target: &TargetRecord,
+        _request: openengine_cluster_protocol::ResourceRequest,
+        _runtime: &openengine_cluster_protocol::RuntimePlan,
+    ) -> Result<Option<openengine_cluster_protocol::PreparedResource>, TargetAuthorityError> {
+        Ok(None)
+    }
+
     async fn resolve_review(
         &self,
         _target: &TargetRecord,

@@ -60,7 +60,7 @@ Run them as they are, or export one as the start of your own.
 | `software-change` | Implements the task, runs acceptance and code review in parallel, repairs what they reject, then delivers.                |
 | `single-worker`   | One agent, no review loop.                                                                                                |
 | `pr-review`       | Reviews a pull request.                                                                                                   |
-| `issue-review`    | Reviews a GitHub issue proposal and posts the report as a comment by default.                                             |
+| `issue-review`    | Reviews an issue proposal and posts the report as a comment by default.                                                   |
 | `code-review`     | Reviews a pull request in depth.                                                                                          |
 | `auto-research`   | Runs ten rounds of experiments by default. A new result replaces the current one only when the progress judge accepts it. |
 

@@ -47,6 +47,15 @@ pub trait TargetConnector: Send + Sync {
         Ok(None)
     }
 
+    async fn resolve_resource(
+        &self,
+        _name: &str,
+        _request: openengine_cluster_protocol::ResourceRequest,
+        _runtime: &openengine_cluster_protocol::RuntimePlan,
+    ) -> Result<Option<openengine_cluster_protocol::PreparedResource>, NativeV2CliError> {
+        Ok(None)
+    }
+
     async fn resolve_review(
         &self,
         _name: &str,

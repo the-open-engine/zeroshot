@@ -458,7 +458,8 @@ impl GitTransport {
             .and_then(GitCommandOutput::require_success);
         match result {
             Ok(_) => self.confirm_ref(branch, revision, credential).await,
-            Err(failure) => {
+            Err(mut failure) => {
+                failure.classify_branch_policy(branch, revision);
                 self.record_push_failure(&failure);
                 if failure.cleanup_unconfirmed {
                     return Err(failure.into());
@@ -647,6 +648,7 @@ fn valid_checkout_reference(value: &str) -> bool {
     }
     value
         .strip_prefix("refs/pull/")
+        .or_else(|| value.strip_prefix("refs/merge-requests/"))
         .and_then(|value| value.strip_suffix("/head"))
         .is_some_and(|number| {
             !number.starts_with('0')

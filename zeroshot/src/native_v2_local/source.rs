@@ -44,6 +44,7 @@ pub(super) fn resolved_git_source(
         |forge| Ok(forge.repository.clone()),
     )?;
     Ok(ResolvedSource {
+        comparison: None,
         repository,
         branch: SourceBranchId::new(branch).map_err(|_| LocalCompositionError::ResolvedSource)?,
         revision: SourceRevisionId::new(revision)
@@ -106,7 +107,8 @@ fn remote_url(
 ) -> Result<GitRemoteUrl, LocalCompositionError> {
     let remote = git_line(git_program, workspace, &["remote", "get-url", name])
         .map_err(|_| LocalCompositionError::RepositoryIdentity)?;
-    GitRemoteUrl::new(remote).map_err(|_| LocalCompositionError::RepositoryIdentity)
+    crate::source_code_provider::adapters::core::instance::git_remote(&remote)
+        .map_err(|_| LocalCompositionError::RepositoryIdentity)
 }
 
 fn transport_repository(

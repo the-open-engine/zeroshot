@@ -495,6 +495,7 @@ async fn start_delivery(fixture: &OwnershipFixture) -> crate::native_v2_runner::
             BTreeMap::from([(node.clone(), binding.clone())]),
         ),
         source: Some(contract::ResolvedSource {
+            comparison: None,
             remote: None,
             repository: contract::SourceRepositoryId::new("acme/project").assert_value(),
             branch: contract::SourceBranchId::new("main").assert_value(),

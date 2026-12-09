@@ -377,6 +377,19 @@ impl NodeRuntimeBinding {
         }
     }
     #[must_use]
+    pub fn uses_resource_connection(&self) -> bool {
+        matches!(
+            self,
+            Self::CommentDelivery { .. } | Self::IssueDelivery { .. }
+        ) && self.declared_connections().environment_names().any(|name| {
+            matches!(
+                name.as_str(),
+                "RESOURCE_PROVIDER" | "RESOURCE_BASE_URL" | "RESOURCE_WEB_URL"
+            )
+        })
+    }
+
+    #[must_use]
     pub const fn declared_connections(&self) -> &DeclaredConnections {
         static EMPTY: DeclaredConnections = DeclaredConnections(BTreeMap::new());
         match self {

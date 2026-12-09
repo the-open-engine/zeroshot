@@ -95,7 +95,7 @@ lands at its basename in the fresh root, with folders preserving their descendan
 folders. Duplicate or unrepresentable root names fail admission. Local `copyRoot` instead freezes
 the selected working folder's contents at the new root. These forms require managed placement.
 
-Validation follows saved-profile expansion and rejects delivery nodes, Git source options and
+Validation follows saved-profile expansion and rejects Git delivery, Git source options and
 environment `contextRepositories` before source access or allocation. Setup/startup remain owned
 by the run environment; inputs are installed before startup. Status and history carry workspace
 identity independently of the optional Git source. Workspace runs use graph memory only.
@@ -538,3 +538,28 @@ not prove a canonical rewind boundary.
 
 These contracts are verified with frozen v1 and v2 fixtures. They do not imply that a deployed host
 advertises v2; tools must inspect the deployed discovery/tool schema.
+
+## Resource resolution before submission
+
+A target advertises `extensions.resourceResolution` with kind `openengine.resource-resolution/v1` and
+its resolution endpoint. A client posts a `ResourceRequest` containing the HTTPS resource `url`, the
+graph's `input` schema and optionally `connection`, `submissionKey`, `branch` or `revision`. Branch
+and revision select an issue's checkout. A PR supplies its own immutable comparison. The result
+contains the canonical `url`, resource `kind`, projected `initialInput`, optional `source` and `warnings`.
+The CLI combines disjoint authored fields with that projection before applying the complete input schema.
+
+An embedded host receives the authenticated principal and tenant at `TargetControllerFactory::resolve_resource`.
+It selects the authorized connection in that scope and passes its private values and operator network
+settings to `native_v2_review::resource::resolve_connection`. `ResourceNetwork` accepts the host’s
+proxy and CA settings or a DNS resolver that vets the addresses used for direct connections. The
+host must also authorize literal IP endpoints and configure any proxy to enforce its egress policy.
+Hosts can call `resource_origins` with the installation fields to obtain the credential field,
+its authenticated HTTPS origins and any additional anonymous verification origin. This includes
+the API hosts derived from GitHub Enterprise Cloud and Azure DevOps Services installations.
+A host accepting keyed requests must retain
+the result for retries within that authority. `source.comparison` travels with the run even when the graph
+has no publisher. Git transport uses the source connection. Nodes select their own write credentials.
+The original GitHub task-resolution extension continues to serve clients using its request and response.
+[Resource request schema](https://github.com/the-open-engine/zeroshot/blob/main/protocol/openengine-cluster/v1/resource-request.schema.json) · [Prepared resource schema](https://github.com/the-open-engine/zeroshot/blob/main/protocol/openengine-cluster/v1/prepared-resource.schema.json)
+
+A target implementing destination-bound issue and comment nodes advertises `extensions.resourceDelivery` with kind `openengine.resource-delivery/v1`. Clients check this before collecting connection fields. The host provides the native node with exactly its declared fields at execution and uses a durable publication store across controller restarts. Source-independent writes also work in file workspaces. [Delivery bindings](runtime-plan.md#issue_delivery)

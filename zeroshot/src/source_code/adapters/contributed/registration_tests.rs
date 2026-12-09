@@ -217,6 +217,7 @@ async fn ordinary_runtime_factory_binds_the_contributed_context_transport() {
     openengine_cluster_testkit::fixture::write_executable(&program, &script, 0o700).assert_value();
     let remote = GitRemoteUrl::new(HTTPS_REMOTE).assert_value();
     let source = ResolvedSource {
+        comparison: None,
         repository: openengine_cluster_protocol::SourceRepositoryId::new(REPOSITORY).assert_value(),
         branch: openengine_cluster_protocol::SourceBranchId::new("main").assert_value(),
         revision: openengine_cluster_protocol::SourceRevisionId::new("a".repeat(40)).assert_value(),

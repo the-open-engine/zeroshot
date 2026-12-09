@@ -130,13 +130,13 @@ enum CliCommand {
     /// dependencies and untracked resources are not copied or installed. Resume reuses the same
     /// workspace and attached branch without rewinding shared refs. Remove worktrees explicitly.
     ///
-    /// Select --workspace for delivery-free file work without a Git source. Locally it uses the
+    /// Select --workspace for file work without a Git source. Locally it uses the
     /// exact invoking folder or --cwd in place, including a Git subfolder. --copy-workspace freezes
     /// that folder's contents into a disposable managed copy. --workspace-placement managed starts
     /// empty, or accepts repeated --workspace-seed user:PATH / org:PATH selections from target files
     /// (append #MEMBER to select a subtree). Files keep their basename; folders keep their name and
     /// descendants. Named targets always use managed placement. Inputs are pinned before acceptance;
-    /// later library edits do not change the run. Workspace mode rejects delivery, Git source flags,
+    /// later library edits do not change the run. Workspace mode supports issue and comment delivery. It rejects Git delivery, Git source flags,
     /// and context repositories. Managed copies reject external Git administration such as linked
     /// worktree .git pointers; use in-place placement or select files without Git metadata.
     /// Only graph memory applies.
@@ -745,19 +745,17 @@ struct RunArgs {
     #[arg(long, value_enum, value_name = "TEMPLATE")]
     template: Option<TemplateName>,
 
-    /// Load the graph's initial input from this JSON file.
-    #[arg(
-        long,
-        value_name = "FILE",
-        required_unless_present = "task_from",
-        conflicts_with = "task_from"
-    )]
+    /// Load graph input from JSON. With --task-from, supply only additional graph fields.
+    #[arg(long, value_name = "FILE", required_unless_present = "task_from")]
     input: Option<PathBuf>,
 
-    /// Resolve a GitHub, GitLab, Forgejo, Jira Cloud or Linear issue URL into a change task,
-    /// or a GitHub.com issue/pull-request URL into review input, before starting.
+    /// Read an issue or pull request into the task, url, context and issueNumber fields the graph declares.
     #[arg(long, value_name = "URL", required_unless_present = "input")]
     task_from: Option<String>,
+
+    /// Read the URL using this connection at the selected target.
+    #[arg(long, value_name = "KEY", requires = "task_from")]
+    task_connection: Option<String>,
 
     /// Load an exact secret-free runtime plan from this JSON file.
     #[arg(long, value_name = "FILE")]
@@ -792,7 +790,7 @@ struct RunArgs {
     #[arg(long, value_name = "FOLDER")]
     cwd: Option<PathBuf>,
 
-    /// Execute without a Git source or delivery.
+    /// Execute without a Git source. Issue and comment delivery can use destination connections.
     #[arg(long)]
     workspace: bool,
 

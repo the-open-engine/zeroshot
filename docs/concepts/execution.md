@@ -30,8 +30,7 @@ it refuses remote imports, which require host admission.
 
 ## File workspaces
 
-Repository mode remains the default. Select `--workspace` for a graph without delivery or Git
-source requirements. Locally, this uses the exact current folder (or `--cwd DIR`) in place,
+Repository mode remains the default. Select `--workspace` for a graph without Git source requirements. Locally, this uses the exact current folder (or `--cwd DIR`) in place,
 including a subfolder inside a Git checkout. Your edits remain there after the run. Checkpoints
 retain graph progress separately: resume uses the same folder's current contents and cannot
 restore an earlier version of your files.
@@ -54,8 +53,8 @@ Named Docker and hosted targets use managed placement and require workspace capa
 Startup runs after inputs are installed. Graph recovery keeps the current managed copy. Explicit discard restores checkpoint files, or
 the original prepared files at root. Successful or explicitly
 stopped managed runs dispose their copy and release input pins; failed and suspended runs retain
-the inputs needed for recovery. Workspace mode uses graph memory and rejects delivery,
-Git source flags and environment context repositories.
+the inputs needed for recovery. Workspace mode uses graph memory. Issue and comment nodes can publish to an authorized destination.
+Git delivery, Git source flags and environment context repositories require repository mode.
 
 ## Graph nodes
 

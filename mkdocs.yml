@@ -10,7 +10,6 @@ site_dir: site
 strict: true
 exclude_docs: |
   AGENTS.md
-  CLAUDE.md
   brand/README.md
   requirements.lock
   requirements.txt
@@ -70,7 +69,7 @@ nav:
       - Review an issue or PR: guides/review.md
       - Review a PR in depth: guides/code-review.md
       - Work from an issue: guides/issue-trackers.md
-      - GitHub, GitLab and Forgejo delivery: guides/forge-delivery.md
+      - Forge delivery: guides/forge-delivery.md
       - Submit a stack: guides/stacks.md
       - Observe and control runs: guides/observe-and-control.md
       - Use a local graph as an ACP agent: guides/acp.md

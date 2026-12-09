@@ -20,7 +20,7 @@ const INLINE: [&str; 9] = [
 ];
 
 /// Renders an ADF document as Markdown.
-pub(super) fn to_markdown(document: &Value) -> String {
+pub(in crate::issue_tracker) fn to_markdown(document: &Value) -> String {
     match document {
         Value::Null => String::new(),
         Value::String(text) => text.clone(),

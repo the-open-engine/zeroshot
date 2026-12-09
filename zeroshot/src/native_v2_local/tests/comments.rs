@@ -77,6 +77,7 @@ async fn confirmed_comment_facts_survive_attempt_disposal_and_remain_lineage_sco
             delivery_run_id: identity,
             storage,
             runtime_home: &storage.join("runtime"),
+            network: &BTreeMap::new(),
         })
         .assert_value()
         .assert_value()

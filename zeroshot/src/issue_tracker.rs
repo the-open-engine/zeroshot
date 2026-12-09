@@ -4,7 +4,9 @@
 //! A run carries one issue as its canonical URL; the forge adapters decide how a review links to it.
 use url::Url;
 
+pub(crate) mod installation;
 pub mod read;
+pub(crate) mod write;
 
 const MAX_URL_BYTES: usize = 2_048;
 const MAX_KEY_PREFIX_BYTES: usize = 255;
@@ -102,10 +104,12 @@ pub fn parse_issue_url(value: &str) -> Result<IssueRef, IssueUrlError> {
         "linear.app" if url.port().is_none() => linear(&segments),
         _ if jira_site(host) && url.port().is_none() => jira(host, &url, &segments),
         _ => {
-            return Err(match segments.as_slice() {
-                ["browse", key] if tracker_key(key).is_some() => IssueUrlError::JiraCustomDomain,
-                _ => return forge_issue(value, &url).ok_or(IssueUrlError::Unsupported),
-            });
+            if jira(host, &url, &segments).is_some()
+                && matches!(segments.first(), Some(&"browse" | &"jira"))
+            {
+                return Err(IssueUrlError::JiraCustomDomain);
+            }
+            return forge_issue(value, &url).ok_or(IssueUrlError::Unsupported);
         }
     };
     parsed.ok_or(IssueUrlError::Unsupported)
@@ -115,6 +119,19 @@ pub fn parse_issue_url(value: &str) -> Result<IssueRef, IssueUrlError> {
 fn forge_issue(value: &str, url: &Url) -> Option<IssueRef> {
     use openengine_cluster_protocol::SourceForgeBaseUrl;
     let path = url.path().trim_end_matches('/');
+    if path.split('/').rev().nth(2) == Some("_workitems") {
+        let value = value.split(['?', '#']).next()?.trim_end_matches('/');
+        let d = crate::source_code_provider::adapters::core::azure_devops::urls::discussion(value)?;
+        let site = d.base_url?;
+        return (d.kind == crate::source_code_provider::SourceDiscussionKind::Issue).then(|| {
+            IssueRef {
+                tracker: IssueTracker::Forge,
+                site,
+                key: format!("{}#{}", d.repository, d.discussion_id),
+                url: d.url,
+            }
+        });
+    }
     let parts: Vec<_> = path.trim_start_matches('/').split('/').collect();
     let gitlab = matches!(
         parts.as_slice(),

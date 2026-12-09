@@ -108,7 +108,9 @@ project membership, including inherited and invited membership, for discussion n
 must be active. Enterprise Edition also requires active `membership_state`; awaiting membership is
 ignored. Community Edition omits that field, so its response is accepted only after instance metadata
 confirms the edition. Unknown or malformed membership status fails the feedback read. Permissions
-are checked again on each inspection and bound to the author's stable numeric identity. GitHub App
+are checked again on each inspection and bound to the author's stable identity. Azure DevOps
+checks an active identity, a license that includes Git and the effective Contribute permission on
+the target repository. A discussion whose author cannot be verified stays open for a maintainer. GitHub App
 bot feedback is authorized by GitHub's API actor type and stable identity on the bound repository.
 Confirmed read-only access or nonmembership is ignored and does not start another worker/reviewer
 round. Failed or incomplete permission lookups stop delivery or use its existing retry handling.

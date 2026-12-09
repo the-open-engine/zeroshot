@@ -600,6 +600,34 @@ impl NativeV2CliBackend for LocalCliBackend {
     type Logs = ChannelSubscription<RunLogEventNotification>;
     type Attach = ChannelSubscription<RunAttachEventNotification>;
 
+    async fn resolve_resource(
+        &self,
+        target: Option<&str>,
+        request: openengine_cluster_protocol::ResourceRequest,
+        _runtime: &openengine_cluster_protocol::RuntimePlan,
+    ) -> Result<Option<openengine_cluster_protocol::PreparedResource>, NativeV2CliError> {
+        require_local(target)?;
+        let network = super::native_forge::capture_native_environment(&self.current_directory)?;
+        let values = if let Some(key) = &request.connection {
+            super::connections::read_named(&self.state_root, key)?
+        } else if crate::native_v2_review::parse_review_url(&request.url).is_ok() {
+            // github.com is unambiguous; other native instances use the caller's captured selectors.
+            let token = super::review_token(&self.current_directory).await?;
+            serde_json::from_value(serde_json::json!({"RESOURCE_PROVIDER":"source.github","RESOURCE_BASE_URL":"https://github.com","GH_TOKEN":token}))
+                .map_err(|_| local_message("invalid GitHub read connection"))?
+        } else {
+            return Ok(None);
+        };
+        crate::native_v2_cli::snapshot::resolve_named(
+            &self.state_root,
+            ("local", "local"),
+            &request,
+            (&values, &network),
+        )
+        .await
+        .map(Some)
+    }
+
     async fn resolve_review(
         &self,
         target: Option<&str>,

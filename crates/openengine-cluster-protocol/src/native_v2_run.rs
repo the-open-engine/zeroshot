@@ -415,6 +415,8 @@ native_v2_string_kind!(
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(try_from = "ResolvedSourceWire", rename_all = "camelCase")]
 pub struct ResolvedSource {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comparison: Option<crate::SourceComparison>,
     pub repository: SourceRepositoryId,
     pub branch: SourceBranchId,
     pub revision: SourceRevisionId,
@@ -425,6 +427,8 @@ pub struct ResolvedSource {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct ResolvedSourceWire {
+    #[serde(default)]
+    comparison: Option<crate::SourceComparison>,
     repository: SourceRepositoryId,
     branch: SourceBranchId,
     revision: SourceRevisionId,
@@ -436,10 +440,15 @@ impl TryFrom<ResolvedSourceWire> for ResolvedSource {
     type Error = NativeV2RunValueError;
 
     fn try_from(wire: ResolvedSourceWire) -> Result<Self, Self::Error> {
+        if let Some(comparison) = &wire.comparison {
+            // Comparison URLs are canonical HTTPS web locators and must never carry authority.
+            crate::SourceForgeBaseUrl::new(&comparison.url)?;
+        }
         if wire.remote.is_none() {
             validate_legacy_repository(wire.repository.as_str())?;
         }
         Ok(Self {
+            comparison: wire.comparison,
             repository: wire.repository,
             branch: wire.branch,
             revision: wire.revision,

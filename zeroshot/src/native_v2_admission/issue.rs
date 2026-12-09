@@ -37,6 +37,18 @@ pub(super) fn validate_destinations(
 ) -> Result<(), NativeV2AdmissionError> {
     for binding in runtime.nodes().values() {
         if let NodeRuntimeBinding::IssueDelivery { destinations, .. } = binding {
+            if crate::native_v2_issue_delivery::access::named(binding)
+                .map_err(|e| invalid(e.to_string()))?
+            {
+                let urls = destinations.as_ref().ok_or_else(|| {
+                    invalid("named issue connections require explicit destinations")
+                })?;
+                for url in urls {
+                    crate::native_v2_issue_delivery::access::validate_url(url)
+                        .map_err(|e| invalid(e.to_string()))?;
+                }
+                continue;
+            }
             let forge = source
                 .and_then(crate::source_code_provider::adapters::core::source_forge)
                 .ok_or_else(|| invalid("issue delivery requires a source forge"))?;

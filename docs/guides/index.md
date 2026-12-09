@@ -17,7 +17,7 @@ Choose a guide to plan work, build a workflow or manage a run.
 - [Review an issue or PR](review.md)
 - [Review a PR in depth](code-review.md)
 - [Work from an issue](issue-trackers.md)
-- [GitHub, GitLab and Forgejo delivery](forge-delivery.md)
+- [Forge delivery](forge-delivery.md)
 - [Submit a stack](stacks.md)
 - [Observe and control runs](observe-and-control.md)
 - [Use a local graph as an ACP agent](acp.md)
