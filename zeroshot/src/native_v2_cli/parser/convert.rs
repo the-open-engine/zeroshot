@@ -10,15 +10,15 @@ use openengine_cluster_protocol::{
 use super::{
     RunExportWorkspaceArgs, AcpArgs, AttachArgs, Cli, CliCommand, ConnectionCommand,
     ConnectionScopeArg, StackCommand, StackSelectorArgs, StackSubmitArgs, RunArgs,
-    RunCheckpointsArgs, RunResumeArgs, RunLogsArgs, RunSelectorArgs, RunWatchArgs, TargetCommand,
-    TemplateCommand, TemplateName, UtilityCommand,
+    RunCheckpointsArgs, RunResumeArgs, RunLogsArgs, RunHistoryArgs, RunSelectorArgs, RunWatchArgs,
+    TargetCommand, TemplateCommand, TemplateName, UtilityCommand,
 };
 use crate::native_v2_cli::{
     BuiltinGraphTemplate, ConnectionInput, ConnectionRoute, ConnectionSetCommand, StackSelector,
     StackSubmitCommand, NativeV2CliCommand, NativeV2CliError, ProfileQualifier, ProfileReference,
-    RunCommand, RunGraph, RunLogsCommand, RunRepository, RunSourceForge, RunRuntime, RunSelection,
-    RunSelector, RunResumeCommand, RunCheckpointsCommand, RunWatchCommand, TargetAdd, TargetServe,
-    TemplateDelivery,
+    RunCommand, RunGraph, RunLogsCommand, RunHistoryCommand, RunRepository, RunSourceForge,
+    RunRuntime, RunSelection, RunSelector, RunResumeCommand, RunCheckpointsCommand,
+    RunWatchCommand, TargetAdd, TargetServe, TemplateDelivery,
 };
 
 #[path = "convert/profile_commands.rs"]
@@ -198,6 +198,7 @@ impl UtilityCommand {
                 validated_target(args.target).map(|target| NativeV2CliCommand::List { target })
             }
             Self::Status(args) => args.into_selector().map(NativeV2CliCommand::Status),
+            Self::History(args) => args.into_command(),
             Self::Watch(args) => args.into_command(),
             Self::Logs(args) => args.into_command(),
             Self::Attach(args) => args.into_command(),
@@ -648,17 +649,17 @@ fn run_input(
     }
 }
 
-/// The canonical `--task-from` URL: a GitHub issue or pull request, or a Jira or Linear issue.
+/// The canonical `--task-from` issue URL, or the existing GitHub.com review URL.
 fn task_url(url: &str) -> Result<String, NativeV2CliError> {
-    use crate::issue_tracker::{IssueTracker, IssueUrlError, parse_issue_url};
+    use crate::issue_tracker::{IssueUrlError, parse_issue_url};
     if let Ok(target) = crate::native_v2_review::parse_review_url(url) {
         return Ok(target.url);
     }
     match parse_issue_url(url) {
-        Ok(issue) if issue.tracker != IssueTracker::GitHub => Ok(issue.url),
+        Ok(issue) => Ok(issue.url),
         Err(error @ IssueUrlError::JiraCustomDomain) => Err(usage(error.to_string())),
         _ => Err(usage(
-            "--task-from requires a GitHub issue or pull-request URL, or a Jira Cloud or Linear issue URL",
+            "--task-from requires a code-forge issue URL, a GitHub pull-request URL, or a Jira Cloud or Linear issue URL",
         )),
     }
 }
@@ -875,6 +876,16 @@ impl RunWatchArgs {
             follow: self.follow,
             run: self.run.into_selector()?,
             after: self.after.map(Cursor::new),
+        }))
+    }
+}
+
+impl RunHistoryArgs {
+    fn into_command(self) -> Result<NativeV2CliCommand, NativeV2CliError> {
+        Ok(NativeV2CliCommand::History(RunHistoryCommand {
+            run: self.run.into_selector()?,
+            after: self.after.map(Cursor::new),
+            definition: self.definition,
         }))
     }
 }

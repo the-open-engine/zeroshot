@@ -176,6 +176,7 @@ fn run_operation_is_local(command: &NativeV2CliCommand) -> Option<bool> {
         NativeV2CliCommand::Checkpoints(command) => command.run.target.is_none(),
         NativeV2CliCommand::Watch(command) => command.run.target.is_none(),
         NativeV2CliCommand::Logs(command) => command.run.target.is_none(),
+        NativeV2CliCommand::History(command) => command.run.target.is_none(),
         NativeV2CliCommand::Attach { run, .. } => run.target.is_none(),
         _ => return None,
     };

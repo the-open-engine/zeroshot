@@ -151,9 +151,19 @@ envelope fields, undeclared labels and invalid types produce `malformed`. Signal
 choice guards and remain observable in durable run history, just as agent verifier signals do.
 
 Process input and output are each bounded at 8 MiB. A result must also fit the ledger's
-1 MiB serialized completion event, including execution metadata. Complete stderr is retained
-as bounded diagnostics with resolved connection values redacted. Truncated stderr is omitted because its cut boundary
-may split a credential. A nonzero exit becomes `crash`, and invalid or oversized
+1 MiB serialized completion event, including execution metadata. Stderr streams live to logs and
+attach as newline-delimited records, with a trailing partial line flushed at normal EOF. Each line
+has a 16 KiB byte limit; oversized lines are discarded completely with one `diagnostics omitted`
+notice. Resolved connection values, including multiline pieces and escaped forms, are redacted
+before log bounding, including each multiline piece's escaped forms and Unicode escapes in
+prefixed diagnostics, malformed JSON and deeply nested records. Matching preserves other text
+and does not depend on parsing a complete JSON document.
+A redacted top-level JSON object with `"event":"progress"` or `"event":"action"`
+is an info record; all other stderr is logged at error level. Each execution emits at most 1,000
+stderr records (including omission notices), then one overflow notice, while continuing to drain
+the pipe. Cancellation stops live emission and preserves process cleanup and terminal diagnostics.
+Stderr continues draining during process cleanup after a failed input or output transfer.
+A nonzero exit becomes `crash`, and invalid or oversized
 JSON becomes `malformed`. The ordinary graph error and retry rules apply. Cancellation and the
 node's optional `timeoutMs` terminate the process tree through the shared process runner.
 Linux cleanup also covers detached descendants and controller death; Windows uses Job Objects.
@@ -280,7 +290,11 @@ the same operation need a shared external reservation authority.
 When moving from another controller, export its already-used and unresolved keys in a JSON manifest:
 
 ```json
-{"version":1,"namespace":"billing.create-invoice","holds":[{"key":"invoice-42","evidence":"previous provider journal entry 731"}]}
+{
+  "version": 1,
+  "namespace": "billing.create-invoice",
+  "holds": [{ "key": "invoice-42", "evidence": "previous provider journal entry 731" }]
+}
 ```
 
 Drain the source controller before taking the final snapshot. Run
@@ -319,6 +333,11 @@ usage begins at zero; Active Memory delivery sets begin fresh even for a continu
 | --------------- | ------------------------------------------------------------------------------------------------------- |
 | `execution`     | Opens a fresh provider session for each execution of the node, then closes it                           |
 | `node_instance` | Reuses one conversation across node-instance visits and supported checkpoint or suspended continuations |
+
+Use `execution` on reviewers when you want an independent check with no leftover context from
+earlier passes, and `node_instance` on workers or long-context reviewers when retaining the
+provider conversation matters more for cached-input token savings. Graph loop limits apply per
+run, so restarting an exhausted run begins a fresh review budget.
 
 If a reused session is lost, zeroshot fails that execution with `session_lost`. It does not open a
 replacement session silently.
@@ -737,6 +756,8 @@ options. Native user and project configuration can still supply these settings.
 
 Codex `exec` subcommand tokens (`resume`, `fork`, `review`, `help`) are runtime-owned anywhere
 in `args`; if a native option needs one as a literal value, use its `--option=value` form.
+For Codex sandbox overrides, pass `["--config", "sandbox_mode=\"...\""]` instead of
+`--sandbox`, which Codex rejects on `codex exec resume`.
 Codex prompt attachments (`--image`/`-i`) are also runtime-owned. Claude reserves `--from-pr`, `--teleport`, `--system-prompt-file`
 and `--append-system-prompt-file` to preserve session and prompt ownership.
 

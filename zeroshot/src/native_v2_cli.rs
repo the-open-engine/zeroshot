@@ -408,6 +408,13 @@ pub struct RunLogsCommand {
     pub execution: Option<ExecutionRef>,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RunHistoryCommand {
+    pub run: RunSelector,
+    pub after: Option<Cursor>,
+    pub definition: bool,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, clap::Subcommand)]
 pub enum EffectCommand {
     /// Atomically import existing reservations from a versioned JSON manifest before handing off execution.
@@ -513,6 +520,7 @@ pub enum NativeV2CliCommand {
         target: Option<String>,
     },
     Status(RunSelector),
+    History(RunHistoryCommand),
     Watch(RunWatchCommand),
     Logs(RunLogsCommand),
     Attach {
@@ -676,6 +684,8 @@ pub enum NativeV2CliError {
     Local(String),
     #[error(transparent)]
     Ledger(#[from] crate::v2_run_ledger::RunLedgerError),
+    #[error(transparent)]
+    History(#[from] crate::native_v2_observability::history::HistoryError),
     #[error("{0}")]
     LocalRequestTimeout(String),
     #[error("Zeroshot OECP request failed: {0}")]
@@ -974,6 +984,17 @@ pub trait NativeV2CliBackend: Send + Sync {
         target: Option<&str>,
         params: RunStatusParams,
     ) -> Result<CliRunStatusResult, NativeV2CliError>;
+
+    /// Local retained history only; named targets must never fall back to local storage.
+    async fn run_history(
+        &self,
+        _command: RunHistoryCommand,
+    ) -> Result<serde_json::Value, NativeV2CliError> {
+        Err(NativeV2CliError::Target(
+            "this command cannot read private history from named targets; use a local run"
+                .to_owned(),
+        ))
+    }
     async fn resume_workspace_choice(
         &self,
         _target: Option<&str>,

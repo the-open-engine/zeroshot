@@ -37,7 +37,9 @@ is refused with the lane, executable, reported version, supported range and inst
 | `opencode`    | 2.4.0   | Open                      | Declared Copilot token and native plugin hooks                            |
 
 An open upper bound accepts newer releases at version preflight; an exclusive upper bound marks a
-known incompatibility. Claude retains its first-turn check using the same range declaration.
+known incompatibility. Version preflight requires a stable numeric `MAJOR.MINOR.PATCH` release and
+rejects prerelease builds such as `-alpha` or `-beta`. Claude retains its first-turn check using
+the same range declaration.
 Contained Claude launches disable the native auto-updater to preserve the image's exact tested pin.
 
 Copilot independently requires numeric integer `protocolVersion: 3` at session connection. Passing

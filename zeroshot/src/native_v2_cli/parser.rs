@@ -211,6 +211,12 @@ enum UtilityCommand {
     /// Finished runs need no controller and omit this entry. A successful read exits 0.
     Status(RunSelectorArgs),
 
+    /// Read one bounded page of retained run history as JSON, without starting or recovering a controller.
+    ///
+    /// Local runs only. By default, reads surviving history across continuation and rewind parts.
+    /// Use --part for one exact ledger. A successful read exits 0, whatever the run's result.
+    History(RunHistoryArgs),
+
     /// Follow durable status as NDJSON. graphResult appears when the graph ends; following continues until the run finishes, including its postmortem and finalization.
     Watch(RunWatchArgs),
 
@@ -748,8 +754,8 @@ struct RunArgs {
     )]
     input: Option<PathBuf>,
 
-    /// Resolve a GitHub issue or pull-request URL, or a Jira Cloud or Linear issue URL, into the
-    /// graph's initial input before starting.
+    /// Resolve a GitHub, GitLab, Forgejo, Jira Cloud or Linear issue URL into a change task,
+    /// or a GitHub.com issue/pull-request URL into review input, before starting.
     #[arg(long, value_name = "URL", required_unless_present = "input")]
     task_from: Option<String>,
 
@@ -1131,6 +1137,20 @@ struct RunLogsArgs {
     /// Return records only for this opaque execution selector.
     #[arg(long, value_name = "EXECUTION_REF")]
     execution: Option<String>,
+}
+
+#[derive(Debug, Args)]
+struct RunHistoryArgs {
+    #[command(flatten)]
+    run: RunSelectorArgs,
+
+    /// Read strictly after this history cursor. Pass the page's nextCursor unchanged.
+    #[arg(long, value_name = "CURSOR", conflicts_with = "definition")]
+    after: Option<String>,
+
+    /// Export the frozen admitted graph, runtime and initial input instead of history events.
+    #[arg(long)]
+    definition: bool,
 }
 
 #[derive(Debug, Args)]

@@ -529,6 +529,18 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   every declared signal present and its label validated by the existing verifier response contract.
   Verifier results use the shared log/failure-context bridge with resolved connection redactions.
   Parser diagnostics redact literal and Rust-debug-escaped connection values before truncation.
+  Scripts opt into the process runner's bounded stderr stream; other callers retain tail-only
+  behavior. Newline frames hold at most 16 KiB, flush partial lines only at normal EOF, and omit
+  oversized lines entirely. Redact multiline connection pieces and literal/escaped overlapping
+  values before log bounding and JSON event routing. Include escaped forms of each multiline
+  piece and map decoded JSON-escape matches onto original bytes, independently of document
+  shape/depth; union raw and decoded overlaps before replacing anything. Top-level event routing
+  validates other fields as raw JSON without building a recursive tree. Progress/action events use Info;
+  other stderr uses Error. Count omission notices in the 1,000-record execution cap, emit one
+  overflow notice, and keep draining. Reserve durable queue space for terminal records, stop
+  live publication on cancellation, and never republish the retained stderr tail.
+  Keep the same stderr reader alive through process release after stdin/stdout transfer errors;
+  drain pending frames alongside cleanup and never poll an already completed reader again.
   Successful verifier outcomes count as successful script timing. See the complete signal-routing
   example in [the runtime plan reference](docs/reference/runtime-plan.md#script).
   Its portable signal/history regression stays in the `tool_activity` suite selected by macOS CI.
@@ -902,12 +914,24 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   native adapter. Source-less receipts omit `sourceRevision`.
 - `--task-from` prepares input before graph dispatch, shaped by the graph's initial input. A review
   graph (`url`/`context`) gets a GitHub issue/PR resolved into ordinary `url`/`context` input and
-  exact source. A change graph (`task`) gets a GitHub, Jira Cloud or Linear issue as quoted `task`
+  exact source. A change graph (`task`) gets a GitHub (including Enterprise), GitLab, configured
+  Forgejo, Jira Cloud or Linear issue as quoted `task`
   text (Jira/Linear read locally with `LINEAR_API_KEY` or `JIRA_EMAIL`/`JIRA_API_TOKEN`, comments
   only by authors who may edit the issue) plus its canonical URL in `issueNumber` when declared; the
-  source follows the ordinary rules. `issueNumber` accepts empty, a canonical number or an issue
+  source follows the ordinary rules. Non-GitHub.com forge issues are read locally through the
+  existing issue API, destination classifier and native host credential helpers. `GH_HOST`,
+  `GITLAB_HOST` and issue-reader-only `FORGEJO_HOST` bind ambient tokens to exact instances;
+  configured bases include installation prefixes. An explicit matching source instance can select
+  the issue instance too, while issue reads never replace the selected change repository.
+  Unknown/mismatched instances refuse before authenticated HTTP; Forgejo reads use `FORGEJO_TOKEN`.
+  Host selectors sharing an origin match complete installation scopes before refusing a mismatch.
+  Issue syntax follows the final forge route; standalone `-` installation segments stay in the base.
+  GitLab inference requires a namespace and project before its delimiter; a GitHub repo may be `-`.
+  Issue reads validate returned instance/repository/IID identity (GitHub repository names ignore
+  ASCII case) and retain the API's canonical link, including GitLab `/-/work_items/` issue URLs.
+  `issueNumber` accepts empty, a canonical number or an issue
   URL: a number or same-repository GitHub.com URL keeps `Closes #n` and the issue comment, Jira keys
-  lead the PR title, Linear adds `Fixes KEY`, others add `Issue: <url>`. Targets receive URL values
+  lead the PR title, Linear adds `Fixes KEY`, other forges add only `Issue: <url>`. Targets receive URL values
   only when they advertise `openengine.issue-references/v1`. Review context
   always includes `reviewScope`: empty for an issue, complete base/head identity for a PR.
   `issue-review` retains the basic issue-proposal report. `pr-review` requires complete PR scope
@@ -2207,6 +2231,14 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   Ordinary runs retain run-scoped session keys.
 
 ## CLI and target contracts
+
+- `history RUN_ID` reads one bounded JSON page through `RunHistoryService`; `--after` accepts
+  the returned `nextCursor`, and `--definition` exports the frozen admitted definition instead.
+  These modes conflict. Logical reads follow surviving continuation/rewind ranges; `--part`
+  selects an exact ledger with native cursors. Reads retain the existing directory guard, never
+  initialize or recover a controller, and succeed independently of the graph result. Named
+  targets are refused without local fallback or new private HTTP routes. History errors retain
+  their existing problem codes in JSON diagnostics. This CLI surface needs no MCP/skill change.
 
 - Local `ZEROSHOT_WAIT_IN_PLACE_THRESHOLD` is an opt-in whole-second host setting from 1 through
   2,592,000 (30 days); unset or empty keeps waits resident. Fresh and successor launches carry it

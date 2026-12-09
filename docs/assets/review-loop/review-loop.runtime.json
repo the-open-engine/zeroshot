@@ -4,17 +4,17 @@
   "nodes": {
     "worker": {
       "kind": "agent",
-      "model": "YOUR_MODEL_ID",
+      "model": "gpt-6.1-sol",
       "sessionScope": "node_instance"
     },
     "acceptance": {
       "kind": "agent",
-      "model": "YOUR_MODEL_ID",
+      "model": "gpt-6.1-sol",
       "sessionScope": "execution"
     },
     "code": {
       "kind": "agent",
-      "model": "YOUR_MODEL_ID",
+      "model": "gpt-6.1-sol",
       "sessionScope": "execution"
     }
   }

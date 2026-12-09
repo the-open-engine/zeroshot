@@ -39,6 +39,12 @@ fn every_ambient_alias_requires_the_selected_host() {
         ),
         (
             GITHUB,
+            "company.ghe.com:8443",
+            "GH_HOST",
+            &["GH_TOKEN", "GITHUB_TOKEN"][..],
+        ),
+        (
+            GITHUB,
             "git.example.test",
             "GH_HOST",
             &["GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"][..],

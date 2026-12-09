@@ -1,5 +1,5 @@
 //! `--task-from` input: a review of a GitHub issue or pull request, or a change driven by a
-//! GitHub, Jira or Linear issue, reused across uncertain submission retries.
+//! code-forge, Jira or Linear issue, reused across uncertain submission retries.
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::Read;
@@ -12,6 +12,7 @@ use sha2::{Digest, Sha256};
 use crate::execution::platform::{FileAccess, private_directory, private_file};
 use crate::native_v2_cli::{NativeV2CliBackend, NativeV2CliError, RunCommand, RunInput};
 use crate::native_v2_review::{PreparedReview, ReviewResolutionAccess, ReviewResolutionRequest};
+use crate::native_v2_cli::local::native_forge::IssueReader;
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -57,13 +58,29 @@ pub(super) async fn resolve<B: NativeV2CliBackend>(
         runtime: &profile.runtime,
         github_token: github_token.as_deref(),
     };
-    // Jira and Linear are read here with the shell's credentials, not through the target.
+    // Other issue trackers/instances are read here with local credentials, not through the target.
     let read_here = shape != TaskShape::Review
         && crate::native_v2_review::parse_review_url(&request.url).is_err();
+    let issue = crate::issue_tracker::parse_issue_url(&request.url).ok();
+    let forge_reader = match issue
+        .as_ref()
+        .filter(|issue| issue.tracker == crate::issue_tracker::IssueTracker::Forge)
+    {
+        Some(issue) if read_here => {
+            Some(IssueReader::new(issue, run.source_forge.as_ref(), available).await?)
+        }
+        _ => None,
+    };
     let namespace = match &run.submission_key {
         None => None,
         Some(_) if read_here => {
-            tracker_namespace(backend, run.target.as_deref(), available).await?
+            tracker_namespace(
+                backend,
+                run.target.as_deref(),
+                available,
+                forge_reader.as_ref(),
+            )
+            .await?
         }
         Some(_) => {
             backend
@@ -88,6 +105,7 @@ pub(super) async fn resolve<B: NativeV2CliBackend>(
                 issue_number,
                 access,
                 available,
+                forge_reader: forge_reader.as_ref(),
             };
             input.initial_input = Some(match cache {
                 Some(cache) => cache.prepare_change(backend, change).await?,
@@ -98,17 +116,18 @@ pub(super) async fn resolve<B: NativeV2CliBackend>(
     Ok(input)
 }
 
-/// Jira and Linear snapshots stay with the target's identity and with the shell credentials that
+/// Locally read issue snapshots stay with the target's identity and the credentials that
 /// read them; those credentials take the place a direct target gives the GitHub token.
 async fn tracker_namespace<B: NativeV2CliBackend>(
     backend: &B,
     target: Option<&str>,
     available: &dyn Fn(&str) -> Option<OsString>,
+    forge_reader: Option<&IssueReader>,
 ) -> Result<Option<String>, NativeV2CliError> {
     let Some(target) = target else {
         return Ok(Some("tracker:local".to_owned()));
     };
-    let reader = [
+    let mut reader = [
         "JIRA_EMAIL",
         "JIRA_API_TOKEN",
         "JIRA_CLOUD_ID",
@@ -121,10 +140,22 @@ async fn tracker_namespace<B: NativeV2CliBackend>(
             .into_owned()
     })
     .join("\n");
+    if let Some(forge_reader) = forge_reader {
+        reader.push_str(&forge_reader.cache_identity());
+    }
     let namespace = backend
         .review_cache_namespace(Some(target), Some(&reader))
         .await?;
-    Ok(namespace.map(|namespace| format!("tracker:{namespace}")))
+    Ok(namespace.map(|namespace| {
+        if forge_reader.is_some() {
+            format!(
+                "tracker:{namespace}:{:x}",
+                Sha256::digest(reader.as_bytes())
+            )
+        } else {
+            format!("tracker:{namespace}")
+        }
+    }))
 }
 
 fn task_shape(
@@ -140,7 +171,7 @@ fn task_shape(
         return match review {
             Some(_) => Ok(TaskShape::Review),
             None => Err(invalid(
-                "review graphs take GitHub issues and pull requests; Jira and Linear issues need a graph whose input has `task`",
+                "review graphs take GitHub.com issues and pull requests; other forge, Jira and Linear issues need a graph whose input has `task`",
             )),
         };
     }
@@ -182,10 +213,11 @@ struct ChangeRequest<'a> {
     issue_number: bool,
     access: ReviewResolutionAccess<'a>,
     available: &'a dyn Fn(&str) -> Option<OsString>,
+    forge_reader: Option<&'a IssueReader>,
 }
 
 /// `{task, issueNumber}` from an issue on any tracker. GitHub issues resolve as before, through
-/// the target for named targets; Jira and Linear are read here with the shell's credentials.
+/// the target for named targets; other instances/trackers are read here with local credentials.
 async fn fresh_change<B: NativeV2CliBackend>(
     backend: &B,
     change: ChangeRequest<'_>,
@@ -213,6 +245,8 @@ async fn fresh_change<B: NativeV2CliBackend>(
             text,
             warnings: Vec::new(),
         }
+    } else if let Some(reader) = change.forge_reader {
+        reader.read().await?
     } else {
         crate::issue_tracker::read::read_task(&issue, change.available)
             .await

@@ -191,6 +191,10 @@ where
 {
     let backend = context.backend;
     let command = match command {
+        NativeV2CliCommand::History(command) => {
+            write_json(output, &backend.run_history(command).await?)?;
+            return Ok(CliOutcome::Completed);
+        }
         command @ NativeV2CliCommand::Steer { .. } => {
             return steering::execute(command, context, output).await;
         }

@@ -63,6 +63,8 @@ mod lineage;
 #[path = "local/streams.rs"]
 mod streams;
 
+#[path = "local/history.rs"]
+mod history;
 #[path = "local/inspection.rs"]
 mod inspection;
 
