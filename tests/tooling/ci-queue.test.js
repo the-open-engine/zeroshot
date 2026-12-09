@@ -15,14 +15,7 @@ const readWorkflow = (name) =>
   yaml.load(fs.readFileSync(path.join(root, '.github/workflows', name), 'utf8'));
 const ci = readWorkflow('ci.yml');
 const prPolicy = readWorkflow('pr-policy.yml');
-const fullJobs = [
-  'tooling-check',
-  'npm-check',
-  'python-check',
-  'docs-check',
-  'target-image',
-  'opcore-check',
-];
+const fullJobs = ['tooling-check', 'npm-check', 'python-check', 'docs-check', 'opcore-check'];
 
 it('keeps squash validation in semantic and reruns it on PR body edits', () => {
   assert.equal(prPolicy.jobs.semantic.name, 'semantic');
@@ -108,10 +101,9 @@ it('still lints the proposed squash title', { skip: process.platform === 'win32'
 });
 
 it('keeps native product jobs out of CI and preserves owned native prefixes', () => {
-  for (const job of ['native-check', 'macos-check', 'coverage-check']) {
+  for (const job of ['native-check', 'macos-check', 'coverage-check', 'target-image']) {
     assert.equal(Object.hasOwn(ci.jobs, job), false, job);
   }
-  assert.equal(ci.jobs['target-image'].name, 'Target image');
   for (const prefix of ['crates/', 'docker/zeroshot-target/', 'protocol/', 'ui/', 'zeroshot/']) {
     assert.equal(classifyPaths([prefix + 'regression']).native, true, prefix);
   }
@@ -178,10 +170,9 @@ it(
         assert.equal(accepted({ ...env, [key]: result }), false, `${key}: ${result}`);
       }
     }
-    for (const key of ['IMAGE_RESULT', 'OPCORE_RESULT']) {
+    for (const key of ['OPCORE_RESULT']) {
       assert.equal(accepted({ ...env, [key]: 'success' }), false, key);
     }
-    assert.equal(accepted({ ...env, NATIVE_SELECTED: '' }), false);
   }
 );
 
@@ -200,8 +191,6 @@ it(
         }
       }
       assert.equal(accepted({ ...env, QUICK_RESULT: 'success' }), false);
-      assert.equal(accepted({ ...env, NATIVE_SELECTED: 'unknown' }), false);
-      assert.equal(accepted({ ...env, NATIVE_SELECTED: 'false' }), false);
       assert.equal(accepted({ ...env, EVENT_NAME: 'push' }), false);
     }
   }

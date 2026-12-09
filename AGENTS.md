@@ -2785,10 +2785,8 @@ with `npm i -g @the-open-engine-company/zeroshot` or build `zeroshot` with Cargo
   including on macOS where its default spelling traverses symlinks. Storage link rejection stays enabled.
 - `.opcore.json` owns the full-source Opcore policy. PR quick checks run checksum-pinned Opcore Fast
   before queue admission. The reusable `.github/workflows/opcore.yml` checks the actual merge candidate
-  with Fast and Cargo with warnings denied in merge-group/manual full CI. Both Fast passes skip
-  root-README-only changes identified by the shared CI classifier. Cargo uses the complete checkout
-  because Opcore's Rust snapshot omits embedded Python assets. The two exact PowerShell exclusions
-  reflect unsupported parsing; the Windows native CI lane still runs those scripts.
+  with Fast in merge-group/manual full CI; it does not run Cargo. Both Fast passes skip
+  root-README-only changes identified by the shared CI classifier.
 - Local pre-commit and pre-push hooks share the CI classifier's root-README-only shortcut.
   Empty or unavailable push history runs the full tooling suite. Only new branches may use the
   merge base with `origin/main`; a missing existing remote commit must never use that fallback.
@@ -2918,8 +2916,8 @@ python -m mkdocs build --strict
   image argument or environment layer. `build-restic.sh OUTPUT_ROOT --source-only` stages verified
   source for Go-only builders, which consume `ZEROSHOT_RESTIC_SOURCE_ARCHIVE` and recheck its pin.
 - CI has native, Python, repository-tooling, npm-package, and strict-documentation lanes plus stable
-  aggregate `required`. Pull requests run formatting, lightweight tooling and CI contract checks,
-  then wait for authenticated exact-head Greptile completion. Full applicable lanes run only for
+  aggregate `required`. Pull requests run formatting, lightweight tooling and CI contract checks.
+  Full applicable lanes run only for
   merge groups or manual dispatch; ordinary main pushes do not repeat pre-merge validation.
   Reusable Opcore participates in the full-CI aggregate. The aggregate rejects
   missing, failed and unexpectedly skipped checks for the selected event and paths.
@@ -2928,13 +2926,10 @@ python -m mkdocs build --strict
   applicable lane. `.github/select-ci-lanes.sh` shares history selection between CI and Opcore;
   empty, unavailable, or manually dispatched history selects full checks. The README lane participates
   in `required`, and missing or failed results block delivery.
-  On PRs, that aggregate waits for Greptile's latest review check on the exact
-  head to complete; findings remain review input for the worker rather than automatic CI failures.
-  Merge groups use the completed PR gate because Greptile does not review merge-group commits.
   `.github/ci-path-classifier.js` owns fail-closed path routing and cross-lane producer/consumer
-  dependencies. CI does not run the native product suites: no Linux or Windows workspace tests,
-  macOS regressions or Rust coverage. Native changes select the target image lane plus the Python
-  and repository-tooling lanes that depend on them. Run native checks locally on Linux or macOS
+  dependencies. CI does not build or test the native product: no workspace tests, `cargo check`,
+  macOS regressions, Rust coverage or target image. Native changes select the Python and
+  repository-tooling lanes that depend on them; the release workflow still builds the image. Run native checks locally on Linux or macOS
   before delivery with `cargo test --workspace`. Windows has no supported local test runner: Cargo
   runs test processes in a Job that forbids the detached controllers the portable tests launch.
   Conversation and checkout-preservation fixtures launch outside their explicit `--cwd` workspace

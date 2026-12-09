@@ -375,7 +375,8 @@ jobs:
           manifest="$(mktemp)"
           trap 'rm -f "$manifest"' EXIT
           url="${DOCS_SITE_URL%/}/$DOCS_VERSION/manifest.json"
-          for attempt in {1..120}; do
+          attempts="${DOCS_MANIFEST_ATTEMPTS:-120}"
+          for ((attempt = 1; attempt <= attempts; attempt++)); do
             if curl --fail --silent --show-error --location --max-redirs 3 \
               --connect-timeout 2 --max-time 5 --max-filesize 1048576 \
               --header 'Cache-Control: no-cache' --output "$manifest" "$url" &&
@@ -404,8 +405,8 @@ jobs:
               echo "Verified public documentation manifest: $url"
               exit 0
             fi
-            if [[ "$attempt" -eq 120 ]]; then
-              echo "::error::Public documentation manifest did not match after 120 attempts: $url"
+            if [[ "$attempt" -eq "$attempts" ]]; then
+              echo "::error::Public documentation manifest did not match after $attempts attempts: $url"
               exit 1
             fi
             sleep 5

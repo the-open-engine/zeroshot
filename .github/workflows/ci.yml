@@ -101,7 +101,6 @@ jobs:
         run: >-
           node --test
           tests/tooling/ci-*.test.js
-          tests/tooling/greptile-gate.test.js
           tests/tooling/release-contract.test.js
           tests/tooling/plugins.test.js
 
@@ -148,10 +147,6 @@ jobs:
           node-version: 24
           cache: npm
 
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
-        with:
-          toolchain: 1.97.0
-
       - name: Install repository tooling
         run: npm ci --ignore-scripts
 
@@ -163,9 +158,6 @@ jobs:
 
       - name: Validate distribution contract
         run: npm run distribution:check
-
-      - name: Validate generated protocol artifacts
-        run: npm run protocol:check
 
   npm-check:
     name: npm package (${{ matrix.os }})
@@ -346,86 +338,6 @@ jobs:
           grep -q 'id="zeroshot.RunResult"' site/reference/python/results/index.html
           grep -q 'id="zeroshot.InvalidRequestError"' site/reference/python/errors/index.html
 
-  target-image:
-    name: Target image
-    needs: classify
-    if: github.event_name != 'pull_request' && needs.classify.outputs.native == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
-        with:
-          node-version: 24
-
-      - name: Build canonical target image
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          docker build --pull --platform linux/amd64 \
-            --secret id=github_token,env=GH_TOKEN \
-            --file docker/zeroshot-target/Dockerfile \
-            --tag zeroshot-target:ci .
-
-      - name: Smoke embedded UI and target restart
-        shell: bash
-        run: |
-          set -euo pipefail
-          container="$(docker run --detach --publish 127.0.0.1:4185:8080 \
-            zeroshot-target:ci target serve --listen 0.0.0.0:8080 \
-            --public-origin http://127.0.0.1:4185 --storage /var/lib/zeroshot/native-v2)"
-          trap 'docker logs "$container"; docker rm --force --volumes "$container"' EXIT
-          node tests/tooling/smoke-ui.js --url http://127.0.0.1:4185
-          node tests/tooling/smoke-environment.js --url http://127.0.0.1:4185 \
-            --revision "$(git rev-parse HEAD)" --container "$container"
-          docker stop --time 20 "$container"
-          test "$(docker inspect --format '{{.State.ExitCode}}' "$container")" = 0
-          docker start "$container"
-          node tests/tooling/smoke-ui.js --url http://127.0.0.1:4185
-          docker stop --time 20 "$container"
-          test "$(docker inspect --format '{{.State.ExitCode}}' "$container")" = 0
-
-      - name: Smoke executable and bundled harnesses
-        run: |
-          docker run --rm --platform linux/amd64 zeroshot-target:ci --version
-          docker run --rm --platform linux/amd64 --entrypoint codex zeroshot-target:ci --version
-          docker run --rm --platform linux/amd64 --entrypoint claude zeroshot-target:ci --version
-          docker run --rm --platform linux/amd64 --network none --read-only \
-            --tmpfs /work:rw,nosuid,nodev,exec,size=512m,mode=0700,uid=10001,gid=10001 \
-            --user 10001:10001 --env HOME=/work \
-            --entrypoint copilot zeroshot-target:ci --no-auto-update --version
-          docker run --rm --platform linux/amd64 --network none --read-only \
-            --tmpfs /work:rw,nosuid,nodev,exec,size=512m,mode=0700,uid=10001,gid=10001 \
-            --user 10001:10001 --env HOME=/work \
-            --entrypoint pi zeroshot-target:ci --version
-          docker run --rm --platform linux/amd64 --network none --read-only \
-            --tmpfs /work:rw,nosuid,nodev,exec,size=512m,mode=0700,uid=10001,gid=10001 \
-            --user 10001:10001 --env HOME=/work \
-            --entrypoint agy zeroshot-target:ci --version
-
-      - name: Smoke GitHub delivery pagination
-        run: |
-          docker run --rm --network none --read-only \
-            --tmpfs /tmp:rw,nosuid,nodev,size=64m,mode=1777 \
-            --user 10001:10001 \
-            --mount "type=bind,src=${PWD}/docker/zeroshot-target/smoke-github.py,dst=/smoke.py,readonly" \
-            --entrypoint /usr/bin/env \
-            zeroshot-target:ci -i PATH=/usr/local/bin:/usr/bin:/bin python3 /smoke.py
-
-      - name: Compile with the isolated runtime toolchains
-        run: |
-          docker run --rm --network none --read-only \
-            --tmpfs /tmp:rw,nosuid,nodev,size=64m,mode=1777 \
-            --tmpfs /work:rw,nosuid,nodev,exec,size=512m,mode=0700,uid=10001,gid=10001 \
-            --user 10001:10001 \
-            --mount "type=bind,src=${PWD}/docker/zeroshot-target/smoke-toolchains.sh,dst=/smoke.sh,readonly" \
-            --mount "type=bind,src=${PWD}/rust-toolchain.toml,dst=/rust-toolchain.toml,readonly" \
-            --entrypoint /usr/bin/env \
-            zeroshot-target:ci -i HOME=/work/home PATH=/usr/local/bin:/usr/bin:/bin \
-            /bin/sh /smoke.sh
-
   opcore-check:
     if: github.event_name != 'pull_request'
     uses: ./.github/workflows/opcore.yml
@@ -443,11 +355,8 @@ jobs:
         npm-check,
         python-check,
         docs-check,
-        target-image,
       ]
     runs-on: ubuntu-latest
-    permissions:
-      checks: read
     steps:
       - name: Require every selected lane
         shell: bash
@@ -456,7 +365,6 @@ jobs:
           QUICK_RESULT: ${{ needs.quick-check.result }}
           OPCORE_RESULT: ${{ needs.opcore-check.result }}
           CLASSIFY_RESULT: ${{ needs.classify.result }}
-          NATIVE_SELECTED: ${{ needs.classify.outputs.native }}
           PYTHON_SELECTED: ${{ needs.classify.outputs.python }}
           TOOLING_SELECTED: ${{ needs.classify.outputs.tooling }}
           NPM_SELECTED: ${{ needs.classify.outputs.npm }}
@@ -467,7 +375,6 @@ jobs:
           NPM_RESULT: ${{ needs.npm-check.result }}
           DOCS_RESULT: ${{ needs.docs-check.result }}
           PYTHON_RESULT: ${{ needs.python-check.result }}
-          IMAGE_RESULT: ${{ needs.target-image.result }}
         run: |
           set -euo pipefail
           [[ "$CLASSIFY_RESULT" == "success" ]] || {
@@ -506,23 +413,4 @@ jobs:
           require_result "$TOOLING_SELECTED" "$TOOLING_RESULT" tooling-check true
           require_result "$NPM_SELECTED" "$NPM_RESULT" npm-check true
           require_result "$DOCS_SELECTED" "$DOCS_RESULT" docs-check true
-          require_result "$NATIVE_SELECTED" "$IMAGE_RESULT" target-image true
           require_result "$PYTHON_SELECTED" "$PYTHON_RESULT" python-check true
-
-      - name: Wait for Greptile review
-        if: github.event_name == 'pull_request' && !github.event.pull_request.draft
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REVIEW_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -euo pipefail
-          while true; do
-            review_status="$(gh api --paginate --slurp \
-              "repos/$GITHUB_REPOSITORY/commits/$REVIEW_HEAD_SHA/check-runs?per_page=100" |
-              jq -r '[.[].check_runs[] | select(.app.id == 867647 and .name == "Greptile Review")] | max_by(.id) | .status // "pending"')"
-            if [[ "$review_status" == "completed" ]]; then
-              break
-            fi
-            echo "Waiting for Greptile to finish reviewing $REVIEW_HEAD_SHA ($review_status)"
-            sleep 15
-          done

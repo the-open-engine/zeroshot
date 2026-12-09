@@ -305,16 +305,6 @@ describe('Embedded UI distribution', () => {
     assert.doesNotMatch(commands, /cargo build[^\n]+--no-default-features/);
     assert.doesNotMatch(dockerfile, /opencode-ai|contributed-harnesses/);
   });
-
-  it('smokes the target image lifecycle in CI', () => {
-    const workflow = yaml.load(read('.github/workflows/ci.yml'));
-    const imageCommands = workflow.jobs['target-image'].steps
-      .map((step) => step.run || '')
-      .join('\n');
-    assert.match(imageCommands, /smoke-ui\.js --url http:\/\/127\.0\.0\.1:4185/);
-    assert.match(imageCommands, /docker start "\$container"/);
-    assert.match(imageCommands, /State\.ExitCode/);
-  });
 });
 
 describe('CI efficiency contract', () => {

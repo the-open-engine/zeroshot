@@ -512,15 +512,15 @@ function runDocsPublicationVerification(t, replies, current = false) {
     workflow: '.github/workflows/docs.yml',
     job: 'publish',
     step: docsPublicationStep,
-    // Exhausting the step starts curl and python3 120 times, about 3 s on a CI runner. Allow 0.5 s
-    // an attempt so a briefly slow runner passes while a real `sleep 5` or stalled request fails.
-    timeout: 120 * 500,
+    // Six attempts keep exhaustion fast; allow 1 s each so a real `sleep 5` or stalled request fails.
+    timeout: 6 * 1000,
     prefix: 'export http_proxy="$HTTP_PROXY"\nsleep() { echo "sleep:$1"; }\n',
     environment: {
       DOCS_SITE_URL: 'http://pages.localhost/zeroshot/',
       DOCS_VERSION: current ? 'current' : 'v15.0',
       ZEROSHOT_PRODUCT_DOCS_VERSION: current ? '' : '15.0.0',
       SOURCE_COMMIT: docsPublicationCommit,
+      DOCS_MANIFEST_ATTEMPTS: '6',
     },
     respond(_request, response, index) {
       const reply = replies[Math.min(index, replies.length - 1)];
@@ -532,9 +532,9 @@ function runDocsPublicationVerification(t, replies, current = false) {
 
 function assertDocsPublicationExhausted(result) {
   assert.notEqual(result.code, 0);
-  assert.equal(result.requests.length, 120);
-  assert.equal((result.stdout.match(/sleep:5/g) ?? []).length, 119);
-  assert.match(result.stdout, /did not match after 120 attempts/);
+  assert.equal(result.requests.length, 6);
+  assert.equal((result.stdout.match(/sleep:5/g) ?? []).length, 5);
+  assert.match(result.stdout, /did not match after 6 attempts/);
   assert.doesNotMatch(result.stdout, /Verified public documentation/);
 }
 
