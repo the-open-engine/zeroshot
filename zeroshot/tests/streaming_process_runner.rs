@@ -1,9 +1,5 @@
 use std::collections::BTreeMap;
 use std::fs;
-#[cfg(windows)]
-use std::path::PathBuf;
-#[cfg(windows)]
-use std::process::Stdio;
 
 use tokio::sync::watch;
 use tokio::time::{Duration, Instant, timeout};
@@ -358,68 +354,6 @@ async fn close_and_release_are_idempotent_for_one_shot_sessions() {
             ProcessCleanupEvidence::NotRequired
         }
     );
-}
-
-#[cfg(windows)]
-const WINDOWS_PROCESS_FIXTURE: &str = "ZEROSHOT_STREAMING_PROCESS_FIXTURE";
-
-#[cfg(windows)]
-async fn windows_process_fixture(pid_file: std::ffi::OsString) {
-    if pid_file == "descendant" {
-        tokio::time::sleep(Duration::from_secs(60)).await;
-        return;
-    }
-    let mut child = tokio::process::Command::new(std::env::current_exe().assert_value())
-        .args(["--exact", "windows_job_release_reaps_a_descendant"])
-        .env(WINDOWS_PROCESS_FIXTURE, "descendant")
-        .kill_on_drop(true)
-        .spawn()
-        .assert_value();
-    let pid_file = PathBuf::from(pid_file);
-    fs::write(
-        pid_file.with_extension("root.pid"),
-        std::process::id().to_string(),
-    )
-    .assert_value();
-    fs::write(&pid_file, child.id().assert_value().to_string()).assert_value();
-    if std::env::var_os("ZEROSHOT_STREAMING_ROOT_EXIT").is_some() {
-        // Skip Rust destructors so kill_on_drop cannot accidentally supply the cleanup proof.
-        std::process::exit(37);
-    }
-    child.wait().await.assert_value();
-}
-
-#[cfg(windows)]
-async fn windows_owned_session(
-    pid_file: &std::path::Path,
-    root_exits: bool,
-) -> (watch::Sender<bool>, ProcessSession) {
-    let executable = std::env::current_exe().assert_value();
-    let mut launch = command(
-        executable.to_str().assert_value(),
-        vec!["--exact", "windows_job_release_reaps_a_descendant"],
-    );
-    launch.environment.insert(
-        "SystemRoot".to_owned(),
-        std::env::var("SystemRoot").assert_value(),
-    );
-    launch.environment.insert(
-        WINDOWS_PROCESS_FIXTURE.to_owned(),
-        pid_file.to_str().assert_value().to_owned(),
-    );
-    launch.deadline = None;
-    if root_exits {
-        launch
-            .environment
-            .insert("ZEROSHOT_STREAMING_ROOT_EXIT".to_owned(), "1".to_owned());
-    }
-    let (cancel, cancellation) = cancellation_pair();
-    let mut session = LocalProcessRunner::new()
-        .open(launch, cancellation)
-        .await
-        .assert_value();
-    session.close_stdin().await.assert_value();
-    (cancel, session)
 }
 
 #[cfg(unix)]

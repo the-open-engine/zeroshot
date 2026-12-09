@@ -340,7 +340,7 @@ For native UI/server changes, also run the affected crate with the feature enabl
 
 ```sh
 cargo clippy -p zeroshot --all-targets --features ui -- -D warnings
-cargo test -p zeroshot --features ui
+cargo test -p zeroshot --features ui # Linux and macOS; Windows has no supported test runner
 ```
 
 Default Cargo checks omit `ui`. Browser scenarios and evidence:

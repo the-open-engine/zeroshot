@@ -2921,7 +2921,7 @@ python -m mkdocs build --strict
   aggregate `required`. Pull requests run formatting, lightweight tooling and CI contract checks,
   then wait for authenticated exact-head Greptile completion. Full applicable lanes run only for
   merge groups or manual dispatch; ordinary main pushes do not repeat pre-merge validation.
-  Reusable Opcore and native coverage participate in the full-CI aggregate. The aggregate rejects
+  Reusable Opcore participates in the full-CI aggregate. The aggregate rejects
   missing, failed and unexpectedly skipped checks for the selected event and paths.
   Root-README-only changes use a lightweight README lane for formatting, local
   links, and documentation contracts, without Rust or distribution checks. Mixed changes keep every
@@ -2933,8 +2933,10 @@ python -m mkdocs build --strict
   Merge groups use the completed PR gate because Greptile does not review merge-group commits.
   `.github/ci-path-classifier.js` owns fail-closed path routing and cross-lane producer/consumer
   dependencies. CI does not run the native product suites: no Linux or Windows workspace tests,
-  macOS regressions or Rust coverage. Native changes select only the target image lane. Run native
-  checks locally before delivery with `cargo test --workspace`.
+  macOS regressions or Rust coverage. Native changes select the target image lane plus the Python
+  and repository-tooling lanes that depend on them. Run native checks locally on Linux or macOS
+  before delivery with `cargo test --workspace`. Windows has no supported local test runner: Cargo
+  runs test processes in a Job that forbids the detached controllers the portable tests launch.
   Conversation and checkout-preservation fixtures launch outside their explicit `--cwd` workspace
   so those profiles also stay out of checkpoints, byte comparisons and storage-growth measurements.
   Keep Rust test implementations in `tests/`, `tests.rs`,
