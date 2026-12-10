@@ -49,6 +49,14 @@ test('completed and restored question cards keep exact accepted files, numbers a
         objectText: '{"approved":false}',
         arrayText: '[1, 2]',
         wrappedText: { only: '{"note":"chosen"}' },
+        markdownText: [
+          '# Accepted heading',
+          '```',
+          '`literal`',
+          '**literal**',
+          ' \tline\n\nnext  ',
+          '<b>literal</b>',
+        ],
       };
       assert.ok(Object.is(selection.zero, -0));
       assert.ok(Object.is(selection.nested[0], -0));
@@ -77,6 +85,10 @@ test('completed and restored question cards keep exact accepted files, numbers a
                     kind: 'record',
                     fields: { only: { type: { kind: 'string' }, required: true } },
                   },
+                  required: true,
+                },
+                markdownText: {
+                  type: { kind: 'array', items: { kind: 'string' } },
                   required: true,
                 },
               },
@@ -145,6 +157,7 @@ test('completed and restored question cards keep exact accepted files, numbers a
             selection.objectText,
             selection.arrayText,
             selection.wrappedText.only,
+            ...selection.markdownText,
           ]) {
             assert.ok(strings.includes(literal), JSON.stringify(strings));
           }

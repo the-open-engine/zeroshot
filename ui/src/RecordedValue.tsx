@@ -21,7 +21,7 @@ type ValueProps = {
   decodeJsonStrings: boolean;
 };
 
-/** Bounded read-only values. Disable string decoding for already typed JSON. */
+/** Bounded read-only values. Disable string decoding to display typed JSON literally. */
 export function RecordedValue({
   value,
   decodeJsonStrings = true,
@@ -47,7 +47,7 @@ function Value({ value: rawValue, ancestors, depth, decodeJsonStrings }: ValuePr
     return <span className="recorded-limit">Unavailable property</span>;
   if (typeof value === 'string')
     return value ? (
-      <Text value={value} />
+      <Text value={value} literal={!decodeJsonStrings} />
     ) : (
       <code className="recorded-scalar recorded-empty">&quot;&quot;</code>
     );
@@ -194,14 +194,14 @@ function Collection({
   );
 }
 
-function Text({ value }: { value: string }) {
+function Text({ value, literal }: { value: string; literal: boolean }) {
   const [page, setPage] = useState(0);
   const count = value.length;
   const { current, last: lastPage, start, end } = recordedTextRange(value, page);
   return (
     <>
       <div className="recorded-text">
-        <Prose text={value.slice(start, end)} />
+        {literal ? value.slice(start, end) : <Prose text={value.slice(start, end)} />}
       </div>
       {count > RECORDED_TEXT_PAGE_SIZE && (
         <Pager

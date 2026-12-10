@@ -11,6 +11,7 @@ Reset v5 lifecycle state at the observed definition position; continuation vecto
 Decode downloaded histories with the shared lossless JSON reader and use `RecordedValue` to
 preserve exact integers and signed zero when displaying accepted answers. Disable heuristic JSON
 string decoding for these already typed values, including nested leaves and collapsed paths.
+Render accepted string leaves literally, including Markdown markers and whitespace on every text page.
 Render question answers from their accepted receipt, never from hydrated execution outcomes;
 cover the full Steps and Graph cards for completed and restored outcomes.
 

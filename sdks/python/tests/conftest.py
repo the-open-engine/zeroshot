@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -401,9 +404,19 @@ else:
 @pytest.fixture
 def fake_native(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Install a fake sidecar and expose its invocation log to a test."""
-    executable = tmp_path / "zeroshot"
+    executable = (tmp_path / "fake sidecar" / "zeroshot.py").resolve()
+    executable.parent.mkdir()
     executable.write_text(_FAKE_NATIVE, encoding="utf-8")
-    executable.chmod(0o755)
+    create_subprocess_exec = asyncio.create_subprocess_exec
+
+    async def launch(program: str, *args: str, **kwargs: Any) -> asyncio.subprocess.Process:
+        # Windows cannot execute a shebang script. Only this fixture uses an interpreter;
+        # keep NativeProcess's arguments, pipes, framing and child cleanup under test.
+        if Path(program) == executable:
+            return await create_subprocess_exec(sys.executable, program, *args, **kwargs)
+        return await create_subprocess_exec(program, *args, **kwargs)
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", launch)
     log = tmp_path / "native.jsonl"
     monkeypatch.setenv("ZEROSHOT_PYTHON_NATIVE_BINARY", str(executable))
     monkeypatch.setenv("FAKE_ZEROSHOT_LOG", str(log))

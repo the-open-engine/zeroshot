@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createElement } from 'react';
+import { act, createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createServer } from 'vite';
 import { fileURLToPath } from 'node:url';
+import { clickButton, installBrowser } from './run-history-test-support';
 import {
   decodeRecordedValue,
   recordedFieldPath,
@@ -81,6 +82,46 @@ test('long text pages preserve emoji at boundaries and reproduce the exact sourc
     restored += part;
   }
   assert.equal(restored, source);
+});
+
+test('typed recorded strings retain literal text through forward and backward pagination', async (t) => {
+  installBrowser(t);
+  const { RecordedValue } = await import('./RecordedValue');
+  const { createRoot } = await import('react-dom/client');
+  const value =
+    '# Accepted heading\n'.padEnd(RECORDED_TEXT_PAGE_SIZE - 1, 'x') +
+    '😀\n```\n`literal`\n**literal**\n \tTail  ';
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(
+        createElement(RecordedValue, {
+          value: { answer: { text: value } },
+          decodeJsonStrings: false,
+        })
+      )
+    );
+    let restored = '';
+    for (let page = 0; page < Math.ceil(value.length / RECORDED_TEXT_PAGE_SIZE); page++) {
+      const { start, end } = recordedTextRange(value, page);
+      const text = container.querySelector('.recorded-text')!.textContent!;
+      assert.equal(text, value.slice(start, end));
+      assert.equal(container.querySelector('.prose'), null);
+      restored += text;
+      if (end < value.length) await clickButton(container, 'Next characters');
+    }
+    assert.equal(restored, value);
+    await clickButton(container, 'Previous characters');
+    assert.equal(
+      container.querySelector('.recorded-text')!.textContent,
+      value.slice(0, recordedTextRange(value, 0).end)
+    );
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+  }
 });
 
 test('recorded renderer preserves nested structure while bounding initial DOM work', async (t) => {
