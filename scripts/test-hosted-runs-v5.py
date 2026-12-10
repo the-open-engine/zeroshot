@@ -46,6 +46,7 @@ for selection in (
     "native_v2_observability::tests::replay::",
     "native_v2_request::tests::",
     "native_v2_hosting::workspaces::tests::",
+    "native_v2_hosting::authority_tests::",
     "native_v2_platform::tests::suspension_tests::",
     "native_v2_platform::tests::cases_3::trusted_bootstrap_preserves_original_identity_and_author_facing_input",
     "native_v2_files::tests::publications::",

@@ -118,11 +118,13 @@ fn production_factory_preserves_hosted_origin_through_normal_credentials_and_fil
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path().canonicalize().unwrap();
         let (factory, files) = factory(&root);
+        let authority = factory.target_authority();
         // Handle::block_on drives admission and SQLite's blocking work, but cannot poll spawned
         // preparation on this current-thread runtime. Inspect accepted pins before allocation
         // may fail and legitimately release them; Runtime::block_on below then permits cleanup.
         let (controller, task) = runtime.handle().block_on(async {
-            let controller = factory.create_controller().await.unwrap();
+            let controller = authority.controller().await.unwrap();
+            assert!(Arc::ptr_eq(&controller, &authority.controller().await.unwrap()));
             let source = root.join("document.txt");
             fs::write(&source, b"first accepted bytes").unwrap();
             let selection: FileSelection = serde_json::from_value(json!({

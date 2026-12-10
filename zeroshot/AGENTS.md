@@ -71,6 +71,8 @@ write at its destination. Local, direct and embedded targets use the same graph 
   identity and acceptance. Keep task/file ownership private; public JSON cannot override these facts.
   Installed hosts use [`ProductionTargetControllerFactory::submit_hosted_with_origin`](src/native_v2_hosting.rs)
   so ordinary credential resolution and file freezing preserve the original public identity.
+  Compose its authority with `factory.target_authority()` and obtain the controller from that
+  authority so private diagnostic reads share the factory's store and existing access checks.
 - Freeze accepted JSON, trusted actor and time together, separately from worker file hydration.
   Retain storage-specific readers for older ledgers; missing attribution stays unknown.
   Keep finite JSON numbers exact across transport and SQLite round-trips; compare retries exactly.

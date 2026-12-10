@@ -28,6 +28,8 @@ pub use delivery_validation::{HostedDeliveryValidationFactory, HostedDeliveryVal
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) use allocator::test_workspace_paths;
 #[cfg(test)]
+mod authority_tests;
+#[cfg(test)]
 mod input_size_tests;
 #[cfg(test)]
 mod tests;
@@ -94,11 +96,7 @@ pub async fn build_production_target_authority(
             .map_err(|_| ProductionHostingError::CapsuleConfiguration)?;
     }
     prepare_storage_root(&config.storage_root)?;
-    let factory = Arc::new(ProductionTargetControllerFactory::new(config));
-    Ok(NativeV2TargetAuthority::new_with_operator_diagnostics(
-        factory.clone(),
-        factory.operator_diagnostics.clone(),
-    ))
+    Ok(ProductionTargetControllerFactory::new(config).target_authority())
 }
 
 /// Host-owned non-secret capabilities used to compose one installed target.
@@ -201,6 +199,19 @@ impl ProductionTargetControllerFactory {
             operator_diagnostics,
             workspace_admission: Arc::new(tokio::sync::Mutex::new(())),
         }
+    }
+
+    /// Compose an authority sharing this factory's admission state and private diagnostic store.
+    ///
+    /// A trusted host can retain the factory for [`Self::submit_hosted_with_origin`] and obtain
+    /// its controller through [`NativeV2TargetAuthority::controller`]. Diagnostic reads still
+    /// require the private server's operator capability; this does not expose the store.
+    #[must_use]
+    pub fn target_authority(&self) -> NativeV2TargetAuthority {
+        NativeV2TargetAuthority::new_with_operator_diagnostics(
+            Arc::new(self.clone()),
+            self.operator_diagnostics.clone(),
+        )
     }
 
     /// Admit a private hosted task under its authenticated original public run ID.
