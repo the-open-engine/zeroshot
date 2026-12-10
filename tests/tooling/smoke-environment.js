@@ -255,6 +255,7 @@ async function resume(context) {
   await expectLog(context.client, request.runId, 'teardown-attempt=1');
   const resumed = await context.client.rpc('run/resume', {
     runId: request.runId,
+    from: { kind: 'restart' },
     connections: {},
   });
   assert.deepEqual(resumed, { runId: request.runId });

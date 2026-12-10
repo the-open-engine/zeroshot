@@ -48,7 +48,7 @@ function fixture(t, { lateClose, duplicateSetup = false }) {
           workspaceRecovery: { recoverable: true },
         };
       case 'run/resume': {
-        assert.deepEqual(params, { runId: root, connections: {} });
+        assert.deepEqual(params, { runId: root, from: { kind: 'restart' }, connections: {} });
         const start = events.length;
         attempt = 2;
         work();

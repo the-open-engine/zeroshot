@@ -123,6 +123,13 @@ it('runs bounded v5 conformance on all native OSes and preserves owned prefixes'
       (step) => step.run === 'python scripts/test-hosted-runs-v5.py'
     )
   );
+  const steps = ci.jobs['hosted-runs-conformance'].steps;
+  const sidecar = steps.findIndex((step) => step.run?.includes('build-restic.sh'));
+  const go = steps.findIndex((step) => step.uses?.startsWith('actions/setup-go@'));
+  assert.ok(go >= 0 && go < sidecar, 'install Go before building Restic on every OS');
+  assert.equal(steps[go].if, undefined);
+  assert.match(steps[go].uses, /@[0-9a-f]{40}$/);
+  assert.equal(`go${steps[go].with['go-version']}`, steps[sidecar].env.GOTOOLCHAIN);
   for (const prefix of ['crates/', 'docker/zeroshot-target/', 'protocol/', 'ui/', 'zeroshot/']) {
     assert.equal(classifyPaths([prefix + 'regression']).native, true, prefix);
   }
