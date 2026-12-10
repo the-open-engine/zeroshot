@@ -108,113 +108,162 @@ fn request(selection: &FileSelection) -> TargetRunRequest {
     request
 }
 
-#[tokio::test]
-async fn production_factory_preserves_hosted_origin_through_normal_credentials_and_files() {
+#[test]
+fn production_factory_preserves_hosted_origin_through_normal_credentials_and_files() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
     for profile in [false, true] {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path().canonicalize().unwrap();
         let (factory, files) = factory(&root);
-        let controller = factory.create_controller().await.unwrap();
-        let source = root.join("document.txt");
-        fs::write(&source, b"first accepted bytes").unwrap();
-        let selection: FileSelection = serde_json::from_value(json!({
-            "address":{"scope":{"kind":"user"},"path":"library/document.txt"},"member":""
-        }))
-        .unwrap();
-        upload(&files, &source, &selection, "original");
-        let request = request(&selection);
-        let original_input = request.submission.initial_input.clone();
-        let task = request.run_id.clone();
-        let public = RunId::new("original-public-factory-run");
-        let digest = profile.then(|| Sha256Digest::new("a".repeat(64)).unwrap());
+        // Handle::block_on drives admission and SQLite's blocking work, but cannot poll spawned
+        // preparation on this current-thread runtime. Inspect accepted pins before allocation
+        // may fail and legitimately release them; Runtime::block_on below then permits cleanup.
+        let (controller, task) = runtime.handle().block_on(async {
+            let controller = factory.create_controller().await.unwrap();
+            let source = root.join("document.txt");
+            fs::write(&source, b"first accepted bytes").unwrap();
+            let selection: FileSelection = serde_json::from_value(json!({
+                "address":{"scope":{"kind":"user"},"path":"library/document.txt"},"member":""
+            }))
+            .unwrap();
+            upload(&files, &source, &selection, "original");
+            let request = request(&selection);
+            let original_input = request.submission.initial_input.clone();
+            let task = request.run_id.clone();
+            let public = RunId::new("original-public-factory-run");
+            let digest = profile.then(|| Sha256Digest::new("a".repeat(64)).unwrap());
 
-        // Both static credentials and resolver configuration go through normal factory checks.
-        // Neither an origin nor valid file input may bypass those checks or admit a run.
-        for resolver in [false, true] {
-            let mut invalid = request.clone();
-            invalid.run_id = RunId::new(if resolver {
-                "invalid-resolver"
-            } else {
-                "missing-credential"
-            });
-            invalid.submission.submission_key =
-                IdempotencyKey::new(invalid.run_id.as_str()).unwrap();
-            if resolver {
-                invalid.connection_resolver = Some(serde_json::from_value(json!({
-                    "endpoint":"http://refused.invalid/resolve", "bearerToken":"private-resolver-token",
-                    "keys":["preparation"]
-                })).unwrap());
-            } else {
-                invalid.connections.clear();
+            // Both static credentials and resolver configuration go through normal factory checks.
+            // Neither an origin nor valid file input may bypass those checks or admit a run.
+            for resolver in [false, true] {
+                let mut invalid = request.clone();
+                invalid.run_id = RunId::new(if resolver {
+                    "invalid-resolver"
+                } else {
+                    "missing-credential"
+                });
+                invalid.submission.submission_key =
+                    IdempotencyKey::new(invalid.run_id.as_str()).unwrap();
+                if resolver {
+                    invalid.connection_resolver = Some(serde_json::from_value(json!({
+                        "endpoint":"http://refused.invalid/resolve", "bearerToken":"private-resolver-token",
+                        "keys":["preparation"]
+                    })).unwrap());
+                } else {
+                    invalid.connections.clear();
+                }
+                assert!(
+                    factory
+                        .submit_hosted_with_origin(&controller, (invalid, None, public.clone()),)
+                        .await
+                        .is_err()
+                );
             }
-            assert!(
-                factory
-                    .submit_hosted_with_origin(&controller, (invalid, None, public.clone()),)
-                    .await
-                    .is_err()
+            assert!(controller.list().await.unwrap().is_empty());
+
+            let receipt = factory
+                .submit_hosted_with_origin(
+                    &controller,
+                    (request.clone(), digest.clone(), public.clone()),
+                )
+                .await
+                .unwrap();
+            assert_eq!(receipt.current_part_id, task);
+            assert_eq!(
+                receipt.run_id, task,
+                "factory receipts retain private host routing"
             );
-        }
-        assert!(controller.list().await.unwrap().is_empty());
+            let ledger = SqliteRunLedger::open(root.join("host/runs.sqlite3")).unwrap();
+            let stored = ledger.get(&task).await.unwrap().unwrap();
+            assert_eq!(stored.snapshot.phase, zeroshot_engine::v2_run_ledger::RunPhase::Admitted);
+            assert_eq!(stored.snapshot.run_id, task);
+            assert_eq!(stored.admitted.public_run_id, Some(public.clone()));
+            assert_eq!(stored.admitted.original_input, Some(original_input.clone()));
+            assert!(ledger.get(&public).await.unwrap().is_none());
+            assert!(!files.file_input_roots(&task).unwrap().is_empty());
+            assert!(files.file_input_roots(&public).unwrap().is_empty());
 
-        let receipt = factory
-            .submit_hosted_with_origin(
-                &controller,
-                (request.clone(), digest.clone(), public.clone()),
-            )
+            // Same-key replay preserves the original task, origin and bytes without consulting
+            // changed source bytes, credentials, or a newly proposed origin.
+            fs::write(&source, b"replacement library bytes").unwrap();
+            upload(&files, &source, &selection, "replacement");
+            let mut retry = request.clone();
+            retry.run_id = RunId::new("retry-private-task");
+            retry.connections.clear();
+            let replay = factory
+                .submit_hosted_with_origin(
+                    &controller,
+                    (retry, digest, RunId::new("replacement-public-origin")),
+                )
+                .await
+                .unwrap();
+            assert_eq!(replay, receipt);
+            files.materialize_file_inputs(&task, true).unwrap();
+            let runtime_path = stored.admitted.initial_input["document"].as_str().unwrap();
+            assert_eq!(fs::read(runtime_path).unwrap(), b"first accepted bytes");
+            let retained = ledger.get(&task).await.unwrap().unwrap();
+            assert_eq!(retained.snapshot.phase, zeroshot_engine::v2_run_ledger::RunPhase::Admitted);
+            assert_eq!(retained.admitted.public_run_id, Some(public));
+            assert_eq!(retained.admitted.original_input, Some(original_input));
+            let persisted = serde_json::to_string(&retained).unwrap();
+            for secret in [
+                "private-preparation-fixture-token",
+                "private-checkout-fixture-token",
+                "private-git-fixture-password",
+                "private-resolver-token",
+            ] {
+                assert!(!persisted.contains(secret));
+            }
+
+            for field in ["publicRunId", "originalInput", "origin"] {
+                let mut wire = serde_json::to_value(&request).unwrap();
+                wire[field] = json!("untrusted-override");
+                assert!(serde_json::from_value::<TargetRunRequest>(wire).is_err());
+                let mut wire = serde_json::to_value(&request.submission).unwrap();
+                wire[field] = json!("untrusted-override");
+                assert!(serde_json::from_value::<RunSubmission>(wire).is_err());
+            }
+            (controller, task)
+        });
+
+        runtime.block_on(async {
+            let (_, mut updates) = controller
+                .watch(RunWatchParams {
+                    run_id: task.clone(),
+                    part_id: None,
+                    from_cursor: None,
+                })
+                .await
+                .unwrap();
+            tokio::time::timeout(Duration::from_secs(30), async {
+                while let Some(event) = updates.recv().await.unwrap() {
+                    if let RunStatus::Finished {
+                        terminal_result, ..
+                    } = event.status
+                    {
+                        assert!(matches!(terminal_result, TerminalResult::Failed { .. }));
+                        return;
+                    }
+                }
+                panic!("preparation watch ended without the allocation failure");
+            })
             .await
-            .unwrap();
-        assert_eq!(receipt.current_part_id, task);
-        assert_eq!(
-            receipt.run_id, task,
-            "factory receipts retain private host routing"
+            .expect("allocation failure must settle");
+            assert!(
+                !controller
+                    .status(RunStatusParams::new(task.clone()))
+                    .await
+                    .unwrap()
+                    .workspace_recovery
+                    .recoverable
+            );
+        });
+        assert!(
+            files.file_input_roots(&task).unwrap().is_empty(),
+            "unrecoverable allocation must release its accepted input pins"
         );
-        let ledger = SqliteRunLedger::open(root.join("host/runs.sqlite3")).unwrap();
-        let stored = ledger.get(&task).await.unwrap().unwrap();
-        assert_eq!(stored.snapshot.run_id, task);
-        assert_eq!(stored.admitted.public_run_id, Some(public.clone()));
-        assert_eq!(stored.admitted.original_input, Some(original_input.clone()));
-        assert!(ledger.get(&public).await.unwrap().is_none());
-        assert!(!files.file_input_roots(&task).unwrap().is_empty());
-        assert!(files.file_input_roots(&public).unwrap().is_empty());
-
-        // Same-key replay preserves the original task, origin and bytes without consulting
-        // changed source bytes, credentials, or a newly proposed origin.
-        fs::write(&source, b"replacement library bytes").unwrap();
-        upload(&files, &source, &selection, "replacement");
-        let mut retry = request.clone();
-        retry.run_id = RunId::new("retry-private-task");
-        retry.connections.clear();
-        let replay = factory
-            .submit_hosted_with_origin(
-                &controller,
-                (retry, digest, RunId::new("replacement-public-origin")),
-            )
-            .await
-            .unwrap();
-        assert_eq!(replay, receipt);
-        files.materialize_file_inputs(&task, true).unwrap();
-        let runtime_path = stored.admitted.initial_input["document"].as_str().unwrap();
-        assert_eq!(fs::read(runtime_path).unwrap(), b"first accepted bytes");
-        let retained = ledger.get(&task).await.unwrap().unwrap();
-        assert_eq!(retained.admitted.public_run_id, Some(public));
-        assert_eq!(retained.admitted.original_input, Some(original_input));
-        let persisted = serde_json::to_string(&retained).unwrap();
-        for secret in [
-            "private-preparation-fixture-token",
-            "private-checkout-fixture-token",
-            "private-git-fixture-password",
-            "private-resolver-token",
-        ] {
-            assert!(!persisted.contains(secret));
-        }
-
-        for field in ["publicRunId", "originalInput", "origin"] {
-            let mut wire = serde_json::to_value(&request).unwrap();
-            wire[field] = json!("untrusted-override");
-            assert!(serde_json::from_value::<TargetRunRequest>(wire).is_err());
-            let mut wire = serde_json::to_value(&request.submission).unwrap();
-            wire[field] = json!("untrusted-override");
-            assert!(serde_json::from_value::<RunSubmission>(wire).is_err());
-        }
     }
 }
