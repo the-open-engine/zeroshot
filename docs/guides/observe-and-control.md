@@ -607,12 +607,16 @@ keeps a suspended run suspended. Stopping runs and runs past the end of their gr
 Use `--node NAME` to select the exact name of one agent in the run's admitted runtime plan.
 The node need not have started: every mapped copy and future visit with that name is eligible.
 Unknown names and non-agent nodes are rejected before recording direction. Without `--node`,
-direction goes to every agent. Node targeting uses human steering authorization and cannot be
-combined with `--network`. Both scopes default to `standing`; `--mode once` delivers once per
-matching node instance.
+direction goes to every agent. Without `--target`, steering requires human authorization.
+`--node` cannot be combined with `--network`. Both scopes default to `standing`; `--mode once`
+delivers once per matching node instance.
+
+A graph node can use `--target NAME` with any target advertising steering. The named target's
+existing authentication and authorization decide which runs the caller may steer.
 
 An agent publishing with `--network NAME` uses the original submission ID as `RUN_ID`.
 The execution capability authorizes the publication and remains bound to its actual dispatch.
+`--network` cannot be combined with `--target`.
 
 With the default standing mode, every eligible agent conversation, including reviewers, receives each steer
 at its next tool call or in its next prompt, whichever comes first. It cannot revise a tool call
@@ -682,7 +686,7 @@ human direction.
 Publishers receive their authorized network names and publication instructions in private context.
 The host supplies an execution-scoped capability and records the origin itself; environment labels
 do not grant publication access. Members outside the publisher set can receive messages but cannot
-send them. The CLI and local RPC reject agent calls to the human broadcast form, including calls
+send them. The local CLI and RPC reject agent calls to the human broadcast form, including calls
 with cleared execution labels or another local run as their destination. A caller outside the
 authorized execution cannot publish a network message. Native execution permissions, including
 OS account access, remain in effect.
