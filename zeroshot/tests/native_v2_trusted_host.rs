@@ -1,4 +1,7 @@
 //! Consuming-crate checks for trusted host APIs; public DTOs cannot supply these facts.
+#[path = "native_v2_trusted_host/production_factory.rs"]
+mod production_factory;
+
 use std::{
     sync::{Arc, Mutex},
     collections::BTreeMap,

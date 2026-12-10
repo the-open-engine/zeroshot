@@ -203,6 +203,28 @@ impl ProductionTargetControllerFactory {
         }
     }
 
+    /// Admit a private hosted task under its authenticated original public run ID.
+    ///
+    /// Pass `(request, profile_digest, original_run_id)`. Use `None` for an exact submission's
+    /// digest, or the host's frozen selector digest for a resolved profile. The host must prove
+    /// the original ID independently of submission JSON. `request.run_id` still owns task
+    /// routing, credentials and file pins; the returned receipt retains that private routing.
+    /// The factory captures author-facing input before hydration and uses the same credential,
+    /// validation, retry and cleanup path as [`TargetControllerFactory::submit`]. Identical keyed
+    /// retries keep the first admitted origin.
+    pub async fn submit_hosted_with_origin(
+        &self,
+        controller: &NativeV2PlatformController,
+        request: (
+            TargetRunRequest,
+            Option<openengine_cluster_protocol::Sha256Digest>,
+            RunId,
+        ),
+    ) -> Result<TargetRunReceipt, TargetAuthorityError> {
+        self.submit_with_files(controller, (request.0, request.1, Some(request.2)))
+            .await
+    }
+
     pub async fn create_controller(
         &self,
     ) -> Result<Arc<NativeV2PlatformController>, ProductionHostingError> {
@@ -369,7 +391,8 @@ impl TargetControllerFactory for ProductionTargetControllerFactory {
         controller: &NativeV2PlatformController,
         request: TargetRunRequest,
     ) -> Result<TargetRunReceipt, TargetAuthorityError> {
-        self.submit_with_files(controller, request, None).await
+        self.submit_with_files(controller, (request, None, None))
+            .await
     }
 
     fn supports_profile_submissions(&self) -> bool {
@@ -382,7 +405,7 @@ impl TargetControllerFactory for ProductionTargetControllerFactory {
         request: TargetRunRequest,
         digest: openengine_cluster_protocol::Sha256Digest,
     ) -> Result<TargetRunReceipt, TargetAuthorityError> {
-        self.submit_with_files(controller, request, Some(digest))
+        self.submit_with_files(controller, (request, Some(digest), None))
             .await
     }
 }
@@ -391,14 +414,15 @@ impl ProductionTargetControllerFactory {
     async fn submit_with_files(
         &self,
         controller: &NativeV2PlatformController,
-        request: TargetRunRequest,
-        digest: Option<openengine_cluster_protocol::Sha256Digest>,
+        request: (
+            TargetRunRequest,
+            Option<openengine_cluster_protocol::Sha256Digest>,
+            Option<RunId>,
+        ),
     ) -> Result<TargetRunReceipt, TargetAuthorityError> {
-        let uploads = request.submission.initial_input.clone();
-        let schema = request.submission.graph.initial_input.clone();
-        let result = self
-            .submit_prepared_with_files(controller, request, digest)
-            .await;
+        let uploads = request.0.submission.initial_input.clone();
+        let schema = request.0.submission.graph.initial_input.clone();
+        let result = self.submit_prepared_with_files(controller, request).await;
         if let Some(files) = &self.config.workspace_files {
             let _ = files.release_staged_inputs(&schema, &uploads);
         }
@@ -496,10 +520,13 @@ impl ProductionTargetControllerFactory {
     async fn submit_prepared_with_files(
         &self,
         controller: &NativeV2PlatformController,
-        request: TargetRunRequest,
-        profile_digest: Option<openengine_cluster_protocol::Sha256Digest>,
+        request: (
+            TargetRunRequest,
+            Option<openengine_cluster_protocol::Sha256Digest>,
+            Option<RunId>,
+        ),
     ) -> Result<TargetRunReceipt, TargetAuthorityError> {
-        let mut request = request;
+        let (mut request, profile_digest, public_run_id) = request;
         self.prepare_submission_files(&mut request)?;
         let TargetRunRequest {
             run_id,
@@ -621,7 +648,7 @@ impl ProductionTargetControllerFactory {
                     params,
                     profile_digest,
                     crate::native_v2_platform::RunAdmissionOrigin {
-                        run_id: run_id.clone(),
+                        run_id: public_run_id.unwrap_or_else(|| run_id.clone()),
                         original_input,
                     },
                 ),
