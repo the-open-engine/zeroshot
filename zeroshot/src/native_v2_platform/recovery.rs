@@ -214,7 +214,13 @@ impl NativeV2PlatformController {
         let mut admitted = self
             .admit_resume_runtime(&source.admitted, runtime, submission_key.clone())
             .await?;
-        admitted.public_run_id = Some(family.root().clone());
+        admitted.public_run_id = Some(
+            source
+                .admitted
+                .public_run_id
+                .clone()
+                .unwrap_or_else(|| family.root().clone()),
+        );
         admitted.original_input = source.admitted.original_input.clone();
         let secrets = resume_secret_envelope(ResumeSecretRequest {
             admitted: &admitted,

@@ -293,37 +293,49 @@ async fn trusted_admission_preserves_public_origin_and_private_task_ownership() 
     );
 }
 
-async fn answer_path(live: bool) {
+async fn answer_path(live: bool, public_run_id: Option<RunId>) {
     let (ctl, ledger, allocator) = fixture(live).await;
     let run = RunId::new("original-run");
-    ctl.submit(RunSubmitParams {
+    let submission = RunSubmitParams {
         run_id: run.clone(),
         submission: submission(live),
-    })
-    .await
-    .unwrap();
+    };
+    if let Some(public_run_id) = &public_run_id {
+        let environment =
+            RunEnvironment::exact(&submission.submission.runtime, None, Default::default())
+                .unwrap();
+        ctl.submit_hosted_with_exact_environment(
+            (
+                submission,
+                None,
+                RunAdmissionOrigin {
+                    run_id: public_run_id.clone(),
+                    original_input: None,
+                },
+            ),
+            environment,
+            RunSourceCredentials::default(),
+        )
+        .await
+        .unwrap();
+    } else {
+        ctl.submit(submission).await.unwrap();
+    }
     let request = tokio::time::timeout(Duration::from_secs(10), async {
         loop {
-            if let Some(row) = ctl
+            if !live {
+                if let Some(RunSuspension::Request { request, .. }) =
+                    ledger.get(&run).await.unwrap().unwrap().snapshot.suspension
+                {
+                    break *request;
+                }
+            } else if let Some(row) = ctl
                 .inbox_list(InboxListParams::default())
                 .await
                 .unwrap()
                 .requests
                 .first()
             {
-                if !live
-                    && ledger
-                        .get(&run)
-                        .await
-                        .unwrap()
-                        .unwrap()
-                        .snapshot
-                        .suspension
-                        .is_none()
-                {
-                    tokio::task::yield_now().await;
-                    continue;
-                }
                 let mut p = InboxShowParams::new(run.clone());
                 p.request_id = Some(row.request_id.clone());
                 break ctl.inbox_show(p).await.unwrap().request;
@@ -354,8 +366,13 @@ async fn answer_path(live: bool) {
     assert!(ctl.resume(invalid).await.is_err());
     assert!(allocator.links.lock().unwrap().is_empty());
     let receipt = ctl.resume(params.clone()).await.unwrap();
-    // This host-level receipt retains private routing; public reads use the original run.
+    // Host-level receipts retain private routing separately from the admitted public identity.
     assert_eq!(receipt.current_part_id, params.successor_run_id);
+    let successor = ledger.get(&params.successor_run_id).await.unwrap().unwrap();
+    let expected_public_run_id = Some(public_run_id.unwrap_or_else(|| run.clone()));
+    assert_eq!(successor.snapshot.run_id, params.successor_run_id);
+    assert_eq!(successor.admitted.public_run_id, expected_public_run_id);
+    assert_eq!(successor.snapshot.public_run_id, expected_public_run_id);
     let detail = tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             let mut p = InboxShowParams::new(run.clone());
@@ -412,11 +429,15 @@ async fn answer_path(live: bool) {
 
 #[tokio::test]
 async fn suspended_trusted_answer_preserves_original_and_replays_winner() {
-    answer_path(false).await;
+    answer_path(false, None).await;
 }
 #[tokio::test]
 async fn live_trusted_answer_preserves_original_and_replays_winner() {
-    answer_path(true).await;
+    answer_path(true, None).await;
+}
+#[tokio::test]
+async fn suspended_hosted_answer_preserves_public_origin_and_replays_winner() {
+    answer_path(false, Some(RunId::new("gateway-original-public-run"))).await;
 }
 
 #[test]

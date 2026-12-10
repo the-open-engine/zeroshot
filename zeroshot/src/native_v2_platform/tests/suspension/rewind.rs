@@ -262,6 +262,16 @@ fn refusal(error: &NativeV2PlatformError) -> &str {
 async fn a_suspended_run_restarts_at_the_graph_entry_with_its_history_cut_to_the_start() {
     let (ledger, _, runtime) = runtime_parts(Arc::new(FakeDriver::new(Behavior::Complete)));
     let source = suspended_source(&ledger, "restarted").await;
+    assert!(
+        ledger
+            .get(&source)
+            .await
+            .assert_value()
+            .assert_value()
+            .admitted
+            .public_run_id
+            .is_none()
+    );
     let host = RewindHost::new(runtime, no_checkpoints);
     let controller = hosted(&ledger, host.clone()).await;
 
@@ -271,6 +281,16 @@ async fn a_suspended_run_restarts_at_the_graph_entry_with_its_history_cut_to_the
         .assert_value();
     assert_eq!(resumed.resumed_from, source);
     assert_eq!(resumed.current_part_id, resumed.run_id);
+    assert_eq!(
+        ledger
+            .get(&resumed.run_id)
+            .await
+            .assert_value()
+            .assert_value()
+            .admitted
+            .public_run_id,
+        Some(source.clone())
+    );
     // A restart continues nothing: the host is asked for the latest files, not for the
     // suspended continuation, and every earlier event of the run is discarded.
     assert_eq!(
