@@ -506,7 +506,10 @@ impl NativeV2PlatformController {
             return Ok(None);
         };
         let Some(engine) = self.answer_engine(&params.run_id, id).await? else {
-            return Ok(None);
+            return match self.replay_committed_answer(params).await {
+                Err(NativeV2PlatformError::Ledger(RunLedgerError::VectorNotFound)) => Ok(None),
+                result => result,
+            };
         };
         let turn = engine.branch_answer_turn().await;
         if let Some(receipt) = self.replay_committed_answer(params).await? {

@@ -212,7 +212,7 @@ fn submission(live: bool) -> RunSubmission {
   "graph":{"profile":"openengine.graph.full/v1","initialInput":state,
    "policy":{"policy":"policy.native-v2@1","default":"deny"},
    "root":{"kind":"seq","name":"run","state":state,"children":[pending,{"kind":"succeed","name":"done","output":{"kind":"null"},"bindings":[]}],"promotedStatePaths":[]}},
-  "initialInput":{"task":"fixture","text":"Select a file","durationMs":30000},
+  "initialInput":{"task":"fixture","text":"Select a file","durationMs":5000},
   "runtime":{"harness":"codex","provider":"openai","size":"host",
    "activeMemory":{"repository":false,"graph":false},"globalAgents":{"postmortem":{"enabled":false}},"nodes":nodes},
   "source":{"repository":"owner/repo","branch":"main","revision":"1111111111111111111111111111111111111111"},
@@ -396,7 +396,7 @@ async fn answer_path(live: bool, public_run_id: Option<RunId>) {
     let mut foreign = params.clone();
     foreign.answer_actor = Some(actor("other-file-authority"));
     assert!(
-        ctl.resume(foreign)
+        ctl.resume(foreign.clone())
             .await
             .unwrap_err()
             .to_string()
@@ -405,7 +405,7 @@ async fn answer_path(live: bool, public_run_id: Option<RunId>) {
     let mut conflict = params.clone();
     conflict.public_answer.as_mut().unwrap().output["document"]["operation"] = json!("different");
     assert!(
-        ctl.resume(conflict)
+        ctl.resume(conflict.clone())
             .await
             .unwrap_err()
             .to_string()
@@ -413,8 +413,75 @@ async fn answer_path(live: bool, public_run_id: Option<RunId>) {
     );
     let mut p = InboxShowParams::new(run);
     p.request_id = Some(request.id);
-    assert_eq!(ctl.inbox_show(p).await.unwrap(), detail);
+    assert_eq!(ctl.inbox_show(p.clone()).await.unwrap(), detail);
     assert_eq!(allocator.links.lock().unwrap().len(), usize::from(!live));
+    if live {
+        tokio::time::timeout(Duration::from_secs(15), async {
+            loop {
+                if ledger
+                    .get(&params.run_id)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .snapshot
+                    .terminal
+                    .is_some()
+                {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        drop(ctl);
+        let restarted = NativeV2PlatformController::new_with_delivery_policy(
+            ledger.clone(),
+            allocator.clone(),
+            DeliveryPolicy::Optional,
+        )
+        .await
+        .unwrap();
+        let before = ledger
+            .get(&params.run_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .snapshot
+            .cursor;
+        let runs = ledger.list().await.unwrap().len();
+        assert_eq!(restarted.resume(params.clone()).await.unwrap(), receipt);
+        assert!(
+            restarted
+                .resume(foreign)
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("different file authority")
+        );
+        assert!(
+            restarted
+                .resume(conflict)
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("different accepted answer")
+        );
+        assert_eq!(restarted.inbox_show(p).await.unwrap(), detail);
+        assert_eq!(
+            ledger
+                .get(&params.run_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .snapshot
+                .cursor,
+            before
+        );
+        assert_eq!(ledger.list().await.unwrap().len(), runs);
+        assert!(allocator.links.lock().unwrap().is_empty());
+        assert_eq!(allocator.admissions.lock().unwrap().len(), 1);
+    }
     let wire = serde_json::to_value(&params).unwrap();
     assert!(wire.get("answerActor").is_none() && wire.get("publicAnswer").is_none());
     for (key, value) in [
