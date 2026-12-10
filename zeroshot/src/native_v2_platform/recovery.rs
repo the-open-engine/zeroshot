@@ -520,6 +520,15 @@ impl NativeV2PlatformController {
         if source.snapshot.phase != crate::v2_run_ledger::RunPhase::Running {
             return Ok(None);
         }
+        if params.if_revision.is_some() {
+            let family = self.run_lineage(&params.run_id).await?;
+            check_resume_revision(
+                params.if_revision.as_ref(),
+                family.root(),
+                &params.run_id,
+                &source.snapshot.cursor,
+            )?;
+        }
         let controller = self.clone();
         let selection = selection.clone();
         let answer_actor = params.answer_actor.clone();

@@ -162,6 +162,152 @@ async fn mapped_requests_wake_independently_and_accept_answers_while_a_sibling_r
 }
 
 #[tokio::test]
+async fn live_answers_check_revision_under_the_answer_turn_and_replay_committed_receipts() {
+    let driver = Arc::new(FakeDriver::new(Behavior::Hang));
+    let (ledger, _, runtime) = runtime_parts(driver.clone());
+    let mut allocator = SuspensionAllocator::new(runtime);
+    allocator.store = Arc::new(SuspensionStore {
+        retained_ledger: true,
+        ..Default::default()
+    });
+    let controller = NativeV2PlatformController::new_with_delivery_policy(
+        ledger.clone(),
+        Arc::new(allocator),
+        DeliveryPolicy::Optional,
+    )
+    .await
+    .assert_value();
+    let run = submit_test_request(&controller, mapped_request())
+        .await
+        .assert_value()
+        .run_id;
+    requests::suspended(&controller, &run).await;
+    let (first, second) = paged_request_ids(&controller).await;
+    let successor = controller
+        .resume(answer(&run, second))
+        .await
+        .assert_value()
+        .current_part_id;
+    tokio::time::timeout(Duration::from_secs(5), driver.wait_started())
+        .await
+        .assert_value();
+    let Some(RuntimeSlot::Running(engine)) =
+        controller.runtimes.lock().await.get(&successor).cloned()
+    else {
+        panic!("the successor must be running its answered branch");
+    };
+    let turn = engine.branch_answer_turn().await;
+    let context = ConnectionContext::default();
+    let observed =
+        ClusterBackend::run_status(&controller, &context, RunStatusParams::new(run.clone()))
+            .await
+            .assert_value();
+    let mut params = live_answer(&run, first.clone());
+    params.if_revision = Some(observed.at_cursor);
+    let attempt = ClusterBackend::run_resume(&controller, &context, params.clone());
+    tokio::pin!(attempt);
+    assert!(futures_util::poll!(&mut attempt).is_pending());
+    // Advance the actual ledger while the answer is queued for its turn. Checking the
+    // revision before acquiring that turn would accept the now-stale answer.
+    ClusterBackend::run_steer(
+        &controller,
+        &context,
+        serde_json::from_value(json!({
+            "runId":run, "text":"Keep the unanswered question open", "mode":"standing",
+        }))
+        .assert_value(),
+    )
+    .await
+    .assert_value();
+    let before = ledger
+        .get(&successor)
+        .await
+        .assert_value()
+        .unwrap()
+        .snapshot
+        .cursor;
+    drop(turn);
+    let error = attempt.await.assert_error();
+    assert_eq!(error.code, openengine_cluster_protocol::RUN_CONFLICT);
+    assert!(!format!("{error:?}").contains(successor.as_str()));
+    assert_eq!(
+        ledger
+            .get(&successor)
+            .await
+            .assert_value()
+            .unwrap()
+            .snapshot
+            .cursor,
+        before,
+        "a stale answer must not append acceptance or completion events",
+    );
+    let query = InboxShowParams {
+        run_id: run.clone(),
+        part_id: None,
+        request_id: Some(first),
+    };
+    let pending = ClusterBackend::inbox_show(&controller, &context, query.clone())
+        .await
+        .assert_value();
+    assert_eq!(
+        pending.state,
+        openengine_cluster_protocol::RequestState::Pending
+    );
+    assert!(
+        pending.answer.is_none() && pending.answered_by.is_none() && pending.answered_at.is_none()
+    );
+    assert_eq!(driver.starts.load(Ordering::SeqCst), 1);
+    assert_eq!(ledger.list().await.assert_value().len(), 2);
+    params.if_revision = Some(
+        ClusterBackend::run_status(&controller, &context, RunStatusParams::new(run.clone()))
+            .await
+            .assert_value()
+            .at_cursor,
+    );
+    assert_eq!(
+        ClusterBackend::run_resume(&controller, &context, params.clone())
+            .await
+            .assert_value()
+            .run_id,
+        run,
+    );
+    let accepted = ClusterBackend::inbox_show(&controller, &context, query.clone())
+        .await
+        .assert_value();
+    assert_eq!(
+        accepted.state,
+        openengine_cluster_protocol::RequestState::Answered
+    );
+    assert!(
+        accepted.answer.is_some()
+            && accepted.answered_by.is_some()
+            && accepted.answered_at.is_some()
+    );
+    // A lost acknowledgement is retried with the original precondition. The winning
+    // receipt must replay even though acceptance itself advanced the revision.
+    assert_eq!(
+        ClusterBackend::run_resume(&controller, &context, params)
+            .await
+            .assert_value()
+            .run_id,
+        run,
+    );
+    assert_eq!(
+        ClusterBackend::inbox_show(&controller, &context, query)
+            .await
+            .assert_value(),
+        accepted,
+    );
+    driver.release_workers.send_replace(true);
+    assert!(matches!(
+        terminal(&controller, &successor).await,
+        TerminalResult::Succeeded { .. }
+    ));
+    assert_eq!(driver.starts.load(Ordering::SeqCst), 2);
+    assert_eq!(ledger.list().await.assert_value().len(), 2);
+}
+
+#[tokio::test]
 async fn mapped_waits_keep_absolute_deadlines_and_completed_siblings_across_successors() {
     let driver = Arc::new(FakeDriver::new(Behavior::Complete));
     let (ledger, _, runtime) = runtime_parts(driver.clone());
