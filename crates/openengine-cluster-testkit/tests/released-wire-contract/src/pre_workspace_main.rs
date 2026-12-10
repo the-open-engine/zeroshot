@@ -140,9 +140,9 @@ fn actual_main_discovery_identifiers_require_bidirectional_direct_and_hosted_upg
 }
 
 #[test]
-fn actual_main_workspace_incompatibility_isolated_without_removing_part_identity() {
+fn actual_main_and_v5_workspace_observations_refuse_each_others_private_shapes() {
     let status: current::RunStatusResult = serde_json::from_value(json!({
-        "runId":"root", "partId":"part", "currentPartId":"part", "title":"Workspace",
+        "runId":"root", "title":"Workspace",
         "size":"host", "atCursor":"v2:1", "status":{"phase":"admitted"},
         "workspace":{"placement":"managed"},
     }))
@@ -150,7 +150,7 @@ fn actual_main_workspace_incompatibility_isolated_without_removing_part_identity
     let direct = serde_json::to_value(&status).unwrap();
     let hosted = serde_json::to_value(current::HostedRunStatusResult::from(status)).unwrap();
     let watch = json!({
-        "subscriptionId":"watch", "runId":"root", "partId":"part", "title":"Workspace",
+        "subscriptionId":"watch", "runId":"root", "title":"Workspace",
         "size":"host", "cursor":"v2:1", "status":{"phase":"admitted"},
         "workspace":{"placement":"managed"}, "recordedAt":1725000000999_u64,
     });
@@ -159,14 +159,18 @@ fn actual_main_workspace_incompatibility_isolated_without_removing_part_identity
             let value = $value;
             let same: current::$ty = serde_json::from_value(value.clone()).unwrap();
             assert_eq!(serde_json::to_value(same).unwrap(), value);
-            let error = serde_json::from_value::<base_protocol::$ty>(value.clone()).unwrap_err();
-            assert!(error.to_string().contains("workspace"), "{error}");
+            assert!(serde_json::from_value::<base_protocol::$ty>(value.clone()).is_err());
             let mut legacy = value;
             let status = $status(&mut legacy);
-            assert_eq!(status["partId"], "part");
+            assert!(status.get("partId").is_none());
             status.as_object_mut().unwrap().remove("workspace");
+            status["partId"] = json!("part");
+            if status.get("atCursor").is_some() {
+                status["currentPartId"] = json!("part");
+            }
             let decoded: base_protocol::$ty = serde_json::from_value(legacy.clone()).unwrap();
             assert_eq!(serde_json::to_value(decoded).unwrap(), legacy);
+            assert!(serde_json::from_value::<current::$ty>(legacy).is_err());
         }};
     }
     fn root(value: &mut Value) -> &mut Value {

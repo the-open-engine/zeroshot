@@ -59,11 +59,18 @@ pub(crate) async fn check_controller_with_timeout(
                     Err(_) => return None,
                 }
             };
-            let status = ClusterClient::new(transport.as_ref())
+            let mut status = ClusterClient::new(transport.as_ref())
                 .run_status(RunStatusParams::new(id.clone()))
                 .await
                 .ok()?;
-            (status.run_id == *id).then_some((transport, status))
+            if status.run_id != *id {
+                return None;
+            }
+            // Readiness and the connection are already bound to this private controller.
+            // Public v5 replies deliberately carry no physical routing selectors.
+            status.part_id = id.clone();
+            status.current_part_id = id.clone();
+            Some((transport, status))
         })
         .await;
         timed_out = response.is_err();

@@ -100,7 +100,10 @@ async fn failed_resume_selects_newest_entry_across_pages_for_local_and_named_run
         assert_eq!(first.part_id, None);
         assert_eq!(second.part_id, first.part_id);
         assert_eq!(params.run_id.as_str(), "run-failed");
-        assert_eq!(params.part_id.as_str(), "part-failed");
+        assert_eq!(
+            serde_json::to_value(params).assert_value().get("partId"),
+            None
+        );
         assert_eq!(first.after, None);
         assert_eq!(first.limit, Some(100));
         assert_eq!(
@@ -165,7 +168,7 @@ async fn failed_resume_without_checkpoints_requires_explicit_restart_before_cred
 
 fn checkpoint_page(id: &str, sequence: u64, next: Option<&str>) -> RunCheckpointsResult {
     serde_json::from_value(json!({
-        "runId":"run-failed", "partId":"part-failed", "checkpoints":[{
+        "runId":"run-failed", "checkpoints":[{
             "checkpointId":id, "sequence":sequence, "node":"review", "mapIndices":[],
             "loopIterations":[sequence - 1], "createdAt":42
         }], "nextAfter":next
@@ -201,11 +204,9 @@ async fn default_resume_rejects_checkpoint_pages_that_do_not_advance() {
     );
 }
 
-#[tokio::test]
-async fn sdk_observed_head_guard_remains_for_local_and_named_direct_recovery() {
+#[test]
+fn sdk_private_observed_head_flag_is_rejected_before_dispatch() {
     for target in [None, Some("vm")] {
-        let backend =
-            FakeBackend::with_resume_requirements(Default::default()).with_resume_part("new-head");
         let mut values = vec![
             "resume",
             "run",
@@ -216,22 +217,6 @@ async fn sdk_observed_head_guard_remains_for_local_and_named_direct_recovery() {
         if let Some(target) = target {
             values.extend(["--target", target]);
         }
-        let error = execute_with_environment(
-            parse_native_v2_args(args(&values)).assert_value(),
-            &backend,
-            &|_| None,
-        )
-        .await
-        .unwrap_err();
-        assert!(
-            error.to_string().contains("current run part is new-head"),
-            "{error}"
-        );
-        assert!(
-            !backend
-                .calls()
-                .iter()
-                .any(|call| matches!(call, Call::Resume { .. }))
-        );
+        assert!(parse_native_v2_args(args(&values)).is_err());
     }
 }

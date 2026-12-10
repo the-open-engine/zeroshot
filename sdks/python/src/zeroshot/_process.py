@@ -116,6 +116,8 @@ class NativeProcess:
         spawn = asyncio.create_task(
             asyncio.create_subprocess_exec(
                 str(self._binary),
+                "--api-contract",
+                "zeroshot.hosted-runs/v5",
                 *arguments,
                 cwd=self._cwd,
                 env=self._environment,

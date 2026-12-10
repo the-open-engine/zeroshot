@@ -147,7 +147,7 @@ fn node_runtime_lanes_marker_alone_makes_extensions_non_empty() {
 fn run_history_discovery_uses_the_versioned_camel_case_wire_shape() {
     let document = TargetDiscoveryDocument::direct(TargetAuthentication::None).with_run_history(
         TargetRunHistoryDiscovery {
-            kind: RUN_HISTORY_KIND.to_owned(),
+            kind: RUN_HISTORY_TIMELINE_KIND.to_owned(),
             base_url: "http://127.0.0.1:8080".to_owned(),
             route_templates: TargetRunHistoryRoutes {
                 list: "/native-v2/run-history{?after}".to_owned(),
@@ -157,10 +157,11 @@ fn run_history_discovery_uses_the_versioned_camel_case_wire_shape() {
         },
     );
     let value = serde_json::to_value(document).assert_value();
+    assert!(value["extensions"].get("run_history").is_none());
     assert_eq!(
-        value["extensions"]["run_history"],
+        value["extensions"]["run_history_timeline"],
         serde_json::json!({
-            "kind": "zeroshot.run-history/v1",
+            "kind": "zeroshot.run-history-timeline/v2",
             "baseUrl": "http://127.0.0.1:8080",
             "routeTemplates": {
                 "list": "/native-v2/run-history{?after}",
@@ -349,7 +350,7 @@ fn commit_identity_rejects_values_that_are_not_one_exact_git_identity() {
 
 #[test]
 fn resume_params_carry_an_optional_commit_identity_and_co_author() {
-    let older = serde_json::json!({"runId": "run-1", "partId":"run-1", "successorPartId": "run-2"});
+    let older = serde_json::json!({"runId": "run-1"});
     let resume = serde_json::from_value::<crate::RunResumeParams>(older.clone()).assert_value();
     assert_eq!(
         (&resume.commit_identity, &resume.commit_co_author),
@@ -743,7 +744,7 @@ fn hosted_run_controls_leave_the_strict_v1_routes_unchanged() {
     });
     let value = serde_json::json!({
         "hosted_runs":{
-            "kind":"zeroshot.hosted-runs/v4", "base_url":"https://target.example",
+            "kind":"zeroshot.hosted-runs/v5", "base_url":"https://target.example",
             "route_templates":routes
         },
         "hosted_run_controls":controls

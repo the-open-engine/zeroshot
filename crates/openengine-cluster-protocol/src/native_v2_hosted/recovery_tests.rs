@@ -79,7 +79,7 @@ fn checkpoint_inventory_rejects_duplicate_removed_and_out_of_order_selections() 
 #[test]
 fn recovery_debug_keeps_retry_identity_without_credential_values() {
     let wire = json!({
-        "runId":"logical", "partId":"pinned", "operationKey":"retained-key",
+        "runId":"logical", "operationKey":"retained-key",
         "from":{"kind":"checkpoint","checkpointId":"C1"},
         "connections":{"registry":{"TOKEN":"connection-secret"}},
         "githubToken":"github-secret",
@@ -88,7 +88,7 @@ fn recovery_debug_keeps_retry_identity_without_credential_values() {
     let params: HostedRunResumeParams = serde_json::from_value(wire.clone()).unwrap();
     assert!(params.validate().is_ok());
     let debug = format!("{params:?}");
-    for identity in ["logical", "pinned", "retained-key", "C1", "registry"] {
+    for identity in ["logical", "retained-key", "C1", "registry"] {
         assert!(debug.contains(identity), "{identity}");
     }
     for credential in ["connection-secret", "github-secret", "transport-secret"] {

@@ -86,8 +86,11 @@ elif node == 'receiver':
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
                 connection.settimeout(10)
                 connection.connect(target['socket'])
-                connection.sendall((json.dumps(request)+'\n').encode())
                 with connection.makefile('rb') as response:
+                    connection.sendall((json.dumps({'jsonrpc':'2.0','id':0,'method':'initialize','params':{'protocolVersion':'openengine.cluster/v5'}})+'\n').encode())
+                    initialized = json.loads(response.readline(256*1024))
+                    assert initialized['result']['protocolVersion'] == 'openengine.cluster/v5', initialized
+                    connection.sendall((json.dumps(request)+'\n').encode())
                     return json.loads(response.readline(256*1024))
         for job in json.loads(jobs_path.read_text()):
             if job.get('detached'):

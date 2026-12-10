@@ -253,6 +253,8 @@ async fn direct_and_hosted_targets_do_not_expose_private_history() {
 
 fn reference() -> ExecutionRef {
     ExecutionRef {
+        origin_run_id: None,
+        public_run_id: None,
         run_id: run_id(),
         node: NodeName::new("worker").assert_value(),
         execution: ExecutionId::new(9_007_199_254_740_993).assert_value(),

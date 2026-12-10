@@ -46,12 +46,14 @@ pub enum RunResumeFrom {
     Restart {},
     Answer {
         #[serde(default, rename = "requestId", skip_serializing_if = "Option::is_none")]
+        #[schemars(required, with = "crate::VectorId")]
         request_id: Option<crate::VectorId>,
         signals: std::collections::BTreeMap<crate::FieldName, crate::EnumLabel>,
         output: serde_json::Value,
     },
     Expiry {
         #[serde(default, rename = "requestId", skip_serializing_if = "Option::is_none")]
+        #[schemars(required, with = "crate::VectorId")]
         request_id: Option<crate::VectorId>,
     },
     Checkpoint {
@@ -94,8 +96,10 @@ pub struct RunCheckpoint {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunCheckpointsParams {
     pub run_id: RunId,
-    /// Select one physical part of this run. Omission addresses the logical run.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Host-only execution routing; never part of the public run contract.
+    #[doc(hidden)]
+    #[serde(skip)]
+    #[schemars(skip)]
     pub part_id: Option<RunId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after: Option<CheckpointId>,
@@ -125,7 +129,10 @@ impl RunCheckpointsParams {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunCheckpointsResult {
     pub run_id: RunId,
-    /// Part that owns this record.
+    /// Host-only execution routing; never part of the public run contract.
+    #[doc(hidden)]
+    #[serde(skip, default = "crate::private_run_id")]
+    #[schemars(skip)]
     pub part_id: RunId,
     /// Local controller availability, separate from retained checkpoint history.
     #[serde(default, skip_serializing_if = "Option::is_none")]

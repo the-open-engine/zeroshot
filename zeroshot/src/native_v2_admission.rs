@@ -389,6 +389,8 @@ impl NativeV2Admission {
         let verified = verify_submission(&prepared).await?;
 
         Ok(AdmittedRun {
+            original_input: None,
+            public_run_id: None,
             profile_name,
             environment_name,
             title: prepared.title,

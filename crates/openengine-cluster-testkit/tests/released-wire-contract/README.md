@@ -9,9 +9,11 @@ workspace. Run the controls from the repository root without provider credential
 cargo test --locked --manifest-path crates/openengine-cluster-testkit/tests/released-wire-contract/Cargo.toml --target-dir target/wire-contract/released --jobs 1
 ```
 
-The tests exercise NDJSON and WebSocket initialization in both directions. Older readers must
-reject incompatible workspace fields and preserve part identity when those fields are absent.
-The current reader must preserve a released continuation's ID and predecessor.
+The tests exercise NDJSON and WebSocket initialization in both directions. Incompatible clients
+and targets must refuse initialization. V5 public readers reject legacy physical selectors and
+observations; released readers reject the new shapes. Frozen legacy continuation fixtures retain
+their original identity as storage evidence. Native storage-specific decoder tests cover reading
+that evidence without making it a public wire alias.
 
 The [protocol observation suite](../../../openengine-cluster-protocol/tests/native_v2_observation/wire_contract.rs)
 runs these controls alongside the current runtime and HTTP wire tests. It builds `current` and

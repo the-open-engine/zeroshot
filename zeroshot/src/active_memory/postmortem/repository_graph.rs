@@ -90,6 +90,7 @@ impl Review {
             .max(execution.get() + 1)
             .max(node_instance.get() + 1);
         Ok(Some(DurableExecution {
+            origin_run_id: None,
             branch: None,
             delivery_state: None,
             dispatch_position: self.position()?,
@@ -341,6 +342,8 @@ fn mapped_invocation(
         .ok_or(PostmortemError::Preparation)?;
     Ok(NodeInvocation {
         reference: ExecutionRef {
+            origin_run_id: None,
+            public_run_id: execution.request.admitted.public_run_id.clone(),
             run_id: execution.request.run_id.clone(),
             node: node.clone(),
             node_instance: NodeInstanceId::new(number).map_err(|_| PostmortemError::Preparation)?,

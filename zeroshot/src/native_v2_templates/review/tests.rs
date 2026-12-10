@@ -208,6 +208,7 @@ pub(in crate::native_v2_cli::templates) fn settle(
         panic!("expected dispatch");
     };
     DurableExecution {
+        origin_run_id: None,
         branch: None,
         delivery_state: None,
         dispatch_position: HistoryPosition::new(position).assert_value(),

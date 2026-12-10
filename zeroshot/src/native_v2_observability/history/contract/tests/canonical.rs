@@ -268,7 +268,9 @@ fn partial_page() -> Value {
 /// from the predecessor, so the viewer receives both outside the part's own events.
 fn page_with_imported_records() -> Value {
     let mut page = physical(0, 4, 4);
-    page.events[0]["event"] = json!({"kind": "prior_execution"});
+    page.events[0]["event"] = json!({"kind": "prior_execution", "execution": {
+        "origin_run_id":RETAINED, "occurrence":{"node":"work"}, "node_instance":1, "execution":1, "state":"Active"
+    }});
     page.events[1]["event"] = json!({"kind": "vector", "vector": {"runId": RETAINED}});
     projected(
         &timeline(2, vec![range(RETAINED, 0, 2), range(CURRENT, 0, 4)]),
@@ -324,595 +326,104 @@ fn assert_page_rejects(base: &Value, asked: (&str, Option<&str>), cases: Vec<(&s
 }
 
 #[test]
-fn canonical_timelines_return_the_stamped_selection_and_reject_malformed_stamps() {
-    let stamped = timeline(3, vec![range(RETAINED, 2, 4), range(CURRENT, 0, 1)]);
-    let mut row = json!({"runId": ROOT, "partId": CURRENT, "currentPartId": CURRENT});
-    stamped.stamp(&mut row).assert_value();
-    let accepted = validate_canonical_timeline(&row).assert_value();
-    assert_eq!(accepted.revision, stamped.revision);
-    assert_eq!(json!(accepted.ranges), json!(stamped.ranges));
+fn canonical_timeline_exposes_only_the_revision() {
+    let selection = timeline(3, vec![range(RETAINED, 2, 4), range(CURRENT, 0, 1)]);
+    let mut row = json!({"runId": ROOT});
+    selection.stamp(&mut row).assert_value();
+    assert_eq!(
+        validate_canonical_timeline(&row).assert_value(),
+        selection.revision
+    );
+    assert!(row.get("ledgerRanges").is_none());
+    for forbidden in ["partId", "currentPartId", "parts", "ledgerRanges"] {
+        let mut invalid = row.clone();
+        invalid[forbidden] = json!(CURRENT);
+        assert!(validate_canonical_timeline(&invalid).is_err());
+    }
+}
 
-    let cases = vec![
-        ("no revision", vec![unset("/historyRevision")]),
-        ("revision zero", vec![set("/historyRevision", 0)]),
-        ("no ranges", vec![unset("/ledgerRanges")]),
-        (
-            "an unknown range field",
-            vec![set("/ledgerRanges/0/nearestCursor", "v2:3")],
-        ),
-        ("an empty selection", vec![set("/ledgerRanges", json!([]))]),
-        (
-            "one part selected twice",
-            vec![set("/ledgerRanges/1/partId", RETAINED)],
-        ),
-        (
-            "a range that ends before it starts",
-            vec![set("/ledgerRanges/0/throughCursor", "v2:1")],
-        ),
-        (
-            "a run ID that is not a UUIDv7",
-            vec![set("/runId", "run-1")],
-        ),
-        ("no part ID", vec![unset("/partId")]),
-        (
-            "a current part that is not a UUIDv7",
-            vec![set("/currentPartId", "current")],
-        ),
-        (
-            "a range part that is not a UUIDv7",
-            vec![set("/ledgerRanges/0/partId", "retained")],
-        ),
-        (
-            "a range start with a leading zero",
-            vec![set("/ledgerRanges/0/afterCursor", "v2:02")],
-        ),
-        (
-            "a range end with a leading zero",
-            vec![set("/ledgerRanges/0/throughCursor", "v2:04")],
-        ),
-    ];
-    for (case, edits) in cases {
-        assert!(
-            validate_canonical_timeline(&edited(&row, &edits)).is_err(),
-            "accepted a timeline with {case}"
+#[tokio::test]
+async fn v5_definitions_retain_state_and_hide_physical_identity() {
+    for definition in [
+        single_part_definition().await,
+        resumed_definition().await,
+        queued_head_definition().await,
+        failed_definition(failure_evidence()).await,
+    ] {
+        validate_canonical_definition(&definition).assert_value();
+        assert_eq!(definition["runId"], ROOT);
+        assert_eq!(definition["version"], 2);
+        let encoded = definition.to_string();
+        assert!(!encoded.contains(CURRENT));
+        assert!(!encoded.contains(RETAINED));
+        assert_definition_rejects(
+            &definition,
+            vec![
+                ("old version", vec![set("/version", 1)]),
+                ("physical cursor", vec![set("/cursor", "v2:1")]),
+                ("no revision", vec![unset("/historyRevision")]),
+                ("a physical selector", vec![set("/partId", CURRENT)]),
+                ("no definition position", vec![unset("/definitionPosition")]),
+            ],
         );
     }
 }
 
-#[tokio::test]
-async fn canonical_definitions_accept_single_resumed_and_queued_heads() {
-    let single = single_part_definition().await;
-    assert_eq!(single["parts"], json!([ROOT]));
-    assert_eq!(single["cursor"], at(ROOT, 0));
-    validate_canonical_definition(&single).assert_value();
-
-    let resumed = resumed_definition().await;
-    assert_eq!(resumed["parts"], json!([RETAINED, CURRENT]));
-    assert_eq!(resumed["history"]["initialCursor"], at(RETAINED, 2));
-    assert_eq!(resumed["cursor"], at(CURRENT, 1));
-    validate_canonical_definition(&resumed).assert_value();
-
-    // The queued execution is listed as the head although no range selects it yet.
-    let queued = queued_head_definition().await;
-    assert_eq!(queued["parts"], json!([RETAINED, CURRENT]));
-    assert_eq!(queued["ledgerRanges"], json!([range(RETAINED, 2, 4)]));
-    assert_eq!(queued["cursor"], at(CURRENT, 0));
-    validate_canonical_definition(&queued).assert_value();
-    // Once admitted it is still at its initial position until its first event is recorded.
-    validate_canonical_definition(&edited(&queued, &[set("/phase", "admitted")])).assert_value();
-}
-
-#[tokio::test]
-async fn canonical_definitions_reject_each_identity_and_cursor_violation() {
-    assert_definition_rejects(
-        &single_part_definition().await,
-        vec![
-            ("no surviving range", vec![set("/ledgerRanges", json!([]))]),
-            ("no title", vec![unset("/title")]),
-            ("a runtime without a size", vec![unset("/runtime/size")]),
-            ("a part other than the head", vec![set("/partId", RETAINED)]),
-            ("no part list", vec![unset("/parts")]),
-            (
-                "a part list that differs from the ranges",
-                vec![set("/parts", json!([RETAINED, ROOT]))],
-            ),
-            (
-                "a start that is not the first range's start",
-                vec![set("/history/initialCursor", at(ROOT, 1))],
-            ),
-            ("a cursor without its part", vec![set("/cursor", "v2:0")]),
-            (
-                "a cursor in another part",
-                vec![set("/cursor", at(RETAINED, 0))],
-            ),
-            (
-                "a cursor with a leading zero",
-                vec![set("/cursor", format!("{ROOT}@v2:00"))],
-            ),
-            (
-                "a history cursor without its part",
-                vec![set("/history/cursor", "v2:0")],
-            ),
-            (
-                "a cursor beyond the head's surviving range",
-                vec![set("/cursor", at(ROOT, 3))],
-            ),
-            (
-                "a history cursor that differs from the cursor",
-                vec![set("/history/cursor", at(ROOT, 1))],
-            ),
-            (
-                "complete history before the run finished",
-                vec![set("/history/complete", true)],
-            ),
-            ("another definition version", vec![set("/version", 2)]),
-            ("unavailable history", vec![set("/historyAvailable", false)]),
-        ],
-    );
-}
-
-#[tokio::test]
-async fn canonical_definitions_reject_queued_heads_that_already_ran() {
-    // A head that has recorded an event is no longer queued.
-    assert_definition_rejects(
-        &resumed_definition().await,
-        vec![("a queued head at v2:1", vec![set("/phase", "queued")])],
-    );
-    assert_definition_rejects(
-        &queued_head_definition().await,
-        vec![
-            (
-                "a queued head with a result",
-                vec![set(
-                    "/terminal",
-                    json!({"status": "succeeded", "output": null}),
-                )],
-            ),
-            (
-                "a head beyond its initial position without a range",
-                vec![
-                    set("/cursor", at(CURRENT, 1)),
-                    set("/history/cursor", at(CURRENT, 1)),
-                ],
-            ),
-            (
-                "a part list without the queued head",
-                vec![set("/parts", json!([RETAINED]))],
-            ),
-        ],
-    );
-}
-
-#[tokio::test]
-async fn canonical_definitions_check_failure_evidence_against_the_head_part() {
-    let failed = failed_definition(failure_evidence()).await;
-    let primary = &failed["terminal"]["context"]["primary"];
-    assert_eq!(primary["runCursor"], at(ROOT, 1));
-    assert_eq!(primary["partId"], ROOT);
-    assert!(
-        failed["terminal"]["context"]["recorded"][1]
-            .get("runCursor")
-            .is_none()
-    );
-    assert_definition_rejects(
-        &failed,
-        vec![
-            (
-                "an evidence cursor that is not text",
-                vec![set("/terminal/context/primary/cursor", 5)],
-            ),
-            (
-                "an evidence cursor with a leading zero",
-                vec![set("/terminal/context/primary/cursor", "v2:01")],
-            ),
-            (
-                "an evidence link to another position",
-                vec![set("/terminal/context/primary/runCursor", at(ROOT, 0))],
-            ),
-            (
-                "recorded evidence owned by another part",
-                vec![set("/terminal/context/recorded/0/partId", RETAINED)],
-            ),
-            (
-                "verifier evidence linked into another part",
-                vec![set(
-                    "/runtimeFailure/context/verifiers/0/runCursor",
-                    at(RETAINED, 1),
-                )],
-            ),
-            (
-                "a link on evidence that has no position",
-                vec![set("/terminal/context/recorded/1/runCursor", at(ROOT, 0))],
-            ),
-            (
-                "evidence beyond the head",
-                vec![
-                    set("/terminal/context/primary/cursor", "v2:9"),
-                    set("/terminal/context/primary/runCursor", at(ROOT, 9)),
-                ],
-            ),
-        ],
-    );
-    // Evidence without a primary cause or verifier results is checked the same way.
-    let recorded_only = json!({"recorded": [{"message": "worker failed", "cursor": "v2:0"}]});
-    assert_definition_rejects(
-        &failed_definition(recorded_only).await,
-        vec![(
-            "recorded evidence linked to another position",
-            vec![set(
-                "/runtimeFailure/context/recorded/0/runCursor",
-                at(ROOT, 1),
-            )],
-        )],
-    );
-}
-
 #[test]
-fn canonical_pages_accept_every_position_of_a_surviving_history() {
-    let single = single_part_page();
-    assert_eq!(single["nextCursor"], at(ROOT, 2));
-    assert_eq!(single["complete"], true);
-    // A first read, a reconnect with the public cursor and one with the part's own cursor.
-    for after in [None, Some(at(ROOT, 0)), Some("v2:0".to_owned())] {
-        check_page(&single, (ROOT, after.as_deref())).assert_value();
-    }
-
-    // A range that was cut hands the reader to the start of the next surviving range.
-    let retained = retained_page();
-    assert_eq!(retained["partHeadCursor"], "v2:4");
-    assert_eq!(retained["nextCursor"], at(CURRENT, 0));
-    assert_eq!(retained["headCursor"], at(CURRENT, 3));
-    assert_eq!(retained["complete"], false);
-    check_page(&retained, (ROOT, None)).assert_value();
-
-    // Without a range for the queued execution the reader moves to its initial position.
-    let before_queued = page_before_a_queued_head();
-    assert_eq!(before_queued["nextCursor"], at(CURRENT, 0));
-    assert_eq!(before_queued["headCursor"], at(CURRENT, 0));
-    check_page(&before_queued, (ROOT, None)).assert_value();
-    let queued = queued_head_page();
-    assert_eq!(queued["partId"], CURRENT);
-    assert_eq!(queued["events"], json!([]));
-    assert_eq!(queued["complete"], true);
-    check_page(&queued, (ROOT, Some(at(CURRENT, 0).as_str()))).assert_value();
-
-    // A page that stops before its part's head continues inside the same part.
-    let partial = partial_page();
-    assert_eq!(partial["nextCursor"], at(ROOT, 2));
-    assert_eq!(partial["headCursor"], at(ROOT, 4));
-    assert_eq!(partial["complete"], false);
-    check_page(&partial, (ROOT, None)).assert_value();
-    let rest = projected(
-        &timeline(1, vec![range(ROOT, 0, 4)]),
-        (ROOT, ROOT),
-        (0, 2),
-        physical(2, 4, 4),
-    );
-    for after in [at(ROOT, 2), "v2:2".to_owned()] {
-        check_page(&rest, (ROOT, Some(after.as_str()))).assert_value();
-    }
-}
-
-#[test]
-fn canonical_pages_reject_windows_outside_the_surviving_ranges() {
-    assert_page_rejects(
-        &single_part_page(),
-        (ROOT, None),
-        vec![
-            ("no history revision", vec![unset("/historyRevision")]),
-            (
-                "no next position in the part",
-                vec![unset("/partNextCursor")],
-            ),
-            ("a head without its part", vec![set("/headCursor", "v2:2")]),
-            (
-                "a head in another part",
-                vec![set("/headCursor", at(RETAINED, 2))],
-            ),
-            (
-                "a head behind the current part's range",
-                vec![set("/headCursor", at(ROOT, 1))],
-            ),
-            (
-                "a next position with a leading zero",
-                vec![set("/partNextCursor", "v2:02")],
-            ),
-            (
-                "a part head with a leading zero",
-                vec![set("/partHeadCursor", "v2:02")],
-            ),
-            (
-                "a next position beyond the part's head",
-                vec![set("/partNextCursor", "v2:3")],
-            ),
-            (
-                "a part head beyond the surviving range",
-                vec![set("/partHeadCursor", "v2:3")],
-            ),
-            (
-                "a next cursor that differs from the part's next position",
-                vec![set("/nextCursor", at(ROOT, 1))],
-            ),
-            (
-                "an incomplete flag at the run's head",
-                vec![set("/complete", false)],
-            ),
-            ("an unknown page field", vec![set("/nearestCursor", "v2:1")]),
-            (
-                "more events than one replay page holds",
-                vec![
-                    set("/ledgerRanges/0/throughCursor", "v2:300"),
-                    set("/partHeadCursor", "v2:300"),
-                    set("/partNextCursor", "v2:300"),
-                    set("/headCursor", at(ROOT, 300)),
-                    set("/nextCursor", at(ROOT, 300)),
-                ],
-            ),
-        ],
-    );
-    assert_page_rejects(
-        &retained_page(),
-        (ROOT, None),
-        vec![
-            (
-                "a finished flag before the current part",
-                vec![set("/finished", true)],
-            ),
-            (
-                "a next cursor that stays in the exhausted range",
-                vec![set("/nextCursor", at(RETAINED, 4))],
-            ),
-        ],
-    );
-    assert_page_rejects(
-        &page_before_a_queued_head(),
-        (ROOT, None),
-        vec![(
-            "a next cursor that stays behind the queued head",
-            vec![set("/nextCursor", at(RETAINED, 2))],
-        )],
-    );
-    assert_page_rejects(
-        &partial_page(),
-        (ROOT, None),
-        vec![
-            (
-                "a next cursor at the head of an unfinished page",
-                vec![set("/nextCursor", at(ROOT, 4))],
-            ),
-            (
-                "a complete flag before the part's head",
-                vec![set("/complete", true)],
-            ),
-        ],
-    );
-    assert_page_rejects(
-        &queued_head_page(),
-        (ROOT, Some(at(CURRENT, 0).as_str())),
-        vec![(
-            "events in a part that has no surviving range",
-            vec![set("/partHeadCursor", "v2:1")],
-        )],
-    );
-}
-
-#[test]
-fn canonical_pages_reject_answers_to_a_different_request() {
-    let single = single_part_page();
-    for (case, run, after) in [
-        ("a later position", ROOT, at(ROOT, 1)),
-        ("another part's ledger", CURRENT, "v2:0".to_owned()),
+fn v5_pages_validate_actual_timeline_projections() {
+    for page in [
+        single_part_page(),
+        retained_page(),
+        page_before_a_queued_head(),
+        queued_head_page(),
+        partial_page(),
+        page_with_imported_records(),
+        failed_page(),
     ] {
         assert!(
-            check_page(&single, (run, Some(after.as_str()))).is_err(),
-            "accepted the first page for {case}"
+            check_page(&page, (ROOT, None)).is_ok(),
+            "invalid projected page: {page}"
         );
-    }
-    // A first read starts at the first surviving range, never at the queued head.
-    assert!(check_page(&queued_head_page(), (ROOT, None)).is_err());
-
-    // The remaining cases echo the requested position, so only the window itself is wrong.
-    let cases = [
-        (
-            "a requested position with a leading zero",
-            format!("{ROOT}@v2:00"),
-            edited(&single, &[set("/partAfterCursor", "v2:00")]),
-        ),
-        (
-            "a next position behind the requested one",
-            at(ROOT, 2),
-            edited(
-                &single,
-                &[
-                    set("/partAfterCursor", "v2:2"),
-                    set("/partNextCursor", "v2:1"),
-                ],
-            ),
-        ),
-        (
-            "a part that is neither surviving nor current",
-            at(CURRENT, 0),
-            edited(&single, &[set("/partId", CURRENT)]),
-        ),
-        (
-            "a position the rewind discarded",
-            at(RETAINED, 1),
-            edited(&retained_page(), &[set("/partAfterCursor", "v2:1")]),
-        ),
-    ];
-    for (case, after, page) in cases {
-        assert!(
-            check_page(&page, (ROOT, Some(after.as_str()))).is_err(),
-            "accepted a page with {case}"
+        let encoded = page.to_string();
+        assert!(!encoded.contains(CURRENT));
+        assert!(!encoded.contains(RETAINED));
+        let after = page["afterCursor"].as_str().assert_value();
+        assert_page_rejects(
+            &page,
+            (ROOT, Some(after)),
+            vec![
+                ("old version", vec![set("/version", 1)]),
+                ("foreign run", vec![set("/runId", CURRENT)]),
+                ("raw next position", vec![set("/nextCursor", "v2:4")]),
+                ("a physical range", vec![set("/ledgerRanges", json!([]))]),
+            ],
         );
     }
 }
 
 #[test]
-fn canonical_pages_reject_records_that_do_not_belong_to_the_part() {
-    let single = single_part_page();
-    let events = single["events"].as_array().assert_value().clone();
-    let control = single["control"].as_array().assert_value().clone();
-    assert_eq!(events.len(), 2);
-    assert_eq!(control[1]["runCursor"], at(ROOT, 2));
-    assert_page_rejects(
-        &single,
-        (ROOT, None),
-        vec![
-            ("an event without a cursor", vec![unset("/events/0/cursor")]),
-            (
-                "an event cursor with a leading zero",
-                vec![set("/events/0/cursor", "v2:01")],
-            ),
-            (
-                "one position recorded twice",
-                vec![
-                    set("/events/1/cursor", "v2:1"),
-                    set("/events/1/runCursor", at(ROOT, 1)),
-                ],
-            ),
-            ("an event without a part", vec![unset("/events/0/partId")]),
-            (
-                "an event of another part",
-                vec![set("/events/0/partId", RETAINED)],
-            ),
-            (
-                "an event without a public cursor",
-                vec![unset("/events/0/runCursor")],
-            ),
-            (
-                "an event linked to another position",
-                vec![set("/events/0/runCursor", at(ROOT, 2))],
-            ),
-            (
-                "a position without its event",
-                vec![set("/events", vec![events[0].clone()])],
-            ),
-            (
-                "a control cursor with a leading zero",
-                vec![set("/control/0/cursor", "v2:01")],
-            ),
-            (
-                "control records out of order",
-                vec![set(
-                    "/control",
-                    vec![control[1].clone(), control[0].clone()],
-                )],
-            ),
-            (
-                "a control record without a part",
-                vec![unset("/control/0/partId")],
-            ),
-            (
-                "a control record of another part",
-                vec![set("/control/0/partId", RETAINED)],
-            ),
-            (
-                "a control record without a public cursor",
-                vec![unset("/control/0/runCursor")],
-            ),
-            (
-                "a control record linked to another position",
-                vec![set("/control/0/runCursor", at(ROOT, 2))],
-            ),
-            (
-                "a control record at a position without an event",
-                vec![
-                    set("/control/1/cursor", "v2:9"),
-                    set("/control/1/runCursor", at(ROOT, 9)),
-                ],
-            ),
-        ],
-    );
+fn positions_remain_bound_to_the_run_and_surviving_prefix() {
+    use crate::native_v2_observability::lineage::run_position;
+    let selection = timeline(2, vec![range(RETAINED, 2, 4), range(CURRENT, 0, 3)]);
+    let valid = run_position(&id(ROOT), &id(RETAINED), &cursor_for(3));
+    assert!(selection.position(&id(ROOT), Some(valid)).is_some());
+    for position in [
+        run_position(&id(ROOT), &id(RETAINED), &cursor_for(5)),
+        run_position(&id(CURRENT), &id(RETAINED), &cursor_for(3)),
+        Cursor::new(at(RETAINED, 3)),
+    ] {
+        assert!(selection.position(&id(ROOT), Some(position)).is_none());
+    }
 }
 
-#[test]
-fn canonical_pages_restore_imported_and_omitted_records_before_checking_the_sequence() {
-    let imported = page_with_imported_records();
-    assert_eq!(imported["imports"][0]["runCursor"], at(CURRENT, 1));
-    assert_eq!(imported["omittedCursors"], json!(["v2:2"]));
-    assert_eq!(imported["events"][0]["cursor"], "v2:3");
-    assert_eq!(imported["importedControl"][1]["cursor"], "v2:2");
-    assert_eq!(imported["control"][0]["cursor"], "v2:3");
-    assert_page_rejects(
-        &imported,
-        (ROOT, Some(at(CURRENT, 0).as_str())),
-        vec![
-            (
-                "imports that are not a list",
-                vec![set("/imports", json!({}))],
-            ),
-            (
-                "an import of another part",
-                vec![set("/imports/0/partId", RETAINED)],
-            ),
-            (
-                "omitted positions that are not a list",
-                vec![set("/omittedCursors", "v2:2")],
-            ),
-            (
-                "an omitted position with a leading zero",
-                vec![set("/omittedCursors/0", "v2:02")],
-            ),
-            // Without it position 2 is a gap between the import and the part's own events.
-            (
-                "an unlisted omitted position",
-                vec![unset("/omittedCursors")],
-            ),
-            (
-                "imported control that is not a list",
-                vec![set("/importedControl", 7)],
-            ),
-            (
-                "imported control without a cursor",
-                vec![unset("/importedControl/0/cursor")],
-            ),
-            (
-                "an imported control cursor with a leading zero",
-                vec![set("/importedControl/0/cursor", "v2:01")],
-            ),
-            (
-                "imported control of another part",
-                vec![set("/importedControl/0/partId", RETAINED)],
-            ),
-            (
-                "imported control that names no node",
-                vec![unset("/importedControl/0/node")],
-            ),
-        ],
-    );
-}
-
-#[test]
-fn canonical_pages_check_runtime_failure_evidence_against_the_part() {
-    let failed = failed_page();
-    assert_eq!(failed["runtimeFailure"]["runCursor"], at(ROOT, 2));
-    assert_eq!(
-        failed["runtimeFailure"]["context"]["recorded"][0]["runCursor"],
-        at(ROOT, 1)
-    );
-    assert_page_rejects(
-        &failed,
-        (ROOT, None),
-        vec![
-            (
-                "evidence linked to another position",
-                vec![set(
-                    "/runtimeFailure/context/primary/runCursor",
-                    at(ROOT, 1),
-                )],
-            ),
-            (
-                "evidence beyond the part's head",
-                vec![
-                    set("/runtimeFailure/context/recorded/0/cursor", "v2:9"),
-                    set("/runtimeFailure/context/recorded/0/runCursor", at(ROOT, 9)),
-                ],
-            ),
-            (
-                "a runtime failure on an unfinished run",
-                vec![set("/finished", false)],
-            ),
-        ],
-    );
+#[tokio::test]
+async fn public_projection_preserves_authored_json_even_with_private_field_names() {
+    let authored = json!({"partId":CURRENT, "nested":{"currentPartId":RETAINED}, "empty":[], "null":null, "false":false});
+    let mut private = part_definition(CURRENT, false).await;
+    private["initialInput"] = authored.clone();
+    let public = timeline(2, vec![range(CURRENT, 0, 0)])
+        .definition(&id(ROOT), &id(CURRENT), private)
+        .assert_value();
+    assert_eq!(public["initialInput"], authored);
+    validate_canonical_definition(&public).assert_value();
 }

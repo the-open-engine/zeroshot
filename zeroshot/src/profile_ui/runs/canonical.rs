@@ -14,6 +14,13 @@ fn validate(value: &Value) -> Result<(), ApiError> {
 }
 fn query(query: BrowserParams) -> Result<BrowserQuery, ApiError> {
     let query = query.map_err(|_| invalid_cursor())?.0;
+    if [&query.after, &query.at]
+        .into_iter()
+        .flatten()
+        .any(|position| !crate::native_v2_observability::lineage::valid_run_position(position))
+    {
+        return Err(invalid_cursor());
+    }
     Ok(query)
 }
 pub(super) async fn list(
@@ -48,36 +55,20 @@ pub(super) async fn show(
         return Err(invalid_cursor());
     }
     let id = parse_id(id)?;
-    let mut value = read_definition(remote, &id).await?;
-    value["requestedRunId"] = json!(id);
-    if let Some(part) = query.part_id {
-        return part_definition(remote, &value, part).await;
+    if let Some(at) = query.at {
+        let value = remote
+            .get(RunHistoryRequest::DefinitionAt {
+                id: id.clone(),
+                position: Cursor::new(at),
+            })
+            .await?;
+        validate_canonical_definition(&value).map_err(|_| incompatible())?;
+        if value["runId"] != id.as_str() {
+            return Err(incompatible());
+        }
+        return Ok(value);
     }
-    Ok(value)
-}
-async fn part_definition(
-    remote: &RemoteRunHistory,
-    value: &Value,
-    part: String,
-) -> Result<Value, ApiError> {
-    let part = parse_id(part)?;
-    let surviving = value["ledgerRanges"]
-        .as_array()
-        .is_some_and(|ranges| ranges.iter().any(|range| range["partId"] == part.as_str()));
-    if !surviving {
-        return Err(not_found());
-    }
-    let definition: RunDefinition = remote
-        .get(RunHistoryRequest::PartDetail { id: part.clone() })
-        .await?;
-    validate_run_definition(&definition, &part).map_err(|_| incompatible())?;
-    let mut exact = json!(definition);
-    for key in ["runId", "currentPartId", "parts"] {
-        exact[key] = value[key].clone();
-    }
-    exact["partId"] = json!(part);
-    exact["partView"] = json!(true);
-    Ok(exact)
+    read_definition(remote, &id).await
 }
 
 pub(super) async fn page(
@@ -86,7 +77,7 @@ pub(super) async fn page(
     params: BrowserParams,
 ) -> Result<Value, ApiError> {
     let query = query(params)?;
-    if query.part_id.is_some() {
+    if query.at.is_some() {
         return Err(invalid_cursor());
     }
     read_page(remote, parse_id(id)?, query.after.map(Cursor::new)).await
@@ -94,6 +85,9 @@ pub(super) async fn page(
 async fn read_definition(remote: &RemoteRunHistory, id: &RunId) -> Result<Value, ApiError> {
     let mut value = remote.get(RunHistoryRequest::detail(id.clone())).await?;
     validate_canonical_definition(&value).map_err(|_| incompatible())?;
+    if value["runId"] != id.as_str() {
+        return Err(incompatible());
+    }
     value
         .as_object_mut()
         .ok_or_else(incompatible)?
@@ -105,6 +99,11 @@ async fn read_page(
     id: RunId,
     after: Option<Cursor>,
 ) -> Result<Value, ApiError> {
+    if after.as_ref().is_some_and(|position| {
+        !crate::native_v2_observability::lineage::valid_run_position(position.as_str())
+    }) {
+        return Err(invalid_cursor());
+    }
     let value = remote
         .get(RunHistoryRequest::TimelinePage {
             id: id.clone(),
@@ -122,7 +121,7 @@ pub(super) async fn events(
     let (id, params, headers) = request;
     let id = parse_id(id)?;
     let query = query(params)?;
-    if query.part_id.is_some() {
+    if query.at.is_some() {
         return Err(invalid_cursor());
     }
     let after = cursor_header_or_query(query.after, &headers)?.map(Cursor::new);

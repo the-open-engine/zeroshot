@@ -1,3 +1,5 @@
+import { readV5Detail, readV5Page, appendV5History } from './history-v5';
+import { parseLosslessJson } from './lossless-json';
 import { ApiError, type ApiClient } from './api';
 import { appendGroupedHistory, runPosition } from './grouped-history';
 import { watchHistoryEvents, type HistoryObserver } from './history-stream';
@@ -26,7 +28,7 @@ export interface RunHistoryReader {
   files?: RunFileAccess;
   /** Sources may identify transient read failures without exposing their transport to the viewer. */
   retryDelay?: HistoryRetryDelay;
-  forPart?(partId: string): RunHistoryReader;
+  forDefinition?(position: string): RunHistoryReader;
   detail(id: string, signal?: AbortSignal): Promise<RunDetail>;
   page(id: string, after?: string, signal?: AbortSignal): Promise<HistoryPage>;
   watch?(id: string, after: string, observer: HistoryObserver, signal?: AbortSignal): () => void;
@@ -66,6 +68,8 @@ export function readRunDetail(
   requestedRunId: string,
   requestedPartId?: string
 ): RunDetail {
+  if ((value as Partial<RunDetail> | null)?.version === 2)
+    return readV5Detail(value, requestedRunId, requestedPartId);
   const detail = value as Partial<RunDetail> | null;
   if (detail?.version !== 1 || detail?.projectionVersion !== 1)
     throw new ApiError(
@@ -137,27 +141,28 @@ export function createRunHistorySource(
   const path = (id: string, route = '', after?: string) => {
     const query = new URLSearchParams();
     if (after !== undefined) query.set('after', after);
-    if (partId) query.set('partId', partId);
+    if (partId && !route) query.set('at', partId);
     return `runs/${encodeURIComponent(id)}${route}${query.size ? '?' + query : ''}`;
   };
   return {
-    forPart: partId ? undefined : (part) => createRunHistorySource(api, base, fetcher, part),
+    forDefinition: partId
+      ? undefined
+      : (position) => createRunHistorySource(api, base, fetcher, position),
     retryDelay: historyRetryDelay,
     list: (after, signal) =>
       api(`runs${after ? `?after=${encodeURIComponent(after)}` : ''}`, undefined, signal),
-    detail: async (id, signal) => readRunDetail(await api(path(id), undefined, signal), id, partId),
+    detail: async (id, signal) => readV5Detail(await api(path(id), undefined, signal), id, partId),
     page: async (id, after, signal) => {
       const page = await api<HistoryPage>(path(id, '/history', after), undefined, signal);
-      validateLedgerRanges(page.ledgerRanges, page.historyRevision);
-      readPageRuntimeFailure(page);
-      readObservation(page.observation);
-      return page;
+      return readV5Page(page, id, after);
     },
     watch: (id, after, observer, signal) =>
       watchHistoryEvents(new URL(path(id, '/events', after), base), observer, signal, fetcher),
   };
 }
-type Example = { detail: RunDetail } & ({ events: HistoryEvent[] } | { pages: HistoryPage[] });
+type Example = { detail: RunDetail; definitions?: RunDetail[] } & (
+  { events: HistoryEvent[] } | { pages: HistoryPage[] }
+);
 function exampleSummary(detail: RunDetail): RunSummary {
   const terminal: RunSummary['terminal'] =
     detail.terminal?.status === 'succeeded' ? { status: 'succeeded' } : detail.terminal;
@@ -192,7 +197,7 @@ export function createExampleRunHistory(
       })
         .then(async (response) => {
           if (!response.ok) throw new Error('Examples could not be loaded.');
-          return (await response.json()) as Example[];
+          return parseLosslessJson(await response.text()) as Example[];
         })
         .catch((error) => {
           examplesPromise = undefined;
@@ -202,16 +207,29 @@ export function createExampleRunHistory(
   }
   async function selected(id: string) {
     const example = (await examples()).find(
-      ({ detail }) => detail.runId === id || detail.parts?.includes(id)
+      ({ detail }) => detail.runId === id || (detail.version === 1 && detail.parts?.includes(id))
     );
     if (!example) throw new Error('Example not found.');
     return example;
   }
-  return {
+  const reader: RunHistorySource = {
     async list() {
       return {
         runs: (await examples()).map(({ detail }) => exampleSummary(detail)),
         nextCursor: null,
+      };
+    },
+    forDefinition(position) {
+      return {
+        ...reader,
+        async detail(id) {
+          const example = await selected(id);
+          const detail = example.definitions?.find(
+            (detail) => detail.definitionPosition === position
+          );
+          if (!detail) throw new Error('Unknown example definition.');
+          return { ...readV5Detail(detail, id, position), example: true };
+        },
       };
     },
     async detail(id) {
@@ -221,6 +239,36 @@ export function createExampleRunHistory(
     async page(id, after) {
       const example = await selected(id);
       after ??= example.detail.history.initialCursor;
+      if (example.detail.version === 2 && 'events' in example) {
+        const initial = example.detail.history.initialCursor;
+        let start =
+          after === initial ? 0 : example.events.findIndex((event) => event.cursor === after) + 1;
+        if (after !== initial && start === 0) {
+          start = example.events.findIndex((event) => event.definitionPosition === after);
+          if (start < 0) throw new Error('Unknown example cursor.');
+        }
+        const events = example.events.slice(start, start + 256);
+        const complete = start + events.length >= example.events.length;
+        return readV5Page(
+          {
+            runId: id,
+            version: 2,
+            projectionVersion: 2,
+            historyRevision: example.detail.historyRevision,
+            definitionPosition: events[0]?.definitionPosition ?? example.detail.definitionPosition,
+            headDefinitionPosition: example.detail.definitionPosition,
+            afterCursor: after,
+            events,
+            nextCursor: complete ? example.detail.cursor : events.at(-1)!.cursor,
+            headCursor: example.detail.cursor,
+            complete,
+            finished: !!example.detail.terminal,
+            observation: example.detail.observation,
+          },
+          id,
+          after
+        );
+      }
       if ('pages' in example) {
         const position = runPosition(after) ?? { part: id, cursor: after };
         const page = example.pages.find((page) => page.partId === position.part);
@@ -249,6 +297,7 @@ export function createExampleRunHistory(
       };
     },
   };
+  return reader;
 }
 
 function isRecordedAt(value: unknown): boolean {
@@ -264,6 +313,7 @@ export function appendHistory(
   page: HistoryPage,
   expected?: string
 ): HistoryEvent[] {
+  if (page.version === 2) return appendV5History(previous, page, expected);
   readPageRuntimeFailure(page);
   if (page.partAfterCursor) return appendGroupedHistory(previous, page, expected);
   const seen = new Map<string, HistoryEvent>();

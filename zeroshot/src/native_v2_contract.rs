@@ -84,6 +84,11 @@ impl From<&RunSubmission> for RunSubmissionIntent {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct AdmittedRun {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original_input: Option<serde_json::Value>,
+    /// Durable public submission identity, assigned only by the admitting host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_run_id: Option<RunId>,
     /// Saved selection text captured at launch; never resolved again during observation/recovery.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile_name: Option<openengine_cluster_protocol::RunLaunchName>,
@@ -108,6 +113,7 @@ impl AdmittedRun {
     #[must_use]
     pub fn same_submission(&self, other: &Self) -> bool {
         let mut comparable = self.clone();
+        comparable.public_run_id = other.public_run_id.clone();
         comparable.profile_name = other.profile_name.clone();
         comparable.environment_name = other.environment_name.clone();
         comparable == *other
@@ -216,6 +222,11 @@ pub type ExecutionId = PositiveIdentity<ExecutionIdentity>;
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ExecutionRef {
+    /// Original dispatch owner, independent of its current controller.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin_run_id: Option<RunId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_run_id: Option<RunId>,
     pub run_id: RunId,
     pub node: NodeName,
     pub node_instance: NodeInstanceId,
@@ -229,7 +240,13 @@ impl ExecutionRef {
     ) -> Result<openengine_cluster_protocol::ExecutionRef, &'static str> {
         let mut digest = Sha256::new();
         digest.update(b"zeroshot/native-v2/execution-ref/v1\0");
-        digest.update(self.run_id.as_str().as_bytes());
+        digest.update(
+            self.origin_run_id
+                .as_ref()
+                .unwrap_or(&self.run_id)
+                .as_str()
+                .as_bytes(),
+        );
         digest.update(b"\0");
         digest.update(self.node.as_str().as_bytes());
         digest.update(b"\0");

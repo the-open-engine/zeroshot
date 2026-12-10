@@ -153,7 +153,9 @@ async fn unpersisted_failure_preserves_first_safe_cause_without_fabricating_hist
         .await
         .assert_value();
     let service = NativeV2Observability::new(ledger.clone());
-    service.track_runtime(&initial.snapshot).assert_value();
+    service
+        .track_runtime(&initial.snapshot, None)
+        .assert_value();
     service.runtime_failed_with_cause(&run_id, "could not persist run history");
     service.runtime_failed_with_cause(&run_id, "secondary cleanup error");
     let status = service
@@ -200,7 +202,9 @@ async fn tracked_worker_run(
         .await
         .assert_value();
     let service = NativeV2Observability::new(ledger.clone());
-    service.track_runtime(&initial.snapshot).assert_value();
+    service
+        .track_runtime(&initial.snapshot, None)
+        .assert_value();
     (ledger, worker, initial.snapshot, service)
 }
 

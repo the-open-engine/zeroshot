@@ -314,13 +314,10 @@ impl SlowRestore {
         );
         let receipt: Value =
             serde_json::from_slice(&output.stdout).assert_value_with("resume receipt JSON");
-        assert_eq!(
-            receipt.assert_key("resumedFromPartId"),
-            self.failed_run_id.as_str()
-        );
+        assert!(receipt.get("resumedFromPartId").is_none());
         assert_eq!(receipt.assert_key("runId"), self.failed_run_id.as_str());
         receipt
-            .assert_key("currentPartId")
+            .assert_key("runId")
             .as_str()
             .assert_value_with("successor part identity")
             .to_owned()
@@ -328,12 +325,8 @@ impl SlowRestore {
 
     async fn assert_restored_and_succeeded(&self, successor: &str) {
         let status = self.fixture.wait_succeeded(successor, "finish").await;
-        assert_eq!(
-            status
-                .assert_key("workspaceRecovery")
-                .assert_key("resumedFrom"),
-            self.failed_run_id.as_str()
-        );
+        assert_eq!(status["runId"], self.failed_run_id);
+        assert!(status["workspaceRecovery"].get("resumedFrom").is_none());
         assert!(
             !fs::read_to_string(&self.restores)
                 .unwrap_or_default()

@@ -1,11 +1,11 @@
 //! A public subscription drains one part at a time. Its cursor identifies the
 //! origin ledger, so reconnecting at the pause cannot replay the answer.
 use super::*;
-use super::lineage::{part_cursor, LineageError, RunLineage, StreamSelection, UnrecordedCut};
+use super::lineage::{run_position, LineageError, RunLineage, StreamSelection, UnrecordedCut};
 use openengine_cluster_protocol::WorkspaceRecovery;
 
 #[derive(Clone)]
-pub(super) struct RunFollow {
+pub(crate) struct RunFollow {
     timeline: Option<history::timeline::RunHistoryTimeline>,
     pub(super) root: RunId,
     observer: NativeV2Observability,
@@ -47,8 +47,11 @@ impl NativeV2Observability {
         let chain = RunLineage::resolve(id, |part| self.recovery_for_part(part))
             .await
             .map_err(lineage_error)?;
-        let timeline = if matches!(selected, StreamSelection::All) {
-            Some(self.history_timeline(&chain, UnrecordedCut::Append).await?)
+        if id != chain.root() {
+            return Err(NativeV2ObservationError::RunNotFound);
+        }
+        let timeline = if !matches!(selected, StreamSelection::Part(_)) {
+            Some(self.history_timeline(&chain, UnrecordedCut::Refuse).await?)
         } else {
             None
         };
@@ -65,8 +68,8 @@ impl NativeV2Observability {
             root: chain.root().clone(),
             observer: self.clone(),
             qualify: !matches!(selected, StreamSelection::Part(_)),
-            through_parts: matches!(selected, StreamSelection::All),
-            wait_at_suspension: matches!(selected, StreamSelection::All),
+            through_parts: !matches!(selected, StreamSelection::Part(_)),
+            wait_at_suspension: !matches!(selected, StreamSelection::Part(_)),
         };
         Ok((part, local, Some(follow)))
     }
@@ -98,7 +101,7 @@ impl NativeV2Observability {
         if let Some(scope) = &follow {
             receipt.run_id = scope.root.clone();
             if scope.qualify {
-                receipt.at_cursor = part_cursor(&part, &receipt.at_cursor);
+                receipt.at_cursor = run_position(&scope.root, &part, &receipt.at_cursor);
             }
         }
         stream.follow = follow;
@@ -138,6 +141,37 @@ impl NativeV2Observability {
                 params.from_cursor.take(),
             )
             .await?;
+        let (part, cursor) =
+            if let (Some(execution), Some(scope)) = (&params.execution, &mut follow) {
+                let timeline = scope
+                    .timeline
+                    .as_ref()
+                    .ok_or(NativeV2ObservationError::InvalidState)?;
+                let owner = super::lineage::execution_range::<NativeV2ObservationError, _>(
+                    timeline,
+                    execution,
+                    |_| Ok(self.ledger.clone()),
+                )
+                .await?;
+                let current = timeline
+                    .ranges
+                    .iter()
+                    .position(|range| range.part_id == part)
+                    .ok_or(RunLedgerError::InvalidCursor)?;
+                let range = &timeline.ranges[owner];
+                let cursor = if current < owner {
+                    Some(range.after_cursor.clone())
+                } else if current > owner {
+                    Some(range.through_cursor.clone())
+                } else {
+                    cursor
+                };
+                scope.through_parts = false;
+                scope.wait_at_suspension = false;
+                (range.part_id.clone(), cursor)
+            } else {
+                (part, cursor)
+            };
         params.run_id = part.clone();
         params.from_cursor = cursor;
         let (mut receipt, mut stream) = self.logs_part(params, follow.clone()).await?;
@@ -147,7 +181,7 @@ impl NativeV2Observability {
         if let Some(scope) = &follow {
             receipt.run_id = scope.root.clone();
             if scope.qualify {
-                receipt.at_cursor = part_cursor(&part, &receipt.at_cursor);
+                receipt.at_cursor = run_position(&scope.root, &part, &receipt.at_cursor);
             }
         }
         stream.follow = follow;
@@ -170,7 +204,7 @@ impl RunFollow {
             .map_err(lineage_error)?;
         let timeline = self
             .observer
-            .history_timeline(&family, UnrecordedCut::Append)
+            .history_timeline(&family, UnrecordedCut::Refuse)
             .await?;
         self.check_timeline(&timeline)?;
         let index = timeline

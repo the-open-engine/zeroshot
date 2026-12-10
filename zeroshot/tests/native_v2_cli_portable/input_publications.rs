@@ -73,7 +73,7 @@ fn download(fixture: &Fixture, artifact: &Value, name: &str) -> Vec<u8> {
 }
 
 fn request_artifacts(fixture: &Fixture, part: &str) -> Value {
-    let request = fixture.json(&["inbox", "show", part, "--part", part]);
+    let request = fixture.json(&["inbox", "show", part]);
     assert_eq!(request["state"], "pending", "{request}");
     request["request"]["artifacts"].clone()
 }
@@ -151,6 +151,175 @@ fn request_and_final_artifacts_publish_accepted_input_and_answer_files() {
         assert_eq!(
             artifacts["seed"]["kind"],
             if managed { "managed" } else { "local" }
+        );
+    }
+}
+
+#[test]
+fn accepted_staged_answer_releases_upload_and_preserves_published_bytes_after_handoff() {
+    let fixture = Fixture::new().outside_workspace();
+    configure(&fixture);
+    fs::write(fixture.root.path("input.bin"), b"input bytes").unwrap();
+    fixture.write(
+        "input.json",
+        &json!({"text":"Review the file","file":fixture.root.path("input.bin")}),
+    );
+    let id = receipt(
+        &fixture
+            .run_command("finish", true)
+            .arg("--workspace")
+            .output()
+            .unwrap(),
+    );
+    settled(&fixture, &id, "suspended");
+    let objects = fixture.root.path("state/files/objects");
+    let before: std::collections::BTreeSet<_> = fs::read_dir(&objects)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    let source = fixture.root.path("answer.bin");
+    fs::write(&source, b"accepted staged bytes").unwrap();
+    let staged = fixture.json(&["file", "stage", source.to_str().unwrap()]);
+    let upload = fs::read_dir(&objects)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| !before.contains(path))
+        .unwrap();
+    let question = fixture.json(&["inbox", "show", &id])["request"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(answer(&fixture, &id, json!({"reply":staged})), id);
+    settled(&fixture, &id, "suspended");
+    assert!(
+        !upload.exists(),
+        "confirmed acceptance must release the uploader's object"
+    );
+    let review = fixture.json(&["inbox", "show", &id]);
+    assert_ne!(review["request"]["id"], question);
+    assert_eq!(
+        download(
+            &fixture,
+            &review["request"]["artifacts"]["reply"],
+            "review-answer"
+        ),
+        b"accepted staged bytes"
+    );
+    let retained = fixture.json(&["inbox", "show", &id, "--request-id", &question]);
+    assert_eq!(retained["answer"]["output"]["reply"], staged);
+    assert_eq!(answer(&fixture, &id, json!({})), id);
+    let status = settled(&fixture, &id, "finished");
+    assert_eq!(status["status"]["terminalResult"]["status"], "succeeded");
+    assert_eq!(
+        download(
+            &fixture,
+            &status["status"]["metadata"]["artifacts"]["reply"],
+            "final-answer"
+        ),
+        b"accepted staged bytes"
+    );
+    assert!(!upload.exists());
+}
+
+#[test]
+fn file_cli_binds_legacy_request_beside_v5_publication_and_retains_both() {
+    use std::sync::Arc;
+    use openengine_cluster_protocol::{IdempotencyKey, RunId, UnixTimestampMillis};
+    use openengine_cluster_server::identity::{
+        BindingAttributes, ConnectionIdentity, ConnectionIdentityConfig, PrincipalId, TenantId,
+    };
+    use zeroshot_engine::native_v2_files::{
+        DiskFileStore, FileAccess, FilePublicationOwner, SingleAccountFiles, TargetFileHost,
+        publication::{FilePublication, canonical_address},
+    };
+    let fixture = Fixture::new().outside_workspace();
+    let root = receipt(&fixture.run("finish", true));
+    settled(&fixture, &root, "finished");
+    let root = RunId::new(root);
+    let identity = ConnectionIdentity::new(ConnectionIdentityConfig {
+        principal: PrincipalId::new("local"),
+        tenant: TenantId::new("local"),
+        issued_at_ms: None,
+        expires_at_ms: u64::MAX,
+        binding_attributes: BindingAttributes::default(),
+    });
+    let store = DiskFileStore::open(
+        fixture.root.path("state/files"),
+        "local".to_owned(),
+        Arc::new(SingleAccountFiles {
+            principal: "local".to_owned(),
+            tenant: "local".to_owned(),
+        }),
+    )
+    .unwrap();
+    let access = FileAccess {
+        target: "local",
+        identity: &identity,
+    };
+    let (_, signal) = tokio::sync::watch::channel(false);
+    let mut receipts = Vec::new();
+    for (owner, public, bytes) in [
+        (
+            FilePublicationOwner::Request {
+                run_id: root.clone(),
+                request: IdempotencyKey::new("old-question").unwrap(),
+            },
+            None,
+            "legacy bytes",
+        ),
+        (
+            FilePublicationOwner::Final {
+                run_id: RunId::new("01900000-0000-7000-8000-000000000002"),
+            },
+            Some(root.clone()),
+            "v5 bytes",
+        ),
+    ] {
+        fs::write(fixture.workspace.join("proof"), bytes).unwrap();
+        let files = store
+            .capture_publication(
+                &access,
+                &fixture.workspace,
+                &FilePublication {
+                    owner,
+                    public_run_id: public,
+                    paths: [("report".parse().unwrap(), "proof".to_owned())]
+                        .into_iter()
+                        .collect(),
+                    inputs: Vec::new(),
+                    now: UnixTimestampMillis::new(1).unwrap(),
+                    cancellation: zeroshot_engine::execution::driver::DriverCancellation::new(
+                        signal.clone(),
+                    ),
+                    preflight: Arc::new(|_| Ok(())),
+                },
+            )
+            .unwrap();
+        let openengine_cluster_protocol::PublishedFile::Managed { address, .. } =
+            files.values().next().unwrap()
+        else {
+            panic!("managed")
+        };
+        receipts.push(address.clone());
+    }
+    assert!(!store.public_run_is_bound(&root).unwrap());
+    let listed = fixture.json(&["file", "list", "--run", root.as_str()]);
+    assert_eq!(listed["paths"].as_array().unwrap().len(), 2, "{listed}");
+    assert!(store.public_run_is_bound(&root).unwrap());
+    let canonical = canonical_address(&root, &receipts[0]);
+    // The mapping and frozen bytes survive removal of independently retained run state.
+    fs::remove_dir_all(fixture.root.path(&format!("state/runs/{}", root.as_str()))).unwrap();
+    for (index, (address, bytes)) in [
+        (canonical, b"legacy bytes".as_slice()),
+        (receipts[1].clone(), b"v5 bytes".as_slice()),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let artifact = json!({"kind":"managed", "target":"local", "address":address});
+        assert_eq!(
+            download(&fixture, &artifact, &format!("retained-{index}")),
+            bytes
         );
     }
 }

@@ -154,6 +154,8 @@ impl HostedRequestContinuation {
         validate_event(&RunEvent::NodeCompleted {
             completion: NodeCompletion {
                 reference: ExecutionRef {
+                    origin_run_id: None,
+                    public_run_id: None,
                     run_id: run_id.clone(),
                     node: node.clone(),
                     node_instance: NodeInstanceId::new(u64::MAX)
@@ -238,6 +240,8 @@ impl HostedWorkspace {
         crate::v2_run_ledger::validate_event(&crate::v2_run_ledger::RunEvent::NodeCompleted {
             completion: crate::native_v2_contract::NodeCompletion {
                 reference: crate::native_v2_contract::ExecutionRef {
+                    origin_run_id: None,
+                    public_run_id: None,
                     run_id: run_id.clone(),
                     node: node.clone(),
                     node_instance: execution.node_instance,

@@ -27,6 +27,7 @@ async fn watch_parks_while_empty_and_attaches_on_the_next_committed_run() {
     let compiled = compiled_from_graph_fixture(&graph);
     let (client, dispatcher, _backend, _verifier, _store) =
         setup(vec![ScriptedOutcome::approve(compiled, vec![])]);
+    client.initialize().await.assert_value();
 
     let (parked, mut stream, _handle) = dispatcher
         .watch(WatchParams::default())
@@ -62,6 +63,7 @@ async fn parked_overflow_reconnect_stays_on_the_attached_run() {
         ScriptedOutcome::approve(compiled_a, vec![]),
         ScriptedOutcome::approve(compiled_b, vec![]),
     ]);
+    admission_client.initialize().await.assert_value();
     let watch_client = WatchClient::new(dispatcher);
 
     let (parked, mut stream, _handle) = watch_client

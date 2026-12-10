@@ -137,3 +137,75 @@ fn filepath_answers_share_required_field_and_expiry_validation() {
         RequestResolution::Expiry { request_id: None }
     );
 }
+
+#[test]
+fn accepted_file_selection_and_actor_survive_runtime_hydration() {
+    let mut hold = suspension();
+    let RunSuspension::Request { request, .. } = &mut hold else {
+        unreachable!()
+    };
+    request.output = serde_json::from_value(json!({"kind":"record","fields":{
+        "data":{"required":true,"type":{"kind":"filepath"}}
+    }}))
+    .unwrap();
+    let submitted = answer(json!({"kind":"answer","requestId":"request-1",
+        "signals":{"decision":"approved"},
+        "output":{"data":{"kind":"staged","runId":"upload-attempt","operation":"upload"}}}));
+    let now = UnixTimestampMillis::new(1500).unwrap();
+    let mut resolved = resolve(&hold, Some(&submitted), now).unwrap();
+    let actor = openengine_cluster_protocol::VerifiedAnswerActor {
+        answered_by: openengine_cluster_protocol::AnsweredBy {
+            kind: openengine_cluster_protocol::AnswererKind::Service,
+            display_name: openengine_cluster_protocol::RunLaunchName::new("Release service")
+                .unwrap(),
+        },
+        subject: "private-service-subject".into(),
+    };
+    attest(&mut resolved, Some(&actor));
+    let RequestResolution::Answer { answer, .. } = &mut resolved else {
+        unreachable!()
+    };
+    answer.output = json!({"data":"/private/hydrated/input"});
+    let persisted = serde_json::to_vec(&resolved).unwrap();
+    let restored: RequestResolution = serde_json::from_slice(&persisted).unwrap();
+    let RunSuspension::Request { request, .. } = &hold else {
+        unreachable!()
+    };
+    let content = resolution_vector(request, &restored);
+    let public = serde_json::to_value(&content).unwrap();
+    assert_eq!(
+        public["answer"]["output"],
+        json!({"data":{"kind":"staged","runId":"upload-attempt","operation":"upload"}})
+    );
+    assert_eq!(public["answeredBy"]["displayName"], "Release service");
+    assert_eq!(public["answeredAt"], 1500);
+    assert!(!public.to_string().contains("private-service-subject"));
+    assert!(!public.to_string().contains("/private/hydrated"));
+    let WorkerOutcome::Verifier { output, .. } = restored.outcome() else {
+        unreachable!()
+    };
+    assert_eq!(output, json!({"data":"/private/hydrated/input"}));
+}
+
+#[test]
+fn attribution_is_not_an_answer_input_and_local_label_does_not_guess_a_person() {
+    assert!(
+        parse_answer(
+            br#"{"signals":{},"output":{},"answeredBy":{"kind":"person","displayName":"Forged"}}"#
+        )
+        .is_err()
+    );
+    let from = answer(
+        json!({"kind":"answer","signals":{"decision":"approved"},"output":{"feedback":"ok"}}),
+    );
+    let hold = suspension();
+    let resolution = resolve(&hold, Some(&from), UnixTimestampMillis::new(1500).unwrap()).unwrap();
+    let RunSuspension::Request { request, .. } = hold else {
+        unreachable!()
+    };
+    let vector = serde_json::to_value(resolution_vector(&request, &resolution)).unwrap();
+    assert_eq!(
+        vector["answeredBy"]["displayName"],
+        "Unidentified local caller"
+    );
+}

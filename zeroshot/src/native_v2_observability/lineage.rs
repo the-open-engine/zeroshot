@@ -37,11 +37,12 @@ impl<'a> StreamSelection<'a> {
 }
 
 /// Versions up to 17.6.2 continued failed runs and rewinds without recording the accepted
-/// history cut. Recovery needs that exact cut and refuses such a run. Reading history shows each
-/// such part after the whole range of its predecessor, as a plain continuation.
+/// history cut. Public history and recovery refuse to certify that ambiguous chronology.
+/// Tests can retain append projection solely to exercise older stored evidence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum UnrecordedCut {
     Refuse,
+    #[cfg(test)]
     Append,
 }
 
@@ -99,15 +100,18 @@ impl RunLineage {
         })
     }
 
-    /// Unqualified legacy cursors belong to the addressed ledger. A scoped cursor
-    /// always resumes its original part, including execution-filtered log reads.
+    /// Opaque public positions resume their owning ledger. Without a position, both
+    /// complete and execution-filtered reads start at the original run's history.
     pub(crate) fn stream_position(
         &self,
-        addressed: &RunId,
+        _addressed: &RunId,
         selected: StreamSelection<'_>,
         cursor: Option<Cursor>,
     ) -> Result<(RunId, Option<Cursor>), RunLedgerError> {
-        if let Some((part, local)) = cursor.as_ref().and_then(split_cursor) {
+        if let Some((part, local)) = cursor
+            .as_ref()
+            .and_then(|at| resolve_position(self.root(), &self.parts, at))
+        {
             if !self.contains(&part) || matches!(selected, StreamSelection::Part(id) if id != &part)
             {
                 return Err(RunLedgerError::InvalidCursor);
@@ -116,8 +120,8 @@ impl RunLineage {
         }
         let part = match selected {
             StreamSelection::Part(part) => part,
-            _ if cursor.is_some() => addressed,
-            StreamSelection::Execution => self.current(),
+            _ if cursor.is_some() => return Err(RunLedgerError::InvalidCursor),
+            StreamSelection::Execution => self.root(),
             StreamSelection::All => self.root(),
         };
         if !self.contains(part) {
@@ -232,8 +236,38 @@ pub fn split_cursor(cursor: &Cursor) -> Option<(RunId, Cursor)> {
     Some((RunId::new(id), Cursor::new(local)))
 }
 
+/// A run-scoped evidence position. Its representation is opaque to public readers; the digest
+/// binds even an empty position to its original ledger without publishing that ledger's identity.
+pub fn run_position(root: &RunId, owner: &RunId, cursor: &Cursor) -> Cursor {
+    use sha2::{Digest, Sha256};
+    let mut digest = Sha256::new();
+    digest.update(b"zeroshot.run-position/v5");
+    for value in [root.as_str(), owner.as_str(), cursor.as_str()] {
+        digest.update((value.len() as u64).to_be_bytes());
+        digest.update(value.as_bytes());
+    }
+    let sequence = cursor.as_str().strip_prefix("v2:").unwrap_or_default();
+    Cursor::new(format!("r5.{sequence}.{:x}", digest.finalize()))
+}
+
+/// Resolve only against the authenticated run's available owners. No legacy unqualified or
+/// foreign position can be interpreted as a position in the current execution.
+pub fn resolve_position(
+    root: &RunId,
+    owners: &[RunId],
+    position: &Cursor,
+) -> Option<(RunId, Cursor)> {
+    let sequence = position.as_str().strip_prefix("r5.")?.split_once('.')?.0;
+    let sequence: u64 = sequence.parse().ok()?;
+    let cursor = crate::v2_run_ledger::cursor_for(sequence);
+    owners
+        .iter()
+        .find(|owner| run_position(root, owner, &cursor) == *position)
+        .map(|owner| (owner.clone(), cursor))
+}
+
 /// Match failure evidence to the same logical log cursor returned by replay.
-pub fn scope_diagnostic_cursors(part: &RunId, status: &mut RunStatus) {
+pub fn scope_diagnostic_cursors(root: &RunId, part: &RunId, status: &mut RunStatus) {
     let result = match status {
         RunStatus::Finished {
             terminal_result, ..
@@ -257,9 +291,9 @@ pub fn scope_diagnostic_cursors(part: &RunId, status: &mut RunStatus) {
         .chain(&mut context.verifiers)
     {
         if let Some(cursor) = &mut diagnostic.cursor
-            && split_cursor(cursor).is_none()
+            && crate::v2_run_ledger::cursor_sequence(cursor).is_ok()
         {
-            *cursor = part_cursor(part, cursor);
+            *cursor = run_position(root, part, cursor);
         }
     }
 }
@@ -267,6 +301,23 @@ pub fn scope_diagnostic_cursors(part: &RunId, status: &mut RunStatus) {
 #[cfg(test)]
 #[path = "lineage_tests.rs"]
 mod tests;
+
+/// A missing sidecar must not promote an old continuation into an independent public run.
+pub(crate) async fn verify_public_root(
+    ledger: &dyn crate::v2_run_ledger::RunLedger,
+    stored: &crate::v2_run_ledger::StoredRun,
+) -> Result<(), RunLedgerError> {
+    let id = &stored.snapshot.run_id;
+    let original = match &stored.admitted.public_run_id {
+        Some(root) => root == id,
+        None => ledger.owned_continuation(id).await?.is_none(),
+    };
+    if original {
+        Ok(())
+    } else {
+        Err(RunLedgerError::RunNotFound)
+    }
+}
 
 /// Only the continuation authored by this part describes its accepted history cut.
 pub(crate) async fn timeline_part(
@@ -305,4 +356,67 @@ fn exact_cut(
         ));
     }
     Ok(through)
+}
+
+/// Resolve an occurrence from surviving authored starts, never a copied prerequisite or current counter.
+pub(crate) async fn execution_range<E, F>(
+    timeline: &super::history::timeline::RunHistoryTimeline,
+    execution: &openengine_cluster_protocol::ExecutionRef,
+    ledger: F,
+) -> Result<usize, E>
+where
+    E: From<RunLedgerError>,
+    F: Fn(&RunId) -> Result<std::sync::Arc<dyn crate::v2_run_ledger::RunLedger>, E>,
+{
+    for (index, range) in timeline.ranges.iter().enumerate() {
+        let ledger = ledger(&range.part_id)?;
+        let mut after = range.after_cursor.clone();
+        let through = crate::v2_run_ledger::cursor_sequence(&range.through_cursor)?;
+        loop {
+            let page = ledger
+                .snapshot_and_tail(&range.part_id, Some(&after))
+                .await?;
+            let mut advanced = false;
+            for record in page.events {
+                if crate::v2_run_ledger::cursor_sequence(&record.cursor)? > through {
+                    break;
+                }
+                after = record.cursor;
+                advanced = true;
+                if let crate::v2_run_ledger::RunEvent::NodeStarted { reference, .. } = record.event
+                {
+                    if reference.public_execution().ok().as_ref() == Some(execution) {
+                        return Ok(index);
+                    }
+                }
+            }
+            if !advanced || crate::v2_run_ledger::cursor_sequence(&after)? >= through {
+                break;
+            }
+        }
+    }
+    Err(RunLedgerError::InvalidEvent("execution is unavailable in surviving run history").into())
+}
+
+/// Only platform-owned retained file references are reissued; authored result JSON stays exact.
+pub(crate) fn scope_publications(
+    root: &RunId,
+    status: &mut openengine_cluster_protocol::RunStatus,
+) {
+    use openengine_cluster_protocol::RunStatus;
+    if let RunStatus::Finished { metadata, .. } | RunStatus::Suspended { metadata, .. } = status {
+        crate::native_v2_files::publication::public_files(root, &mut metadata.artifacts);
+    }
+}
+
+/// Validate opaque position framing without deriving order or execution identity from it.
+pub fn valid_run_position(value: &str) -> bool {
+    let Some((sequence, digest)) = value.strip_prefix("r5.").and_then(|s| s.split_once('.')) else {
+        return false;
+    };
+    sequence.parse::<u64>().is_ok()
+        && digest.len() == 64
+        && digest
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }

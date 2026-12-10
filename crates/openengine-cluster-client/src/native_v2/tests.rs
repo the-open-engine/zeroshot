@@ -65,10 +65,14 @@ impl ScriptedSubscriptionTransport {
 
 #[async_trait]
 impl JsonRpcTransport for ScriptedSubscriptionTransport {
-    async fn request(&self, _request: String) -> Result<String, TransportError> {
-        Err(TransportError::Protocol(
-            "subscription tests use open_subscription".to_owned(),
-        ))
+    async fn request(&self, frame: String) -> Result<String, TransportError> {
+        let request: Value = checked_result(serde_json::from_str(&frame));
+        assert_eq!(request["method"], "initialize");
+        Ok(json!({"jsonrpc":"2.0", "id":request["id"], "result":
+            openengine_cluster_protocol::InitializeResult::new(
+                openengine_cluster_protocol::ServerCapabilities::default(),
+                openengine_cluster_protocol::ClusterStatus::empty())})
+        .to_string())
     }
 }
 
@@ -120,7 +124,7 @@ fn watch_result() -> Value {
 fn watch_event(subscription_id: &str, cursor: &str) -> Value {
     json!({
         "jsonrpc":"2.0","method":"event","params":{
-            "subscriptionId":subscription_id,"runId":"run-1","partId":"run-1","cursor":cursor,
+            "subscriptionId":subscription_id,"runId":"run-1","cursor":cursor,
             "title":"Protocol client test",
             "source":{
                 "repository":"open-engine/zeroshot",
@@ -254,7 +258,7 @@ async fn logs_and_attach_use_their_run_scoped_method_names() {
     let attach = ScriptedSubscriptionTransport::new(
         RUN_ATTACH_METHOD,
         json!({
-            "subscriptionId":"attach-1","runId":"run-1","partId":"run-1","execution":"execution-1"
+            "subscriptionId":"attach-1","runId":"run-1","execution":"execution-1"
         }),
         vec![],
         true,

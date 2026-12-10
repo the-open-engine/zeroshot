@@ -231,6 +231,8 @@ fn snapshot(
     for (index, (node, outcome)) in completions.into_iter().enumerate() {
         let identity = u64::try_from(index + 1).assert_value();
         let reference = ExecutionRef {
+            origin_run_id: None,
+            public_run_id: None,
             run_id: run_id.clone(),
             node: NodeName::new(node).assert_value(),
             node_instance: NodeInstanceId::new(identity).assert_value(),
@@ -1016,6 +1018,8 @@ async fn only_git_delivery_can_record_trusted_checkpoint_receipts() {
             .await
             .assert_value();
         let reference = ExecutionRef {
+            origin_run_id: None,
+            public_run_id: None,
             run_id: run_id.clone(),
             node: NodeName::new(node).assert_value(),
             node_instance: NodeInstanceId::new(1).assert_value(),

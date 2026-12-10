@@ -41,7 +41,7 @@ pub struct RunFailure {
 /// Writes the ordinary watch output while retaining its terminal failure context.
 pub(super) struct FailureOutput<'a, W> {
     output: &'a mut W,
-    pub(super) origin: Option<(RunId, RunId)>,
+    pub(super) origin: Option<RunId>,
     pub(super) context: Option<(EnumLabel, Box<FailureContext>)>,
 }
 
@@ -73,7 +73,7 @@ impl<'a, W> FailureOutput<'a, W> {
 
 impl<W: std::io::Write> DurableOutput for FailureOutput<'_, W> {
     fn watch_event(&mut self, event: CliRunWatchEventNotification) -> Result<(), NativeV2CliError> {
-        self.origin = Some((event.run_id.clone(), event.part_id.clone()));
+        self.origin = Some(event.run_id.clone());
         self.observe(&event.status);
         super::write_json(self.output, &event)
     }

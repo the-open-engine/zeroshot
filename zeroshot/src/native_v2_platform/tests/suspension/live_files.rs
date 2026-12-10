@@ -39,21 +39,20 @@ async fn replayed_file_answer_drains_after_disconnect_and_allows_unrelated_admis
     requests::suspended(&controller, &run).await;
     let rows = controller
         .inbox_list(InboxListParams {
-            include_request_ids: true,
             ..Default::default()
         })
         .await
         .unwrap()
         .requests;
     let successor = controller
-        .resume(branches::answer(&run, rows[0].request_id.clone().unwrap()))
+        .resume(branches::answer(&run, rows[0].request_id.clone()))
         .await
         .unwrap()
         .current_part_id;
     tokio::time::timeout(Duration::from_secs(5), driver.wait_started())
         .await
         .expect("the first answered item starts its worker");
-    let id = rows[1].request_id.clone().unwrap();
+    let id = rows[1].request_id.clone();
     let mut file_answer = branches::live_answer(&successor, id.clone());
     if let Some(RunResumeFrom::Answer { output, .. }) = &mut file_answer.from {
         *output = json!({"report":"report.csv"});

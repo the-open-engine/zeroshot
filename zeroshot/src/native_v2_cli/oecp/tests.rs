@@ -23,6 +23,32 @@ mod reconnect_tests;
 #[path = "steering_command_tests.rs"]
 mod steering_command_tests;
 
+fn initialize_reply(request: &Value) -> Option<String> {
+    if request["method"] != "initialize" {
+        return None;
+    }
+    Some(json!({"jsonrpc":"2.0", "id":request["id"],"result":openengine_cluster_protocol::InitializeResult::new(Default::default(),openengine_cluster_protocol::ClusterStatus::empty())}).to_string())
+}
+
+async fn read_operation<R: tokio::io::AsyncBufRead + Unpin, W: tokio::io::AsyncWrite + Unpin>(
+    reader: &mut R,
+    writer: &mut W,
+) -> Value {
+    loop {
+        let mut line = String::new();
+        assert!(reader.read_line(&mut line).await.assert_value() > 0);
+        let request: Value = serde_json::from_str(&line).assert_value();
+        if let Some(reply) = initialize_reply(&request) {
+            writer
+                .write_all(format!("{reply}\n").as_bytes())
+                .await
+                .assert_value();
+        } else {
+            return request;
+        }
+    }
+}
+
 struct FailingTransport {
     requests: Arc<Mutex<Vec<Value>>>,
 }
@@ -44,6 +70,10 @@ impl FailingTransport {
 #[async_trait]
 impl JsonRpcTransport for FailingTransport {
     async fn request(&self, request: String) -> Result<String, TransportError> {
+        let value = serde_json::from_str(&request).assert_value();
+        if let Some(reply) = initialize_reply(&value) {
+            return Ok(reply);
+        }
         Err(self.refusal(&request))
     }
 }
@@ -124,6 +154,26 @@ where
             return Ok(Some(request.clone()));
         }
         Ok(None)
+    }
+
+    async fn hosted_run_resume(
+        &self,
+        _name: &str,
+        params: openengine_cluster_protocol::RunResumeParams,
+    ) -> Result<Option<openengine_cluster_protocol::RunResumeResult>, NativeV2CliError> {
+        let Some((detail, _)) = &self.answer_files else {
+            return Ok(None);
+        };
+        assert_eq!(params.run_id, detail.run_id);
+        assert_eq!(
+            params.from.as_ref().and_then(|from| from.request_id()),
+            Some(&detail.request.id)
+        );
+        Err(NativeV2CliError::Remote {
+            code: openengine_cluster_protocol::RUN_CONFLICT.into(),
+            message: "request has a different accepted answer".into(),
+            details: None,
+        })
     }
 
     async fn release_staged_uploads(
@@ -295,7 +345,7 @@ fn selector() -> RunProfileSelector {
 
 fn status(phase: &str) -> CliRunStatusResult {
     serde_json::from_value(json!({
-        "partId":"run-contract","currentPartId":"run-contract","runId":"run-contract",
+        "runId":"run-contract",
         "title":"Contract",
         "source":{
             "repository":"owner/repository",
@@ -490,6 +540,9 @@ async fn wave7_cli_contract_oecp_default_optional_authority_is_refused() {
     );
     let successor_run_id = RunId::new("run-successor");
     let resume = openengine_cluster_protocol::RunResumeParams {
+        if_revision: None,
+        public_answer: None,
+        answer_actor: None,
         discard_workspace_changes: None,
         runtime: None,
         git_credentials: None,
@@ -642,6 +695,9 @@ async fn oecp_optional_authority_defaults_are_explicit_and_fail_closed() {
             .run_resume(
                 Some("prod"),
                 openengine_cluster_protocol::RunResumeParams {
+                    if_revision: None,
+                    public_answer: None,
+                    answer_actor: None,
                     discard_workspace_changes: None,
                     part_id: run_id.clone(),
                     runtime: None,
@@ -736,7 +792,7 @@ async fn wave7_cli_contract_oecp_subscription_framing_and_hosted_refusals_are_ex
 }
 
 #[tokio::test]
-async fn hosted_capsule_actions_use_the_selected_physical_part_and_refuse_stale_steers() {
+async fn hosted_capsule_actions_keep_the_original_run_and_reject_retired_selectors() {
     let root = RunId::new("run-contract");
     let child = RunId::new("second-part");
     let mut active = status("admitted");
@@ -745,7 +801,7 @@ async fn hosted_capsule_actions_use_the_selected_physical_part_and_refuse_stale_
 
     let connector = StubConnector::new(Some(active));
     let requests = connector.transport.requests.clone();
-    let mut grouped = NamedTargetCliBackend::new(connector);
+    let grouped = NamedTargetCliBackend::new(connector);
     let observed = grouped
         .run_status(Some("prod"), RunStatusParams::new(root.clone()))
         .await
@@ -778,28 +834,15 @@ async fn hosted_capsule_actions_use_the_selected_physical_part_and_refuse_stale_
         assert_eq!(calls[0]["method"], "run/steer");
         assert_eq!(calls[1]["method"], "run/attach");
         for call in calls.iter() {
-            assert_eq!(call["params"]["runId"], child.as_str());
-            assert_eq!(call["params"]["partId"], child.as_str());
+            assert_eq!(call["params"]["runId"], root.as_str());
+            assert!(call["params"].get("partId").is_none());
         }
     }
-    grouped
-        .connector
-        .hosted_status
-        .as_mut()
-        .assert_value()
-        .part_id = root.clone();
-    let error = grouped
-        .run_steer(
-            Some("prod"),
-            openengine_cluster_protocol::RunSteerParams {
-                part_id: Some(root),
-                ..steer
-            },
-        )
-        .await
-        .assert_error();
     assert!(
-        matches!(error, NativeV2CliError::Remote { code, .. } if code == openengine_cluster_protocol::RUN_CONFLICT)
+        serde_json::from_value::<openengine_cluster_protocol::RunSteerParams>(
+            json!({"runId":root, "partId":child,"text":"wait"})
+        )
+        .is_err()
     );
     assert_eq!(requests.lock().assert_value().len(), 2);
 }
@@ -812,9 +855,7 @@ async fn forward_watch_script(
     let (mut server_write, client_read) = tokio::io::duplex(16 * 1024);
     let server = tokio::spawn(async move {
         let mut reader = BufReader::new(server_read);
-        let mut request = String::new();
-        reader.read_line(&mut request).await.assert_value();
-        let request: Value = serde_json::from_str(&request).assert_value();
+        let request = read_operation(&mut reader, &mut server_write).await;
         assert_eq!(request.get("method"), Some(&json!("run/watch")));
         let response = json!({
             "jsonrpc":"2.0",

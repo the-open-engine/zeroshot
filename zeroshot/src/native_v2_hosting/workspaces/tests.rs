@@ -11,6 +11,8 @@ use serde_json::json;
 
 fn reference(node: NodeName) -> ExecutionRef {
     ExecutionRef {
+        origin_run_id: None,
+        public_run_id: None,
         run_id: RunId::new("r".repeat(64)),
         node,
         node_instance: NodeInstanceId::new(u64::MAX).assert_value(),
@@ -121,6 +123,7 @@ fn host_acceptance_at_each_event_ceiling_still_settles_the_answer() {
                 ),
             ),
             execution_seed: vec![DurableExecution {
+                origin_run_id: None,
                 branch: None,
                 delivery_state: None,
                 dispatch_position: HistoryPosition::new(1).assert_value(),
@@ -182,6 +185,7 @@ fn restored_workspace() -> HostedWorkspace {
             ),
         ),
         execution_seed: vec![DurableExecution {
+            origin_run_id: None,
             branch: None,
             delivery_state: None,
             dispatch_position: HistoryPosition::new(1).assert_value(),
@@ -413,8 +417,8 @@ fn hosted_answer_settles_only_the_addressed_map_item_and_retains_file_checkpoint
     let vector = &workspace.vector_seed[0];
     assert_eq!(vector.run_id, successor);
     assert!(
-        matches!(&vector.content, openengine_cluster_protocol::RunVectorContent::Answer {request_id, answer}
-        if request_id == &id && answer.output == output)
+        matches!(&vector.content, openengine_cluster_protocol::RunVectorContent::Answer {request_id, answer, ..}
+        if request_id == &id && answer.as_ref().is_some_and(|answer| answer.output == output))
     );
     let settled = workspace.execution_seed.clone();
     workspace.settle_request(&successor).unwrap();

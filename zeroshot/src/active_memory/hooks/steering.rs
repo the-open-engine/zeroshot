@@ -566,7 +566,7 @@ impl DeliverySource {
             context.push_str(&format!(
                 "Use {} steer {} --network NAME --mode once --text-stdin. Select every intended network explicitly. Network messages default to once when --mode is omitted. Once delivers once per recipient node instance; --mode standing keeps guidance in each provider conversation and delivers it afresh to new conversations. Your origin instance never receives its own publication.\n</steering-networks>",
                 super::native::shell_quote(&executable),
-                super::native::shell_quote(std::path::Path::new(invocation.node.reference.run_id.as_str())),
+                super::native::shell_quote(std::path::Path::new(invocation.node.reference.public_run_id.as_ref().unwrap_or(&invocation.node.reference.run_id).as_str())),
             ));
         }
         context
@@ -582,7 +582,14 @@ impl DeliverySource {
         let record = self
             .record()
             .ok_or_else(|| io::Error::other("steering run is unavailable"))?;
-        if params.run_id != scope.reference.run_id || params.run_id != record.run {
+        if params.run_id
+            != *scope
+                .reference
+                .public_run_id
+                .as_ref()
+                .unwrap_or(&scope.reference.run_id)
+            || scope.reference.run_id != record.run
+        {
             return Err(io::Error::other(
                 "network publication belongs to another run",
             ));
@@ -639,9 +646,15 @@ impl DeliverySource {
                 .public_execution()
                 .map_err(io::Error::other)?,
         };
-        crate::v2_run_ledger::steering::record_network(record.ledger.as_ref(), params, origin)
-            .await
-            .map_err(io::Error::other)
+        let public_run = params.run_id.clone();
+        let mut params = params;
+        params.run_id = record.run;
+        let mut result =
+            crate::v2_run_ledger::steering::record_network(record.ledger.as_ref(), params, origin)
+                .await
+                .map_err(io::Error::other)?;
+        result.run_id = public_run;
+        Ok(result)
     }
     pub(super) fn bind(&self, run: RunId, ledger: Arc<dyn RunLedger>) {
         if let Ok(mut record) = self.record.lock() {

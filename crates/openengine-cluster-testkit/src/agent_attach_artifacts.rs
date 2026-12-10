@@ -91,6 +91,13 @@ async fn agent_attach_session() -> Vec<AgentAttachEventNotification> {
     store.register_active(execution.clone()).await;
     let backend = AgentAttachFixtureBackend::new(Arc::clone(&store));
     let dispatcher = Dispatcher::new(backend, ConnectionContext::default());
+    dispatcher
+        .dispatch(
+            &serde_json::json!({"jsonrpc":"2.0","id":"attach-initialize","method":"initialize",
+        "params":{"protocolVersion":openengine_cluster_protocol::PROTOCOL_VERSION}})
+            .to_string(),
+        )
+        .await;
 
     let (result, mut stream, _handle) = dispatcher
         .agent_attach(AgentAttachParams {

@@ -1315,6 +1315,8 @@ async fn start_with_adapter_token(
             dispatch: Default::default(),
             invocation: NodeInvocation {
                 reference: ExecutionRef {
+                    origin_run_id: None,
+                    public_run_id: None,
                     run_id: RunId::new(request.run_id),
                     node: NodeName::new("deliver").assert_value(),
                     node_instance: native_v2_contract::NodeInstanceId::new(1).assert_value(),

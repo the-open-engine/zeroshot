@@ -8,6 +8,7 @@ or observe a run.
 
 Change the Rust types and [testkit fixtures](openengine-cluster-testkit/src/) first.
 Regenerate `protocol/openengine-cluster/v1/` and the Cluster API reference from the repository root.
+Generate request examples through the public DTOs so hand-authored JSON cannot bypass wire validation.
 
 ```sh
 cargo run -p openengine-cluster-testkit --bin generate-cluster-protocol -- --write
@@ -20,3 +21,7 @@ Retain historical fixtures. For graph changes, compare [static verification](../
 with [runtime reduction](../zeroshot/AGENTS.md#graphs-and-execution). For watch and reconnect,
 check cursor order, bounded reads and explicit loss against the [watch contract](../docs/reference/cluster/watch.md).
 Follow the [workspace Rust conventions](../zeroshot/AGENTS.md#rust-changes) for API and test changes.
+
+Hosted Runs v5 uses OECP and hosted-runs v5 with discovery envelope v6: the former v5
+discovery admitted v4 HTTP writes before negotiation. Keep version-specific write routes and reject
+obsolete URLs before side effects. Preserve storage readers independently of strict public DTOs.

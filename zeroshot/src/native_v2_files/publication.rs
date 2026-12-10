@@ -13,6 +13,8 @@ pub type PublicationPreflight = Arc<dyn Fn(&PublishedFiles) -> Result<()> + Send
 #[derive(Clone)]
 pub struct FilePublication {
     pub owner: FilePublicationOwner,
+    /// Original admission identity; storage ownership remains private and unchanged.
+    pub public_run_id: Option<openengine_cluster_protocol::RunId>,
     pub paths: BTreeMap<FieldName, String>,
     /// The runner's current host-accepted input roots; a path may name a file under one.
     pub inputs: Vec<PathBuf>,
@@ -208,4 +210,57 @@ pub fn open_local_publication(
     let root = std::path::Path::new(root);
     let path = super::workspace::local_workspace_path(root, path)?;
     super::pack(&path, output)
+}
+
+/// Project a complete retained legacy receipt without interpreting authored JSON selections.
+/// Its frozen source owner stays private in the file catalog and is reauthorized on redemption.
+pub fn canonical_address(
+    root: &openengine_cluster_protocol::RunId,
+    address: &openengine_cluster_protocol::FileAddress,
+) -> openengine_cluster_protocol::FileAddress {
+    use openengine_cluster_protocol::{FileAddress, FilePath, FileScope};
+    use sha2::{Digest, Sha256};
+    if !matches!(address.scope, FileScope::Run { .. })
+        || address.path.as_str().starts_with("publications/")
+    {
+        return address.clone();
+    }
+    let digest =
+        Sha256::digest(serde_json::to_vec(address).expect("typed file address serializes"));
+    FileAddress {
+        scope: FileScope::Run {
+            run_id: root.clone(),
+        },
+        path: FilePath::new(format!("publications/legacy-{digest:x}"))
+            .expect("bounded publication address"),
+    }
+}
+
+pub(crate) fn public_files(root: &openengine_cluster_protocol::RunId, files: &mut PublishedFiles) {
+    for file in files.values_mut() {
+        if let PublishedFile::Managed { address, .. } = file {
+            *address = canonical_address(root, address);
+        }
+    }
+}
+
+/// A full old receipt is redeemed by exact address; only canonical references and enumeration
+/// ask the host to bind a run. This prevents a legacy file link becoming a run alias.
+pub fn request_run(
+    request: &openengine_cluster_protocol::FileRequest,
+) -> Option<&openengine_cluster_protocol::RunId> {
+    use openengine_cluster_protocol::{FileRequest, FileScope};
+    let scope = match request {
+        FileRequest::List { scope, .. } => scope,
+        FileRequest::ListMembers { selection } | FileRequest::Download { selection }
+            if selection.address.path.as_str().starts_with("publications/") =>
+        {
+            &selection.address.scope
+        }
+        _ => return None,
+    };
+    match scope {
+        FileScope::Run { run_id } => Some(run_id),
+        _ => None,
+    }
 }

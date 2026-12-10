@@ -48,6 +48,7 @@ impl Fixture {
             repository,
         };
         let recovery = LocalRecoveryDocument {
+            original_input: None,
             submission: contract_submission(fixture.id.as_str()),
             // Discard must succeed even when the user-owned checkout is unavailable.
             workspace: fixture._root.child("missing-workspace"),
@@ -168,7 +169,7 @@ async fn local_discard_keeps_delivery_generations_and_other_lineages_without_a_c
         .unwrap();
     fs::create_dir_all(&unrelated).unwrap();
     fs::write(unrelated.join("sentinel"), "other lineage").unwrap();
-    assert!(fixture.discard(&successor).await.unwrap());
+    assert!(fixture.discard(&fixture.id).await.unwrap());
     assert_eq!(store.delivery_state().await.unwrap(), Some(state));
     assert_eq!(
         fs::read(fixture.repository.join("delivery-state.json")).unwrap(),
@@ -192,7 +193,18 @@ async fn local_discard_keeps_delivery_generations_and_other_lineages_without_a_c
                 .join("checkpoints")
                 .exists()
         );
-        assert!(!fixture.discard(id).await.unwrap());
+        if id == &fixture.id {
+            assert!(!fixture.discard(id).await.unwrap());
+        } else {
+            assert!(
+                fixture
+                    .discard(id)
+                    .await
+                    .unwrap_err()
+                    .to_string()
+                    .contains("not found")
+            );
+        }
     }
 }
 
@@ -236,9 +248,12 @@ async fn local_discard_refuses_suspension_pending_restore_and_active_lineage() {
 async fn local_discard_excludes_preparing_resumes_and_unsettled_controllers_in_both_directions() {
     let fixture = Fixture::new(Some(failed())).await;
     let successor = fixture.successor(Some(failed())).await;
-    for (claimed, requested) in [(&fixture.id, &successor), (&successor, &fixture.id)] {
+    for claimed in [&fixture.id, &successor] {
         let _claim = fixture.backend.claim_recovery_workspace(claimed).unwrap();
-        assert_refusal(fixture.discard(requested).await.unwrap_err(), "force-stop");
+        assert_refusal(
+            fixture.discard(&fixture.id).await.unwrap_err(),
+            "force-stop",
+        );
         assert_eq!(
             fixture
                 .backend
@@ -330,11 +345,15 @@ async fn local_discard_reconciles_a_completed_restore_after_its_launcher_exits()
         let mut fixture = Fixture::new(Some(failed())).await;
         let successor = fixture.successor(Some(failed())).await;
         fixture.pending_restore(&successor);
-        let requested = if request_predecessor {
-            &fixture.id
-        } else {
-            &successor
-        };
+        let requested = &fixture.id;
+        if !request_predecessor {
+            let error = fixture.discard(&successor).await.unwrap_err();
+            assert!(matches!(
+                &error,
+                NativeV2CliError::Ledger(RunLedgerError::RunNotFound)
+            ));
+            assert!(!error.to_string().contains(successor.as_str()));
+        }
         fixture.backend.fail_recovery_write = Some(fixture.id.clone());
         assert!(
             fixture
@@ -366,7 +385,7 @@ async fn local_discard_reconciles_a_completed_restore_after_its_launcher_exits()
                 .resumed_from,
             Some(fixture.id.clone())
         );
-        assert!(!fixture.discard(&successor).await.unwrap());
+        assert!(!fixture.discard(&fixture.id).await.unwrap());
     }
 }
 
@@ -453,7 +472,7 @@ async fn local_discard_recovery_write_failure_preserves_all_checkpoint_data() {
         } else {
             successor.clone()
         });
-        let error = fixture.discard(&successor).await.unwrap_err().to_string();
+        let error = fixture.discard(&fixture.id).await.unwrap_err().to_string();
         assert!(error.contains("injected recovery write failure"), "{error}");
         fixture.retained();
         assert!(

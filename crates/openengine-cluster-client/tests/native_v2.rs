@@ -10,12 +10,12 @@ use support::{AssertValue, RecordingTransport};
 
 fn response(method: &str) -> Value {
     [
-        ("run/submit", json!({"runId":"run-1","currentPartId":"run-1"})),
+        ("run/submit", json!({"runId":"run-1"})),
         ("run/list", json!({"runs":[]})),
         (
             "run/status",
             json!({
-                "runId":"run-1","partId":"run-1","currentPartId":"run-1","title":"Protocol client test",
+                "runId":"run-1","title":"Protocol client test",
                 "source":{
                     "repository":"open-engine/zeroshot","branch":"main",
                     "revision":"0123456789abcdef0123456789abcdef01234567"
@@ -26,7 +26,7 @@ fn response(method: &str) -> Value {
         (
             "run/force",
             json!({
-                "runId":"run-1","partId":"run-1","currentPartId":"run-1","title":"Protocol client test",
+                "runId":"run-1","title":"Protocol client test",
                 "source":{
                     "repository":"open-engine/zeroshot","branch":"main",
                     "revision":"0123456789abcdef0123456789abcdef01234567"
@@ -99,50 +99,46 @@ async fn typed_run_calls_use_the_public_native_v2_method_names() {
 }
 
 #[tokio::test]
-async fn inbox_list_negotiates_the_legacy_wire_without_inventing_request_ids() {
-    use openengine_cluster_client::{JsonRpcTransport, TransportError};
+async fn inbox_list_never_downgrades_or_retries_missing_request_ids() {
+    use openengine_cluster_client::{ClientError, JsonRpcTransport, TransportError};
     use openengine_cluster_protocol::InboxListParams;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    struct LegacyInbox(AtomicUsize);
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    struct Refusal(Arc<AtomicUsize>);
     #[async_trait::async_trait]
-    impl JsonRpcTransport for LegacyInbox {
+    impl JsonRpcTransport for Refusal {
         async fn request(&self, frame: String) -> Result<String, TransportError> {
             let request: Value = serde_json::from_str(&frame).assert_value();
-            assert_eq!(request["method"], "inbox/list");
-            let mut response = json!({"jsonrpc":"2.0","id":request["id"]});
-            match self.0.fetch_add(1, Ordering::SeqCst) {
-                0 => {
-                    assert_eq!(
-                        request["params"],
-                        json!({"after":"older","limit":2,"includeRequestIds":true})
-                    );
-                    response["error"] = json!({"code":-32602,"message":"invalid params"});
-                }
-                1 => {
-                    assert_eq!(request["params"], json!({"after":"older","limit":2}));
-                    response["result"] = json!({"requests":[{"runId":"run-1","partId":"run-1","node":"approval",
-                        "createdAt":1000,"expiresAt":2000,"state":"pending"}]});
-                }
-                _ => panic!("unexpected inbox retry"),
+            if let Some(reply) = support::initialize_reply(&request) {
+                return Ok(reply);
             }
-            Ok(response.to_string())
+            self.0.fetch_add(1, Ordering::SeqCst);
+            assert_eq!(request["method"], "inbox/list");
+            assert_eq!(request["params"], json!({"after":"older","limit":2}));
+            Ok(json!({"jsonrpc":"2.0", "id":request["id"], "error":{
+                "code":-32602,"message":"invalid params"
+            }})
+            .to_string())
         }
     }
-    let client = ClusterClient::new(LegacyInbox(AtomicUsize::new(0)));
-    let page = client
-        .inbox_list(InboxListParams {
-            after: Some(RunId::new("older")),
-            limit: Some(2),
-            include_request_ids: true,
-        })
-        .await
-        .assert_value();
-    assert_eq!(page.requests.len(), 1);
-    assert_eq!(page.requests[0].request_id, None);
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let client = ClusterClient::new(Refusal(attempts.clone()));
+    assert!(matches!(
+        client
+            .inbox_list(InboxListParams {
+                after: Some(RunId::new("older")),
+                limit: Some(2),
+            })
+            .await,
+        Err(ClientError::Rpc(_))
+    ));
+    assert_eq!(attempts.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]
-async fn ndjson_inbox_show_reads_a_full_request_larger_than_one_mebibyte() {
+async fn ndjson_inbox_show_reads_maximum_declaration_answer_and_unicode_actor() {
     use openengine_cluster_client::NdjsonTransport;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     let (client_stream, server_stream) = tokio::io::duplex(4096);
@@ -156,14 +152,32 @@ async fn ndjson_inbox_show_reads_a_full_request_larger_than_one_mebibyte() {
         let mut line = String::new();
         server.read_line(&mut line).await.assert_value();
         let request: Value = serde_json::from_str(&line).assert_value();
+        assert_eq!(request["method"], "initialize");
+        server
+            .get_mut()
+            .write_all((support::initialize_reply(&request).assert_value() + "\n").as_bytes())
+            .await
+            .assert_value();
+        line.clear();
+        server.read_line(&mut line).await.assert_value();
+        let request: Value = serde_json::from_str(&line).assert_value();
         assert_eq!(request["method"], "inbox/show");
-        let response = json!({"jsonrpc":"2.0","id":request["id"],"result":{
-            "runId":"run-1","partId":"run-1","node":"approval","createdAt":1000,"state":"pending",
-            "request":{"id":"question","text":"x".repeat(1024 * 1024 - 1024),
+        let mut detail = json!({"jsonrpc":"2.0","id":request["id"],"result":{
+            "runId":"run-1","node":"approval","createdAt":1000,"state":"answered",
+            "answer":{"signals":{"decision":"approved"},"output":{"feedback":"答".repeat(340_000)}},
+            "answeredBy":{"kind":"person","displayName":format!("{}ab", "人".repeat(42))},"answeredAt":1500,
+            "request":{"id":"question","text":"",
                 "signals":{"decision":["approved","rejected"]},"expiresAt":2000,
-                "output":{"kind":"record","fields":{"selection":{"required":true,"type":{"kind":"enum","values":labels}}}}}
-        }}).to_string() + "\n";
-        assert!(response.len() > 1024 * 1024);
+                "output":{"kind":"record","fields":{"selection":{"required":false,"type":{"kind":"enum","values":labels}},"feedback":{"required":true,"type":{"kind":"string"}}}}}
+        }});
+        let declaration_bytes = serde_json::to_vec(&detail["result"]["request"])
+            .assert_value()
+            .len();
+        detail["result"]["request"]["text"] = json!("x".repeat(
+            openengine_cluster_protocol::MAX_REQUEST_DECLARATION_BYTES - 4096 - declaration_bytes
+        ));
+        let response = detail.to_string() + "\n";
+        assert!(response.len() > 3 * 1024 * 1024);
         assert!(response.len() < openengine_cluster_protocol::MAX_REQUEST_RESPONSE_BYTES);
         server
             .get_mut()
@@ -179,7 +193,15 @@ async fn ndjson_inbox_show_reads_a_full_request_larger_than_one_mebibyte() {
     .assert_value();
     assert!(result.is_ok(), "{result:?}");
     let result = result.assert_value();
-    assert_eq!(result.request.text.len(), 1024 * 1024 - 1024);
+    assert!(result.request.text.len() > 2 * 1024 * 1024);
+    assert_eq!(
+        result.answer.unwrap().output["feedback"],
+        "答".repeat(340_000)
+    );
+    assert_eq!(
+        result.answered_by.unwrap().display_name.as_str(),
+        format!("{}ab", "人".repeat(42))
+    );
     peer.await.assert_value();
 }
 
@@ -192,6 +214,15 @@ async fn ndjson_run_inventory_above_one_frame_preserves_other_pending_calls() {
     let client = ClusterClient::new(NdjsonTransport::new(read, write));
     let peer = tokio::spawn(async move {
         let mut server = BufReader::new(server_stream);
+        let mut line = String::new();
+        server.read_line(&mut line).await.assert_value();
+        let initialize: Value = serde_json::from_str(&line).assert_value();
+        let reply = support::initialize_reply(&initialize).assert_value() + "\n";
+        server
+            .get_mut()
+            .write_all(reply.as_bytes())
+            .await
+            .assert_value();
         let mut requests = Vec::new();
         for _ in 0..2 {
             let mut line = String::new();
@@ -200,7 +231,7 @@ async fn ndjson_run_inventory_above_one_frame_preserves_other_pending_calls() {
         }
         let mut status = response("run/status");
         status["status"] = json!({"phase":"suspended","reason":"request","node":"approval",
-            "createdAt":1000,"metadata":{},"request":{"id":"question","text":"x".repeat(750_000),
+            "createdAt":1000,"metadata":{},"request":{"id":"question","text":"x".repeat(900_000),
             "signals":{"decision":["approved","rejected"]},"output":{"kind":"record","fields":{}},"expiresAt":2000}});
         requests.sort_by_key(|request| request["method"].as_str().assert_value().to_owned());
         for request in requests {
@@ -208,9 +239,7 @@ async fn ndjson_run_inventory_above_one_frame_preserves_other_pending_calls() {
                 let runs: Vec<_> = (0..5)
                     .map(|index| {
                         let mut row = status.clone();
-                        for key in ["runId", "partId", "currentPartId"] {
-                            row[key] = json!(format!("run-{index}"));
-                        }
+                        row["runId"] = json!(format!("run-{index}"));
                         row
                     })
                     .collect();
@@ -257,6 +286,22 @@ async fn websocket_run_inventory_above_default_wire_limits_preserves_other_pendi
     let peer = tokio::spawn(async move {
         let (stream, _) = listener.accept().await.assert_value();
         let mut server = accept_async(stream).await.assert_value();
+        let initialize: Value = serde_json::from_str(
+            server
+                .next()
+                .await
+                .assert_value()
+                .assert_value()
+                .to_text()
+                .assert_value(),
+        )
+        .assert_value();
+        server
+            .send(Message::text(
+                support::initialize_reply(&initialize).assert_value(),
+            ))
+            .await
+            .assert_value();
         let mut requests = Vec::new();
         for _ in 0..2 {
             let message = server.next().await.assert_value().assert_value();
@@ -270,12 +315,10 @@ async fn websocket_run_inventory_above_default_wire_limits_preserves_other_pendi
                 let runs: Vec<_> = (0..96)
                     .map(|index| {
                         let mut status = response("run/status");
-                        for key in ["runId", "partId", "currentPartId"] {
-                            status[key] = json!(format!("run-{index}"));
-                        }
+                        status["runId"] = json!(format!("run-{index}"));
                         status["status"] = json!({"phase":"suspended","reason":"request",
                             "node":"approval","createdAt":1000,"metadata":{},
-                            "request":{"id":format!("question-{index}"),"text":"x".repeat(750_000),
+                            "request":{"id":format!("question-{index}"),"text":"x".repeat(900_000),
                                 "signals":{"decision":["approved","rejected"]},
                                 "output":{"kind":"record","fields":{}},"expiresAt":2000}});
                         status
@@ -357,4 +400,74 @@ async fn websocket_dialer_rejects_oversized_frame_headers_without_payload() {
         release.send(()).assert_value();
         peer.await.assert_value();
     }
+}
+
+#[tokio::test]
+async fn named_answer_details_refuse_missing_receipts_and_preserve_explicit_legacy_unknowns() {
+    use openengine_cluster_client::{JsonRpcTransport, TransportError};
+    struct Reply(Value);
+    #[async_trait::async_trait]
+    impl JsonRpcTransport for Reply {
+        async fn request(&self, request: String) -> Result<String, TransportError> {
+            let request: Value = serde_json::from_str(&request).unwrap();
+            if let Some(reply) = support::initialize_reply(&request) {
+                return Ok(reply);
+            }
+            Ok(json!({"jsonrpc":"2.0","id":request["id"],"result":self.0}).to_string())
+        }
+    }
+    let original = json!({"runId":"run-1","node":"approval","createdAt":1,"state":"answered",
+        "request":{"id":"question","text":"Approve?","signals":{},"output":{"kind":"null"},"expiresAt":2000},
+        "answer":{"signals":{},"output":false},"answeredBy":{"kind":"person","displayName":"Alex Rivera"},"answeredAt":10});
+    for field in ["answer", "answeredBy", "answeredAt"] {
+        let mut missing = original.clone();
+        missing.as_object_mut().unwrap().remove(field);
+        let client = ClusterClient::new(Reply(missing));
+        assert!(
+            client
+                .inbox_show(RunStatusParams::new(RunId::new("run-1")))
+                .await
+                .is_err()
+        );
+    }
+    let mut legacy = original.clone();
+    legacy["answeredBy"] = json!({"kind":"unknown","displayName":"Answerer unknown"});
+    legacy.as_object_mut().unwrap().remove("answeredAt");
+    let detail = ClusterClient::new(Reply(legacy))
+        .inbox_show(RunStatusParams::new(RunId::new("run-1")))
+        .await
+        .unwrap();
+    assert_eq!(detail.answer.unwrap().output, json!(false));
+    assert_eq!(
+        detail.answered_by.unwrap().display_name.as_str(),
+        "Answerer unknown"
+    );
+    assert!(detail.answered_at.is_none());
+    let vector = json!({"runId":"run-1","id":"answer","createdAt":10,"kind":"answer",
+        "requestId":"question","answer":{"signals":{},"output":false},
+        "answeredBy":{"kind":"person","displayName":"Alex Rivera"},"answeredAt":10});
+    let params = || openengine_cluster_protocol::RunVectorParams {
+        run_id: RunId::new("run-1"),
+        part_id: None,
+        id: openengine_cluster_protocol::VectorId::new("answer").unwrap(),
+    };
+    for field in ["answer", "answeredBy", "answeredAt"] {
+        let mut missing = vector.clone();
+        missing.as_object_mut().unwrap().remove(field);
+        assert!(
+            ClusterClient::new(Reply(missing))
+                .run_vector(params())
+                .await
+                .is_err()
+        );
+    }
+    let mut legacy = vector;
+    legacy["answeredBy"] = json!({"kind":"unknown","displayName":"Answerer unknown"});
+    legacy.as_object_mut().unwrap().remove("answeredAt");
+    assert!(
+        ClusterClient::new(Reply(legacy))
+            .run_vector(params())
+            .await
+            .is_ok()
+    );
 }

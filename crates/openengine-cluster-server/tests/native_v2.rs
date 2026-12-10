@@ -314,6 +314,13 @@ fn submission() -> Value {
 #[tokio::test]
 async fn unary_run_methods_route_through_the_typed_backend() {
     let dispatcher = Dispatcher::new(FakeBackend, ConnectionContext::default());
+    let initialized = dispatcher.dispatch(&json!({"jsonrpc":"2.0", "id":-1, "method":"initialize", "params":{"protocolVersion":openengine_cluster_protocol::PROTOCOL_VERSION}}).to_string()).await;
+    assert!(
+        serde_json::from_str::<Value>(&initialized)
+            .assert_value()
+            .get("result")
+            .is_some()
+    );
     let cases = [
         (
             "run/submit",
@@ -341,6 +348,13 @@ async fn unary_run_methods_route_through_the_typed_backend() {
 #[tokio::test]
 async fn typed_direct_subscription_surface_reuses_run_observation_values() {
     let dispatcher = Dispatcher::new(FakeBackend, ConnectionContext::default());
+    let initialized = dispatcher.dispatch(&json!({"jsonrpc":"2.0", "id":-1, "method":"initialize", "params":{"protocolVersion":openengine_cluster_protocol::PROTOCOL_VERSION}}).to_string()).await;
+    assert!(
+        serde_json::from_str::<Value>(&initialized)
+            .assert_value()
+            .get("result")
+            .is_some()
+    );
     let (_, mut watch) = dispatcher
         .run_watch(RunWatchParams {
             part_id: None,
@@ -419,6 +433,13 @@ async fn read_value(reader: &mut BufReader<DuplexStream>) -> Value {
 async fn ndjson_routes_run_watch_and_emits_resume_cursor_on_close() {
     let (mut writer, reader, server) = spawn_ndjson(FakeBackend);
     let mut reader = BufReader::new(reader);
+    write_request(
+        &mut writer,
+        "initialize",
+        json!({"protocolVersion":openengine_cluster_protocol::PROTOCOL_VERSION}),
+    )
+    .await;
+    assert!(read_value(&mut reader).await.get("result").is_some());
     write_request(&mut writer, "run/watch", json!({ "runId": "run-1" })).await;
 
     let response = read_value(&mut reader).await;
@@ -444,6 +465,13 @@ async fn ndjson_routes_run_watch_and_emits_resume_cursor_on_close() {
 async fn ndjson_run_attach_close_has_no_resume_cursor() {
     let (mut writer, reader, server) = spawn_ndjson(FakeBackend);
     let mut reader = BufReader::new(reader);
+    write_request(
+        &mut writer,
+        "initialize",
+        json!({"protocolVersion":openengine_cluster_protocol::PROTOCOL_VERSION}),
+    )
+    .await;
+    assert!(read_value(&mut reader).await.get("result").is_some());
     write_request(
         &mut writer,
         "run/attach",

@@ -11,19 +11,23 @@ export function useReplayDefinition(
 ) {
   const root = run?.runId;
   const historical =
-    source.forPart && !run?.partView && part !== run?.currentPartId ? part : undefined;
+    source.forDefinition &&
+    !run?.partView &&
+    part !== (run?.definitionPosition ?? run?.currentPartId)
+      ? part
+      : undefined;
   const cache = useMemo(() => new Map<string, RunDetail>(), [source, root, run?.historyRevision]);
   const [, setRevision] = useState(0);
   const [failure, setFailure] = useState<{ part: string; message: string }>();
   const [retryKey, setRetry] = useState(0);
   useEffect(() => {
-    if (!historical || !root || !source.forPart || cache.has(historical)) return;
+    if (!historical || !root || !source.forDefinition || cache.has(historical)) return;
     if (run?.phase === 'pending' && run.partId === historical) {
       cache.set(historical, run);
       return;
     }
     const controller = new AbortController();
-    const exact = source.forPart(historical);
+    const exact = source.forDefinition(historical);
     setFailure(undefined);
     void readHistoryWhenReady(
       () => exact.detail(root, controller.signal),
@@ -74,7 +78,11 @@ function recordedDefinition(
   historical: string | undefined,
   cache: Map<string, RunDetail>
 ) {
-  if (historical) return cache.get(historical) ?? (historical === run?.partId ? run : undefined);
+  if (historical)
+    return (
+      cache.get(historical) ??
+      (historical === (run?.definitionPosition ?? run?.partId) ? run : undefined)
+    );
   if (!run?.partView && run?.partId && part === run.currentPartId && part !== run.partId) return;
   return run;
 }

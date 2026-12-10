@@ -94,12 +94,13 @@ fn local_wait_threshold_suspends_and_continues_with_and_without_workspace_checkp
         success(&submitted);
         let submitted: Value = serde_json::from_slice(&submitted.stdout).unwrap();
         let id = submitted["runId"].as_str().unwrap();
-        let mut previous_part = id.to_owned();
+        let mut previous_part = fixture.execution(id);
         for name in ["first_wait", "second_wait"] {
             let suspended = phase(&fixture, id, "suspended");
             assert_eq!(suspended["status"]["reason"], "wait", "{suspended}");
             assert_eq!(suspended["status"]["node"], name, "{suspended}");
-            assert_eq!(suspended["currentPartId"], previous_part);
+            assert_eq!(suspended["runId"], id);
+            assert_eq!(fixture.execution(id), previous_part);
             crate::inspection::wait_released(
                 &fixture.root.path(&format!("state/runs/{previous_part}")),
             );
@@ -151,8 +152,10 @@ fn local_wait_threshold_suspends_and_continues_with_and_without_workspace_checkp
                 .unwrap();
             success(&resumed);
             let resumed: Value = serde_json::from_slice(&resumed.stdout).unwrap();
-            previous_part = resumed["currentPartId"].as_str().unwrap().to_owned();
-            assert_ne!(previous_part, suspended["currentPartId"].as_str().unwrap());
+            assert_eq!(resumed["runId"], id);
+            let next = fixture.execution(id);
+            assert_ne!(next, previous_part);
+            previous_part = next;
         }
         let finished = phase(&fixture, id, "finished");
         assert_eq!(

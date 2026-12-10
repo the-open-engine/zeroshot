@@ -2,52 +2,63 @@
 
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { resume } = require('./smoke-environment');
+const { resume, logCollector } = require('./smoke-environment');
 
 function fixture(t, { lateClose, duplicateSetup = false }) {
-  const logs = new Map();
-  const subscriptions = [];
+  const { logs, receive } = logCollector();
+  const events = [];
   let root;
-  let successor;
-  const record = (part, message) => logs.set(part, [...(logs.get(part) || []), message]);
+  let attempt = 1;
+  let sequence = 0;
+  const record = (message) => {
+    const event = { runId: root, cursor: `opaque-${++sequence}`, record: { message } };
+    events.push(event);
+    return event;
+  };
+  const work = () => {
+    record('setup-per-attempt');
+    if (attempt === 2 && duplicateSetup) record('setup-per-attempt');
+    record(`startup-attempt=${attempt}`);
+    record(`teardown-attempt=${attempt}`);
+  };
   t.mock.method(global, 'fetch', async (_url, options) => {
     if (options?.method === 'POST') {
       root = JSON.parse(options.body).runId;
+      work();
       return Response.json({ runId: root });
     }
-    return Response.json({ runId: root, parts: [root, successor] });
+    return Response.json({ version: 2, runId: root });
   });
   const rpc = async (method, params) => {
     switch (method) {
       case 'run/logs': {
-        const part = params.partId || root;
-        subscriptions.push(params);
-        record(part, 'setup-per-attempt');
-        if (part === successor) {
-          record(part, 'startup-attempt=2');
-          if (duplicateSetup) record(part, 'setup-per-attempt');
-        }
-        record(part, `teardown-attempt=${part === successor ? 2 : 1}`);
+        assert.equal(params.runId, root);
+        assert.ok(!('partId' in params));
+        const after = params.fromCursor
+          ? events.findIndex((e) => e.cursor === params.fromCursor)
+          : -1;
+        for (const event of events.slice(after + 1)) receive(event);
         return {};
       }
       case 'run/status':
         return {
-          currentPartId: successor || root,
+          runId: root,
+          atCursor: events.at(-1).cursor,
           status: { phase: 'finished', terminalResult: { reason: 'fixture_failed' } },
           workspaceRecovery: { recoverable: true },
         };
-      case 'run/resume':
-        successor = params.successorPartId;
-        // A subscription still draining the predecessor can see the accepted successor.
-        // An explicit part selector prevents that stream from crossing the boundary.
-        if (lateClose) {
-          for (const subscription of subscriptions) {
-            if (!subscription.partId) record(successor, 'setup-per-attempt');
-          }
-        }
-        return { runId: root, currentPartId: successor };
+      case 'run/resume': {
+        assert.deepEqual(params, { runId: root, connections: {} });
+        const start = events.length;
+        attempt = 2;
+        work();
+        // A draining predecessor stream can observe the very same successor records
+        // later replayed by a new subscription. Work still ran only once.
+        if (lateClose) for (const event of events.slice(start)) receive(event);
+        return { runId: root };
+      }
       case 'run/list':
-        return { runs: [{ runId: root, currentPartId: successor }] };
+        return { runs: [{ runId: root }] };
       default:
         assert.fail(`Unexpected method: ${method}`);
     }
@@ -59,15 +70,13 @@ function fixture(t, { lateClose, duplicateSetup = false }) {
   };
 }
 
-test('resume smoke counts setup once when the predecessor log stream closes early', async (t) => {
-  await resume(fixture(t, { lateClose: false }));
-});
+for (const lateClose of [false, true]) {
+  test(`resume smoke counts real work once with late predecessor closure ${lateClose}`, async (t) => {
+    await resume(fixture(t, { lateClose }));
+  });
+}
 
-test('resume smoke counts setup once when the predecessor stream drains after handoff', async (t) => {
-  await resume(fixture(t, { lateClose: true }));
-});
-
-test('resume smoke still rejects two setup executions in the same part', async (t) => {
+test('resume smoke still rejects two actual setup executions', async (t) => {
   await assert.rejects(resume(fixture(t, { lateClose: true, duplicateSetup: true })), {
     code: 'ERR_ASSERTION',
   });

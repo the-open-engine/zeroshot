@@ -117,6 +117,9 @@ trait DurableSubscription {
     type Notification: Send;
 
     fn pending(&mut self) -> &mut VecDeque<Self::Notification>;
+    fn obsolete_settlement(&self, _event: &Self::Notification) -> bool {
+        false
+    }
     async fn refresh_subscription(&mut self) -> Result<ReplayProgress, NativeV2ObservationError>;
 }
 
@@ -149,6 +152,7 @@ macro_rules! durable_subscription {
                     self.refresh_subscription().await?;
                 }
                 let mut events: Vec<_> = self.pending.drain(..).collect();
+                events.retain(|event| !self.obsolete_settlement(event));
                 for event in &mut events {
                     self.project_identity(event);
                 }
@@ -170,8 +174,9 @@ macro_rules! durable_subscription {
                 if let Some(scope) = &self.follow {
                     event.run_id = scope.root.clone();
                     if scope.qualify {
-                        event.cursor = lineage::part_cursor(&event.part_id, &event.cursor);
-                        $(lineage::scope_diagnostic_cursors(&event.part_id, &mut event.$status);)?
+                        event.cursor = lineage::run_position(&scope.root, &event.part_id, &event.cursor);
+                        $(lineage::scope_diagnostic_cursors(&scope.root, &event.part_id, &mut event.$status);
+                          lineage::scope_publications(&scope.root, &mut event.$status);)?
                     }
                 }
             }
@@ -184,6 +189,11 @@ macro_rules! durable_subscription {
             fn pending(&mut self) -> &mut VecDeque<Self::Notification> {
                 &mut self.pending
             }
+            $(fn obsolete_settlement(&self, event: &Self::Notification) -> bool {
+                self.follow.as_ref().and_then(|scope| scope.through(&self.run_id)).is_some()
+                    && matches!(&event.$status, RunStatus::Finished { .. } | RunStatus::Suspended { .. })
+            })?
+
 
             async fn refresh_subscription(
                 &mut self,
@@ -218,10 +228,16 @@ where
 {
     loop {
         if let Some(event) = subscription.pending().pop_front() {
+            if subscription.obsolete_settlement(&event) {
+                continue;
+            }
             return Ok(Some(event));
         }
         let progress = subscription.refresh_subscription().await?;
         if let Some(event) = subscription.pending().pop_front() {
+            if subscription.obsolete_settlement(&event) {
+                continue;
+            }
             return Ok(Some(event));
         }
         if progress.finished {

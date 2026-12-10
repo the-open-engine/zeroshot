@@ -2,6 +2,7 @@
 
 The SDK delegates operations to the native CLI and projects its JSON and event streams. Keep
 identity, error codes, optional fields and file receipts intact across the Python boundary.
+Validate scoped sidecar results against the handle, including every vector page member and named ID.
 Use the [SDK guide](../../docs/guides/python-sdk.md) and the [public exports](src/zeroshot/__init__.py)
 when changing an API. Update its docstrings and executable examples together.
 

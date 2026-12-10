@@ -106,6 +106,7 @@ async fn verified_graph() -> VerifiedGraph {
 #[tokio::test]
 async fn failed_step_does_not_promote_success_only_writes_before_error_routing() {
     let execution = DurableExecution {
+        origin_run_id: None,
         branch: None,
         delivery_state: None,
         dispatch_position: HistoryPosition::new(2).assert_value(),

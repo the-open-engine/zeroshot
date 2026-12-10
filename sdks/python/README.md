@@ -51,13 +51,18 @@ The CLI validates both documents. See the [exact request example](https://zerosh
 ## Durable observation
 
 `await client.run(...)` waits for a terminal result. `await client.submit(...)` returns a durable
-`Run` immediately. Keep `Run.id` across answers and resumes. To read one physical part, use
-`client.get_run(run.id, part_id=part_id)`. Both `run.watch()` and `run.logs()` accept an opaque
+`Run` immediately. Keep `Run.id` and the same handle across answers, failure, resume and replay.
+`client.get_run(run.id)` selects that original run. Both `run.watch()` and `run.logs()` accept an opaque
 `after` cursor. `run.watch(follow=True)` follows suspensions. Cancelling the await detaches the
 observer. A `RunWaitTimeout` exception carries the still-active run.
 
 When waiting raises `RunSuspendedError`, read `question = await run.request()` and send
 `await run.answer(answer, request_id=question.request.id)` so the answer reaches that request.
+Read the same request after acceptance: `detail = await run.request(request_id=question.request.id)`.
+`detail.answer` preserves the accepted JSON, `detail.answered_by.display_name` gives its authoritative
+answer-time label, and `detail.answered_at` records acceptance. Identical addressed retries return the
+original receipt; conflicting answers cannot replace it.
+
 For hosted v2 recovery, generate an `operation_key` before calling `run.resume()` and reuse it
 with identical arguments if the response is lost. Recovery keeps current files unless you request
 `discard_workspace_changes=True`. See [recovery options](https://zeroshot.sh/docs/current/guides/observe-and-control/#restart-or-resume-a-failed-run).
@@ -85,5 +90,5 @@ with `await run.vectors()`. [Steering examples](https://zeroshot.sh/docs/current
 `RunRequest(workspace=True)` selects a workspace without a Git source. Set `copy_workspace=True`
 for a managed local copy. Use `RunResult.artifacts` for final publications and
 `(await run.request()).request.artifacts` for request attachments. A managed reference identifies
-the producing part for `client.download_file(..., run_id=...)`. A local reference points to live
+the original run and an immutable publication path for `client.download_file(..., run_id=run.id)`. A local reference points to live
 bytes on the local machine. [Upload, download and cleanup examples](https://zeroshot.sh/docs/current/guides/file-workflows/#python-path)

@@ -81,7 +81,11 @@ struct WrongResponseIdentity;
 
 #[async_trait]
 impl JsonRpcTransport for WrongResponseIdentity {
-    async fn request(&self, _request: String) -> Result<String, TransportError> {
+    async fn request(&self, request: String) -> Result<String, TransportError> {
+        let request = serde_json::from_str(&request).unwrap();
+        if let Some(reply) = support::initialize_reply(&request) {
+            return Ok(reply);
+        }
         Ok(json!({
             "jsonrpc":"2.0","id":999,
             "result":{

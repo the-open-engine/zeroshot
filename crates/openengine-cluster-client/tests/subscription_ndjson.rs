@@ -48,8 +48,10 @@ struct DetachedSubscriptionTransport;
 
 #[async_trait]
 impl JsonRpcTransport for DetachedSubscriptionTransport {
-    async fn request(&self, _request: String) -> Result<String, TransportError> {
-        Err(TransportError::Protocol("unused unary request".to_owned()))
+    async fn request(&self, request: String) -> Result<String, TransportError> {
+        let request = serde_json::from_str(&request).unwrap();
+        support::initialize_reply(&request)
+            .ok_or_else(|| TransportError::Protocol("unused unary request".to_owned()))
     }
 }
 

@@ -13,12 +13,17 @@ type Boundary = Box<dyn Fn(&RunId, &CheckpointId) -> Result<Cursor, CheckpointEr
 /// and whether the files of that selection replace the current ones.
 type Reservation = (RunId, RunId, CheckpointRestoreSelection, bool);
 
+#[path = "rewind/public.rs"]
+mod public;
+
 /// A host that retains workspaces and answers where the history stood at a checkpoint.
 struct RewindHost {
     runtime: Arc<FakeAllocator>,
     boundary: Boundary,
     refuse_reservations: AtomicBool,
     reserved: StdMutex<Vec<Reservation>>,
+    inventory: Vec<openengine_cluster_protocol::RunCheckpoint>,
+    checkpoint_reads: AtomicUsize,
 }
 
 impl RewindHost {
@@ -34,6 +39,8 @@ impl RewindHost {
             boundary: Box::new(boundary),
             refuse_reservations: AtomicBool::new(false),
             reserved: StdMutex::default(),
+            inventory: Vec::new(),
+            checkpoint_reads: AtomicUsize::new(0),
         })
     }
 
@@ -44,6 +51,9 @@ impl RewindHost {
 
 #[async_trait]
 impl CapsuleAllocator for RewindHost {
+    fn supports_request_ask(&self) -> bool {
+        true
+    }
     fn suspension_policy(&self) -> Option<crate::native_v2_wait::WaitPolicy> {
         Some(Default::default())
     }
@@ -112,6 +122,35 @@ impl CapsuleAllocator for RewindHost {
     ) -> Result<Cursor, CheckpointError> {
         (self.boundary)(run, id)
     }
+    async fn checkpoints(
+        &self,
+        params: openengine_cluster_protocol::RunCheckpointsParams,
+    ) -> Result<openengine_cluster_protocol::RunCheckpointsResult, CheckpointError> {
+        self.checkpoint_reads.fetch_add(1, Ordering::SeqCst);
+        let start = params.after.as_ref().map_or(0, |id| {
+            self.inventory
+                .iter()
+                .position(|entry| &entry.checkpoint_id == id)
+                .unwrap()
+                + 1
+        });
+        // A short page forces public recovery to consume the complete inventory.
+        let checkpoints = self
+            .inventory
+            .iter()
+            .skip(start)
+            .take(1)
+            .cloned()
+            .collect::<Vec<_>>();
+        Ok(openengine_cluster_protocol::RunCheckpointsResult {
+            run_id: params.run_id.clone(),
+            part_id: params.run_id,
+            controller: None,
+            next_after: (start + checkpoints.len() < self.inventory.len())
+                .then(|| checkpoints.last().unwrap().checkpoint_id.clone()),
+            checkpoints,
+        })
+    }
     async fn destroy_or_confirm_absent(
         &self,
         run: &RunId,
@@ -127,7 +166,8 @@ fn no_checkpoints(_: &RunId, id: &CheckpointId) -> Result<Cursor, CheckpointErro
 }
 
 async fn started(ledger: &Arc<FakeRunLedger>, key: &str) -> RunId {
-    let request = request_with_key(Value::Null, key);
+    let mut request = request_with_key(Value::Null, key);
+    request.run_id = RunId::new(uuid::Uuid::now_v7().to_string());
     persist_request(ledger.as_ref(), &request).await;
     ledger
         .append(&request.run_id, vec![RunEvent::RunStarted])
@@ -517,16 +557,12 @@ async fn a_successor_id_whose_first_attempt_lost_its_reservation_cannot_be_reuse
 }
 
 #[tokio::test]
-async fn a_resume_is_refused_for_a_part_other_than_its_source() {
+async fn a_public_resume_refuses_retired_physical_selectors_before_dispatch() {
     let harness = harness(Behavior::Complete).await;
     let (source, _) = failed_source(&harness.ledger, "addressed").await;
-    let mut params = resume_params(&source);
-    params.part_id = RunId::new("another-part");
-    let error = harness.controller.resume(params).await.assert_error();
-    assert_eq!(
-        refusal(&error),
-        "partId does not match the physical resume source"
-    );
+    let mut params = serde_json::to_value(resume_params(&source)).assert_value();
+    params["partId"] = json!("another-part");
+    assert!(serde_json::from_value::<RunResumeParams>(params).is_err());
     assert_eq!(harness.ledger.list().await.assert_value().len(), 1);
 }
 

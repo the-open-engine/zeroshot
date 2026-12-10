@@ -158,7 +158,7 @@ before `resume` and `checkpoints`, and the initial exchanges for `watch`, `logs`
 be checked within that budget retain their recorded status with an `unknown` controller. An established
 stream may stay quiet indefinitely. Controller handoffs keep their separate retry budget.
 
-For an unfinished run, `watch`, `logs` and `attach` print the recorded part, then exit 1 when the
+For an unfinished run, `watch`, `logs` and `attach` print retained output, then exit 1 when the
 local controller is unavailable. Their error names `zeroshot resume RUN_ID` and `zeroshot force-stop RUN_ID`. Inspection
 does not record a terminal result: an unclaimed lost run keeps its recorded status on every read.
 Only these explicit controls confirm loss under the controller lease before recording `runtime_lost`;
@@ -321,12 +321,11 @@ The checkpoint restores its completed prerequisites. Its selected node can run a
 node completed before the failure. For example, a three-round review loop that reaches a terminal
 directly after round 3 can still have its last entry checkpoint before review 3. Resuming from that
 entry repeats review 3 while retaining rounds 1 and 2. If there is no entry checkpoint, the CLI
-explains that and shows the explicit restart command. Checkpoints saved by Zeroshot 17.6.2 or
-earlier stay listed, but a run cannot continue from one: `resume` says so and shows the same
-restart command. Those runs also have no saved copy of their original files, so
-`--restart --discard-workspace-changes` is refused with that explanation. A run that those
-versions restarted after a failure or rewound to a checkpoint shows each part's full history in
-order, and its checkpoints cannot be listed or selected for the whole run.
+explains that and shows the explicit restart command. Older checkpoint records can lack an exact
+entry boundary or the original prepared files. A checkpoint without a proven boundary cannot be
+selected; explicit restart requires the retained original graph and input. Restoring original files
+also requires their saved prepared snapshot. An ambiguous historical rewind reports unavailable
+chronology instead of treating discarded work as part of the surviving history.
 
 To restart where the failed run began, use:
 
@@ -377,9 +376,7 @@ A selected checkpoint restores completed prerequisite outputs from immediately b
 for the whole outer group, including nested groups and all mapped batches; individual concurrent
 writers do not have separate snapshots. Read-only boundaries can share the same workspace bytes.
 
-Both modes keep the original `runId` and start a new part with fresh credentials.
-Status reports the latest part as `currentPartId`. A resume receipt identifies the previous
-part as `resumedFromPartId`. An answered inbox request identifies the next part as `successorPartId`.
+Both modes return the original `runId`. The authority selects the execution internally.
 Resume and restart keep the public run ID and URL. A rewind keeps the exact history through
 its saved cursor, removes the superseded suffix and appends replay. Steps and Graph use this same
 surviving history. Checkpoint and suspended continuations restore captured `node_instance` provider
@@ -406,7 +403,7 @@ in their ledger even with workspace checkpoints disabled; this does not enable f
 or change checkpoint requirements on hosted targets. `zeroshot resume RUN_ID` refuses before the
 deadline and continues after the wait once due, keeping current workspace files. Explicit restart
 and checkpoint selections still rewind graph execution. Set the threshold again on resume to
-apply it to later waits in the successor. This setting does not schedule resumption.
+apply it to later waits in the run. This setting does not schedule resumption.
 
 To continue all due suspended waits in one pass, use:
 
@@ -415,21 +412,20 @@ zeroshot resume --due
 zeroshot resume --due --target my-direct-target
 ```
 
-The command selects current parts suspended for a wait whose recorded absolute `wait.dueAt`
+The command selects runs suspended for a wait whose recorded absolute `wait.dueAt`
 is at or before the scan time. Future waits, request and command suspensions, running runs,
 lost controllers and finished runs are left alone. It continues after each elapsed wait, keeping
 completed work and current files. It does not rewind or restore files; rewind, discard, runtime
 replacement and single-run selection options cannot be combined with `--due`. Hosted targets
 are unsupported.
 
-Each attempted part prints a JSON line with `action: resumed` and its resume `result`, or
-`action: failed` and an `error`. Every action identifies the public `runId` and selected
-`partId`; successful results include the successor `currentPartId`. A final JSON line reports
+Each attempted run prints a JSON line with `action: resumed` and its resume `result`, or
+`action: failed` and an `error`. Every action identifies the public `runId`; successful results contain that same identity. A final JSON line reports
 `attempted`, `resumed` and `failed` counts. An empty batch exits 0. Individual refusals, including
 missing credentials or workspaces, do not stop other attempts; any refusal makes the batch exit 1.
 A listing or target connection failure also exits 1. Success acknowledges continuation rather than
 waiting for the graph to finish. Repeated or overlapping invocations, including manual resumes,
-use the usual single-successor checks; a stale selected part refuses instead of following a new one.
+select and guard the current execution inside the authority; stale operations refuse safely.
 A failed action can also mean that a response was lost after admission; inspect status before a
 manual retry. Later batch invocations retain the existing interrupted-launch reconciliation.
 
@@ -542,15 +538,14 @@ the workspace lock. A graph that finishes first keeps its ordinary result. Runni
 `suspendRequested` after the request. Suspension requires checkpoint support; local controllers
 retain continuation metadata even when workspace snapshots are disabled.
 
-`zeroshot resume RUN_ID` returns the same `runId` and a new `currentPartId`. The part begins
-at the held-back node. It preserves workspace changes made after suspension and restores captured node-instance provider
-conversations from the checkpoint. Unsupported or missing conversations start new with a system log.
-A suspended wait can continue only from its reported `wait.dueAt`, and continues after the wait.
-No timer starts successors locally or on a direct target. An explicit checkpoint or root selection rewinds graph state instead of continuing the suspension. The old part stays suspended in its own history. Reading the original run ID shows the current
-part. Add `--part PART_ID` to pin a read, resume or answer to the part you observed. A second
-attempt to answer an earlier question then reports that the run has advanced. `force-stop` can finish an unclaimed
-suspended attempt as `force_stopped` and removes its retained checkpoints. A direct target refuses
-`discard-workspace` for a suspended run that has no successor; force-stop it first.
+`zeroshot resume RUN_ID` returns the same `runId` and continues at the held node. It preserves
+workspace changes and captured provider conversations; unsupported conversations start fresh.
+A suspended wait continues only after its recorded deadline. Local and direct targets require an
+explicit resume or due sweep. Checkpoint selection and restart rewind graph state. Named old
+questions remain readable, while abandoned pending questions cannot be answered. Retrying the
+same accepted answer by its question ID returns the original success without starting more work.
+Force-stop settles eligible suspended work and removes its retained checkpoints; discard requires
+an eligible stopped or completed run.
 
 Foreground `run` and `watch` end with exit 0 at suspension. Use `zeroshot watch RUN_ID --follow`
 to stay attached while someone answers or resumes the run. `logs` and read-only status commands
@@ -559,9 +554,9 @@ target. Hosts advertise suspension with `openengine.run-suspension/v1`.
 
 ## Vector record
 
-Every run has an ordered, durable vector record. All resume successors inherit their predecessor's
-entries unchanged. Suspension writes `suspend_request`, `suspension`, then the successor's
-`continuation`; wait nodes also write `wait` with their due time.
+Every run has one ordered, durable vector record under its original ID. Surviving requests and
+answers appear once across recovery; genuine repeated executions remain distinct. Wait nodes
+write `wait` with their due time. Private imported prerequisites are omitted.
 
 ```console
 zeroshot vectors RUN_ID --limit 50
@@ -581,10 +576,10 @@ own questions. When every active branch is waiting, the run can suspend. Use
 `zeroshot inbox show RUN_ID --request-id ID` and answer it with
 `zeroshot answer RUN_ID --request-id ID --input answer.json`. The file contains `signals` and
 `output`. An answer to a suspended run starts a successor on the retained workspace. An answer
-to a running branch takes effect in the current part. For a single suspended request, the
+to a running branch takes effect without changing the public run identity. For a single suspended request, the
 request ID is optional.
 Deadlines default to 7 days and accept at most 30 days. A late answer starts the author's `timeout`
-route and exits 1 naming the part that handled it. Reads never apply expiry. Add `--target NAME` for a target
+route and exits 1 with the request expiry. Reads never apply expiry. Add `--target NAME` for a target
 that advertises `openengine.request-ask/v1`. See [Ask a person](ask-a-person.md).
 
 In the browser, a request step shows its question and allowed answers. While the run waits, the
@@ -592,7 +587,7 @@ status line reads **Waiting for a person** with the question, and the step shows
 the `answer` command. When the deadline passes, the open view marks it and removes the answer hint;
 expiry is recorded when the run takes its timeout route. Replay uses the selected position's
 recorded time.
-In the live run view, the same URL follows the answer into the next part. Replay keeps the
+In the live run view, the same URL follows the answer and shows its accepted value and answerer. Replay keeps the
 selected moment. A second question appears in order after the first answer. Earlier work keeps
 its original logs and usage, and a checkpoint retry marks where the graph started again.
 
@@ -606,7 +601,7 @@ printf '%s' 'Check the Windows path too.' | zeroshot steer RUN_ID --text-stdin
 ```
 
 Supply exactly one text source. An admitted, running or suspended run accepts direction.
-Use the original run ID to steer the current part, including after a resume or answer. Steering
+Use the original run ID to steer the run, including after a resume or answer. Steering
 keeps a suspended run suspended. Stopping runs and runs past the end of their graph refuse steering.
 
 Use `--node NAME` to select the exact name of one agent in the run's admitted runtime plan.
@@ -616,8 +611,8 @@ direction goes to every agent. Node targeting uses human steering authorization 
 combined with `--network`. Both scopes default to `standing`; `--mode once` delivers once per
 matching node instance.
 
-An agent publishing with `--network NAME` uses its execution's exact run part ID as `RUN_ID`.
-If it supplies `--part`, both IDs must match. The execution capability authorizes the publication.
+An agent publishing with `--network NAME` uses the original submission ID as `RUN_ID`.
+The execution capability authorizes the publication and remains bound to its actual dispatch.
 
 With the default standing mode, every eligible agent conversation, including reviewers, receives each steer
 at its next tool call or in its next prompt, whichever comes first. It cannot revise a tool call

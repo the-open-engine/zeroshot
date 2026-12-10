@@ -108,6 +108,8 @@ impl NodeRequestFixture<'_> {
             dispatch: Default::default(),
             invocation: NodeInvocation {
                 reference: ExecutionRef {
+                    origin_run_id: None,
+                    public_run_id: None,
                     run_id: RunId::new(self.run_id),
                     node: NodeName::new(self.node).assert_value_with("node name"),
                     node_instance: NodeInstanceId::new(self.node_instance)

@@ -139,6 +139,8 @@ fn invocation(
 
 fn execution_ref() -> ExecutionRef {
     ExecutionRef {
+        origin_run_id: None,
+        public_run_id: None,
         run_id: RunId::new("run-pi"),
         node: NodeName::new("agent").assert_value_with("node"),
         node_instance: NodeInstanceId::new(1).assert_value_with("node instance"),

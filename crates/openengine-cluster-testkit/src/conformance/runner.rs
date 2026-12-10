@@ -15,8 +15,8 @@ use openengine_cluster_server::{ClusterBackend, ConnectionContext, Dispatcher};
 use serde_json::Value;
 
 use super::catalog::{
-    BackendFactory, BackendRegistration, CaseDefinition, ConformanceRequirement, Expected,
-    OptionalCapability, RegisteredOptionalCapabilities, CATALOG,
+    BackendFactory, BackendRegistration, CaseDefinition, ConformanceModule, ConformanceRequirement,
+    Expected, OptionalCapability, RegisteredOptionalCapabilities, CATALOG,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -263,6 +263,22 @@ async fn exercise<B>(
 where
     B: ClusterBackend,
 {
+    if case.module != ConformanceModule::Initialize {
+        // Each case owns a fresh connection. Negotiate before probing its operation while
+        // leaving capability-registration assertions to the dedicated initialize case.
+        let raw = dispatcher
+            .dispatch(
+                &serde_json::json!({"jsonrpc":"2.0","id":0,"method":"initialize",
+                "params":{"protocolVersion":openengine_cluster_protocol::PROTOCOL_VERSION}})
+                .to_string(),
+            )
+            .await;
+        let response: Value = serde_json::from_str(&raw)
+            .map_err(|_| "conformance initialization returned invalid JSON".to_owned())?;
+        if response.get("result").is_none() {
+            return Err("conformance connection could not initialize".to_owned());
+        }
+    }
     match case.expected {
         Expected::WatchEstablished => exercise_watch(dispatcher).await,
         Expected::LogsEstablished => exercise_logs(dispatcher).await,

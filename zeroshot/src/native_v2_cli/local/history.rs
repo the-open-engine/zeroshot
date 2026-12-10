@@ -23,7 +23,7 @@ impl LocalCliBackend {
             .read_history_target(
                 run.target.as_deref(),
                 (&run.run_id, run.part_id.as_ref()),
-                UnrecordedCut::Append,
+                UnrecordedCut::Refuse,
             )
             .await?;
         let offset = if command.definition {

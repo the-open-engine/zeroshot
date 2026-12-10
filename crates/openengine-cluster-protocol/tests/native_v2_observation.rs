@@ -110,7 +110,7 @@ fn status_exposes_every_parallel_execution_without_private_identity() {
     assert_eq!(
         value,
         json!({
-            "runId": "run-1", "partId":"run-1", "currentPartId":"run-1",
+            "runId": "run-1",
             "title": "Repair checkout flow",
             "source": {
                 "repository": "open-engine/zeroshot",
@@ -135,8 +135,11 @@ fn status_exposes_every_parallel_execution_without_private_identity() {
     let pinned = serde_json::to_value(&result).assert_value();
     assert_eq!(pinned["contextSources"], json!([source()]));
     assert_eq!(
-        serde_json::from_value::<RunStatusResult>(pinned).assert_value(),
-        result
+        serde_json::to_value(
+            serde_json::from_value::<RunStatusResult>(pinned.clone()).assert_value()
+        )
+        .assert_value(),
+        pinned
     );
     for private_name in ["capsule", "session", "provider", "executionId"] {
         assert!(!encoded.contains(private_name));
@@ -148,7 +151,7 @@ fn status_exposes_every_parallel_execution_without_private_identity() {
     );
     assert!(
         serde_json::from_value::<RunStatusResult>(json!({
-            "runId": "run-1", "partId":"run-1", "currentPartId":"run-1",
+            "runId": "run-1",
             "title": "Repair checkout flow",
             "source": {
                 "repository": "open-engine/zeroshot",
@@ -279,7 +282,7 @@ fn durable_events_carry_run_and_stable_cursor() {
     );
 
     let value = json!({
-        "subscriptionId": "logs-1", "partId":"run-1",
+        "subscriptionId": "logs-1",
         "runId": "run-1",
         "cursor": "v2:9",
         "timestamp": 1725000000123_u64,
@@ -325,7 +328,7 @@ fn attach_is_live_read_only_and_explicitly_selects_one_execution() {
     );
 
     let value = json!({
-        "subscriptionId": "attach-1", "partId":"run-1",
+        "subscriptionId": "attach-1",
         "runId": "run-1",
         "execution": "opaque-verifier-b",
         "event": { "type": "output", "text": "live output" }
@@ -418,10 +421,11 @@ fn controller_availability_is_optional_observation_metadata() {
             }),
         };
         let value = serde_json::to_value(&result).assert_value();
-        assert_eq!(
-            serde_json::from_value::<RunStatusResult>(value.clone()).assert_value(),
-            result
-        );
+        let decoded = serde_json::from_value::<RunStatusResult>(value.clone()).assert_value();
+        assert_eq!(decoded.controller, result.controller);
+        assert_eq!(serde_json::to_value(decoded).assert_value(), value);
+        assert!(value.get("partId").is_none());
+        assert!(value.get("currentPartId").is_none());
         assert_eq!(value["status"]["phase"], "running");
         assert_eq!(value["controller"]["observedAt"], 1_794_470_707_000_u64);
         let mut invalid = value;
@@ -461,7 +465,7 @@ fn observation_recording_times_are_optional_exact_and_shared_with_hosted() {
     for time in [None, Some(1), Some(MAX_SAFE_GENERATION)] {
         let mut active = json!({"execution":"opaque:1", "node":"worker", "mapIndices":[3]});
         let mut watch = json!({
-            "subscriptionId":"watch-1", "runId":"run-1", "partId":"run-1", "title":"Timing", "size":"small",
+            "subscriptionId":"watch-1", "runId":"run-1", "title":"Timing", "size":"small",
             "cursor":"v2:2", "status":{"phase":"running", "activeExecutions":[]}
         });
         if let Some(time) = time {
@@ -492,7 +496,7 @@ fn observation_recording_times_are_optional_exact_and_shared_with_hosted() {
         );
         assert!(
             serde_json::from_value::<RunWatchEventNotification>(json!({
-                "subscriptionId":"watch-1", "runId":"run-1", "partId":"run-1", "title":"Timing", "size":"small",
+                "subscriptionId":"watch-1", "runId":"run-1", "title":"Timing", "size":"small",
                 "cursor":"v2:2", "status":{"phase":"admitted"}, "recordedAt": invalid
             }))
             .is_err()
@@ -522,7 +526,7 @@ fn empty_context_lists_preserve_direct_and_hosted_observation_shapes() {
         assert_eq!(serde_json::to_value(decoded).assert_value(), pinned);
     }
     let status = json!({
-        "runId":"run-compat", "partId":"run-compat", "currentPartId":"run-compat", "title":"Compatibility", "source":source(),
+        "runId":"run-compat", "title":"Compatibility", "source":source(),
         "size":"host", "atCursor":"v2:7", "status":{
             "phase":"running", "activeExecutions":[{
                 "execution":"work-1", "node":"worker", "startedAt":1725000000123_u64
@@ -584,12 +588,16 @@ fn logical_publication_status_keeps_the_receipt_and_newest_steers_when_the_physi
                 unreachable!()
             };
             let pad = spare / count + usize::from(index < spare % count);
-            address.path = openengine_cluster_protocol::FilePath::new(format!(
-                "{}{}",
-                address.path.as_str(),
-                "a".repeat(pad)
-            ))
-            .assert_value();
+            let mut remaining = address.path.as_str().len() + pad;
+            let mut path = String::new();
+            while remaining > 128 {
+                let component = if remaining == 129 { 127 } else { 128 };
+                path.push_str(&"a".repeat(component));
+                path.push('/');
+                remaining -= component + 1;
+            }
+            path.push_str(&"a".repeat(remaining));
+            address.path = openengine_cluster_protocol::FilePath::new(path).assert_value();
         }
         assert_eq!(
             serde_json::to_vec(&physical).assert_value().len(),
@@ -599,7 +607,7 @@ fn logical_publication_status_keeps_the_receipt_and_newest_steers_when_the_physi
         assert_eq!(physical.steering.steers.len(), 56);
         let mut grouped = physical.clone();
         grouped.run_id = RunId::new(root);
-        grouped.at_cursor = Cursor::new(format!("{part}@v2:1234"));
+        grouped.at_cursor = Cursor::new(format!("r5.{}", "a".repeat(64)));
         assert!(serde_json::to_vec(&grouped).assert_value().len() > MAX_REQUEST_RESPONSE_BYTES);
         let mut hosted = HostedRunStatusResult::from(grouped.clone());
         grouped.fit_published_steering().assert_value();
@@ -628,14 +636,42 @@ fn publication_with_steers(part: &str) -> RunStatusResult {
             })
         })
         .collect();
-    let files: serde_json::Map<_,_> = (0..2600).map(|i| {
+    let files: serde_json::Map<_,_> = (0..3_000).map(|i| {
         let key = format!("f{i:04}");
         let path = format!("final/{key}/{}", "x".repeat(120));
         (key, json!({"kind":"managed","target":"direct-target","address":{"scope":{"kind":"run","runId":part},"path":path}}))
     }).collect();
     serde_json::from_value(json!({
-        "runId":part,"partId":part,"currentPartId":part,"atCursor":"v2:1234","title":"Receipt","size":"medium",
+        "runId":part,"atCursor":"v2:1234","title":"Receipt","size":"medium",
         "status":{"phase":"finished","terminalResult":{"status":"succeeded","output":null},"metadata":{"artifacts":files}},
         "steers":steers,"omittedSteers":9
     })).assert_value()
+}
+
+#[test]
+fn v5_recovery_negotiation_rejects_retired_physical_selectors() {
+    for field in ["partId", "currentPartId", "successorPartId"] {
+        let mut hosted = json!({"runId":"root", "operationKey":"retry"});
+        hosted[field] = json!("private");
+        assert!(
+            serde_json::from_value::<openengine_cluster_protocol::HostedRunResumeParams>(hosted)
+                .is_err()
+        );
+        let mut requirements = json!({"runId":"root", "runtime":{"kind":"uniform","runtime":{
+            "harness":"codex","provider":"openai","model":"fixture"}}});
+        // The same runtime is admissible without the retired selector.
+        assert!(
+            serde_json::from_value::<openengine_cluster_protocol::RunResumeRequirementsParams>(
+                requirements.clone()
+            )
+            .is_ok()
+        );
+        requirements[field] = json!("private");
+        assert!(
+            serde_json::from_value::<openengine_cluster_protocol::RunResumeRequirementsParams>(
+                requirements
+            )
+            .is_err()
+        );
+    }
 }

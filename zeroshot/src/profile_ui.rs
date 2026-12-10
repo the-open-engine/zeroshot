@@ -91,15 +91,15 @@ fn router(state: UiState, target_history: bool) -> Router {
             .route("/native-v2/run-timeline/{id}/page", get(runs::history))
             .route(
                 server::TARGET_RUN_HISTORY_LIST_PATH,
-                get(runs::archive_list),
+                get(runs::upgrade_history),
             )
             .route(
                 server::TARGET_RUN_HISTORY_DETAIL_PATH,
-                get(runs::archive_show),
+                get(runs::upgrade_history),
             )
             .route(
                 server::TARGET_RUN_HISTORY_PAGE_PATH,
-                get(runs::archive_history),
+                get(runs::upgrade_history),
             )
     } else {
         router

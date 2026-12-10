@@ -1,5 +1,11 @@
 use super::*;
 
+/// Host-proven public admission facts, separate from a private worker's runtime input.
+pub(crate) struct RunAdmissionOrigin {
+    pub run_id: RunId,
+    pub original_input: Option<serde_json::Value>,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PlatformRunReceipt {
     pub run_id: RunId,

@@ -81,6 +81,7 @@ impl<'a> ExecutionSpec<'a> {
 
 fn execution(spec: ExecutionSpec<'_>, outcome: WorkerOutcome) -> DurableExecution {
     DurableExecution {
+        origin_run_id: None,
         branch: None,
         delivery_state: None,
         dispatch_position: HistoryPosition::new(spec.settled_at - 1).assert_value(),

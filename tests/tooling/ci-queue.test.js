@@ -21,6 +21,7 @@ const fullJobs = [
   'python-check',
   'docs-check',
   'target-image',
+  'hosted-runs-conformance',
   'opcore-check',
 ];
 
@@ -107,11 +108,21 @@ it('still lints the proposed squash title', { skip: process.platform === 'win32'
   assert.match(result.stdout, /type-empty/);
 });
 
-it('keeps native product jobs out of CI and preserves owned native prefixes', () => {
+it('runs bounded v5 conformance on all native OSes and preserves owned prefixes', () => {
   for (const job of ['native-check', 'macos-check', 'coverage-check']) {
     assert.equal(Object.hasOwn(ci.jobs, job), false, job);
   }
   assert.equal(ci.jobs['target-image'].name, 'Target image');
+  assert.deepEqual(ci.jobs['hosted-runs-conformance'].strategy.matrix.os, [
+    'ubuntu-latest',
+    'macos-latest',
+    'windows-latest',
+  ]);
+  assert.ok(
+    ci.jobs['hosted-runs-conformance'].steps.some(
+      (step) => step.run === 'python scripts/test-hosted-runs-v5.py'
+    )
+  );
   for (const prefix of ['crates/', 'docker/zeroshot-target/', 'protocol/', 'ui/', 'zeroshot/']) {
     assert.equal(classifyPaths([prefix + 'regression']).native, true, prefix);
   }

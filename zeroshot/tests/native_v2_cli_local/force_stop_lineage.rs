@@ -21,15 +21,13 @@ async fn force_stopped_successor_discards_every_catalog_of_its_lineage() {
         .await;
     assert_eq!(resumed["runId"], original);
     let successor = resumed
-        .assert_key("currentPartId")
+        .assert_key("runId")
         .as_str()
         .assert_value_with("successor part identity")
         .to_owned();
     fixture.wait_running(&successor).await;
     assert!(!fixture.checkpoints(&successor).await.is_empty());
-    fixture
-        .json(&["force-stop", &original, "--part", &successor], "block")
-        .await;
+    fixture.json(&["force-stop", &original], "block").await;
     fixture
         .wait_terminal(&successor, "block", "force_stopped")
         .await;
@@ -37,9 +35,7 @@ async fn force_stopped_successor_discards_every_catalog_of_its_lineage() {
 
     for run_id in [&original, &successor] {
         assert_eq!(
-            fixture
-                .json(&["checkpoints", &original, "--part", run_id], "finish")
-                .await["checkpoints"],
+            fixture.json(&["checkpoints", &original], "finish").await["checkpoints"],
             json!([]),
             "run {run_id} still lists checkpoints of the discarded lineage"
         );
@@ -66,7 +62,7 @@ async fn force_stopped_successor_discards_every_catalog_of_its_lineage() {
         )
         .await;
     let restored = restored
-        .assert_key("currentPartId")
+        .assert_key("runId")
         .as_str()
         .assert_value_with("separate successor identity");
     fixture.wait_succeeded(restored, "finish").await;

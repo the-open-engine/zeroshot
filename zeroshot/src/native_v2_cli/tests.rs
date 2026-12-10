@@ -450,6 +450,9 @@ async fn wave5_cli_contract_default_backend_bounds_recovery_and_redacts_requests
             .is_err()
     );
     let resume = RunResumeParams {
+        if_revision: None,
+        public_answer: None,
+        answer_actor: None,
         discard_workspace_changes: None,
         runtime: None,
         git_credentials: None,
@@ -587,7 +590,7 @@ fn source() -> Value {
 
 fn status(run_id: &str, phase: &str) -> CliRunStatusResult {
     serde_json::from_value(json!({
-        "partId":run_id,"currentPartId":run_id,"runId":run_id,
+        "runId":run_id,
         "title":"Repair checkout",
         "source":source(),
         "size":"medium",

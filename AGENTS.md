@@ -12,6 +12,7 @@
 ## Where to look
 
 - [CLI, engine and native tests](zeroshot/AGENTS.md) · [Protocol, generated artifacts and conformance](crates/AGENTS.md)
+- [Hosted Runs v5 identity, acceptance and history invariants](zeroshot/AGENTS.md#hosted-runs-v5)
 - [Workspace UI](ui/AGENTS.md) · [Python SDK (`the-open-engine-zeroshot`)](sdks/python/AGENTS.md) · [Documentation](docs/AGENTS.md)
 - [npm installer (`@the-open-engine-company/zeroshot`)](npm/zeroshot/README.md) · [MCP impact of runtime, workflow and shared skill changes](plugins/AGENTS.md)
 - [Target image (`ghcr.io/the-open-engine/zeroshot-target`)](docker/zeroshot-target/README.md) · [Helm chart](charts/zeroshot-target/README.md) · [Publishing and recovery](PUBLISHING.md)

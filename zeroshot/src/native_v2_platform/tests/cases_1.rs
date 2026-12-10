@@ -340,6 +340,9 @@ async fn failed_reservation_returns_no_resume_receipt_and_settles_preparation() 
     let result = tokio::time::timeout(
         Duration::from_secs(2),
         controller.resume(RunResumeParams {
+            if_revision: None,
+            public_answer: None,
+            answer_actor: None,
             discard_workspace_changes: None,
             runtime: None,
             from: None,
@@ -398,6 +401,9 @@ async fn wave8_cli_contract_retained_cleanup_and_discard_fail_closed_across_reco
 
     controller
         .resume(RunResumeParams {
+            if_revision: None,
+            public_answer: None,
+            answer_actor: None,
             discard_workspace_changes: None,
             runtime: None,
             from: None,
@@ -667,6 +673,9 @@ async fn assert_recoverable_source_resume(
     let successor_run_id = RunId::new("source-authorized-successor");
     controller
         .resume(RunResumeParams {
+            if_revision: None,
+            public_answer: None,
+            answer_actor: None,
             discard_workspace_changes: None,
             runtime: None,
             part_id: submitted.run_id.clone(),
@@ -875,6 +884,9 @@ async fn resume_runtime_readmits_replacement_before_allocation_and_preserves_def
             .assert_value()
             .remove("worker");
         let mut params = RunResumeParams {
+            if_revision: None,
+            public_answer: None,
+            answer_actor: None,
             discard_workspace_changes: None,
             runtime: Some(
                 serde_json::from_value(json!({"kind":"exact","runtime":replacement}))

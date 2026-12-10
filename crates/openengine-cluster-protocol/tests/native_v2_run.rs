@@ -236,7 +236,7 @@ fn submit_and_list_results_expose_only_public_run_identity_and_status() {
             run_id: run_id.clone()
         })
         .assert_value(),
-        json!({ "runId": "run-1", "currentPartId":"run-1" })
+        json!({ "runId": "run-1" })
     );
 
     let result = RunListResult {
@@ -270,8 +270,6 @@ fn submit_and_list_results_expose_only_public_run_identity_and_status() {
 fn resume_debug_exposes_connection_names_but_redacts_credentials() {
     let resume: RunResumeParams = serde_json::from_value(json!({
         "runId": "run-1",
-        "partId":"run-1",
-        "successorPartId": "run-2",
         "connections": {
             "provider": {"API_KEY": "connection-secret"}
         },
@@ -325,7 +323,7 @@ fn vector_record_round_trips_and_rejects_invalid_page_limits() {
     for value in [
         serde_json::json!({"id":"vector-1","kind":"suspend_request","runId":"run-1","createdAt":1762905600000_u64}),
         serde_json::json!({"id":"vector-2","kind":"suspension","runId":"run-1","createdAt":1762905600000_u64,"reason":"command","node":"review"}),
-        serde_json::json!({"id":"vector-3","kind":"continuation","runId":"run-2","createdAt":1762905600000_u64,"resumedFrom":"run-1"}),
+        serde_json::json!({"id":"vector-3","kind":"continuation","runId":"run-2","createdAt":1762905600000_u64}),
         serde_json::json!({"id":"vector-4","kind":"wait","runId":"run-2","createdAt":1762905600000_u64,"node":"cooldown","dueAt":1762992000000_u64}),
     ] {
         let vector: openengine_cluster_protocol::RunVector =
@@ -368,8 +366,8 @@ fn vector_identity_bounds_match_the_generated_schema() {
     use openengine_cluster_protocol::RunVector;
     let schema = serde_json::to_value(schemars::schema_for!(RunVector)).assert_value();
     let validator = jsonschema::validator_for(&schema).assert_value();
-    let original = json!({"id":"entry", "kind":"continuation", "runId":"run", "resumedFrom":"prior", "createdAt":1});
-    for field in ["id", "runId", "resumedFrom"] {
+    let original = json!({"id":"entry", "kind":"continuation", "runId":"run", "createdAt":1});
+    for field in ["id", "runId"] {
         for (identity, valid) in [
             ("x".repeat(64), true),
             ("x".repeat(65), false),
@@ -414,7 +412,7 @@ fn hundred_maximum_inbox_rows_fit_the_hosted_response_limit() {
         InboxEntry, InboxListResult, NodeName, RequestState, UnixTimestampMillis,
     };
     let row = InboxEntry {
-        request_id: Some(openengine_cluster_protocol::VectorId::new("q".repeat(64)).assert_value()),
+        request_id: openengine_cluster_protocol::VectorId::new("q".repeat(64)).assert_value(),
         part_id: RunId::new("r".repeat(64)),
         run_id: RunId::new("r".repeat(64)),
         node: NodeName::new("n".repeat(128)).assert_value(),
@@ -431,8 +429,9 @@ fn hundred_maximum_inbox_rows_fit_the_hosted_response_limit() {
     let bytes = serde_json::to_vec(&page).assert_value();
     assert!(bytes.len() < 65536);
     assert_eq!(
-        serde_json::from_slice::<InboxListResult>(&bytes).assert_value(),
-        page
+        serde_json::to_vec(&serde_json::from_slice::<InboxListResult>(&bytes).assert_value())
+            .assert_value(),
+        bytes
     );
 }
 

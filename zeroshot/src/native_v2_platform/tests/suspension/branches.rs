@@ -49,7 +49,6 @@ async fn paged_request_ids(
 ) {
     let first = controller
         .inbox_list(InboxListParams {
-            include_request_ids: true,
             limit: Some(1),
             after: None,
         })
@@ -57,14 +56,13 @@ async fn paged_request_ids(
         .assert_value();
     let second = controller
         .inbox_list(InboxListParams {
-            include_request_ids: true,
             limit: Some(1),
             after: first.next_after.clone(),
         })
         .await
         .assert_value();
     assert!(first.next_after.is_some() && second.next_after.is_none());
-    let id = |row: &openengine_cluster_protocol::InboxEntry| row.request_id.clone().assert_value();
+    let id = |row: &openengine_cluster_protocol::InboxEntry| row.request_id.clone();
     let first = id(&first.requests[0]);
     let second = id(&second.requests[0]);
     assert_ne!(first, second);
@@ -117,13 +115,12 @@ async fn mapped_requests_wake_independently_and_accept_answers_while_a_sibling_r
     .expect("the answered item must start its worker");
     let pending = controller
         .inbox_list(InboxListParams {
-            include_request_ids: true,
             ..Default::default()
         })
         .await
         .assert_value();
     assert_eq!(pending.requests.len(), 1);
-    assert_eq!(pending.requests[0].request_id.as_ref(), Some(&first));
+    assert_eq!(&pending.requests[0].request_id, &first);
     let live = live_answer(&successor, first);
     let receipt = controller.resume(live.clone()).await.assert_value();
     assert_eq!(receipt.current_part_id, successor);
@@ -134,11 +131,13 @@ async fn mapped_requests_wake_independently_and_accept_answers_while_a_sibling_r
     })
     .await
     .assert_value();
-    assert!(controller.resume(live).await.is_err());
+    assert_eq!(
+        controller.resume(live).await.assert_value().current_part_id,
+        successor
+    );
     assert!(
         controller
             .inbox_list(InboxListParams {
-                include_request_ids: true,
                 ..Default::default()
             })
             .await
@@ -267,7 +266,6 @@ async fn pending_inbox(
 ) -> Vec<openengine_cluster_protocol::InboxEntry> {
     controller
         .inbox_list(InboxListParams {
-            include_request_ids: true,
             ..Default::default()
         })
         .await
@@ -393,25 +391,19 @@ async fn addressed_answers_and_deadlines_across_a_preparing_successor() {
             .contains("several requests are pending; select a request ID")
     );
     let successor = controller
-        .resume(answer(&run, rows[0].request_id.clone().unwrap()))
+        .resume(answer(&run, rows[0].request_id.clone()))
         .await
         .unwrap()
         .current_part_id;
     let pending = pending_inbox(&controller).await;
     assert_eq!(pending.len(), 3);
     assert_eq!(pending[0].request_id, rows[1].request_id);
-    answer_while_preparing(
-        &controller,
-        &successor,
-        pending[0].request_id.clone().unwrap(),
-        gate,
-    )
-    .await;
+    answer_while_preparing(&controller, &successor, pending[0].request_id.clone(), gate).await;
     tokio::time::timeout(Duration::from_secs(5), driver.wait_started())
         .await
         .expect("a sibling is executing when the deadline is reached");
-    let late = pending[1].request_id.clone().unwrap();
-    let sibling = pending[2].request_id.clone().unwrap();
+    let late = pending[1].request_id.clone();
+    let sibling = pending[2].request_id.clone();
     clock.store(pending[1].expires_at.get(), Ordering::SeqCst);
     let mut reply = live_answer(&successor, late.clone());
     if let Some(RunResumeFrom::Answer { output, .. }) = &mut reply.from {
@@ -491,16 +483,17 @@ async fn any_join_voids_the_other_parked_question() {
     requests::suspended(&controller, &run).await;
     let rows = pending_inbox(&controller).await;
     assert_eq!(rows.len(), 2);
-    assert!(
+    assert_eq!(
         controller
             .inbox_list(InboxListParams::default())
             .await
             .unwrap()
             .requests
-            .is_empty()
+            .len(),
+        2
     );
     let successor = controller
-        .resume(answer(&run, rows[0].request_id.clone().unwrap()))
+        .resume(answer(&run, rows[0].request_id.clone()))
         .await
         .unwrap()
         .current_part_id;
@@ -512,7 +505,7 @@ async fn any_join_voids_the_other_parked_question() {
         .inbox_show(InboxShowParams {
             run_id: successor.clone(),
             part_id: None,
-            request_id: rows[1].request_id.clone(),
+            request_id: Some(rows[1].request_id.clone()),
         })
         .await
         .unwrap();
@@ -521,14 +514,19 @@ async fn any_join_voids_the_other_parked_question() {
         &ConnectionContext::default(),
         InboxShowParams {
             run_id: run.clone(),
-            part_id: Some(run.clone()),
-            request_id: rows[1].request_id.clone(),
+            part_id: None,
+            request_id: Some(rows[1].request_id.clone()),
         },
     )
     .await
     .unwrap();
-    assert_eq!(pinned.part_id, run);
-    assert_eq!(pinned.successor_run_id.as_ref(), Some(&successor));
+    assert_eq!(pinned.run_id, run);
+    assert!(pinned.successor_run_id.is_none());
+    assert!(
+        !serde_json::to_string(&pinned)
+            .unwrap()
+            .contains(successor.as_str())
+    );
     assert_eq!(pinned.state, loser.state);
     assert_eq!(
         loser.state,
@@ -536,14 +534,14 @@ async fn any_join_voids_the_other_parked_question() {
     );
     assert!(
         controller
-            .resume(live_answer(&successor, rows[1].request_id.clone().unwrap()))
+            .resume(live_answer(&successor, rows[1].request_id.clone()))
             .await
             .is_err()
     );
 }
 
 #[tokio::test]
-async fn pinned_inbox_uses_later_answers_and_keeps_the_direct_successor() {
+async fn named_inbox_retains_later_answers_and_rejects_private_aliases() {
     let controller = completing_branch_controller().await;
     let run = submit_test_request(&controller, mapped_request())
         .await
@@ -552,19 +550,18 @@ async fn pinned_inbox_uses_later_answers_and_keeps_the_direct_successor() {
     requests::suspended(&controller, &run).await;
     let rows = controller
         .inbox_list(InboxListParams {
-            include_request_ids: true,
             ..Default::default()
         })
         .await
         .unwrap()
         .requests;
     let middle = controller
-        .resume(answer(&run, rows[0].request_id.clone().unwrap()))
+        .resume(answer(&run, rows[0].request_id.clone()))
         .await
         .unwrap()
         .current_part_id;
     requests::suspended(&controller, &middle).await;
-    let id = rows[1].request_id.clone().unwrap();
+    let id = rows[1].request_id.clone();
     let mut last_answer = answer(&middle, id.clone());
     last_answer.successor_run_id = RunId::new("final-answer");
     let latest = controller
@@ -581,14 +578,32 @@ async fn pinned_inbox_uses_later_answers_and_keeps_the_direct_successor() {
         &ConnectionContext::default(),
         InboxShowParams {
             run_id: run.clone(),
-            part_id: Some(run.clone()),
-            request_id: Some(id),
+            part_id: None,
+            request_id: Some(id.clone()),
         },
     )
     .await
     .unwrap();
-    assert_eq!(pinned.part_id, run);
-    assert_eq!(pinned.successor_run_id, Some(middle));
+    assert_eq!(pinned.run_id, run);
+    assert!(pinned.answer.is_some());
+    assert!(pinned.answered_by.is_some());
+    assert!(pinned.answered_at.is_some());
+    assert!(
+        ClusterBackend::inbox_show(
+            &controller,
+            &ConnectionContext::default(),
+            InboxShowParams {
+                run_id: latest,
+                part_id: None,
+                request_id: Some(id)
+            }
+        )
+        .await
+        .is_err()
+    );
+    let value = serde_json::to_value(&pinned).unwrap();
+    assert!(value.get("partId").is_none());
+    assert!(value.get("successorPartId").is_none());
     assert_eq!(
         pinned.state,
         openengine_cluster_protocol::RequestState::Answered

@@ -116,6 +116,8 @@ async fn dead_controller_reconciles_delivery_before_successor_claim_and_generati
         let submitted = request_with_key(Value::Null, "dead-receipt");
         persist_request(ledger.as_ref(), &submitted).await;
         let reference = ExecutionRef {
+            origin_run_id: None,
+            public_run_id: None,
             run_id: submitted.run_id.clone(),
             node: NodeName::new("deliver").assert_value(),
             node_instance: NodeInstanceId::new(1).assert_value(),
@@ -159,6 +161,9 @@ async fn dead_controller_reconciles_delivery_before_successor_claim_and_generati
             .assert_value();
         let result = controller
             .resume(RunResumeParams {
+                if_revision: None,
+                public_answer: None,
+                answer_actor: None,
                 discard_workspace_changes: None,
                 runtime: None,
                 part_id: submitted.run_id.clone(),

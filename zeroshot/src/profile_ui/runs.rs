@@ -13,8 +13,12 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::Json;
-use futures_util::{stream, Stream, StreamExt};
+use futures_util::{stream, StreamExt};
+#[cfg(test)]
+use futures_util::Stream;
 use openengine_cluster_protocol::{is_canonical_uuid_v7, Cursor, RunId, RunTitle};
+#[cfg(test)]
+use crate::v2_run_ledger::cursor_sequence;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -22,15 +26,12 @@ use serde_json::{json, Value};
 use super::{ApiError, RunHistoryRequest, RunHistoryTransport, RunHistoryTransportError, UiState};
 use crate::native_v2_cli::{default_local_state_root, NativeV2CliError};
 use crate::v2_run_ledger::sqlite::SqliteRunLedger;
-use crate::v2_run_ledger::{
-    cursor_sequence, initial_cursor, RunLedger, RunLedgerError, RunSnapshot, StoredRun,
-};
+use crate::v2_run_ledger::{initial_cursor, RunLedger, RunLedgerError, RunSnapshot, StoredRun};
 
 use crate::native_v2_observability::history::{
-    control, created_at, status, validate_history_page, validate_run_definition, HistoryError,
-    HistoryPage, HistoryProblemCode, ObservationState, RunDefinition, RunHistoryList,
-    RunHistoryPhase, RunHistoryService, RunHistorySummary, RunHistoryTerminalSynopsis,
-    RUN_HISTORY_LIST_PAGE_SIZE,
+    control, created_at, status, HistoryError, HistoryPage, HistoryProblemCode, ObservationState,
+    RunDefinition, RunHistoryList, RunHistoryPhase, RunHistoryService, RunHistorySummary,
+    RunHistoryTerminalSynopsis, RUN_HISTORY_LIST_PAGE_SIZE,
 };
 use control::ControlCache;
 use status::{RuntimeFailure, RuntimeStatusReader};
@@ -55,25 +56,22 @@ impl From<HistoryError> for ApiError {
 const LIVE_POLL_INTERVAL: Duration = Duration::from_millis(500);
 const REMOTE_LIVE_POLL_MAX_INTERVAL: Duration = Duration::from_secs(4);
 
+#[cfg(test)]
 #[derive(Clone)]
 enum LiveHistorySource {
     Native(RunHistoryService),
-    Remote(RemoteRunHistory),
 }
 
+#[cfg(test)]
 impl LiveHistorySource {
     async fn page(&self, id: &RunId, after: Cursor) -> Result<HistoryPage, ApiError> {
         match self {
             Self::Native(service) => service.page(id, Some(after)).await.map_err(Into::into),
-            Self::Remote(service) => service.page(id, Some(after)).await,
         }
-    }
-
-    fn is_remote(&self) -> bool {
-        matches!(self, Self::Remote(_))
     }
 }
 
+#[cfg(test)]
 struct LiveHistory {
     source: LiveHistorySource,
     id: RunId,
@@ -114,6 +112,7 @@ impl LivePageState {
     }
 }
 
+#[cfg(test)]
 impl LiveHistory {
     async fn next(&mut self) -> Option<Result<HistoryPage, ApiError>> {
         if self.done {
@@ -155,20 +154,10 @@ impl LiveHistory {
             && page_state.can_remain_idle()
             && self.last_page_state.as_ref() == Some(&page_state)
         {
-            self.record_idle_poll();
             return Ok(None);
         }
         self.poll_interval = LIVE_POLL_INTERVAL;
         Ok(Some(page))
-    }
-
-    fn record_idle_poll(&mut self) {
-        if self.source.is_remote() {
-            self.poll_interval = self
-                .poll_interval
-                .saturating_mul(2)
-                .min(REMOTE_LIVE_POLL_MAX_INTERVAL);
-        }
     }
 }
 
@@ -207,7 +196,8 @@ impl NativeRunHistory {
             {
                 Ok(Some(remote))
             }
-            _ => Ok(None),
+            NativeRunHistorySource::Remote(_) => Err(incompatible()),
+            NativeRunHistorySource::Local(_) => Ok(None),
         }
     }
 
@@ -270,6 +260,7 @@ impl NativeRunHistory {
         self.local_for_test().open(id).await
     }
 
+    #[cfg(test)]
     async fn list(&self, after: Option<RunId>) -> Result<Value, ApiError> {
         serde_json::to_value(self.physical_list(after).await?).map_err(|_| unavailable())
     }
@@ -277,7 +268,7 @@ impl NativeRunHistory {
     async fn physical_list(&self, after: Option<RunId>) -> Result<RunHistoryList, ApiError> {
         match &self.0 {
             NativeRunHistorySource::Local(local) => local.list(after).await,
-            NativeRunHistorySource::Remote(remote) => remote.list(after.as_ref()).await,
+            NativeRunHistorySource::Remote(_) => Err(incompatible()),
         }
     }
 
@@ -293,10 +284,11 @@ impl NativeRunHistory {
                 .definition(id)
                 .await
                 .map_err(Into::into),
-            NativeRunHistorySource::Remote(remote) => remote.detail(id).await,
+            NativeRunHistorySource::Remote(_) => Err(incompatible()),
         }
     }
 
+    #[cfg(test)]
     async fn page(&self, id: &RunId, after: Option<Cursor>) -> Result<Value, ApiError> {
         serde_json::to_value(self.physical_page(id, after).await?).map_err(|_| unavailable())
     }
@@ -313,10 +305,11 @@ impl NativeRunHistory {
                 .page(id, after)
                 .await
                 .map_err(Into::into),
-            NativeRunHistorySource::Remote(remote) => remote.page(id, after).await,
+            NativeRunHistorySource::Remote(_) => Err(incompatible()),
         }
     }
 
+    #[cfg(test)]
     async fn subscribe(
         &self,
         id: RunId,
@@ -327,7 +320,7 @@ impl NativeRunHistory {
             NativeRunHistorySource::Local(local) => {
                 LiveHistorySource::Native(local.service(&id).await?)
             }
-            NativeRunHistorySource::Remote(remote) => LiveHistorySource::Remote(remote.clone()),
+            NativeRunHistorySource::Remote(_) => return Err(incompatible()),
         };
         let after = after.unwrap_or_else(initial_cursor);
         let first = source.page(&id, after.clone()).await?;
@@ -508,26 +501,6 @@ impl RemoteRunHistory {
         Self { transport }
     }
 
-    async fn list(&self, after: Option<&RunId>) -> Result<RunHistoryList, ApiError> {
-        let list = self.get(RunHistoryRequest::list(after.cloned())).await?;
-        validate_remote_list(list, after)
-    }
-
-    async fn detail(&self, id: &RunId) -> Result<RunDefinition, ApiError> {
-        let definition: RunDefinition = self.get(RunHistoryRequest::detail(id.clone())).await?;
-        validate_run_definition(&definition, id).map_err(|_| incompatible())?;
-        Ok(definition)
-    }
-
-    async fn page(&self, id: &RunId, after: Option<Cursor>) -> Result<HistoryPage, ApiError> {
-        let requested = after.unwrap_or_else(initial_cursor);
-        let page: HistoryPage = self
-            .get(RunHistoryRequest::page(id.clone(), requested.clone()))
-            .await?;
-        validate_history_page(&page, &requested).map_err(|_| incompatible())?;
-        Ok(page)
-    }
-
     async fn get<T: DeserializeOwned>(&self, request: RunHistoryRequest) -> Result<T, ApiError> {
         let success_limit = request.maximum_response_bytes();
         let problem_limit = request.maximum_problem_bytes();
@@ -549,6 +522,7 @@ impl RemoteRunHistory {
     }
 }
 
+#[cfg(test)]
 fn validate_remote_list(
     list: RunHistoryList,
     after: Option<&RunId>,
@@ -562,6 +536,7 @@ fn validate_remote_list(
     Ok(list)
 }
 
+#[cfg(test)]
 fn invalid_remote_list_shape(list: &RunHistoryList) -> bool {
     list.runs.len() > RUN_HISTORY_LIST_PAGE_SIZE
         || list
@@ -571,6 +546,7 @@ fn invalid_remote_list_shape(list: &RunHistoryList) -> bool {
         || list.runs.iter().any(invalid_remote_summary)
 }
 
+#[cfg(test)]
 fn invalid_remote_list_order(list: &RunHistoryList, after: Option<&RunId>) -> bool {
     !list
         .runs
@@ -583,6 +559,7 @@ fn invalid_remote_list_order(list: &RunHistoryList, after: Option<&RunId>) -> bo
         })
 }
 
+#[cfg(test)]
 fn invalid_remote_next_cursor(list: &RunHistoryList) -> bool {
     list.next_cursor.as_ref().is_some_and(|cursor| {
         list.runs
@@ -591,6 +568,7 @@ fn invalid_remote_next_cursor(list: &RunHistoryList) -> bool {
     })
 }
 
+#[cfg(test)]
 fn invalid_remote_summary(run: &RunHistorySummary) -> bool {
     if !is_canonical_uuid_v7(&run.run_id)
         || run
@@ -607,6 +585,7 @@ fn invalid_remote_summary(run: &RunHistorySummary) -> bool {
     invalid_remote_runtime_failure(run)
 }
 
+#[cfg(test)]
 fn invalid_remote_runtime_failure(run: &RunHistorySummary) -> bool {
     match (&run.runtime_failure, &run.terminal) {
         (Some(failure), Some(RunHistoryTerminalSynopsis::Failed { reason })) => {
@@ -684,42 +663,14 @@ pub(super) struct PageQuery {
     after: Option<String>,
 }
 
-pub(super) async fn archive_list(
-    State(state): State<UiState>,
-    query: Result<Query<PageQuery>, axum::extract::rejection::QueryRejection>,
-) -> Result<Json<Value>, ApiError> {
-    let query = query.map_err(|_| invalid_cursor())?.0;
-    let after = query.after.map(parse_id).transpose()?;
-    state.runs.list(after).await.map(Json)
-}
-
-pub(super) async fn archive_show(
-    State(state): State<UiState>,
-    Path(id): Path<String>,
-    headers: HeaderMap,
-) -> Result<Json<Value>, ApiError> {
-    use openengine_cluster_protocol::{RUN_LAUNCH_NAMES_HEADER, RUN_LAUNCH_NAMES_KIND};
-    let mut definition = state.runs.physical_detail(&parse_id(id)?).await?;
-    if super::server::exact_header(&headers, RUN_LAUNCH_NAMES_HEADER)
-        .ok()
-        .flatten()
-        != Some(RUN_LAUNCH_NAMES_KIND)
-    {
-        definition = definition.without_launch_names();
+/// Cached physical history URLs cannot select execution records in v5.
+pub(super) async fn upgrade_history() -> ApiError {
+    ApiError {
+        status: StatusCode::UPGRADE_REQUIRED,
+        code: "upgrade_required",
+        message: "Upgrade the client and target to the v5 run history contract.".into(),
+        diagnostics: Vec::new(),
     }
-    serde_json::to_value(definition)
-        .map(Json)
-        .map_err(|_| unavailable())
-}
-
-pub(super) async fn archive_history(
-    State(state): State<UiState>,
-    Path(id): Path<String>,
-    query: Result<Query<PageQuery>, axum::extract::rejection::QueryRejection>,
-) -> Result<Json<Value>, ApiError> {
-    let query = query.map_err(|_| invalid_cursor())?.0;
-    let after = query.after.map(Cursor::new);
-    state.runs.page(&parse_id(id)?, after).await.map(Json)
 }
 
 fn history_event(cursor: &Cursor, body: &impl serde::Serialize) -> Event {

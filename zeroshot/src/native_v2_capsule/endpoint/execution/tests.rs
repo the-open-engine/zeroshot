@@ -180,6 +180,8 @@ async fn boundary_contract_completion_and_reservation_helpers_fail_closed_withou
 
 fn reference() -> ExecutionRef {
     ExecutionRef {
+        origin_run_id: None,
+        public_run_id: None,
         run_id: RunId::new("run-endpoint-reducer"),
         node: NodeName::new("worker").assert_value(),
         node_instance: crate::native_v2_contract::NodeInstanceId::new(1).assert_value(),

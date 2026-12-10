@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use fs2::FileExt;
-use openengine_cluster_client::{ClientError, ClusterClient};
+use openengine_cluster_client::{ClientError, ClusterClient, JsonRpcTransport};
 use openengine_cluster_protocol::{
     ConnectionDeleteRequest, ConnectionDeleteResult, ConnectionListRequest, ConnectionListResult,
     ConnectionMutationResult, ConnectionSetRequest, IdempotencyKey, RunAttachEventNotification,
@@ -105,44 +105,9 @@ const RECOVERY_FILE: &str = "workspace-recovery.json";
 const RECOVERY_CLAIM_FILE: &str = "workspace-recovery.claim";
 const MAX_RECOVERY_LINEAGE_DEPTH: usize = 64;
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct LocalRecoveryDocument {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    delivery_receipt: Option<serde_json::Value>,
-    submission: RunSubmission,
-    // Recovery policy must not change the admitted submission's replay identity.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    workspace_checkpoints_discarded: bool,
-    workspace: PathBuf,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    local_branch: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    invoking_workspace: Option<PathBuf>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    request_digest: Option<Sha256Digest>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    workspace_revision: Option<openengine_cluster_protocol::SourceRevisionId>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    resumed_from: Option<RunId>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    delivery_run_id: Option<RunId>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    successor_run_id: Option<RunId>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pending_restore: Option<PendingRestore>,
-}
-
-/// A checkpoint restore recorded before its successor launched. It stays until a successor
-/// becomes ready, because a controller stopped during replacement can leave a partial checkout
-/// that only a complete restore repairs. `attempt` owns the private stage beside the workspace.
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct PendingRestore {
-    selection: crate::native_v2_supervisor::checkpoints::CheckpointRestoreSelection,
-    snapshot: crate::native_v2_supervisor::checkpoints::filesystem::SnapshotId,
-    attempt: RunId,
-}
+use recovery_document::{LocalRecoveryDocument, PendingRestore};
+#[path = "local/recovery_document.rs"]
+mod recovery_document;
 
 /// A failed controller start. `controller_stopped` is false only when a launched controller
 /// could not be confirmed to have exited, so its claim must be reconciled like an unknown one.
@@ -296,17 +261,15 @@ impl LocalCliBackend {
                 ..
             } if observed.state == openengine_cluster_protocol::ControllerState::Lost => {
                 if !recover_lost {
-                    return Err(local_message(format!(
-                        "controller is lost; recorded state is unchanged. Use `zeroshot resume {0}` or `zeroshot force-stop {0}`",
-                        run_id.as_str()
-                    )));
+                    return Err(local_message(
+                        "controller is lost; recorded state is unchanged. Use `zeroshot resume RUN_ID` or `zeroshot force-stop RUN_ID` with the original run ID",
+                    ));
                 }
             }
             _ => {
-                return Err(local_message(format!(
-                    "controller availability is unknown; run {} is still owned or unreachable",
-                    run_id.as_str()
-                )));
+                return Err(local_message(
+                    "controller availability is unknown; the run is still owned or unreachable",
+                ));
             }
         }
         let server = Arc::new(
@@ -531,6 +494,7 @@ impl LocalCliBackend {
             self.write_recovery_document(
                 &prepared.run_id,
                 &LocalRecoveryDocument {
+                    original_input: prepared.original_input.clone(),
                     delivery_receipt: delivery_receipt.clone(),
                     local_branch: prepared.local_branch.clone(),
                     invoking_workspace: prepared.invoking_workspace.clone(),
@@ -548,7 +512,13 @@ impl LocalCliBackend {
             let workspace_lease = self.workspace_lease(&prepared.workspace)?;
             let checkpoint_repository = self.checkpoint_repository(&prepared.delivery_run_id)?;
             let bootstrap_path = storage.join(BOOTSTRAP_FILE);
+            let public_run_id = match &resumed_from {
+                Some(predecessor) => self.lineage(predecessor).await?.root().clone(),
+                None => prepared.run_id.clone(),
+            };
             let bootstrap = PortableControllerBootstrap {
+                public_run_id: Some(public_run_id),
+                original_input: prepared.original_input.clone(),
                 request_resolution,
                 predecessor: resumed_from,
                 delivery_receipt,
@@ -851,16 +821,14 @@ impl LocalCliBackend {
             Ok(result) => Ok(Some(result)),
             // A directory without a ledger is no run: a refused or interrupted start leaves one.
             Err(NativeV2CliError::RunNotFound { .. }) => Ok(None),
-            Err(
-                error @ (NativeV2CliError::Local(_) | NativeV2CliError::LocalRequestTimeout(_)),
-            ) => {
+            Err(NativeV2CliError::Local(_) | NativeV2CliError::LocalRequestTimeout(_)) => {
                 use std::io::Write;
-                let error = crate::native_v2_runner::bounded_log_text(error.to_string(), 4 * 1024)
-                    .replace(['\n', '\t'], " ");
+                // An unreadable entry cannot attest its public identity. Its directory ID
+                // and storage/controller error may name a private continuation.
                 let _ = writeln!(
                     std::io::stderr(),
-                    "zeroshot: warning: skipping local run {}: {error}",
-                    run_id.as_str()
+                    "zeroshot: warning: skipping an unavailable local history; \
+                     retry listing or inspect the original run ID"
                 );
                 Ok(None)
             }
@@ -1140,19 +1108,15 @@ impl LocalCliBackend {
         &self,
         params: RunForceParams,
     ) -> Result<RunForceResult, NativeV2CliError> {
-        let run_id = params.run_id.clone();
         let retry = params.clone();
         match self.force_once(params).await {
-            Ok(_) => {}
-            Err(error @ NativeV2CliError::LocalRequestTimeout(_)) => return Err(error),
+            Ok(result) => Ok(result),
+            Err(error @ NativeV2CliError::LocalRequestTimeout(_)) => Err(error),
             Err(_) => {
                 sleep(CONTROLLER_HANDOFF_RETRY_DELAY).await;
-                self.force_once(retry).await?;
+                self.force_once(retry).await
             }
-        };
-        self.status_local(RunStatusParams::new(run_id))
-            .await
-            .map(physical_force_result)
+        }
     }
 
     async fn force_once(&self, params: RunForceParams) -> Result<RunForceResult, NativeV2CliError> {
@@ -1173,8 +1137,11 @@ impl LocalCliBackend {
         // The selected part may have handed off while we waited for its workspace.
         // Only the local host sees that lineage; the controller owns one physical run.
         if let Some(expected) = &params.part_id {
-            self.select_part(&params.run_id, Some(expected), true)
-                .await?;
+            if self.lineage(&params.run_id).await?.current() != expected
+                || expected != &params.run_id
+            {
+                return Err(crate::native_v2_cli::execution::stale_part(expected));
+            }
         }
         let recorded = self
             .read_recorded_status(RunStatusParams::new(params.run_id.clone()))
@@ -1198,19 +1165,32 @@ impl LocalCliBackend {
                 _ => {}
             }
         }
-        let transport = self.connect_run(&params.run_id, true).await?;
+        drop(self.connect_run(&params.run_id, true).await?);
+        let transport = connect_transport(&paths).await.map_err(local_error)?;
         let pid = read_ready(&paths)
             .ok()
             .filter(|ready| ready.run_id == params.run_id)
             .map(|ready| ready.pid.to_string())
             .unwrap_or_else(|| "unavailable".to_owned());
         self.controller_cleanup_request(&params.run_id, "force-stop", async {
-            ClusterClient::new(transport.as_ref())
-                .run_force(RunForceParams::new(params.run_id.clone()))
-                .await
-                .map_err(protocol_error)
+            let reply = transport.request(serde_json::json!({
+                "jsonrpc":"2.0", "id":1,
+                "method":crate::native_v2_portable_controller::process::LOCAL_FORCE_METHOD,
+                "params":{"runId":params.run_id},
+            }).to_string()).await.map_err(|error| protocol_error(error.into()))?;
+            match serde_json::from_str::<openengine_cluster_protocol::JsonRpcResponse<RunForceResult>>(&reply)
+                .map_err(|_| local_message("invalid private force-stop response"))? {
+                openengine_cluster_protocol::JsonRpcResponse::Success(response) if response.id == openengine_cluster_protocol::RequestId::Integer(1) => Ok(response.result),
+                openengine_cluster_protocol::JsonRpcResponse::Error(response) => Err(protocol_error(ClientError::Rpc(response.error))),
+                _ => Err(local_message("invalid private force-stop response identity")),
+            }
         })
         .await
+        .map(|mut result| {
+            result.part_id = params.run_id.clone();
+            result.current_part_id = params.run_id.clone();
+            result
+        })
         .map_err(|error| match error {
             NativeV2CliError::LocalRequestTimeout(message) => NativeV2CliError::LocalRequestTimeout(
                 format!("{message}; controller PID {pid}; the force-stop request stays queued and takes effect if the controller answers again"),
@@ -1262,9 +1242,14 @@ fn controller_request_timeout(run_id: &RunId, operation: &str) -> NativeV2CliErr
 }
 
 fn request_timeout(run_id: &RunId, operation: &str, budget: Duration) -> NativeV2CliError {
+    if operation == "steer" {
+        return NativeV2CliError::LocalRequestTimeout(format!(
+            "steer timed out; it may have been recorded; check status for {}",
+            run_id.as_str()
+        ));
+    }
     NativeV2CliError::LocalRequestTimeout(format!(
-        "controller did not answer {operation} for run {} within {} seconds",
-        run_id.as_str(),
+        "controller did not answer {operation} within {} seconds",
         budget.as_secs(),
     ))
 }

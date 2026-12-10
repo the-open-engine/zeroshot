@@ -169,6 +169,8 @@ export function projectControlHistory(
     visits.set(recordKey(record), {
       ...previous,
       ...record,
+      // A logical definition occurrence replaces private ledger scoping in v5.
+      partId: events[index].definitionPosition ?? record.partId,
       visit,
       start: previous?.start ?? index,
       updated: index,

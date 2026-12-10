@@ -1,10 +1,12 @@
 use super::*;
-use openengine_cluster_protocol::{PublishedFile, PublishedFiles, UnixTimestampMillis};
+use openengine_cluster_protocol::{PublishedFile, PublishedFiles, RunId, UnixTimestampMillis};
 
 /// A receipt survives cleanup so replay cannot give a released identity different bytes.
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Publication {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) public_run_id: Option<RunId>,
     pub(super) partition: String,
     pub(super) owner: FilePublicationOwner,
     pub(super) fingerprint: String,
@@ -47,9 +49,16 @@ impl DiskFileStore {
                 Ok((field, resolved))
             })
             .collect::<Result<Vec<_>>>()?;
-        let prefix = match &owner {
+        let category = match &owner {
             FilePublicationOwner::Request { request, .. } => format!("requests/{}", key(request)?),
             FilePublicationOwner::Final { .. } => "final".to_owned(),
+        };
+        // The opaque publication component separates captures with equal field/name paths.
+        // The full private owner remains on the catalog entry for read and cleanup authority.
+        let prefix = if request.public_run_id.is_some() {
+            format!("publications/{operation}/{category}")
+        } else {
+            category
         };
         let mut files = PublishedFiles::new();
         let mut publication_partition = None;
@@ -61,7 +70,11 @@ impl DiskFileStore {
                 .ok_or_else(|| invalid("artifact must have a portable file or folder name"))?;
             let address = FileAddress {
                 scope: FileScope::Run {
-                    run_id: owner.run_id().clone(),
+                    run_id: request
+                        .public_run_id
+                        .as_ref()
+                        .unwrap_or(owner.run_id())
+                        .clone(),
                 },
                 path: FilePath::new(format!("{prefix}/{}/{name}", field.as_str()))
                     .map_err(invalid)?,
@@ -151,6 +164,7 @@ impl DiskFileStore {
             catalog.publications.insert(
                 operation,
                 Publication {
+                    public_run_id: request.public_run_id.clone(),
                     partition: publication_partition.unwrap_or_default(),
                     owner,
                     fingerprint,
@@ -193,7 +207,10 @@ impl DiskFileStore {
         let operation = self.operation_key(access, "capture-publication", owner)?;
         let fingerprint = key(&request.paths)?;
         if let Some(previous) = catalog.publications.get(&operation) {
-            if &previous.owner != owner || previous.fingerprint != fingerprint || previous.released
+            if &previous.owner != owner
+                || previous.public_run_id != request.public_run_id
+                || previous.fingerprint != fingerprint
+                || previous.released
             {
                 return Err(invalid(
                     "publication identity conflicts or has been cleaned",
@@ -260,6 +277,10 @@ impl DiskFileStore {
         for (identity, publication) in &mut catalog.publications {
             if !candidates.contains(identity)
                 || protected.contains(publication.owner.run_id())
+                || publication
+                    .public_run_id
+                    .as_ref()
+                    .is_some_and(|id| protected.contains(id))
                 || publication.released
                 || (!all
                     && now.get().saturating_sub(publication.published_at.get())

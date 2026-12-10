@@ -100,6 +100,7 @@ async fn rejected_initialization_leaves_source_resumable(point: FailurePoint, su
     let source = seed_controller_reconstructed_run(&inner, "initialization-source").await;
     // Keep one settled prerequisite in the suspended source's continuation.
     let execution = crate::full_v1_reducer::DurableExecution {
+        origin_run_id: None,
         branch: None,
         delivery_state: None,
         dispatch_position: crate::full_v1_reducer::HistoryPosition::new(1).assert_value(),
@@ -334,7 +335,6 @@ async fn inbox_cursor_and_limit_do_not_load_histories_outside_the_page() {
     ledger.failed.store(false, Ordering::SeqCst);
     let page = controller
         .inbox_list(InboxListParams {
-            include_request_ids: true,
             after: Some(RunId::new("inbox-a")),
             limit: Some(1),
         })
@@ -465,7 +465,12 @@ async fn watch_and_reconnect_match_status_when_a_successor_cannot_report_usage()
             complete: false,
         })
     );
-    let reconnect = open_watch(Some(Cursor::new("usage-child@v2:1"))).await;
+    let reconnect = open_watch(Some(crate::native_v2_observability::lineage::run_position(
+        &root.run_id,
+        &child.run_id,
+        &Cursor::new("v2:1"),
+    )))
+    .await;
     for mut watch in [live, reconnect] {
         let terminal = tokio::time::timeout(Duration::from_secs(2), async {
             loop {

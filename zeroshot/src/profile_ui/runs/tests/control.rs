@@ -93,6 +93,8 @@ async fn dispatch_ready(fixture: &Fixture) -> Vec<ExecutionRef> {
                 return None;
             };
             let reference = ExecutionRef {
+                origin_run_id: None,
+                public_run_id: None,
                 run_id: fixture.id.clone(),
                 node: occurrence.node.clone(),
                 node_instance,

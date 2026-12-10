@@ -76,7 +76,51 @@ pub async fn show(
     {
         artifacts.clear();
     }
+    project_public_answer(ledger, &params.run_id, &mut vector).await;
     Ok(vector)
+}
+
+/// Old writers stored hydrated file paths, not the author's selection. Do not advertise those
+/// paths as exact public answers. Keep the durable vector untouched for private recovery.
+pub(crate) fn project_answer(
+    content: &mut openengine_cluster_protocol::RunVectorContent,
+    schema: Option<&openengine_cluster_protocol::PayloadType>,
+) {
+    if let openengine_cluster_protocol::RunVectorContent::Answer {
+        answer,
+        answer_unavailable,
+        answered_by,
+        ..
+    } = content
+    {
+        if answered_by.is_none()
+            && answer.as_ref().is_some_and(|answer| {
+                schema.is_none_or(|schema| {
+                    crate::native_v2_files::inputs::has_file_inputs(schema, &answer.output)
+                })
+            })
+        {
+            *answer = None;
+            *answer_unavailable = true;
+        }
+        answered_by.get_or_insert_with(openengine_cluster_protocol::AnsweredBy::unknown);
+    }
+}
+
+pub(crate) async fn project_public_answer(
+    ledger: &dyn RunLedger,
+    run: &RunId,
+    vector: &mut RunVector,
+) {
+    if let openengine_cluster_protocol::RunVectorContent::Answer {
+        request_id,
+        answered_by: None,
+        ..
+    } = &vector.content
+    {
+        let schema = super::inbox::answer_schema(ledger, run, Some(request_id)).await;
+        project_answer(&mut vector.content, schema.as_ref());
+    }
 }
 
 pub(super) async fn by_id(

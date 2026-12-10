@@ -14,15 +14,33 @@ pub(crate) enum PumpedLine {
 
 pub(crate) struct SubscriptionClientCore<'a, T> {
     transport: &'a T,
+    initialized: tokio::sync::OnceCell<()>,
 }
 
 impl<'a, T> SubscriptionClientCore<'a, T> {
     pub(crate) const fn new(transport: &'a T) -> Self {
-        Self { transport }
+        Self {
+            transport,
+            initialized: tokio::sync::OnceCell::const_new(),
+        }
     }
 
     pub(crate) const fn transport(&self) -> &'a T {
         self.transport
+    }
+}
+
+impl<T: crate::SubscriptionTransport> SubscriptionClientCore<'_, T> {
+    pub(crate) async fn initialize(&self) -> Result<(), crate::ClientError> {
+        self.initialized
+            .get_or_try_init(|| async {
+                crate::ClusterClient::new(self.transport)
+                    .initialize()
+                    .await
+                    .map(|_| ())
+            })
+            .await
+            .map(|_| ())
     }
 }
 
@@ -243,6 +261,7 @@ macro_rules! impl_ndjson_event_subscription {
 
         pub struct $client<'a, T> {
             transport: &'a T,
+            initialized: tokio::sync::OnceCell<()>,
         }
 
         #[doc = concat!("[`", stringify!($client), "`] bound to [`crate::NdjsonTransport`].")]
@@ -254,13 +273,24 @@ macro_rules! impl_ndjson_event_subscription {
         {
             #[must_use]
             pub const fn new(transport: &'a T) -> Self {
-                Self { transport }
+                Self {
+                    transport,
+                    initialized: tokio::sync::OnceCell::const_new(),
+                }
             }
 
             pub async fn $method_fn(
                 &self,
                 params: $params_ty,
             ) -> Result<($result_ty, $stream<'a, T>), crate::ClientError> {
+                self.initialized
+                    .get_or_try_init(|| async {
+                        crate::ClusterClient::new(self.transport)
+                            .initialize()
+                            .await
+                            .map(|_| ())
+                    })
+                    .await?;
                 let id = self.transport.next_watch_request_id();
                 let request =
                     serde_json::to_string(&openengine_cluster_protocol::JsonRpcRequest {

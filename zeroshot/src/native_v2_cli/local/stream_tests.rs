@@ -1,12 +1,51 @@
 use super::*;
 use crate::native_v2_cli::{CliRunStatus, CliSubscription, CliSubscriptionItem};
 use crate::native_v2_contract::{NodeCompletion, TokenUsageDelta};
-use crate::native_v2_observability::lineage::{part_cursor, split_cursor};
+use crate::native_v2_observability::lineage::{part_cursor, run_position};
 use crate::native_v2_runner::test_support::{node_started, request};
 use crate::v2_run_ledger::{RunEvent, SafeLogLine, SafeLogStream};
 use openengine_cluster_protocol::{
     SubscriptionCloseReason, TokenCount, UnixTimestampMillis, WorkerOutcome,
 };
+
+#[tokio::test]
+async fn controller_deadlines_preserve_uncertainty_without_private_record_ids() {
+    use openengine_cluster_testkit::assertions::AssertError;
+
+    let private_id = RunId::new("01945f01-1111-7111-8111-111111111111");
+    let error = request_with_budget(
+        &private_id,
+        "force-stop",
+        Duration::from_millis(1),
+        std::future::pending::<Result<(), NativeV2CliError>>(),
+    )
+    .await
+    .assert_error();
+    assert!(matches!(error, NativeV2CliError::LocalRequestTimeout(_)));
+    let diagnostic = serde_json::to_string(&error.diagnostic()).assert_value();
+    assert!(diagnostic.contains("force-stop"));
+    assert!(diagnostic.contains("within"));
+    assert!(!diagnostic.contains(private_id.as_str()));
+
+    let root = RunId::new("01945f01-2222-7222-8222-222222222222");
+    let inner = request_with_budget(
+        &root,
+        "steer",
+        Duration::from_millis(1),
+        std::future::pending::<Result<(), NativeV2CliError>>(),
+    )
+    .await
+    .assert_error();
+    let outer = controller_request_timeout(&root, "steer");
+    let diagnostic = serde_json::to_string(&inner.diagnostic()).assert_value();
+    assert_eq!(
+        diagnostic,
+        serde_json::to_string(&outer.diagnostic()).assert_value()
+    );
+    assert!(diagnostic.contains("may have been recorded"));
+    assert!(diagnostic.contains(root.as_str()));
+    assert!(!diagnostic.contains(private_id.as_str()));
+}
 
 /// Each part reuses the same node and execution numbers, as independent local ledgers do.
 async fn record(
@@ -147,7 +186,7 @@ async fn logical_watch_waits_for_reciprocal_handoff_and_resumes_exclusively() {
         };
         assert_eq!(event.part_id, first);
         assert_eq!(event.run_id, first);
-        assert_eq!(event.cursor, part_cursor(&first, &item.cursor));
+        assert_eq!(event.cursor, run_position(&first, &first, &item.cursor));
         assert_eq!(event.status, item.status);
     }
     assert!(matches!(
@@ -161,9 +200,9 @@ async fn logical_watch_waits_for_reciprocal_handoff_and_resumes_exclusively() {
     );
     link(&backend, &first, &last);
     let remaining = done(&mut logical).await;
-    let cursor = part_cursor(&first, &original.last().unwrap().cursor);
+    let cursor = run_position(&first, &first, &original.last().unwrap().cursor);
     let mut resumed = backend
-        .run_watch(None, watch(&last, None, Some(&cursor)))
+        .run_watch(None, watch(&first, None, Some(&cursor)))
         .await
         .assert_value();
     let replay = done(&mut resumed).await;
@@ -176,7 +215,7 @@ async fn logical_watch_waits_for_reciprocal_handoff_and_resumes_exclusively() {
     assert_eq!(exact.len(), remaining.len());
     for ((live, replayed), exact) in remaining.iter().zip(replay).zip(&exact) {
         assert_eq!((&live.run_id, &live.part_id), (&first, &last));
-        assert_eq!(live.cursor, part_cursor(&last, &exact.cursor));
+        assert_eq!(live.cursor, run_position(&first, &last, &exact.cursor));
         assert_eq!(
             (&replayed.cursor, &replayed.status),
             (&live.cursor, &live.status)
@@ -207,14 +246,15 @@ async fn logs_resume_across_parts_and_execution_filters_stay_on_the_owning_part(
     let last = record(&backend, "after", Some(&first), Some(finished())).await;
     link(&backend, &first, &last);
     let mut combined = backend
-        .run_logs(None, logs(&last, None, None))
+        .run_logs(None, logs(&first, None, None))
         .await
         .assert_value();
     let mut all = done(&mut combined).await;
     assert_eq!(all.len(), 4);
     for (event, part) in all.iter().zip([&first, &first, &last, &last]) {
         assert_eq!((&event.run_id, &event.part_id), (&first, part));
-        assert_eq!(split_cursor(&event.cursor).unwrap().0, *part);
+        assert!(event.cursor.as_str().starts_with("r5."));
+        assert!(!event.cursor.as_str().contains(part.as_str()));
         assert_eq!(
             event.record.message.as_str(),
             if part == &first { "before" } else { "after" }
@@ -222,7 +262,7 @@ async fn logs_resume_across_parts_and_execution_filters_stay_on_the_owning_part(
     }
     // Reconnect from the first part's final emitted event, then disconnect early again.
     let mut resumed = backend
-        .run_logs(None, logs(&last, None, Some(&all[1].cursor)))
+        .run_logs(None, logs(&first, None, Some(&all[1].cursor)))
         .await
         .assert_value();
     let CliSubscriptionItem::Event(event) = next(&mut resumed).await else {
@@ -233,12 +273,6 @@ async fn logs_resume_across_parts_and_execution_filters_stay_on_the_owning_part(
     let current = all.pop().unwrap();
     let old = &before[1];
     for (filter, part, cursor, expected) in [
-        (
-            old,
-            Some(&first),
-            None,
-            split_cursor(&old.cursor).unwrap().1,
-        ),
         (old, None, Some(&before[0].cursor), old.cursor.clone()),
         (&current, None, None, current.cursor.clone()),
     ] {
@@ -259,15 +293,20 @@ async fn logs_resume_across_parts_and_execution_filters_stay_on_the_owning_part(
             (&expected, &filter.part_id, &filter.execution)
         );
     }
+    let mut old_logs = backend
+        .run_logs(
+            None,
+            RunLogsParams {
+                execution: old.execution.clone(),
+                ..logs(&first, None, None)
+            },
+        )
+        .await
+        .assert_value();
+    assert_eq!(done(&mut old_logs).await.len(), 1);
     assert!(
         backend
-            .run_logs(
-                None,
-                RunLogsParams {
-                    execution: old.execution.clone(),
-                    ..logs(&first, None, None)
-                }
-            )
+            .run_logs(None, logs(&last, None, None))
             .await
             .is_err()
     );
@@ -347,9 +386,10 @@ async fn recorded_controller_loss_is_visible_until_a_handoff_commits() {
         .await
         .assert_value();
     assert_eq!(vectors.run_id, first);
-    assert_eq!(vectors.vectors.len(), 1);
-    assert_eq!(vectors.vectors[0].run_id, first);
-    assert_eq!(vectors.vectors[0].part_id, last);
+    assert!(
+        vectors.vectors.is_empty(),
+        "private recovery metadata is not a public vector"
+    );
     let mut resumed = backend
         .run_logs(None, logs(&first, None, Some(&tail.cursor)))
         .await
@@ -361,17 +401,11 @@ async fn recorded_controller_loss_is_visible_until_a_handoff_commits() {
             .iter()
             .all(|event| event.part_id == last && event.run_id == first)
     );
-    let mut historical = backend
-        .run_logs(None, logs(&last, Some(&first), Some(&tail.cursor)))
-        .await
-        .assert_value();
     assert!(
-        historical
-            .next()
+        backend
+            .run_logs(None, logs(&last, None, Some(&tail.cursor)))
             .await
-            .unwrap_err()
-            .to_string()
-            .contains(first.as_str())
+            .is_err()
     );
 }
 
@@ -420,7 +454,7 @@ async fn attach_from_the_root_preserves_the_active_successors_execution_and_outp
             .await
             .unwrap_err()
             .to_string()
-            .contains(last.as_str())
+            .contains("recorded state is unchanged")
     );
     let stale = RunStatusParams {
         run_id: first.clone(),
@@ -428,7 +462,7 @@ async fn attach_from_the_root_preserves_the_active_successors_execution_and_outp
     };
     let error = backend.run_suspend(None, stale).await.unwrap_err();
     assert!(
-        matches!(error, NativeV2CliError::Remote {code, details: Some(details), ..} if code == openengine_cluster_protocol::RUN_CONFLICT && details["currentPartId"] == last.as_str())
+        matches!(error, NativeV2CliError::Remote {code, details: None, ..} if code == openengine_cluster_protocol::RUN_CONFLICT)
     );
 }
 
@@ -475,8 +509,8 @@ async fn logical_watch_usage_retains_skipped_parts_independently_of_reconnect_cu
     let head = record_rewind(&backend, &middle, &through).await;
     for after in [
         None,
-        Some(through),
-        Some(part_cursor(&head, &Cursor::new("v2:0"))),
+        Some(run_position(&first, &first, &Cursor::new("v2:2"))),
+        Some(run_position(&first, &head, &Cursor::new("v2:0"))),
     ] {
         let mut stream = backend
             .run_watch(None, watch(&first, None, after.as_ref()))
@@ -498,4 +532,60 @@ async fn logical_watch_usage_retains_skipped_parts_independently_of_reconnect_cu
             21
         );
     }
+}
+
+#[tokio::test]
+async fn streams_reject_a_private_record_without_recovery_sidecars() {
+    let directory = TestDirectory::new("stream-orphan-identity");
+    let backend = contract_backend(directory.path());
+    let root = record(&backend, "original", None, Some(suspended())).await;
+    let child = record(&backend, "private", Some(&root), None).await;
+    let ledger =
+        SqliteRunLedger::open(backend.paths(&child).assert_value().ledger()).assert_value();
+    ledger
+        .append(
+            &child,
+            vec![
+                serde_json::from_value(json!({
+                    "kind":"vector", "vector":{
+                        "kind":"continuation", "id":"recovery", "runId":child,
+                        "createdAt":1000,"resumedFrom":root,
+                        "historyThrough":part_cursor(&root, &Cursor::new("v2:5"))
+                    }
+                }))
+                .assert_value(),
+                RunEvent::NodeCompleted {
+                    completion: NodeCompletion {
+                        reference: request(child.as_str(), "worker", (1, 1))
+                            .invocation
+                            .reference,
+                        outcome: WorkerOutcome::Verified {
+                            output: json!(null),
+                            artifacts: Vec::new(),
+                        },
+                    },
+                },
+                finished(),
+            ],
+        )
+        .await
+        .assert_value();
+    std::fs::remove_file(backend.recovery_path(&child).assert_value()).assert_value();
+    assert!(
+        backend
+            .run_watch(None, watch(&child, None, None))
+            .await
+            .is_err()
+    );
+    assert!(
+        backend
+            .run_logs(None, logs(&child, None, None))
+            .await
+            .is_err()
+    );
+    let mut original = backend
+        .run_logs(None, logs(&root, None, None))
+        .await
+        .assert_value();
+    assert!(!done(&mut original).await.is_empty());
 }

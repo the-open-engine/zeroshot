@@ -21,6 +21,8 @@ use super::super::*;
 use super::fixtures::*;
 use super::hosted_authority::*;
 
+#[path = "lost_runtime_ack_tests.rs"]
+mod lost_runtime_ack_tests;
 #[path = "resume_runtime_tests.rs"]
 mod resume_runtime_tests;
 
@@ -520,6 +522,9 @@ async fn assert_direct_continuation_authorization(
     )
     .assert_value();
     let params = RunResumeParams {
+        if_revision: None,
+        public_answer: None,
+        answer_actor: None,
         discard_workspace_changes: None,
         runtime: None,
         part_id: fixture.run_id.clone(),
@@ -551,6 +556,9 @@ async fn assert_direct_continuation_authorization(
     ))
     .assert_value();
     let params = RunResumeParams {
+        if_revision: None,
+        public_answer: None,
+        answer_actor: None,
         discard_workspace_changes: None,
         runtime: None,
         connections: BTreeMap::from([(fixture.key.clone(), trusted_values)]),
@@ -561,10 +569,16 @@ async fn assert_direct_continuation_authorization(
         .prepare_workspace_recovery_resume("vm", &params)
         .await
         .assert_value();
+    fixture
+        .connector
+        .workspace_recovery_resumed("vm", &params, None)
+        .await
+        .assert_value();
+    assert_recovery_unavailable(&fixture, &successor_run_id);
     assert_eq!(
         fixture
             .registry
-            .recovery_authorization(&fixture.target.id, &successor_run_id)
+            .recovery_authorization(&fixture.target.id, &fixture.run_id)
             .assert_value(),
         fixture.trusted
     );
@@ -573,17 +587,17 @@ async fn assert_direct_continuation_authorization(
             .connector
             .authorize_workspace_recovery_requirements(
                 "vm",
-                &successor_run_id,
-                fixture.trusted.clone(),
+                &fixture.run_id,
+                fixture.trusted.clone()
             )
             .assert_value(),
         fixture.trusted
     );
     fixture
         .connector
-        .revoke_workspace_recovery("vm", &successor_run_id)
+        .revoke_workspace_recovery("vm", &fixture.run_id)
         .assert_value();
-    assert_recovery_unavailable(&fixture, &successor_run_id);
+    assert_recovery_unavailable(&fixture, &fixture.run_id);
 }
 
 async fn assert_direct_recovery_rejects_resolver(
@@ -592,6 +606,9 @@ async fn assert_direct_recovery_rejects_resolver(
 ) {
     let resolver_successor = RunId::new("018f5e78-7f95-7c22-8d98-3f15af20c993");
     let resolver_params = RunResumeParams {
+        if_revision: None,
+        public_answer: None,
+        answer_actor: None,
         discard_workspace_changes: None,
         runtime: None,
         part_id: fixture.run_id.clone(),
@@ -649,6 +666,9 @@ async fn named_target_recovery_and_checkpoints_require_advertisement_before_dial
             .run_resume(
                 Some("prod"),
                 RunResumeParams {
+                    if_revision: None,
+                    public_answer: None,
+                    answer_actor: None,
                     discard_workspace_changes: None,
                     runtime: None,
                     part_id: source_run_id.clone(),
@@ -946,7 +966,7 @@ fn assert_device_exchange(requests: &[CapturedHttpRequest]) {
 fn assert_submit_and_session_requests(requests: &[CapturedHttpRequest], run_id: &RunId) {
     let submit = requests
         .iter()
-        .find(|request| request.path == "/native-v2/run")
+        .find(|request| request.path == "/native-v2/v5/run")
         .assert_value();
     assert_eq!(submit.authorization.as_deref(), Some("Bearer access-2"));
     let request: serde_json::Value = serde_json::from_str(&submit.body).assert_value();
@@ -1125,6 +1145,20 @@ async fn direct_websocket_inventory_above_default_wire_limits_keeps_pending_call
     let server = tokio::spawn(async move {
         let (stream, _) = listener.accept().await.assert_value();
         let mut socket = accept_async(stream).await.assert_value();
+        let message = socket.next().await.assert_value().assert_value();
+        let initialize: Value =
+            serde_json::from_str(message.to_text().assert_value()).assert_value();
+        assert_eq!(initialize["method"], "initialize");
+        let result = openengine_cluster_protocol::InitializeResult::new(
+            Default::default(),
+            openengine_cluster_protocol::ClusterStatus::empty(),
+        );
+        socket
+            .send(Message::text(
+                json!({"jsonrpc":"2.0","id":initialize["id"],"result":result}).to_string(),
+            ))
+            .await
+            .assert_value();
         let mut requests = Vec::new();
         for _ in 0..2 {
             let message = socket.next().await.assert_value().assert_value();
@@ -1134,7 +1168,7 @@ async fn direct_websocket_inventory_above_default_wire_limits_keeps_pending_call
         }
         requests.sort_by_key(|request| request["method"].as_str().assert_value().to_owned());
         let status = json!({
-            "runId":"run-1","partId":"run-1","currentPartId":"run-1","title":"Approval",
+            "runId":"run-1","title":"Approval",
             "source":{"repository":"open-engine/zeroshot","branch":"main",
                 "revision":"0123456789abcdef0123456789abcdef01234567"},
             "size":"small","atCursor":"v2:1","status":{"phase":"admitted"}
@@ -1146,8 +1180,6 @@ async fn direct_websocket_inventory_above_default_wire_limits_keeps_pending_call
                         let mut row = status.clone();
                         let id = format!("run-{index}");
                         row["runId"] = json!(id);
-                        row["partId"] = json!(id);
-                        row["currentPartId"] = json!(id);
                         row["status"] = json!({"phase":"suspended","reason":"request",
                             "node":"approval","createdAt":1000,"metadata":{},
                             "request":{"id":format!("question-{index}"),"text":"x".repeat(750_000),
@@ -1175,6 +1207,7 @@ async fn direct_websocket_inventory_above_default_wire_limits_keeps_pending_call
         .await
         .assert_value();
     let client = ClusterClient::new(transport.as_ref());
+    client.initialize().await.assert_value();
     let (listed, status) = tokio::time::timeout(std::time::Duration::from_secs(60), async {
         tokio::join!(
             client.run_list(RunListParams::default()),
@@ -1431,7 +1464,6 @@ async fn inbox_reads_use_a_direct_targets_oecp_session() {
         .inbox_list(
             Some("vm"),
             openengine_cluster_protocol::InboxListParams {
-                include_request_ids: true,
                 after: Some(RunId::new("before")),
                 limit: Some(2),
             },

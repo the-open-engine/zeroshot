@@ -70,6 +70,7 @@ export function requestStatus(request: PersonRequest, context: RequestContext, n
     return resolution.at !== undefined && createdAt !== undefined
       ? `Answered after ${formatWait(resolution.at - createdAt)}`
       : 'Answered';
+  if (resolution?.kind === 'unavailable') return 'Historical answer unavailable';
   if (resolution?.kind === 'expiry') return `No answer before ${formatMoment(expiresAt, now)}`;
   if (context.pendingHandoff) return 'Handed off';
   if (context.successor) return 'Continuing';
@@ -95,11 +96,7 @@ export function answerExample(request: PersonRequest): string {
   return JSON.stringify({ signals, output: output === undefined ? {} : output });
 }
 
-/**
- * The question and its allowed answers. Who answered is not recorded, so it is never shown;
- * the chosen label is marked, the others stay quiet. The answer's own output is the
- * execution's output, shown with it.
- */
+/** The issued question and its immutable accepted answer, including its answer-time label. */
 export function PersonRequestView({
   request,
   runId,
@@ -143,6 +140,14 @@ export function PersonRequestView({
         </div>
       )}
       <p className="request-status">{requestStatus(request, context)}</p>
+      {(answer || request.resolution?.kind === 'unavailable') && (
+        <div className="request-answer">
+          <p>Answered by {answer?.answeredBy?.displayName ?? 'Answerer unknown'}</p>
+          {answer && (
+            <pre>{JSON.stringify({ signals: answer.signals, output: answer.output }, null, 2)}</pre>
+          )}
+        </div>
+      )}
       {pending &&
         context.answerable &&
         context.waiting &&

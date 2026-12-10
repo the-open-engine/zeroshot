@@ -21,6 +21,7 @@ pub fn grouped_summary(root: &RunId, count: usize, entry: RunHistorySummary) -> 
         row["cursor"] = json!(part_cursor(current, &cursor));
     }
     qualify_state(&mut row, current);
+    super::public::summary(root, current, &mut row);
     row
 }
 

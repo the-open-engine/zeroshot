@@ -102,7 +102,11 @@ function useHistoryProjection(history: HistoryFeed, source: RunHistoryReader) {
   const { run, events, cursorIndex, control } = history;
   const moments = useMemo(() => historyMoments(events, cursorIndex), [events, cursorIndex]);
   const { safePosition, moment, current } = replayPosition(history, moments);
-  const replayPart = events[moment.index]?.partId ?? events[0]?.partId;
+  const replayPart =
+    events[moment.index]?.definitionPosition ??
+    events[moment.index]?.partId ??
+    events[0]?.definitionPosition ??
+    events[0]?.partId;
   const definition = useReplayDefinition(run, replayPart, source);
   const { document } = definition;
   const projection = useProjection(document, events, moment.index, control, run, current);

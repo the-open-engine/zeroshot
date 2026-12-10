@@ -12,8 +12,9 @@
   runtime, allow only recorded or caller-declared fields and require all original source fields.
   [Recovery authorization](../native_v2_target.rs) · [Target access](../../../docs/concepts/targets.md)
 - For an ambiguous submission, reconcile with its existing submission key. Preserve the original
-  run ID and the exact-part guard on controls. Reconnect observation from its durable cursor.
-  `history --part` reads one physical part. Local `history` and `history --definition` read stored data
+  run ID and authority-side state guards on controls. Address answers by request ID and recovery by
+  checkpoint ID. Reject retired physical selectors. Reconnect from the opaque durable cursor.
+  Local `history` and `history --definition` read stored data
   without starting a controller. [Inspection tests](../../tests/native_v2_cli_portable/inspection/)
 - Preserve the [two-executable archive layout](../../../docs/zeroshot-distribution.md#targets).
   Verify archive and managed skill assets against the same release manifest before replacement.

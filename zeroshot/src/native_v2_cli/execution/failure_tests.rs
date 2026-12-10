@@ -17,7 +17,7 @@ fn foreground_follow_prints_graph_result_and_only_settles_on_the_final_result() 
             let event = |cursor: &str, status: serde_json::Value| {
                 DurableItem::Watch(Box::new(
                     serde_json::from_value(serde_json::json!({
-                        "subscriptionId":"watch-1", "partId":"run-local","runId":"run-local", "title":"Task",
+                        "subscriptionId":"watch-1", "runId":"run-local", "title":"Task",
                         "size":"small", "cursor":cursor, "status":status
                     }))
                     .expect("valid watch event"),
@@ -131,7 +131,7 @@ fn foreground_failure_uses_structured_evidence_without_attributing_recorded_erro
 fn foreground_watch_keeps_the_terminal_context_and_ordinary_json_output() {
     let event: crate::native_v2_cli::CliRunWatchEventNotification =
         serde_json::from_value(serde_json::json!({
-            "partId":"run-local","runId": "run-local",
+            "runId": "run-local",
             "title": "Delivery failure",
             "size": "small",
             "subscriptionId": "sub-1",
@@ -172,7 +172,7 @@ fn foreground_watch_keeps_the_terminal_context_and_ordinary_json_output() {
 fn error_log(cursor: &str, level: &str, message: &str) -> RunLogEventNotification {
     serde_json::from_value(serde_json::json!({
         "subscriptionId": "sub-logs",
-        "partId":"run-local","runId": "run-local",
+        "runId": "run-local",
         "cursor": cursor,
         "timestamp": 1_700_000_000_000_u64,
         "record": {

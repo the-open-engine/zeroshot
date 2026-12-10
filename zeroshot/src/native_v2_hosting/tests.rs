@@ -806,6 +806,8 @@ async fn default_claude_environment_owns_private_session_home_until_completion()
             dispatch: Default::default(),
             invocation: NodeInvocation {
                 reference: ExecutionRef {
+                    origin_run_id: None,
+                    public_run_id: None,
                     run_id: run_id.clone(),
                     node,
                     node_instance: native_v2_contract::NodeInstanceId::new(1)

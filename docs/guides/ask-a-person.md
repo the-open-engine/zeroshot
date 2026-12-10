@@ -443,23 +443,23 @@ For approval, change the answer's decision to `approved` and give empty feedback
 provide every declared signal and every required output field. Unknown fields, signals and labels
 are refused as `invalid_request`, naming the path, without consuming the request. To answer the
 question you inspected, pass its request ID to
-`zeroshot answer RUN_ID --request-id REQUEST_ID --input answer.json`. Hosted v2 resolves that
-request across handoffs. Add `--part PART_ID` only to pin the mutation explicitly. A resolved
-question alone does not prove this caller's answer won.
+`zeroshot answer RUN_ID --request-id REQUEST_ID --input answer.json`. The authority resolves that
+request across handoffs. An identical retry returns the original success; a conflicting answer
+fails without changing the accepted value or its author.
 
-Local/direct and hosted v1 retain legacy restart semantics: after a failure,
-`zeroshot resume RUN_ID --restart` restarts right after the accepted answer.
-The request stays answered, and `node_instance` agents continue their conversations from when
-the question was asked. A part lost before its starting point was recorded restarts at the root
-with new conversations and asks again. Hosted v2 instead restores the original prepared root on
-`--restart`; use default resume or an explicit surviving checkpoint for continuation. Generic v2
-recovery uses a retained `--operation-key` for identical retries after a lost reply. The CLI
-discovers the deployed recovery kind; see [Hosted recovery v2](../reference/target-runtime.md#hosted-run-wide-recovery-v2).
+`zeroshot resume RUN_ID --restart` starts at the original graph entry with its admitted input.
+It can repeat prerequisite work and issue a fresh question with a new request ID. The earlier
+question's accepted receipt remains readable by its original request ID; it cannot answer the
+fresh question. For continuation after a failure, use default resume when an eligible checkpoint
+survives, or select an exact surviving checkpoint with `--from-checkpoint CHECKPOINT_ID`.
+Recovery keeps the current working files unless `--discard-workspace-changes` is requested.
+Generic hosted v2 recovery uses a retained `--operation-key` for identical retries after a lost
+reply; see [Hosted recovery v2](../reference/target-runtime.md#hosted-run-wide-recovery-v2).
 
 Every request has a deadline: `timeoutMs` from creation, 7 days when omitted, at most 30 days.
 Acceptance is strictly before the deadline. At or after it, `answer` checks expiry before content,
-records an `expiry` vector and exits 1. A suspended run starts a successor and reports its ID.
-A running branch handles the timeout in its current part. The graph fails with `unhandled`
+records an `expiry` vector and exits 1. A suspended run continues and reports its original run ID.
+A running branch handles its own timeout. The graph fails with `unhandled`
 if no guard reads the request node's error selector. The example
 routes `timeout` to an explicit failure. Local and direct targets have no request timer. Inbox reads
 report overdue requests as `expired` without changing the suspended run or starting anything.
@@ -467,8 +467,13 @@ report overdue requests as `expired` without changing the suspended run or start
 `inbox list` returns `requests` and optional `nextAfter` in run ID and request ID order. Pass that cursor with
 `--after`; `--limit` accepts 1 through 100, default 50. Answered
 and force-stopped requests drop from the list. `inbox show RUN_ID` shows the pending question when there is just one.
-For concurrent questions, pass `--request-id REQUEST_ID`. To inspect an earlier question, use `inbox show RUN_ID --part PART_ID`. Its record
-retains the `answered`, `expired` or `stopped` disposition and, when present, `successorPartId`.
+For concurrent or earlier questions, pass `--request-id REQUEST_ID`. Named detail retains the
+issued question and its `answered`, `expired` or `stopped` disposition. Accepted answers include
+`answer`, `answeredBy` and `answeredAt`; pending, expired and stopped requests omit them. Older
+answers without identity evidence display “Answerer unknown.”
+Older file answers may retain only a worker's hydrated path. When the original selection cannot be
+reconstructed, detail and history omit `answer` and return `answerUnavailable: true` while retaining
+the answered disposition and question. Such a receipt cannot establish equality for an answer retry.
 
 Use `vectors RUN_ID` for bounded summaries and `vectors show RUN_ID ID` for full requests and
 answers. Successors inherit the ordered record. For a request inside a concurrent group, `checkpoints` lists the group entry. A forward continuation preserves progress inside the group.
@@ -490,6 +495,7 @@ routes use the separate `hosted_inbox` extension (`openengine.hosted-inbox/v1`).
 those routes refuses inbox reads. Vector reads still require only `openengine.run-vectors/v1`.
 
 The Python SDK exposes `Client.inbox(after, limit)`, `Run.request(request_id=...)` and `Run.answer(answer, request_id=...)`.
-An addressed answer follows the request across parts unless you pass `part_id` or select a part on the run handle.
+An addressed answer follows its original run and question IDs across recovery.
+`detail.answer` preserves the accepted JSON and `detail.answered_by.display_name` names the winner.
 If the successor is still preparing after 30 seconds, retry the answer with the same staged file references.
 `RunStatus.request` carries the question. See the [Python SDK guide](python-sdk.md).

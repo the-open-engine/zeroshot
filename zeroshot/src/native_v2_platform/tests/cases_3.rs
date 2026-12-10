@@ -7,10 +7,11 @@ async fn preparation_deadline_expiring_during_submission_never_creates_or_alloca
     let environment = exact_test_environment(&request).assert_value();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
     let turn = harness.controller.submission_turn.lock().await;
-    let submission =
-        harness
-            .controller
-            .submit_with_exact_environment_until(request, environment, deadline);
+    let submission = harness.controller.submit_with_exact_environment_until(
+        (request, None),
+        environment,
+        deadline,
+    );
     tokio::pin!(submission);
     assert!(futures_util::poll!(&mut submission).is_pending());
     tokio::time::advance(Duration::from_secs(2)).await;
@@ -279,3 +280,42 @@ async fn force_destroys_live_capsule_before_one_terminal_result() {
 }
 
 use openengine_cluster_testkit::assertions::{AssertValue, AssertError};
+
+#[tokio::test]
+async fn trusted_bootstrap_preserves_original_identity_and_author_facing_input() {
+    let harness = harness(Behavior::Complete).await;
+    let request = request(Value::Null);
+    let environment = exact_test_environment(&request).assert_value();
+    let mut origin = NativeV2Admission
+        .admit(request.submission.clone())
+        .await
+        .assert_value();
+    let root = RunId::new("original-submission");
+    origin.public_run_id = Some(root.clone());
+    origin.original_input =
+        Some(json!({"file":{"kind":"staged","operation":"original-selection"}}));
+    harness
+        .controller
+        .submit_with_exact_environment_until(
+            (
+                request.clone(),
+                Some(RunAdmissionOrigin {
+                    run_id: root.clone(),
+                    original_input: origin.original_input.clone(),
+                }),
+            ),
+            environment,
+            tokio::time::Instant::now() + Duration::from_secs(10),
+        )
+        .await
+        .assert_value();
+    let stored = harness
+        .ledger
+        .get(&request.run_id)
+        .await
+        .assert_value()
+        .assert_value();
+    assert_eq!(stored.admitted.public_run_id, Some(root.clone()));
+    assert_eq!(stored.snapshot.public_run_id, Some(root));
+    assert_eq!(stored.admitted.original_input, origin.original_input);
+}

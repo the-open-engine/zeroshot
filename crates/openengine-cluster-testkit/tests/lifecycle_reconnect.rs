@@ -24,6 +24,7 @@ async fn continuous_watch_through_the_full_lifecycle_folds_to_the_authoritative_
     let compiled = compiled_from_graph_fixture(&graph);
     let (client, dispatcher, _backend, _verifier, _store) =
         dispatcher_fixture(vec![ScriptedOutcome::approve(compiled, vec![])]);
+    client.initialize().await.assert_value();
 
     let (parked, mut stream, _handle) = dispatcher
         .watch(WatchParams::default())

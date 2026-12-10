@@ -1,5 +1,5 @@
 //! Run-wide hosted recovery. The discovered recovery kind selects these HTTP payloads;
-//! native OECP and hosted v1 retain their existing contracts.
+//! v5 writers use one canonical run identity for native and hosted recovery.
 use serde::{Deserialize, Serialize};
 use schemars::JsonSchema;
 
@@ -16,7 +16,7 @@ pub enum HostedRecoveryVersion {
 pub type RecoveryOperationKey = crate::IdempotencyKey;
 
 /// Omitted `from` delegates failure/pause/due-wait selection to the gateway. Only an explicitly
-/// supplied part is a precondition. Receipt lookup precedes current-head and eligibility checks:
+/// supplied operation key binds the recovery. Receipt lookup precedes current-head and eligibility checks:
 /// replaying this exact request after a lost reply must not rewind subsequent progress again.
 /// Answers are addressed by request ID and use the host's request-winner transaction.
 #[derive(Clone, Deserialize, JsonSchema, PartialEq, Serialize)]
@@ -27,7 +27,9 @@ pub struct HostedRunResumeParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub discard_workspace_changes: Option<bool>,
     pub run_id: RunId,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[doc(hidden)]
+    #[serde(skip)]
+    #[schemars(skip)]
     pub part_id: Option<RunId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub operation_key: Option<RecoveryOperationKey>,

@@ -104,13 +104,13 @@ fn history_help_explains_bounded_read_only_local_inspection() {
             "one bounded page",
             "without starting or recovering a controller",
             "local runs only",
-            "--part",
             "--after",
             "nextcursor unchanged",
             "--definition",
             "frozen admitted",
         ],
     );
+    assert!(!help.contains("--part"));
 }
 
 #[test]

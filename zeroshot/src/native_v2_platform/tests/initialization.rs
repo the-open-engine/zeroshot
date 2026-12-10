@@ -50,6 +50,7 @@ async fn oversized_seed_start(harness: &Harness) -> AllocatedRunStart {
 
 fn oversized_seed() -> Vec<DurableExecution> {
     vec![DurableExecution {
+        origin_run_id: None,
         branch: None,
         delivery_state: None,
         dispatch_position: HistoryPosition::new(1).assert_value(),

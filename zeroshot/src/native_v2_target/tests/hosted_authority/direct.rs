@@ -1,6 +1,6 @@
 use openengine_cluster_protocol::{
-    RUN_HISTORY_KIND, TargetAuthentication, TargetDiscoveryDocument, TargetRunHistoryDiscovery,
-    TargetRunHistoryRoutes,
+    RUN_HISTORY_TIMELINE_KIND, TargetAuthentication, TargetDiscoveryDocument,
+    TargetRunHistoryDiscovery, TargetRunHistoryRoutes,
 };
 use openengine_cluster_testkit::assertions::AssertValue;
 use serde_json::json;
@@ -83,7 +83,7 @@ fn response(
             "200 OK",
             json!({"runs": [], "nextCursor": null}).to_string(),
         ),
-        ("POST", "/native-v2/run") => run_submission_response(run_response),
+        ("POST", "/native-v2/v5/run") => run_submission_response(run_response),
         ("POST", "/native-v2/oecp-session") => (
             "200 OK",
             format!(r#"{{"endpoint":"ws://{address}/native-v2/oecp"}}"#),
@@ -102,7 +102,7 @@ fn discovery(address: std::net::SocketAddr) -> String {
             .with_request_ask()
             .with_node_runtime_lanes()
             .with_run_history(TargetRunHistoryDiscovery {
-                kind: RUN_HISTORY_KIND.to_owned(),
+                kind: RUN_HISTORY_TIMELINE_KIND.to_owned(),
                 base_url: format!("http://{address}"),
                 route_templates: TargetRunHistoryRoutes {
                     list: "/direct-history{?after}".to_owned(),
@@ -118,7 +118,7 @@ fn run_submission_response(response: &RunResponse) -> (&'static str, String) {
     match response {
         RunResponse::Accepted => (
             "200 OK",
-            r#"{"runId":"018f5e78-7f95-7c22-8d98-3f15af20c991","currentPartId":"018f5e78-7f95-7c22-8d98-3f15af20c991"}"#.to_owned(),
+            r#"{"runId":"018f5e78-7f95-7c22-8d98-3f15af20c991"}"#.to_owned(),
         ),
         RunResponse::Rejected => (
             "400 Bad Request",

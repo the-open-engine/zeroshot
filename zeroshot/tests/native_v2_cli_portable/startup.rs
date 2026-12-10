@@ -4,6 +4,8 @@
 #[path = "standalone_profiles.rs"]
 mod standalone_profiles;
 
+#[path = "answer_fidelity_tests.rs"]
+mod answer_fidelity;
 #[path = "definition_errors.rs"]
 mod definition_errors;
 #[path = "file_inputs.rs"]
@@ -521,7 +523,7 @@ fn contained_local_policy_reaches_submission_and_resume() {
         .unwrap();
     success(&resumed);
     let receipt: Value = serde_json::from_slice(&resumed.stdout).unwrap();
-    let successor = receipt["currentPartId"].as_str().unwrap();
+    let successor = receipt["runId"].as_str().unwrap();
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let status = fixture.json(&["status", successor]);
@@ -571,9 +573,9 @@ pub(super) fn assert_terminal_restart(fixture: &Fixture, id: &str, worker: u32, 
         .unwrap();
     success(&resumed);
     let receipt: Value = serde_json::from_slice(&resumed.stdout).unwrap();
-    let successor = receipt["currentPartId"].as_str().unwrap();
-    assert_ne!(successor, id);
-    assert_eq!(receipt["resumedFromPartId"], id);
+    let successor = receipt["runId"].as_str().unwrap();
+    assert_eq!(successor, id);
+    assert!(receipt.get("resumedFromPartId").is_none());
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let status = fixture.json(&["status", successor]);
@@ -592,7 +594,7 @@ pub(super) fn assert_terminal_restart(fixture: &Fixture, id: &str, worker: u32, 
         "native worker ran"
     );
     assert_eq!(
-        fixture.json(&["status", id, "--part", id])["status"]["terminalResult"],
+        fixture.private_snapshot(id)["status"]["terminalResult"],
         terminal["status"]["terminalResult"]
     );
     assert!(
@@ -697,7 +699,7 @@ fn launch_names_keep_the_original_saved_profile_through_replay_and_restart() {
         let output = resume.output().unwrap();
         success(&output);
         let receipt: Value = serde_json::from_slice(&output.stdout).unwrap();
-        let successor = receipt["currentPartId"].as_str().unwrap();
+        let successor = receipt["runId"].as_str().unwrap();
         wait(successor, "succeeded");
         names(successor);
         names(&id);

@@ -27,7 +27,7 @@ use support::{AssertValue, JsonAt};
 #[path = "ndjson_test_support/mod.rs"]
 mod ndjson_test_support;
 use ndjson_test_support::{
-    assert_distinct_ids_and_server, assert_unary_roundtrip, duplex_pair, read_json_line,
+    assert_distinct_ids_and_server, assert_unary_roundtrip, duplex_pair,
     serve_distinct_subscription_ids, spawn_overflow_scenario, write_json_line,
     CLIENT_QUEUE_CAPACITY,
 };
@@ -135,7 +135,7 @@ async fn assert_stream_rejects_notification(method: &str, params: Value) {
     let method = method.to_owned();
     let server = tokio::spawn(async move {
         let mut server_read = BufReader::new(server_read);
-        let logs = read_json_line(&mut server_read).await;
+        let logs = ndjson_test_support::read_operation(&mut server_read, &mut server_write).await;
         write_json_line(
             &mut server_write,
             json!({

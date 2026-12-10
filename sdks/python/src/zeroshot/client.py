@@ -348,12 +348,11 @@ class Client:
                     receipt = value
         return Run._from_receipt(self, receipt)
 
-    def get_run(self, run_id: str, *, part_id: str | None = None) -> Run:
+    def get_run(self, run_id: str) -> Run:
         """Reconstruct a durable handle without target I/O.
 
         Args:
-            run_id: Stable public run identity. A saved part ID resolves on status lookup.
-            part_id: Select a single admitted part. Omit to follow the run across continuations.
+            run_id: Original public run identity returned by submission.
 
         Returns:
             A handle resolved lazily against this client's target.
@@ -363,7 +362,7 @@ class Client:
         """
         if self._closed:
             raise ClientClosedError("the Zeroshot client is closed")
-        return Run(self, run_id, part_id=part_id)
+        return Run(self, run_id)
 
     async def list_runs(self) -> tuple[RunSummary, ...]:
         """Return summaries for runs retained by this client's target."""
@@ -444,7 +443,7 @@ class Client:
         Args:
             path: Select one complete named tree; omit to list names.
             scope: Library scope, defaulting to user. Cannot be combined with run_id.
-            run_id: Producing physical part ID for read-only managed publications.
+            run_id: Original public run ID for read-only managed publications.
             member: File or subtree within path. Requires path.
 
         Returns:
@@ -842,26 +841,19 @@ class Client:
             arguments.extend(["--after", after])
         return _inbox(await self._native().json([*arguments, *self._route_arguments()]))
 
-    async def _status(self, run_id: str, part_id: str | None) -> RunStatus:
+    async def _status(self, run_id: str) -> RunStatus:
         await self._ready()
-        value = await self._native().json(
-            ["status", run_id, *_part_arguments(part_id), *self._route_arguments()]
-        )
+        value = await self._native().json(["status", run_id, *self._route_arguments()])
         return _status(value)
 
-    async def _matches_run(self, selected: str, reported: object, part_id: str | None) -> bool:
-        if selected == reported:
-            return True
-        if not isinstance(reported, str):
-            return False
-        # A saved physical ID can resolve to its logical run. Confirm this with the target.
-        return (await self._status(selected, part_id)).run_id == reported
+    async def _matches_run(self, selected: str, reported: object) -> bool:
+        return selected == reported
 
     async def _watch(
-        self, run_id: str, after: str | None, part_id: str | None, *, follow: bool = False
+        self, run_id: str, after: str | None, *, follow: bool = False
     ) -> AsyncGenerator[RunStatus, None]:
         await self._ready()
-        arguments = ["watch", run_id, *_part_arguments(part_id)]
+        arguments = ["watch", run_id]
         if follow:
             arguments.append("--follow")
         if after is not None:
@@ -870,10 +862,13 @@ class Client:
         try:
             async with aclosing(stream) as values:
                 async for value in values:
-                    yield _status(value, watch=True)
+                    status = _status(value, watch=True)
+                    if status.run_id != run_id:
+                        raise ProtocolError("Zeroshot streamed a different run")
+                    yield status
         except _RunFailed as error:
             # Failed results stay opt-in exceptions through RunResult.raise_for_failure().
-            if not await self._matches_run(run_id, error.run_id, part_id):
+            if not await self._matches_run(run_id, error.run_id):
                 raise ProtocolError("Zeroshot reported failure for a different run") from error
 
     async def _logs(
@@ -881,10 +876,9 @@ class Client:
         run_id: str,
         after: str | None,
         execution: str | None,
-        part_id: str | None,
     ) -> AsyncGenerator[LogEvent, None]:
         await self._ready()
-        arguments = ["logs", run_id, *_part_arguments(part_id)]
+        arguments = ["logs", run_id]
         if after is not None:
             arguments.extend(["--after", after])
         if execution is not None:
@@ -892,23 +886,20 @@ class Client:
         stream = self._native().json_lines([*arguments, *self._route_arguments()])
         async with aclosing(stream) as values:
             async for value in values:
-                yield _log_event(value)
+                event = _log_event(value)
+                if event.run_id != run_id:
+                    raise ProtocolError("Zeroshot streamed logs for a different run")
+                yield event
 
-    async def _force_stop(self, run_id: str, part_id: str | None) -> RunStatus:
+    async def _force_stop(self, run_id: str) -> RunStatus:
         await self._ready()
-        value = await self._native().json(
-            ["force-stop", run_id, *_part_arguments(part_id), *self._route_arguments()]
-        )
+        value = await self._native().json(["force-stop", run_id, *self._route_arguments()])
         return _status(value)
 
-    async def _discard_workspace(self, run_id: str, part_id: str | None) -> bool:
+    async def _discard_workspace(self, run_id: str) -> bool:
         await self._ready()
-        value = await self._native().json(
-            ["discard-workspace", run_id, *_part_arguments(part_id), *self._route_arguments()]
-        )
-        if not isinstance(value, dict) or not await self._matches_run(
-            run_id, value.get("runId"), part_id
-        ):
+        value = await self._native().json(["discard-workspace", run_id, *self._route_arguments()])
+        if not isinstance(value, dict) or not await self._matches_run(run_id, value.get("runId")):
             raise ProtocolError("discard-workspace returned an invalid discarded result")
         discarded = value.get("discarded")
         if not isinstance(discarded, bool):
@@ -919,44 +910,31 @@ class Client:
 class Run:
     """Durable public run handle bound to one Client target."""
 
-    __slots__ = ("_client", "_id", "_observed_part_id", "_part_id")
+    __slots__ = ("_client", "_id")
 
-    def __init__(self, client: Client, run_id: str, *, part_id: str | None = None) -> None:
+    def __init__(self, client: Client, run_id: str) -> None:
         self._client = client
         self._id = run_id
-        self._part_id = part_id
-        self._observed_part_id: str | None = None
 
     @classmethod
     def _from_receipt(cls, client: Client, value: object) -> Run:
         if (
             not isinstance(value, dict)
+            or set(value) != {"runId"}
             or not isinstance(value.get("runId"), str)
-            or not isinstance(value.get("currentPartId"), str)
         ):
             raise ProtocolError("Zeroshot emitted a malformed run receipt")
         run = cls(client, value["runId"])
-        run._observed_part_id = value["currentPartId"]
         return run
 
-    @property
-    def part_id(self) -> str | None:
-        """Return the selected historical part, or None when following the logical run."""
-        return self._part_id
+    def _require_identity(self, reported: str) -> None:
+        if reported != self.id:
+            raise ProtocolError("Zeroshot returned a different run")
 
-    @property
-    def current_part_id(self) -> str | None:
-        """Return the most recently observed head, or None before the first lookup."""
-        return self._observed_part_id
-
-    def _expected_part(self, part_id: str | None) -> str | None:
-        if part_id is not None:
-            if self.part_id is not None and self.part_id != part_id:
-                raise ValueError("part_id conflicts with the selected part")
-            return part_id
-        if self.part_id is not None:
-            return self.part_id
-        return self._observed_part_id
+    def _receipt(self, value: object) -> Run:
+        run = Run._from_receipt(self._client, value)
+        self._require_identity(run.id)
+        return self
 
     @property
     def id(self) -> str:
@@ -974,9 +952,8 @@ class Run:
             TargetError: If the selected target is unavailable.
             ProtocolError: If native output is malformed.
         """
-        status = await self._client._status(self.id, self.part_id)
-        self._id = status.run_id
-        self._observed_part_id = status.current_part_id
+        status = await self._client._status(self.id)
+        self._require_identity(status.run_id)
         return status
 
     async def watch(
@@ -993,12 +970,10 @@ class Run:
 
         Cancelling or closing the iterator detaches observation and does not stop the run.
         """
-        stream = self._client._watch(self.id, after, self.part_id, follow=follow)
+        stream = self._client._watch(self.id, after, follow=follow)
         async with aclosing(stream) as statuses:
             async for status in statuses:
-                if self.part_id is None and status.phase in {"suspended", "finished"}:
-                    # Guard the next action with the actionable state shown to the caller.
-                    self._observed_part_id = status.part_id
+                self._require_identity(status.run_id)
                 yield status
 
     def logs(
@@ -1018,7 +993,7 @@ class Run:
 
         Cancelling or closing the iterator detaches observation and does not stop the run.
         """
-        return self._client._logs(self.id, after, execution, self.part_id)
+        return self._client._logs(self.id, after, execution)
 
     async def wait(self, *, wait_timeout: float | None = None) -> RunResult:
         """Wait for the durable terminal result without controlling run lifetime.
@@ -1052,19 +1027,19 @@ class Run:
             if result := outcome(current):
                 return result
             while True:
-                stream = self._client._watch(self.id, current.cursor, self.part_id)
+                stream = self._client._watch(self.id, current.cursor)
                 async with aclosing(stream) as statuses:
                     async for event in statuses:
                         if event.phase not in {"suspended", "finished"}:
                             continue
                         # The part may have advanced while its boundary event was in flight.
                         latest = await self.status()
-                        if result := outcome(event if event.part_id == latest.part_id else latest):
+                        if result := outcome(latest):
                             return result
                 latest = await self.status()
                 if result := outcome(latest):
                     return result
-                if latest.part_id == current.part_id:
+                if latest.cursor == current.cursor:
                     raise ProtocolError("Zeroshot watch closed before a terminal result")
                 current = latest
 
@@ -1084,17 +1059,16 @@ class Run:
         """
         await self._client._ready()
         value = await self._client._native().json(
-            ["suspend", self.id, *_part_arguments(self.part_id), *self._client._route_arguments()]
+            ["suspend", self.id, *self._client._route_arguments()]
         )
         status = _status(value)
-        self._observed_part_id = status.current_part_id
+        self._require_identity(status.run_id)
         return status
 
     async def resume(
         self,
         *,
         runtime: _Runtime | None = None,
-        part_id: str | None = None,
         from_checkpoint: str | None = None,
         restart: bool = False,
         discard_workspace_changes: bool = False,
@@ -1103,7 +1077,6 @@ class Run:
         """Continue a suspension or recover a failed run, optionally replacing its runtime.
 
         Args:
-            part_id: Resume only if this explicitly selected part is still current.
             from_checkpoint: Continue from this run-scoped checkpoint's graph boundary.
                 Removed selections fail.
             restart: Restart at the original graph entry.
@@ -1116,25 +1089,14 @@ class Run:
                 Native conversations use the harness's restoration and fresh-session fallback.
 
         Returns:
-            A handle with the same logical ID and the newly admitted current part.
+            This original run handle.
         """
         if restart and from_checkpoint is not None:
             raise ValueError("restart and from_checkpoint conflict")
         await self._client._ready()
-        expected_part = self._expected_part(part_id)
-        # Named targets may be direct or hosted v1/v2. Native discovery decides whether
-        # this observed guard applies; an explicit pin applies on every transport.
-        part_option = (
-            "--api-observed-part"
-            if isinstance(self._client.target, HostedTarget)
-            and part_id is None
-            and self.part_id is None
-            else "--part"
-        )
         arguments = [
             "resume",
             self.id,
-            *([part_option, expected_part] if expected_part is not None else []),
             *self._client._route_arguments(),
             *self._client._controller_arguments(),
             *self._client._forwarding_arguments(),
@@ -1152,10 +1114,10 @@ class Run:
             if runtime is not None:
                 self._client._append_runtime(arguments, runtime, Path(directory))
             value = await self._client._native().json(arguments)
-        return Run._from_receipt(self._client, value)
+        return self._receipt(value)
 
     async def request(self, *, request_id: str | None = None) -> InboxRequest:
-        """Read a question, including its current state and successor part.
+        """Read a question, including its accepted answer and answerer.
 
         Args:
             request_id: Select a question when multiple branches are waiting.
@@ -1170,39 +1132,27 @@ class Run:
                     "inbox",
                     "show",
                     self.id,
-                    *_part_arguments(self.part_id),
                     *(["--request-id", request_id] if request_id is not None else []),
                     *self._client._route_arguments(),
                 ]
             )
         )
 
-        self._id = request.run_id
-        if self.part_id is None:
-            self._observed_part_id = request.part_id
+        self._require_identity(request.run_id)
+        if request_id is not None and request.request.id != request_id:
+            raise ProtocolError("Zeroshot returned a different question")
         return request
 
-    async def answer(
-        self, answer: JsonValue, *, part_id: str | None = None, request_id: str | None = None
-    ) -> Run:
+    async def answer(self, answer: JsonValue, *, request_id: str) -> Run:
         """Answer a request and continue its branch.
 
         Args:
-            part_id: Require this part to be current. An addressed answer on a logical run
-                follows the request across parts. A serial answer guards the observed part.
-            request_id: Required on hosted v2; select the exact request across handoffs.
-                Local/direct targets and hosted v1 also accept a guarded serial answer without it.
+            request_id: Exact question identity, retained across handoffs and safe retries.
             answer: Complete verifier result with signals and output matching the request.
 
         Returns:
-            A handle with the same logical ID and the part processing the answer.
-            Invalid, repeated and late answers raise the CLI error.
+            This original run handle. An identical retry returns the accepted receipt.
         """
-        expected_part = (
-            self.part_id
-            if request_id is not None and part_id is None
-            else self._expected_part(part_id)
-        )
         await self._client._ready()
         with tempfile.TemporaryDirectory(prefix="zeroshot-python-answer-") as directory:
             path = _write_json(Path(directory) / "answer.json", answer)
@@ -1211,7 +1161,6 @@ class Run:
                     "answer",
                     self.id,
                     *(["--request-id", request_id] if request_id is not None else []),
-                    *_part_arguments(expected_part),
                     "--input",
                     str(path),
                     *self._client._route_arguments(),
@@ -1219,7 +1168,7 @@ class Run:
                     *self._client._forwarding_arguments(),
                 ]
             )
-        return Run._from_receipt(self._client, value)
+        return self._receipt(value)
 
     async def steer(self, text: str, *, mode: Literal["once", "standing"] = "standing") -> RunSteer:
         """Record direction without continuing a suspended run.
@@ -1247,7 +1196,6 @@ class Run:
                 [
                     "steer",
                     self.id,
-                    *_part_arguments(self.part_id),
                     "--text-file",
                     str(path),
                     "--mode",
@@ -1256,7 +1204,7 @@ class Run:
                 ]
             )
         if not isinstance(value, dict) or not await self._client._matches_run(
-            self.id, value.get("runId"), self.part_id
+            self.id, value.get("runId")
         ):
             raise ProtocolError("Zeroshot emitted malformed steer result")
         return _steer(value.get("steer"))
@@ -1274,7 +1222,7 @@ class Run:
         if type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError("limit must be from 1 through 100")
         await self._client._ready()
-        arguments = ["checkpoints", self.id, *_part_arguments(self.part_id), "--limit", str(limit)]
+        arguments = ["checkpoints", self.id, "--limit", str(limit)]
         if after is not None:
             arguments.extend(["--after", after])
         page = _checkpoints(
@@ -1324,12 +1272,16 @@ class Run:
         if type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError("limit must be from 1 through 100")
         await self._client._ready()
-        arguments = ["vectors", self.id, *_part_arguments(self.part_id), "--limit", str(limit)]
+        arguments = ["vectors", self.id, "--limit", str(limit)]
         if after is not None:
             arguments.extend(["--after", after])
-        return _vectors(
+        page = _vectors(
             await self._client._native().json([*arguments, *self._client._route_arguments()])
         )
+        self._require_identity(page.run_id)
+        for vector in page.vectors:
+            self._require_identity(vector.run_id)
+        return page
 
     async def vector(self, id: str) -> RunVector:
         """Read a vector entry with its complete content.
@@ -1341,18 +1293,21 @@ class Run:
             The durable entry.
         """
         await self._client._ready()
-        return _vector(
+        vector = _vector(
             await self._client._native().json(
                 [
                     "vectors",
                     "show",
                     self.id,
                     id,
-                    *_part_arguments(self.part_id),
                     *self._client._route_arguments(),
                 ]
             )
         )
+        self._require_identity(vector.run_id)
+        if vector.id != id:
+            raise ProtocolError("Zeroshot returned a different vector")
+        return vector
 
     async def force_stop(self) -> RunResult:
         """Force-stop this run and wait for its durable terminal result.
@@ -1362,12 +1317,13 @@ class Run:
             Stopping during the postmortem preserves the recorded graph result.
 
         Raises:
-            InvalidRequestError: If a selected part has been superseded.
+            InvalidRequestError: If the run cannot accept this operation.
             RunNotFoundError: If the target no longer retains this run.
             TargetError: If mutation or observation fails.
             ProtocolError: If native output is malformed.
         """
-        status = await self._client._force_stop(self.id, self.part_id)
+        status = await self._client._force_stop(self.id)
+        self._require_identity(status.run_id)
         if status.result is not None:
             return status.result
         return await self.wait()
@@ -1389,11 +1345,7 @@ class Run:
             TargetError: If the operation fails.
             ProtocolError: If native output is malformed.
         """
-        return await self._client._discard_workspace(self.id, self.part_id)
-
-
-def _part_arguments(part_id: str | None) -> list[str]:
-    return ["--part", part_id] if part_id is not None else []
+        return await self._client._discard_workspace(self.id)
 
 
 def _file_scope(scope: str | None, run_id: str | None) -> list[str]:

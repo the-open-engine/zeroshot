@@ -676,6 +676,8 @@ pub(super) async fn steer_record() -> (
             submission_digest: openengine_cluster_protocol::Sha256Digest::new("a".repeat(64))
                 .assert_value(),
             admitted: crate::native_v2_contract::AdmittedRun {
+                original_input: None,
+                public_run_id: None,
                 profile_name: None,
                 environment_name: None,
                 workspace: None,

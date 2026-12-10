@@ -97,6 +97,7 @@ pub(crate) fn pending_file_publication(
     }
     let (_, cancellation) = watch::channel(false);
     Ok(Some(FilePublication {
+        public_run_id: stored.admitted.public_run_id.clone(),
         owner,
         paths,
         inputs: Vec::new(), // A receipt lookup never opens a path.
@@ -287,11 +288,19 @@ impl NativeV2Supervisor {
                 std::io::Error::from(std::io::ErrorKind::Interrupted),
             ));
         }
+        let public_run_id = self
+            .ledger
+            .get(&self.run_id)
+            .await?
+            .ok_or(NativeV2SupervisorError::InvalidState)?
+            .admitted
+            .public_run_id;
         let files = self
             .file_publisher
             .as_ref()
             .ok_or(NativeV2SupervisorError::FilePublicationUnavailable)?
             .publish(crate::native_v2_files::publication::FilePublication {
+                public_run_id,
                 owner,
                 paths,
                 inputs: self.runner.file_inputs(),

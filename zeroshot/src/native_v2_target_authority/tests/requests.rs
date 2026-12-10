@@ -229,6 +229,8 @@ async fn seed_with_output(
         unreachable!()
     };
     let reference = ExecutionRef {
+        origin_run_id: None,
+        public_run_id: None,
         run_id: id.clone(),
         node: NodeName::new("approval").assert_value(),
         node_instance: NodeInstanceId::new(1).assert_value(),
@@ -292,29 +294,33 @@ async fn direct_request_discovery_inbox_and_expiry_resume_use_the_controller_led
     let client = connect_client(&endpoint, None).await;
     let page = client
         .inbox_list(InboxListParams {
-            include_request_ids: true,
             after: None,
             limit: Some(2),
         })
         .await
         .assert_value();
     assert_eq!(page.requests.len(), 2);
-    assert_eq!(page.next_after, Some(ids[1].clone()));
+    assert_eq!(page.next_after, None);
     let page = client
         .inbox_list(InboxListParams {
-            include_request_ids: true,
-            after: page.next_after,
+            after: Some(ids[1].clone()),
             limit: Some(2),
         })
         .await
         .assert_value();
-    assert_eq!(page.requests[0].state, RequestState::Expired);
+    assert!(
+        page.requests.is_empty(),
+        "ordinary inbox contains only open questions"
+    );
     let show = client
         .inbox_show(RunStatusParams::new(ids[2].clone()))
         .await
         .assert_value();
     assert_eq!(show.request.text, "Approve?");
     let params = RunResumeParams {
+        if_revision: None,
+        public_answer: None,
+        answer_actor: None,
         discard_workspace_changes: None,
         runtime: None,
         part_id: ids[2].clone(),
@@ -322,7 +328,7 @@ async fn direct_request_discovery_inbox_and_expiry_resume_use_the_controller_led
         successor_run_id: other_run_id(),
         from: Some(
             serde_json::from_value(
-                json!({"kind":"answer","signals":{"decision":"approved"},"output":{}}),
+                json!({"kind":"answer","requestId":"question-3","signals":{"decision":"approved"},"output":{}}),
             )
             .assert_value(),
         ),
@@ -345,7 +351,12 @@ async fn direct_request_discovery_inbox_and_expiry_resume_use_the_controller_led
         .inbox_show(RunStatusParams::new(ids[2].clone()))
         .await
         .assert_value();
-    assert_eq!(show.successor_run_id, Some(other_run_id()));
+    assert!(
+        serde_json::to_value(&show)
+            .assert_value()
+            .get("successorPartId")
+            .is_none()
+    );
     assert_eq!(show.state, RequestState::Expired);
     assert_logical_run(&client, &ids[2], params).await;
     assert_eq!(ledger.list().await.assert_value().len(), 4);
@@ -357,49 +368,23 @@ async fn assert_logical_run(
     root: &RunId,
     params: RunResumeParams,
 ) {
-    let stale_force = openengine_cluster_protocol::RunForceParams {
-        run_id: root.clone(),
-        part_id: Some(root.clone()),
-    };
-    for error in [
-        client.run_resume(params).await.unwrap_err(),
-        client.run_force(stale_force).await.unwrap_err(),
-    ] {
-        let (code, details) = match error {
-            openengine_cluster_client::ClientError::Rpc(error) => {
-                let data = error.data.assert_value();
-                (data.code, data.details)
-            }
-            openengine_cluster_client::ClientError::Backend(error) => (error.code, error.details),
-            other => panic!("expected a remote conflict, got {other}"),
-        };
-        assert_eq!(code, openengine_cluster_protocol::RUN_CONFLICT);
-        assert_eq!(
-            details.assert_value()["currentPartId"],
-            json!(other_run_id())
-        );
-    }
+    let error = client.run_resume(params).await.unwrap_err();
+    assert!(!error.to_string().contains("currentPartId"));
     let rows = client
         .run_list(openengine_cluster_protocol::RunListParams {})
         .await
         .assert_value()
         .runs;
     assert_eq!(rows.len(), 3);
-    let resumed = rows.iter().find(|row| row.run_id == *root).assert_value();
-    assert_eq!(resumed.current_part_id, other_run_id());
-    let original = client
-        .run_status(RunStatusParams {
-            run_id: root.clone(),
-            part_id: Some(root.clone()),
-        })
+    assert_eq!(rows.iter().filter(|row| row.run_id == *root).count(), 1);
+    let current = client
+        .run_status(RunStatusParams::new(root.clone()))
         .await
         .assert_value();
-    assert!(matches!(
-        original.status,
-        openengine_cluster_protocol::RunStatus::Suspended { .. }
-    ));
-    assert_eq!(original.current_part_id, other_run_id());
-    assert_eq!(original.part_id, *root);
+    assert_eq!(current.run_id, *root);
+    let value = serde_json::to_value(current).assert_value();
+    assert!(value.get("partId").is_none());
+    assert!(value.get("currentPartId").is_none());
 }
 
 #[tokio::test]
@@ -420,54 +405,54 @@ async fn an_earlier_question_bookmark_finds_the_new_question_and_keeps_both_vect
     let (_, endpoint, server) = direct_test_server(factory).await;
     let client = connect_client(&endpoint, None).await;
 
-    for alias in [&root, &child] {
-        let latest = client
-            .inbox_show(RunStatusParams::new(alias.clone()))
+    assert!(
+        client
+            .inbox_show(RunStatusParams::new(child.clone()))
+            .await
+            .is_err()
+    );
+    assert!(
+        client
+            .run_status(RunStatusParams::new(child.clone()))
+            .await
+            .is_err()
+    );
+    let latest = client
+        .inbox_show(RunStatusParams::new(root.clone()))
+        .await
+        .assert_value();
+    assert_eq!(latest.run_id, root);
+    assert_eq!(latest.request.id.as_str(), "question-2");
+    for id in ["question-1", "question-2"] {
+        let question = client
+            .inbox_show(openengine_cluster_protocol::InboxShowParams {
+                run_id: root.clone(),
+                request_id: Some(openengine_cluster_protocol::VectorId::new(id).assert_value()),
+                part_id: None,
+            })
             .await
             .assert_value();
-        assert_eq!((&latest.run_id, &latest.part_id), (&root, &child));
-        assert_eq!(latest.request.id.as_str(), "question-2");
-
-        for part in [&root, &child] {
-            let exact = RunStatusParams {
-                run_id: alias.clone(),
-                part_id: Some(part.clone()),
-            };
-            let question = client.inbox_show(exact).await.assert_value();
-            assert_eq!((&question.run_id, &question.part_id), (&root, part));
-            let vectors = client
-                .run_vectors(RunVectorsParams {
-                    run_id: alias.clone(),
-                    part_id: Some(part.clone()),
-                    after: None,
-                    limit: None,
-                })
-                .await
-                .assert_value();
-            assert_eq!((&vectors.run_id, &vectors.part_id), (&root, part));
-            let recorded = vectors
-                .vectors
-                .iter()
-                .find(|item| item.id == question.request.id)
-                .assert_value();
-            assert_eq!((&recorded.run_id, &recorded.part_id), (&root, part));
-            let event = client
-                .run_vector(RunVectorParams {
-                    run_id: alias.clone(),
-                    part_id: Some(part.clone()),
-                    id: recorded.id.clone(),
-                })
-                .await
-                .assert_value();
-            assert_eq!((&event.run_id, &event.part_id), (&root, part));
-        }
+        assert_eq!(question.request.id.as_str(), id);
+        let event = client
+            .run_vector(RunVectorParams {
+                run_id: root.clone(),
+                part_id: None,
+                id: question.request.id.clone(),
+            })
+            .await
+            .assert_value();
+        assert_eq!(event.run_id, root);
     }
-    let foreign = RunStatusParams {
-        run_id: root.clone(),
-        part_id: Some(unrelated.clone()),
-    };
-    assert!(client.inbox_show(foreign.clone()).await.is_err());
-    assert!(client.run_status(foreign).await.is_err());
+    let vectors = client
+        .run_vectors(RunVectorsParams {
+            run_id: root.clone(),
+            part_id: None,
+            after: None,
+            limit: None,
+        })
+        .await
+        .assert_value();
+    assert_eq!(vectors.run_id, root);
     let other = client
         .inbox_show(RunStatusParams::new(unrelated.clone()))
         .await

@@ -681,6 +681,7 @@ fn request_continuation(expired: bool) -> crate::native_v2_hosting::HostedReques
 fn pending_request() -> crate::full_v1_reducer::DurableExecution {
     use crate::full_v1_reducer::*;
     DurableExecution {
+        origin_run_id: None,
         branch: None,
         delivery_state: None,
         dispatch_position: HistoryPosition::new(1).assert_value(),

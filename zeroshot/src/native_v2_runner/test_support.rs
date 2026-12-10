@@ -121,6 +121,8 @@ pub(crate) fn admitted() -> AdmittedRun {
         })
         .collect();
     AdmittedRun {
+        original_input: None,
+        public_run_id: None,
         profile_name: None,
         environment_name: None,
         workspace: None,
@@ -507,6 +509,7 @@ pub(crate) fn delivery_history(state: Value) -> Vec<crate::full_v1_reducer::Dura
         .map(|(index, name)| {
             let sequence = index as u64 + 1;
             DurableExecution {
+                origin_run_id: None,
                 branch: None,
                 delivery_state: (index == 0).then(|| delivery_checkpoint(state.clone(), 2)),
                 dispatch_position: HistoryPosition::new(sequence * 2).assert_value(),

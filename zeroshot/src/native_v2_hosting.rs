@@ -538,6 +538,7 @@ impl ProductionTargetControllerFactory {
             .await
             .map_err(project_platform_error)?;
         let run_id = self.freeze_submission_files(run_id, &mut submission, &original_input)?;
+        let original_input = (original_input != submission.initial_input).then_some(original_input);
         let run_id = if let Some(workspace) = &submission.workspace {
             if let Some(files) = &self.config.workspace_files {
                 let files = files.clone();
@@ -614,26 +615,20 @@ impl ProductionTargetControllerFactory {
             commit_identity,
             commit_co_author,
         };
-        let receipt = match profile_digest {
-            Some(digest) => {
-                controller
-                    .submit_profile_with_exact_environment(
-                        (params, digest),
-                        environment,
-                        credentials,
-                    )
-                    .await
-            }
-            None => {
-                controller
-                    .submit_with_exact_environment_and_source_credentials(
-                        params,
-                        environment,
-                        credentials,
-                    )
-                    .await
-            }
-        };
+        let receipt = controller
+            .submit_hosted_with_exact_environment(
+                (
+                    params,
+                    profile_digest,
+                    crate::native_v2_platform::RunAdmissionOrigin {
+                        run_id: run_id.clone(),
+                        original_input,
+                    },
+                ),
+                environment,
+                credentials,
+            )
+            .await;
         // These refusals precede durable acceptance. Ambiguous storage/runtime failures retain
         // pins so that lost-ack replay and accepted-run recovery never depend on mutable inputs.
         if let Err(

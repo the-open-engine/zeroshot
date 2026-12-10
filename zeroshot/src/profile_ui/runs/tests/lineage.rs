@@ -46,12 +46,13 @@ pub(super) async fn successor(fixture: &Fixture, id: &RunId) -> SqliteRunLedger 
     let directory = fixture.root.join("runs").join(id.as_str());
     crate::execution::platform::create_private_directory(&directory).assert_value();
     let ledger = SqliteRunLedger::open(directory.join("runs.sqlite3")).assert_value();
-    let source = fixture
+    let mut source = fixture
         .ledger
         .get(&fixture.id)
         .await
         .assert_value()
         .assert_value();
+    source.admitted.public_run_id = Some(fixture.id.clone());
     ledger
         .create_or_get(CreateRun {
             run_id: id.clone(),
@@ -79,119 +80,150 @@ pub(super) async fn suspended(fixture: &Fixture) {
         .assert_value();
 }
 
+pub(super) fn position(root: &RunId, owner: &RunId, sequence: u64) -> String {
+    crate::native_v2_observability::lineage::run_position(
+        root,
+        owner,
+        &crate::v2_run_ledger::cursor_for(sequence),
+    )
+    .as_str()
+    .to_owned()
+}
+
+#[tokio::test]
+async fn a_private_execution_without_recovery_sidecars_is_not_a_public_run_alias() {
+    let fixture = Fixture::new().await;
+    let child = RunId::new(uuid::Uuid::now_v7().to_string());
+    let _ledger = successor(&fixture, &child).await;
+    let (address, task) = serve_local_ui(&fixture).await;
+    let client = reqwest::Client::new();
+    let menu = get(&client, &address, "").await;
+    assert_eq!(menu["runs"].as_array().assert_value().len(), 1);
+    assert_eq!(menu["runs"][0]["runId"], fixture.id.as_str());
+    for suffix in ["", "/history", "/events"] {
+        let response = client
+            .get(format!(
+                "http://{address}/ui/api/runs/{}{suffix}",
+                child.as_str()
+            ))
+            .send()
+            .await
+            .assert_value();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+    task.abort();
+}
+
 #[tokio::test]
 async fn logical_detail_paging_and_follow_cross_a_confirmed_local_handoff() {
     let fixture = Fixture::new().await;
     suspended(&fixture).await;
-    let root = fixture.id.as_str();
+    let root = &fixture.id;
     let child = RunId::new(uuid::Uuid::now_v7().to_string());
-    recovery(&fixture, &fixture.id, None, Some(&child)).await;
+    recovery(&fixture, root, None, Some(&child)).await;
     let (address, task) = serve_local_ui(&fixture).await;
     let client = reqwest::Client::new();
-    let waiting = get(&client, &address, &format!("/{root}")).await;
+    let waiting = get(&client, &address, &format!("/{root}", root = root.as_str())).await;
     assert_eq!(waiting["phase"], "suspended");
-    assert_eq!(waiting["currentPartId"], root);
-    let head = get(&client, &address, &format!("/{root}/history")).await;
-    assert_eq!(head["finished"], false);
-    assert_eq!(head["events"][1]["runCursor"], format!("{root}@v2:2"));
+    assert!(!waiting.to_string().contains(child.as_str()));
     let stream = client
-        .get(format!("http://{address}/ui/api/runs/{root}/events"))
-        .header("last-event-id", format!("{root}@v2:3"))
+        .get(format!(
+            "http://{address}/ui/api/runs/{root}/events",
+            root = root.as_str()
+        ))
+        .header("last-event-id", position(root, root, 3))
         .send()
         .await
         .assert_value();
     assert_eq!(stream.status(), StatusCode::OK);
     let ledger = successor(&fixture, &child).await;
-    // The physical admission is still provisional until the host corroborates ownership.
     assert_eq!(
-        get(&client, &address, &format!("/{root}")).await["currentPartId"],
-        root
+        get(&client, &address, &format!("/{root}", root = root.as_str())).await["phase"],
+        "suspended"
     );
-    crate::v2_run_ledger::vectors::inherit(
-        &fixture.ledger,
-        &ledger,
-        (&fixture.id, &child),
-        (None, None),
-    )
-    .await
-    .assert_value();
+    crate::v2_run_ledger::vectors::inherit(&fixture.ledger, &ledger, (root, &child), (None, None))
+        .await
+        .assert_value();
     ledger
         .append(&child, vec![RunEvent::RunStarted, live::terminal()])
         .await
         .assert_value();
-    recovery(&fixture, &child, Some(&fixture.id), None).await;
-
+    recovery(&fixture, &child, Some(root), None).await;
     let body = tokio::time::timeout(Duration::from_secs(5), stream.text())
         .await
         .assert_value()
         .assert_value();
     assert!(
-        body.contains(&format!("id: {}@v2:4", child.as_str())),
+        body.contains(&format!("id: {}", position(root, &child, 4))),
         "{body}"
     );
-    assert!(body.contains("\"finished\":true"));
-    let detail = get(&client, &address, &format!("/{}", child.as_str())).await;
-    assert_eq!(detail["runId"], root);
-    assert_eq!(detail["parts"], json!([root, child.as_str()]));
+    assert!(!body.contains(child.as_str()));
+    let detail = get(&client, &address, &format!("/{root}", root = root.as_str())).await;
+    assert_eq!(detail["runId"], root.as_str());
     assert_eq!(detail["phase"], "finished");
     let menu = get(&client, &address, "").await;
     assert_eq!(menu["runs"].as_array().assert_value().len(), 1);
-    assert_eq!(menu["runs"][0]["currentPartId"], child.as_str());
+    assert_eq!(menu["runs"][0]["runId"], root.as_str());
     let replay = get(
         &client,
         &address,
-        &format!("/{root}/history?after={}@v2:0", child.as_str()),
+        &format!(
+            "/{root}/history?after={}",
+            position(root, &child, 0),
+            root = root.as_str()
+        ),
     )
     .await;
-    assert_eq!(replay["partId"], child.as_str());
     let events = replay["events"].as_array().assert_value();
-    assert_eq!(events.len(), 3);
-    assert_eq!(events[0]["event"]["vector"]["kind"], "continuation");
-    let bookmark = events[0]["runCursor"].as_str().assert_value();
-    let reconnected = get(
+    assert_eq!(
+        events
+            .iter()
+            .map(|e| e["event"]["kind"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["run_started", "terminal"]
+    );
+    let bookmark = events[0]["cursor"].as_str().assert_value();
+    let resumed = get(
         &client,
         &address,
-        &format!("/{root}/history?after={bookmark}"),
+        &format!("/{root}/history?after={bookmark}", root = root.as_str()),
     )
     .await;
-    assert_eq!(reconnected["events"][0]["event"]["kind"], "run_started");
-    let exact = get(
+    assert_eq!(resumed["events"][0]["event"]["kind"], "terminal");
+    let original = get(
         &client,
         &address,
-        &format!("/{root}/history?partId={}", child.as_str()),
+        &format!(
+            "/{root}?at={}",
+            position(root, root, 0),
+            root = root.as_str()
+        ),
     )
     .await;
-    assert_eq!(exact["events"].as_array().assert_value().len(), 4);
-    assert_eq!(exact["nextCursor"], "v2:4");
-    assert_eq!(exact["runId"], root);
-    assert_eq!(exact["partId"], child.as_str());
-    assert_eq!(exact["currentPartId"], child.as_str());
-    let first = get(&client, &address, &format!("/{root}?partId={root}")).await;
-    assert_eq!(first["parts"], json!([root, child.as_str()]));
-    assert_eq!(first["partId"], root);
-    assert_eq!(first["currentPartId"], child.as_str());
-    assert_eq!(first["phase"], "suspended");
-    let exact_stream = client
-        .get(format!(
-            "http://{address}/ui/api/runs/{root}/events?partId={root}"
-        ))
-        .send()
-        .await
-        .assert_value()
-        .text()
-        .await
-        .assert_value();
-    assert!(exact_stream.contains(&format!("\"currentPartId\":\"{}\"", child.as_str())));
-    assert!(exact_stream.contains("id: v2:3"));
-    let foreign = uuid::Uuid::now_v7();
-    let denial = client
-        .get(format!(
-            "http://{address}/ui/api/runs/{root}/history?after={foreign}@v2:1"
-        ))
-        .send()
-        .await
-        .assert_value();
-    assert_eq!(denial.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(original["phase"], "suspended");
+    assert_eq!(original["runId"], root.as_str());
+    for path in [
+        format!("/{child}", child = child.as_str()),
+        format!("/{root}?partId={root}", root = root.as_str()),
+        format!(
+            "/{root}/history?partId={child}",
+            child = child.as_str(),
+            root = root.as_str()
+        ),
+        format!("/{root}/events?partId={root}", root = root.as_str()),
+        format!(
+            "/{root}/history?after={}@v2:1",
+            uuid::Uuid::now_v7(),
+            root = root.as_str()
+        ),
+    ] {
+        let denial = client
+            .get(format!("http://{address}/ui/api/runs{path}"))
+            .send()
+            .await
+            .assert_value();
+        assert!(!denial.status().is_success(), "{path}");
+    }
     task.abort();
 }
 
@@ -205,7 +237,26 @@ async fn grouping_precedes_the_menu_limit_even_when_the_root_is_on_a_later_physi
     recovery(&fixture, &child, Some(&fixture.id), None).await;
     for _ in 0..RUN_HISTORY_LIST_PAGE_SIZE - 1 {
         let other = RunId::new(uuid::Uuid::now_v7().to_string());
-        std::fs::create_dir(fixture.root.join("runs").join(other.as_str())).assert_value();
+        let directory = fixture.root.join("runs").join(other.as_str());
+        crate::execution::platform::create_private_directory(&directory).assert_value();
+        let ledger = SqliteRunLedger::open(directory.join("runs.sqlite3")).assert_value();
+        let mut source = fixture
+            .ledger
+            .get(&fixture.id)
+            .await
+            .assert_value()
+            .assert_value();
+        source.admitted.public_run_id = Some(other.clone());
+        ledger
+            .create_or_get(CreateRun {
+                run_id: other.clone(),
+                submission_key: openengine_cluster_protocol::IdempotencyKey::new(other.as_str())
+                    .assert_value(),
+                submission_digest: source.submission_digest,
+                admitted: source.admitted,
+            })
+            .await
+            .assert_value();
     }
     let (address, task) = serve_local_ui(&fixture).await;
     let menu = get(&reqwest::Client::new(), &address, "").await;
@@ -213,7 +264,8 @@ async fn grouping_precedes_the_menu_limit_even_when_the_root_is_on_a_later_physi
     assert_eq!(entries.len(), RUN_HISTORY_LIST_PAGE_SIZE);
     let last = entries.last().assert_value();
     assert_eq!(last["runId"], fixture.id.as_str());
-    assert_eq!(last["currentPartId"], child.as_str());
+    assert!(last.get("currentPartId").is_none());
+    assert!(!menu.to_string().contains(child.as_str()));
     assert!(menu["nextCursor"].is_null());
     task.abort();
 }
@@ -290,30 +342,30 @@ async fn checkpoint_history_preserves_its_seed_and_never_elects_an_unclaimed_fai
     let (address, task) = serve_local_ui(&fixture).await;
     let client = reqwest::Client::new();
     let detail = get(&client, &address, &format!("/{}", root.as_str())).await;
-    assert_eq!(detail["parts"], json!([root, child]));
+    assert_eq!(detail["runId"], root.as_str());
+    assert!(!detail.to_string().contains(child.as_str()));
     let replay = get(
         &client,
         &address,
-        &format!("/{}/history?after={}@v2:0", root.as_str(), child.as_str()),
+        &format!(
+            "/{root}/history?after={}",
+            position(root, &child, 0),
+            root = root.as_str()
+        ),
     )
     .await;
-    assert_eq!(replay["partAfterCursor"], "v2:0");
-    assert_eq!(replay["events"][0]["resumeReason"], "checkpoint");
-    assert_eq!(
-        replay["events"][0]["event"]["vector"]["checkpointId"],
-        "selected-checkpoint"
-    );
-    assert_eq!(replay["imports"][0]["event"]["kind"], "prior_execution");
-    assert_eq!(
-        replay["imports"][0]["runCursor"],
-        format!("{}@v2:2", child.as_str())
+    assert!(replay.get("imports").is_none());
+    let events = replay["events"].as_array().assert_value();
+    assert!(
+        events
+            .iter()
+            .any(|entry| entry["event"]["kind"] == "execution_restored")
     );
     assert!(
-        replay["events"]
-            .as_array()
-            .assert_value()
+        events
             .iter()
-            .all(|entry| entry["event"]["kind"] != "prior_execution")
+            .all(|entry| entry["event"]["kind"] != "prior_execution"
+                && entry["event"]["vector"]["kind"] != "continuation")
     );
     task.abort();
 }
@@ -357,7 +409,11 @@ async fn grouped_diagnostic_bookmarks_reconnect_to_their_owning_part() {
     let child_history = get(
         &client,
         &address,
-        &format!("/{}/history?after={}@v2:0", root.as_str(), child.as_str()),
+        &format!(
+            "/{root}/history?after={}",
+            position(root, &child, 0),
+            root = root.as_str()
+        ),
     )
     .await;
     for evidence in [
@@ -369,12 +425,12 @@ async fn grouped_diagnostic_bookmarks_reconnect_to_their_owning_part() {
             &evidence["recorded"][0],
             &evidence["verifiers"][0],
         ] {
-            assert_eq!(entry["cursor"], "v2:2");
-            assert_eq!(entry["partId"], child.as_str());
-            assert_eq!(entry["runCursor"], format!("{}@v2:2", child.as_str()));
+            assert_eq!(entry["cursor"], position(root, &child, 2));
+            assert!(entry.get("partId").is_none());
+            assert!(entry.get("runCursor").is_none());
         }
     }
-    let cursor = detail["terminal"]["context"]["verifiers"][0]["runCursor"]
+    let cursor = detail["terminal"]["context"]["verifiers"][0]["cursor"]
         .as_str()
         .assert_value();
     let resumed = get(
@@ -383,7 +439,7 @@ async fn grouped_diagnostic_bookmarks_reconnect_to_their_owning_part() {
         &format!("/{}/history?after={cursor}", root.as_str()),
     )
     .await;
-    assert_eq!(resumed["partId"], child.as_str());
+    assert_eq!(resumed["runId"], root.as_str());
     assert_eq!(resumed["events"][0]["event"]["kind"], "terminal");
     task.abort();
 }
@@ -495,19 +551,27 @@ async fn cross_execution_rewind_keeps_the_exact_prefix_and_invalidates_open_hist
         rest.contains("event: history_revision") && rest.contains("\"historyRevision\":2"),
         "{rest}"
     );
-    let detail = get(&client, &address, &format!("/{}", middle.as_str())).await;
+    let detail = get(&client, &address, &format!("/{}", fixture.id.as_str())).await;
     assert_eq!(detail["runId"], fixture.id.as_str());
     assert_eq!(detail["historyRevision"], 2);
-    let proxied = get(&client, proxy_address, &format!("/{}", middle.as_str())).await;
+    let proxied = get(&client, proxy_address, &format!("/{}", fixture.id.as_str())).await;
     assert_eq!(proxied["historyRevision"], 2);
-    assert_eq!(proxied["ledgerRanges"], detail["ledgerRanges"]);
-    assert_eq!(detail["parts"], json!([fixture.id, current]));
-    for origin in [&address, proxy_address] {
-        let bookmarked = get(&client, origin, &format!("/{}", middle.as_str())).await;
-        assert_eq!(bookmarked["runId"], fixture.id.as_str());
-        assert_eq!(bookmarked["requestedRunId"], middle.as_str());
-        assert_eq!(bookmarked["parts"], detail["parts"]);
-        assert_eq!(bookmarked["ledgerRanges"], detail["ledgerRanges"]);
+    for value in [&detail, &proxied] {
+        assert!(value.get("parts").is_none());
+        assert!(value.get("ledgerRanges").is_none());
+        assert!(!value.to_string().contains(middle.as_str()));
+        assert!(!value.to_string().contains(current.as_str()));
+    }
+    for origin in [format!("http://{address}"), proxy.origin.clone()] {
+        let response = client
+            .get(format!(
+                "{origin}/ui/api/runs/{middle}",
+                middle = middle.as_str()
+            ))
+            .send()
+            .await
+            .assert_value();
+        assert!(!response.status().is_success());
     }
     let first = get(
         &client,
@@ -515,12 +579,20 @@ async fn cross_execution_rewind_keeps_the_exact_prefix_and_invalidates_open_hist
         &format!("/{}/history", fixture.id.as_str()),
     )
     .await;
-    assert_eq!(first["partNextCursor"], cut.as_str());
+    assert_eq!(
+        first["nextCursor"],
+        crate::native_v2_observability::lineage::run_position(
+            &fixture.id,
+            &current,
+            &initial_cursor()
+        )
+        .as_str()
+    );
     assert_eq!(first["events"].as_array().assert_value().len(), 3);
     assert!(!first.to_string().contains("discarded original suffix"));
     for cursor in [
-        format!("{}@v2:4", fixture.id.as_str()),
-        format!("{}@v2:0", middle.as_str()),
+        position(&fixture.id, &fixture.id, 4),
+        position(&fixture.id, &middle, 0),
     ] {
         for origin in [format!("http://{address}"), proxy.origin.clone()] {
             let stale = client
@@ -571,10 +643,10 @@ async fn assert_reopened_revision(fixture: &Fixture, middle: &RunId) {
 }
 
 #[tokio::test]
-async fn earlier_versions_recoveries_show_their_history_and_still_refuse_recovery() {
+async fn earlier_versions_without_proven_cuts_remain_listed_and_refuse_certified_history() {
     // Versions up to 17.6.2 recorded no cut when they rewound a run to a checkpoint or
     // restarted a failed run.
-    for (checkpoint, reason) in [(Some("legacy-point"), "checkpoint"), (None, "retry")] {
+    for checkpoint in [Some("legacy-point"), None] {
         let fixture = Fixture::new().await;
         if checkpoint.is_some() {
             suspended(&fixture).await;
@@ -612,30 +684,16 @@ async fn earlier_versions_recoveries_show_their_history_and_still_refuse_recover
         let (address, task) = serve_local_ui(&fixture).await;
         let client = reqwest::Client::new();
         let menu = get(&client, &address, "").await;
-        assert_eq!(menu["runs"][0]["historyAvailable"], true, "{menu}");
-        let detail = get(&client, &address, &format!("/{root}")).await;
-        assert_eq!(detail["parts"], json!([root, child.as_str()]));
-        // The earlier part stays whole and the continuation says how the run went on.
-        let ranges = detail["ledgerRanges"].as_array().assert_value();
-        let head = fixture
-            .service
-            .physical_detail(&fixture.id)
-            .await
-            .assert_value();
-        assert_eq!(ranges[0]["throughCursor"], json!(head.cursor), "{detail}");
-        let page = get(
-            &client,
-            &address,
-            &format!("/{root}/history?after={}@v2:0", child.as_str()),
-        )
-        .await;
-        let continuation = page["events"]
-            .as_array()
-            .assert_value()
-            .iter()
-            .find(|event| event["event"]["vector"]["kind"] == "continuation")
-            .assert_value();
-        assert_eq!(continuation["resumeReason"], reason, "{page}");
+        assert_eq!(menu["runs"][0]["historyAvailable"], false, "{menu}");
+        assert_eq!(menu["runs"][0]["runId"], root);
+        for suffix in ["", "/history"] {
+            let response = client
+                .get(format!("http://{address}/ui/api/runs/{root}{suffix}"))
+                .send()
+                .await
+                .assert_value();
+            assert!(!response.status().is_success());
+        }
         task.abort();
 
         // Recovery still needs the exact cut that these versions never recorded.
@@ -695,7 +753,25 @@ async fn a_run_whose_history_cannot_be_placed_stays_listed_without_it() {
     recovery(&fixture, &fixture.id, None, Some(&child)).await;
     recovery(&fixture, &child, Some(&fixture.id), None).await;
     let fresh = RunId::new(uuid::Uuid::now_v7().to_string());
-    successor(&fixture, &fresh).await;
+    let directory = fixture.root.join("runs").join(fresh.as_str());
+    crate::execution::platform::create_private_directory(&directory).assert_value();
+    let independent = SqliteRunLedger::open(directory.join("runs.sqlite3")).assert_value();
+    let source = fixture
+        .ledger
+        .get(&fixture.id)
+        .await
+        .assert_value()
+        .assert_value();
+    independent
+        .create_or_get(CreateRun {
+            run_id: fresh.clone(),
+            submission_key: openengine_cluster_protocol::IdempotencyKey::new(fresh.as_str())
+                .assert_value(),
+            submission_digest: source.submission_digest,
+            admitted: source.admitted,
+        })
+        .await
+        .assert_value();
     let (address, task) = serve_local_ui(&fixture).await;
     let client = reqwest::Client::new();
     let menu = get(&client, &address, "").await;

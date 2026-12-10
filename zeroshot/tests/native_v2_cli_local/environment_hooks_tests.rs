@@ -257,7 +257,7 @@ async fn local_controller_sigterm_allows_teardown_past_the_base_shutdown_limit()
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn local_resume_reuses_saved_hooks_with_the_new_part_identity() {
+async fn local_resume_reuses_saved_hooks_with_the_original_run_identity() {
     let fixture =
         LocalFixture::new().with_hook_worker("printf 'worker\\n' >> hook-order\nprintf 'null\\n'");
     let original = fixture
@@ -280,8 +280,8 @@ if ! test -f startup-failed-once; then touch startup-failed-once; exit 27; fi
     assert_success(&output, "resume local environment run");
     let receipt: Value = serde_json::from_slice(&output.stdout).assert_value();
     assert_eq!(receipt["runId"], original);
-    let successor = receipt["currentPartId"].as_str().assert_value();
-    assert_ne!(successor, original);
+    let successor = receipt["runId"].as_str().assert_value();
+    assert_eq!(successor, original);
     fixture.wait_succeeded(&original, "finish").await;
     // Every part runs setup and startup again.
     assert_eq!(
@@ -316,7 +316,7 @@ if ! test -f startup-failed-once; then touch startup-failed-once; exit 27; fi
     let resumed = fixture
         .json(&["resume", &original, "--restart"], "finish")
         .await;
-    let second = resumed["currentPartId"].as_str().assert_value().to_owned();
+    let second = resumed["runId"].as_str().assert_value().to_owned();
     fixture
         .wait_terminal(&second, "finish", "worker_failed")
         .await;
@@ -327,7 +327,8 @@ if ! test -f startup-failed-once; then touch startup-failed-once; exit 27; fi
     );
     // The second part was the first to finish startup, so it captured the prepared root.
     assert!(!root(&original).exists());
-    let captured = fs::read(root(&second)).assert_value();
+    let second_owner = fixture.execution(&original);
+    let captured = fs::read(root(&second_owner)).assert_value();
 
     // The discard removes the second worker's line, and the third part runs startup again over the
     // restored files.
@@ -342,8 +343,9 @@ if ! test -f startup-failed-once; then touch startup-failed-once; exit 27; fi
             "finish",
         )
         .await;
-    let third = restored["currentPartId"].as_str().assert_value().to_owned();
-    assert_ne!(third, second);
+    let third = restored["runId"].as_str().assert_value().to_owned();
+    assert_eq!(third, second);
+    assert_ne!(fixture.execution(&original), second_owner);
     fixture
         .wait_terminal(&third, "finish", "worker_failed")
         .await;
@@ -356,9 +358,9 @@ if ! test -f startup-failed-once; then touch startup-failed-once; exit 27; fi
         )
     );
     // The root stays where it was captured: restoring it is not a reason to capture it again.
-    assert_eq!(fs::read(root(&second)).assert_value(), captured);
+    assert_eq!(fs::read(root(&second_owner)).assert_value(), captured);
     assert!(!root(&original).exists());
-    assert!(!root(&third).exists());
+    assert!(!root(&fixture.execution(&original)).exists());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -405,8 +407,8 @@ printf 'teardown %s\n' "$ZEROSHOT_RUN_ID" >> hook-order
     fs::write(fixture.repository.join("slow-teardown"), b"").assert_value();
 
     let resumed = fixture.json(&["resume", &original], "hold").await;
-    let successor = resumed["currentPartId"].as_str().assert_value();
-    assert_eq!(resumed["resumedFromPartId"], original);
+    let successor = resumed["runId"].as_str().assert_value();
+    assert!(resumed.get("resumedFromPartId").is_none());
     let resumed_running = fixture.wait_running(successor).await;
     assert_eq!(
         resumed_running["status"]["activeExecutions"][0]["node"],

@@ -287,10 +287,10 @@ fn inspection_commands_are_read_only_and_keep_finished_exit_codes() {
             if !finished && streaming {
                 let message = String::from_utf8_lossy(&output.stderr);
                 assert!(
-                    message.contains(&format!("zeroshot resume {id}")),
+                    message.contains("zeroshot resume RUN_ID"),
                     "{command}: {message}"
                 );
-                assert!(message.contains(&format!("zeroshot force-stop {id}")));
+                assert!(message.contains("zeroshot force-stop RUN_ID"));
                 assert!(
                     !output.stdout.is_empty(),
                     "{command} must print the recorded part"
@@ -361,7 +361,7 @@ fn explicit_controls_recover_interrupted_ledgers_without_a_temporary_image() {
         } else {
             success(&output);
         }
-        let status = fixture.json(&["status", &id, "--part", &id]);
+        let status = fixture.private_snapshot(&id);
         assert_eq!(
             status["status"]["terminalResult"]["reason"],
             "runtime_lost",
@@ -440,7 +440,10 @@ fn inspection_retains_controller_failure_after_a_fatal_ledger_write() {
         assert_eq!(status["status"]["phase"], "running");
         assert_eq!(status["controller"]["state"], "lost");
         let stderr = String::from_utf8(output.stderr).unwrap();
-        assert!(stderr.contains(&id) && stderr.contains(&report), "{stderr}");
+        assert!(
+            stderr.contains("controller failure:") && stderr.contains(&report),
+            "{stderr}"
+        );
         assert!(!status.to_string().contains(&report));
     }
     assert_eq!(before, tree(&storage), "status changed the note or ledger");
@@ -489,9 +492,11 @@ fn inspection_list_warns_about_unreadable_runs_and_ignores_empty_directories() {
     assert_eq!(result["runs"][0]["runId"], id);
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(
-        stderr.contains(&unreadable) && stderr.contains("SQLite"),
+        stderr.contains("skipping an unavailable local history"),
         "{stderr}"
     );
+    assert!(!stderr.contains(&unreadable), "{stderr}");
+    assert!(!stderr.contains("SQLite"), "{stderr}");
     assert!(!stderr.contains(empty), "{stderr}");
     assert_eq!(before, tree(&fixture.root.path("state/runs")));
 }

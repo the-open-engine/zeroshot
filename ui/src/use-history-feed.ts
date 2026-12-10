@@ -16,6 +16,8 @@ import { restoredHistoryPosition, type RunViewState } from './run-view-state';
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 function needsDetail(page: HistoryPage, head?: string, cursor?: string) {
+  if (page.version === 2)
+    return page.headDefinitionPosition !== head || (page.complete && page.headCursor !== cursor);
   if (!page.partAfterCursor || page.partId !== page.currentPartId) return false;
   return (
     head !== page.currentPartId || (page.complete && page.finished && cursor !== page.headCursor)
@@ -30,7 +32,8 @@ function matchesRun(run: RunDetail, id?: string) {
 function requireProgress(page: HistoryPage, after: string) {
   if (
     !page.complete &&
-    ((!page.partAfterCursor && !page.events.length) || page.nextCursor === after)
+    ((page.version !== 2 && !page.partAfterCursor && !page.events.length) ||
+      page.nextCursor === after)
   )
     throw new Error('History stopped advancing. Reload to try again.');
 }
@@ -54,8 +57,24 @@ function samePart(detail: RunDetail, page: HistoryPage) {
 
 /** A queued handoff can expose retained parts before its own definition is readable. */
 async function retainedStart(source: RunHistoryReader, id: string, signal: AbortSignal) {
-  if (!source.forPart) return;
+  if (!source.forDefinition) return;
   const page = await source.page(id, undefined, signal);
+  if (page.version === 2) {
+    if (page.definitionPosition === page.headDefinitionPosition) return;
+    const definition = await source.forDefinition(page.definitionPosition!).detail(id, signal);
+    return {
+      detail: {
+        ...definition,
+        phase: 'pending' as const,
+        terminal: null,
+        suspension: undefined,
+        observation: page.observation,
+        cursor: page.headCursor,
+        history: { ...definition.history, cursor: page.headCursor, complete: false },
+      },
+      page,
+    };
+  }
   const { partId, currentPartId } = page;
   const first =
     page.historyRevision === undefined
@@ -70,7 +89,7 @@ async function retainedStart(source: RunHistoryReader, id: string, signal: Abort
     page.partAfterCursor !== first.afterCursor
   )
     return;
-  const part = await source.forPart(partId).detail(id, signal);
+  const part = await source.forDefinition(partId).detail(id, signal);
   if (!samePart(part, page)) return;
   const detail: RunDetail = {
     ...part,
@@ -131,9 +150,38 @@ async function readHistoryStart(
   );
 }
 
-function applyObservation(previous: RunDetail | undefined, root: string, page: HistoryPage) {
+function applyObservation(
+  previous: RunDetail | undefined,
+  root: string,
+  page: HistoryPage,
+  definitionChanged: boolean
+) {
   if (!previous || previous.runId !== root) return previous;
   let next = { ...previous, observation: page.observation ?? previous.observation };
+  if (page.version === 2) {
+    if (definitionChanged)
+      next = {
+        ...next,
+        phase: 'running',
+        terminal: null,
+        suspension: undefined,
+        runtimeFailure: undefined,
+        suspendRequested: false,
+        workspaceRecovery: undefined,
+      };
+    for (const { event, definitionPosition } of page.events) {
+      if (definitionPosition !== page.headDefinitionPosition) continue;
+      if (event.kind === 'suspended')
+        next = {
+          ...next,
+          phase: 'suspended',
+          suspension: event.suspension,
+          suspendRequested: false,
+        };
+      else if (event.kind === 'suspend_requested') next = { ...next, suspendRequested: true };
+    }
+    return next;
+  }
   if (!page.partAfterCursor || page.partId !== page.currentPartId) return next;
   if (next.currentPartId !== page.currentPartId || next.phase === 'pending') {
     next = {
@@ -169,16 +217,16 @@ function useHeadMetadata(
   const detailHead = useRef<string | undefined>(undefined);
   const detailCursor = useRef<string | undefined>(undefined);
   function remember(detail: RunDetail) {
-    detailHead.current = detail.partId ?? detail.currentPartId;
+    detailHead.current = detail.definitionPosition ?? detail.partId ?? detail.currentPartId;
     detailCursor.current = detail.cursor;
   }
   function refresh(root: string, page: HistoryPage, controller: AbortController | undefined) {
     if (
       controller &&
-      page.currentPartId &&
+      (page.headDefinitionPosition ?? page.currentPartId) &&
       needsDetail(page, detailHead.current, detailCursor.current)
     ) {
-      const head = page.currentPartId;
+      const head = page.headDefinitionPosition ?? page.currentPartId;
       const cursor = page.headCursor;
       detailHead.current = head;
       detailCursor.current = cursor;
@@ -193,7 +241,7 @@ function useHeadMetadata(
             acceptRevision(detail.historyRevision, root) ||
             detailHead.current !== head ||
             detailCursor.current !== cursor ||
-            detail.currentPartId !== head
+            (detail.definitionPosition ?? detail.currentPartId) !== head
           )
             return;
           // The definition and cumulative usage are current at the host. The subscription owns
@@ -205,6 +253,9 @@ function useHeadMetadata(
                   createdAt: detail.createdAt,
                   partId: detail.partId,
                   parts: detail.parts,
+                  definitionId: detail.definitionId,
+                  definitionPosition: detail.definitionPosition,
+                  initialInput: detail.initialInput,
                   graph: detail.graph,
                   runtime: detail.runtime,
                   metadata: detail.metadata,
@@ -403,6 +454,7 @@ export function useHistoryFeed(
     loadAbort = useRef<AbortController | undefined>(undefined);
   const liveAbort = useRef<AbortController | undefined>(undefined);
   const pageCursor = useRef('v2:0');
+  const observedDefinition = useRef<string | undefined>(undefined);
   const metadata = useHeadMetadata(source, setRun, setError, (value, id) =>
     acceptRevision(value, id, source)
   );
@@ -461,6 +513,7 @@ export function useHistoryFeed(
         callbacks.onReset(true);
       }
       setRun(detail);
+      observedDefinition.current = detail.definitionPosition;
       metadata.remember(detail);
       if (reset) {
         pageCursor.current = detail.history.initialCursor;
@@ -506,8 +559,7 @@ export function useHistoryFeed(
           restoreCursor.current
         )
           restorePosition(collected, complete);
-        acceptObservation(id, page);
-        if (page.complete && page.finished) finishRun(id, collected, page);
+        acceptObservation(id, page, collected);
       }
     } catch (error) {
       if (!controller.signal.aborted && generation === loadGeneration.current) {
@@ -567,17 +619,18 @@ export function useHistoryFeed(
       void loadHistory(runId, source, false);
     }
   }, [listedHistoryRevision, listedPartId, runId, source, run?.currentPartId, run?.phase]);
-  function acceptObservation(id: string, page: HistoryPage) {
+  function acceptObservation(id: string, page: HistoryPage, collected: HistoryEvent[]) {
     const root = page.runId ?? id;
+    const changed =
+      page.version === 2 && page.headDefinitionPosition !== observedDefinition.current;
+    if (page.version === 2) observedDefinition.current = page.headDefinitionPosition;
     metadata.refresh(root, page, loadAbort.current);
-    setRun((previous) => applyObservation(previous, root, page));
-  }
-  function finishRun(id: string, collected: HistoryEvent[], page: HistoryPage) {
-    setRun((previous) =>
-      previous?.runId === (page.runId ?? id)
-        ? finishRunHistory(previous, collected, page)
-        : previous
-    );
+    setRun((previous) => {
+      const next = applyObservation(previous, root, page, changed);
+      return next?.runId === root && page.complete && page.finished
+        ? finishRunHistory(next, collected, page)
+        : next;
+    });
   }
   useEffect(() => {
     if (
@@ -612,8 +665,7 @@ export function useHistoryFeed(
             retainEvents(collected);
             if (followLatest.current) setCursorIndex(collected.length - 1);
           }
-          acceptObservation(id, page);
-          if (page.complete && page.finished) finishRun(id, collected, page);
+          acceptObservation(id, page, collected);
           if (page.complete && observationEnded(page.observation, page.finished === true)) {
             setConnection('idle');
           } else if (!hasHistoryBatchRoom(count, bytes)) {

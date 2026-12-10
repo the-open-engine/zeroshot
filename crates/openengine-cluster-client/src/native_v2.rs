@@ -25,6 +25,7 @@ pub enum RunSubscriptionEvent<E> {
 
 pub struct RunSubscriptionClient<'a, T> {
     core: SubscriptionClientCore<'a, T>,
+    initialized: tokio::sync::OnceCell<()>,
 }
 
 pub type NdjsonRunSubscriptionClient<'a, R, W> = RunSubscriptionClient<'a, NdjsonTransport<R, W>>;
@@ -43,6 +44,7 @@ where
     pub const fn new(transport: &'a T) -> Self {
         Self {
             core: SubscriptionClientCore::new(transport),
+            initialized: tokio::sync::OnceCell::const_new(),
         }
     }
 
@@ -120,11 +122,21 @@ where
     ) -> Result<(R, RunSubscriptionEventStream<'a, T, E>), ClientError>
     where
         P: Serialize + Send,
-        R: DeserializeOwned,
-        E: DeserializeOwned,
+        R: DeserializeOwned + Serialize,
+        E: DeserializeOwned + Serialize,
     {
-        let (result, subscription) =
+        self.initialized
+            .get_or_try_init(|| async {
+                crate::ClusterClient::new(self.core.transport())
+                    .initialize()
+                    .await
+                    .map(|_| ())
+            })
+            .await?;
+        let expected = serde_json::to_value(&params)?;
+        let (result, subscription): (R, _) =
             open_subscription(self.core.transport(), method, params).await?;
+        validate_scope(&expected, &serde_json::to_value(&result)?)?;
         let subscription_id = (shape.result_subscription_id)(&result).clone();
         let subscription = subscription.ok_or_else(|| {
             ClientError::InvalidResponse(
@@ -141,6 +153,7 @@ where
                 ),
                 event_subscription_id: shape.event_subscription_id,
                 event_cursor: shape.event_cursor,
+                expected,
                 closed: false,
             },
         ))
@@ -151,13 +164,14 @@ pub struct RunSubscriptionEventStream<'a, T, E> {
     core: SubscriptionStreamCore<'a, T>,
     event_subscription_id: fn(&E) -> &SubscriptionId,
     event_cursor: fn(&E) -> Option<&Cursor>,
+    expected: serde_json::Value,
     closed: bool,
 }
 
 impl<'a, T, E> RunSubscriptionEventStream<'a, T, E>
 where
     T: SubscriptionTransport,
-    E: DeserializeOwned,
+    E: DeserializeOwned + Serialize,
 {
     pub async fn next(&mut self) -> Option<Result<RunSubscriptionEvent<E>, ClientError>> {
         if self.closed {
@@ -184,6 +198,7 @@ where
                 let notification: JsonRpcNotification<E> = serde_json::from_value(value)
                     .map_err(|error| ClientError::InvalidResponse(error.to_string()))?;
                 let event = notification.params;
+                validate_scope(&self.expected, &serde_json::to_value(&event)?)?;
                 if (self.event_subscription_id)(&event) != self.core.subscription_id() {
                     return Err(ClientError::InvalidResponse(
                         "native-v2 event subscription id mismatch".to_owned(),
@@ -215,6 +230,22 @@ where
     }
 
     impl_cursor_subscription_controls!();
+}
+
+fn validate_scope(
+    expected: &serde_json::Value,
+    observed: &serde_json::Value,
+) -> Result<(), ClientError> {
+    for key in ["runId", "execution"] {
+        if let Some(value) = expected.get(key) {
+            if observed.get(key) != Some(value) {
+                return Err(ClientError::InvalidResponse(
+                    "native-v2 subscription scope mismatch".into(),
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn watch_subscription_id(result: &RunWatchResult) -> &SubscriptionId {

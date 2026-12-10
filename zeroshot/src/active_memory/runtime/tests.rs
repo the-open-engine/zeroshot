@@ -829,6 +829,8 @@ async fn steer_whole_text_precedes_memory_without_spending_either_injection_limi
             submission_key: IdempotencyKey::new("steer-memory-budgets").unwrap(),
             submission_digest: Sha256Digest::new("a".repeat(64)).unwrap(),
             admitted: crate::native_v2_contract::AdmittedRun {
+                original_input: None,
+                public_run_id: None,
                 profile_name: None,
                 environment_name: None,
                 workspace: None,

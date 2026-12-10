@@ -432,6 +432,8 @@ async fn invocation(adapter: &NativeV2CommentDeliveryAdapter, input: Value) -> D
     let environment = ResolvedEnvironment::exact(&binding, BTreeMap::new()).unwrap();
     let node = NodeInvocation {
         reference: ExecutionRef {
+            origin_run_id: None,
+            public_run_id: None,
             run_id: RunId::new("attempt"),
             node: NodeName::new("deliver").unwrap(),
             node_instance: NodeInstanceId::new(1).unwrap(),

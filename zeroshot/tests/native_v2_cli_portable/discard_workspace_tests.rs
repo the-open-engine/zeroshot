@@ -5,12 +5,13 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use super::fixture::settled;
 use super::{Fixture, success};
 
 fn receipt(output: &std::process::Output) -> String {
     let value: Value =
         serde_json::from_slice(output.stdout.split(|b| *b == b'\n').next().unwrap()).unwrap();
-    value["currentPartId"].as_str().unwrap().to_owned()
+    value["runId"].as_str().unwrap().to_owned()
 }
 
 fn finished(fixture: &Fixture, id: &str) {
@@ -21,9 +22,9 @@ fn finished(fixture: &Fixture, id: &str) {
     }
 }
 
-fn assert_no_checkpoints(fixture: &Fixture, run: &str, part: &str) {
-    let result = fixture.json(&["checkpoints", run, "--part", part]);
-    assert_eq!(result["partId"], part);
+fn assert_no_checkpoints(fixture: &Fixture, run: &str) {
+    let result = fixture.json(&["checkpoints", run]);
+    assert_eq!(result["runId"], run);
     assert!(result["checkpoints"].as_array().unwrap().is_empty());
 }
 
@@ -137,8 +138,11 @@ fn local_discard_frees_failed_lineage_preserves_checkout_and_allows_explicit_res
     fs::write(fixture.workspace.join(".env"), "new ignored bytes").unwrap();
     fs::write(fixture.workspace.join("seed"), "live checkout edits").unwrap();
     let before = tree(&fixture.workspace);
-    let statuses =
-        [&original, &successor].map(|id| fixture.json(&["status", &original, "--part", id]));
+    let private_ids = [original.clone(), fixture.execution(&original)];
+    let statuses = private_ids
+        .each_ref()
+        .map(|id| fixture.private_snapshot(id));
+    let public_status = fixture.json(&["status", &original]);
     let listing = fixture.json(&["list"]);
     let logs = fixture.command(&["logs", &original]).output().unwrap();
     assert_eq!(
@@ -147,17 +151,20 @@ fn local_discard_frees_failed_lineage_preserves_checkout_and_allows_explicit_res
     );
     assert!(!repository.join("repository").exists());
     assert_eq!(tree(&fixture.workspace), before);
-    for (id, status) in [&original, &successor].into_iter().zip(statuses) {
-        assert_eq!(status["partId"], id.as_str());
-        assert_eq!(fixture.json(&["status", &original, "--part", id]), status);
-        assert_no_checkpoints(&fixture, &original, id);
+    for (id, status) in private_ids.iter().zip(statuses) {
+        assert_eq!(fixture.private_snapshot(id), status);
+        assert_eq!(fixture.json(&["status", &original]), public_status);
+        assert_no_checkpoints(&fixture, &original);
         assert!(
             fixture
                 .root
                 .path(&format!("state/runs/{id}/runs.sqlite3"))
                 .is_file()
         );
-        assert_eq!(fixture.json(&["discard-workspace", id])["discarded"], false);
+        assert_eq!(
+            fixture.json(&["discard-workspace", &original])["discarded"],
+            false
+        );
     }
     assert_eq!(fixture.json(&["list"]), listing);
     assert_eq!(
@@ -311,9 +318,17 @@ fn local_discard_preserves_request_continuations_without_new_checkpoints() {
     runtime["workspaceCheckpoints"] = true.into();
     fixture.write("runtime.json", &runtime);
     fixture.write("answer.json", &json!({"signals":{},"output":{}}));
-    let answer = |id: &str, mode: &str| {
+    let mut questions = std::collections::BTreeSet::new();
+    let mut answer = |id: &str, mode: &str| {
+        // A restart receipt precedes publication of its fresh question. Bind the issued
+        // occurrence before answering instead of racing that asynchronous publication.
+        settled(&fixture, id, "suspended");
+        let detail = fixture.json(&["inbox", "show", id]);
+        assert_eq!(detail["state"], "pending");
+        let question = detail["request"]["id"].as_str().unwrap();
+        assert!(questions.insert(question.to_owned()));
         let output = fixture
-            .command(&["answer", id, "--input"])
+            .command(&["answer", id, "--request-id", question, "--input"])
             .arg(fixture.root.path("answer.json"))
             .env("FIXTURE_MODE", mode)
             .output()
@@ -375,9 +390,14 @@ fn local_discard_preserves_request_continuations_without_new_checkpoints() {
     let review = answer(&approval, "finish");
     let final_id = answer(&review, "finish");
     finished(&fixture, &final_id);
+    assert_eq!(questions.len(), 5);
     for id in [&original, &failed, &next, &answered, &final_id] {
-        assert_no_checkpoints(&fixture, &original, id);
-        assert_eq!(fixture.json(&["discard-workspace", id])["discarded"], false);
+        assert_eq!(id, &original);
+        assert_no_checkpoints(&fixture, &original);
+        assert_eq!(
+            fixture.json(&["discard-workspace", &original])["discarded"],
+            false
+        );
     }
     assert_eq!(
         fs::read_to_string(fixture.workspace.join("seed")).unwrap(),
@@ -427,7 +447,7 @@ fn local_discard_reconciles_the_restore_marker_left_by_an_interrupted_launcher()
     // Recreate the durable record left if the launcher exits after controller admission,
     // before its best-effort write clearing the pending restore reaches disk.
     recovery["pendingRestore"] = serde_json::json!({
-        "selection": restore.selection, "snapshot": snapshot, "attempt": successor,
+        "selection": restore.selection, "snapshot": snapshot, "attempt": fixture.execution(&original),
     });
     fs::write(&path, serde_json::to_vec(&recovery).unwrap()).unwrap();
     let before = tree(&fixture.workspace);
@@ -438,10 +458,14 @@ fn local_discard_reconciles_the_restore_marker_left_by_an_interrupted_launcher()
     assert_eq!(tree(&fixture.workspace), before);
     let recovery: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
     assert!(recovery.get("pendingRestore").is_none());
-    assert_eq!(recovery["successorRunId"], successor);
+    assert_eq!(recovery["successorRunId"], fixture.execution(&original));
     for id in [&original, &successor] {
-        assert_no_checkpoints(&fixture, &original, id);
-        assert_eq!(fixture.json(&["discard-workspace", id])["discarded"], false);
+        assert_eq!(id, &original);
+        assert_no_checkpoints(&fixture, &original);
+        assert_eq!(
+            fixture.json(&["discard-workspace", &original])["discarded"],
+            false
+        );
     }
     let resumed = fixture
         .command(&["resume", &successor, "--restart"])

@@ -215,8 +215,10 @@ pub enum RunStatus {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunStatusParams {
     pub run_id: RunId,
-    /// Select one physical part of this run. Omission addresses the logical run.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Host-only execution routing; never part of the public run contract.
+    #[doc(hidden)]
+    #[serde(skip)]
+    #[schemars(skip)]
     pub part_id: Option<RunId>,
 }
 
@@ -267,9 +269,15 @@ macro_rules! define_run_status_projection {
         pub struct $name {
             $(#[$run_id_attribute])?
             pub run_id: RunId,
-            /// Part whose state is projected.
+            /// Host-only execution routing; never part of the public run contract.
+            #[doc(hidden)]
+            #[serde(skip, default = "crate::private_run_id")]
+            #[schemars(skip)]
             pub part_id: RunId,
-            /// Latest accepted part, including when inspecting an earlier part.
+            /// Host-only execution routing; never part of the public run contract.
+            #[doc(hidden)]
+            #[serde(skip, default = "crate::private_run_id")]
+            #[schemars(skip)]
             pub current_part_id: RunId,
             $(#[$title_attribute])?
             pub title: RunTitle,
@@ -308,11 +316,15 @@ pub struct WorkspaceRecovery {
     /// Exact connection fields that the successor must resolve again.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub connection_requirements: RunConnectionRequirements,
-    /// Immediate predecessor when this run is itself a recovery successor.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Host-only execution routing; never part of the public run contract.
+    #[doc(hidden)]
+    #[serde(skip)]
+    #[schemars(skip)]
     pub resumed_from: Option<RunId>,
-    /// Successor already admitted from this run, if one exists.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Host-only execution routing; never part of the public run contract.
+    #[doc(hidden)]
+    #[serde(skip)]
+    #[schemars(skip)]
     pub successor_run_id: Option<RunId>,
 }
 
@@ -334,8 +346,10 @@ impl WorkspaceRecovery {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunWatchParams {
     pub run_id: RunId,
-    /// Select one physical part of this run. Omission addresses the logical run.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Host-only execution routing; never part of the public run contract.
+    #[doc(hidden)]
+    #[serde(skip)]
+    #[schemars(skip)]
     pub part_id: Option<RunId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_cursor: Option<Cursor>,
@@ -361,7 +375,10 @@ pub struct RunWatchEventNotification {
     pub recorded_at: Option<UnixTimestampMillis>,
     pub subscription_id: SubscriptionId,
     pub run_id: RunId,
-    /// Part that owns this record.
+    /// Host-only execution routing; never part of the public run contract.
+    #[doc(hidden)]
+    #[serde(skip, default = "crate::private_run_id")]
+    #[schemars(skip)]
     pub part_id: RunId,
     pub title: RunTitle,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -385,8 +402,10 @@ pub struct RunWatchEventNotification {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunLogsParams {
     pub run_id: RunId,
-    /// Select one physical part of this run. Omission addresses the logical run.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Host-only execution routing; never part of the public run contract.
+    #[doc(hidden)]
+    #[serde(skip)]
+    #[schemars(skip)]
     pub part_id: Option<RunId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_cursor: Option<Cursor>,
@@ -412,7 +431,10 @@ pub struct RunLogEventNotification {
     pub map_indices: Vec<u64>,
     pub subscription_id: SubscriptionId,
     pub run_id: RunId,
-    /// Part that owns this record.
+    /// Host-only execution routing; never part of the public run contract.
+    #[doc(hidden)]
+    #[serde(skip, default = "crate::private_run_id")]
+    #[schemars(skip)]
     pub part_id: RunId,
     pub cursor: Cursor,
     /// Producer-captured Unix epoch milliseconds, preserved unchanged by durable replay.
@@ -430,8 +452,10 @@ pub struct RunLogEventNotification {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunAttachParams {
     pub run_id: RunId,
-    /// Select one physical part of this run. Omission addresses the logical run.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Host-only execution routing; never part of the public run contract.
+    #[doc(hidden)]
+    #[serde(skip)]
+    #[schemars(skip)]
     pub part_id: Option<RunId>,
     pub execution: ExecutionRef,
 }
@@ -441,7 +465,10 @@ pub struct RunAttachParams {
 pub struct RunAttachResult {
     pub subscription_id: SubscriptionId,
     pub run_id: RunId,
-    /// Part that owns this record.
+    /// Host-only execution routing; never part of the public run contract.
+    #[doc(hidden)]
+    #[serde(skip, default = "crate::private_run_id")]
+    #[schemars(skip)]
     pub part_id: RunId,
     pub execution: ExecutionRef,
 }
@@ -453,7 +480,10 @@ pub struct RunAttachResult {
 pub struct RunAttachEventNotification {
     pub subscription_id: SubscriptionId,
     pub run_id: RunId,
-    /// Part that owns this record.
+    /// Host-only execution routing; never part of the public run contract.
+    #[doc(hidden)]
+    #[serde(skip, default = "crate::private_run_id")]
+    #[schemars(skip)]
     pub part_id: RunId,
     pub execution: ExecutionRef,
     pub event: AgentAttachEvent,
@@ -464,8 +494,10 @@ pub struct RunAttachEventNotification {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunForceParams {
     pub run_id: RunId,
-    /// When supplied, the observed part must still be current.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Host-only execution routing; never part of the public run contract.
+    #[doc(hidden)]
+    #[serde(skip)]
+    #[schemars(skip)]
     pub part_id: Option<RunId>,
 }
 

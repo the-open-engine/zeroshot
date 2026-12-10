@@ -20,6 +20,9 @@ async fn direct_resume_runtime_authorizes_new_declarations_and_preserves_source_
         BTreeMap::from([(key.clone(), vec![field.clone()])])
     );
     let params = RunResumeParams {
+        if_revision: None,
+        public_answer: None,
+        answer_actor: None,
         discard_workspace_changes: None,
         runtime: Some(runtime),
         part_id: fixture.run_id.clone(),
@@ -40,24 +43,28 @@ async fn direct_resume_runtime_authorizes_new_declarations_and_preserves_source_
         commit_identity: None,
         commit_co_author: None,
     };
-    fixture
+    let previous_connections = fixture
         .connector
         .prepare_workspace_recovery_resume("vm", &params)
+        .await
+        .assert_value();
+    assert!(
+        fixture
+            .registry
+            .recovery_authorization(&fixture.target.id, &params.successor_run_id)
+            .is_err()
+    );
+    fixture
+        .connector
+        .workspace_recovery_resumed("vm", &params, previous_connections)
         .await
         .assert_value();
     assert_eq!(
         fixture
             .registry
-            .recovery_authorization(&fixture.target.id, &params.successor_run_id)
-            .assert_value(),
-        requirements
-    );
-    assert_eq!(
-        fixture
-            .registry
             .recovery_authorization(&fixture.target.id, &fixture.run_id)
             .assert_value(),
-        fixture.trusted
+        requirements
     );
 }
 
@@ -113,6 +120,9 @@ async fn direct_resume_runtime_accepts_forge_default_names_without_expanding_sec
         })
         .collect();
     let params = RunResumeParams {
+        if_revision: None,
+        public_answer: None,
+        answer_actor: None,
         discard_workspace_changes: None,
         part_id: run_id.clone(),
         run_id: run_id.clone(),
@@ -156,7 +166,7 @@ async fn direct_resume_runtime_accepts_forge_default_names_without_expanding_sec
 async fn direct_live_answer_needs_no_successor_credentials_and_preserves_source_authority() {
     let fixture = direct_recovery_fixture().await;
     let mut params: RunResumeParams = serde_json::from_value(serde_json::json!({
-        "runId":fixture.run_id, "partId":fixture.run_id, "successorPartId":fixture.run_id,
+        "runId":fixture.run_id,
         "from":{"kind":"answer","requestId":"question","signals":{},"output":{}},
         "connections":{}
     }))
@@ -178,7 +188,8 @@ async fn direct_live_answer_needs_no_successor_credentials_and_preserves_source_
             .unwrap(),
         original
     );
-    params.github_token = Some("unneeded".into());
+    params.connections =
+        serde_json::from_value(serde_json::json!({"unapproved":{"TOKEN":"fixture-only"}})).unwrap();
     assert!(
         fixture
             .connector

@@ -531,6 +531,8 @@ async fn start_delivery(fixture: &OwnershipFixture) -> crate::native_v2_runner::
             dispatch: Default::default(),
             invocation: contract::NodeInvocation {
                 reference: contract::ExecutionRef {
+                    origin_run_id: None,
+                    public_run_id: None,
                     run_id: RunId::new("ownership-handoff"),
                     node,
                     node_instance: contract::NodeInstanceId::new(1).assert_value(),

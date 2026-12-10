@@ -8,31 +8,27 @@ description: 'Target discovery, local harness configuration, permissions and wor
 
 ## Wire compatibility
 
-Clients and targets must implement the same current wire contract. OECP initialization requires
-`openengine.cluster/v4`; target discovery requires `zeroshot.native-v2-target/v5`; hosted run
-observation requires `zeroshot.hosted-runs/v4`. These are wire identifiers, independent of package
-versions. The discovery URL, HTTP routes and JSON-RPC method names are unchanged.
+Clients and targets implement `openengine.cluster/v5` at OECP initialization and
+`zeroshot.hosted-runs/v5` for run operations. The discovery envelope is
+`zeroshot.native-v2-target/v6`. Affected HTTP writes advertise version-specific URLs;
+obsolete write URLs return an upgrade problem before admitting work or publishing files.
+Initialize before any OECP operation, including the first message or concurrent writes.
 
-Upgrade Zeroshot clients (including Python wheels), targets and hosted gateways together to
-releases implementing these wire identifiers. Gateway operators must update discovery and protocol
-dependencies in the same rollout. Incompatibility stops the operation before submission or
-observation, without automatic submission retries; existing runs continue executing. Workspace
-observation requires these newer gates even when the peer already supports run parts. Stored run
-metadata and artifact identities remain readable; this upgrade changes only peer negotiation.
+Upgrade the shared contracts, clients, targets and hosted gateways together. Incompatibility stops
+before effects. Stored ledgers use storage-specific readers and retain independently known facts.
 
-Run status returns the original `runId`, the selected `partId` and `currentPartId`.
-Resume includes the observed `partId` and the proposed `successorPartId`. A stale source
-returns `RUN_CONFLICT` with the current part ID. Log and watch cursors include the
-originating part and can be passed back unchanged.
+All public operations use the original submission `runId`. Mutation receipts contain only that
+identity. The authority selects and guards the current execution. Questions use `requestId`,
+checkpoints use `checkpointId`, and logs or attach may select an actual execution ID. Stream
+positions are opaque and run-scoped; pass them back unchanged. A removed replay suffix requires
+reset, while a retained position continues strictly after its event.
 
-An addressed answer with `successorPartId` equal to `partId` settles the question in the
-running part. Omit successor credentials and runtime configuration for this operation.
-If suspension wins the race, the server returns `RUN_CONFLICT`. The client can then submit
-the answer with a fresh successor ID and the credentials required for that successor.
-
-Hosted run routes use `zeroshot.hosted-runs/v4` for status, watch, logs and force in every phase.
-For attach and steer, the CLI opens an OECP session scoped to the selected physical part.
-A guarded steer must still address the current part when the host accepts it.
+Named answered requests return the exact accepted `{signals, output}`, `answeredBy` and
+`answeredAt`. The answer-time display label comes from the trusted ingress, independently of the
+submitter or current viewer. Local callers without person identity display “Unidentified local
+caller”; legacy unknown attribution displays “Answerer unknown.” Identical authorized retries by
+the same question ID return the original success; conflicting answers fail without new work.
+Caller-supplied attribution and retired physical selectors are invalid.
 
 Active execution `startedAt` and watch notification `recordedAt` are Unix
 milliseconds when known. Python users upgrade the native client by upgrading the
@@ -419,7 +415,7 @@ outer discovery extension alongside the existing `hosted_runs` extension:
 
 `TargetWorkspaceExportDiscovery` is the authoritative Rust type. The extension object is strict;
 unknown outer extension keys remain compatible with older clients. Do not add export fields to
-`zeroshot.hosted-runs/v4` or `openengine.hosted-workspace-recovery/v1`. Export requires the exact
+`zeroshot.hosted-runs/v5` or `openengine.hosted-workspace-recovery/v1`. Export requires the exact
 kind above; an absent or unfamiliar kind disables it without a fallback operation.
 
 The route uses the same-origin `hosted_runs.base_url`, including any installation path prefix,
@@ -483,9 +479,8 @@ Generic v2 recovery sends, for example:
 ```
 
 Omit `from` for server selection: latest eligible failure point or the held state of an eligible
-pause/due wait. `from.kind=restart` selects the original graph entry. Only send `partId` when explicitly pinning the
-mutation; clients never allocate `successorPartId`. Receipt lookup for the identical operation key
-and request precedes head/eligibility preconditions, including a now-stale explicit pin. A lost
+pause/due wait. `from.kind=restart` selects the original graph entry. The authority selects the current execution; clients never allocate a successor. Receipt lookup for the identical operation key
+and request precedes head/eligibility preconditions, including after the run advances. A lost
 rewind reply followed by C4 and an identical retry must preserve C4. A new key is a deliberate new
 operation; reusing a key for another request is rejected. The CLI prints its generated key before
 the first write, or accepts `--operation-key`. The Python SDK requires a caller-retained
@@ -494,9 +489,9 @@ the first write, or accepts `--operation-key`. The Python SDK requires a caller-
 Addressed answers use the same route with `from.kind=answer`, `requestId`, `signals` and `output`,
 without a generic operation key. The gateway owns request resolution across handoffs, expiry,
 eligibility and the caller's winning receipt. A resolved request by itself is insufficient evidence
-that this caller's answer won. Optional explicit pins remain preconditions. Private file staging,
+that this caller's answer won. The authority retains stale-write preconditions internally. Private file staging,
 runtime replacement and authenticated credential selection retain their existing contracts.
-Success receipts retain `runId`, `currentPartId` and `resumedFromPartId`; validate logical identity.
+Success receipts contain `runId`; validate it against the original handle.
 No compatibility adapter for old clients on a v2 host is provided.
 
 ### Engine and history host interfaces
@@ -510,9 +505,9 @@ Graph selection keeps the exact current workspace unless file discard is explici
 `extensions.workspace_preservation` with kind `openengine.workspace-preservation/v1` admits
 `discardWorkspaceChanges` on native and hosted resume payloads. Send the field only after discovery;
 false keeps the current workspace, true restores selected files or C0 at root. Refuse an unsupported
-keep choice before mutation. `extensions.run_history_timeline`, kind `zeroshot.run-history-timeline/v1`,
+keep choice before mutation. `extensions.run_history_timeline`, kind `zeroshot.run-history-timeline/v2`,
 uses the existing bounded list/detail/page route-template shape for canonical envelopes. Forward
-those envelopes intact, including `historyRevision` and `ledgerRanges`; never reconstruct them
+those envelopes intact, including `historyRevision` and opaque positions; never reconstruct them
 from the physical v1 routes after a canonical error.
 
 At the settled pre-node hook, `enter_settled` receives `SettledCheckpoint` with the exact inclusive
@@ -525,7 +520,7 @@ authentication and immutable snapshot references are host responsibilities.
 `native_v2_observability::history::timeline::RunHistoryTimeline` projects authenticated surviving
 ledger ranges. Each range includes private `partId`, exclusive `afterCursor`, inclusive
 `throughCursor`; these remain internal authorization/stream keys. Stamp the shared viewer's
-list/detail/pages with `historyRevision` and `ledgerRanges`. Increment the monotonic revision on
+list/detail/pages with `historyRevision` and opaque run-scoped positions. Keep ranges private. Increment the monotonic revision on
 rewind before the next execution starts. Send `event: history_revision` with
 `data: {"historyRevision":2}` on an open history stream even while that execution is queued.
 The shared viewer immediately aborts old reads, drops old buffers and invalidates saved playback,

@@ -8,6 +8,37 @@ use crate::active_memory::ToolObservation;
 use crate::native_v2_runner::bounded_log_text;
 use crate::v2_run_ledger::{RunEvent, StoredRunEvent, cursor_for, cursor_sequence};
 
+pub(super) fn public_run<'a>(request: &MainRunFacts<'a>) -> &'a openengine_cluster_protocol::RunId {
+    request
+        .admitted
+        .public_run_id
+        .as_ref()
+        .unwrap_or(request.run_id)
+}
+
+pub(super) fn public_reference(request: &MainRunFacts<'_>, value: &str) -> String {
+    let Some(root) = request.admitted.public_run_id.as_ref() else {
+        return value.to_owned();
+    };
+    if value.starts_with("v2:") {
+        crate::native_v2_observability::lineage::run_position(
+            root,
+            request.run_id,
+            &openengine_cluster_protocol::Cursor::new(value),
+        )
+        .as_str()
+        .to_owned()
+    } else if value.starts_with("hook:") {
+        use sha2::{Digest, Sha256};
+        format!(
+            "hook:{:x}",
+            Sha256::digest(json!([root, request.run_id, value]).to_string().as_bytes())
+        )
+    } else {
+        value.to_owned()
+    }
+}
+
 const LOG_BUDGET: usize = 32 * 1024;
 
 #[cfg(test)]
@@ -17,6 +48,67 @@ pub(super) struct FrozenEvidence {
     pub(super) document: Value,
     pub(super) references: BTreeSet<String>,
     pub(super) impact: ImpactEvidence,
+}
+
+impl FrozenEvidence {
+    /// Combine already-authorized scopes using qualified positions, never worker-local counters.
+    pub(super) fn merge(&mut self, next: Self) {
+        self.references.extend(next.references);
+        for (node, episode) in next.impact.episodes {
+            let target = self.impact.episodes.entry(node).or_default();
+            target
+                .completion_references
+                .extend(episode.completion_references);
+            target.tool_references.extend(episode.tool_references);
+        }
+        self.impact.tools.extend(next.impact.tools);
+        for field in ["records", "executions", "tool_observations"] {
+            if let Some(values) = next.document[field].as_array() {
+                self.document[field]
+                    .as_array_mut()
+                    .expect("evidence array")
+                    .extend(values.iter().cloned());
+            }
+        }
+        self.document["impact_episodes"] = json!(self.impact.episodes);
+        let records = self.document["records"]
+            .as_array_mut()
+            .expect("evidence records");
+        let mut bytes: usize = records
+            .iter()
+            .map(|record| record["event"].as_str().map_or(0, str::len))
+            .sum();
+        let mut truncated = next.document["evidence_truncated"] == true;
+        while bytes > LOG_BUDGET {
+            let mut sizes = BTreeMap::<String, usize>::new();
+            for record in records.iter() {
+                *sizes.entry(record["execution"].to_string()).or_default() +=
+                    record["event"].as_str().map_or(0, str::len);
+            }
+            let Some((largest, _)) = sizes.into_iter().max_by_key(|(_, bytes)| *bytes) else {
+                break;
+            };
+            let largest: Value =
+                serde_json::from_str(&largest).expect("serialized execution identity");
+            let Some(index) = records
+                .iter()
+                .position(|record| record["execution"] == largest)
+            else {
+                break;
+            };
+            bytes -= records.remove(index)["event"].as_str().map_or(0, str::len);
+            truncated = true;
+        }
+        let executions = self.document["executions"]
+            .as_array_mut()
+            .expect("evidence executions");
+        if executions.len() > 128 {
+            executions.truncate(128);
+            truncated = true;
+        }
+        self.document["evidence_truncated"] =
+            json!(self.document["evidence_truncated"] == true || truncated);
+    }
 }
 
 #[derive(Default)]
@@ -33,6 +125,39 @@ struct ExecutionTail {
 }
 
 impl EvidenceTail {
+    fn push_public(
+        &mut self,
+        request: &MainRunFacts<'_>,
+        execution: crate::native_v2_contract::ExecutionId,
+        stored: StoredRunEvent,
+    ) -> Result<(), PostmortemError> {
+        let sequence = cursor_sequence(&stored.cursor).map_err(|_| PostmortemError::Storage)?;
+        let mut event =
+            serde_json::to_value(&stored.event).map_err(|_| PostmortemError::Storage)?;
+        if request.admitted.public_run_id.is_some() {
+            let reference = request
+                .snapshot
+                .executions
+                .get(&execution)
+                .map(|node| &node.reference)
+                .ok_or(PostmortemError::Storage)?;
+            let public_execution = reference
+                .public_execution()
+                .map_err(|_| PostmortemError::Storage)?;
+            match &stored.event {
+                RunEvent::NodeCompleted { .. } => {
+                    event["completion"]["reference"] = json!({
+                    "runId":public_run(request),"node":reference.node,"execution":public_execution})
+                }
+                RunEvent::SafeLog { .. } => event["execution"] = json!(public_execution),
+                _ => {}
+            }
+        }
+        let text = serde_json::to_string(&event).map_err(|_| PostmortemError::Storage)?;
+        self.push_text(execution, sequence, text)
+    }
+
+    #[cfg(test)]
     fn push(
         &mut self,
         execution: crate::native_v2_contract::ExecutionId,
@@ -40,6 +165,15 @@ impl EvidenceTail {
     ) -> Result<(), PostmortemError> {
         let sequence = cursor_sequence(&stored.cursor).map_err(|_| PostmortemError::Storage)?;
         let text = serde_json::to_string(&stored.event).map_err(|_| PostmortemError::Storage)?;
+        self.push_text(execution, sequence, text)
+    }
+
+    fn push_text(
+        &mut self,
+        execution: crate::native_v2_contract::ExecutionId,
+        sequence: u64,
+        text: String,
+    ) -> Result<(), PostmortemError> {
         self.truncated |= text.len() > 1024;
         let text = bounded_log_text(text, 1024);
         self.bytes += text.len();
@@ -152,7 +286,7 @@ fn append_page(
         }
         cursor = Some(stored.cursor.clone());
         if let Some(execution) = main_event(request, &stored.event) {
-            tail.push(execution, stored)?;
+            tail.push_public(request, execution, stored)?;
         }
     }
     Ok(cursor)
@@ -192,7 +326,7 @@ fn render(
     let records = tail.records();
     let mut references = records
         .iter()
-        .map(|(reference, _)| reference.clone())
+        .map(|(reference, _)| public_reference(request, reference))
         .collect::<BTreeSet<_>>();
     references.extend(impact.references());
     let executions = request
@@ -204,19 +338,19 @@ fn render(
         .take(128)
         .map(|node| {
             references.insert(format!("node:{}", node.reference.node.as_str()));
-            json!({"node":node.reference.node,"execution":node.reference.execution,
+            json!({"node":node.reference.node,"execution":node.reference.public_execution().ok(),
             "occurrence":node.occurrence,"attempt":node.attempt,"started_at":node.started_at,
             "state":bounded_json(&node.state,1024),"input":bounded_json(&node.input,512)})
         })
         .collect::<Vec<_>>();
     tail.truncated |= request.snapshot.executions.len() > 128;
     let document = json!({
-        "run_id":request.run_id, "title":request.admitted.title,
-        "primary_terminal":request.primary_terminal, "initial_input":bounded_json(&request.admitted.initial_input,4096),
+        "run_id":public_run(request), "title":request.admitted.title,
+        "primary_terminal":request.primary_terminal, "initial_input":bounded_json(request.admitted.original_input.as_ref().unwrap_or(&request.admitted.initial_input),4096),
         "authored_graph":request.admitted.graph, "authored_runtime":request.admitted.runtime,
-        "impact_episodes":impact.episodes,"tool_observations":impact.tools,
+        "impact_episodes":impact.episodes,"tool_observations":impact.tools.iter().map(|tool| {let mut value=json!(tool); value["reference"]=json!(public_reference(request,&format!("hook:{}",tool.seq))); value}).collect::<Vec<_>>(),
         "impact_policy":{"assessment":"specialist","provenance":"observed_main_run"},
-        "executions":executions, "records":records.into_iter().map(|(reference,text)|json!({"execution":execution_by_reference.get(&reference),"reference":reference,"event":text})).collect::<Vec<_>>(),
+        "executions":executions, "records":records.into_iter().map(|(reference,text)|json!({"execution":execution_by_reference.get(&reference).and_then(|execution|request.snapshot.executions.get(execution)).and_then(|node|node.reference.public_execution().ok()),"reference":public_reference(request,&reference),"event":text})).collect::<Vec<_>>(),
         "evidence_truncated":tail.truncated,
     });
     FrozenEvidence {

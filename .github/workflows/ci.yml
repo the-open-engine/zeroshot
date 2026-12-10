@@ -346,6 +346,61 @@ jobs:
           grep -q 'id="zeroshot.RunResult"' site/reference/python/results/index.html
           grep -q 'id="zeroshot.InvalidRequestError"' site/reference/python/errors/index.html
 
+  hosted-runs-conformance:
+    name: Hosted Runs v5 (${{ matrix.os }})
+    needs: classify
+    if: github.event_name != 'pull_request' && needs.classify.outputs.native == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      CARGO_BUILD_JOBS: 1
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
+        with:
+          node-version: 24
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        with:
+          toolchain: 1.97.0
+      - name: Build shared standalone and embedded viewer
+        run: |
+          npm --prefix ui ci --ignore-scripts
+          npm --prefix ui run build
+      - name: Prepare the repository-pinned checkpoint sidecar
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GOTOOLCHAIN: go1.27.1
+          GOFLAGS: -p=2
+        run: |
+          case "$RUNNER_OS/$RUNNER_ARCH" in
+            Linux/X64) target=x86_64-unknown-linux-musl; executable=restic ;;
+            macOS/ARM64) target=aarch64-apple-darwin; executable=restic ;;
+            macOS/X64) target=x86_64-apple-darwin; executable=restic ;;
+            Windows/X64) target=x86_64-pc-windows-msvc; executable=restic.exe ;;
+            *) exit 1 ;;
+          esac
+          scripts/distribution/build-restic.sh "$PWD/restic-output" "$target"
+          mkdir -p target/debug
+          cp "restic-output/$target/$executable" "target/debug/$executable"
+      - name: Run shared wire and native v5 regressions
+        run: python scripts/test-hosted-runs-v5.py
+      - name: Test repository viewer
+        if: runner.os == 'Linux'
+        working-directory: ui
+        run: node --import tsx --test --test-concurrency=1 src/*.test.ts
+
   target-image:
     name: Target image
     needs: classify
@@ -444,6 +499,7 @@ jobs:
         python-check,
         docs-check,
         target-image,
+        hosted-runs-conformance,
       ]
     runs-on: ubuntu-latest
     permissions:
@@ -468,6 +524,7 @@ jobs:
           DOCS_RESULT: ${{ needs.docs-check.result }}
           PYTHON_RESULT: ${{ needs.python-check.result }}
           IMAGE_RESULT: ${{ needs.target-image.result }}
+          HOSTED_CONFORMANCE_RESULT: ${{ needs.hosted-runs-conformance.result }}
         run: |
           set -euo pipefail
           [[ "$CLASSIFY_RESULT" == "success" ]] || {
@@ -507,6 +564,7 @@ jobs:
           require_result "$NPM_SELECTED" "$NPM_RESULT" npm-check true
           require_result "$DOCS_SELECTED" "$DOCS_RESULT" docs-check true
           require_result "$NATIVE_SELECTED" "$IMAGE_RESULT" target-image true
+          require_result "$NATIVE_SELECTED" "$HOSTED_CONFORMANCE_RESULT" hosted-runs-conformance true
           require_result "$PYTHON_SELECTED" "$PYTHON_RESULT" python-check true
 
       - name: Wait for Greptile review

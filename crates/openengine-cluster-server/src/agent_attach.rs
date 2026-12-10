@@ -92,6 +92,7 @@ where
         &self,
         params: AgentAttachParams,
     ) -> Result<(AgentAttachResult, AgentAttachEventStream, AgentAttachHandle), BackendError> {
+        self.require_initialized()?;
         self.backend()
             .agent_attach(self.context(), params, DEFAULT_SUBSCRIPTION_QUEUE_CAPACITY)
             .await

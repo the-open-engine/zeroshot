@@ -6,6 +6,9 @@ use openengine_cluster_testkit::assertions::{AssertError, AssertValue};
 
 fn params(from: Option<RunResumeFrom>) -> openengine_cluster_protocol::RunResumeParams {
     openengine_cluster_protocol::RunResumeParams {
+        if_revision: None,
+        public_answer: None,
+        answer_actor: None,
         discard_workspace_changes: None,
         runtime: None,
         git_credentials: None,
@@ -32,6 +35,7 @@ fn recovery(root: &TestDirectory, checkpoints: bool) -> LocalRecoveryDocument {
     let mut submission = contract_submission("checkpoint-compatibility");
     submission.runtime.workspace_checkpoints = checkpoints;
     LocalRecoveryDocument {
+        original_input: None,
         delivery_receipt: None,
         local_branch: None,
         invoking_workspace: None,
@@ -291,6 +295,8 @@ async fn dead_controller_resume_retains_acknowledged_receipts_without_importing_
         store.retain_delivery_state(&old).await.assert_value();
         let latest = delivery_checkpoint(json!({"owned":"resolved revision"}), 2);
         let reference = ExecutionRef {
+            origin_run_id: None,
+            public_run_id: None,
             run_id: run_id.clone(),
             node: NodeName::new("deliver").assert_value(),
             node_instance: NodeInstanceId::new(1).assert_value(),

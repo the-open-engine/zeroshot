@@ -17,13 +17,19 @@ async fn selected_file(
         &ConnectionContext::default(),
         InboxShowParams {
             run_id: root.clone(),
-            part_id: Some(part.clone()),
+            part_id: None,
             request_id: Some(id.clone()),
         },
     )
     .await
     .unwrap();
-    assert_eq!((&shown.run_id, &shown.part_id), (root, part));
+    assert_eq!(&shown.run_id, root);
+    assert!(
+        !serde_json::to_string(&shown)
+            .unwrap()
+            .contains(part.as_str())
+            || root == part
+    );
     assert_eq!(&shown.request.id, id);
     assert_eq!(
         shown.state,
@@ -77,7 +83,7 @@ async fn assert_history_redacted(
             assert!(prior.get("branch").is_none(), "{event}");
             id = &prior["execution"];
         }
-        assert!(ids.insert(id.as_str().unwrap().parse::<u64>().unwrap()));
+        assert!(ids.insert(id.as_str().unwrap().to_owned()));
     }
     assert!(
         !serde_json::to_string(&page.events)
@@ -157,7 +163,6 @@ async fn inherited_question_protects_its_producer_and_redacts_ordinary_history()
     requests::suspended(&controller, &producer).await;
     let entries = controller
         .inbox_list(InboxListParams {
-            include_request_ids: true,
             ..Default::default()
         })
         .await
@@ -166,7 +171,7 @@ async fn inherited_question_protects_its_producer_and_redacts_ordinary_history()
     let [first, second] = entries.as_slice() else {
         panic!("expected two mapped requests");
     };
-    let second = second.request_id.as_ref().unwrap();
+    let second = &second.request_id;
     let original = selected_file(&controller, &producer, &producer, second).await;
     assert_eq!(
         original.address.scope,
@@ -177,7 +182,7 @@ async fn inherited_question_protects_its_producer_and_redacts_ordinary_history()
     assert_history_redacted(&controller, &producer, "branch_parked").await;
     std::fs::remove_file(source).unwrap();
 
-    let mut answer = branches::answer(&producer, first.request_id.clone().unwrap());
+    let mut answer = branches::answer(&producer, first.request_id.clone());
     answer.successor_run_id = RunId::new(uuid::Uuid::now_v7().to_string());
     let child = controller.resume(answer).await.unwrap().current_part_id;
     assert_eq!(

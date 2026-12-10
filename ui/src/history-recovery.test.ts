@@ -225,7 +225,7 @@ for (const observation of ['complete', 'collecting', 'pending'] as const) {
       };
       fixture.source.retryDelay = (cause) =>
         cause instanceof ApiError && cause.code === 'history_pending' ? 1 : undefined;
-      fixture.source.forPart = (part) => ({
+      fixture.source.forDefinition = (part) => ({
         ...fixture.source,
         detail: async (id, signal) => ({
           ...(await detail(id, signal)),
@@ -294,7 +294,7 @@ for (const [firstPart, delayedDefinition] of [
     };
     fixture.source.retryDelay = (cause) =>
       cause instanceof ApiError && cause.code === 'history_pending' ? 1 : undefined;
-    fixture.source.forPart = (part) => ({
+    fixture.source.forDefinition = (part) => ({
       ...fixture.source,
       detail: async (id, signal) => {
         if (delayedDefinition) await pendingRetained;

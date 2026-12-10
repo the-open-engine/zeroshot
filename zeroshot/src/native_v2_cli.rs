@@ -1232,21 +1232,6 @@ pub trait NativeV2CliBackend: Send + Sync {
 }
 
 impl NativeV2CliError {
-    fn conflicting_part(&self) -> Option<&str> {
-        let Self::Remote {
-            code,
-            details: Some(details),
-            ..
-        } = self
-        else {
-            return None;
-        };
-        if !code.eq_ignore_ascii_case(openengine_cluster_protocol::RUN_CONFLICT) {
-            return None;
-        }
-        details.get("currentPartId")?.as_str()
-    }
-
     pub(crate) fn is_disconnected(&self) -> bool {
         matches!(self, Self::Disconnected | Self::TargetTransport { .. })
     }

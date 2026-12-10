@@ -17,6 +17,17 @@ mod connection;
 mod dispatch;
 mod subscription_stream;
 mod wire;
+#[cfg(test)]
+mod test_support {
+    pub async fn initialize<B: super::ClusterBackend>(dispatcher: &super::Dispatcher<B>) {
+        let response = dispatcher.dispatch_decoded(
+            openengine_cluster_protocol::RequestId::Integer(-1), "initialize",
+            serde_json::json!({"protocolVersion":openengine_cluster_protocol::PROTOCOL_VERSION}),
+        ).await;
+        let value: serde_json::Value = serde_json::from_str(&response).unwrap();
+        assert!(value.get("error").is_none(), "{response}");
+    }
+}
 pub(crate) use wire::{serialize_backend_error, serialize_error, serialize_success};
 
 // A node-sized answer plus the existing request budget for fresh credentials and JSON-RPC framing.
@@ -475,6 +486,7 @@ pub trait ClusterBackend: Send + Sync + 'static {
 }
 
 pub struct Dispatcher<B> {
+    initialized: Arc<std::sync::atomic::AtomicBool>,
     backend: Arc<B>,
     context: ConnectionContext,
 }
@@ -484,6 +496,7 @@ impl<B> Clone for Dispatcher<B> {
         Self {
             backend: Arc::clone(&self.backend),
             context: self.context.clone(),
+            initialized: Arc::clone(&self.initialized),
         }
     }
 }

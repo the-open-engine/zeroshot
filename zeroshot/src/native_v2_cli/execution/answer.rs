@@ -89,6 +89,34 @@ impl AnswerSubmission {
         {
             return execute_resume(self.command.clone(), context, signal, output).await;
         }
+        let selected = self
+            .command
+            .from
+            .as_ref()
+            .and_then(|from| from.request_id())
+            .cloned();
+        let detail = context
+            .backend
+            .inbox_show(
+                self.selector.target.as_deref(),
+                openengine_cluster_protocol::InboxShowParams {
+                    run_id: self.selector.run_id.clone(),
+                    part_id: None,
+                    request_id: selected.clone(),
+                },
+            )
+            .await?;
+        if selected.is_none() && detail.state == openengine_cluster_protocol::RequestState::Answered
+        {
+            return Err(NativeV2CliError::Usage(
+                "Select the original --request-id to retry an accepted answer".into(),
+            ));
+        }
+        if let Some(openengine_cluster_protocol::RunResumeFrom::Answer { request_id, .. }) =
+            &mut self.command.from
+        {
+            *request_id = Some(detail.request.id.clone());
+        }
         let targeted = self
             .command
             .from
@@ -98,13 +126,7 @@ impl AnswerSubmission {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
         let mut delay = Duration::from_millis(50);
         loop {
-            let result = match answer_part(context.backend, &self.selector, targeted).await {
-                Ok(part) => {
-                    self.command.run.part_id = Some(part);
-                    execute_resume(self.command.clone(), context, signal, output).await
-                }
-                Err(error) => Err(error),
-            };
+            let result = execute_resume(self.command.clone(), context, signal, output).await;
             let Err(error) = &result else { return result };
             if !targeted || !self.retryable(error) || tokio::time::Instant::now() + delay > deadline
             {
@@ -116,14 +138,10 @@ impl AnswerSubmission {
     }
 
     fn retryable(&self, error: &NativeV2CliError) -> bool {
-        if let Some(current) = error.conflicting_part() {
-            return self.selector.part_id.is_none()
-                && self
-                    .command
-                    .run
-                    .part_id
-                    .as_ref()
-                    .is_none_or(|part| part.as_str() != current);
+        if matches!(error, NativeV2CliError::Remote { details: Some(details), .. }
+            if details.get("reason").and_then(serde_json::Value::as_str) == Some("run_state_changed"))
+        {
+            return true;
         }
         matches!(error, NativeV2CliError::Remote { code, .. } if code == REQUEST_PREPARING)
             || needs_continuation(error)
@@ -188,91 +206,6 @@ fn explain_answer_file(
             message.push_str(&input_error);
         }
     }
-}
-
-async fn answer_part<B: NativeV2CliBackend>(
-    backend: &B,
-    run: &RunSelector,
-    targeted: bool,
-) -> Result<RunId, NativeV2CliError> {
-    backend.validate_request_ask(run.target.as_deref()).await?;
-    let status = answer_status(backend, run).await?;
-    if targeted
-        && matches!(
-            status.status,
-            CliRunStatus::Queued(_) | CliRunStatus::Target(RunStatus::Admitted {})
-        )
-        && status.workspace_recovery.resumed_from.is_some()
-    {
-        if status.controller.is_some() {
-            return Err(NativeV2CliError::Target(
-                "request continuation is unavailable".into(),
-            ));
-        }
-        return Err(NativeV2CliError::Remote {
-            code: REQUEST_PREPARING.into(),
-            message: "request continuation is preparing; retry this answer".into(),
-            details: None,
-        });
-    }
-    if targeted
-        && matches!(
-            status.status,
-            CliRunStatus::Target(
-                RunStatus::Running {
-                    graph_result: None,
-                    ..
-                } | RunStatus::Suspended { .. }
-            )
-        )
-    {
-        return Ok(status.part_id);
-    }
-    serial_request_part(status)
-}
-
-fn serial_request_part(
-    status: crate::native_v2_cli::CliRunStatusResult,
-) -> Result<RunId, NativeV2CliError> {
-    let CliRunStatus::Target(RunStatus::Suspended { suspension, .. }) = status.status else {
-        return Err(request_error("answer requires a suspended run"));
-    };
-    let openengine_cluster_protocol::RunSuspension::Request { .. } = &suspension else {
-        return Err(request_error(format!(
-            "answer requires a request; suspension reason is {}",
-            if suspension.due_at().is_some() {
-                "wait"
-            } else {
-                "command"
-            }
-        )));
-    };
-    Ok(status.part_id)
-}
-
-async fn answer_status<B: NativeV2CliBackend>(
-    backend: &B,
-    run: &RunSelector,
-) -> Result<crate::native_v2_cli::CliRunStatusResult, NativeV2CliError> {
-    let status = backend
-        .run_status(
-            run.target.as_deref(),
-            RunStatusParams {
-                part_id: run.part_id.clone(),
-                run_id: run.run_id.clone(),
-            },
-        )
-        .await?;
-    if status.part_id != status.current_part_id {
-        return Err(stale_part(&status.current_part_id));
-    }
-    if let Some(successor) = status.workspace_recovery.successor_run_id {
-        return Err(request_error(format!(
-            "run already has successor {}",
-            successor.as_str()
-        )));
-    }
-    Ok(status)
 }
 
 fn read_request_answer(

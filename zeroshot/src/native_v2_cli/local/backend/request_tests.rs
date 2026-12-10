@@ -18,6 +18,9 @@ fn suspension() -> RunSuspension {
 
 fn resume(from: Option<RunResumeFrom>) -> openengine_cluster_protocol::RunResumeParams {
     openengine_cluster_protocol::RunResumeParams {
+        if_revision: None,
+        public_answer: None,
+        answer_actor: None,
         discard_workspace_changes: None,
         runtime: None,
         part_id: RunId::new("0199f33f-3b44-7d21-9000-000000000001"),
@@ -157,6 +160,8 @@ async fn suspended_run_with_output(
     let run = resume(None).run_id;
     let ledger = create_contract_run(backend, &run, &submission).await;
     let reference = ExecutionRef {
+        origin_run_id: None,
+        public_run_id: None,
         run_id: run.clone(),
         node: node.clone(),
         node_instance: NodeInstanceId::new(1).assert_value(),
@@ -204,6 +209,7 @@ async fn suspended_run_with_output(
         .await
         .assert_value();
     let recovery = LocalRecoveryDocument {
+        original_input: None,
         submission,
         workspace: backend.current_directory.clone(),
         delivery_receipt: None,
@@ -416,16 +422,11 @@ pub(in crate::native_v2_cli::local) async fn assert_local_inbox_reads_do_not_con
             .inbox_list(None, InboxListParams::default())
             .await
             .assert_value();
-        assert_eq!(page.requests.len(), 1);
-        assert_eq!(page.requests[0].run_id, run);
-        assert_eq!(
-            page.requests[0].state,
-            if expired {
-                RequestState::Expired
-            } else {
-                RequestState::Pending
-            }
-        );
+        assert_eq!(page.requests.len(), usize::from(!expired));
+        if !expired {
+            assert_eq!(page.requests[0].run_id, run);
+            assert_eq!(page.requests[0].state, RequestState::Pending);
+        }
         assert!(page.next_after.is_none());
         let show = backend
             .inbox_show(
@@ -434,7 +435,14 @@ pub(in crate::native_v2_cli::local) async fn assert_local_inbox_reads_do_not_con
             )
             .await
             .assert_value();
-        assert_eq!(show.state, page.requests[0].state);
+        assert_eq!(
+            show.state,
+            if expired {
+                RequestState::Expired
+            } else {
+                RequestState::Pending
+            }
+        );
         assert!(show.successor_run_id.is_none());
         for limit in [0, 101] {
             assert!(matches!(
@@ -442,7 +450,6 @@ pub(in crate::native_v2_cli::local) async fn assert_local_inbox_reads_do_not_con
                     .inbox_list(
                         None,
                         InboxListParams {
-                            include_request_ids: true,
                             after: None,
                             limit: Some(limit)
                         }
@@ -456,7 +463,6 @@ pub(in crate::native_v2_cli::local) async fn assert_local_inbox_reads_do_not_con
                 .inbox_list(
                     None,
                     InboxListParams {
-                        include_request_ids: true,
                         after: Some(run.clone()),
                         limit: Some(1)
                     }
@@ -577,7 +583,28 @@ async fn file_answer_claims_freeze_replays_and_release_only_before_admission() {
                 .assert_value()
                 .is_none()
         );
-        assert_eq!(replay, resolution);
+        // File preparation is provisional. Only the winning ledger append fixes acceptance
+        // time; a repeated preparation must preserve the selected value and frozen bytes.
+        match (&replay, &resolution) {
+            (
+                Some(RequestResolution::Answer {
+                    answer: left,
+                    accepted: Some(a),
+                    ..
+                }),
+                Some(RequestResolution::Answer {
+                    answer: right,
+                    accepted: Some(b),
+                    ..
+                }),
+            ) => {
+                assert_eq!(left, right);
+                assert_eq!(a.answer, b.answer);
+                assert_eq!(a.answered_by, b.answered_by);
+                assert_eq!(a.subject, b.subject);
+            }
+            _ => panic!("prepared answer missing receipt"),
+        }
         let files =
             crate::native_v2_cli::files::workspace_files(&backend.state_root).assert_value();
         assert_eq!(
@@ -640,6 +667,7 @@ async fn file_answer_validation_rolls_back_its_own_pin_without_dispatching() {
     std::fs::write(&original, "keep original").assert_value();
     // Exercise the adapter's final validation after it has acquired a file claim.
     let mut resolution = Some(RequestResolution::Answer {
+        accepted: None,
         request_id: None,
         answer: RequestAnswer {
             signals: Default::default(),
@@ -740,6 +768,7 @@ async fn file_answer_refusals_preserve_history_and_create_no_successor() {
             unreachable!()
         };
         let mut resolution = Some(RequestResolution::Answer {
+            accepted: None,
             request_id: None,
             answer: RequestAnswer { signals, output },
         });
@@ -754,10 +783,19 @@ async fn file_answer_refusals_preserve_history_and_create_no_successor() {
             _ => "$.output:",
         };
         assert!(error.contains(expected), "{state}: {error}");
-        backend
-            .release_answer_uploads(&params.run_id, None, &json!({}))
-            .await
-            .assert_value();
+        let cleanup = backend
+            .release_selected_answer_uploads(
+                &RunSelector {
+                    target: None,
+                    run_id: params.run_id.clone(),
+                    part_id: None,
+                    controller: Default::default(),
+                },
+                None,
+                &json!({}),
+            )
+            .await;
+        assert_eq!(cleanup.is_ok(), state == "upload-unavailable");
         assert_eq!(ledger.get(&params.run_id).await.assert_value(), before);
         assert!(
             !backend

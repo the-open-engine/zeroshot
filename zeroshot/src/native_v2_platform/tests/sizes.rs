@@ -75,10 +75,11 @@ async fn oversized_submissions_preserve_the_ledger_refusal_before_allocation() {
         let input_bytes = serde_json::to_vec(&request.submission.initial_input)
             .assert_value()
             .len();
-        let admitted = NativeV2Admission
+        let mut admitted = NativeV2Admission
             .admit(request.submission.clone())
             .await
             .assert_value();
+        admitted.public_run_id = Some(request.run_id.clone());
         let submission_bytes = serde_json::to_vec(&admitted).assert_value().len();
         let error = submit_test_request(&harness.controller, request)
             .await

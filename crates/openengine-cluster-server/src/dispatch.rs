@@ -27,6 +27,7 @@ where
     #[must_use]
     pub fn new(backend: B, context: ConnectionContext) -> Self {
         Self {
+            initialized: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             backend: Arc::new(backend),
             context,
         }
@@ -34,7 +35,11 @@ where
 
     #[must_use]
     pub fn from_shared(backend: Arc<B>, context: ConnectionContext) -> Self {
-        Self { backend, context }
+        Self {
+            backend,
+            context,
+            initialized: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        }
     }
 
     pub(crate) fn backend(&self) -> &Arc<B> {
@@ -67,7 +72,24 @@ where
         if !params.is_object() {
             return serialize_error(Some(id), INVALID_PARAMS, "Invalid params", None);
         }
+        if descriptor.name != "initialize" {
+            if let Err(error) = self.require_initialized() {
+                return serialize_backend_error(id, error);
+            }
+        }
         self.route(descriptor, id, params).await
+    }
+
+    pub(crate) fn require_initialized(&self) -> Result<(), BackendError> {
+        if self.initialized.load(std::sync::atomic::Ordering::Acquire) {
+            Ok(())
+        } else {
+            Err(BackendError::application(
+                UNSUPPORTED_PROTOCOL_VERSION,
+                "Upgrade and initialize with openengine.cluster/v5 before using this connection",
+                None,
+            ))
+        }
     }
 
     async fn route(&self, descriptor: &MethodDescriptor, id: RequestId, params: Value) -> String {
@@ -170,6 +192,8 @@ where
     }
 
     async fn dispatch_initialize(&self, id: RequestId, params: Value) -> String {
+        self.initialized
+            .store(false, std::sync::atomic::Ordering::Release);
         let params = match serde_json::from_value::<InitializeParams>(params) {
             Ok(params) => params,
             Err(_) => {
@@ -193,7 +217,11 @@ where
 
         match self.backend.initialize(&self.context, params).await {
             Ok(result) => match result.validate_protocol_version() {
-                Ok(()) => serialize_success(id, result),
+                Ok(()) => {
+                    self.initialized
+                        .store(true, std::sync::atomic::Ordering::Release);
+                    serialize_success(id, result)
+                }
                 Err(error) => serialize_backend_error(
                     id,
                     BackendError::new(INTERNAL_ERROR_CODE, error.to_string()),

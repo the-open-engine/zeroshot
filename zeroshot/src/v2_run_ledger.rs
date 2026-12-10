@@ -52,7 +52,7 @@ pub const MAX_SAFE_LOG_BYTES: usize = 16 * 1024;
 pub const MAX_REPLAY_EVENTS: usize = 256;
 // A parked prerequisite can contain both the node's original input and its published request.
 pub const MAX_REPLAY_BYTES: usize =
-    openengine_cluster_protocol::MAX_REQUEST_RESPONSE_BYTES + MAX_EVENT_BYTES + 8192;
+    openengine_cluster_protocol::MAX_REQUEST_DECLARATION_BYTES + 1024 + MAX_EVENT_BYTES + 8192;
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -121,6 +121,10 @@ pub struct PendingRequest {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunSnapshot {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub answer_subjects: BTreeMap<openengine_cluster_protocol::VectorId, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_run_id: Option<RunId>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub branches: BTreeMap<ExecutionId, Box<crate::full_v1_reducer::BranchCheckpoint>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -214,6 +218,7 @@ impl RunSnapshot {
             admitted.source.clone(),
             size,
         );
+        snapshot.public_run_id = admitted.public_run_id.clone();
         snapshot.workspace = admitted.workspace.clone();
         snapshot.context_sources = admitted.context_sources.clone();
         Ok(snapshot)
@@ -228,6 +233,7 @@ impl RunSnapshot {
             self.source.clone(),
             self.size.clone(),
         );
+        snapshot.public_run_id = self.public_run_id.clone();
         snapshot.workspace = self.workspace.clone();
         snapshot.context_sources = self.context_sources.clone();
         snapshot
@@ -240,6 +246,8 @@ impl RunSnapshot {
         size: RunSize,
     ) -> Self {
         Self {
+            answer_subjects: BTreeMap::new(),
+            public_run_id: None,
             run_id,
             title,
             source,
@@ -366,6 +374,11 @@ pub enum NodeState {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, tag = "kind", rename_all = "snake_case")]
 pub enum RunEvent {
+    /// Private winner correlation, committed in the same transaction as the public answer.
+    AnswerActorRecorded {
+        request_id: openengine_cluster_protocol::VectorId,
+        subject: String,
+    },
     BranchParked {
         execution: ExecutionId,
         checkpoint: Box<crate::full_v1_reducer::BranchCheckpoint>,
@@ -436,6 +449,7 @@ pub enum RunEvent {
         suspension: openengine_cluster_protocol::RunSuspension,
     },
     Vector {
+        #[serde(with = "storage_vector")]
         vector: openengine_cluster_protocol::RunVector,
     },
     ForceStopRequested,
@@ -743,3 +757,5 @@ pub(crate) fn vector_event(
 pub mod vectors;
 
 pub mod inbox;
+
+mod storage_vector;

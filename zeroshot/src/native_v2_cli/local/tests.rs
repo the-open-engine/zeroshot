@@ -37,6 +37,9 @@ fn contract_backend(root: &Path) -> LocalCliBackend {
 
 pub(super) fn resume_params(original: &RunId, successor: &RunId) -> RunResumeParams {
     RunResumeParams {
+        if_revision: None,
+        public_answer: None,
+        answer_actor: None,
         discard_workspace_changes: None,
         runtime: None,
         git_credentials: None,
@@ -79,6 +82,7 @@ fn recovery_document(
     resumed_from: Option<RunId>,
 ) -> LocalRecoveryDocument {
     LocalRecoveryDocument {
+        original_input: None,
         delivery_receipt: None,
         local_branch: None,
         invoking_workspace: None,
@@ -164,6 +168,7 @@ pub(super) fn prepared_local_run(
     workspace: PathBuf,
 ) -> PreparedLocalRun {
     PreparedLocalRun {
+        original_input: None,
         local_branch: None,
         invoking_workspace: None,
         request_digest: None,
@@ -710,6 +715,7 @@ fn local_recovery_lineage_is_bounded_and_honors_root_delivery() {
         backend.create_run_storage(run_id).assert_value();
     }
     let direct = LocalRecoveryDocument {
+        original_input: None,
         delivery_receipt: None,
         local_branch: None,
         invoking_workspace: None,

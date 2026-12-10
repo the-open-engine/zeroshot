@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from conftest import read_invocations
 
-from zeroshot import Client, DirectTarget, HostedTarget, InvalidRequestError, LocalTarget
+from zeroshot import Client, DirectTarget, HostedTarget, LocalTarget
 
 
 @pytest.mark.parametrize("absolute", [True, False])
@@ -46,7 +46,7 @@ def test_resume_uses_native_selection_without_inspecting_status(
         }[target_kind]
         async with Client(target=target) as client:
             resumed = await client.get_run("original").resume()
-            assert resumed.id == "original" and resumed.current_part_id == "successor"
+            assert resumed.id == "original"
 
     asyncio.run(scenario())
     calls = [entry["args"] for entry in read_invocations(fake_native)]
@@ -68,13 +68,6 @@ def test_request_id_selects_the_same_question_for_inspection_and_answer(
             assert request_id == "question-2"
             await run.request(request_id=request_id)
             monkeypatch.setenv("FAKE_HEAD_PART", "successor")
-            pinned = client.get_run("original", part_id="original")
-            with pytest.raises(InvalidRequestError, match="no longer current"):
-                await pinned.answer({"signals": {}, "output": {}}, request_id=request_id)
-            with pytest.raises(InvalidRequestError, match="no longer current"):
-                await run.answer(
-                    {"signals": {}, "output": {}}, request_id=request_id, part_id="original"
-                )
             await run.answer(
                 {"signals": {"decision": "approved"}, "output": {}}, request_id=request_id
             )
@@ -99,7 +92,6 @@ def test_named_recovery_carries_observed_guard_separately_from_explicit_pins(
                 restart=True,
                 discard_workspace_changes=True,
                 operation_key="restart",
-                part_id="original",
             )
             with pytest.raises(ValueError, match="conflict"):
                 await run.resume(restart=True, from_checkpoint="C1")
@@ -109,37 +101,32 @@ def test_named_recovery_carries_observed_guard_separately_from_explicit_pins(
     resumes = [args for args in calls if args[0] == "resume"]
     assert len(resumes) == 3
     assert "--part" not in resumes[0] and "--part" not in resumes[1]
-    for args in resumes[:2]:
-        assert args[args.index("--api-observed-part") + 1] == "original"
-    assert "--api-observed-part" not in resumes[2]
+    assert all("--api-observed-part" not in args and "--part" not in args for args in resumes)
     assert resumes[0][-2:] == ["--operation-key", "replay"]
     assert resumes[1][-4:] == ["--from-checkpoint", "C1", "--operation-key", "rewind"]
     assert "--restart" in resumes[2]
     assert "--discard-workspace-changes" in resumes[2]
-    assert resumes[2][resumes[2].index("--part") + 1] == "original"
 
 
-@pytest.mark.parametrize(
-    "target", [HostedTarget("platform"), HostedTarget("vm")], ids=["hosted-v1", "named-direct"]
-)
-def test_named_serial_answer_preserves_observed_question_guard(
-    target: HostedTarget, fake_native: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("target", [HostedTarget("platform"), HostedTarget("vm")])
+def test_named_answers_require_the_displayed_request_identity(
+    target: HostedTarget, fake_native: Path
 ) -> None:
     async def exercise() -> None:
         async with Client(target=target) as client:
             run = client.get_run("original")
-            await run.request()
-            monkeypatch.setenv("FAKE_HEAD_PART", "question-two")
-            with pytest.raises(InvalidRequestError, match="no longer current"):
-                await run.answer({"signals": {"decision": "approved"}, "output": {}})
-            # Only an addressed question can follow its owner across a handoff.
-            await run.answer(
-                {"signals": {"decision": "approved"}, "output": {}}, request_id="question-one"
+            question = await run.request()
+            with pytest.raises(TypeError):
+                await run.answer({"signals": {}, "output": {}})  # type: ignore[call-arg]
+            assert (
+                await run.answer({"signals": {}, "output": {}}, request_id=question.request.id)
+                is run
             )
 
     asyncio.run(exercise())
     answers = [
         entry["args"] for entry in read_invocations(fake_native) if entry["args"][0] == "answer"
     ]
-    assert answers[0][answers[0].index("--part") + 1] == "original"
-    assert "--part" not in answers[1]
+    assert len(answers) == 1
+    assert answers[0][answers[0].index("--request-id") + 1] == "question"
+    assert "--part" not in answers[0] and "--api-observed-part" not in answers[0]

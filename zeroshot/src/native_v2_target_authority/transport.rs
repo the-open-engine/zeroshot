@@ -230,6 +230,19 @@ impl NativeV2TargetServer {
             Ok(head) => head,
             Err(error) => return write_request_error(&mut stream, error).await,
         };
+        if head.path == "/native-v2/run" {
+            let mut headers = vec![0; head.encoded_len];
+            tokio::io::AsyncReadExt::read_exact(&mut stream, &mut headers).await?;
+            return write_http_response(
+                &mut stream,
+                HttpResponse::problem(
+                    426,
+                    "protocol.upgrade_required",
+                    "Upgrade the Zeroshot client: hosted runs v5 is required",
+                ),
+            )
+            .await;
+        }
         #[cfg(feature = "ui")]
         if head.is_ui_route() {
             if let Some(ui) = &self.ui {
@@ -594,7 +607,7 @@ impl NativeV2TargetServer {
             .as_ref()
             .and_then(crate::profile_ui::UiService::run_history_discovery)
         {
-            document = document.with_run_history(capability);
+            let _private_history = capability;
             document.extensions.run_history_timeline = self
                 .ui
                 .as_ref()
@@ -899,10 +912,7 @@ impl ClusterBackend for TargetOecpBackend {
         {
             return Err(workspace_checkpoints_unavailable());
         }
-        if ![&params.run_id, &params.part_id, &params.successor_run_id]
-            .into_iter()
-            .all(is_canonical_uuid_v7)
-        {
+        if !is_canonical_uuid_v7(&params.run_id) {
             return Err(workspace_recovery_invalid_run_id());
         }
         if let Some(runtime) = &mut params.runtime {

@@ -60,6 +60,7 @@ pub async fn execute(
                 .map_err(|error| authority.redact_error(error).into_cli(&target))?
         }
         (None, Some((store, identity, _))) => {
+            bind_local_publication_run(&store, &command.request).await?;
             let access = FileAccess {
                 target: "local",
                 identity: &identity,
@@ -77,6 +78,31 @@ pub async fn execute(
         }
     };
     write_reply(reply, command.transfer, download_receipt, output)
+}
+
+async fn bind_local_publication_run(
+    store: &impl TargetFileHost,
+    request: &FileRequest,
+) -> Result<(), NativeV2CliError> {
+    if let Some(run) = zeroshot_engine::native_v2_files::publication::request_run(request) {
+        if !store.public_run_is_bound(run)? {
+            let owners = async {
+                let backend = zeroshot_engine::native_v2_cli::local::LocalCliBackend::production()?;
+                backend.public_file_owners(run).await
+            }
+            .await;
+            match owners {
+                Ok(owners) => store.bind_public_run(run, &owners)?,
+                // New publication receipts remain usable after independent history retirement.
+                Err(error) => {
+                    if !store.has_public_run(run)? {
+                        return Err(error);
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 async fn local_cleanup(

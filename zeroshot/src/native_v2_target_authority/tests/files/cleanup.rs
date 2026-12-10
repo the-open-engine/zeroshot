@@ -73,6 +73,7 @@ fn capture(
             },
             root,
             &FilePublication {
+                public_run_id: Some(owner.run_id().clone()),
                 owner,
                 paths: [("report".parse().unwrap(), "report".to_owned())]
                     .into_iter()
@@ -248,4 +249,181 @@ async fn cleanup_http_freezes_selection_before_pending_request_publication() {
         );
         task.abort();
     }
+}
+
+#[tokio::test]
+async fn file_transport_binds_legacy_attachments_beside_v5_publications() {
+    let temp = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+    std::fs::create_dir(temp.path().join("report")).unwrap();
+    let ledger = Arc::new(FakeRunLedger::new());
+    let root = super::super::requests::seed(&ledger, 9, false).await;
+    let controller = Arc::new(
+        NativeV2PlatformController::new(ledger, Arc::new(NoAllocation))
+            .await
+            .unwrap(),
+    );
+    let store = Arc::new(
+        DiskFileStore::open(
+            temp.path().join("files"),
+            "selected".to_owned(),
+            Arc::new(SingleAccountFiles {
+                principal: "test-user".to_owned(),
+                tenant: "test-target".to_owned(),
+            }),
+        )
+        .unwrap(),
+    );
+    let identity = identity();
+    let access = FileAccess {
+        target: "selected",
+        identity: &identity,
+    };
+    let (_, signal) = tokio::sync::watch::channel(false);
+    let mut receipts = Vec::new();
+    for (owner, public, bytes) in [
+        (
+            FilePublicationOwner::Request {
+                run_id: root.clone(),
+                request: IdempotencyKey::new("question-9").unwrap(),
+            },
+            None,
+            "legacy",
+        ),
+        (
+            FilePublicationOwner::Final {
+                run_id: root.clone(),
+            },
+            Some(root.clone()),
+            "v5",
+        ),
+    ] {
+        std::fs::write(temp.path().join("report/proof"), bytes).unwrap();
+        let files = store
+            .capture_publication(
+                &access,
+                temp.path(),
+                &FilePublication {
+                    owner,
+                    public_run_id: public,
+                    paths: [("report".parse().unwrap(), "report".to_owned())]
+                        .into_iter()
+                        .collect(),
+                    inputs: Vec::new(),
+                    now: UnixTimestampMillis::new(1).unwrap(),
+                    cancellation: crate::execution::driver::DriverCancellation::new(signal.clone()),
+                    preflight: Arc::new(|_| Ok(())),
+                },
+            )
+            .unwrap();
+        let openengine_cluster_protocol::PublishedFile::Managed { address, .. } =
+            files.values().next().unwrap()
+        else {
+            panic!("managed")
+        };
+        receipts.push(address.clone());
+    }
+    assert!(!store.public_run_is_bound(&root).unwrap());
+    let target = Arc::new(NativeV2TargetAuthority::new(Arc::new(CleanupFactory(
+        controller,
+    ))));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let mount = TargetFilesMount {
+        target: "selected".to_owned(),
+        host: store.clone(),
+        transfers: temp.path().join("transfers"),
+    };
+    let server = NativeV2TargetServer::new_direct(
+        target,
+        identity.clone(),
+        format!("ws://{address}/native-v2/oecp"),
+    )
+    .unwrap()
+    .with_files(mount)
+    .unwrap();
+    let task = tokio::spawn(Arc::new(server).serve(listener));
+    let request = FileRequest::List {
+        scope: FileScope::Run {
+            run_id: root.clone(),
+        },
+        path: FilePath::new("").unwrap(),
+    };
+    let response = list_publications_http(address, &request).await;
+    assert_eq!(response["paths"].as_array().unwrap().len(), 2, "{response}");
+    assert!(store.public_run_is_bound(&root).unwrap());
+    let canonical = crate::native_v2_files::publication::canonical_address(&root, &receipts[0]);
+    let listed = store
+        .list(
+            &access,
+            FileScope::Run {
+                run_id: root.clone(),
+            },
+            &FilePath::new("").unwrap(),
+        )
+        .unwrap();
+    assert_eq!(listed.len(), 2);
+    assert!(listed.contains(&canonical) && listed.contains(&receipts[1]));
+    assert!(
+        store
+            .list_members(
+                &access,
+                &openengine_cluster_protocol::FileSelection {
+                    address: canonical,
+                    member: FilePath::new("proof").unwrap()
+                }
+            )
+            .is_ok()
+    );
+
+    // A newly captured v5 publication has its own authority after the run ledger retires.
+    let retired = RunId::new("retired-public-run");
+    capture(
+        &store,
+        temp.path(),
+        FilePublicationOwner::Final {
+            run_id: retired.clone(),
+        },
+    );
+    let response = list_publications_http(
+        address,
+        &FileRequest::List {
+            scope: FileScope::Run {
+                run_id: retired.clone(),
+            },
+            path: FilePath::new("").unwrap(),
+        },
+    )
+    .await;
+    assert_eq!(response["paths"].as_array().unwrap().len(), 1, "{response}");
+    assert!(!store.public_run_is_bound(&retired).unwrap());
+    assert_eq!(
+        store
+            .list(
+                &access,
+                FileScope::Run { run_id: retired },
+                &FilePath::new("").unwrap()
+            )
+            .unwrap()
+            .len(),
+        1
+    );
+    task.abort();
+}
+
+async fn list_publications_http(address: std::net::SocketAddr, request: &FileRequest) -> Value {
+    let metadata = serde_json::to_vec(request).unwrap();
+    let mut body = (metadata.len() as u32).to_be_bytes().to_vec();
+    body.extend(metadata);
+    let response = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap()
+        .post(format!("http://{address}/native-v2/files"))
+        .header("Content-Type", TARGET_FILES_MEDIA_TYPE)
+        .body(body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::OK);
+    response.json().await.unwrap()
 }

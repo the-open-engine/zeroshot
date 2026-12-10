@@ -124,12 +124,13 @@ fn unreadable_history_allows_new_runs_and_resume_without_changing_inspection() {
     success(&resumed);
     let receipt: Value = serde_json::from_slice(&resumed.stdout).unwrap();
     assert_eq!(receipt["runId"], failed_id);
-    let successor = receipt["currentPartId"].as_str().unwrap();
-    assert_ne!(successor, failed_id);
+    let successor = receipt["runId"].as_str().unwrap();
+    assert_eq!(successor, failed_id);
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let status = fixture.json(&["status", &failed_id]);
-        assert_eq!(status["partId"], successor);
+        assert!(status.get("partId").is_none());
+        assert_eq!(status["runId"], successor);
         if status["status"]["phase"] == "finished" {
             assert_eq!(status["status"]["terminalResult"]["status"], "succeeded");
             break;

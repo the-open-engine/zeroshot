@@ -155,6 +155,9 @@ fn resume(
     connections: openengine_cluster_protocol::RunConnectionValues,
 ) -> RunResumeParams {
     RunResumeParams {
+        if_revision: None,
+        public_answer: None,
+        answer_actor: None,
         discard_workspace_changes: None,
         runtime: None,
         part_id: run_id(),
@@ -281,8 +284,16 @@ async fn resume_runtime_rpc_query_and_successor_share_contained_policy_and_provi
         let resumed = client.run_resume(params).await;
         assert!(resumed.is_ok(), "{resumed:?}");
         resumed.assert_value();
+        let successor_id = ledger
+            .list()
+            .await
+            .assert_value()
+            .into_iter()
+            .find(|stored| stored.run_id != run_id())
+            .assert_value()
+            .run_id;
         let successor = ledger
-            .get(&other_run_id())
+            .get(&successor_id)
             .await
             .assert_value()
             .assert_value();
@@ -353,7 +364,10 @@ async fn direct_target_resume_names_a_missing_declared_connection() {
         ))
         .await
         .assert_value();
-    assert_eq!(resumed.resumed_from, run_id());
+    assert_eq!(
+        serde_json::to_value(resumed).assert_value(),
+        json!({"runId":run_id()})
+    );
     task.abort();
 }
 
@@ -412,7 +426,7 @@ async fn direct_target_keeps_authoritative_deadline_refusal_without_a_successor(
         .run_status(RunStatusParams::new(run_id()))
         .await
         .assert_value();
-    assert_eq!(status.current_part_id, run_id());
+    assert_eq!(status.run_id, run_id());
     assert!(matches!(
         status.status,
         openengine_cluster_protocol::RunStatus::Suspended { .. }

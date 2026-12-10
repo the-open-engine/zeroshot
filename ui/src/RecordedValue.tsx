@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { humanize } from './run-history';
 import { Prose } from './Prose';
+import { ExactInteger } from './lossless-json';
 import {
   decodeRecordedValue,
   isRecordedObject,
@@ -36,7 +37,7 @@ function Value({ value: rawValue, ancestors, depth }: ValueProps) {
     ) : (
       <code className="recorded-scalar recorded-empty">&quot;&quot;</code>
     );
-  if (typeof value === 'boolean' || typeof value === 'number')
+  if (typeof value === 'boolean' || typeof value === 'number' || value instanceof ExactInteger)
     return <code className="recorded-scalar">{Object.is(value, -0) ? '-0' : String(value)}</code>;
   if (!Array.isArray(value) && !isRecordedObject(value))
     return <span className="recorded-limit">Unsupported value</span>;

@@ -25,6 +25,10 @@ export function invalidRuntimeFailure(): ApiError {
 }
 
 export function validateFailureContext(context: unknown, head: unknown) {
+  if (typeof head === 'string' && head.startsWith('r5.')) {
+    if (context != null && !validFailureContext(context)) throw invalidRuntimeFailure();
+    return;
+  }
   if (context == null) return;
   if (!validFailureContext(context)) throw invalidRuntimeFailure();
   for (const diagnostic of [
@@ -43,6 +47,17 @@ export function validateFailureContext(context: unknown, head: unknown) {
 export function readRuntimeFailure(value: unknown, head: unknown): RuntimeFailure | undefined {
   if (value === undefined) return undefined;
   const failure = value as Partial<RuntimeFailure> | null;
+  if (typeof head === 'string' && head.startsWith('r5.')) {
+    if (
+      !failure ||
+      !['runtime_failed', 'runtime_lost'].includes(failure.reason ?? '') ||
+      typeof failure.atCursor !== 'string' ||
+      !/^r5\.[0-9]+\.[a-f0-9]{64}$/.test(failure.atCursor)
+    )
+      throw invalidRuntimeFailure();
+    validateFailureContext(failure.context, head);
+    return failure as RuntimeFailure;
+  }
   try {
     if (
       (failure?.reason !== 'runtime_failed' && failure?.reason !== 'runtime_lost') ||
