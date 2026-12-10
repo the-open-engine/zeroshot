@@ -51,7 +51,7 @@ use crate::v2_run_ledger::{
 mod tests;
 
 mod contracts;
-pub(crate) use contracts::RunAdmissionOrigin;
+pub use contracts::RunAdmissionOrigin;
 pub(crate) mod hook_output;
 mod preparation;
 mod publication_recovery;
@@ -410,8 +410,11 @@ impl NativeV2PlatformController {
         .await
     }
 
-    /// Host-resolved profiles retain their selector request identity across catalog edits.
-    pub(crate) async fn submit_hosted_with_exact_environment(
+    /// Trusted hosted admission with the original public identity and author-facing input.
+    /// The host must authenticate the origin independently of public submission JSON. The
+    /// request's run ID remains the private task/file owner; keyed retries retain their first
+    /// admission. Host-resolved profiles may supply their frozen selector digest.
+    pub async fn submit_hosted_with_exact_environment(
         &self,
         request: (RunSubmitParams, Option<Sha256Digest>, RunAdmissionOrigin),
         environment: RunEnvironment,

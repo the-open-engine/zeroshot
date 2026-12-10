@@ -1,7 +1,9 @@
 use super::*;
 
 /// Host-proven public admission facts, separate from a private worker's runtime input.
-pub(crate) struct RunAdmissionOrigin {
+/// Only the authenticating host may construct these facts; never populate them from public
+/// submission fields. `run_id` does not replace the private task or its file ownership.
+pub struct RunAdmissionOrigin {
     pub run_id: RunId,
     pub original_input: Option<serde_json::Value>,
 }

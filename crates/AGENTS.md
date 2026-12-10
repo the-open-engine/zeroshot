@@ -25,3 +25,5 @@ Follow the [workspace Rust conventions](../zeroshot/AGENTS.md#rust-changes) for 
 Hosted Runs v5 uses OECP and hosted-runs v5 with discovery envelope v6: the former v5
 discovery admitted v4 HTTP writes before negotiation. Keep version-specific write routes and reject
 obsolete URLs before side effects. Preserve storage readers independently of strict public DTOs.
+Keep established connection admission usable during compatible reinitialization; failed or
+incompatible negotiation revokes it. Cover independent typed clients sharing a transport.

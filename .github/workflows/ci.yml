@@ -396,6 +396,10 @@ jobs:
           cp "restic-output/$target/$executable" "target/debug/$executable"
       - name: Run shared wire and native v5 regressions
         run: python scripts/test-hosted-runs-v5.py
+      - name: Test SDK stream frame boundaries
+        run: |
+          python -m pip install --disable-pip-version-check -e './sdks/python[dev]'
+          python -m pytest sdks/python/tests/test_process.py sdks/python/tests/test_client.py -k "stream_frame or oversized_request_stream or large_request_suspensions"
       - name: Test repository viewer
         if: runner.os == 'Linux'
         working-directory: ui

@@ -4,6 +4,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { PersonRequestView } from './PersonRequestView';
 import { RecordedValue } from './RecordedValue';
+import { RECORDED_TEXT_PAGE_SIZE } from './recorded-value';
 import { readV5Detail, readV5Page, appendV5History } from './history-v5';
 import { parseLosslessJson, ExactInteger } from './lossless-json';
 import { position, v5Detail, v5Page, v5Event } from './v5-test-support';
@@ -187,7 +188,9 @@ test('a full-size declaration and accepted answer render together with the bound
   assert.ok(Buffer.byteLength(JSON.stringify(output)) < 1024 * 1024);
   assert.equal(Buffer.byteLength(displayName), 128);
   assert.ok(html.includes(text));
-  assert.ok(html.includes(output.feedback));
+  assert.ok(html.includes(output.feedback.slice(0, RECORDED_TEXT_PAGE_SIZE)));
+  assert.ok(!html.includes(output.feedback));
+  assert.ok(html.includes('aria-label="Next characters"'));
   assert.ok(html.includes('18446744073709551615'));
   assert.ok(!html.includes('Unsupported value'));
   assert.ok(html.includes(`Answered by ${displayName}`));

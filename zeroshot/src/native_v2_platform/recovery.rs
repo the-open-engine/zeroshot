@@ -147,7 +147,7 @@ impl NativeV2PlatformController {
         self.validate_resume_source(&params)?;
         let RunResumeParams {
             if_revision,
-            public_answer: _,
+            public_answer,
             answer_actor,
             discard_workspace_changes,
             runtime,
@@ -169,17 +169,12 @@ impl NativeV2PlatformController {
         let _control = self.lock_run_control(&run_id).await;
         let source = self.recoverable_resume_source(&run_id).await?;
         let family = self.run_lineage(&run_id).await?;
-        if let Some(observed) = if_revision {
-            if observed
-                != crate::native_v2_observability::lineage::run_position(
-                    family.root(),
-                    &run_id,
-                    &source.snapshot.cursor,
-                )
-            {
-                return Err(NativeV2PlatformError::StalePart(run_id.clone()));
-            }
-        }
+        check_resume_revision(
+            if_revision.as_ref(),
+            family.root(),
+            &run_id,
+            &source.snapshot.cursor,
+        )?;
         if select_failed_checkpoint
             && from.is_none()
             && matches!(
@@ -190,7 +185,11 @@ impl NativeV2PlatformController {
             from = Some(self.newest_surviving_checkpoint(&family).await?);
         }
         let mut request_resolution = self
-            .resolve_file_request(&source, from.as_ref(), &successor_run_id)
+            .resolve_file_request(
+                &source,
+                (from.as_ref(), public_answer.as_ref(), answer_actor.as_ref()),
+                &successor_run_id,
+            )
             .map_err(|error| match error {
                 NativeV2PlatformError::InvalidRequest(message) => {
                     let prefix = "request suspension requires zeroshot answer RUN_ID ";
@@ -204,9 +203,6 @@ impl NativeV2PlatformController {
                 }
                 other => other,
             })?;
-        if let Some(resolution) = &mut request_resolution {
-            crate::native_v2_request::attest(resolution, answer_actor.as_ref());
-        }
         let expired = matches!(
             request_resolution,
             Some(openengine_cluster_protocol::RequestResolution::Expiry { .. })
@@ -230,20 +226,7 @@ impl NativeV2PlatformController {
             commit_identity,
             commit_co_author,
         })?;
-        if discard_workspace_changes == Some(true)
-            && source.snapshot.phase == crate::v2_run_ledger::RunPhase::Suspended
-            && !matches!(
-                from,
-                Some(
-                    openengine_cluster_protocol::RunResumeFrom::Restart {}
-                        | openengine_cluster_protocol::RunResumeFrom::Checkpoint { .. }
-                )
-            )
-        {
-            return Err(NativeV2PlatformError::InvalidRequest(
-                "file discard requires a checkpoint or root selection".into(),
-            ));
-        }
+        check_workspace_discard(&source.snapshot, from.as_ref(), discard_workspace_changes)?;
         // Reconcile before claiming/moving the workspace or creating a successor. A hard exit
         // may leave acknowledged ledger receipts newer than the last workspace boundary.
         if let Some(state) = source.snapshot.delivery_checkpoint()? {
@@ -582,8 +565,19 @@ impl NativeV2PlatformController {
             _,
         >(&family, id, self.inbox_time()?, |_| Ok(self.ledger.clone()))
         .await?;
-        if !crate::native_v2_request::replay_answer_as(&detail, from, params.answer_actor.as_ref())
-            .map_err(NativeV2PlatformError::InvalidRequest)?
+        let original = params.public_answer.as_ref().map(|answer| {
+            openengine_cluster_protocol::RunResumeFrom::Answer {
+                request_id: Some(id.clone()),
+                signals: answer.signals.clone(),
+                output: answer.output.clone(),
+            }
+        });
+        if !crate::native_v2_request::replay_answer_as(
+            &detail,
+            original.as_ref().unwrap_or(from),
+            params.answer_actor.as_ref(),
+        )
+        .map_err(NativeV2PlatformError::InvalidRequest)?
         {
             return Ok(None);
         }
@@ -607,20 +601,13 @@ impl NativeV2PlatformController {
         let run_id = &source.snapshot.run_id;
         let hold = crate::native_v2_request::selected(&source.snapshot, selection.request_id())
             .map_err(NativeV2PlatformError::InvalidRequest)?;
-        let mut resolution =
-            crate::native_v2_request::resolve(hold, Some(selection), self.inbox_time()?)
-                .map_err(NativeV2PlatformError::InvalidRequest)?;
-        if let (
-            Some(original),
-            openengine_cluster_protocol::RequestResolution::Answer {
-                accepted: Some(receipt),
-                ..
-            },
-        ) = (public_answer, &mut resolution)
-        {
-            receipt.answer = original.clone();
-        }
-        crate::native_v2_request::attest(&mut resolution, actor);
+        let mut resolution = crate::native_v2_request::resolve_attested(
+            hold,
+            Some(selection),
+            self.inbox_time()?,
+            (public_answer, actor),
+        )
+        .map_err(NativeV2PlatformError::InvalidRequest)?;
         crate::native_v2_request::validate_resolution(&source.snapshot, run_id, &resolution)
             .map_err(NativeV2PlatformError::InvalidRequest)?;
         let has_files = matches!((hold, &resolution),
@@ -682,7 +669,11 @@ impl NativeV2PlatformController {
     fn resolve_file_request(
         &self,
         source: &StoredRun,
-        from: Option<&openengine_cluster_protocol::RunResumeFrom>,
+        (from, public_answer, actor): (
+            Option<&openengine_cluster_protocol::RunResumeFrom>,
+            Option<&openengine_cluster_protocol::RequestAnswer>,
+            Option<&openengine_cluster_protocol::VerifiedAnswerActor>,
+        ),
         successor_run_id: &RunId,
     ) -> Result<Option<openengine_cluster_protocol::RequestResolution>, NativeV2PlatformError> {
         if matches!(
@@ -706,7 +697,7 @@ impl NativeV2PlatformController {
                 )
             ) {
                 Some(
-                    crate::native_v2_request::resolve(
+                    crate::native_v2_request::resolve_attested(
                         crate::native_v2_request::selected(
                             &source.snapshot,
                             from.and_then(|f| f.request_id()),
@@ -718,6 +709,7 @@ impl NativeV2PlatformController {
                             .suspension_policy()
                             .unwrap_or_default()
                             .wall_clock)(),
+                        (public_answer, actor),
                     )
                     .map_err(NativeV2PlatformError::InvalidRequest)?,
                 )
@@ -834,6 +826,43 @@ impl NativeV2PlatformController {
             CreateRunOutcome::Existing(_) => Err(RunLedgerError::RunIdConflict.into()),
         }
     }
+}
+
+fn check_resume_revision(
+    observed: Option<&openengine_cluster_protocol::Cursor>,
+    root: &RunId,
+    run_id: &RunId,
+    cursor: &openengine_cluster_protocol::Cursor,
+) -> Result<(), NativeV2PlatformError> {
+    if let Some(observed) = observed {
+        if observed != &crate::native_v2_observability::lineage::run_position(root, run_id, cursor)
+        {
+            return Err(NativeV2PlatformError::StalePart(run_id.clone()));
+        }
+    }
+    Ok(())
+}
+
+fn check_workspace_discard(
+    source: &crate::v2_run_ledger::RunSnapshot,
+    from: Option<&openengine_cluster_protocol::RunResumeFrom>,
+    discard_workspace_changes: Option<bool>,
+) -> Result<(), NativeV2PlatformError> {
+    if discard_workspace_changes == Some(true)
+        && source.phase == crate::v2_run_ledger::RunPhase::Suspended
+        && !matches!(
+            from,
+            Some(
+                openengine_cluster_protocol::RunResumeFrom::Restart {}
+                    | openengine_cluster_protocol::RunResumeFrom::Checkpoint { .. }
+            )
+        )
+    {
+        return Err(NativeV2PlatformError::InvalidRequest(
+            "file discard requires a checkpoint or root selection".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// A point without an exact history boundary cannot be continued from. The caller can act on

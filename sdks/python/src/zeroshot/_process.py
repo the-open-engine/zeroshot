@@ -14,7 +14,7 @@ from .run_errors import RunNotFoundError, SubmissionConflictError
 
 _ERROR_SCHEMA = "zeroshot.error/v1"
 # Match the native protocol client's full-request response and JSON-RPC framing allowance.
-_MAX_STREAM_FRAME_BYTES = 3 * 1024 * 1024 + 2048
+_MAX_STREAM_FRAME_BYTES = 4 * 1024 * 1024 + 4096 + 1024
 
 
 class _RunFailed(ZeroshotError):

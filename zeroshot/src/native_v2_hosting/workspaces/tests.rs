@@ -98,6 +98,44 @@ fn host_acceptance_rejects_oversized_completion_and_answer_vector_events() {
 }
 
 #[test]
+fn attested_continuation_checks_the_original_receipt_size_after_materialization() {
+    let (suspension, original) = sized_answer(1, 0);
+    let RunResumeFrom::Answer {
+        request_id,
+        signals,
+        output,
+    } = original
+    else {
+        unreachable!()
+    };
+    let actor = openengine_cluster_protocol::VerifiedAnswerActor {
+        answered_by: serde_json::from_value(
+            json!({"kind":"service","displayName":"x".repeat(128)}),
+        )
+        .unwrap(),
+        subject: "verified-service".into(),
+    };
+    let error = HostedRequestContinuation::validate_attested(
+        suspension,
+        RunResumeFrom::Answer {
+            request_id,
+            signals: signals.clone(),
+            output: json!({"feedback":"materialized"}),
+        },
+        (
+            openengine_cluster_protocol::RequestAnswer { signals, output },
+            actor,
+        ),
+        UnixTimestampMillis::new(1999).unwrap(),
+    )
+    .unwrap_err();
+    assert_eq!(
+        error,
+        format!("$.output: {}", RunLedgerError::EventTooLarge)
+    );
+}
+
+#[test]
 fn host_acceptance_at_each_event_ceiling_still_settles_the_answer() {
     for event in 0..2 {
         let (suspension, answer) = sized_answer(event, 0);
@@ -423,6 +461,61 @@ fn hosted_answer_settles_only_the_addressed_map_item_and_retains_file_checkpoint
     let settled = workspace.execution_seed.clone();
     workspace.settle_request(&successor).unwrap();
     assert_eq!(workspace.execution_seed, settled);
+    assert_eq!(workspace.vector_seed.len(), 1);
+}
+
+#[test]
+fn attested_hosted_continuation_keeps_original_receipt_and_separate_execution_value() {
+    use openengine_cluster_protocol::{
+        AnsweredBy, RequestAnswer, RunVectorContent, VerifiedAnswerActor,
+    };
+    let mut workspace = restore_mapped_frontier();
+    let before = workspace.execution_seed.clone();
+    let original = RequestAnswer {
+        signals: Default::default(),
+        output: json!({"review":{"kind":"staged","runId":"upload-namespace","operation":"answer"}}),
+    };
+    let output = json!({"review":"/private/inputs/review.txt"});
+    let actor = VerifiedAnswerActor {
+        answered_by: serde_json::from_value::<AnsweredBy>(
+            json!({"kind":"person","displayName":"Alex Rivera"}),
+        )
+        .unwrap(),
+        subject: "verified-winner".into(),
+    };
+    let now = UnixTimestampMillis::new(1500).unwrap();
+    workspace.request_continuation = Some(
+        HostedRequestContinuation::validate_attested(
+            mapped_file_request("second"),
+            RunResumeFrom::Answer {
+                request_id: Some(VectorId::new("second").unwrap()),
+                signals: Default::default(),
+                output: output.clone(),
+            },
+            (original.clone(), actor.clone()),
+            now,
+        )
+        .unwrap(),
+    );
+    workspace
+        .settle_request(&RunId::new("private-successor"))
+        .unwrap();
+    assert_eq!(workspace.execution_seed[..2], before[..2]);
+    assert!(matches!(&workspace.execution_seed[2].state,
+        DurableExecutionState::Settled {outcome: openengine_cluster_protocol::WorkerOutcome::Verifier {output: actual, ..}, ..} if actual == &output));
+    assert!(
+        workspace.execution_seed[2]
+            .branch
+            .as_ref()
+            .unwrap()
+            .received_files
+    );
+    assert!(matches!(&workspace.vector_seed[0].content,
+        RunVectorContent::Answer {answer: Some(answer), answered_by: Some(answered_by), answered_at: Some(answered_at), ..}
+            if answer == &original && answered_by == &actor.answered_by && answered_at == &now));
+    workspace
+        .settle_request(&RunId::new("private-successor"))
+        .unwrap();
     assert_eq!(workspace.vector_seed.len(), 1);
 }
 

@@ -192,15 +192,17 @@ where
     }
 
     async fn dispatch_initialize(&self, id: RequestId, params: Value) -> String {
-        self.initialized
-            .store(false, std::sync::atomic::Ordering::Release);
         let params = match serde_json::from_value::<InitializeParams>(params) {
             Ok(params) => params,
             Err(_) => {
+                self.initialized
+                    .store(false, std::sync::atomic::Ordering::Release);
                 return serialize_error(Some(id), INVALID_PARAMS, "Invalid params", None);
             }
         };
         if params.protocol_version != PROTOCOL_VERSION {
+            self.initialized
+                .store(false, std::sync::atomic::Ordering::Release);
             return serialize_error(
                 Some(id),
                 APPLICATION_ERROR,
@@ -215,18 +217,22 @@ where
             );
         }
 
-        match self.backend.initialize(&self.context, params).await {
-            Ok(result) => match result.validate_protocol_version() {
-                Ok(()) => {
-                    self.initialized
-                        .store(true, std::sync::atomic::Ordering::Release);
-                    serialize_success(id, result)
-                }
-                Err(error) => serialize_backend_error(
-                    id,
-                    BackendError::new(INTERNAL_ERROR_CODE, error.to_string()),
-                ),
-            },
+        // Independent clients can initialize on one connection. Keep its established
+        // admission usable while a compatible handshake is pending; a failure revokes it.
+        let result = self
+            .backend
+            .initialize(&self.context, params)
+            .await
+            .and_then(|result| {
+                result
+                    .validate_protocol_version()
+                    .map_err(|error| BackendError::new(INTERNAL_ERROR_CODE, error.to_string()))?;
+                Ok(result)
+            });
+        self.initialized
+            .store(result.is_ok(), std::sync::atomic::Ordering::Release);
+        match result {
+            Ok(result) => serialize_success(id, result),
             Err(error) => serialize_backend_error(id, error),
         }
     }

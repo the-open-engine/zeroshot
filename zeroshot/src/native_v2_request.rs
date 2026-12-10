@@ -176,6 +176,42 @@ pub fn resolve(
     Ok(resolution)
 }
 
+/// Trusted host materialization must preserve a separately validated public acceptance.
+pub(crate) fn resolve_attested(
+    suspension: &RunSuspension,
+    from: Option<&RunResumeFrom>,
+    now: UnixTimestampMillis,
+    (original, actor): (
+        Option<&RequestAnswer>,
+        Option<&openengine_cluster_protocol::VerifiedAnswerActor>,
+    ),
+) -> Result<RequestResolution, String> {
+    let mut resolution = resolve(suspension, from, now)?;
+    if let (
+        Some(original),
+        RequestResolution::Answer {
+            request_id,
+            answer,
+            accepted: Some(receipt),
+        },
+    ) = (original, &mut resolution)
+    {
+        if original.signals != answer.signals {
+            return Err("materialized answer must preserve accepted signals".into());
+        }
+        let selection = RunResumeFrom::Answer {
+            request_id: request_id.clone(),
+            signals: original.signals.clone(),
+            output: original.output.clone(),
+        };
+        // Both the author's selectors and the worker value must satisfy the declaration.
+        resolve(suspension, Some(&selection), now)?;
+        receipt.answer = original.clone();
+    }
+    attest(&mut resolution, actor);
+    Ok(resolution)
+}
+
 impl RequestOutcome for RequestResolution {
     fn outcome(&self) -> WorkerOutcome {
         match self {

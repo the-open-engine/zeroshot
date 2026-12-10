@@ -29,10 +29,17 @@ def option(name):
 
 def request_status():
     text_bytes = os.environ.get("FAKE_REQUEST_STREAM_BYTES")
-    return {"phase":"suspended","reason":"request","node":"approval","createdAt":1000,
+    status = {"phase":"suspended","reason":"request","node":"approval","createdAt":1000,
             "request":{"id":"question","text":"?" * int(text_bytes) if text_bytes else "Approve?",
                        "signals":{"decision":["approved","rejected"]},
                        "output":{"kind":"record","fields":{}},"expiresAt":2000},"metadata":{}}
+    if os.environ.get("FAKE_LARGE_V5_REQUEST"):
+        status["request"]["output"]["fields"] = {
+            "field" + str(field): {"required": True, "type": {"kind": "enum", "values": [
+                f"l{index:04d}" + "a" * 123 for index in range(count)
+            ]}} for field, count in enumerate([4096, 4096, 4096, 3694])
+        }
+    return status
 
 def canonical(run_id):
     return "logical-root" if run_id == os.getenv("FAKE_ALIAS") else run_id
@@ -40,7 +47,7 @@ def canonical(run_id):
 def projection(run_id, status, cursor):
     if os.environ.get("FAKE_REQUEST_STATUS") == "1" and status["phase"] == "admitted":
         status = request_status()
-    return {
+    value = {
         "runId": canonical(run_id),
         "title": "Fake run",
         "source": {
@@ -52,6 +59,12 @@ def projection(run_id, status, cursor):
         "atCursor": cursor,
         "status": status,
     }
+    if os.environ.get("FAKE_LARGE_V5_REQUEST"):
+        value["contextSources"] = [
+            {"repository": f"owner/project{index}", "branch": "b" * 200, "revision": "0" * 40}
+            for index in range(24)
+        ]
+    return value
 
 def fail(kind, code, message, details):
     print(json.dumps({

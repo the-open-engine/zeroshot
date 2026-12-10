@@ -129,12 +129,48 @@ impl HostedRequestContinuation {
         from: openengine_cluster_protocol::RunResumeFrom,
         now: openengine_cluster_protocol::UnixTimestampMillis,
     ) -> Result<Self, String> {
+        Self::validate_inner(suspension, from, now, (None, None))
+    }
+
+    /// Validate a gateway-attested answer separately from its worker materialization.
+    /// The host authenticates the actor and freezes the original selectors under that actor's
+    /// file authority before calling this Rust-only API. `from` carries the runtime value and
+    /// the same request/signals; `now` is the host's acceptance time, retained across restoration.
+    /// Neither the actor nor the original answer may come from public override fields.
+    pub fn validate_attested(
+        suspension: openengine_cluster_protocol::RunSuspension,
+        from: openengine_cluster_protocol::RunResumeFrom,
+        (original, actor): (
+            openengine_cluster_protocol::RequestAnswer,
+            openengine_cluster_protocol::VerifiedAnswerActor,
+        ),
+        now: openengine_cluster_protocol::UnixTimestampMillis,
+    ) -> Result<Self, String> {
+        if !matches!(
+            from,
+            openengine_cluster_protocol::RunResumeFrom::Answer { .. }
+        ) {
+            return Err("attested answer requires an answer selection".into());
+        }
+        Self::validate_inner(suspension, from, now, (Some(&original), Some(&actor)))
+    }
+
+    fn validate_inner(
+        suspension: openengine_cluster_protocol::RunSuspension,
+        from: openengine_cluster_protocol::RunResumeFrom,
+        now: openengine_cluster_protocol::UnixTimestampMillis,
+        acceptance: (
+            Option<&openengine_cluster_protocol::RequestAnswer>,
+            Option<&openengine_cluster_protocol::VerifiedAnswerActor>,
+        ),
+    ) -> Result<Self, String> {
         use crate::native_v2_contract::{ExecutionId, ExecutionRef, NodeCompletion, NodeInstanceId};
         use crate::native_v2_request::RequestOutcome;
         use crate::v2_run_ledger::{RunEvent, validate_event};
         use openengine_cluster_protocol::{RunSuspension, RunVector, UnixTimestampMillis, VectorId};
 
-        let resolution = crate::native_v2_request::resolve(&suspension, Some(&from), now)?;
+        let resolution =
+            crate::native_v2_request::resolve_attested(&suspension, Some(&from), now, acceptance)?;
         if matches!(
             from,
             openengine_cluster_protocol::RunResumeFrom::Answer { .. }

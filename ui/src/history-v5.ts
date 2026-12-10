@@ -132,29 +132,7 @@ function validateEvent(event: Record<string, any>, root: string) {
     case 'vector': {
       const vector = event.vector;
       if (vector?.runId !== root) invalid();
-      if (vector.kind === 'answer') {
-        const actor = vector.answeredBy;
-        const answer = vector.answer;
-        const unavailable =
-          vector.answerUnavailable === undefined ? false : vector.answerUnavailable;
-        if (
-          typeof unavailable !== 'boolean' ||
-          (unavailable
-            ? Object.hasOwn(vector, 'answer') || actor?.kind !== 'unknown'
-            : !isRecordedObject(answer) ||
-              !Object.hasOwn(answer, 'output') ||
-              !isRecordedObject(answer.signals) ||
-              Object.values(answer.signals).some((label) => typeof label !== 'string')) ||
-          !actor ||
-          !['person', 'service', 'unknown'].includes(actor.kind) ||
-          typeof actor.displayName !== 'string' ||
-          !actor.displayName.trim() ||
-          new TextEncoder().encode(actor.displayName).length > 128 ||
-          (actor.kind !== 'unknown' &&
-            (!Number.isSafeInteger(vector.answeredAt) || vector.answeredAt <= 0))
-        )
-          invalid();
-      }
+      if (vector.kind === 'answer') validateAnswer(vector);
       return;
     }
     default:
@@ -166,6 +144,29 @@ function validateEvent(event: Record<string, any>, root: string) {
     !/^nv2-[a-f0-9]{64}$/.test(reference.execution) ||
     reference.originRunId !== undefined ||
     reference.publicRunId !== undefined
+  )
+    invalid();
+}
+
+function validateAnswer(vector: Record<string, any>) {
+  const actor = vector.answeredBy;
+  const answer = vector.answer;
+  const unavailable = vector.answerUnavailable === undefined ? false : vector.answerUnavailable;
+  if (
+    typeof unavailable !== 'boolean' ||
+    (unavailable
+      ? Object.hasOwn(vector, 'answer') || actor?.kind !== 'unknown'
+      : !isRecordedObject(answer) ||
+        !Object.hasOwn(answer, 'output') ||
+        !isRecordedObject(answer.signals) ||
+        Object.values(answer.signals).some((label) => typeof label !== 'string')) ||
+    !actor ||
+    !['person', 'service', 'unknown'].includes(actor.kind) ||
+    typeof actor.displayName !== 'string' ||
+    !actor.displayName.trim() ||
+    new TextEncoder().encode(actor.displayName).length > 128 ||
+    (actor.kind !== 'unknown' &&
+      (!Number.isSafeInteger(vector.answeredAt) || vector.answeredAt <= 0))
   )
     invalid();
 }

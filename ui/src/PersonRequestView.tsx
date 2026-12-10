@@ -1,6 +1,7 @@
 import { humanize, type PersonRequest } from './run-history';
 import type { PendingHandoff } from './run-story';
 import { RequestAttachments } from './PublishedFiles';
+import { RecordedValue } from './RecordedValue';
 import { smallestValue } from './schema';
 
 /** The run lists' date and time format, local time; another year is named. */
@@ -144,7 +145,10 @@ export function PersonRequestView({
         <div className="request-answer">
           <p>Answered by {answer?.answeredBy?.displayName ?? 'Answerer unknown'}</p>
           {answer && (
-            <pre>{JSON.stringify({ signals: answer.signals, output: answer.output }, null, 2)}</pre>
+            <RecordedValue
+              value={{ signals: answer.signals, output: answer.output }}
+              decodeJsonStrings={false}
+            />
           )}
         </div>
       )}

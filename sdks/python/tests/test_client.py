@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import os
 from pathlib import Path
 
 import pytest
@@ -1140,13 +1142,18 @@ def test_request_is_preserved_by_status_and_run_inventory(
     asyncio.run(exercise())
 
 
-@pytest.mark.parametrize("text_bytes", [70_000, 1024 * 1024 - 4096])
+@pytest.mark.parametrize(
+    ("text_bytes", "large_schema"),
+    [(70_000, False), (1024 * 1024 - 4096, False), (1_047_000, True)],
+)
 def test_watch_and_wait_preserve_large_request_suspensions(
-    fake_native: Path, monkeypatch: pytest.MonkeyPatch, text_bytes: int
+    fake_native: Path, monkeypatch: pytest.MonkeyPatch, text_bytes: int, large_schema: bool
 ) -> None:
     from zeroshot import RunSuspendedError
 
     monkeypatch.setenv("FAKE_REQUEST_STREAM_BYTES", str(text_bytes))
+    if large_schema:
+        monkeypatch.setenv("FAKE_LARGE_V5_REQUEST", "1")
 
     async def exercise() -> None:
         async with Client(target=HostedTarget("prod")) as client:
@@ -1158,6 +1165,15 @@ def test_watch_and_wait_preserve_large_request_suspensions(
             assert suspended.reason == "request"
             assert suspended.request is not None
             assert suspended.request.text == "?" * text_bytes
+            if large_schema:
+                wire = json.loads(
+                    Path(os.environ["FAKE_ZEROSHOT_LOG"] + ".status.original").read_text()
+                )
+                declaration = wire["status"]["request"]
+                compact = {"separators": (",", ":")}
+                assert len(json.dumps(declaration, **compact).encode()) < 3 * 1024 * 1024
+                assert len(json.dumps(declaration["output"], **compact).encode()) < 2 * 1024 * 1024
+                assert len(json.dumps(wire).encode()) > 3 * 1024 * 1024 + 2048
             with pytest.raises(RunSuspendedError) as error:
                 await run.wait()
             assert error.value.run is run

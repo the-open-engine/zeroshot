@@ -1,8 +1,8 @@
 use openengine_cluster_testkit::fixture::run_size;
 use openengine_cluster_protocol::{
-    ConnectionKey, EnvironmentVariableName, NodeName, NodeRuntimeBinding, RunStatusParams,
-    RuntimeLane, Sha256Digest, StaticConnectionValues, WorkerErrorCode, WorkspaceRecovery,
-    INTERNAL_ERROR_CODE,
+    ConnectionKey, EnvironmentVariableName, NodeName, NodeRuntimeBinding, RunResumeFrom,
+    RunStatusParams, RuntimeLane, Sha256Digest, StaticConnectionValues, WorkerErrorCode,
+    WorkspaceRecovery, INTERNAL_ERROR_CODE,
 };
 
 use super::*;
@@ -280,6 +280,7 @@ async fn resume_runtime_rpc_query_and_successor_share_contained_policy_and_provi
                 .assert_value(),
             )]),
         );
+        params.from = Some(RunResumeFrom::Restart {});
         params.runtime = Some(runtime);
         let resumed = client.run_resume(params).await;
         assert!(resumed.is_ok(), "{resumed:?}");
@@ -343,8 +344,10 @@ async fn direct_target_resume_names_a_missing_declared_connection() {
     );
 
     // The variable is unset in the resuming shell, so the CLI sends no connection values.
+    let mut params = resume(other_run_id(), BTreeMap::new());
+    params.from = Some(RunResumeFrom::Restart {});
     let refusal = client
-        .run_resume(resume(other_run_id(), BTreeMap::new()))
+        .run_resume(params)
         .await
         .expect_err("resume without the declared connection value must be refused");
     let (code, message) = cli_remote_error(refusal);
@@ -357,13 +360,12 @@ async fn direct_target_resume_names_a_missing_declared_connection() {
     let values =
         StaticConnectionValues::new(BTreeMap::from([(oauth_token(), "fresh-token".to_owned())]))
             .assert_value();
-    let resumed = client
-        .run_resume(resume(
-            RunId::new("018f5e78-7f95-7c22-8d98-3f15af20c993"),
-            BTreeMap::from([(anthropic(), values)]),
-        ))
-        .await
-        .assert_value();
+    let mut params = resume(
+        RunId::new("018f5e78-7f95-7c22-8d98-3f15af20c993"),
+        BTreeMap::from([(anthropic(), values)]),
+    );
+    params.from = Some(RunResumeFrom::Restart {});
+    let resumed = client.run_resume(params).await.assert_value();
     assert_eq!(
         serde_json::to_value(resumed).assert_value(),
         json!({"runId":run_id()})

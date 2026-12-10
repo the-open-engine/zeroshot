@@ -703,6 +703,13 @@ async fn request_workspace_with_continuation(
     enabled: bool,
     continuation: crate::native_v2_hosting::HostedRequestContinuation,
 ) -> CheckoutFixture {
+    let openengine_cluster_protocol::RunSuspension::Request {
+        request: question, ..
+    } = &continuation.suspension
+    else {
+        unreachable!()
+    };
+    let output = question.output.clone();
     let storage = ExternalStorage {
         resumed_from: Some(RunId::new("request-source")),
         request: Some(continuation),
@@ -737,7 +744,7 @@ async fn request_workspace_with_continuation(
                     "name": "approval",
                     "worker": crate::native_v2_request::ASK_WORKER_REF,
                     "input": crate::native_v2_request::input_schema().assert_value(),
-                    "output": {"kind": "record", "fields": {}},
+                    "output": output,
                     "signals": {"decision": ["approved", "rejected"]},
                     "diagnostic": crate::native_v2_wait::diagnostic_schema().assert_value(),
                     "inputBindings": [{
@@ -803,6 +810,60 @@ async fn external_request_history_settles_before_any_worker_and_requires_indepen
             .assert_value();
     }
 }
+#[tokio::test]
+async fn external_storage_restores_attested_receipt_separately_from_worker_file_value() {
+    use crate::full_v1_reducer::DurableExecutionState;
+    use crate::native_v2_hosting::HostedRequestContinuation;
+    use openengine_cluster_protocol::{
+        RequestAnswer, RunResumeFrom, RunSuspension, RunVectorContent, VerifiedAnswerActor,
+        WorkerOutcome,
+    };
+    let mut suspension = request_continuation(false).suspension;
+    let RunSuspension::Request { request, .. } = &mut suspension else {
+        unreachable!()
+    };
+    request.output = serde_json::from_value(json!({"kind":"record","fields":{
+        "document":{"type":{"kind":"filepath"},"required":true}
+    }}))
+    .unwrap();
+    let original = RequestAnswer {
+        signals: serde_json::from_value(json!({"decision":"approved"})).unwrap(),
+        output: json!({"document":{"kind":"staged","runId":"upload-namespace","operation":"answer"}}),
+    };
+    let output = json!({"document":"/private/inputs/report.txt"});
+    let actor = VerifiedAnswerActor {
+        answered_by: serde_json::from_value(
+            json!({"kind":"service","displayName":"Review service"}),
+        )
+        .unwrap(),
+        subject: "verified-service".into(),
+    };
+    let now = crate::native_v2_runner::current_timestamp();
+    let continuation = HostedRequestContinuation::validate_attested(
+        suspension,
+        RunResumeFrom::Answer {
+            request_id: None,
+            signals: original.signals.clone(),
+            output: output.clone(),
+        },
+        (original.clone(), actor.clone()),
+        now,
+    )
+    .unwrap();
+    let fixture = request_workspace_with_continuation(true, continuation).await;
+    let capsule = fixture.allocate().await.unwrap();
+    assert!(matches!(&capsule.execution_seed[0].state,
+        DurableExecutionState::Settled { outcome: WorkerOutcome::Verifier { output: actual, .. }, .. } if actual == &output));
+    assert!(capsule.vector_seed.iter().any(|vector| matches!(&vector.content,
+        RunVectorContent::Answer { answer: Some(answer), answered_by: Some(answered_by), answered_at: Some(answered_at), .. }
+            if answer == &original && answered_by == &actor.answered_by && answered_at == &now)));
+    capsule
+        .cleanup
+        .destroy_or_confirm_absent(RunRuntimeExit::Failed)
+        .await
+        .unwrap();
+}
+
 #[test]
 fn host_can_validate_shape_and_deadline_before_starting_anything() {
     use openengine_cluster_protocol::{RunResumeFrom, UnixTimestampMillis};

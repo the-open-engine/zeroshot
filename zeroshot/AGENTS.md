@@ -67,6 +67,8 @@ write at its destination. Local, direct and embedded targets use the same graph 
 
 ## Hosted Runs v5
 
+- Use the trusted hosted admission origin and attested continuation APIs for gateway-proven public
+  identity and acceptance. Keep task/file ownership private; public JSON cannot override these facts.
 - Freeze accepted JSON, trusted actor and time together, separately from worker file hydration.
   Retain storage-specific readers for older ledgers; missing attribution stays unknown.
   Keep finite JSON numbers exact across transport and SQLite round-trips; compare retries exactly.

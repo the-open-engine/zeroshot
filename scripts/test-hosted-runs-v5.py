@@ -45,6 +45,7 @@ for selection in (
     "native_v2_observability::history::timeline::tests::",
     "native_v2_observability::tests::replay::",
     "native_v2_request::tests::",
+    "native_v2_hosting::workspaces::tests::",
     "native_v2_platform::tests::suspension_tests::",
     "native_v2_platform::tests::cases_3::trusted_bootstrap_preserves_original_identity_and_author_facing_input",
     "native_v2_files::tests::publications::",
@@ -53,6 +54,7 @@ for selection in (
     "v2_run_ledger::tests::legacy_answers::",
     "profile_ui::runs::tests::",
     "native_v2_target_authority::tests::requests::",
+    "native_v2_target_authority::tests::resume_refusals::",
     "native_v2_target_authority::tests::obsolete_http_write_refuses_a_stalled_body_before_controller_or_submission",
 ):
     run(
@@ -84,6 +86,8 @@ run(
     "native_v2_cli_help",
     "--test",
     "native_v2_hosted_recovery",
+    "--test",
+    "native_v2_trusted_host",
     "--test",
     "native_v2_export_workspace",
     "--test",
