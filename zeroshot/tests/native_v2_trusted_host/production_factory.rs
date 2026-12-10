@@ -1,4 +1,7 @@
 //! Exercise the installed factory, including its ordinary file and credential admission path.
+#[path = "private_transport.rs"]
+mod private_transport;
+
 use super::*;
 use std::{fs, path::Path};
 use openengine_cluster_server::identity::{
@@ -42,7 +45,7 @@ fn factory(root: &Path) -> (ProductionTargetControllerFactory, WorkspaceFiles) {
     let unavailable = root.join("unavailable-executable");
     let factory = ProductionTargetControllerFactory::new(ProductionHostingConfig {
         file_store: None,
-        run_sizes: None,
+        run_sizes: Some(zeroshot_engine::native_v2_hosting::host_run_sizes()),
         agent_context: None,
         memory_storage: None,
         memory_backend: None,

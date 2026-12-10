@@ -41,6 +41,91 @@ impl NativeV2PlatformController {
         ))
     }
 
+    // These operations are selected by the authenticated private target listener. They must not
+    // resolve a task capability through public lineage or turn the original public ID into an alias.
+    pub(crate) async fn list_private(&self) -> Result<RunListResult, BackendError> {
+        let mut runs = Vec::new();
+        for run in self
+            .ledger
+            .list()
+            .await
+            .map_err(|error| platform_backend_error(error.into()))?
+        {
+            let mut result = self
+                .status(RunStatusParams::new(run.run_id))
+                .await
+                .map_err(platform_backend_error)?;
+            result.steering = Default::default();
+            runs.push(result);
+        }
+        Ok(RunListResult { runs })
+    }
+
+    pub(crate) async fn inbox_show_private(
+        &self,
+        params: openengine_cluster_protocol::InboxShowParams,
+    ) -> Result<openengine_cluster_protocol::InboxShowResult, BackendError> {
+        self.inbox_part(&params.run_id, None, params.request_id.as_ref())
+            .await
+            .map_err(platform_backend_error)
+    }
+
+    pub(crate) async fn inbox_list_private(
+        &self,
+        params: openengine_cluster_protocol::InboxListParams,
+    ) -> Result<openengine_cluster_protocol::InboxListResult, BackendError> {
+        let now = self.inbox_time().map_err(platform_backend_error)?;
+        params.validate().map_err(|error| {
+            platform_backend_error(NativeV2PlatformError::InvalidRequest(error.to_string()))
+        })?;
+        let mut runs = self
+            .ledger
+            .list()
+            .await
+            .map_err(|error| platform_backend_error(error.into()))?;
+        runs.sort_by(|a, b| a.run_id.cmp(&b.run_id));
+        let mut requests = Vec::new();
+        for run in runs {
+            if !crate::v2_run_ledger::inbox::includes_run(&params, &run.run_id) {
+                continue;
+            }
+            let stored = self
+                .ledger
+                .get(&run.run_id)
+                .await
+                .map_err(|error| platform_backend_error(error.into()))?
+                .ok_or_else(|| platform_backend_error(RunLedgerError::RunNotFound.into()))?;
+            let rows = crate::v2_run_ledger::inbox::entries(&stored.snapshot, &run.run_id, now);
+            if crate::v2_run_ledger::inbox::append_page(&mut requests, rows, &params) {
+                break;
+            }
+        }
+        crate::v2_run_ledger::inbox::page(requests, params)
+            .map_err(|error| platform_backend_error(error.into()))
+    }
+
+    pub(crate) async fn resume_requirements_private(
+        &self,
+        params: openengine_cluster_protocol::RunResumeRequirementsParams,
+    ) -> Result<openengine_cluster_protocol::RunResumeRequirementsResult, BackendError> {
+        let source = self
+            .recoverable_resume_source(&params.run_id)
+            .await
+            .map_err(platform_backend_error)?;
+        let submission = crate::native_v2_runtime_config::replacement_submission(
+            &source.admitted,
+            params.runtime,
+            source.submission_key,
+        )
+        .map_err(|error| platform_backend_error(error.into()))?;
+        let connections = submission
+            .connection_requirements()
+            .into_iter()
+            .map(|(key, fields)| (key, fields.into_iter().collect()))
+            .collect();
+        Ok(openengine_cluster_protocol::RunResumeRequirementsResult { connections })
+    }
+
     pub(super) async fn admit_resume_runtime(
         &self,
         saved: &AdmittedRun,
@@ -436,22 +521,11 @@ impl ClusterBackend for NativeV2PlatformController {
         let (_, run_id) = self
             .current_target(&params.run_id, params.part_id.as_ref())
             .await?;
-        let source = self
-            .recoverable_resume_source(&run_id)
-            .await
-            .map_err(platform_backend_error)?;
-        let submission = crate::native_v2_runtime_config::replacement_submission(
-            &source.admitted,
-            params.runtime,
-            source.submission_key,
-        )
-        .map_err(|error| platform_backend_error(error.into()))?;
-        let connections = submission
-            .connection_requirements()
-            .into_iter()
-            .map(|(key, fields)| (key, fields.into_iter().collect()))
-            .collect();
-        Ok(openengine_cluster_protocol::RunResumeRequirementsResult { connections })
+        self.resume_requirements_private(openengine_cluster_protocol::RunResumeRequirementsParams {
+            run_id,
+            ..params
+        })
+        .await
     }
 
     async fn run_resume(

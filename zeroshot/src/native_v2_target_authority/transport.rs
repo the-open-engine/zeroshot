@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use openengine_cluster_protocol::{
     GetParams, GetResult, InitializeParams, InitializeResult, RunAttachParams, RunAttachResult,
     RunCheckpointsParams, RunCheckpointsResult, RunDiscardWorkspaceParams,
-    RunDiscardWorkspaceResult, RunForceParams, RunForceResult, RunListParams, RunListResult,
+    RunDiscardWorkspaceResult, RunForceParams, RunForceResult, RunListParams, RunListResult, RunId,
     RunLogsParams, RunLogsResult, RunResumeFrom, RunResumeParams, RunResumeResult, RunStatusParams,
     RunStatusResult, RunSubmitParams, RunSubmitResult, RunWatchParams, RunWatchResult,
     TargetOecpSessionRequest, TargetPrivateBootstrapRequest, INVALID_PHASE, RUN_CONFLICT,
@@ -30,7 +30,7 @@ use super::{
     SESSION_PATH, TargetAuthentication, TargetAuthorityError, TargetDiscoveryDocument,
     TargetOecpSession, TargetRunRequest, TargetSessionAuthority,
 };
-use crate::native_v2_platform::NativeV2PlatformController;
+use crate::native_v2_platform::{NativeV2PlatformController, platform_backend_error};
 use super::private_access::{PrivateTargetAccess, TargetBootstrapKey};
 
 #[path = "transport_files.rs"]
@@ -288,6 +288,7 @@ impl NativeV2TargetServer {
         let binding = ConnectionBinding::new(
             Arc::new(TargetOecpBackend {
                 controller,
+                private_tasks: matches!(&self.access, TargetServerAccess::Private { .. }),
                 workspace_recovery: self.workspace_recovery(),
                 workspace_checkpoints: self.workspace_checkpoints(),
                 workspace_checkpoint_opt_out: self.target.supports_workspace_checkpoint_opt_out(),
@@ -688,9 +689,10 @@ enum BearerPurpose {
 
 /// Target OECP is primarily an observation/control surface. HTTP submission is the only route that
 /// accepts an initial caller-assigned run identity, exact source, and bounded environment. Recovery
-/// also accepts the fresh successor identity used to create a linked run.
+/// selects a successor internally. Only the authenticated private listener addresses exact tasks.
 struct TargetOecpBackend {
     controller: Arc<NativeV2PlatformController>,
+    private_tasks: bool,
     workspace_recovery: bool,
     workspace_checkpoints: bool,
     workspace_checkpoint_opt_out: bool,
@@ -733,6 +735,9 @@ impl ClusterBackend for TargetOecpBackend {
         context: &ConnectionContext,
         params: RunListParams,
     ) -> Result<RunListResult, BackendError> {
+        if self.private_tasks {
+            return self.controller.list_private().await;
+        }
         ClusterBackend::run_list(self.controller.as_ref(), context, params).await
     }
 
@@ -741,6 +746,13 @@ impl ClusterBackend for TargetOecpBackend {
         context: &ConnectionContext,
         params: RunStatusParams,
     ) -> Result<RunStatusResult, BackendError> {
+        if self.private_tasks {
+            return self
+                .controller
+                .status(params)
+                .await
+                .map_err(platform_backend_error);
+        }
         ClusterBackend::run_status(self.controller.as_ref(), context, params).await
     }
 
@@ -749,6 +761,9 @@ impl ClusterBackend for TargetOecpBackend {
         context: &ConnectionContext,
         params: RunWatchParams,
     ) -> Result<(RunWatchResult, RunWatchEventStream), BackendError> {
+        if self.private_tasks {
+            return self.controller.watch_private(params).await;
+        }
         ClusterBackend::run_watch(self.controller.as_ref(), context, params).await
     }
 
@@ -757,6 +772,9 @@ impl ClusterBackend for TargetOecpBackend {
         context: &ConnectionContext,
         params: RunLogsParams,
     ) -> Result<(RunLogsResult, RunLogEventStream), BackendError> {
+        if self.private_tasks {
+            return self.controller.logs_private(params).await;
+        }
         ClusterBackend::run_logs(self.controller.as_ref(), context, params).await
     }
 
@@ -765,6 +783,9 @@ impl ClusterBackend for TargetOecpBackend {
         context: &ConnectionContext,
         params: RunAttachParams,
     ) -> Result<(RunAttachResult, RunAttachEventStream), BackendError> {
+        if self.private_tasks {
+            return self.controller.attach_private(params).await;
+        }
         ClusterBackend::run_attach(self.controller.as_ref(), context, params).await
     }
 
@@ -773,6 +794,13 @@ impl ClusterBackend for TargetOecpBackend {
         context: &ConnectionContext,
         params: RunForceParams,
     ) -> Result<RunForceResult, BackendError> {
+        if self.private_tasks {
+            return self
+                .controller
+                .force(params)
+                .await
+                .map_err(platform_backend_error);
+        }
         ClusterBackend::run_force(self.controller.as_ref(), context, params).await
     }
 
@@ -781,6 +809,13 @@ impl ClusterBackend for TargetOecpBackend {
         context: &ConnectionContext,
         params: openengine_cluster_protocol::RunSteerParams,
     ) -> Result<openengine_cluster_protocol::RunSteerResult, BackendError> {
+        if self.private_tasks {
+            return self
+                .controller
+                .steer(params)
+                .await
+                .map_err(platform_backend_error);
+        }
         ClusterBackend::run_steer(self.controller.as_ref(), context, params).await
     }
 
@@ -795,6 +830,13 @@ impl ClusterBackend for TargetOecpBackend {
                 "run suspension is unavailable",
                 None,
             ));
+        }
+        if self.private_tasks {
+            return self
+                .controller
+                .suspend(params)
+                .await
+                .map_err(platform_backend_error);
         }
         ClusterBackend::run_suspend(self.controller.as_ref(), context, params).await
     }
@@ -811,6 +853,13 @@ impl ClusterBackend for TargetOecpBackend {
                 None,
             ));
         }
+        if self.private_tasks {
+            return self
+                .controller
+                .vectors(params)
+                .await
+                .map_err(platform_backend_error);
+        }
         ClusterBackend::run_vectors(self.controller.as_ref(), context, params).await
     }
 
@@ -825,6 +874,9 @@ impl ClusterBackend for TargetOecpBackend {
                 "openengine.request-ask/v1 is unavailable",
                 None,
             ));
+        }
+        if self.private_tasks {
+            return self.controller.inbox_show_private(params).await;
         }
         ClusterBackend::inbox_show(self.controller.as_ref(), context, params).await
     }
@@ -841,6 +893,9 @@ impl ClusterBackend for TargetOecpBackend {
                 None,
             ));
         }
+        if self.private_tasks {
+            return self.controller.inbox_list_private(params).await;
+        }
         ClusterBackend::inbox_list(self.controller.as_ref(), context, params).await
     }
 
@@ -856,6 +911,13 @@ impl ClusterBackend for TargetOecpBackend {
                 None,
             ));
         }
+        if self.private_tasks {
+            return self
+                .controller
+                .vector(params)
+                .await
+                .map_err(platform_backend_error);
+        }
         ClusterBackend::run_vector(self.controller.as_ref(), context, params).await
     }
 
@@ -869,6 +931,13 @@ impl ClusterBackend for TargetOecpBackend {
         }
         if !is_canonical_uuid_v7(&params.run_id) {
             return Err(workspace_recovery_invalid_run_id());
+        }
+        if self.private_tasks {
+            return self
+                .controller
+                .checkpoints(params)
+                .await
+                .map_err(platform_backend_error);
         }
         ClusterBackend::run_checkpoints(self.controller.as_ref(), context, params).await
     }
@@ -885,6 +954,9 @@ impl ClusterBackend for TargetOecpBackend {
             return Err(workspace_recovery_invalid_run_id());
         }
         prepare_resume_runtime(&mut params.runtime, self.workspace_checkpoint_opt_out)?;
+        if self.private_tasks {
+            return self.controller.resume_requirements_private(params).await;
+        }
         ClusterBackend::run_resume_requirements(self.controller.as_ref(), context, params).await
     }
 
@@ -918,6 +990,19 @@ impl ClusterBackend for TargetOecpBackend {
         if let Some(runtime) = &mut params.runtime {
             prepare_resume_runtime(runtime, self.workspace_checkpoint_opt_out)?;
         }
+        if self.private_tasks {
+            let task = params.run_id.clone();
+            params.answer_actor = crate::native_v2_request::actor(context);
+            params.part_id = params.run_id.clone();
+            params.successor_run_id = RunId::new(uuid::Uuid::now_v7().to_string());
+            let mut receipt = self
+                .controller
+                .resume_public(params)
+                .await
+                .map_err(platform_backend_error)?;
+            receipt.run_id = task;
+            return Ok(receipt);
+        }
         ClusterBackend::run_resume(self.controller.as_ref(), context, params).await
     }
 
@@ -931,6 +1016,13 @@ impl ClusterBackend for TargetOecpBackend {
         }
         if !is_canonical_uuid_v7(&params.run_id) {
             return Err(workspace_recovery_invalid_run_id());
+        }
+        if self.private_tasks {
+            return self
+                .controller
+                .discard_workspace(params)
+                .await
+                .map_err(platform_backend_error);
         }
         ClusterBackend::run_discard_workspace(self.controller.as_ref(), context, params).await
     }

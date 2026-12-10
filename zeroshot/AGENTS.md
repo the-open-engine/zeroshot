@@ -73,6 +73,8 @@ write at its destination. Local, direct and embedded targets use the same graph 
   so ordinary credential resolution and file freezing preserve the original public identity.
   Compose its authority with `factory.target_authority()` and obtain the controller from that
   authority so private diagnostic reads share the factory's store and existing access checks.
+  Mount exact-task OECP on `new_private`; its authenticated adapter must keep task capabilities
+  separate from public lineage resolution, which rejects private task IDs as run aliases.
 - Freeze accepted JSON, trusted actor and time together, separately from worker file hydration.
   Retain storage-specific readers for older ledgers; missing attribution stays unknown.
   Keep finite JSON numbers exact across transport and SQLite round-trips; compare retries exactly.

@@ -11,7 +11,7 @@ impl NativeV2PlatformController {
         self.resume_selected(params, false).await
     }
 
-    pub(super) async fn resume_public(
+    pub(crate) async fn resume_public(
         &self,
         params: RunResumeParams,
     ) -> Result<RunResumeResult, NativeV2PlatformError> {
