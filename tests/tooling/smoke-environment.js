@@ -259,7 +259,8 @@ async function resume(context) {
     connections: {},
   });
   assert.deepEqual(resumed, { runId: request.runId });
-  await context.client.rpc('run/logs', { runId: request.runId, fromCursor: initial.atCursor });
+  // Restart removes the old tail, so reload the surviving log history.
+  await context.client.rpc('run/logs', { runId: request.runId });
   const successor = await terminal(context.client, request.runId);
   assert.equal(successor.status.terminalResult.reason, 'fixture_failed', JSON.stringify(successor));
   await expectLog(context.client, request.runId, 'startup-attempt=2');

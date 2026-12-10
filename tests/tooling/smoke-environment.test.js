@@ -9,6 +9,7 @@ function fixture(t, { lateClose, duplicateSetup = false }) {
   const events = [];
   let root;
   let attempt = 1;
+  let historyStart = 0;
   let sequence = 0;
   const record = (message) => {
     const event = { runId: root, cursor: `opaque-${++sequence}`, record: { message } };
@@ -34,9 +35,10 @@ function fixture(t, { lateClose, duplicateSetup = false }) {
       case 'run/logs': {
         assert.equal(params.runId, root);
         assert.ok(!('partId' in params));
+        if (attempt === 2) assert.equal(params.fromCursor, undefined, 'reload after rewind');
         const after = params.fromCursor
           ? events.findIndex((e) => e.cursor === params.fromCursor)
-          : -1;
+          : historyStart - 1;
         for (const event of events.slice(after + 1)) receive(event);
         return {};
       }
@@ -50,6 +52,7 @@ function fixture(t, { lateClose, duplicateSetup = false }) {
       case 'run/resume': {
         assert.deepEqual(params, { runId: root, from: { kind: 'restart' }, connections: {} });
         const start = events.length;
+        historyStart = start;
         attempt = 2;
         work();
         // A draining predecessor stream can observe the very same successor records
