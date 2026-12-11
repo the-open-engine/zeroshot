@@ -1,9 +1,10 @@
 //! Canonical local workspace and state boundaries, independent of repository identity.
 
-use std::io;
+use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Component, Path, PathBuf};
+use std::process::{Command, Stdio};
 
-use super::{LocalCompositionError, git_line};
+use super::{LocalCompositionError, MAX_GIT_OUTPUT_BYTES, git_line};
 
 pub(crate) fn resolve_workspace(
     directory: &Path,
@@ -265,22 +266,82 @@ pub(super) fn branch_owner_elsewhere(
     branch: &str,
 ) -> Result<Option<PathBuf>, LocalCompositionError> {
     let current = std::fs::canonicalize(workspace).map_err(|_| LocalCompositionError::Workspace)?;
-    let listing = super::git_output(
-        git_program,
-        workspace,
-        &["worktree", "list", "--porcelain", "-z"],
-    )?;
+    let mut command = Command::new(git_program);
+    crate::native_v2_delivery::command::remove_repository_environment(&mut command);
+    let mut child = command
+        .arg("-C")
+        .arg(workspace)
+        .args(["worktree", "list", "--porcelain", "-z"])
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| LocalCompositionError::Workspace)?;
+    let result = child
+        .stdout
+        .take()
+        .ok_or(LocalCompositionError::Workspace)
+        .and_then(|stdout| {
+            let mut reader = BufReader::new(stdout);
+            let result = read_worktree_owner(&mut reader, &current, branch);
+            // Even malformed output must be drained before waiting, so Git cannot block on stdout.
+            io::copy(&mut reader, &mut io::sink()).map_err(|_| LocalCompositionError::Workspace)?;
+            result
+        });
+    let status = child.wait().map_err(|_| LocalCompositionError::Workspace)?;
+    if !status.success() {
+        return Err(LocalCompositionError::Workspace);
+    }
+    result
+}
+
+fn read_worktree_owner(
+    reader: &mut impl BufRead,
+    current: &Path,
+    branch: &str,
+) -> Result<Option<PathBuf>, LocalCompositionError> {
     let reference = format!("branch refs/heads/{branch}");
-    for record in listing.split("\0\0").filter(|record| !record.is_empty()) {
-        let mut fields = record.split('\0');
-        let path = fields
-            .next()
-            .and_then(|field| field.strip_prefix("worktree "))
-            .ok_or(LocalCompositionError::ResolvedSource)?;
-        let owner = std::fs::canonicalize(path).unwrap_or_else(|_| PathBuf::from(path));
-        if fields.any(|field| field == reference) && owner != current {
-            return Ok(Some(owner));
+    let mut path: Option<PathBuf> = None;
+    let mut owner = None;
+    let mut field = Vec::new();
+    loop {
+        field.clear();
+        let count = reader
+            .by_ref()
+            .take((MAX_GIT_OUTPUT_BYTES + 1) as u64)
+            .read_until(0, &mut field)
+            .map_err(|_| LocalCompositionError::Workspace)?;
+        if count == 0 {
+            return if path.is_none() {
+                Ok(owner)
+            } else {
+                Err(LocalCompositionError::ResolvedSource)
+            };
+        }
+        // Bound each field rather than the aggregate listing.
+        if count > MAX_GIT_OUTPUT_BYTES {
+            return Err(LocalCompositionError::Workspace);
+        }
+        if field.pop() != Some(0) {
+            return Err(LocalCompositionError::ResolvedSource);
+        }
+        let field = std::str::from_utf8(&field).map_err(|_| LocalCompositionError::Workspace)?;
+        if field.is_empty() {
+            path = None;
+        } else if let Some(path) = &path {
+            if field.starts_with("worktree ") {
+                return Err(LocalCompositionError::ResolvedSource);
+            }
+            if field == reference && path != current && owner.is_none() {
+                owner = Some(path.clone());
+            }
+        } else {
+            let value = field
+                .strip_prefix("worktree ")
+                .filter(|value| !value.is_empty())
+                .ok_or(LocalCompositionError::ResolvedSource)?;
+            path = Some(std::fs::canonicalize(value).unwrap_or_else(|_| PathBuf::from(value)));
         }
     }
-    Ok(None)
 }
