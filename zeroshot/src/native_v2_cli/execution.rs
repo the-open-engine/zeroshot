@@ -1325,6 +1325,9 @@ fn write_durable_event(
             output.log_event(event)?;
             None
         }
+        DurableItem::Closed(SubscriptionCloseReason::HistoryReset) => {
+            return Err(NativeV2CliError::HistoryReset);
+        }
         DurableItem::Closed(SubscriptionCloseReason::SourceUnavailable) => {
             return Err(NativeV2CliError::Protocol(
                 "observation source is unavailable; the stream is incomplete".to_owned(),

@@ -137,7 +137,7 @@ impl StreamProjection {
             .history_timeline(&current, UnrecordedCut::Refuse)
             .await?;
         if revision.is_some_and(|prior| prior != latest.revision) {
-            return Err(crate::v2_run_ledger::RunLedgerError::InvalidCursor.into());
+            return Err(NativeV2CliError::HistoryReset);
         }
         if self.aggregate {
             self.previous = backend.previous_usage(&current, next).await?;
@@ -293,7 +293,13 @@ impl LocalCliBackend {
             }
             .await;
             if let Err(error) = outcome {
-                let _ = sender.send(Err(error)).await;
+                let item = match error {
+                    NativeV2CliError::HistoryReset => Ok(CliSubscriptionItem::Closed {
+                        reason: SubscriptionCloseReason::HistoryReset,
+                    }),
+                    error => Err(error),
+                };
+                let _ = sender.send(item).await;
             }
         }))
     }
@@ -339,7 +345,7 @@ impl LocalCliBackend {
                 .ranges
                 .iter()
                 .position(|range| &range.part_id == part)
-                .ok_or(crate::v2_run_ledger::RunLedgerError::InvalidCursor)?;
+                .ok_or(NativeV2CliError::HistoryReset)?;
             if let Some(next) = timeline.ranges.get(index + 1) {
                 return Ok(Some(next.part_id.clone()));
             }

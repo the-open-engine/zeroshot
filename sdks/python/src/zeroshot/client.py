@@ -30,7 +30,13 @@ from ._projection import (
 )
 from ._stack import Stack as Stack
 from .checkpoints import CheckpointsPage, _checkpoints
-from .errors import ClientClosedError, InvalidRequestError, ProtocolError, TargetError
+from .errors import (
+    ClientClosedError,
+    HistoryResetError,
+    InvalidRequestError,
+    ProtocolError,
+    TargetError,
+)
 from .run_errors import RunSuspendedError, RunWaitTimeout
 from .runs import (
     InboxPage,
@@ -968,6 +974,10 @@ class Run:
         Returns:
             An async iterator of immutable status snapshots.
 
+        Raises:
+            HistoryResetError: If a rewind changes the observed history. Discard derived
+                state and reopen without after to reload the surviving history.
+
         Cancelling or closing the iterator detaches observation and does not stop the run.
         """
         stream = self._client._watch(self.id, after, follow=follow)
@@ -991,6 +1001,10 @@ class Run:
         Returns:
             An async iterator of safe native log records.
 
+        Raises:
+            HistoryResetError: If a rewind changes the observed history. Discard derived
+                state and reopen without after to reload the surviving logs.
+
         Cancelling or closing the iterator detaches observation and does not stop the run.
         """
         return self._client._logs(self.id, after, execution)
@@ -1013,6 +1027,7 @@ class Run:
             ProtocolError: If native output is malformed.
 
         Python task cancellation remains asyncio.CancelledError and leaves the run active.
+        A history rewind refreshes status and continues within the same observation deadline.
         """
         if wait_timeout is not None and wait_timeout < 0:
             raise ValueError("wait_timeout must be non-negative")
@@ -1028,14 +1043,20 @@ class Run:
                 return result
             while True:
                 stream = self._client._watch(self.id, current.cursor)
-                async with aclosing(stream) as statuses:
-                    async for event in statuses:
-                        if event.phase not in {"suspended", "finished"}:
-                            continue
-                        # The part may have advanced while its boundary event was in flight.
-                        latest = await self.status()
-                        if result := outcome(latest):
-                            return result
+                try:
+                    async with aclosing(stream) as statuses:
+                        async for event in statuses:
+                            if event.phase not in {"suspended", "finished"}:
+                                continue
+                            # The run may have advanced while its boundary was in flight.
+                            latest = await self.status()
+                            if result := outcome(latest):
+                                return result
+                except HistoryResetError:
+                    current = await self.status()
+                    if result := outcome(current):
+                        return result
+                    continue
                 latest = await self.status()
                 if result := outcome(latest):
                     return result

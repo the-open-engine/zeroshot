@@ -198,12 +198,18 @@ macro_rules! durable_subscription {
             async fn refresh_subscription(
                 &mut self,
             ) -> Result<ReplayProgress, NativeV2ObservationError> {
+                // A rewind can retire a source that never reached a terminal marker. Check
+                // before reading more of that source, including execution-filtered streams.
+                let next = match &self.follow {
+                    Some(scope) => scope.advance(&self.run_id).await?,
+                    None => None,
+                };
                 let mut progress = self.refresh().await?;
                 if progress.finished
                     && self.pending.is_empty()
                     && let Some(scope) = &self.follow
                 {
-                    if let Some(next) = scope.advance(&self.run_id).await? {
+                    if let Some(next) = next {
                         self.enter_part(next).await?;
                         progress.finished = false;
                         progress.caught_up = false;

@@ -10,6 +10,9 @@ from .errors import (
     ClientClosedError as ClientClosedError,
 )
 from .errors import (
+    HistoryResetError as HistoryResetError,
+)
+from .errors import (
     InvalidRequestError as InvalidRequestError,
 )
 from .errors import (

@@ -66,6 +66,9 @@ where
                 | SubscriptionStep::Item(None) => break NativeV2CliError::Disconnected,
                 SubscriptionStep::Reconnect(error) => break error,
                 SubscriptionStep::Item(Some(CliSubscriptionItem::Closed {
+                    reason: SubscriptionCloseReason::HistoryReset,
+                })) => return Err(NativeV2CliError::HistoryReset),
+                SubscriptionStep::Item(Some(CliSubscriptionItem::Closed {
                     reason: SubscriptionCloseReason::SourceUnavailable,
                 })) => {
                     return Err(NativeV2CliError::Protocol(

@@ -67,6 +67,9 @@ write at its destination. Local, direct and embedded targets use the same graph 
 
 ## Hosted Runs v5
 
+- Close rewound watch/log histories with `HISTORY_RESET`, including a nonterminal old source.
+  Consumers reload derived state instead of retrying the old cursor; reserve `SOURCE_UNAVAILABLE`
+  for read failures. Keep retained-position reconnects valid and discarded positions refused.
 - Use the trusted hosted admission origin and attested continuation APIs for gateway-proven public
   identity and acceptance. Keep task/file ownership private; public JSON cannot override these facts.
   Installed hosts use [`ProductionTargetControllerFactory::submit_hosted_with_origin`](src/native_v2_hosting.rs)

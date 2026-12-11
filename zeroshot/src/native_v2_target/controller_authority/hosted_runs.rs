@@ -32,6 +32,10 @@ mod recovery_http;
 #[path = "hosted_runs/stacks_http.rs"]
 mod stacks_http;
 
+#[cfg(test)]
+#[path = "hosted_runs/stream_tests.rs"]
+mod stream_tests;
+
 struct HostedRunSubscription<E> {
     response: Response,
     buffered: Vec<u8>,

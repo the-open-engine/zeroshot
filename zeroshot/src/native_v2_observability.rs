@@ -358,6 +358,8 @@ pub enum NativeV2ObservationError {
     AttachClosed,
     #[error("durable run state is inconsistent")]
     InvalidState,
+    #[error("run history was rewound; reload the run without the previous cursor")]
+    HistoryReset,
     #[error(transparent)]
     Ledger(#[from] RunLedgerError),
 }

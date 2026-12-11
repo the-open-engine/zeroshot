@@ -56,6 +56,11 @@ pub(crate) async fn generate_watch_goldens() -> Vec<Artifact> {
                     reason: SubscriptionCloseReason::SlowConsumer,
                     last_delivered_cursor: Some(Cursor::new("cursor-7")),
                 },
+                SubscriptionClosedNotification {
+                    subscription_id: SubscriptionId::new("sub-3"),
+                    reason: SubscriptionCloseReason::HistoryReset,
+                    last_delivered_cursor: Some(Cursor::new("position-before-rewind")),
+                },
             ]),
         ),
         json_artifact(

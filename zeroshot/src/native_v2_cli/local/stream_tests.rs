@@ -500,6 +500,41 @@ async fn record_rewind(backend: &LocalCliBackend, parent: &RunId, through: &Curs
 }
 
 #[tokio::test]
+async fn local_follow_reports_a_typed_reset_after_observing_a_rewound_suffix() {
+    let directory = TestDirectory::new("watch-rewind-reset");
+    let backend = contract_backend(directory.path());
+    let root = record(&backend, "before-rewind", None, Some(suspended())).await;
+    let mut stream = backend
+        .run_watch(None, watch(&root, None, None))
+        .await
+        .assert_value();
+    loop {
+        let item = tokio::time::timeout(Duration::from_secs(5), stream.next())
+            .await
+            .assert_value()
+            .assert_value()
+            .assert_value();
+        if matches!(item, CliSubscriptionItem::Event(event)
+            if matches!(event.status, CliRunStatus::Target(RunStatus::Suspended { .. })))
+        {
+            break;
+        }
+    }
+    record_rewind(&backend, &root, &part_cursor(&root, &Cursor::new("v2:2"))).await;
+    let item = tokio::time::timeout(Duration::from_secs(5), stream.next())
+        .await
+        .assert_value()
+        .assert_value()
+        .assert_value();
+    assert!(matches!(
+        item,
+        CliSubscriptionItem::Closed {
+            reason: SubscriptionCloseReason::HistoryReset
+        }
+    ));
+}
+
+#[tokio::test]
 async fn logical_watch_usage_retains_skipped_parts_independently_of_reconnect_cursor() {
     let root = TestDirectory::new("rewound-watch-usage");
     let backend = contract_backend(root.path());

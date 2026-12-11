@@ -21,6 +21,7 @@ assert args[:2] == ["--api-contract", "zeroshot.hosted-runs/v5"]
 args = args[2:]
 log_path = os.environ.get("FAKE_ZEROSHOT_LOG")
 handoff = os.environ.get("FAKE_WATCH_HANDOFF")
+reset = os.environ.get("FAKE_HISTORY_RESET")
 if handoff and os.path.exists(handoff):
     os.environ["FAKE_HEAD_PART"] = "child"
 
@@ -290,6 +291,9 @@ elif args and args[0] == "status":
     if os.path.exists(saved):
         with open(saved) as stream:
             print(stream.read())
+    elif reset and os.path.exists(reset):
+        status = {"phase":"running","activeExecutions":[]}
+        print(json.dumps(projection(args[1], status, "fresh-position")))
     elif os.environ.get("FAKE_WATCH_FAILURE") in ("early", "outage_failed_run"):
         print(json.dumps(projection(args[1], failed_status, "v2:2")))
     elif handoff and os.path.exists(handoff):
@@ -327,6 +331,11 @@ elif args and args[0] == "watch":
     )
     running["cursor"] = running.pop("atCursor")
     print(json.dumps(running), flush=True)
+    if reset and not os.path.exists(reset):
+        with open(reset, "w"):
+            pass
+        print("Reconnecting to target", file=sys.stderr)
+        fail("history_reset", "history.reset", "history rewound; reload without after", {})
     if failure in ("outage", "outage_failed_run"):
         fail("target", "target.unavailable", "cannot reach target", {})
     if failure in ("early", "wrong_run"):
@@ -377,6 +386,9 @@ elif args and args[0] == "logs":
     if option("--execution") is not None:
         event["execution"] = option("--execution")
     print(json.dumps(event))
+    if reset:
+        print("Reconnecting to target", file=sys.stderr)
+        fail("history_reset", "history.reset", "history rewound; reload without after", {})
 elif args and args[0] == "discard-workspace":
     if args[1] == "missing":
         fail("run_not_found", "run.not_found", "run not found", {})

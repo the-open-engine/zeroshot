@@ -136,7 +136,13 @@ where
         let expected = serde_json::to_value(&params)?;
         let (result, subscription): (R, _) =
             open_subscription(self.core.transport(), method, params).await?;
-        validate_scope(&expected, &serde_json::to_value(&result)?)?;
+        // Log receipts identify the run; the execution filter is checked on each event.
+        let receipt_keys: &[&str] = if method == RUN_LOGS_METHOD {
+            &["runId"]
+        } else {
+            &["runId", "execution"]
+        };
+        validate_scope(&expected, &serde_json::to_value(&result)?, receipt_keys)?;
         let subscription_id = (shape.result_subscription_id)(&result).clone();
         let subscription = subscription.ok_or_else(|| {
             ClientError::InvalidResponse(
@@ -198,7 +204,11 @@ where
                 let notification: JsonRpcNotification<E> = serde_json::from_value(value)
                     .map_err(|error| ClientError::InvalidResponse(error.to_string()))?;
                 let event = notification.params;
-                validate_scope(&self.expected, &serde_json::to_value(&event)?)?;
+                validate_scope(
+                    &self.expected,
+                    &serde_json::to_value(&event)?,
+                    &["runId", "execution"],
+                )?;
                 if (self.event_subscription_id)(&event) != self.core.subscription_id() {
                     return Err(ClientError::InvalidResponse(
                         "native-v2 event subscription id mismatch".to_owned(),
@@ -235,8 +245,9 @@ where
 fn validate_scope(
     expected: &serde_json::Value,
     observed: &serde_json::Value,
+    keys: &[&str],
 ) -> Result<(), ClientError> {
-    for key in ["runId", "execution"] {
+    for &key in keys {
         if let Some(value) = expected.get(key) {
             if observed.get(key) != Some(value) {
                 return Err(ClientError::InvalidResponse(

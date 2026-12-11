@@ -34,6 +34,7 @@ for selection in (
     "active_memory::postmortem::tests::scoped_maintenance::all_postmortem_roles_preserve_public_environment_and_private_ownership",
     "native_v2_platform::tests::runtime_failure::",
     "native_v2_cli::execution::request_tests::",
+    "native_v2_cli::execution::incomplete_stream_tests::",
     "native_v2_cli::execution::resume_due::tests::",
     "native_v2_cli::local::local_contract_tests::stream_tests::",
     "native_v2_cli::local::backend::discard_tests::",
@@ -70,6 +71,7 @@ for selection in (
     )
 
 for selection in (
+    "native_v2_target::controller_authority::hosted_runs::stream_tests::",
     "native_v2_target::tests::contracts::runtime_recovery_",
     "native_v2_target::tests::integration::resume_runtime_tests::",
     "native_v2_target::tests::integration::lost_runtime_ack_tests::",
@@ -81,6 +83,8 @@ run(
     "zeroshot",
     "--features",
     "ui",
+    "--test",
+    "fault_contract",
     "--test",
     "native_v2_cli_portable",
     "--test",
@@ -97,6 +101,7 @@ run(
     "--test-threads=2",
 )
 if os.name != "nt":
+    run("-p", "zeroshot", "--features", "ui", "--test", "local_workspaces_chaos", "--test", "native_v2_acp", "--", "--test-threads=2")
     run("-p", "zeroshot", "--features", "ui", "--lib", "native_v2_cli::local::inspection::tests::", "--", "--test-threads=2")
     run(
         "-p",

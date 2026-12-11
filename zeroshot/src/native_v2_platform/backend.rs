@@ -627,6 +627,9 @@ fn durable_item<E>(result: Result<Option<E>, NativeV2ObservationError>) -> RunSu
         Ok(None) => RunSubscriptionItem::Closed {
             reason: SubscriptionCloseReason::Done,
         },
+        Err(NativeV2ObservationError::HistoryReset) => RunSubscriptionItem::Closed {
+            reason: SubscriptionCloseReason::HistoryReset,
+        },
         Err(_) => RunSubscriptionItem::Closed {
             reason: SubscriptionCloseReason::SourceUnavailable,
         },

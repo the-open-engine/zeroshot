@@ -8156,6 +8156,11 @@
           "const": "SOURCE_UNAVAILABLE",
           "description": "The source could not read the remaining history; delivered events are retained, but the\nstream is incomplete. This is not a successful end or a request to reconnect indefinitely.",
           "type": "string"
+        },
+        {
+          "const": "HISTORY_RESET",
+          "description": "A rewind changed the observed history. Discard derived state and reload the run without\nthe old cursor; unlike a slow-consumer close, retrying that cursor cannot rebuild the view.",
+          "type": "string"
         }
       ]
     },

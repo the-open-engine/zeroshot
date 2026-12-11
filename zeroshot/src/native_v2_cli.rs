@@ -695,6 +695,10 @@ pub enum NativeV2CliError {
     LocalRequestTimeout(String),
     #[error("Zeroshot OECP request failed: {0}")]
     Protocol(String),
+    #[error(
+        "run history was rewound; discard the observed history and reload the run without --after"
+    )]
+    HistoryReset,
     #[error("remote operation failed with {code}: {message}")]
     Remote {
         code: String,

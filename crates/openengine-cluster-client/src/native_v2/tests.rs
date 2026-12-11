@@ -155,43 +155,48 @@ async fn successful_subscription_without_a_stream_is_an_invalid_response() {
 
 #[tokio::test]
 async fn close_retains_the_local_cursor_and_is_terminal() {
-    let transport = ScriptedSubscriptionTransport::new(
-        RUN_WATCH_METHOD,
-        watch_result(),
-        vec![
-            watch_event("watch-1", "v2:8"),
-            json!({
-                "jsonrpc":"2.0","method":"subscription/closed","params":{
-                    "subscriptionId":"watch-1","reason":"done"
-                }
-            }),
-            watch_event("watch-1", "v2:9"),
-        ],
-        true,
-    );
-    let (_, mut stream) = checked_result(
-        RunSubscriptionClient::new(&transport)
-            .run_watch(RunWatchParams {
-                part_id: None,
-                run_id: RunId::new("run-1"),
-                from_cursor: None,
-            })
-            .await,
-    );
+    for (wire, reason) in [
+        ("done", SubscriptionCloseReason::Done),
+        ("HISTORY_RESET", SubscriptionCloseReason::HistoryReset),
+    ] {
+        let transport = ScriptedSubscriptionTransport::new(
+            RUN_WATCH_METHOD,
+            watch_result(),
+            vec![
+                watch_event("watch-1", "v2:8"),
+                json!({
+                    "jsonrpc":"2.0","method":"subscription/closed","params":{
+                        "subscriptionId":"watch-1","reason":wire
+                    }
+                }),
+                watch_event("watch-1", "v2:9"),
+            ],
+            true,
+        );
+        let (_, mut stream) = checked_result(
+            RunSubscriptionClient::new(&transport)
+                .run_watch(RunWatchParams {
+                    part_id: None,
+                    run_id: RunId::new("run-1"),
+                    from_cursor: None,
+                })
+                .await,
+        );
 
-    assert!(matches!(
-        checked_result(checked_option(stream.next().await)),
-        RunSubscriptionEvent::Event(_)
-    ));
-    assert_eq!(
-        checked_result(checked_option(stream.next().await)),
-        RunSubscriptionEvent::Closed {
-            reason: SubscriptionCloseReason::Done,
-            last_delivered_cursor: Some(Cursor::new("v2:8")),
-        }
-    );
-    assert!(stream.next().await.is_none());
-    assert_eq!(stream.last_delivered_cursor(), Some(&Cursor::new("v2:8")));
+        assert!(matches!(
+            checked_result(checked_option(stream.next().await)),
+            RunSubscriptionEvent::Event(_)
+        ));
+        assert_eq!(
+            checked_result(checked_option(stream.next().await)),
+            RunSubscriptionEvent::Closed {
+                reason,
+                last_delivered_cursor: Some(Cursor::new("v2:8")),
+            }
+        );
+        assert!(stream.next().await.is_none());
+        assert_eq!(stream.last_delivered_cursor(), Some(&Cursor::new("v2:8")));
+    }
 }
 
 #[tokio::test]
@@ -274,4 +279,53 @@ async fn logs_and_attach_use_their_run_scoped_method_names() {
             })
             .await,
     );
+}
+
+#[tokio::test]
+async fn filtered_logs_validate_run_receipts_and_execution_events() {
+    for receipt_run in ["run-1", "another-run"] {
+        for execution in [Some("execution-1"), Some("another-execution"), None] {
+            let transport = ScriptedSubscriptionTransport::new(
+                RUN_LOGS_METHOD,
+                json!({"subscriptionId":"logs-1","runId":receipt_run,"atCursor":"v2:1"}),
+                vec![json!({"jsonrpc":"2.0","method":"event","params":{
+                    "subscriptionId":"logs-1","runId":"run-1","cursor":"v2:2",
+                    "timestamp":1000,"execution":execution,
+                    "record":{"level":"info","target":"test","message":"output"}
+                }})],
+                true,
+            );
+            let client = RunSubscriptionClient::new(&transport);
+            let opened = client
+                .run_logs(RunLogsParams {
+                    part_id: None,
+                    run_id: RunId::new("run-1"),
+                    from_cursor: None,
+                    execution: Some(checked_result(
+                        openengine_cluster_protocol::ExecutionRef::new("execution-1"),
+                    )),
+                })
+                .await;
+            if receipt_run != "run-1" {
+                assert!(matches!(
+                    checked_error(opened),
+                    ClientError::InvalidResponse(_)
+                ));
+                continue;
+            }
+            let (_, mut stream) = checked_result(opened);
+            let event = checked_option(stream.next().await);
+            if execution == Some("execution-1") {
+                assert!(matches!(
+                    checked_result(event),
+                    RunSubscriptionEvent::Event(_)
+                ));
+            } else {
+                assert!(matches!(
+                    checked_error(event),
+                    ClientError::InvalidResponse(_)
+                ));
+            }
+        }
+    }
 }

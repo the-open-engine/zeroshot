@@ -383,6 +383,15 @@ surviving history. Checkpoint and suspended continuations restore captured `node
 conversations; root restart starts new conversations. Operational receipts and token accounting
 remain cumulative across all work.
 
+An open watch or log stream closes with `HISTORY_RESET` when a rewind changes its history.
+Discard state built from that stream and reload using the original run ID without `--after`.
+The CLI exits with the structured diagnostic `kind: "history_reset", code: "history.reset"`;
+it does not reconnect with the old cursor. Python watch and log iterators raise
+`HistoryResetError`; `Run.wait()` reads fresh status and continues waiting. Rust subscriptions
+return `SubscriptionCloseReason::HistoryReset`. Hosted NDJSON uses
+`{"type":"closed","reason":"HISTORY_RESET"}`. A newly opened stream can resume strictly after
+a retained position; a discarded position is refused rather than moved onto replayed work.
+
 Local waits stay in place by default. To release local controllers during long waits, set
 `ZEROSHOT_WAIT_IN_PLACE_THRESHOLD` to a whole number of seconds from `1` through `2592000`
 (30 days) when submitting or resuming:

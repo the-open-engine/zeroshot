@@ -7,5 +7,10 @@
     "lastDeliveredCursor": "cursor-7",
     "reason": "SLOW_CONSUMER",
     "subscriptionId": "sub-2"
+  },
+  {
+    "lastDeliveredCursor": "position-before-rewind",
+    "reason": "HISTORY_RESET",
+    "subscriptionId": "sub-3"
   }
 ]

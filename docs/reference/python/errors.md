@@ -11,6 +11,7 @@ description: "Python API reference for zeroshot exceptions, including invalid re
         - ClientClosedError
         - InvalidRequestError
         - ProtocolError
+        - HistoryResetError
         - TargetError
         - RunFailedError
         - RunNotFoundError

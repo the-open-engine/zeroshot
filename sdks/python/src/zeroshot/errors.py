@@ -32,6 +32,14 @@ class ProtocolError(ZeroshotError):
     """Raised when native output is malformed or incompatible."""
 
 
+class HistoryResetError(ZeroshotError):
+    """Raised when a rewind invalidates an open watch or log stream.
+
+    Discard state derived from the previous stream and reopen without ``after`` to
+    rebuild from surviving history. Retrying the last cursor is not a reload.
+    """
+
+
 class InvalidRequestError(ZeroshotError):
     """Raised when Zeroshot rejects graph, input, runtime, or run options.
 

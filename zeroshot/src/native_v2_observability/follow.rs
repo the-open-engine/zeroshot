@@ -196,7 +196,7 @@ impl RunFollow {
         &self,
         part: &RunId,
     ) -> Result<Option<RunId>, NativeV2ObservationError> {
-        if !self.through_parts {
+        if self.timeline.is_none() {
             return Ok(None);
         }
         let family = RunLineage::resolve(&self.root, |id| self.observer.recovery_for_part(id))
@@ -207,6 +207,9 @@ impl RunFollow {
             .history_timeline(&family, UnrecordedCut::Refuse)
             .await?;
         self.check_timeline(&timeline)?;
+        if !self.through_parts {
+            return Ok(None);
+        }
         let index = timeline
             .ranges
             .iter()
@@ -226,7 +229,7 @@ impl RunFollow {
             .as_ref()
             .is_some_and(|prior| prior.revision != current.revision)
         {
-            return Err(RunLedgerError::InvalidCursor.into());
+            return Err(NativeV2ObservationError::HistoryReset);
         }
         Ok(())
     }
