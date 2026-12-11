@@ -119,6 +119,7 @@ part_stream!(
 
 struct StreamProjection {
     through: Option<Cursor>,
+    delivered: Option<Cursor>,
     root: RunId,
     qualify: bool,
     previous: Option<TokenUsage>,
@@ -130,13 +131,16 @@ impl StreamProjection {
         &mut self,
         backend: &LocalCliBackend,
         next: &RunId,
-        revision: Option<openengine_cluster_protocol::PositiveInteger>,
     ) -> Result<(), NativeV2CliError> {
         let current = backend.lineage(next).await?;
         let latest = backend
             .history_timeline(&current, UnrecordedCut::Refuse)
             .await?;
-        if revision.is_some_and(|prior| prior != latest.revision) {
+        if self.qualify
+            && latest
+                .position(&self.root, self.delivered.clone())
+                .is_none()
+        {
             return Err(NativeV2CliError::HistoryReset);
         }
         if self.aggregate {
@@ -156,7 +160,7 @@ impl StreamProjection {
 async fn forward_part<P: PartStream>(
     stream: &mut ChannelSubscription<P::Event>,
     sender: &tokio::sync::mpsc::Sender<Result<CliSubscriptionItem<P::Event>, NativeV2CliError>>,
-    projection: &StreamProjection,
+    projection: &mut StreamProjection,
 ) -> Result<bool, NativeV2CliError> {
     while let Some(item) = stream.next().await? {
         match item {
@@ -172,6 +176,7 @@ async fn forward_part<P: PartStream>(
                 }
                 P::add_usage(&mut event, projection.previous.as_ref())?;
                 P::publish(&mut event, &projection.root, projection.qualify);
+                let delivered = P::event_cursor(&event).clone();
                 if sender
                     .send(Ok(CliSubscriptionItem::Event(event)))
                     .await
@@ -179,6 +184,7 @@ async fn forward_part<P: PartStream>(
                 {
                     return Ok(false);
                 }
+                projection.delivered = Some(delivered);
             }
             CliSubscriptionItem::Closed {
                 reason: SubscriptionCloseReason::Done,
@@ -254,6 +260,7 @@ impl LocalCliBackend {
             .await?;
         let mut projection = StreamProjection {
             through,
+            delivered: params.cursor().cloned(),
             root: chain.root().clone(),
             qualify: params.part().is_none(),
             previous,
@@ -263,7 +270,7 @@ impl LocalCliBackend {
         Ok(ChannelSubscription::recorded(move |sender| async move {
             let outcome = async {
                 loop {
-                    if !forward_part::<P>(&mut stream, &sender, &projection).await? {
+                    if !forward_part::<P>(&mut stream, &sender, &mut projection).await? {
                         return Ok(());
                     }
                     let next = backend
@@ -277,13 +284,7 @@ impl LocalCliBackend {
                             .await;
                         return Ok(());
                     };
-                    projection
-                        .refresh(
-                            &backend,
-                            &next,
-                            timeline.as_ref().map(|timeline| timeline.revision),
-                        )
-                        .await?;
+                    projection.refresh(&backend, &next).await?;
                     part = next;
                     stream = params
                         .scoped(part.clone(), None, false)

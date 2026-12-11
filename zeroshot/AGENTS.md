@@ -67,7 +67,8 @@ write at its destination. Local, direct and embedded targets use the same graph 
 
 ## Hosted Runs v5
 
-- Close rewound watch/log histories with `HISTORY_RESET`, including a nonterminal old source.
+- Close watch/log histories with `HISTORY_RESET` only when a delivered position was removed,
+  including a nonterminal old source. Refresh replay bounds and continue after surviving positions.
   Consumers reload derived state instead of retrying the old cursor; reserve `SOURCE_UNAVAILABLE`
   for read failures. Keep retained-position reconnects valid and discarded positions refused.
 - Use the trusted hosted admission origin and attested continuation APIs for gateway-proven public

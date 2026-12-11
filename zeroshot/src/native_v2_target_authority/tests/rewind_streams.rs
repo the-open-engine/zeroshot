@@ -45,6 +45,164 @@ fn completed(run: &RunId) -> RunEvent {
 }
 
 #[tokio::test]
+async fn surviving_delivered_positions_continue_across_rewinds() {
+    // Exercise both public readers, including notifications already buffered by their first read.
+    for suffix in ["unobserved", "buffered", "none"] {
+        let ledger = Arc::new(FakeRunLedger::new());
+        let allocator = Arc::new(RequestAllocator::default());
+        let root = run_id();
+        let child = other_run_id();
+        let mut submission = request().submission;
+        submission.graph = full_graph(vec![success_node_named("worker")]);
+        submission.initial_input = Value::Null;
+        let admitted = NativeV2Admission
+            .admit_with_policy(submission, DeliveryPolicy::Optional)
+            .await
+            .assert_value();
+        for id in [&root, &child] {
+            let mut admitted = admitted.clone();
+            admitted.public_run_id = Some(root.clone());
+            ledger
+                .create_or_get(CreateRun {
+                    run_id: id.clone(),
+                    submission_key: IdempotencyKey::new(id.as_str()).assert_value(),
+                    submission_digest: Sha256Digest::new("c".repeat(64)).assert_value(),
+                    admitted,
+                })
+                .await
+                .assert_value();
+        }
+        ledger
+            .append(
+                &root,
+                vec![RunEvent::RunStarted, started(&root), log("kept")],
+            )
+            .await
+            .assert_value();
+        if suffix == "buffered" {
+            ledger
+                .append(&root, vec![log("discarded"), completed(&root)])
+                .await
+                .assert_value();
+        }
+        let service = crate::native_v2_observability::NativeV2Observability::new(ledger.clone())
+            .with_workspace_recovery(allocator.clone());
+        let (_, mut watch) = service
+            .watch(RunWatchParams {
+                run_id: root.clone(),
+                part_id: None,
+                from_cursor: None,
+            })
+            .await
+            .assert_value();
+        let (_, mut logs) = service
+            .logs(RunLogsParams {
+                run_id: root.clone(),
+                part_id: None,
+                from_cursor: None,
+                execution: None,
+            })
+            .await
+            .assert_value();
+        // Deliver only the prefix. Both readers may have scanned farther than this.
+        for _ in 0..2 {
+            watch.recv().await.assert_value().assert_value();
+        }
+        let kept = logs.recv().await.assert_value().assert_value();
+        assert_eq!(kept.record.message.as_str(), "kept");
+        let (_, mut filtered) = service
+            .logs(RunLogsParams {
+                run_id: root.clone(),
+                part_id: None,
+                from_cursor: None,
+                execution: kept.execution,
+            })
+            .await
+            .assert_value();
+        assert_eq!(
+            filtered
+                .recv()
+                .await
+                .assert_value()
+                .assert_value()
+                .record
+                .message
+                .as_str(),
+            "kept"
+        );
+        if suffix == "unobserved" {
+            ledger
+                .append(&root, vec![log("discarded"), completed(&root)])
+                .await
+                .assert_value();
+        }
+        ledger
+            .append(
+                &child,
+                vec![
+                    RunEvent::Vector {
+                        vector: RunVector {
+                            id: VectorId::new("rewind").assert_value(),
+                            run_id: child.clone(),
+                            created_at: UnixTimestampMillis::MIN,
+                            content: RunVectorContent::Continuation {
+                                resumed_from: root.clone(),
+                                checkpoint_id: None,
+                                history_through: Some(Cursor::new(format!(
+                                    "{}@v2:3",
+                                    root.as_str()
+                                ))),
+                            },
+                        },
+                    },
+                    RunEvent::RunStarted,
+                    started(&child),
+                    log("replayed"),
+                    completed(&child),
+                    RunEvent::Terminal {
+                        result: TerminalResult::Succeeded {
+                            output: Value::Null,
+                        },
+                    },
+                ],
+            )
+            .await
+            .assert_value();
+        allocator
+            .claims
+            .lock()
+            .assert_value()
+            .insert(root.clone(), child.clone());
+        let next = tokio::time::timeout(Duration::from_secs(5), logs.recv())
+            .await
+            .assert_value()
+            .assert_value()
+            .assert_value();
+        assert_eq!(next.record.message.as_str(), "replayed", "{suffix}");
+        assert_eq!(next.run_id, root);
+        assert!(logs.recv().await.assert_value().is_none());
+        // The old execution ends at the cut; equal private counters in the new execution
+        // must not make an execution-filtered subscription follow the replacement.
+        assert!(filtered.recv().await.assert_value().is_none());
+        // read_available also validates its buffered notifications before publishing them.
+        let mut watched = Vec::new();
+        for _ in 0..4 {
+            watched.extend(watch.read_available().await.assert_value());
+        }
+        assert_eq!(watched.len(), 4, "{suffix}: {watched:?}");
+        assert!(
+            watched
+                .iter()
+                .all(|event| event.run_id == root && event.part_id == child)
+        );
+        assert!(matches!(
+            watched.last().assert_value().status,
+            RunStatus::Finished { .. }
+        ));
+    }
+}
+
+#[tokio::test]
 async fn rewind_resets_open_streams_and_only_retained_positions_reconnect() {
     let ledger = Arc::new(FakeRunLedger::new());
     let allocator = Arc::new(RequestAllocator::default());

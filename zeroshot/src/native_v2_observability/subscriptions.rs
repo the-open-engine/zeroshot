@@ -148,6 +148,7 @@ macro_rules! durable_subscription {
             pub async fn read_available(
                 &mut self,
             ) -> Result<Vec<$notification>, NativeV2ObservationError> {
+                self.refresh_follow().await?;
                 if self.pending.is_empty() {
                     self.refresh_subscription().await?;
                 }
@@ -163,6 +164,7 @@ macro_rules! durable_subscription {
             pub async fn recv(
                 &mut self,
             ) -> Result<Option<$notification>, NativeV2ObservationError> {
+                self.refresh_follow().await?;
                 let mut event = recv_durable(self).await?;
                 if let Some(event) = &mut event {
                     self.project_identity(event);
@@ -170,8 +172,26 @@ macro_rules! durable_subscription {
                 Ok(event)
             }
 
-            fn project_identity(&self, event: &mut $notification) {
-                if let Some(scope) = &self.follow {
+            async fn refresh_follow(&mut self) -> Result<(), NativeV2ObservationError> {
+                let Some(scope) = &mut self.follow else {
+                    return Ok(());
+                };
+                let restart = match scope.refresh().await {
+                    // Drain already readable evidence before reporting source unavailability.
+                    // A confirmed rewind must still retire buffered notifications immediately.
+                    Err(error) if !self.pending.is_empty()
+                        && !matches!(error, NativeV2ObservationError::HistoryReset) => return Ok(()),
+                    result => result?,
+                };
+                if let Some((part, cursor)) = restart {
+                    self.restart_after(part, cursor).await?;
+                }
+                Ok(())
+            }
+
+            fn project_identity(&mut self, event: &mut $notification) {
+                if let Some(scope) = &mut self.follow {
+                    scope.delivered(&event.part_id, &event.cursor);
                     event.run_id = scope.root.clone();
                     if scope.qualify {
                         event.cursor = lineage::run_position(&scope.root, &event.part_id, &event.cursor);
@@ -200,8 +220,9 @@ macro_rules! durable_subscription {
             ) -> Result<ReplayProgress, NativeV2ObservationError> {
                 // A rewind can retire a source that never reached a terminal marker. Check
                 // before reading more of that source, including execution-filtered streams.
+                self.refresh_follow().await?;
                 let next = match &self.follow {
-                    Some(scope) => scope.advance(&self.run_id).await?,
+                    Some(scope) => scope.advance(&self.run_id)?,
                     None => None,
                 };
                 let mut progress = self.refresh().await?;

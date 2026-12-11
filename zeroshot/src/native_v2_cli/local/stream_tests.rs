@@ -500,6 +500,74 @@ async fn record_rewind(backend: &LocalCliBackend, parent: &RunId, through: &Curs
 }
 
 #[tokio::test]
+async fn local_follow_continues_when_its_delivered_position_survives_a_rewind() {
+    for unobserved_suffix in [false, true] {
+        let directory = TestDirectory::new("watch-retained-position");
+        let backend = contract_backend(directory.path());
+        let root = record(&backend, "before-rewind", None, Some(suspended())).await;
+        let mut stream = backend
+            .run_watch(None, watch(&root, None, None))
+            .await
+            .assert_value();
+        let delivered = loop {
+            let item = tokio::time::timeout(Duration::from_secs(5), stream.next())
+                .await
+                .assert_value()
+                .assert_value()
+                .assert_value();
+            if let CliSubscriptionItem::Event(event) = item
+                && matches!(
+                    event.status,
+                    CliRunStatus::Target(RunStatus::Suspended { .. })
+                )
+            {
+                break event.cursor;
+            }
+        };
+        let ledger =
+            SqliteRunLedger::open(backend.paths(&root).assert_value().ledger()).assert_value();
+        let head = ledger
+            .get(&root)
+            .await
+            .assert_value()
+            .assert_value()
+            .snapshot
+            .cursor;
+        assert_eq!(delivered, run_position(&root, &root, &head));
+        if unobserved_suffix {
+            ledger
+                .append(
+                    &root,
+                    // Steering can arrive during suspension and is not a watch notification.
+                    vec![
+                        serde_json::from_value(json!({
+                            "kind":"vector", "vector": {
+                                "kind":"steer", "id":"unobserved", "runId":root,
+                                "createdAt":1000, "text":"unobserved discarded direction"
+                            }
+                        }))
+                        .assert_value(),
+                    ],
+                )
+                .await
+                .assert_value();
+        }
+        let child = record_rewind(&backend, &root, &part_cursor(&root, &head)).await;
+        let events = done(&mut stream).await;
+        assert!(!events.is_empty());
+        assert!(
+            events
+                .iter()
+                .all(|event| event.run_id == root && event.part_id == child)
+        );
+        assert!(matches!(
+            events.last().assert_value().status,
+            CliRunStatus::Target(RunStatus::Finished { .. })
+        ));
+    }
+}
+
+#[tokio::test]
 async fn local_follow_reports_a_typed_reset_after_observing_a_rewound_suffix() {
     let directory = TestDirectory::new("watch-rewind-reset");
     let backend = contract_backend(directory.path());
