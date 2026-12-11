@@ -506,6 +506,7 @@ fn run_resume_method() -> Value {
             {"name": "successorPartId", "required": true, "schema": property_schema(&schema, "successorPartId")},
             {"name": "runtime", "required": false, "schema": {"$ref":"schema.json#/$defs/RunResumeParams/properties/runtime"}},
             {"name": "from", "required": false, "schema": property_schema(&schema, "from")},
+            {"name": "answerVectorId", "required": false, "schema": property_schema(&schema, "answerVectorId")},
             {"name": "discardWorkspaceChanges", "required": false, "schema": property_schema(&schema, "discardWorkspaceChanges")},
             {"name": "connections", "required": false, "schema": property_schema(&schema, "connections")},
             {"name": "connectionResolver", "required": false, "schema": property_schema(&schema, "connectionResolver")},

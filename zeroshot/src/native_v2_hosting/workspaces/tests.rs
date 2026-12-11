@@ -396,6 +396,7 @@ fn hosted_answer_settles_only_the_addressed_map_item_and_retains_file_checkpoint
             .unwrap()
             .with_answer_vector_id(Some(answer_id.clone())),
     );
+    let continuation = workspace.request_continuation.clone();
     workspace.settle_request(&successor).unwrap();
     assert_eq!(workspace.execution_seed[..2], before[..2]);
     let selected = &workspace.execution_seed[2];
@@ -420,6 +421,14 @@ fn hosted_answer_settles_only_the_addressed_map_item_and_retains_file_checkpoint
         matches!(&vector.content, openengine_cluster_protocol::RunVectorContent::Answer {request_id, answer}
         if request_id == &id && answer.output == output)
     );
+    let mut conflicting = restore_mapped_frontier();
+    conflicting.request_continuation = continuation;
+    conflicting.vector_seed.push(vector.clone());
+    assert_eq!(
+        conflicting.settle_request(&successor).unwrap_err(),
+        "answer vector ID is already in use"
+    );
+    assert_eq!(conflicting.execution_seed, before);
     let settled = workspace.execution_seed.clone();
     workspace.settle_request(&successor).unwrap();
     assert_eq!(workspace.execution_seed, settled);

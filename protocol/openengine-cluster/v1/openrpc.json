@@ -1253,6 +1253,21 @@
           }
         },
         {
+          "name": "answerVectorId",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/VectorId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Identity reserved by the controlling host for a same-part answer record."
+          }
+        },
+        {
           "name": "discardWorkspaceChanges",
           "required": false,
           "schema": {

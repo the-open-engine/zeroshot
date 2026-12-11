@@ -240,6 +240,11 @@ impl HostedWorkspace {
             return Err("request continuation requires its predecessor".to_owned());
         }
         let resolution = continuation.resolution;
+        if let Some(id) = resolution.answer_vector_id()
+            && self.vector_seed.iter().any(|vector| &vector.id == id)
+        {
+            return Err("answer vector ID is already in use".into());
+        }
         let openengine_cluster_protocol::RunSuspension::Request { node, request, .. } =
             continuation.suspension
         else {

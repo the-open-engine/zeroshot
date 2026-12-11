@@ -405,6 +405,14 @@ impl NativeV2PlatformController {
                 .with_answer_vector_id(answer_vector_id);
         crate::native_v2_request::validate_resolution(&source.snapshot, run_id, &resolution)
             .map_err(NativeV2PlatformError::InvalidRequest)?;
+        if let Some(id) = resolution.answer_vector_id() {
+            super::wake_answers::ensure_answer_vector_id_available(
+                self.ledger.as_ref(),
+                run_id,
+                id,
+            )
+            .await?;
+        }
         let has_files = matches!((hold, &resolution),
             (openengine_cluster_protocol::RunSuspension::Request { request, .. },
              openengine_cluster_protocol::RequestResolution::Answer { answer, .. })

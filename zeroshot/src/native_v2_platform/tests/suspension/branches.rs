@@ -115,7 +115,13 @@ async fn mapped_requests_wake_independently_and_accept_answers_while_a_sibling_r
         .assert_value();
     assert_eq!(pending.requests.len(), 1);
     assert_eq!(pending.requests[0].request_id.as_ref(), Some(&first));
-    let mut live = live_answer(&successor, first);
+    let mut live = live_answer(&successor, first.clone());
+    live.answer_vector_id = Some(first);
+    assert!(matches!(
+        controller.resume(live.clone()).await,
+        Err(NativeV2PlatformError::InvalidRequest(error))
+            if error == "answer vector ID is already in use"
+    ));
     let mut competing = live.clone();
     live.answer_vector_id =
         Some(openengine_cluster_protocol::VectorId::new("first-submission").unwrap());
@@ -529,40 +535,45 @@ async fn completing_branch_controller() -> NativeV2PlatformController {
     retained_test_controller(&ledger, allocator).await
 }
 
-fn any_join_request() -> RunSubmitParams {
+fn any_join_request(additional_questions: &[&str]) -> RunSubmitParams {
     let mut submission = requests::ask_request();
     let mut graph = serde_json::to_value(&submission.submission.graph).unwrap();
     let mut first = graph["root"]["children"][0].clone();
     first["timeoutMs"] = json!(86_400_000);
-    let mut other = first.clone();
-    other["name"] = json!("second_question");
+    let mut branches = vec![first.clone()];
+    let mut plan = serde_json::to_value(&submission.submission.runtime).unwrap();
+    for &name in additional_questions {
+        let mut branch = first.clone();
+        branch["name"] = json!(name);
+        branches.push(branch);
+        plan["nodes"][name] = json!({"kind":"request"});
+    }
     graph["root"]["children"] = json!([{"kind":"par","name":"race","state":graph["root"]["state"],
-        "promotedStatePaths":[],"join":{"kind":"any"},"branches":[first,other]},
+        "promotedStatePaths":[],"join":{"kind":"any"},"branches":branches},
         graph["root"]["children"][1]["otherwise"], graph["root"]["children"][2]]);
     submission.submission.graph = serde_json::from_value(graph).unwrap();
-    let mut plan = serde_json::to_value(&submission.submission.runtime).unwrap();
-    plan["nodes"]["second_question"] = json!({"kind":"request"});
     submission.submission.runtime = serde_json::from_value(plan).unwrap();
     submission
 }
 
 async fn suspended_any_join(
     controller: &NativeV2PlatformController,
+    additional_questions: &[&str],
 ) -> (RunId, Vec<openengine_cluster_protocol::InboxEntry>) {
-    let run = submit_test_request(controller, any_join_request())
+    let run = submit_test_request(controller, any_join_request(additional_questions))
         .await
         .unwrap()
         .run_id;
     requests::suspended(controller, &run).await;
     let rows = pending_inbox(controller).await;
-    assert_eq!(rows.len(), 2);
+    assert_eq!(rows.len(), additional_questions.len() + 1);
     (run, rows)
 }
 
 #[tokio::test]
 async fn any_join_voids_the_other_parked_question() {
     let controller = completing_branch_controller().await;
-    let (run, rows) = suspended_any_join(&controller).await;
+    let (run, rows) = suspended_any_join(&controller, &["second_question"]).await;
     assert!(
         controller
             .inbox_list(InboxListParams::default())
@@ -624,7 +635,7 @@ async fn accepted_wake_answer_precedes_the_first_any_join_decision() {
         clock,
         store,
     } = gated_restored_run(driver.clone(), gate.clone()).await;
-    let (run, rows) = suspended_any_join(&controller).await;
+    let (run, rows) = suspended_any_join(&controller, &["second_question"]).await;
     let first = rows[0].request_id.clone().unwrap();
     let second = rows[1].request_id.clone().unwrap();
     let source = ledger.get(&run).await.unwrap().unwrap();
@@ -706,6 +717,51 @@ async fn accepted_wake_answer_precedes_the_first_any_join_decision() {
     assert!(matches!(
         terminal(&controller, &successor).await,
         TerminalResult::Succeeded { .. }
+    ));
+}
+
+#[tokio::test]
+async fn wake_batch_rejects_two_requests_with_the_same_answer_vector_id() {
+    let driver = Arc::new(FakeDriver::new(Behavior::Complete));
+    let gate = watch::channel(false).0;
+    let GatedRestoredRun {
+        controller,
+        ledger,
+        store,
+        ..
+    } = gated_restored_run(driver, gate.clone()).await;
+    let (run, rows) = suspended_any_join(&controller, &["second_question", "third_question"]).await;
+    let source = ledger.get(&run).await.unwrap().unwrap();
+    let successor = controller
+        .resume(answer(&run, rows[0].request_id.clone().unwrap()))
+        .await
+        .unwrap()
+        .current_part_id;
+    let duplicate = openengine_cluster_protocol::VectorId::new("duplicate-answer").unwrap();
+    *store.wake_answers.lock().unwrap() = rows[1..]
+        .iter()
+        .map(|row| {
+            let id = row.request_id.clone().unwrap();
+            let suspension = crate::native_v2_request::selected(&source.snapshot, Some(&id))
+                .unwrap()
+                .clone();
+            crate::native_v2_hosting::HostedRequestContinuation::validate_answer(
+                suspension,
+                answer(&run, id).from.unwrap(),
+                UnixTimestampMillis::new(1_100).unwrap(),
+            )
+            .unwrap()
+            .with_answer_vector_id(Some(duplicate.clone()))
+        })
+        .collect();
+    gate.send_replace(true);
+    assert!(matches!(
+        terminal(&controller, &successor).await,
+        TerminalResult::Failed { .. }
+    ));
+    assert!(matches!(
+        ledger.vector_cursor(&successor, &duplicate).await,
+        Err(RunLedgerError::VectorNotFound)
     ));
 }
 

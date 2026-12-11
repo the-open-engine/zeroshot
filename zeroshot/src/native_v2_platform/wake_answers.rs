@@ -1,6 +1,8 @@
 use std::collections::BTreeSet;
 
-use openengine_cluster_protocol::{RequestResolution, RunSuspension, RunVector, RunVectorContent};
+use openengine_cluster_protocol::{
+    RequestResolution, RunSuspension, RunVector, RunVectorContent, VectorId,
+};
 
 use super::*;
 use super::preparation::WakePreparation;
@@ -11,6 +13,20 @@ pub(super) fn has_restored_workspace(run_id: &RunId, vectors: &[RunVector]) -> b
     vectors.iter().any(|vector| {
         &vector.run_id == run_id && matches!(vector.content, RunVectorContent::Continuation { .. })
     })
+}
+
+pub(super) async fn ensure_answer_vector_id_available(
+    ledger: &dyn RunLedger,
+    run_id: &RunId,
+    id: &VectorId,
+) -> Result<(), NativeV2PlatformError> {
+    match ledger.vector_cursor(run_id, id).await {
+        Err(RunLedgerError::VectorNotFound) => Ok(()),
+        Ok(_) => Err(NativeV2PlatformError::InvalidRequest(
+            "answer vector ID is already in use".into(),
+        )),
+        Err(error) => Err(error.into()),
+    }
 }
 
 impl NativeV2PlatformController {
@@ -58,7 +74,10 @@ impl NativeV2PlatformController {
             .try_seal_request_answers(run_id, prepared.answers.len())
             .await?
         {
-            if prepared.extend(stored, answers)? {
+            if prepared
+                .extend(self.ledger.as_ref(), stored, answers)
+                .await?
+            {
                 self.prepare_wake_file_inputs(run_id, runner).await?;
             }
         }
@@ -91,12 +110,14 @@ struct WakeStartup {
     answers: Vec<HostedRequestContinuation>,
     events: Vec<RunEvent>,
     started: Option<RunSnapshot>,
-    seen: BTreeSet<openengine_cluster_protocol::VectorId>,
+    seen_requests: BTreeSet<VectorId>,
+    seen_answers: BTreeSet<VectorId>,
 }
 
 impl WakeStartup {
-    fn extend(
+    async fn extend(
         &mut self,
+        ledger: &dyn RunLedger,
         stored: &StoredRun,
         answers: Vec<HostedRequestContinuation>,
     ) -> Result<bool, NativeV2PlatformError> {
@@ -119,7 +140,13 @@ impl WakeStartup {
         };
         let mut has_files = false;
         for receipt in &answers[self.answers.len()..] {
-            let (events, files) = Self::answer_events(started, &mut self.seen, receipt)?;
+            if let Some(id) = receipt.resolution.answer_vector_id() {
+                if !self.seen_answers.insert(id.clone()) {
+                    return Err(invalid_receipt());
+                }
+                ensure_answer_vector_id_available(ledger, &started.run_id, id).await?;
+            }
+            let (events, files) = Self::answer_events(started, &mut self.seen_requests, receipt)?;
             self.events.extend(events);
             has_files |= files;
         }
@@ -129,7 +156,7 @@ impl WakeStartup {
 
     fn answer_events(
         started: &RunSnapshot,
-        seen: &mut BTreeSet<openengine_cluster_protocol::VectorId>,
+        seen_requests: &mut BTreeSet<VectorId>,
         receipt: &HostedRequestContinuation,
     ) -> Result<(Vec<RunEvent>, bool), NativeV2PlatformError> {
         let RequestResolution::Answer {
@@ -158,7 +185,7 @@ impl WakeStartup {
             || request.expires_at != admitted.expires_at
             || request.signals != admitted.signals
             || request.output != admitted.output
-            || !seen.insert(id.clone())
+            || !seen_requests.insert(id.clone())
         {
             return Err(invalid_receipt());
         }
