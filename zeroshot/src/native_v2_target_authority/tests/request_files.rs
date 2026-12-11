@@ -64,6 +64,7 @@ fn params(source: &RunId, output: Value) -> RunResumeParams {
         github_token: None,
         git_credentials: None,
         commit_identity: None,
+        answer_vector_id: None,
         commit_co_author: None,
     }
 }

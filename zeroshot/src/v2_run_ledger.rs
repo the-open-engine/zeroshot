@@ -743,15 +743,24 @@ pub(crate) fn vector_event(
     run_id: &RunId,
     content: openengine_cluster_protocol::RunVectorContent,
 ) -> Result<RunEvent, RunLedgerError> {
-    Ok(RunEvent::Vector {
+    let id = openengine_cluster_protocol::VectorId::new(uuid::Uuid::now_v7().to_string())
+        .map_err(|_| RunLedgerError::Corrupt)?;
+    Ok(vector_event_with_id(run_id, content, id))
+}
+
+pub(crate) fn vector_event_with_id(
+    run_id: &RunId,
+    content: openengine_cluster_protocol::RunVectorContent,
+    id: openengine_cluster_protocol::VectorId,
+) -> RunEvent {
+    RunEvent::Vector {
         vector: openengine_cluster_protocol::RunVector {
-            id: openengine_cluster_protocol::VectorId::new(uuid::Uuid::now_v7().to_string())
-                .map_err(|_| RunLedgerError::Corrupt)?,
+            id,
             run_id: run_id.clone(),
             created_at: crate::native_v2_runner::current_timestamp(),
             content,
         },
-    })
+    }
 }
 
 pub mod vectors;

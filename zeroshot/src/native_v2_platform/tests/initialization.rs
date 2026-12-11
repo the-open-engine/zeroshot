@@ -38,6 +38,7 @@ async fn allocated_start(harness: &Harness) -> AllocatedRunStart {
         environment: Arc::new(exact_test_environment(&request(Value::Null)).assert_value()),
         controller_claim,
         capsule,
+        wake_preparation: None,
     }
 }
 

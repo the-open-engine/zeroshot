@@ -411,11 +411,14 @@ async fn openrpc_recovery_methods_match_the_authoritative_schema() {
                 required.contains(&serde_json::Value::String(name.clone())),
                 "OpenRPC required flag drifted for {method_name}.{name}"
             );
-            if matches!(method_name, "run/resume" | "run/resume_requirements") && name == "runtime"
-            {
+            if matches!(
+                (method_name, name.as_str()),
+                ("run/resume" | "run/resume_requirements", "runtime")
+                    | ("run/resume", "answerVectorId")
+            ) {
                 assert_eq!(
                     parameter.assert_key("schema"),
-                    &serde_json::json!({"$ref":format!("schema.json#/$defs/{params_type}/properties/runtime")})
+                    &serde_json::json!({"$ref":format!("schema.json#/$defs/{params_type}/properties/{name}")})
                 );
             } else {
                 assert_eq!(

@@ -6168,6 +6168,17 @@
     "RunResumeParams": {
       "additionalProperties": false,
       "properties": {
+        "answerVectorId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VectorId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Identity reserved by the controlling host for an accepted live answer record."
+        },
         "commitCoAuthor": {
           "anyOf": [
             {

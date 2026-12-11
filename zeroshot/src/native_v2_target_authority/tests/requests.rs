@@ -337,6 +337,7 @@ async fn direct_request_discovery_inbox_and_expiry_resume_use_the_controller_led
         github_token: None,
         git_credentials: None,
         commit_identity: None,
+        answer_vector_id: None,
         commit_co_author: None,
     };
     assert!(

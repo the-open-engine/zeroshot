@@ -87,6 +87,7 @@ async fn typed_client_lists_and_resumes_using_the_returned_checkpoint_identity()
             github_token: None,
             git_credentials: None,
             commit_identity: None,
+            answer_vector_id: None,
             commit_co_author: None,
         })
         .await

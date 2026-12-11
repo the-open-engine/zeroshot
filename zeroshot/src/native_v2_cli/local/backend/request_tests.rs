@@ -32,6 +32,7 @@ fn resume(from: Option<RunResumeFrom>) -> openengine_cluster_protocol::RunResume
         github_token: None,
         git_credentials: None,
         commit_identity: None,
+        answer_vector_id: None,
         commit_co_author: None,
     }
 }
@@ -669,6 +670,7 @@ async fn file_answer_validation_rolls_back_its_own_pin_without_dispatching() {
     let mut resolution = Some(RequestResolution::Answer {
         accepted: None,
         request_id: None,
+        answer_vector_id: None,
         answer: RequestAnswer {
             signals: Default::default(),
             output: json!({"file":original,"feedback":"x".repeat(crate::v2_run_ledger::MAX_EVENT_BYTES)}),
@@ -770,6 +772,7 @@ async fn file_answer_refusals_preserve_history_and_create_no_successor() {
         let mut resolution = Some(RequestResolution::Answer {
             accepted: None,
             request_id: None,
+            answer_vector_id: None,
             answer: RequestAnswer { signals, output },
         });
         let error = backend

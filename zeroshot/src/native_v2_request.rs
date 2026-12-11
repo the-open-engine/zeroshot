@@ -178,6 +178,7 @@ pub fn resolve(
             },
         )),
         request_id,
+        answer_vector_id: None,
         answer: RequestAnswer {
             signals: signals.clone(),
             output: output.clone(),
@@ -207,6 +208,7 @@ pub(crate) fn resolve_attested(
             request_id,
             answer,
             accepted: Some(receipt),
+            ..
         },
     ) = (original, &mut resolution)
     {
@@ -310,6 +312,22 @@ pub(crate) fn resolution_vector(
         RequestResolution::Expiry { .. } => openengine_cluster_protocol::RunVectorContent::Expiry {
             request_id: request.id.clone(),
         },
+    }
+}
+
+pub(crate) fn resolution_event(
+    run_id: &openengine_cluster_protocol::RunId,
+    request: &openengine_cluster_protocol::RunRequest,
+    resolution: &RequestResolution,
+) -> Result<crate::v2_run_ledger::RunEvent, crate::v2_run_ledger::RunLedgerError> {
+    let content = resolution_vector(request, resolution);
+    match resolution.answer_vector_id() {
+        Some(id) => Ok(crate::v2_run_ledger::vector_event_with_id(
+            run_id,
+            content,
+            id.clone(),
+        )),
+        None => crate::v2_run_ledger::vector_event(run_id, content),
     }
 }
 
@@ -419,10 +437,7 @@ pub(crate) fn acceptance_events(
     request: &RunRequest,
     resolution: &RequestResolution,
 ) -> Result<Vec<RunEvent>, crate::v2_run_ledger::RunLedgerError> {
-    let mut events = vec![crate::v2_run_ledger::vector_event(
-        run_id,
-        resolution_vector(request, resolution),
-    )?];
+    let mut events = vec![resolution_event(run_id, request, resolution)?];
     if let RequestResolution::Answer {
         accepted: Some(receipt),
         ..

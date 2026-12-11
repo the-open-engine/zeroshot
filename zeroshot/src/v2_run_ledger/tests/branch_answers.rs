@@ -69,6 +69,7 @@ async fn acknowledged_force_stop_fences_late_answer_transaction() {
     let resolution = RequestResolution::Answer {
         accepted: None,
         request_id: Some(request.id.clone()),
+        answer_vector_id: None,
         answer: RequestAnswer {
             signals: Default::default(),
             output: json!({}),

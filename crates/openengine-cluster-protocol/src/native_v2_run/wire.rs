@@ -335,6 +335,9 @@ pub struct RunResumeParams {
         deserialize_with = "deserialize_resume_selection"
     )]
     pub from: Option<super::RunResumeFrom>,
+    /// Identity reserved by the controlling host for an accepted live answer record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer_vector_id: Option<crate::VectorId>,
     /// Fresh static connection values for the resumed run.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub connections: RunConnectionValues,
@@ -390,6 +393,7 @@ impl RunResumeParams {
             discard_workspace_changes: None,
             runtime: None,
             from: None,
+            answer_vector_id: None,
             connections: BTreeMap::new(),
             connection_resolver: None,
             github_token: None,

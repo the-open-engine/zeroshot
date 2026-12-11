@@ -25,6 +25,12 @@ pub(super) struct ResumePreparation {
     pub selection: CheckpointRestoreSelection,
 }
 
+pub(super) struct WakePreparation {
+    pub continuing: bool,
+    pub cancellation: watch::Receiver<bool>,
+    pub deadline: tokio::time::Instant,
+}
+
 pub(super) struct PreparationTask {
     cancellation: watch::Sender<bool>,
     finished: watch::Sender<bool>,
@@ -35,12 +41,22 @@ pub(super) struct PreparationTask {
 }
 
 #[derive(Clone, Copy)]
-struct PreparationFailure {
+pub(super) struct PreparationFailure {
     reason: &'static str,
     exit: RunRuntimeExit,
 }
 
 impl PreparationFailure {
+    pub(super) fn during_handoff(cancelled: bool, error: &NativeV2PlatformError) -> Self {
+        match error {
+            _ if cancelled => Self::cancelled(),
+            NativeV2PlatformError::PreparationTimeout => {
+                Self::unavailable("environment_preparation_timeout")
+            }
+            _ => Self::unavailable("runtime_unavailable"),
+        }
+    }
+
     fn unavailable(reason: &'static str) -> Self {
         Self {
             reason,
@@ -95,6 +111,23 @@ impl PreparationProgress for LedgerPreparationProgress {
 }
 
 impl NativeV2PlatformController {
+    pub(super) async fn cleanup_allocated_start(
+        &self,
+        run_id: &RunId,
+        cleanup: Arc<dyn CapsuleCleanup>,
+        failure: PreparationFailure,
+    ) -> Result<(), NativeV2PlatformError> {
+        // Runtime-loss cleanup preserves the restored workspace and its recovery lineage.
+        cleanup
+            .destroy_or_confirm_absent(failure.exit)
+            .await
+            .map_err(|_| NativeV2SupervisorError::RuntimeCleanup(RuntimeCleanupUnavailable))?;
+        if failure.reason == "force_stopped" {
+            self.ledger.request_force_stop(run_id).await?;
+        }
+        self.append_unavailable(run_id, failure.reason).await
+    }
+
     pub(super) async fn start_preparation(
         &self,
         start: PreparationStart,
@@ -146,6 +179,7 @@ impl NativeV2PlatformController {
         reserved: tokio::sync::oneshot::Sender<()>,
     ) -> Result<(), PreparationFailure> {
         let mut cancellation = task.cancellation.subscribe();
+        let deadline = tokio::time::Instant::now() + PREPARATION_TIMEOUT;
         let progress: Arc<dyn PreparationProgress> = Arc::new(LedgerPreparationProgress {
             ledger: self.ledger.clone(),
             run_id: start.stored.snapshot.run_id.clone(),
@@ -172,7 +206,7 @@ impl NativeV2PlatformController {
         let capsule = tokio::select! {
             biased;
             _ = cancellation.wait_for(|value| *value) => return Err(PreparationFailure::cancelled()),
-            _ = tokio::time::sleep(PREPARATION_TIMEOUT) => {
+            _ = tokio::time::sleep_until(deadline) => {
                 return Err(PreparationFailure::unavailable("environment_preparation_timeout"));
             }
             result = allocation => match result {
@@ -180,7 +214,7 @@ impl NativeV2PlatformController {
                 Err(_) => return Err(PreparationFailure::unavailable("runtime_unavailable")),
             },
         };
-        // Handoff is not interruptible: force waits for it, then signals the owning engine.
+        // Force waits for the final handoff, then signals the owning engine.
         if *task.cancellation.borrow() {
             return Err(PreparationFailure::cancelled());
         }
@@ -189,9 +223,16 @@ impl NativeV2PlatformController {
             environment: start.secrets.environment,
             controller_claim: task.controller_claim.clone(),
             capsule,
+            wake_preparation: Some(WakePreparation {
+                continuing: start.resume.is_some_and(|resume| {
+                    matches!(resume.selection, CheckpointRestoreSelection::Continue)
+                }),
+                cancellation,
+                deadline,
+            }),
         })
         .await
-        .map_err(|_| PreparationFailure::unavailable("runtime_unavailable"))?;
+        .map_err(|error| PreparationFailure::during_handoff(*task.cancellation.borrow(), &error))?;
         Ok(())
     }
 

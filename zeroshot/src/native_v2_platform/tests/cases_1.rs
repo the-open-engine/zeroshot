@@ -340,24 +340,8 @@ async fn failed_reservation_returns_no_resume_receipt_and_settles_preparation() 
     let result = tokio::time::timeout(
         Duration::from_secs(2),
         controller.resume(RunResumeParams {
-            if_revision: None,
-            public_answer: None,
-            answer_actor: None,
-            discard_workspace_changes: None,
-            runtime: None,
-            from: None,
-            part_id: source_id.clone(),
-            run_id: source_id,
             successor_run_id: successor.clone(),
-            connections: BTreeMap::from([(
-                ConnectionKey::new("test").assert_value(),
-                test_connection_values("fresh-secret"),
-            )]),
-            connection_resolver: None,
-            github_token: None,
-            git_credentials: None,
-            commit_identity: None,
-            commit_co_author: None,
+            ..suspension_tests::resume_params(&source_id)
         }),
     )
     .await
@@ -418,6 +402,7 @@ async fn wave8_cli_contract_retained_cleanup_and_discard_fail_closed_across_reco
             github_token: None,
             git_credentials: None,
             commit_identity: None,
+            answer_vector_id: None,
             commit_co_author: None,
         })
         .await
@@ -690,6 +675,7 @@ async fn assert_recoverable_source_resume(
             github_token: None,
             git_credentials: None,
             commit_identity: Some(crate::native_v2_candidate::test_support::bot_commit_identity()),
+            answer_vector_id: None,
             commit_co_author: Some(crate::native_v2_candidate::test_support::co_author_identity()),
         })
         .await
@@ -936,6 +922,7 @@ async fn resume_runtime_readmits_replacement_before_allocation_and_preserves_def
             github_token: None,
             git_credentials: None,
             commit_identity: None,
+            answer_vector_id: None,
             commit_co_author: None,
         };
         assert!(controller.resume(params.clone()).await.is_err());

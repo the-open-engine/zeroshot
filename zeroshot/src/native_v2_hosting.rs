@@ -20,8 +20,8 @@ pub use crate::active_memory::{
 pub use crate::active_memory::runtime::{repository_key, authored_graph_hash};
 
 pub use workspaces::{
-    ConversationFiles, HostedRequestContinuation, HostedWorkspace, HostedWorkspaceRequest,
-    HostedWorkspaceStorage,
+    ConversationFiles, HostedRequestContinuation, HostedWakeAnswers, HostedWorkspace,
+    HostedWorkspaceRequest, HostedWorkspaceStorage,
 };
 pub use delivery_validation::{HostedDeliveryValidationFactory, HostedDeliveryValidationRequest};
 

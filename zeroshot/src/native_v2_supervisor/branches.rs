@@ -84,28 +84,8 @@ impl NativeV2Supervisor {
         snapshot: &RunSnapshot,
         resolution: &openengine_cluster_protocol::RequestResolution,
     ) -> Result<(), String> {
-        use crate::native_v2_request::RequestOutcome;
-
         let hold = crate::native_v2_request::selected(snapshot, resolution.request_id())?;
-        let node = crate::native_v2_request::pending_execution(snapshot, hold)
-            .ok_or("request is no longer pending")?;
-        let RunSuspension::Request { request, .. } = hold else {
-            return Err("request is no longer pending".into());
-        };
-        let mut events =
-            crate::native_v2_request::acceptance_events(&self.run_id, request, resolution)
-                .map_err(|e| e.to_string())?;
-        events.extend(
-            logging::completion_events(
-                NodeCompletion {
-                    reference: node.reference.clone(),
-                    outcome: resolution.outcome(),
-                },
-                None,
-                None,
-            )
-            .map_err(|e| e.to_string())?,
-        );
+        let events = branch_answer_events(snapshot, hold, resolution)?;
         self.ledger
             .append(&self.run_id, events)
             .await
@@ -236,6 +216,34 @@ impl NativeV2Supervisor {
         }
         Ok(())
     }
+}
+
+pub(crate) fn branch_answer_events(
+    snapshot: &RunSnapshot,
+    hold: &RunSuspension,
+    resolution: &openengine_cluster_protocol::RequestResolution,
+) -> Result<Vec<RunEvent>, String> {
+    use crate::native_v2_request::RequestOutcome;
+    let node = crate::native_v2_request::pending_execution(snapshot, hold)
+        .ok_or("request is no longer pending")?;
+    let RunSuspension::Request { request, .. } = hold else {
+        return Err("request is no longer pending".into());
+    };
+    let mut events =
+        crate::native_v2_request::acceptance_events(&snapshot.run_id, request, resolution)
+            .map_err(|error| error.to_string())?;
+    events.extend(
+        logging::completion_events(
+            NodeCompletion {
+                reference: node.reference.clone(),
+                outcome: resolution.outcome(),
+            },
+            None,
+            None,
+        )
+        .map_err(|error| error.to_string())?,
+    );
+    Ok(events)
 }
 
 /// The earliest timer represents a suspended group to the host. A short timer keeps

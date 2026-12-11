@@ -581,6 +581,7 @@ async fn resume_native<B: NativeV2CliBackend>(
                 github_token,
                 git_credentials: None,
                 commit_identity: None,
+                answer_vector_id: None,
                 commit_co_author: None,
             },
             command.discard_workspace_changes,

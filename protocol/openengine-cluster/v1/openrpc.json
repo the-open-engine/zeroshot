@@ -1110,6 +1110,13 @@
           }
         },
         {
+          "name": "answerVectorId",
+          "required": false,
+          "schema": {
+            "$ref": "schema.json#/$defs/RunResumeParams/properties/answerVectorId"
+          }
+        },
+        {
           "name": "discardWorkspaceChanges",
           "required": false,
           "schema": {

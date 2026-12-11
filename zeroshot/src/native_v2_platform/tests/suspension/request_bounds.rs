@@ -115,6 +115,7 @@ fn resolution_events(snapshot: &RunSnapshot, run_id: &RunId, output: &Value) -> 
             },
         )),
         request_id: None,
+        answer_vector_id: None,
         answer: openengine_cluster_protocol::RequestAnswer {
             signals: serde_json::from_value(json!({"decision":"approved"})).assert_value(),
             output: output.clone(),

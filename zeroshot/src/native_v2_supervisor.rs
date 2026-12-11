@@ -1010,4 +1010,5 @@ pub(crate) use environment::{ConnectionResolutionError, DynamicConnectionPlan, R
 use runtime::*;
 
 mod branches;
+pub(crate) use branches::branch_answer_events;
 mod suspension;
