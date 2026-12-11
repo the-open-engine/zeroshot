@@ -34,9 +34,11 @@ A graph is a typed program that zeroshot enforces. The built-in templates (`soft
 | [Plugin](../guides/plugins.md)                                        | Runs zeroshot from ChatGPT, Codex or Claude            |
 
 To supervise jobs locally, use cron or macOS launchd to start a short graph on each tick.
-A script step can read a queue and invoke `zeroshot run --detach` with the job's profile and
-checkout. Omit `--target` to run on this machine. Save the submission key before starting the
-job so a retry can submit the same request with the same key. Store the returned run ID in a
-ledger outside both workspaces so a later tick can read it with `zeroshot status`.
+A [local script step](../reference/runtime-plan.md#script) can read a queue and record the next
+job's profile, checkout and submission key in a ledger outside the run workspace. Have the host
+launcher submit that job with `zeroshot run --detach` and omit `--target` to use the same machine.
+Starting the job from the launcher gives it a lifetime independent of the supervisor step's
+[process cleanup](../reference/execution.md#process-cleanup). If the receipt is lost, retry the
+same request with the saved key. Record the returned run ID so a later tick can read its status.
 A [wait inside a bounded loop](../guides/wait.md#long-work-over-many-items) can pace checks
-within one run. [Script bindings](../reference/runtime-plan.md#script) require local execution.
+within one run.
