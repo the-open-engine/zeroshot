@@ -11,6 +11,12 @@
   successor, match ordinary recovery requests to the exact recorded grant. With a replacement
   runtime, allow only recorded or caller-declared fields and require all original source fields.
   [Recovery authorization](../native_v2_target.rs) · [Target access](../../../docs/concepts/targets.md)
+- Try the current user's saved login before requesting a device code. For an existing run, check
+  access with `zeroshot status RUN_ID --target TARGET`. Request a login only if the CLI reports
+  `target login required`.
+- On headless Linux, use `ZEROSHOT_CREDENTIAL_STORE=file zeroshot target login TARGET` for a login
+  that survives across shells. Before approval, tell the user the CLI stores the refresh token
+  unencrypted in an owner-only file. Verify access from a fresh shell under the same Linux account.
 - For an ambiguous submission, reconcile with its existing submission key. Preserve the original
   run ID and the exact-part guard on controls. Reconnect observation from its durable cursor.
   `history --part` reads one physical part. Local `history` and `history --definition` read stored data
