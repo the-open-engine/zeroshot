@@ -76,18 +76,9 @@ async fn mapped_requests_wake_independently_and_accept_answers_while_a_sibling_r
     let driver = Arc::new(FakeDriver::new(Behavior::Hang));
     let (ledger, _, runtime) = runtime_parts(driver.clone());
     let mut allocator = SuspensionAllocator::new(runtime);
-    allocator.store = Arc::new(SuspensionStore {
-        retained_ledger: true,
-        ..Default::default()
-    });
+    allocator.store = retained_store();
     let store = allocator.store.clone();
-    let controller = NativeV2PlatformController::new_with_delivery_policy(
-        ledger.clone(),
-        Arc::new(allocator),
-        DeliveryPolicy::Optional,
-    )
-    .await
-    .assert_value();
+    let controller = retained_test_controller(&ledger, allocator).await;
     let run = submit_test_request(&controller, mapped_request())
         .await
         .expect("mapped request admission")
@@ -124,9 +115,57 @@ async fn mapped_requests_wake_independently_and_accept_answers_while_a_sibling_r
         .assert_value();
     assert_eq!(pending.requests.len(), 1);
     assert_eq!(pending.requests[0].request_id.as_ref(), Some(&first));
-    let live = live_answer(&successor, first);
-    let receipt = controller.resume(live.clone()).await.assert_value();
+    let mut live = live_answer(&successor, first.clone());
+    live.answer_vector_id = Some(first);
+    assert!(matches!(
+        controller.resume(live.clone()).await,
+        Err(NativeV2PlatformError::InvalidRequest(error))
+            if error == "answer vector ID is already in use"
+    ));
+    let mut competing = live.clone();
+    live.answer_vector_id =
+        Some(openengine_cluster_protocol::VectorId::new("first-submission").unwrap());
+    competing.answer_vector_id =
+        Some(openengine_cluster_protocol::VectorId::new("second-submission").unwrap());
+    let (left, right) = tokio::join!(
+        controller.resume(live.clone()),
+        controller.resume(competing.clone())
+    );
+    assert_ne!(left.is_ok(), right.is_ok());
+    let (receipt, winner, loser) = if let Ok(receipt) = left {
+        (
+            receipt,
+            live.answer_vector_id.clone(),
+            competing.answer_vector_id,
+        )
+    } else {
+        (
+            right.assert_value(),
+            competing.answer_vector_id,
+            live.answer_vector_id.clone(),
+        )
+    };
     assert_eq!(receipt.current_part_id, successor);
+    let vectors = controller
+        .vectors(RunVectorsParams {
+            run_id: successor.clone(),
+            part_id: Some(successor.clone()),
+            after: None,
+            limit: None,
+        })
+        .await
+        .assert_value()
+        .vectors;
+    assert!(
+        vectors
+            .iter()
+            .any(|vector| Some(&vector.id) == winner.as_ref())
+    );
+    assert!(
+        !vectors
+            .iter()
+            .any(|vector| Some(&vector.id) == loser.as_ref())
+    );
     tokio::time::timeout(Duration::from_secs(5), async {
         while driver.starts.load(Ordering::SeqCst) < 2 {
             tokio::task::yield_now().await;
@@ -354,29 +393,66 @@ async fn assert_completed_routes(
     }
 }
 
-#[tokio::test]
-async fn addressed_answers_and_deadlines_across_a_preparing_successor() {
-    let driver = Arc::new(FakeDriver::new(Behavior::Hang));
-    let (ledger, _, runtime) = runtime_parts(driver.clone());
+struct GatedRestoredRun {
+    controller: NativeV2PlatformController,
+    ledger: Arc<FakeRunLedger>,
+    clock: Arc<AtomicU64>,
+    store: Arc<SuspensionStore>,
+}
+
+fn retained_store() -> Arc<SuspensionStore> {
+    Arc::new(SuspensionStore {
+        retained_ledger: true,
+        ..Default::default()
+    })
+}
+
+async fn gated_restored_run(
+    driver: Arc<FakeDriver>,
+    gate: watch::Sender<bool>,
+) -> GatedRestoredRun {
+    let (ledger, _, runtime) = runtime_parts(driver);
     let mut allocator = SuspensionAllocator::new(runtime);
     let clock = Arc::new(AtomicU64::new(1000));
     allocator.policy.wall_clock = {
         let clock = clock.clone();
         Arc::new(move || UnixTimestampMillis::new(clock.load(Ordering::SeqCst)).unwrap())
     };
-    let gate = watch::channel(false).0;
-    allocator.preparation_gate = Some(gate.clone());
-    allocator.store = Arc::new(SuspensionStore {
-        retained_ledger: true,
-        ..Default::default()
-    });
-    let controller = NativeV2PlatformController::new_with_delivery_policy(
+    allocator.preparation_gate = Some(gate);
+    allocator.store = retained_store();
+    let store = allocator.store.clone();
+    let controller = retained_test_controller(&ledger, allocator).await;
+    GatedRestoredRun {
+        controller,
+        ledger,
+        clock,
+        store,
+    }
+}
+
+async fn retained_test_controller(
+    ledger: &Arc<FakeRunLedger>,
+    allocator: SuspensionAllocator,
+) -> NativeV2PlatformController {
+    NativeV2PlatformController::new_with_delivery_policy(
         ledger.clone(),
         Arc::new(allocator),
         DeliveryPolicy::Optional,
     )
     .await
-    .unwrap();
+    .unwrap()
+}
+
+#[tokio::test]
+async fn addressed_answers_and_deadlines_across_a_preparing_successor() {
+    let driver = Arc::new(FakeDriver::new(Behavior::Hang));
+    let gate = watch::channel(false).0;
+    let GatedRestoredRun {
+        controller,
+        ledger,
+        clock,
+        ..
+    } = gated_restored_run(driver.clone(), gate.clone()).await;
     let run = submit_test_request(&controller, requests_with_timeout_route())
         .await
         .unwrap()
@@ -455,42 +531,49 @@ async fn addressed_answers_and_deadlines_across_a_preparing_successor() {
 async fn completing_branch_controller() -> NativeV2PlatformController {
     let (ledger, _, runtime) = runtime_parts(Arc::new(FakeDriver::new(Behavior::Complete)));
     let mut allocator = SuspensionAllocator::new(runtime);
-    allocator.store = Arc::new(SuspensionStore {
-        retained_ledger: true,
-        ..Default::default()
-    });
-    NativeV2PlatformController::new_with_delivery_policy(
-        ledger,
-        Arc::new(allocator),
-        DeliveryPolicy::Optional,
-    )
-    .await
-    .unwrap()
+    allocator.store = retained_store();
+    retained_test_controller(&ledger, allocator).await
+}
+
+fn any_join_request(additional_questions: &[&str]) -> RunSubmitParams {
+    let mut submission = requests::ask_request();
+    let mut graph = serde_json::to_value(&submission.submission.graph).unwrap();
+    let mut first = graph["root"]["children"][0].clone();
+    first["timeoutMs"] = json!(86_400_000);
+    let mut branches = vec![first.clone()];
+    let mut plan = serde_json::to_value(&submission.submission.runtime).unwrap();
+    for &name in additional_questions {
+        let mut branch = first.clone();
+        branch["name"] = json!(name);
+        branches.push(branch);
+        plan["nodes"][name] = json!({"kind":"request"});
+    }
+    graph["root"]["children"] = json!([{"kind":"par","name":"race","state":graph["root"]["state"],
+        "promotedStatePaths":[],"join":{"kind":"any"},"branches":branches},
+        graph["root"]["children"][1]["otherwise"], graph["root"]["children"][2]]);
+    submission.submission.graph = serde_json::from_value(graph).unwrap();
+    submission.submission.runtime = serde_json::from_value(plan).unwrap();
+    submission
+}
+
+async fn suspended_any_join(
+    controller: &NativeV2PlatformController,
+    additional_questions: &[&str],
+) -> (RunId, Vec<openengine_cluster_protocol::InboxEntry>) {
+    let run = submit_test_request(controller, any_join_request(additional_questions))
+        .await
+        .unwrap()
+        .run_id;
+    requests::suspended(controller, &run).await;
+    let rows = pending_inbox(controller).await;
+    assert_eq!(rows.len(), additional_questions.len() + 1);
+    (run, rows)
 }
 
 #[tokio::test]
 async fn any_join_voids_the_other_parked_question() {
     let controller = completing_branch_controller().await;
-    let mut submission = requests::ask_request();
-    let mut graph = serde_json::to_value(&submission.submission.graph).unwrap();
-    let mut first = graph["root"]["children"][0].clone();
-    first["timeoutMs"] = json!(86_400_000);
-    let mut other = first.clone();
-    other["name"] = json!("second_question");
-    graph["root"]["children"] = json!([{"kind":"par","name":"race","state":graph["root"]["state"],
-        "promotedStatePaths":[],"join":{"kind":"any"},"branches":[first,other]},
-        graph["root"]["children"][1]["otherwise"], graph["root"]["children"][2]]);
-    submission.submission.graph = serde_json::from_value(graph).unwrap();
-    let mut plan = serde_json::to_value(&submission.submission.runtime).unwrap();
-    plan["nodes"]["second_question"] = json!({"kind":"request"});
-    submission.submission.runtime = serde_json::from_value(plan).unwrap();
-    let run = submit_test_request(&controller, submission)
-        .await
-        .unwrap()
-        .run_id;
-    requests::suspended(&controller, &run).await;
-    let rows = pending_inbox(&controller).await;
-    assert_eq!(rows.len(), 2);
+    let (run, rows) = suspended_any_join(&controller, &["second_question"]).await;
     assert!(
         controller
             .inbox_list(InboxListParams::default())
@@ -540,6 +623,146 @@ async fn any_join_voids_the_other_parked_question() {
             .await
             .is_err()
     );
+}
+
+#[tokio::test]
+async fn accepted_wake_answer_precedes_the_first_any_join_decision() {
+    let driver = Arc::new(FakeDriver::new(Behavior::Hang));
+    let gate = watch::channel(false).0;
+    let GatedRestoredRun {
+        controller,
+        ledger,
+        clock,
+        store,
+    } = gated_restored_run(driver.clone(), gate.clone()).await;
+    let (run, rows) = suspended_any_join(&controller, &["second_question"]).await;
+    let first = rows[0].request_id.clone().unwrap();
+    let second = rows[1].request_id.clone().unwrap();
+    let source = ledger.get(&run).await.unwrap().unwrap();
+    let suspension = crate::native_v2_request::selected(&source.snapshot, Some(&second))
+        .unwrap()
+        .clone();
+    let successor = controller
+        .resume(answer(&run, first.clone()))
+        .await
+        .unwrap()
+        .current_part_id;
+    let saved_id = openengine_cluster_protocol::VectorId::new("saved-answer").unwrap();
+    store.wake_answers.lock().unwrap().push(
+        crate::native_v2_hosting::HostedRequestContinuation::validate_answer(
+            suspension,
+            answer(&run, second.clone()).from.unwrap(),
+            UnixTimestampMillis::new(1_100).unwrap(),
+        )
+        .unwrap()
+        .with_answer_vector_id(Some(saved_id.clone())),
+    );
+    clock.store(rows[1].expires_at.get(), Ordering::SeqCst);
+    gate.send_replace(true);
+    tokio::time::timeout(Duration::from_secs(5), driver.wait_started())
+        .await
+        .expect("work after the join starts only after both answers settle");
+    let vectors = controller
+        .vectors(RunVectorsParams {
+            run_id: successor.clone(),
+            part_id: Some(successor.clone()),
+            after: None,
+            limit: None,
+        })
+        .await
+        .unwrap();
+    let disposition: Vec<_> = vectors
+        .vectors
+        .iter()
+        .filter_map(|vector| match &vector.content {
+            openengine_cluster_protocol::RunVectorSummaryContent::Answer { request_id } => {
+                Some(request_id)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(disposition, [&first, &second]);
+    assert!(vectors.vectors.iter().any(|vector| vector.id == saved_id));
+    let mut stored = ledger.get(&successor).await.unwrap().unwrap();
+    let before = stored.snapshot.cursor.clone();
+    let replay = NativeNodeRunner::new(
+        &stored.admitted,
+        Arc::new(FakeDriver::new(Behavior::Complete)),
+        Arc::new(FakeSessionFactory::default()),
+    )
+    .unwrap();
+    controller
+        .finish_wake_preparation(
+            &mut stored,
+            &replay,
+            preparation::WakePreparation {
+                continuing: true,
+                cancellation: watch::channel(false).1,
+                deadline: tokio::time::Instant::now() + Duration::from_secs(1),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        ledger
+            .get(&successor)
+            .await
+            .unwrap()
+            .unwrap()
+            .snapshot
+            .cursor,
+        before
+    );
+    driver.release_workers.send_replace(true);
+    assert!(matches!(
+        terminal(&controller, &successor).await,
+        TerminalResult::Succeeded { .. }
+    ));
+}
+
+#[tokio::test]
+async fn wake_batch_rejects_two_requests_with_the_same_answer_vector_id() {
+    let driver = Arc::new(FakeDriver::new(Behavior::Complete));
+    let gate = watch::channel(false).0;
+    let GatedRestoredRun {
+        controller,
+        ledger,
+        store,
+        ..
+    } = gated_restored_run(driver, gate.clone()).await;
+    let (run, rows) = suspended_any_join(&controller, &["second_question", "third_question"]).await;
+    let source = ledger.get(&run).await.unwrap().unwrap();
+    let successor = controller
+        .resume(answer(&run, rows[0].request_id.clone().unwrap()))
+        .await
+        .unwrap()
+        .current_part_id;
+    let duplicate = openengine_cluster_protocol::VectorId::new("duplicate-answer").unwrap();
+    *store.wake_answers.lock().unwrap() = rows[1..]
+        .iter()
+        .map(|row| {
+            let id = row.request_id.clone().unwrap();
+            let suspension = crate::native_v2_request::selected(&source.snapshot, Some(&id))
+                .unwrap()
+                .clone();
+            crate::native_v2_hosting::HostedRequestContinuation::validate_answer(
+                suspension,
+                answer(&run, id).from.unwrap(),
+                UnixTimestampMillis::new(1_100).unwrap(),
+            )
+            .unwrap()
+            .with_answer_vector_id(Some(duplicate.clone()))
+        })
+        .collect();
+    gate.send_replace(true);
+    assert!(matches!(
+        terminal(&controller, &successor).await,
+        TerminalResult::Failed { .. }
+    ));
+    assert!(matches!(
+        ledger.vector_cursor(&successor, &duplicate).await,
+        Err(RunLedgerError::VectorNotFound)
+    ));
 }
 
 #[tokio::test]

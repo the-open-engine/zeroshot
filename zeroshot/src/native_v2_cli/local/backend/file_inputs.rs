@@ -207,8 +207,11 @@ impl LocalCliBackend {
         resolution: &mut Option<openengine_cluster_protocol::RequestResolution>,
     ) -> Result<Option<crate::native_v2_files::inputs::FileInputClaim>, NativeV2CliError> {
         let mut input_claim = None;
-        if let Some(openengine_cluster_protocol::RequestResolution::Answer { answer, request_id }) =
-            resolution
+        if let Some(openengine_cluster_protocol::RequestResolution::Answer {
+            answer,
+            request_id,
+            ..
+        }) = resolution
         {
             let stored = self
                 .stored_request_part(&params.run_id, "request is unavailable")

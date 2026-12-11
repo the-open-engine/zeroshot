@@ -205,6 +205,7 @@ async fn exercise_named_run_rejections(backend: &LocalCliBackend) {
                     runtime: None,
                     git_credentials: None,
                     commit_identity: None,
+                    answer_vector_id: None,
                     commit_co_author: None,
 
                     part_id: run_id.clone(),
@@ -316,6 +317,7 @@ async fn exercise_absent_local_run_failures(backend: &LocalCliBackend) {
                     runtime: None,
                     git_credentials: None,
                     commit_identity: None,
+                    answer_vector_id: None,
                     commit_co_author: None,
 
                     run_id,
@@ -437,6 +439,7 @@ async fn local_resume_rejects_an_unusable_state_root_before_observing_the_run() 
                 runtime: None,
                 git_credentials: None,
                 commit_identity: None,
+                answer_vector_id: None,
                 commit_co_author: None,
 
                 part_id: run_id("0199f33f-3b44-7d21-9000-000000000042").clone(),
@@ -484,6 +487,7 @@ async fn local_resume_rejects_a_commit_identity_or_co_author_before_touching_loc
                     github_token: None,
                     git_credentials: None,
                     commit_identity,
+                    answer_vector_id: None,
                     commit_co_author,
                 },
                 false,
@@ -786,6 +790,7 @@ async fn legacy_git_delivery_resume_without_branch_ownership_refuses_before_any_
                         github_token: None,
                         git_credentials: None,
                         commit_identity: None,
+                        answer_vector_id: None,
                         commit_co_author: None,
                     },
                     discard,

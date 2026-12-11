@@ -149,6 +149,7 @@ pub fn resolve(
         .map_err(|error| format!("$.output: {error}"))?;
     let resolution = RequestResolution::Answer {
         request_id,
+        answer_vector_id: None,
         answer: RequestAnswer {
             signals: signals.clone(),
             output: output.clone(),
@@ -207,6 +208,22 @@ pub(crate) fn resolution_vector(
         RequestResolution::Expiry { .. } => openengine_cluster_protocol::RunVectorContent::Expiry {
             request_id: request.id.clone(),
         },
+    }
+}
+
+pub(crate) fn resolution_event(
+    run_id: &openengine_cluster_protocol::RunId,
+    request: &openengine_cluster_protocol::RunRequest,
+    resolution: &RequestResolution,
+) -> Result<crate::v2_run_ledger::RunEvent, crate::v2_run_ledger::RunLedgerError> {
+    let content = resolution_vector(request, resolution);
+    match resolution.answer_vector_id() {
+        Some(id) => Ok(crate::v2_run_ledger::vector_event_with_id(
+            run_id,
+            content,
+            id.clone(),
+        )),
+        None => crate::v2_run_ledger::vector_event(run_id, content),
     }
 }
 
@@ -298,11 +315,8 @@ pub(crate) fn validate_resolution(
     let RunSuspension::Request { request, .. } = hold else {
         return Err("run has no request".to_owned());
     };
-    let vector = crate::v2_run_ledger::vector_event(
-        successor_run_id,
-        resolution_vector(request, resolution),
-    )
-    .map_err(|error| format!("$.output: {error}"))?;
+    let vector = resolution_event(successor_run_id, request, resolution)
+        .map_err(|error| format!("$.output: {error}"))?;
     crate::v2_run_ledger::validate_event(&vector).map_err(|error| format!("$.output: {error}"))
 }
 

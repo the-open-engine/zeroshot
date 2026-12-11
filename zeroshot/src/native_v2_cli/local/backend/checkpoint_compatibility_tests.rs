@@ -10,6 +10,7 @@ fn params(from: Option<RunResumeFrom>) -> openengine_cluster_protocol::RunResume
         runtime: None,
         git_credentials: None,
         commit_identity: None,
+        answer_vector_id: None,
         commit_co_author: None,
 
         part_id: RunId::new("0199f33f-3b44-7d21-9000-000000000001"),

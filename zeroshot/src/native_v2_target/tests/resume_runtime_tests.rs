@@ -38,6 +38,7 @@ async fn direct_resume_runtime_authorizes_new_declarations_and_preserves_source_
         github_token: None,
         git_credentials: None,
         commit_identity: None,
+        answer_vector_id: None,
         commit_co_author: None,
     };
     fixture
@@ -124,6 +125,7 @@ async fn direct_resume_runtime_accepts_forge_default_names_without_expanding_sec
         github_token: None,
         git_credentials: None,
         commit_identity: None,
+        answer_vector_id: None,
         commit_co_author: None,
     };
     connector

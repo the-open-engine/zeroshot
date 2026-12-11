@@ -494,6 +494,7 @@ async fn wave7_cli_contract_oecp_default_optional_authority_is_refused() {
         runtime: None,
         git_credentials: None,
         commit_identity: None,
+        answer_vector_id: None,
         commit_co_author: None,
 
         part_id: run_id.clone(),
@@ -653,6 +654,7 @@ async fn oecp_optional_authority_defaults_are_explicit_and_fail_closed() {
                     github_token: None,
                     git_credentials: None,
                     commit_identity: None,
+                    answer_vector_id: None,
                     commit_co_author: None,
                 },
                 false,

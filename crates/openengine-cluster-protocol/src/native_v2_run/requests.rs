@@ -35,6 +35,12 @@ pub enum RequestResolution {
     Answer {
         #[serde(default, rename = "requestId", skip_serializing_if = "Option::is_none")]
         request_id: Option<crate::VectorId>,
+        #[serde(
+            default,
+            rename = "answerVectorId",
+            skip_serializing_if = "Option::is_none"
+        )]
+        answer_vector_id: Option<VectorId>,
         answer: RequestAnswer,
     },
     Expiry {
@@ -44,6 +50,25 @@ pub enum RequestResolution {
 }
 
 impl RequestResolution {
+    pub fn with_answer_vector_id(mut self, id: Option<VectorId>) -> Self {
+        if let Self::Answer {
+            answer_vector_id, ..
+        } = &mut self
+        {
+            *answer_vector_id = id;
+        }
+        self
+    }
+
+    pub fn answer_vector_id(&self) -> Option<&VectorId> {
+        match self {
+            Self::Answer {
+                answer_vector_id, ..
+            } => answer_vector_id.as_ref(),
+            Self::Expiry { .. } => None,
+        }
+    }
+
     pub fn request_id(&self) -> Option<&VectorId> {
         match self {
             Self::Answer { request_id, .. } | Self::Expiry { request_id } => request_id.as_ref(),
