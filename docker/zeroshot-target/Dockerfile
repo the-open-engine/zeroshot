@@ -89,7 +89,9 @@ RUN export CARGO_BUILD_JOBS=1 CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARG
     && cargo test --locked --package zeroshot --lib --no-default-features --features ui \
         native_v2_local::workspace::tests -- --test-threads=2 \
     && cargo test --locked --package zeroshot --lib --no-default-features --features ui \
-        native_v2_local::contract_tests::local_git_metadata_rejects_invalid_records_and_bounds_untrusted_output -- --exact
+        native_v2_local::contract_tests::local_git_metadata_rejects_invalid_records_and_bounds_untrusted_output -- --exact \
+    && cargo test --locked --package zeroshot --lib --no-default-features --features ui \
+        delivery_metadata -- --test-threads=2
 
 FROM python:3.12.14-slim-trixie@sha256:78387bc3881b8273120a12ebe6c1ab22b018ccc2c9adf565ae1ac9b536e184ea AS python-runtime
 

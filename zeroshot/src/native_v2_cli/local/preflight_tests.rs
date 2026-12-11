@@ -116,6 +116,58 @@ impl Fixture {
 
 const MAIN_REF: &str = "if [ \"$reference\" = refs/heads/main ]; then printf '0123456789abcdef0123456789abcdef01234567\\t%s\\n' \"$reference\"; fi\nexit 0";
 
+#[tokio::test]
+async fn delivery_metadata_rejection_precedes_local_execution() {
+    use crate::native_v2_admission::tests::delivery_metadata::*;
+    for mode in [DeliveryMode::PullRequestV2, DeliveryMode::MergeV3] {
+        let mut fixture = Fixture::new(MAIN_REF);
+        let started = fixture.root.child("controller-started");
+        let controller = fixture.root.child("controller");
+        openengine_cluster_testkit::fixture::write_executable(
+            &controller,
+            format!("#!/bin/sh\ntouch '{}'\n", started.display()),
+            0o700,
+        )
+        .assert_value();
+        fixture.backend.executable = controller;
+        for (label, patch) in invalid_metadata() {
+            let mut request = fixture.request(mode);
+            request.intent.graph = metadata_graph(mode);
+            *request.intent.runtime.nodes_mut() = metadata_nodes();
+            request.intent.initial_input = manifest();
+            request
+                .intent
+                .initial_input
+                .as_object_mut()
+                .assert_value()
+                .extend(patch.as_object().assert_value().clone());
+            let error = fixture
+                .backend
+                .start_controller(with_declared_github_token(request))
+                .await
+                .expect_err(label)
+                .to_string();
+            assert!(
+                error.contains("invalid metadata") || error.contains("initial input"),
+                "{label}: {error}"
+            );
+            assert!(!fixture.backend.state_root.join("runs").exists());
+            assert!(!started.exists());
+            assert!(fixture.observations().is_empty());
+        }
+        let mut valid = fixture.request(mode);
+        valid.intent.graph = metadata_graph(mode);
+        *valid.intent.runtime.nodes_mut() = metadata_nodes();
+        valid.intent.initial_input = manifest();
+        fixture
+            .backend
+            .prepare_run(with_declared_github_token(valid))
+            .await
+            .assert_value();
+        assert!(!started.exists());
+    }
+}
+
 pub(super) struct ForgeFixture {
     base: SourceForgeBaseUrl,
     ca: PathBuf,

@@ -567,6 +567,72 @@ async fn invalid_submission_fails_before_run_allocation() {
 }
 
 #[tokio::test]
+async fn delivery_metadata_rejection_precedes_hosted_allocation_and_execution() {
+    use crate::native_v2_admission::tests::delivery_metadata::*;
+    use crate::native_v2_delivery::DeliveryMode;
+    let root = TestDirectory::new("hosted-delivery-metadata");
+    let mut config = hosting_config(root.path().to_owned());
+    config.git_program = root.child("git-must-not-run");
+    let started = root.child("agent-started");
+    let agent = root.child("agent");
+    openengine_cluster_testkit::fixture::write_executable(
+        &agent,
+        format!("#!/bin/sh\ntouch '{}'\n", started.display()),
+        0o700,
+    )
+    .assert_value();
+    config.codex_executable = agent;
+    let factory = ProductionTargetControllerFactory::new(config);
+    let controller = factory.create_controller().await.assert_value();
+    for mode in [DeliveryMode::PullRequestV2, DeliveryMode::MergeV3] {
+        for (label, patch) in invalid_metadata() {
+            let mut request = submission(runtime(BTreeSet::new()), &"a".repeat(40), label);
+            request.graph = metadata_graph(mode);
+            *request.runtime.nodes_mut() = metadata_nodes();
+            request.initial_input = manifest();
+            request
+                .initial_input
+                .as_object_mut()
+                .assert_value()
+                .extend(patch.as_object().assert_value().clone());
+            let error = factory
+                .submit(
+                    &controller,
+                    crate::native_v2_target_authority::TargetRunRequest {
+                        run_id: RunId::new("hosted-delivery-metadata"),
+                        submission: request,
+                        connections: serde_json::from_value(json!({
+                            "openai":{"OPENAI_API_KEY":"test-provider"},
+                            "github":{"GH_TOKEN":"test-forge"}
+                        }))
+                        .assert_value(),
+                        connection_resolver: None,
+                        git_credentials: None,
+                        github_token: None,
+                        commit_identity: None,
+                        commit_co_author: None,
+                    },
+                )
+                .await
+                .assert_error();
+            assert_eq!(
+                error.kind(),
+                TargetAuthorityErrorKind::Invalid,
+                "{label}: {error:?}"
+            );
+            assert!(
+                error.message().contains("invalid metadata")
+                    || error.message().contains("initial input"),
+                "{label}: {error:?}"
+            );
+            assert!(controller.list().await.assert_value().is_empty());
+            assert_eq!(fs::read_dir(root.child("runs")).assert_value().count(), 0);
+            assert!(!started.exists());
+        }
+    }
+}
+
+#[tokio::test]
 async fn invalid_run_environment_fails_before_allocation() {
     let root = TestDirectory::new("hosting-invalid-environment");
     let mut config = hosting_config(root.path().to_owned());

@@ -611,4 +611,5 @@ mod control;
 mod evaluation;
 mod groups;
 mod values;
+pub(crate) use values::bind_payload;
 use values::*;
