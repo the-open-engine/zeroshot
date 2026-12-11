@@ -471,3 +471,46 @@ async fn named_answer_details_refuse_missing_receipts_and_preserve_explicit_lega
             .is_ok()
     );
 }
+
+#[tokio::test]
+async fn inbox_details_are_bound_to_the_requested_run_and_question() {
+    use openengine_cluster_client::{JsonRpcTransport, TransportError, ClientError};
+    use openengine_cluster_protocol::{InboxShowParams, VectorId};
+    struct Reply(Value);
+    #[async_trait::async_trait]
+    impl JsonRpcTransport for Reply {
+        async fn request(&self, request: String) -> Result<String, TransportError> {
+            let request: Value = serde_json::from_str(&request).unwrap();
+            if let Some(reply) = support::initialize_reply(&request) {
+                return Ok(reply);
+            }
+            assert_eq!(request["method"], "inbox/show");
+            Ok(json!({"jsonrpc":"2.0","id":request["id"],"result":self.0}).to_string())
+        }
+    }
+    for selected in [None, Some("question")] {
+        for (run, question) in [
+            ("run-1", "question"),
+            ("foreign", "question"),
+            ("run-1", "sibling"),
+        ] {
+            let detail = json!({"runId":run,"node":"approval","createdAt":1,"state":"pending",
+                "request":{"id":question,"text":"Approve?","signals":{},"output":{"kind":"record","fields":{}},"expiresAt":2000}});
+            let mut params = InboxShowParams::new(RunId::new("run-1"));
+            params.request_id = selected.map(|id| VectorId::new(id).unwrap());
+            let result = ClusterClient::new(Reply(detail)).inbox_show(params).await;
+            if run == "run-1" && selected.is_none_or(|id| id == question) {
+                assert_eq!(result.unwrap().request.id.as_str(), question);
+            } else {
+                let expected = if run == "run-1" {
+                    "request identity mismatch"
+                } else {
+                    "run identity mismatch"
+                };
+                assert!(
+                    matches!(result, Err(ClientError::InvalidResponse(message)) if message == expected)
+                );
+            }
+        }
+    }
+}

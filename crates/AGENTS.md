@@ -27,5 +27,6 @@ discovery admitted v4 HTTP writes before negotiation. Keep version-specific writ
 obsolete URLs before side effects. Preserve storage readers independently of strict public DTOs.
 Keep established connection admission usable during compatible reinitialization; failed or
 incompatible negotiation revokes it. Cover independent typed clients sharing a transport.
-Validate subscription receipts against their contract: logs echo the run, while attach echoes
+Bind inbox details to the requested run and explicit question before dispatching an answer; resolve
+an omitted question only once. Validate subscription receipts against their contract: logs echo the run, while attach echoes
 the run and execution. Enforce the execution filter on every received log event.

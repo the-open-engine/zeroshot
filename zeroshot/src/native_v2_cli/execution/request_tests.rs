@@ -27,6 +27,7 @@ struct RequestBackend {
     head_parts: Vec<RunId>,
     status_reads: Mutex<Vec<RunStatusParams>>,
     rejected_answers: Mutex<Vec<(RunSelector, serde_json::Value)>>,
+    detail_identity: Option<(&'static str, &'static str)>,
 }
 
 impl RequestBackend {
@@ -59,6 +60,7 @@ impl RequestBackend {
             head_parts: Default::default(),
             status_reads: Mutex::default(),
             rejected_answers: Mutex::default(),
+            detail_identity: None,
         }
     }
 }
@@ -179,11 +181,13 @@ impl NativeV2CliBackend for RequestBackend {
         {
             return Err(request_error("request unavailable"));
         }
-        serde_json::from_value(
-            json!({"runId":"original", "node":node, "createdAt":created_at, "request":request,
-            "state": if self.now >= request.expires_at { "expired" } else { "pending" }}),
-        )
-        .map_err(|e| NativeV2CliError::Protocol(e.to_string()))
+        let mut detail = json!({"runId":"original", "node":node, "createdAt":created_at, "request":request,
+            "state": if self.now >= request.expires_at { "expired" } else { "pending" }});
+        if let Some((run, question)) = self.detail_identity {
+            detail["runId"] = json!(run);
+            detail["request"]["id"] = json!(question);
+        }
+        serde_json::from_value(detail).map_err(|e| NativeV2CliError::Protocol(e.to_string()))
     }
 
     async fn run_resume_status(
@@ -791,6 +795,47 @@ async fn suspended_rewinds_keep_default_resume_and_ownership_guards() {
                 pinned.run.part_id = Some(RunId::new("original"));
                 assert!(check_resume_status(&pinned, &stale, false).is_err());
             }
+        }
+    }
+}
+
+#[tokio::test]
+async fn answer_refuses_misrouted_details_before_any_mutation_or_upload_release() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(
+        file.path(),
+        r#"{"signals":{"decision":"approved"},"output":{}}"#,
+    )
+    .unwrap();
+    for selected in [None, Some("question")] {
+        for identity in [("foreign", "question"), ("original", "sibling")] {
+            if selected.is_none() && identity.0 == "original" {
+                continue;
+            }
+            let mut backend = RequestBackend::new(false, false);
+            backend.detail_identity = Some(identity);
+            let result = execute_answer(
+                (
+                    RunSelector {
+                        controller: Default::default(),
+                        target: Some("remote".into()),
+                        part_id: None,
+                        run_id: RunId::new("original"),
+                    },
+                    file.path().to_owned(),
+                    false,
+                    selected.map(|id| openengine_cluster_protocol::VectorId::new(id).unwrap()),
+                ),
+                &CliExecutionContext::new(&backend, &|_| None),
+                &mut crate::native_v2_cli::NeverDetach,
+                &mut Vec::new(),
+            )
+            .await;
+            assert!(
+                matches!(result, Err(NativeV2CliError::Protocol(message)) if message.contains("does not match"))
+            );
+            assert!(backend.resumes.lock().unwrap().is_empty());
+            assert!(backend.rejected_answers.lock().unwrap().is_empty());
         }
     }
 }

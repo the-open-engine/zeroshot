@@ -72,6 +72,7 @@ for selection in (
 
 for selection in (
     "native_v2_target::controller_authority::hosted_runs::stream_tests::",
+    "native_v2_target::tests::hosted_authority::runtime_lanes::recovery::hosted_inbox_details_are_bound_to_the_requested_run_and_question",
     "native_v2_target::tests::contracts::runtime_recovery_",
     "native_v2_target::tests::integration::resume_runtime_tests::",
     "native_v2_target::tests::integration::lost_runtime_ack_tests::",
@@ -101,6 +102,7 @@ run(
     "--test-threads=2",
 )
 if os.name != "nt":
+    run("-p", "zeroshot", "--features", "ui", "--lib", "native_v2_hosting::tests::checkout::workspace_storage::external_storage_restores_attested_receipt_separately_from_worker_file_value", "--", "--exact")
     run("-p", "zeroshot", "--features", "ui", "--test", "local_workspaces_chaos", "--test", "native_v2_acp", "--", "--test-threads=2")
     run("-p", "zeroshot", "--features", "ui", "--lib", "native_v2_cli::local::inspection::tests::", "--", "--test-threads=2")
     run(

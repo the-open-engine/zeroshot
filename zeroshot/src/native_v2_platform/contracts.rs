@@ -88,6 +88,8 @@ pub trait CapsuleCleanup: Send + Sync {
 }
 
 pub struct AllocatedCapsule {
+    /// Private acceptance context for the host-restored answer in `vector_seed`.
+    pub request_continuation: Option<crate::native_v2_hosting::HostedRequestContinuation>,
     pub file_publisher: Option<Arc<dyn crate::native_v2_files::publication::RunFilePublisher>>,
     pub vector_seed: Vec<openengine_cluster_protocol::RunVector>,
     pub checkpoints: Option<Arc<dyn crate::native_v2_supervisor::checkpoints::RunCheckpointStore>>,
@@ -106,6 +108,7 @@ impl AllocatedCapsule {
         cleanup: Arc<dyn CapsuleCleanup>,
     ) -> Self {
         Self {
+            request_continuation: None,
             runner,
             file_publisher: None,
             loss,

@@ -630,6 +630,7 @@ impl NativeV2PlatformController {
         } = start;
         let run_id = stored.snapshot.run_id.clone();
         let AllocatedCapsule {
+            request_continuation,
             file_publisher,
             node_instance_floor,
             vector_seed,
@@ -649,8 +650,12 @@ impl NativeV2PlatformController {
         let initialized = async {
             self.reserve_node_instance_floor(&mut stored, node_instance_floor)
                 .await?;
-            self.initialize_allocated(&mut stored, execution_seed, vector_seed)
-                .await?;
+            self.initialize_allocated(
+                &mut stored,
+                execution_seed,
+                (vector_seed, request_continuation),
+            )
+            .await?;
             if let Some(wake) =
                 wake_preparation.filter(|_| restored && self.allocator.supports_request_ask())
             {

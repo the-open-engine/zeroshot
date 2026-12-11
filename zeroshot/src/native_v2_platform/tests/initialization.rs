@@ -258,7 +258,7 @@ async fn seeded_expiry_logs_before_settlement_and_later_continuations_do_not_rep
     let vectors = vec![request, expiry];
     harness
         .controller
-        .initialize_allocated(&mut stored, history.clone(), vectors.clone())
+        .initialize_allocated(&mut stored, history.clone(), (vectors.clone(), None))
         .await
         .assert_value();
     let tail = harness
@@ -326,7 +326,7 @@ async fn seeded_expiry_logs_before_settlement_and_later_continuations_do_not_rep
         .assert_value();
     harness
         .controller
-        .initialize_allocated(&mut stored, history, vectors)
+        .initialize_allocated(&mut stored, history, (vectors, None))
         .await
         .assert_value();
     let tail = harness

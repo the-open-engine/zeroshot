@@ -68,7 +68,7 @@ pub(super) async fn execute_answer<B: NativeV2CliBackend, S: DetachSignal, W: Wr
     result
 }
 
-/// Keep the caller's optional part guard while retrying a concrete observed part.
+/// Bind an omitted question once and retain that selection through retries.
 struct AnswerSubmission {
     selector: RunSelector,
     command: RunResumeCommand,
@@ -95,17 +95,18 @@ impl AnswerSubmission {
             .as_ref()
             .and_then(|from| from.request_id())
             .cloned();
+        let params = openengine_cluster_protocol::InboxShowParams {
+            run_id: self.selector.run_id.clone(),
+            part_id: None,
+            request_id: selected.clone(),
+        };
         let detail = context
             .backend
-            .inbox_show(
-                self.selector.target.as_deref(),
-                openengine_cluster_protocol::InboxShowParams {
-                    run_id: self.selector.run_id.clone(),
-                    part_id: None,
-                    request_id: selected.clone(),
-                },
-            )
+            .inbox_show(self.selector.target.as_deref(), params.clone())
             .await?;
+        detail
+            .validate_selection(&params)
+            .map_err(|message| NativeV2CliError::Protocol(message.into()))?;
         if selected.is_none() && detail.state == openengine_cluster_protocol::RequestState::Answered
         {
             return Err(NativeV2CliError::Usage(
@@ -115,7 +116,7 @@ impl AnswerSubmission {
         if let Some(openengine_cluster_protocol::RunResumeFrom::Answer { request_id, .. }) =
             &mut self.command.from
         {
-            *request_id = Some(detail.request.id.clone());
+            request_id.get_or_insert(detail.request.id.clone());
         }
         let targeted = self
             .command

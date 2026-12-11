@@ -80,6 +80,7 @@ write at its destination. Local, direct and embedded targets use the same graph 
   Mount exact-task OECP on `new_private`; its authenticated adapter must keep task capabilities
   separate from public lineage resolution, which rejects private task IDs as run aliases.
 - Freeze accepted JSON, trusted actor and time together, separately from worker file hydration.
+  Carry private accepted context through restored allocation and commit it with the answer vector.
   Retain storage-specific readers for older ledgers; missing attribution stays unknown.
   Keep finite JSON numbers exact across transport and SQLite round-trips; compare retries exactly.
   Mark legacy hydrated filepath answers unavailable when their original selections cannot be proven.

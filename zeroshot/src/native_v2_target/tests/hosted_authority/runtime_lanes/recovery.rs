@@ -464,3 +464,50 @@ async fn hosted_inbox_reads_advertised_routes_with_an_explicit_large_show_bound(
             .all(|request| request.authorization.as_deref() == Some("Bearer access-1"))
     );
 }
+
+#[tokio::test]
+async fn hosted_inbox_details_are_bound_to_the_requested_run_and_question() {
+    use openengine_cluster_protocol::InboxShowParams;
+    for selected in [None, Some("question")] {
+        for (run, question) in [
+            ("question-run", "question"),
+            ("foreign", "question"),
+            ("question-run", "sibling"),
+        ] {
+            let root = temp_root();
+            let target = RecordingTarget::spawn(move |request, origin, tokens| {
+                match (request.method.as_str(), request.path.as_str()) {
+                    DISCOVERY => { let mut document = control_document(origin);
+                        document["extensions"]["request_ask"] = json!({"kind":"openengine.request-ask/v1"});
+                        document["extensions"]["hosted_inbox"] = json!({"kind":"openengine.hosted-inbox/v1","route_templates":{"list":"/inbox/list","show":"/inbox/{run_id}"}});
+                        ("200 OK", document.to_string()) },
+                    ("POST", "/inbox/question-run") => ("200 OK", json!({"runId":run,"node":"approval","createdAt":1,"state":"pending",
+                        "request":{"id":question,"text":"Approve?","signals":{},"output":{"kind":"record","fields":{}},"expiresAt":2000}}).to_string()),
+                    _ => hosted_response(request, origin, tokens, true),
+                }
+            }).await;
+            let (record, authority) = authenticated_authority(&root, &target.origin).await;
+            let mut params = InboxShowParams::new(RunId::new("question-run"));
+            params.request_id = selected.map(|id| VectorId::new(id).unwrap());
+            let result = authority.hosted_inbox_show(&record, params).await;
+            if run == "question-run" && selected.is_none_or(|id| id == question) {
+                assert_eq!(result.unwrap().unwrap().request.id.as_str(), question);
+            } else {
+                assert!(result.unwrap_err().to_string().contains("does not match"));
+            }
+            let requests = target.stop();
+            assert_eq!(
+                requests
+                    .iter()
+                    .filter(|request| request.path == "/inbox/question-run")
+                    .count(),
+                1
+            );
+            assert!(
+                !requests
+                    .iter()
+                    .any(|request| request.path.contains("resume"))
+            );
+        }
+    }
+}

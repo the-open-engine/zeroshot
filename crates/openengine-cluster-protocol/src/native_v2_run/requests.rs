@@ -255,6 +255,19 @@ pub struct InboxShowResult {
     pub successor_run_id: Option<RunId>,
 }
 impl InboxShowResult {
+    /// Bind a detail response to the requested run and, when supplied, question.
+    pub fn validate_selection(&self, params: &InboxShowParams) -> Result<(), &'static str> {
+        if self.run_id != params.run_id
+            || params
+                .request_id
+                .as_ref()
+                .is_some_and(|id| id != &self.request.id)
+        {
+            return Err("inbox response does not match the requested run and question");
+        }
+        self.validate_receipt()
+    }
+
     /// Public readers require a complete winning value and explicit identity evidence.
     /// Legacy unknown attribution may also have an unknown acceptance time.
     pub fn validate_receipt(&self) -> Result<(), &'static str> {

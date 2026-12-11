@@ -850,8 +850,9 @@ async fn external_storage_restores_attested_receipt_separately_from_worker_file_
         now,
     )
     .unwrap();
-    let fixture = request_workspace_with_continuation(true, continuation).await;
+    let fixture = request_workspace_with_continuation(true, continuation.clone()).await;
     let capsule = fixture.allocate().await.unwrap();
+    assert_eq!(capsule.request_continuation.as_ref(), Some(&continuation));
     assert!(matches!(&capsule.execution_seed[0].state,
         DurableExecutionState::Settled { outcome: WorkerOutcome::Verifier { output: actual, .. }, .. } if actual == &output));
     assert!(capsule.vector_seed.iter().any(|vector| matches!(&vector.content,

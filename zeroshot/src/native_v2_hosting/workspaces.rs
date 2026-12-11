@@ -338,10 +338,13 @@ impl HostedWorkspace {
             },
         })
         .map_err(|error| format!("$.output: {error}"))?;
-        let vector = crate::native_v2_request::resolution_event(run_id, &request, &resolution)
+        let mut events = crate::native_v2_request::acceptance_events(run_id, &request, &resolution)
             .map_err(|error| error.to_string())?;
-        crate::v2_run_ledger::validate_event(&vector)
-            .map_err(|error| format!("$.output: {error}"))?;
+        for event in &events {
+            crate::v2_run_ledger::validate_event(event)
+                .map_err(|error| format!("$.output: {error}"))?;
+        }
+        let vector = events.remove(0);
         if let Some(branch) = &mut execution.branch {
             crate::native_v2_request::settle_branch(branch, Some(&resolution.outcome()));
         }

@@ -134,13 +134,13 @@ impl TargetHttpControlAuthority {
             .await?;
         let detail: openengine_cluster_protocol::InboxShowResult = self
             .hosted_run_post(
-                (url, &access, params),
+                (url, &access, &params),
                 "hosted inbox show",
                 Some(openengine_cluster_protocol::MAX_REQUEST_RESPONSE_BYTES),
             )
             .await?;
         detail
-            .validate_receipt()
+            .validate_selection(&params)
             .map_err(TargetAuthorityError::new)?;
         Ok(Some(detail))
     }
