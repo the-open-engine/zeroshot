@@ -781,6 +781,38 @@ async fn history_routes_keep_json_errors_and_the_local_browser_boundary() {
         response["events"][1]["event"]["reference"]["execution"],
         "1"
     );
+    let summary: Value = client
+        .get(format!(
+            "http://{authority}/ui/api/runs/{}/summary",
+            fixture.id.as_str()
+        ))
+        .send()
+        .await
+        .assert_value()
+        .error_for_status()
+        .assert_value()
+        .json()
+        .await
+        .assert_value();
+    assert_eq!(
+        summary["nodes"],
+        json!([{
+            "node":"worker","executionCount":1,"timedExecutionCount":0,
+            "totalDurationMs":null,"longestDurationMs":null
+        }])
+    );
+    let profile: Value = client
+        .get(format!("http://{authority}/ui/api/profiles/review/summary"))
+        .send()
+        .await
+        .assert_value()
+        .error_for_status()
+        .assert_value()
+        .json()
+        .await
+        .assert_value();
+    assert_eq!(profile["runCount"], 0);
+    assert_eq!(profile["unattributedRunCount"], 1);
     for query in [
         "after=v2%3A999",
         "after=bad",

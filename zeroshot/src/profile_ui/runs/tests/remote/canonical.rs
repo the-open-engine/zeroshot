@@ -467,6 +467,21 @@ async fn a_part_view_of_a_remote_run_shows_a_surviving_part_under_the_run_it_bel
 }
 
 #[tokio::test]
+async fn a_remote_timing_summary_uses_the_same_rewind_cut_as_local_history() {
+    let (fixture, _, _) = rewound().await;
+    let root = fixture.id.clone();
+    let local = fixture
+        .service
+        .timing_summary(&root, None)
+        .await
+        .assert_value();
+    let remote = proxied(fixture).await;
+    let (status, summary) = read(&remote.proxy, &format!("/{}/summary", root.as_str())).await;
+    assert_eq!(status, StatusCode::OK, "{summary}");
+    assert_eq!(summary, json!(local));
+}
+
+#[tokio::test]
 async fn a_part_view_is_refused_when_the_part_definition_is_unavailable_or_of_another_run() {
     let (fixture, _, current) = rewound().await;
     let root = fixture.id.clone();

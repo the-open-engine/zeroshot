@@ -107,6 +107,12 @@ where
         | NativeV2CliCommand::Update
         | NativeV2CliCommand::TargetServe(_)
         | NativeV2CliCommand::Ui { .. } => Err(NativeV2CliError::ProcessCommand),
+        command @ (NativeV2CliCommand::Summary(_)
+        | NativeV2CliCommand::History(_)
+        | NativeV2CliCommand::List { .. }
+        | NativeV2CliCommand::Status(_)) => {
+            execute_run_unary(command, context.backend, output).await
+        }
         command => execute_run_operation(command, context, signal, output).await,
     }
 }
@@ -191,10 +197,6 @@ where
 {
     let backend = context.backend;
     let command = match command {
-        NativeV2CliCommand::History(command) => {
-            write_json(output, &backend.run_history(command).await?)?;
-            return Ok(CliOutcome::Completed);
-        }
         command @ NativeV2CliCommand::Steer { .. } => {
             return steering::execute(command, context, output).await;
         }
@@ -314,12 +316,6 @@ where
         }
         command => command,
     };
-    if matches!(
-        command,
-        NativeV2CliCommand::List { .. } | NativeV2CliCommand::Status(_)
-    ) {
-        return execute_run_unary(command, backend, output).await;
-    }
     execute_run_subscription(command, backend, signal, output).await
 }
 
@@ -746,6 +742,14 @@ where
     W: Write,
 {
     match command {
+        NativeV2CliCommand::Summary(run) => {
+            write_json(output, &backend.run_summary(run).await?)?;
+            Ok(CliOutcome::Completed)
+        }
+        NativeV2CliCommand::History(command) => {
+            write_json(output, &backend.run_history(command).await?)?;
+            Ok(CliOutcome::Completed)
+        }
         NativeV2CliCommand::List { target } => {
             let result = backend
                 .run_list(target.as_deref(), RunListParams::default())

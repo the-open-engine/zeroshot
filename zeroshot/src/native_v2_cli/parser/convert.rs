@@ -190,15 +190,24 @@ fn connection_route(
     })
 }
 
-impl UtilityCommand {
+impl super::InspectCommand {
     fn into_command(self) -> Result<NativeV2CliCommand, NativeV2CliError> {
         match self {
-            Self::Update => Ok(NativeV2CliCommand::Update),
             Self::List(args) => {
                 validated_target(args.target).map(|target| NativeV2CliCommand::List { target })
             }
             Self::Status(args) => args.into_selector().map(NativeV2CliCommand::Status),
             Self::History(args) => args.into_command(),
+            Self::Summary(args) => args.into_command(),
+        }
+    }
+}
+
+impl UtilityCommand {
+    fn into_command(self) -> Result<NativeV2CliCommand, NativeV2CliError> {
+        match self {
+            Self::Update => Ok(NativeV2CliCommand::Update),
+            Self::Inspect(command) => command.into_command(),
             Self::Watch(args) => args.into_command(),
             Self::Logs(args) => args.into_command(),
             Self::Attach(args) => args.into_command(),
@@ -878,6 +887,28 @@ impl RunWatchArgs {
             run: self.run.into_selector()?,
             after: self.after.map(Cursor::new),
         }))
+    }
+}
+
+impl super::SummaryArgs {
+    fn into_command(self) -> Result<NativeV2CliCommand, NativeV2CliError> {
+        use crate::native_v2_cli::TimingSelection;
+        let selection = if let Some(profile) = self.profile {
+            TimingSelection::Profile {
+                name: profile_commands::profile_name(profile)?,
+                target: validated_target(self.route.target)?,
+            }
+        } else {
+            let run = RunSelectorArgs {
+                part: self.part,
+                target: self.route.target,
+                run_id: self
+                    .run_id
+                    .ok_or_else(|| usage("a run ID or --profile is required"))?,
+            };
+            TimingSelection::Run(run.into_selector()?)
+        };
+        Ok(NativeV2CliCommand::Summary(selection))
     }
 }
 

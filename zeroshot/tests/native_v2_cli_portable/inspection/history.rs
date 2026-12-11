@@ -15,6 +15,10 @@ struct Retained {
 
 impl Retained {
     async fn new(fixture: &Fixture, ending: &str) -> Self {
+        Self::with_profile(fixture, ending, None).await
+    }
+
+    async fn with_profile(fixture: &Fixture, ending: &str, profile: Option<&str>) -> Self {
         let id = RunId::new(uuid::Uuid::now_v7().to_string());
         // cmd.exe's mklink requires native separators when testing redirected storage.
         let storage = fixture.root.path("state").join("runs").join(id.as_str());
@@ -24,7 +28,7 @@ impl Retained {
                 .unwrap()
         };
         let submission: RunSubmission = serde_json::from_value(json!({
-            "title":"Retained history", "submissionKey":id, "graph":read("graph.json"),
+            "title":"Retained history", "profileName":profile, "submissionKey":id, "graph":read("graph.json"),
             "runtime":read("runtime.json"), "initialInput":null
         }))
         .unwrap();
@@ -198,7 +202,34 @@ async fn history_paginates_typed_completions_and_exports_the_admitted_definition
         exact,
         serde_json::to_value(service.page(&run.id, None).await.unwrap()).unwrap()
     );
+    let summary = fixture.json(&["summary", run.id.as_str()]);
+    assert_eq!(
+        summary,
+        json!({"runId":run.id,"wallClockMs":0,"nodes":[{
+            "node":"worker","executionCount":3,"timedExecutionCount":3,
+            "totalDurationMs":0,"longestDurationMs":0
+        }]})
+    );
     assert_eq!(before, tree(&run.storage));
+}
+
+#[tokio::test]
+async fn profile_summary_selects_recorded_names_and_counts_each_logical_run_once() {
+    let fixture = Fixture::new();
+    let first = Retained::with_profile(&fixture, "suspended", Some("review")).await;
+    let next = Retained::with_profile(&fixture, "finished", Some("review")).await;
+    first.link(&fixture, None, Some(&next));
+    next.link(&fixture, Some(&first), None);
+    Retained::with_profile(&fixture, "finished", Some("review")).await;
+    Retained::with_profile(&fixture, "finished", Some("other")).await;
+    Retained::new(&fixture, "finished").await;
+    let summary = fixture.json(&["summary", "--profile", "review"]);
+    assert_eq!(
+        summary,
+        json!({"profileName":"review", "runCount":2,"timedRunCount":2,
+        "totalRunWallClockMs":0,"unattributedRunCount":1,"nodes":[{"node":"worker","runCount":2,
+        "executionCount":9,"timedExecutionCount":9,"totalDurationMs":0,"longestDurationMs":0}]})
+    );
 }
 
 #[tokio::test]

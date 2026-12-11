@@ -15,6 +15,7 @@ pub(crate) mod legacy_v1_definition;
 pub mod parts;
 pub(crate) mod status;
 pub mod timeline;
+pub(crate) mod timing;
 mod wire;
 pub use control::ControlRecord;
 pub use contract::{

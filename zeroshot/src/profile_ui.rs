@@ -74,9 +74,14 @@ fn router(state: UiState, target_history: bool) -> Router {
         .route("/ui/api/bootstrap", get(bootstrap))
         .route("/ui/api/profiles", get(list).post(save))
         .route("/ui/api/profiles/{name}", get(show))
+        .route(
+            "/ui/api/profiles/{name}/summary",
+            get(runs::profile_timing_summary),
+        )
         .route("/ui/api/runs", get(runs::list))
         .route("/ui/api/runs/{id}", get(runs::show))
         .route("/ui/api/runs/{id}/history", get(runs::history))
+        .route("/ui/api/runs/{id}/summary", get(runs::timing_summary))
         .route("/ui/api/runs/{id}/events", get(runs::events))
         .route("/ui/api/validate", post(validate))
         .route("/ui/api/setup", post(setup))

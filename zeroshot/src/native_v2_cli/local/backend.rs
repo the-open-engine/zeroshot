@@ -5,7 +5,8 @@ mod checkpoints;
 #[path = "backend/file_inputs.rs"]
 mod file_inputs;
 use checkpoints::{local_restore_selection, restore_command};
-use crate::native_v2_cli::RunSelector;
+use crate::native_v2_cli::{RunHistoryCommand, RunSelector, TimingSelection};
+use serde_json::Value;
 use crate::native_v2_observability::lineage::UnrecordedCut;
 use crate::native_v2_contract::RuntimePlan;
 use std::collections::BTreeMap;
@@ -587,10 +588,11 @@ impl LocalCliBackend {
 
 #[async_trait]
 impl NativeV2CliBackend for LocalCliBackend {
-    async fn run_history(
-        &self,
-        command: crate::native_v2_cli::RunHistoryCommand,
-    ) -> Result<serde_json::Value, NativeV2CliError> {
+    async fn run_summary(&self, run: TimingSelection) -> Result<Value, NativeV2CliError> {
+        self.read_summary(run).await.map_err(history::history_error)
+    }
+
+    async fn run_history(&self, command: RunHistoryCommand) -> Result<Value, NativeV2CliError> {
         self.read_history(command)
             .await
             .map_err(history::history_error)

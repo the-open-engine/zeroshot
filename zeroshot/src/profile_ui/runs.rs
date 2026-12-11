@@ -4,7 +4,7 @@ use std::convert::Infallible;
 
 mod canonical;
 mod lineage;
-pub(super) use lineage::{events, history, list, show};
+pub(super) use lineage::{events, history, list, profile_timing_summary, show, timing_summary};
 use std::path::{Path as FilePath, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;

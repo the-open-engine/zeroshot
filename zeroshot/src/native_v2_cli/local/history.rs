@@ -1,6 +1,7 @@
 //! Retained history uses the same directory boundary and lineage as other local readers.
 use super::*;
-use crate::native_v2_cli::RunHistoryCommand;
+use crate::native_v2_cli::{RunHistoryCommand, TimingSelection};
+use history::timing::{AggregateTimings, RunTimingSummary};
 use crate::native_v2_observability::history::{self, RunHistoryService};
 use crate::native_v2_observability::history::status::RuntimeStatusReader;
 use crate::native_v2_observability::history::timeline::TimelinePageRequest;
@@ -8,6 +9,70 @@ use crate::native_v2_observability::lineage::{UnrecordedCut, split_cursor};
 use crate::v2_run_ledger::{cursor_for, cursor_sequence};
 
 impl LocalCliBackend {
+    pub(super) async fn read_summary(
+        &self,
+        selection: TimingSelection,
+    ) -> Result<serde_json::Value, NativeV2CliError> {
+        require_local(selection.target())?;
+        match selection {
+            TimingSelection::Run(run) => Ok(serde_json::to_value(
+                self.run_timing(&run.run_id, run.part_id.as_ref()).await?,
+            )?),
+            TimingSelection::Profile { name, .. } => self.profile_timings(&name).await,
+        }
+    }
+
+    pub(crate) async fn profile_timings(
+        &self,
+        name: &openengine_cluster_protocol::RunProfileName,
+    ) -> Result<serde_json::Value, NativeV2CliError> {
+        let mut aggregate = AggregateTimings::default();
+        for entry in self.logical_list().await?.runs {
+            let stored = self
+                .history_ledger(&entry.part_id)?
+                .get(&entry.part_id)
+                .await?
+                .ok_or_else(history::not_found)?;
+            match stored.admitted.profile_name {
+                Some(profile) if profile.as_str() == name.as_str() => {
+                    aggregate.add(self.run_timing(&entry.run_id, None).await?)?;
+                }
+                None => aggregate.unattributed(),
+                _ => {}
+            }
+        }
+        Ok(aggregate.finish(name))
+    }
+
+    async fn run_timing(
+        &self,
+        id: &RunId,
+        selected: Option<&RunId>,
+    ) -> Result<RunTimingSummary, NativeV2CliError> {
+        use history::timing::{summarize, whole_part, TimingPage};
+        history::validate_run_id(id)?;
+        let (family, part, timeline) = self
+            .read_history_target(None, (id, selected), UnrecordedCut::Append)
+            .await?;
+        let ranges = match timeline {
+            Some(timeline) => timeline.ranges,
+            None => {
+                let stored = self
+                    .history_ledger(&part)?
+                    .get(&part)
+                    .await?
+                    .ok_or_else(history::not_found)?;
+                vec![whole_part(part, stored.snapshot.cursor)]
+            }
+        };
+        summarize(family.root(), selected, &ranges, |id, after| async move {
+            let (paths, _guard) = self.recorded_storage(&id)?;
+            let ledger = SqliteRunLedger::open_read_only(paths.ledger())?;
+            Ok::<_, NativeV2CliError>(TimingPage::from_ledger(&ledger, &id, &after).await?)
+        })
+        .await
+    }
+
     pub(super) async fn read_history(
         &self,
         command: RunHistoryCommand,

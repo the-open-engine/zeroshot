@@ -187,17 +187,7 @@ struct AcpArgs {
 }
 
 #[derive(Debug, Subcommand)]
-enum UtilityCommand {
-    /// Update this executable and managed agent skills to the newest canonical release.
-    ///
-    /// Downloads the declared archive and agent skills from the latest GitHub Release, verifies
-    /// their SHA256SUMS entries and the executable version, then replaces this executable and any
-    /// unchanged Zeroshot-managed skill copies. User-edited skills are preserved and reported as
-    /// conflicts. The executable's directory must be writable; Zeroshot does not elevate
-    /// privileges. Set ZEROSHOT_SKIP_SKILLS=1 to skip skill downloads and installation while
-    /// updating the executable.
-    Update,
-
+enum InspectCommand {
     /// List runs as JSON. Local reads never change run state.
     ///
     /// An unfinished local run whose controller does not answer includes optional controller
@@ -216,6 +206,29 @@ enum UtilityCommand {
     /// Local runs only. By default, reads surviving history across continuation and rewind parts.
     /// Use --part for one exact ledger. A successful read exits 0, whatever the run's result.
     History(RunHistoryArgs),
+
+    /// Summarize wall-clock and node execution times for one run or across runs of a profile.
+    ///
+    /// Nodes are sorted by total measured milliseconds. Retries count separately.
+    /// Local runs support --part for one exact ledger. Incomplete or untimed executions count toward
+    /// executionCount and are excluded from timedExecutionCount and the duration fields.
+    Summary(SummaryArgs),
+}
+
+#[derive(Debug, Subcommand)]
+enum UtilityCommand {
+    /// Update this executable and managed agent skills to the newest canonical release.
+    ///
+    /// Downloads the declared archive and agent skills from the latest GitHub Release, verifies
+    /// their SHA256SUMS entries and the executable version, then replaces this executable and any
+    /// unchanged Zeroshot-managed skill copies. User-edited skills are preserved and reported as
+    /// conflicts. The executable's directory must be writable; Zeroshot does not elevate
+    /// privileges. Set ZEROSHOT_SKIP_SKILLS=1 to skip skill downloads and installation while
+    /// updating the executable.
+    Update,
+
+    #[command(flatten)]
+    Inspect(InspectCommand),
 
     /// Follow durable status as NDJSON. graphResult appears when the graph ends; following continues until the run finishes, including its postmortem and finalization.
     Watch(RunWatchArgs),
@@ -1135,6 +1148,22 @@ struct RunLogsArgs {
     /// Return records only for this opaque execution selector.
     #[arg(long, value_name = "EXECUTION_REF")]
     execution: Option<String>,
+}
+
+#[derive(Debug, Args)]
+#[command(group = clap::ArgGroup::new("selection").args(["run_id", "profile"]).required(true))]
+struct SummaryArgs {
+    /// Public run ID.
+    #[arg(value_name = "RUN_ID")]
+    run_id: Option<String>,
+    /// Combine retained runs with this recorded launch profile name.
+    #[arg(long, value_name = "NAME")]
+    profile: Option<String>,
+    /// Select an exact run part.
+    #[arg(long, value_name = "PART_ID", requires = "run_id")]
+    part: Option<String>,
+    #[command(flatten)]
+    route: TargetRouteArgs,
 }
 
 #[derive(Debug, Args)]

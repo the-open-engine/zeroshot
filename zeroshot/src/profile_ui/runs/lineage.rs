@@ -1,6 +1,8 @@
 //! Browser history is grouped by confirmed workspace handoffs. Target archives remain per part.
 use super::*;
 mod catalog;
+mod timing;
+pub(in crate::profile_ui) use timing::{profile_timing_summary, timing_summary};
 use catalog::{Catalog, RemoteCatalog};
 use axum::response::{IntoResponse, Response};
 use openengine_cluster_protocol::{TokenUsage, WorkspaceRecovery};

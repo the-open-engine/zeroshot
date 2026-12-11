@@ -91,7 +91,10 @@ pub(super) async fn page(
     }
     read_page(remote, parse_id(id)?, query.after.map(Cursor::new)).await
 }
-async fn read_definition(remote: &RemoteRunHistory, id: &RunId) -> Result<Value, ApiError> {
+pub(super) async fn read_definition(
+    remote: &RemoteRunHistory,
+    id: &RunId,
+) -> Result<Value, ApiError> {
     let mut value = remote.get(RunHistoryRequest::detail(id.clone())).await?;
     validate_canonical_definition(&value).map_err(|_| incompatible())?;
     value
@@ -100,7 +103,7 @@ async fn read_definition(remote: &RemoteRunHistory, id: &RunId) -> Result<Value,
         .remove("snapshot");
     Ok(value)
 }
-async fn read_page(
+pub(super) async fn read_page(
     remote: &RemoteRunHistory,
     id: RunId,
     after: Option<Cursor>,

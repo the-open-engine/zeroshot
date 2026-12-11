@@ -32,6 +32,7 @@ Commands:
   list               List runs as JSON. Local reads never change run state
   status             Read a run's current status as JSON. While finalizing, graphResult carries the recorded graph outcome; finished runs use terminalResult and separate native delivery evidence
   history            Read one bounded page of retained run history as JSON, without starting or recovering a controller
+  summary            Summarize wall-clock and node execution times for one run or across runs of a profile
   watch              Follow durable status as NDJSON. graphResult appears when the graph ends; following continues until the run finishes, including its postmortem and finalization
   logs               Follow a run's log stream as NDJSON
   attach             Attach to an execution's interactive event stream as NDJSON
@@ -1831,6 +1832,33 @@ Options:
           Print help (see a summary with '-h')
 ```
 
+### `zeroshot summary`
+
+```text
+Summarize wall-clock and node execution times for one run or across runs of a profile.
+
+Nodes are sorted by total measured milliseconds. Retries count separately. Local runs support --part for one exact ledger. Incomplete or untimed executions count toward executionCount and are excluded from timedExecutionCount and the duration fields.
+
+Usage: zeroshot summary [OPTIONS] <RUN_ID|--profile <NAME>>
+
+Arguments:
+  [RUN_ID]
+          Public run ID
+
+Options:
+      --profile <NAME>
+          Combine retained runs with this recorded launch profile name
+
+      --part <PART_ID>
+          Select an exact run part
+
+      --target <NAME>
+          Use this named target. If omitted, use the local controller
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
 ### `zeroshot watch`
 
 ```text
@@ -2382,6 +2410,7 @@ Commands:
   list               List runs as JSON. Local reads never change run state
   status             Read a run's current status as JSON. While finalizing, graphResult carries the recorded graph outcome; finished runs use terminalResult and separate native delivery evidence
   history            Read one bounded page of retained run history as JSON, without starting or recovering a controller
+  summary            Summarize wall-clock and node execution times for one run or across runs of a profile
   watch              Follow durable status as NDJSON. graphResult appears when the graph ends; following continues until the run finishes, including its postmortem and finalization
   logs               Follow a run's log stream as NDJSON
   attach             Attach to an execution's interactive event stream as NDJSON

@@ -351,6 +351,24 @@ pub struct RunSelector {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub enum TimingSelection {
+    Run(RunSelector),
+    Profile {
+        name: openengine_cluster_protocol::RunProfileName,
+        target: Option<String>,
+    },
+}
+
+impl TimingSelection {
+    pub fn target(&self) -> Option<&str> {
+        match self {
+            Self::Run(run) => run.target.as_deref(),
+            Self::Profile { target, .. } => target.as_deref(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SteerText {
     Text(String),
     File(PathBuf),
@@ -526,6 +544,7 @@ pub enum NativeV2CliCommand {
     },
     Status(RunSelector),
     History(RunHistoryCommand),
+    Summary(TimingSelection),
     Watch(RunWatchCommand),
     Logs(RunLogsCommand),
     Attach {
@@ -998,6 +1017,15 @@ pub trait NativeV2CliBackend: Send + Sync {
         target: Option<&str>,
         params: RunStatusParams,
     ) -> Result<CliRunStatusResult, NativeV2CliError>;
+
+    async fn run_summary(
+        &self,
+        _selection: TimingSelection,
+    ) -> Result<serde_json::Value, NativeV2CliError> {
+        Err(NativeV2CliError::Target(
+            "named-target timing requires a build with target history support".into(),
+        ))
+    }
 
     /// Local retained history only; named targets must never fall back to local storage.
     async fn run_history(

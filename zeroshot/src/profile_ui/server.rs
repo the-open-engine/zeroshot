@@ -65,6 +65,27 @@ pub struct RunHistoryTarget {
 }
 
 impl RunHistoryTarget {
+    /// Read node timings through the configured target's authorized history transport.
+    pub async fn summary(
+        &self,
+        selection: &crate::native_v2_cli::TimingSelection,
+    ) -> Result<serde_json::Value, NativeV2CliError> {
+        use crate::native_v2_cli::TimingSelection;
+        match selection {
+            TimingSelection::Run(run) => self
+                .runs
+                .timing_summary(&run.run_id, run.part_id.as_ref())
+                .await
+                .map(|summary| serde_json::json!(summary)),
+            TimingSelection::Profile { name, .. } => self.runs.profile_timings(name).await,
+        }
+        .map_err(|error| NativeV2CliError::Remote {
+            code: error.code.into(),
+            message: error.message,
+            details: None,
+        })
+    }
+
     /// Uses one server-side target transport. Browser requests never receive its authority state.
     pub fn remote(transport: impl RunHistoryTransport + 'static) -> Self {
         Self {

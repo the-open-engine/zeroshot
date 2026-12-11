@@ -120,6 +120,16 @@ async fn run_named_target_command(
     detach: &mut CtrlCDetachSignal,
     output: &mut impl Write,
 ) -> Result<(), ProcessError> {
+    #[cfg(feature = "ui")]
+    if let NativeV2CliCommand::Summary(run) = &command
+        && let Some(name) = run.target()
+    {
+        let target = resolve_ui_target(name.to_owned(), default_target_registry_path)?;
+        let summary = target.summary(run).await?;
+        serde_json::to_writer(&mut *output, &summary).map_err(NativeV2CliError::from)?;
+        writeln!(output)?;
+        return Ok(());
+    }
     let registry = FileTargetRegistry::new(default_target_registry_path()?);
     let authority =
         TargetHttpControlAuthority::production().map_err(TargetConnectorError::Authority)?;
@@ -177,6 +187,7 @@ fn run_operation_is_local(command: &NativeV2CliCommand) -> Option<bool> {
         NativeV2CliCommand::Watch(command) => command.run.target.is_none(),
         NativeV2CliCommand::Logs(command) => command.run.target.is_none(),
         NativeV2CliCommand::History(command) => command.run.target.is_none(),
+        NativeV2CliCommand::Summary(selection) => selection.target().is_none(),
         NativeV2CliCommand::Attach { run, .. } => run.target.is_none(),
         _ => return None,
     };

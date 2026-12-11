@@ -91,6 +91,7 @@ section { margin-block: 2.5rem; }
 <li><a href="#zeroshot-list"><code>zeroshot list</code></a></li>
 <li><a href="#zeroshot-status"><code>zeroshot status</code></a></li>
 <li><a href="#zeroshot-history"><code>zeroshot history</code></a></li>
+<li><a href="#zeroshot-summary"><code>zeroshot summary</code></a></li>
 <li><a href="#zeroshot-watch"><code>zeroshot watch</code></a></li>
 <li><a href="#zeroshot-logs"><code>zeroshot logs</code></a></li>
 <li><a href="#zeroshot-attach"><code>zeroshot attach</code></a></li>
@@ -138,6 +139,7 @@ Commands:
   list               List runs as JSON. Local reads never change run state
   status             Read a run&#39;s current status as JSON. While finalizing, graphResult carries the recorded graph outcome; finished runs use terminalResult and separate native delivery evidence
   history            Read one bounded page of retained run history as JSON, without starting or recovering a controller
+  summary            Summarize wall-clock and node execution times for one run or across runs of a profile
   watch              Follow durable status as NDJSON. graphResult appears when the graph ends; following continues until the run finishes, including its postmortem and finalization
   logs               Follow a run&#39;s log stream as NDJSON
   attach             Attach to an execution&#39;s interactive event stream as NDJSON
@@ -1659,6 +1661,29 @@ Options:
 
   -h, --help
           Print help (see a summary with &#39;-h&#39;)</code></pre></section>
+<section id="zeroshot-summary"><h3><code>zeroshot summary</code></h3>
+<pre><code>Summarize wall-clock and node execution times for one run or across runs of a profile.
+
+Nodes are sorted by total measured milliseconds. Retries count separately. Local runs support --part for one exact ledger. Incomplete or untimed executions count toward executionCount and are excluded from timedExecutionCount and the duration fields.
+
+Usage: zeroshot summary [OPTIONS] &lt;RUN_ID|--profile &lt;NAME&gt;&gt;
+
+Arguments:
+  [RUN_ID]
+          Public run ID
+
+Options:
+      --profile &lt;NAME&gt;
+          Combine retained runs with this recorded launch profile name
+
+      --part &lt;PART_ID&gt;
+          Select an exact run part
+
+      --target &lt;NAME&gt;
+          Use this named target. If omitted, use the local controller
+
+  -h, --help
+          Print help (see a summary with &#39;-h&#39;)</code></pre></section>
 <section id="zeroshot-watch"><h3><code>zeroshot watch</code></h3>
 <pre><code>Follow durable status as NDJSON. graphResult appears when the graph ends; following continues until the run finishes, including its postmortem and finalization
 
@@ -2132,6 +2157,7 @@ Commands:
   list               List runs as JSON. Local reads never change run state
   status             Read a run&#39;s current status as JSON. While finalizing, graphResult carries the recorded graph outcome; finished runs use terminalResult and separate native delivery evidence
   history            Read one bounded page of retained run history as JSON, without starting or recovering a controller
+  summary            Summarize wall-clock and node execution times for one run or across runs of a profile
   watch              Follow durable status as NDJSON. graphResult appears when the graph ends; following continues until the run finishes, including its postmortem and finalization
   logs               Follow a run&#39;s log stream as NDJSON
   attach             Attach to an execution&#39;s interactive event stream as NDJSON

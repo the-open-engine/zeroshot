@@ -124,7 +124,7 @@ Each `status.activeExecutions` entry can include `startedAt`, the ledger recordi
 execution's `NodeStarted`. Watch notifications also include optional `recordedAt` for the event
 that produced the notification. Match the opaque `execution` selector across active sets to identify
 starts and settlements, including retries and simultaneous map items. Status remains a summary;
-completed execution timing is available through watch replay and the history API.
+completed execution timing is available through the timing summary, watch replay and the history API.
 
 These times are Unix milliseconds recorded by the ledger, not precise provider start/stop
 measurements. Events in one append transaction share a time, and `cursor` alone defines ordering
@@ -165,6 +165,54 @@ Only these explicit controls confirm loss under the controller lease before reco
 they refuse to take over a controller that still owns its lease or whose loss cannot be confirmed.
 `steer` and `suspend` never take over: on a lost run they exit non-zero, name the two commands and
 leave the recorded state unchanged.
+
+## Per-run timing summary
+
+Run `zeroshot summary RUN_ID` to find the nodes that took the most time. With
+`zeroshot ui` running, `GET /ui/api/runs/{id}/summary` returns the same JSON.
+
+```json
+{
+  "runId": "018f5e78-7f95-7c22-8d98-3f15af20c991",
+  "wallClockMs": 12000,
+  "nodes": [
+    {
+      "node": "review",
+      "executionCount": 3,
+      "timedExecutionCount": 3,
+      "totalDurationMs": 18000,
+      "longestDurationMs": 8000
+    }
+  ]
+}
+```
+
+`wallClockMs` spans the first recorded run start through the latest event in the selected
+history, excluding imported records. For a live run this is a snapshot through that event.
+Use `--target NAME` to read a named target with run history support. The summary reads the surviving
+timeline across continuations and rewinds. Local runs also support `--part PART_ID`, or
+`?partId=PART_ID` on the HTTP endpoint, to inspect one physical ledger.
+
+Rows are sorted by total measured time, highest first. Each retry, loop visit or map item counts
+as an execution. Parallel executions can make summed node time exceed wall-clock time.
+A duration ends when the execution completes, is voided, or defers or parks for a wait or request.
+Executions still open or missing a timestamp count only toward `executionCount`. The duration
+fields are `null` when none could be measured. Imported work is counted where it originally ran.
+
+## Timing across runs of a profile
+
+Use `zeroshot summary --profile NAME` or `GET /ui/api/profiles/{name}/summary` to combine
+retained runs with that recorded launch profile name. For a named target, add `--target NAME`.
+The selection uses the name saved with the current part, so editing or removing a saved
+profile leaves its earlier runs eligible. Runs that share a profile name across revisions
+are included together.
+
+The result includes the number of matching logical runs and the sum of their measured
+wall-clock durations (`totalRunWallClockMs`). Runs can overlap. Each node row gives the number
+of runs that executed it, execution counts, total measured time, and the longest individual
+execution across those runs. `unattributedRunCount` counts visible runs whose launch profile
+could not be identified, including older runs without a recorded name. If no runs match,
+`runCount` is zero and `nodes` is empty.
 
 ## Token usage
 
