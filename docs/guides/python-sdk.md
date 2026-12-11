@@ -331,9 +331,10 @@ async def approve(run, question):
 
 `RunStatus.request` also carries the human request when suspended. Named targets need
 `openengine.request-ask/v1`. Answers follow resume's credential and forwarding rules.
-Invalid, repeated and late answers raise the existing CLI command error with its message. A late
-answer still starts the `timeout` successor. Deadlines default to 7 days and have a 30-day maximum;
-inbox reads never apply them. See [Ask a person](ask-a-person.md).
+An identical retry returns the original success. Conflicting, invalid and late answers raise the
+existing CLI command error with its message. A late answer still takes the authored `timeout` route.
+Deadlines default to 7 days and have a 30-day maximum; inbox reads never apply them.
+See [Ask a person](ask-a-person.md).
 
 ## Standing direction
 

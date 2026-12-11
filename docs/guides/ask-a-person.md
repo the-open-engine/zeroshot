@@ -6,14 +6,13 @@ description: 'Ask a person, find pending requests and continue a graph with a va
 
 A request pauses its branch until a person answers. Other parallel branches and active map
 items continue. When every remaining branch is blocked, the controller saves their progress
-and suspends. Answering a question on a suspended run starts a successor on the retained workspace.
-Further answers can advance their branches while that successor is running.
+and suspends. Answering a question continues the same run on its retained workspace.
+Further answers can advance their branches while the run is active.
 
-Use the request ID when answering a running graph or choosing among several open questions,
-including repeated instances of one map node. Hosted recovery v2 always requires `--request-id`;
-the gateway resolves that exact request across execution handoffs. For a suspended graph with a
-single request, local/direct targets and hosted v1 also accept
-`zeroshot answer RUN_ID --input answer.json` with the existing observed-part guard.
+Keep using the original run ID. Use `--request-id` to address a particular question, including
+parallel questions and repeated instances of one map node. Retry an answer with the same run ID,
+request ID and payload to recover its original receipt without accepting it twice. Named request
+detail retains the exact accepted answer and its readable answerer after the run finishes.
 
 ```sh
 zeroshot inbox list
@@ -476,13 +475,14 @@ reconstructed, detail and history omit `answer` and return `answerUnavailable: t
 the answered disposition and question. Such a receipt cannot establish equality for an answer retry.
 
 Use `vectors RUN_ID` for bounded summaries and `vectors show RUN_ID ID` for full requests and
-answers. Successors inherit the ordered record. For a request inside a concurrent group, `checkpoints` lists the group entry. A forward continuation preserves progress inside the group.
+answers. Continuations extend the same ordered record. For a request inside a concurrent group,
+`checkpoints` lists the group entry. A forward continuation preserves progress inside the group.
 The run viewer shows questions and answers in order. Use the CLI or SDK to answer a pending question.
 
 Request nodes use `builtin.request.ask@1` with `{"kind":"request"}`. They must be verifiers with
-exactly one required string input `text`, a flat record output of boolean, integer, number, string
-or enum fields, the fixed message diagnostic, no instructions and one attempt. They may appear
-in sequences, choices, loops, parallel branches and map items.
+exactly one required string input `text`, a record output, the fixed message diagnostic, no
+instructions and one attempt. Output fields can be scalar values, enums, nested records, arrays or
+filepaths. They may appear in sequences, choices, loops, parallel branches and map items.
 Request nodes in one graph may declare different signals and outputs. Each answer is checked
 against the node that asked.
 Workspace checkpoints must be enabled. Stack profiles cannot contain requests.
@@ -497,5 +497,5 @@ those routes refuses inbox reads. Vector reads still require only `openengine.ru
 The Python SDK exposes `Client.inbox(after, limit)`, `Run.request(request_id=...)` and `Run.answer(answer, request_id=...)`.
 An addressed answer follows its original run and question IDs across recovery.
 `detail.answer` preserves the accepted JSON and `detail.answered_by.display_name` names the winner.
-If the successor is still preparing after 30 seconds, retry the answer with the same staged file references.
+If the run is still preparing after 30 seconds, retry with the same request ID and answer payload.
 `RunStatus.request` carries the question. See the [Python SDK guide](python-sdk.md).

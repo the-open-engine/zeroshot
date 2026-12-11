@@ -335,7 +335,7 @@ pub struct RunResumeParams {
         deserialize_with = "deserialize_resume_selection"
     )]
     pub from: Option<super::RunResumeFrom>,
-    /// Fresh static connection values for the successor attempt.
+    /// Fresh static connection values for the resumed run.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub connections: RunConnectionValues,
     /// Run-scoped callback used to resolve fresh dynamic connection values.
@@ -347,11 +347,11 @@ pub struct RunResumeParams {
     /// Fresh generic Git authority, excluded from immutable source and submission identity.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub git_credentials: Option<super::GitTransportCredentials>,
-    /// Author and committer of every commit the successor's delivery creates. Omission keeps the
+    /// Author and committer of every commit the resumed run's delivery creates. Omission keeps the
     /// target's default delivery identity.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commit_identity: Option<crate::CommitIdentity>,
-    /// Person credited by a `Co-authored-by` trailer on every commit carrying the successor's
+    /// Person credited by a `Co-authored-by` trailer on every commit carrying the resumed run's
     /// changes. Author and committer stay as `commitIdentity` selects.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commit_co_author: Option<crate::CommitIdentity>,

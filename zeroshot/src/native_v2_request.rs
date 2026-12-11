@@ -27,12 +27,26 @@ pub fn input_schema() -> Result<PayloadType, ContractValueError> {
 
 pub(crate) fn has_live_file_answers(root: &openengine_cluster_protocol::GraphNode) -> bool {
     use openengine_cluster_protocol::GraphNode;
+    fn has_filepath(schema: &PayloadType) -> bool {
+        match schema {
+            PayloadType::Filepath => true,
+            PayloadType::Record { fields } => {
+                fields.values().any(|field| has_filepath(&field.value_type))
+            }
+            PayloadType::Array { items } => has_filepath(items),
+            PayloadType::Null
+            | PayloadType::Boolean
+            | PayloadType::Integer
+            | PayloadType::Number
+            | PayloadType::String
+            | PayloadType::Enum { .. } => false,
+        }
+    }
     fn visit(node: &GraphNode, parallel: bool) -> bool {
         if let GraphNode::Verifier(verifier) = node {
             return parallel
                 && verifier.worker.as_str() == ASK_WORKER_REF
-                && matches!(&verifier.output, PayloadType::Record { fields }
-                    if fields.values().any(|field| field.value_type == PayloadType::Filepath));
+                && has_filepath(&verifier.output);
         }
         let parallel = parallel || matches!(node, GraphNode::Par(_) | GraphNode::Map(_));
         openengine_cluster_server::graph_verifier::graph_node_children(node)

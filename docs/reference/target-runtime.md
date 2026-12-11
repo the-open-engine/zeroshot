@@ -479,7 +479,7 @@ Generic v2 recovery sends, for example:
 ```
 
 Omit `from` for server selection: latest eligible failure point or the held state of an eligible
-pause/due wait. `from.kind=restart` selects the original graph entry. The authority selects the current execution; clients never allocate a successor. Receipt lookup for the identical operation key
+pause/due wait. `from.kind=restart` selects the original graph entry. The authority selects the current execution; clients keep using the original run ID. Receipt lookup for the identical operation key
 and request precedes head/eligibility preconditions, including after the run advances. A lost
 rewind reply followed by C4 and an identical retry must preserve C4. A new key is a deliberate new
 operation; reusing a key for another request is rejected. The CLI prints its generated key before

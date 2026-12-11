@@ -48,6 +48,10 @@ const HELP_PATHS: &[&[&str]] = &[
     &["checkpoints"],
     &["export-workspace"],
     &["discard-workspace"],
+    &["answer"],
+    &["inbox"],
+    &["inbox", "list"],
+    &["inbox", "show"],
 ];
 
 #[test]
@@ -111,6 +115,19 @@ fn history_help_explains_bounded_read_only_local_inspection() {
         ],
     );
     assert!(!help.contains("--part"));
+}
+
+#[test]
+fn request_help_addresses_questions_and_retained_answers() {
+    let show = successful_stdout(&["inbox", "show", "--help"]);
+    assert_prose(&show, &["accepted answer and answerer", "--request-id"]);
+    let answer = successful_stdout(&["answer", "--help"]);
+    assert_prose(&answer, &["request id", "retry the same answer safely"]);
+    for help in [show, answer] {
+        for retired in ["successor", "observed-part", "--part", "hosted recovery v2"] {
+            assert!(!help.contains(retired), "{help}");
+        }
+    }
 }
 
 #[test]

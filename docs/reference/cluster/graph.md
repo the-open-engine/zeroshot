@@ -233,7 +233,7 @@ nor publication context.
 
 A publisher may address several networks in one message. Membership overlap yields one delivery
 per recipient, and the originating node instance stays excluded across provider sessions and
-successors. Other mapped instances of the same logical node can receive it. The message's `once`
+run continuations. Other mapped instances of the same logical node can receive it. The message's `once`
 mode consumes one receipt per recipient node instance; `standing` consumes one receipt per
 provider conversation. Message publication supplements private agent context without changing
 authored instructions, routing, bindings or scheduling. See [Send a peer message](../../guides/observe-and-control.md#send-a-peer-message).

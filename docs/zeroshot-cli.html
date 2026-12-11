@@ -1809,7 +1809,7 @@ Arguments:
 
 Options:
       --request-id &lt;ID&gt;
-          Select a pending request by its inbox or vector ID. Required on hosted recovery v2
+          Select the question by its request ID. Reuse that ID to retry the same answer safely
 
       --target &lt;NAME&gt;
           Use this named target. If omitted, use the local controller
@@ -1834,7 +1834,7 @@ Usage: zeroshot inbox &lt;COMMAND&gt;
 
 Commands:
   list  List one JSON page in run ID order. Expired requests remain until continued or stopped
-  show  Show this run&#39;s own request, shape, deadline, state and successor
+  show  Show a question&#39;s declaration, deadline, state, accepted answer and answerer
   help  Print this message or the help of the given subcommand(s)
 
 Options:
@@ -1858,7 +1858,7 @@ Options:
   -h, --help
           Print help</code></pre></section>
 <section id="zeroshot-inbox-show"><h4><code>zeroshot inbox show</code></h4>
-<pre><code>Show this run&#39;s own request, shape, deadline, state and successor
+<pre><code>Show a question&#39;s declaration, deadline, state, accepted answer and answerer
 
 Usage: zeroshot inbox show [OPTIONS] &lt;RUN_ID&gt;
 
@@ -1871,7 +1871,7 @@ Options:
           Use this named target. If omitted, use the local controller
 
       --request-id &lt;ID&gt;
-          Read one request when several are open
+          Read a particular question by its stable request ID
 
   -h, --help
           Print help</code></pre></section>
@@ -1882,7 +1882,7 @@ Usage: zeroshot inbox help [COMMAND]
 
 Commands:
   list  List one JSON page in run ID order. Expired requests remain until continued or stopped
-  show  Show this run&#39;s own request, shape, deadline, state and successor
+  show  Show a question&#39;s declaration, deadline, state, accepted answer and answerer
   help  Print this message or the help of the given subcommand(s)</code></pre></section>
 <section id="zeroshot-vectors"><h3><code>zeroshot vectors</code></h3>
 <pre><code>Read one page of the run vector record, or show an entry in full

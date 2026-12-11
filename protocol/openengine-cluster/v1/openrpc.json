@@ -1125,7 +1125,7 @@
           "required": false,
           "schema": {
             "additionalProperties": false,
-            "description": "Fresh static connection values for the successor attempt.",
+            "description": "Fresh static connection values for the resumed run.",
             "patternProperties": {
               "^[^\\u0000-\\u001f\\u007f-\\u009f]+$": {
                 "$ref": "#/$defs/StaticConnectionValues"
@@ -1187,7 +1187,7 @@
                 "type": "null"
               }
             ],
-            "description": "Author and committer of every commit the successor's delivery creates. Omission keeps the\ntarget's default delivery identity."
+            "description": "Author and committer of every commit the resumed run's delivery creates. Omission keeps the\ntarget's default delivery identity."
           }
         },
         {
@@ -1202,7 +1202,7 @@
                 "type": "null"
               }
             ],
-            "description": "Person credited by a `Co-authored-by` trailer on every commit carrying the successor's\nchanges. Author and committer stay as `commitIdentity` selects."
+            "description": "Person credited by a `Co-authored-by` trailer on every commit carrying the resumed run's\nchanges. Author and committer stay as `commitIdentity` selects."
           }
         }
       ],

@@ -1177,7 +1177,7 @@ pub use convert::parse_native_v2_args;
 
 #[derive(Debug, Args)]
 struct RunAnswerArgs {
-    /// Select a pending request by its inbox or vector ID. Required on hosted recovery v2.
+    /// Select the question by its request ID. Reuse that ID to retry the same answer safely.
     #[arg(long, value_name = "ID")]
     request_id: Option<String>,
     #[command(flatten)]
@@ -1205,11 +1205,11 @@ enum InboxCommand {
         #[arg(long, value_name = "COUNT", value_parser = clap::value_parser!(u32).range(1..=100))]
         limit: Option<u32>,
     },
-    /// Show this run's own request, shape, deadline, state and successor.
+    /// Show a question's declaration, deadline, state, accepted answer and answerer.
     Show {
         #[command(flatten)]
         run: RunSelectorArgs,
-        /// Read one request when several are open.
+        /// Read a particular question by its stable request ID.
         #[arg(long, value_name = "ID")]
         request_id: Option<String>,
     },

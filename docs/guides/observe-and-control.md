@@ -65,7 +65,7 @@ Ctrl-C closes the terminal stream and leaves the controller running.
 For local Windows launches inside a Job that forbids breakaway, explicitly pass
 `--controller contained` to `run`. The default is `--controller detached`; it still requires
 permission to leave every caller Job. Use the same selection on `resume` or `answer` when launching
-a successor controller. Named targets do not accept this local policy. Linux and macOS keep their
+a replacement controller. Named targets do not accept this local policy. Linux and macOS keep their
 usual controller launch behavior.
 
 Contained mode keeps the caller's native Job policy, the private controller bootstrap and hidden
@@ -77,7 +77,7 @@ Caller Job policy governs abrupt host closure. A non-breakaway Job, including `L
 does not necessarily terminate children when its last handle closes. Contained mode promises
 neither termination with the caller nor survival of host closure. Use `zeroshot force-stop RUN_ID`
 for explicit descendant cleanup. Resume retains the existing bounded ownership handoff and admits
-only one successor after predecessor ownership releases.
+only one continuation after the previous controller releases ownership.
 
 ## Inventory and current status
 
@@ -333,7 +333,7 @@ To restart where the failed run began, use:
 zeroshot resume RUN_ID --restart
 ```
 
-Pass `--runtime-config FILE` or `--uniform-runtime-config FILE` to replace the successor's runtime
+Pass `--runtime-config FILE` or `--uniform-runtime-config FILE` to replace the resumed run's runtime
 settings, including models, effort, harness configuration, connections and harness/provider selection.
 Omitting both keeps the saved runtime. Zeroshot validates the replacement against the unchanged graph
 and execution environment before restoring files or starting agents; the graph, input, source,
@@ -500,13 +500,12 @@ Reports retain at most 4 KiB of redacted, control-safe stderr, including output 
 timeout. Child output stays out of run logs and hosted responses. Local and direct-target owners
 can read the report on the machine holding the repository.
 
-They retain that repository only for a failed recovery lineage and delete it after a successful
-run. Force-stopping a local run also
-deletes the repository, together with the checkpoints listed by every run in its recovery lineage,
-so neither the original run nor its successors list checkpoints that can no longer be restored.
+They retain that repository only for a failed run and delete it after success. Force-stopping a
+local run also deletes the repository and clears its checkpoint inventory, so it cannot list
+checkpoints that can no longer be restored.
 Local checkpoints never expire automatically. To free the space kept by a finished failed local
 run, use `zeroshot discard-workspace RUN_ID`. It deletes checkpoint data and lists for the whole
-recovery lineage while keeping the checkout, run directory, ledger, logs and delivery recovery
+run while keeping the checkout, ledger, logs and delivery recovery
 state. A second call reports `discarded: false`. `zeroshot resume RUN_ID --restart` uses the current checkout,
 with workspace checkpoints disabled; checkpoint selection and `--discard-workspace-changes`
 are refused. A running or resuming lineage must be force-stopped first. An uncontinued suspension
@@ -584,8 +583,8 @@ own questions. When every active branch is waiting, the run can suspend. Use
 `zeroshot inbox list` to see the pending questions and their request IDs. Inspect a question with
 `zeroshot inbox show RUN_ID --request-id ID` and answer it with
 `zeroshot answer RUN_ID --request-id ID --input answer.json`. The file contains `signals` and
-`output`. An answer to a suspended run starts a successor on the retained workspace. An answer
-to a running branch takes effect without changing the public run identity. For a single suspended request, the
+`output`. An answer continues a suspended run on its retained workspace or advances a running
+branch. Keep using the original run ID. For a single suspended request, the
 request ID is optional.
 Deadlines default to 7 days and accept at most 30 days. A late answer starts the author's `timeout`
 route and exits 1 with the request expiry. Reads never apply expiry. Add `--target NAME` for a target
@@ -644,7 +643,7 @@ take a large message that arrives while it works for tool output and ignore it; 
 direction was not followed. Once messages are consumed per node instance. Direction takes
 precedence over authored instructions as guidance; permissions, output contracts, routing, runtime
 bindings, graph hashes and limits remain unchanged. Delivery works with Active Memory off.
-Standing steers last for the rest of the run and its successors. Continued conversations keep receipts;
+Standing steers last for the rest of the run, including continuations. Continued conversations keep receipts;
 new conversations receive the standing direction. A lost acknowledgement can cause repeat delivery.
 
 Text must be nonblank UTF-8, at most 262,144 bytes, with no NUL or control characters except tab,
@@ -654,7 +653,7 @@ The command prints one JSON receipt. `zeroshot status RUN_ID` lists steers with 
 byte lengths, character-safe excerpts and receiving execution references. Receipts, status and
 vector entries include `node` only when direction targets a node. A standing prompt receipt
 is recorded when the turn carrying the steer starts and stays provisional until the turn succeeds; a
-failed turn offers the steer in the next prompt, including in a successor. A once prompt receipt is
+failed turn offers the steer in the next prompt, including after a continuation. A once prompt receipt is
 recorded after successful provider completion. A tool-call receipt records the harness showing
 the message, OpenCode storing it, Antigravity's hook handing it to a model call, Codex returning
 hook context, or Hermes confirming the retained notice. Receipts track delivery.
@@ -687,8 +686,8 @@ instances of the publishing node. The originating instance never receives its ow
 even after a retry, a fresh provider conversation or a resume.
 
 Network messages default to `--mode once`: each recipient node instance receives one confirmed
-delivery, and that receipt survives fresh provider conversations and successors. Use `--mode standing`
-to keep guidance for the rest of the run and its successors. Fresh conversations receive it again.
+delivery, and that receipt survives fresh provider conversations and run continuations. Use `--mode standing`
+to keep guidance for the rest of the run, including continuations. Fresh conversations receive it again.
 Human steering without `--network` keeps its standing default; `--mode once` selects a one-off
 human direction.
 

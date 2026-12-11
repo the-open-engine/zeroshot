@@ -2007,7 +2007,7 @@ Arguments:
 
 Options:
       --request-id <ID>
-          Select a pending request by its inbox or vector ID. Required on hosted recovery v2
+          Select the question by its request ID. Reuse that ID to retry the same answer safely
 
       --target <NAME>
           Use this named target. If omitted, use the local controller
@@ -2036,7 +2036,7 @@ Usage: zeroshot inbox <COMMAND>
 
 Commands:
   list  List one JSON page in run ID order. Expired requests remain until continued or stopped
-  show  Show this run's own request, shape, deadline, state and successor
+  show  Show a question's declaration, deadline, state, accepted answer and answerer
   help  Print this message or the help of the given subcommand(s)
 
 Options:
@@ -2068,7 +2068,7 @@ Options:
 #### `zeroshot inbox show`
 
 ```text
-Show this run's own request, shape, deadline, state and successor
+Show a question's declaration, deadline, state, accepted answer and answerer
 
 Usage: zeroshot inbox show [OPTIONS] <RUN_ID>
 
@@ -2081,7 +2081,7 @@ Options:
           Use this named target. If omitted, use the local controller
 
       --request-id <ID>
-          Read one request when several are open
+          Read a particular question by its stable request ID
 
   -h, --help
           Print help
@@ -2096,7 +2096,7 @@ Usage: zeroshot inbox help [COMMAND]
 
 Commands:
   list  List one JSON page in run ID order. Expired requests remain until continued or stopped
-  show  Show this run's own request, shape, deadline, state and successor
+  show  Show a question's declaration, deadline, state, accepted answer and answerer
   help  Print this message or the help of the given subcommand(s)
 ```
 

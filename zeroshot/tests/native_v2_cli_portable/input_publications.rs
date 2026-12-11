@@ -3,6 +3,7 @@ use crate::fixture::{receipt, settled};
 use super::{Fixture, success};
 use serde_json::{Value, json};
 use std::fs;
+use std::time::{Duration, Instant};
 
 fn ask(name: &str, output: Value, artifacts: Value, writes: Value) -> Value {
     json!({"kind":"verifier","name":name,"worker":"builtin.request.ask@1",
@@ -88,6 +89,127 @@ fn answer(fixture: &Fixture, id: &str, output: Value) -> String {
             .output()
             .unwrap(),
     )
+}
+
+fn live_answer_publication(nested: bool) {
+    let fixture = Fixture::new();
+    let state = json!({"kind":"record","fields":{
+        "text":{"required":true,"type":{"kind":"string"}},
+        "reply":{"required":false,"type":{"kind":"filepath"}}
+    }});
+    let file = json!({"required":true,"type":{"kind":"filepath"}});
+    let output = if nested {
+        json!({"kind":"record","fields":{"bundle":{"required":true,"type":{
+            "kind":"record","fields":{"file":file}
+        }}}})
+    } else {
+        json!({"kind":"record","fields":{"file":file}})
+    };
+    let path = if nested {
+        json!(["bundle", "file"])
+    } else {
+        json!(["file"])
+    };
+    let request = ask(
+        "approval",
+        output,
+        json!({}),
+        json!([
+            {"target":["reply"],"value":{"node":"approval","channel":"out","path":path}}
+        ]),
+    );
+    let mut graph: Value =
+        serde_json::from_slice(&fs::read(fixture.root.path("graph.json")).unwrap()).unwrap();
+    let mut sibling = graph["root"]["children"][0].clone();
+    sibling["name"] = json!("sibling");
+    sibling.as_object_mut().unwrap().remove("instructions");
+    sibling["timeoutMs"] = json!(30_000);
+    graph["initialInput"] = state.clone();
+    graph["root"]["state"] = state.clone();
+    graph["root"]["children"] = json!([
+        {"kind":"par","name":"parallel","state":state,"join":{"kind":"all"},
+         "branches":[request,sibling],"promotedStatePaths":[["reply"]]},
+        {"kind":"choice","name":"result","state":state,"promotedStatePaths":[],
+         "branches":[{"when":{"kind":"in","labels":["approved"],
+            "value":{"name":"approval","source":"signal","field":"decision"}},
+          "node":{"kind":"succeed","name":"done","artifacts":{"data":bound("reply")},
+            "output":{"kind":"record","fields":{"data":file}},
+            "bindings":[{"target":["data"],"value":{"source":"state","path":["reply"]}}]}}],
+         "otherwise":{"kind":"fail","name":"expired","reason":"expired"}}
+    ]);
+    fixture.write("graph.json", &graph);
+    // No launch filepath may pre-create the file store and mask missing live-answer authority.
+    fixture.write("input.json", &json!({"text":"Select a file"}));
+    let release = serde_json::to_string(&fixture.root.path("release")).unwrap();
+    let script = format!(
+        "const fs=require('node:fs');const t=setInterval(()=>{{if(fs.existsSync({release})){{clearInterval(t);console.log('null')}}}},10)"
+    );
+    fixture.write("runtime.json", &json!({"harness":"codex","provider":"openai","size":"host",
+        "workspaceCheckpoints":true,"activeMemory":{"repository":false,"graph":false},
+        "globalAgents":{"postmortem":{"enabled":false}},
+        "nodes":{"approval":{"kind":"request"},"sibling":{"kind":"script","command":["node","-e",script]}}}));
+    let id = receipt(&fixture.run("finish", true));
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let question = loop {
+        let pending = fixture.json(&["inbox", "list"]);
+        if let Some(row) = pending["requests"].as_array().unwrap().first() {
+            assert_eq!(row["runId"], id);
+            break row["requestId"].as_str().unwrap().to_owned();
+        }
+        assert!(Instant::now() < deadline, "{pending}");
+        std::thread::sleep(Duration::from_millis(25));
+    };
+    fs::write(fixture.root.path("answer.bin"), b"accepted file bytes").unwrap();
+    let output = if nested {
+        json!({"bundle":{"file":fixture.root.path("answer.bin")}})
+    } else {
+        json!({"file":fixture.root.path("answer.bin")})
+    };
+    fixture.write(
+        "answer.json",
+        &json!({"signals":{"decision":"approved"},"output":output}),
+    );
+    assert_eq!(
+        receipt(
+            &fixture
+                .command(&["answer", &id, "--request-id", &question, "--input"])
+                .arg(fixture.root.path("answer.json"))
+                .output()
+                .unwrap()
+        ),
+        id
+    );
+    let detail = fixture.json(&["inbox", "show", &id, "--request-id", &question]);
+    assert_eq!(detail["state"], "answered", "{detail}");
+    assert_eq!(detail["answer"]["output"], output, "{detail}");
+    fs::remove_file(fixture.root.path("answer.bin")).unwrap();
+    fs::write(fixture.root.path("release"), b"release").unwrap();
+    let status = settled(&fixture, &id, "finished");
+    assert_eq!(
+        status["status"]["terminalResult"]["status"], "succeeded",
+        "{status}"
+    );
+    let retained = fixture.json(&["inbox", "show", &id, "--request-id", &question]);
+    assert_eq!(retained["answer"], detail["answer"]);
+    assert_eq!(retained["answeredBy"], detail["answeredBy"]);
+    assert_eq!(
+        download(
+            &fixture,
+            &status["status"]["metadata"]["artifacts"]["data"],
+            "download.bin"
+        ),
+        b"accepted file bytes"
+    );
+}
+
+#[test]
+fn live_nested_file_answer_publishes_frozen_bytes_without_launch_file_inputs() {
+    live_answer_publication(true);
+}
+
+#[test]
+fn live_top_level_file_answer_publishes_frozen_bytes_without_launch_file_inputs() {
+    live_answer_publication(false);
 }
 
 #[test]

@@ -83,6 +83,8 @@ write at its destination. Local, direct and embedded targets use the same graph 
   Keep finite JSON numbers exact across transport and SQLite round-trips; compare retries exactly.
   Mark legacy hydrated filepath answers unavailable when their original selections cannot be proven.
   Reclaim confirmed answer uploads using retained R/Q declarations, independently of worker pins.
+  Prepare live-answer file authority for filepath leaves in nested records and arrays, even when
+  the launch input has no files.
 - Resolve omitted failed-run recovery at the public authority under its control turn. Select the
   newest eligible surviving entry checkpoint, or require explicit restart when none survives.
 - Before dispatching a runtime replacement, persist its authorized prospective connection names.

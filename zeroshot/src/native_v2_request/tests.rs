@@ -1,5 +1,38 @@
 use super::*;
 use openengine_cluster_testkit::assertions::AssertValue;
+
+#[test]
+fn live_file_answer_authority_follows_nested_records_and_arrays() {
+    let request = |output| {
+        json!({"kind":"verifier","name":"approval","worker":ASK_WORKER_REF,
+            "input":{"kind":"null"},"output":output,"signals":{},
+            "diagnostic":{"kind":"null"},"attempts":1,
+            "inputBindings":[],"writeBindings":[]})
+    };
+    let record =
+        |value| json!({"kind":"record","fields":{"optional":{"required":false,"type":value}}});
+    for leaf in ["filepath", "string", "null", "boolean", "integer", "number"] {
+        let mut output = json!({"kind":leaf});
+        for _ in 0..3 {
+            output = record(output);
+            let node = request(output.clone());
+            // Sequential answers resume with newly acquired authority; only live answers
+            // need their future input store prepared by the original controller.
+            assert!(!has_live_file_answers(
+                &serde_json::from_value(node.clone()).assert_value()
+            ));
+            let parallel = json!({"kind":"par","name":"parallel","state":{"kind":"null"},
+                "join":{"kind":"all"},"branches":[node],"promotedStatePaths":[]});
+            assert_eq!(
+                has_live_file_answers(&serde_json::from_value(parallel).assert_value()),
+                leaf == "filepath",
+                "{output}"
+            );
+            output = json!({"kind":"array","items":output});
+        }
+    }
+}
+
 fn suspension() -> RunSuspension {
     serde_json::from_value(json!({"reason":"request","node":"approval","createdAt":1000,
         "request":{"id":"request-1","text":"Review?","signals":{"decision":["approved","rejected"]},
