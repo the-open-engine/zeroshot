@@ -11,6 +11,9 @@ use openengine_cluster_protocol::{
 };
 use serde_json::{json, Value};
 
+#[path = "tests/delivery_metadata.rs"]
+pub(crate) mod delivery_metadata;
+
 #[path = "tests/workspaces.rs"]
 mod workspaces;
 

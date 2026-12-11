@@ -233,7 +233,7 @@ pub(super) fn project_payload(
     }
 }
 
-pub(super) fn bind_payload(
+pub(crate) fn bind_payload(
     bindings: &[openengine_cluster_protocol::InputBinding],
     state: &Value,
     item: Option<&Value>,
