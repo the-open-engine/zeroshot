@@ -12,8 +12,9 @@
   runtime, allow only recorded or caller-declared fields and require all original source fields.
   [Recovery authorization](../native_v2_target.rs) · [Target access](../../../docs/concepts/targets.md)
 - Try the current user's saved login before requesting a device code. For an existing run, check
-  access with `zeroshot status RUN_ID --target TARGET`. Request a login only if the CLI reports
-  `target login required`.
+  access with `zeroshot status RUN_ID --target TARGET`. Request a login if the CLI reports
+  `target login required` or the target rejects the saved refresh token. Diagnose network and
+  permission errors separately.
 - On headless Linux, use `ZEROSHOT_CREDENTIAL_STORE=file zeroshot target login TARGET` for a login
   that survives across shells. Before approval, tell the user the CLI stores the refresh token
   unencrypted in an owner-only file. Verify access from a fresh shell under the same Linux account.
