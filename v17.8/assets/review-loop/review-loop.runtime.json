@@ -1,0 +1,21 @@
+{
+  "harness": "codex",
+  "provider": "openai",
+  "nodes": {
+    "worker": {
+      "kind": "agent",
+      "model": "gpt-6.1-sol",
+      "sessionScope": "node_instance"
+    },
+    "acceptance": {
+      "kind": "agent",
+      "model": "gpt-6.1-sol",
+      "sessionScope": "execution"
+    },
+    "code": {
+      "kind": "agent",
+      "model": "gpt-6.1-sol",
+      "sessionScope": "execution"
+    }
+  }
+}
