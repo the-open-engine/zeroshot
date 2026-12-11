@@ -312,6 +312,9 @@ pub struct RunResumeParams {
     /// Omission continues a suspension or restarts the graph, keeping current files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<super::RunResumeFrom>,
+    /// Identity reserved by the controlling host for a same-part answer record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer_vector_id: Option<crate::VectorId>,
     /// Fresh static connection values for the successor attempt.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub connections: RunConnectionValues,

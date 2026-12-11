@@ -68,6 +68,7 @@ async fn acknowledged_force_stop_fences_late_answer_transaction() {
     assert_eq!(before.snapshot.phase, RunPhase::Running);
     let resolution = RequestResolution::Answer {
         request_id: Some(request.id.clone()),
+        answer_vector_id: None,
         answer: RequestAnswer {
             signals: Default::default(),
             output: json!({}),

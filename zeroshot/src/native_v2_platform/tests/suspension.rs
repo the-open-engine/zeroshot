@@ -39,6 +39,7 @@ mod rewind;
 struct SuspensionStore {
     file_publisher: Option<Arc<dyn crate::native_v2_files::publication::RunFilePublisher>>,
     live_files: Option<Arc<live_files::ReplayedFile>>,
+    wake_answers: StdMutex<Vec<crate::native_v2_hosting::HostedRequestContinuation>>,
     retained_ledger: bool,
     entries: StdMutex<Vec<(ExecutionBoundary, usize)>>,
     publication: Option<Arc<PublicationStore>>,
@@ -160,6 +161,20 @@ impl CapsuleAllocator for SuspensionAllocator {
         replay.entered.notify_one();
         replay.release.notified().await;
         Ok(vec!["/frozen".into()])
+    }
+
+    async fn try_seal_request_answers(
+        &self,
+        _run_id: &RunId,
+        expected_count: usize,
+    ) -> Result<crate::native_v2_hosting::HostedWakeAnswers, CapsuleAllocationUnavailable> {
+        use crate::native_v2_hosting::HostedWakeAnswers;
+        let answers = self.store.wake_answers.lock().assert_value();
+        if answers.len() == expected_count {
+            Ok(HostedWakeAnswers::Sealed)
+        } else {
+            Ok(HostedWakeAnswers::Pending(answers.clone()))
+        }
     }
 
     fn retains_suspended_ledger(&self) -> bool {
@@ -290,7 +305,7 @@ fn wait_request() -> RunSubmitParams {
     request
 }
 
-fn resume_params(run: &RunId) -> RunResumeParams {
+pub(super) fn resume_params(run: &RunId) -> RunResumeParams {
     RunResumeParams {
         discard_workspace_changes: None,
         runtime: None,
@@ -306,6 +321,7 @@ fn resume_params(run: &RunId) -> RunResumeParams {
         github_token: None,
         git_credentials: None,
         commit_identity: None,
+        answer_vector_id: None,
         commit_co_author: None,
     }
 }

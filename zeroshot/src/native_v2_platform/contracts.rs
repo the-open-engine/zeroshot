@@ -219,6 +219,15 @@ pub trait ExclusiveControllerClaim: Send + Sync {}
 
 #[async_trait]
 pub trait CapsuleAllocator: Send + Sync {
+    /// Seal wake intake before starting the graph once the restored part has prepared all answers.
+    async fn try_seal_request_answers(
+        &self,
+        _run_id: &RunId,
+        _expected_count: usize,
+    ) -> Result<crate::native_v2_hosting::HostedWakeAnswers, CapsuleAllocationUnavailable> {
+        Ok(crate::native_v2_hosting::HostedWakeAnswers::Sealed)
+    }
+
     /// Whether the allocator runs an environment teardown script as part of cleanup.
     fn supports_environment_teardown(&self) -> bool {
         false

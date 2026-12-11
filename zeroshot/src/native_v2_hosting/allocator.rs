@@ -8,7 +8,10 @@ mod lanes;
 mod lifecycle;
 use lifecycle::CapsuleShutdown;
 mod workspace;
-use workspace::{HostedPendingRestore, WorkspacePreparation, transfer_retained_workspace_to_writer};
+use workspace::{
+    CapsuleBuildPaths, HostedPendingRestore, WorkspacePreparation,
+    transfer_retained_workspace_to_writer,
+};
 use lifecycle::{AllocationTurns, transfer_workspace_ownership};
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -107,21 +110,6 @@ impl CapsuleBuildRequest<'_> {
                 .chain(self.github_token)
                 .chain(git_secret),
         )
-    }
-}
-
-struct CapsuleBuildPaths {
-    workspace: PathBuf,
-    runtime_home: PathBuf,
-}
-
-impl CapsuleBuildPaths {
-    fn new(storage_root: &Path, run_id: &RunId) -> Self {
-        let run_root = run_directory(storage_root, run_id);
-        Self {
-            workspace: run_root.join("workspace"),
-            runtime_home: run_root.join("runtime"),
-        }
     }
 }
 
@@ -668,6 +656,20 @@ impl ProductionCapsuleAllocator {
 
 #[async_trait]
 impl CapsuleAllocator for ProductionCapsuleAllocator {
+    async fn try_seal_request_answers(
+        &self,
+        run_id: &RunId,
+        expected_count: usize,
+    ) -> Result<super::HostedWakeAnswers, CapsuleAllocationUnavailable> {
+        let Some(storage) = &self.config.workspace_storage else {
+            return Ok(super::HostedWakeAnswers::Sealed);
+        };
+        storage
+            .try_seal_request_answers(run_id, expected_count)
+            .await
+            .map_err(|_| CapsuleAllocationUnavailable::Runtime)
+    }
+
     fn supports_environment_teardown(&self) -> bool {
         cfg!(target_os = "linux")
     }

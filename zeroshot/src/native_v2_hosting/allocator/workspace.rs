@@ -12,6 +12,21 @@ pub(in crate::native_v2_hosting) struct HostedPendingRestore {
     pub(in crate::native_v2_hosting) snapshot: checkpoints::filesystem::SnapshotId,
 }
 
+pub(super) struct CapsuleBuildPaths {
+    pub(super) workspace: PathBuf,
+    pub(super) runtime_home: PathBuf,
+}
+
+impl CapsuleBuildPaths {
+    pub(super) fn new(storage_root: &Path, run_id: &RunId) -> Self {
+        let run_root = run_directory(storage_root, run_id);
+        Self {
+            workspace: run_root.join("workspace"),
+            runtime_home: run_root.join("runtime"),
+        }
+    }
+}
+
 pub(super) struct WorkspacePreparation<'a> {
     pub(super) run_id: &'a RunId,
     pub(super) checkpoint_source: Option<&'a RunId>,

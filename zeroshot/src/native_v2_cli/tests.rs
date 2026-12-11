@@ -454,6 +454,7 @@ async fn wave5_cli_contract_default_backend_bounds_recovery_and_redacts_requests
         runtime: None,
         git_credentials: None,
         commit_identity: None,
+        answer_vector_id: None,
         commit_co_author: None,
 
         part_id: run_id.clone(),

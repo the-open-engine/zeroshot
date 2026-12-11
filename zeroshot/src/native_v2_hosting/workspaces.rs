@@ -68,6 +68,17 @@ pub struct HostedWorkspace {
 /// history and final output storage must remain independent of workspace snapshot storage.
 #[async_trait]
 pub trait HostedWorkspaceStorage: Send + Sync {
+    /// Close intake only when `expected_count` matches the restored part's accepted answers.
+    /// Serialize with admission and return the full ordered batch if more answers were admitted.
+    /// After sealing, replay must still return the batch to a caller with an older count.
+    async fn try_seal_request_answers(
+        &self,
+        _run_id: &RunId,
+        _expected_count: usize,
+    ) -> Result<HostedWakeAnswers, CheckpointError> {
+        Ok(HostedWakeAnswers::Sealed)
+    }
+
     /// Opt in only when confirmed issue effects survive every continuation and rollback.
     fn supports_issue_delivery(&self) -> bool {
         false
@@ -114,15 +125,50 @@ pub trait HostedWorkspaceStorage: Send + Sync {
     }
 }
 
+/// The result of attempting to seal waking answer intake at the prepared count.
+#[derive(Debug)]
+pub enum HostedWakeAnswers {
+    Sealed,
+    /// The full, append-only batch in acceptance order, with file answers projected to frozen paths.
+    Pending(Vec<HostedRequestContinuation>),
+}
+
 /// Host-accepted resolution paired with the request checkpoint's pending history.
 /// Validate on the owning host's clock before allocation; restoration never rechecks expiry.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct HostedRequestContinuation {
-    pub(super) suspension: openengine_cluster_protocol::RunSuspension,
-    resolution: openengine_cluster_protocol::RequestResolution,
+    pub(crate) suspension: openengine_cluster_protocol::RunSuspension,
+    pub(crate) resolution: openengine_cluster_protocol::RequestResolution,
 }
 
 impl HostedRequestContinuation {
+    /// Preserve the controlling host's record identity when settling the saved answer.
+    pub fn with_answer_vector_id(
+        mut self,
+        id: Option<openengine_cluster_protocol::VectorId>,
+    ) -> Self {
+        self.resolution = self.resolution.with_answer_vector_id(id);
+        self
+    }
+
+    /// Validate an addressed answer admitted while the restored part was preparing.
+    pub fn validate_answer(
+        suspension: openengine_cluster_protocol::RunSuspension,
+        from: openengine_cluster_protocol::RunResumeFrom,
+        accepted_at: openengine_cluster_protocol::UnixTimestampMillis,
+    ) -> Result<Self, String> {
+        if !matches!(
+            from,
+            openengine_cluster_protocol::RunResumeFrom::Answer {
+                request_id: Some(_),
+                ..
+            }
+        ) {
+            return Err("a wake answer requires an addressed request".into());
+        }
+        Self::validate(suspension, from, accepted_at)
+    }
+
     /// Validate shape, deadline and durable event bounds before successor admission.
     pub fn validate(
         suspension: openengine_cluster_protocol::RunSuspension,
@@ -247,11 +293,8 @@ impl HostedWorkspace {
             },
         })
         .map_err(|error| format!("$.output: {error}"))?;
-        let vector = crate::v2_run_ledger::vector_event(
-            run_id,
-            crate::native_v2_request::resolution_vector(&request, &resolution),
-        )
-        .map_err(|error| error.to_string())?;
+        let vector = crate::native_v2_request::resolution_event(run_id, &request, &resolution)
+            .map_err(|error| error.to_string())?;
         crate::v2_run_ledger::validate_event(&vector)
             .map_err(|error| format!("$.output: {error}"))?;
         if let Some(branch) = &mut execution.branch {

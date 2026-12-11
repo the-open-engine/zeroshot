@@ -8,6 +8,17 @@ impl NativeV2PlatformController {
         &self,
         params: RunResumeParams,
     ) -> Result<RunResumeResult, NativeV2PlatformError> {
+        if params.answer_vector_id.is_some()
+            && !(params.is_live_answer()
+                && matches!(
+                    params.from,
+                    Some(openengine_cluster_protocol::RunResumeFrom::Answer { .. })
+                ))
+        {
+            return Err(NativeV2PlatformError::InvalidRequest(
+                "answerVectorId requires a same-part answer".into(),
+            ));
+        }
         if self.allocator.supports_request_ask() && params.run_id == params.part_id {
             if let Some(receipt) = self.try_live_answer(&params).await? {
                 return Ok(receipt);
@@ -110,6 +121,7 @@ impl NativeV2PlatformController {
             run_id,
             successor_run_id,
             part_id,
+            answer_vector_id: _,
             connections,
             connection_resolver,
             github_token,
@@ -350,6 +362,7 @@ impl NativeV2PlatformController {
         }
         let controller = self.clone();
         let selection = selection.clone();
+        let answer_vector_id = params.answer_vector_id.clone();
         let invalid_configuration = params.has_successor_configuration();
         // A client disconnect cannot abandon an in-progress pin or ledger transaction.
         tokio::spawn(async move {
@@ -359,7 +372,7 @@ impl NativeV2PlatformController {
                 ))
             } else {
                 controller
-                    .settle_live_answer(&engine, &source, &selection)
+                    .settle_live_answer(&engine, &source, (&selection, answer_vector_id))
                     .await
             };
             drop(turn);
@@ -378,14 +391,18 @@ impl NativeV2PlatformController {
         &self,
         engine: &PortableRunEngine,
         source: &StoredRun,
-        selection: &openengine_cluster_protocol::RunResumeFrom,
+        (selection, answer_vector_id): (
+            &openengine_cluster_protocol::RunResumeFrom,
+            Option<openengine_cluster_protocol::VectorId>,
+        ),
     ) -> Result<Option<RunResumeResult>, NativeV2PlatformError> {
         let run_id = &source.snapshot.run_id;
         let hold = crate::native_v2_request::selected(&source.snapshot, selection.request_id())
             .map_err(NativeV2PlatformError::InvalidRequest)?;
         let mut resolution =
             crate::native_v2_request::resolve(hold, Some(selection), self.inbox_time()?)
-                .map_err(NativeV2PlatformError::InvalidRequest)?;
+                .map_err(NativeV2PlatformError::InvalidRequest)?
+                .with_answer_vector_id(answer_vector_id);
         crate::native_v2_request::validate_resolution(&source.snapshot, run_id, &resolution)
             .map_err(NativeV2PlatformError::InvalidRequest)?;
         let has_files = matches!((hold, &resolution),
@@ -525,8 +542,9 @@ impl NativeV2PlatformController {
     ) -> Result<Option<crate::native_v2_files::inputs::FileInputClaim>, NativeV2PlatformError> {
         let (submission_key, _) =
             retained_submission_identity(&source.snapshot.run_id, successor_run_id)?;
-        if let openengine_cluster_protocol::RequestResolution::Answer { answer, request_id } =
-            resolution
+        if let openengine_cluster_protocol::RequestResolution::Answer {
+            answer, request_id, ..
+        } = resolution
         {
             let openengine_cluster_protocol::RunSuspension::Request { request, .. } =
                 crate::native_v2_request::selected(&source.snapshot, request_id.as_ref())

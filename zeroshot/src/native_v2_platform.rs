@@ -55,7 +55,8 @@ pub(crate) mod hook_output;
 mod preparation;
 mod publication_recovery;
 mod recovery;
-use preparation::{PreparationTask, PreparationStart, ResumePreparation};
+mod wake_answers;
+use preparation::{PreparationFailure, PreparationStart, PreparationTask, ResumePreparation};
 pub use contracts::{
     AllocatedCapsule, RecoveredBranchCheckpoints, RecoveredFilePublication,
     CapsuleAllocationRequest, CapsuleAllocationUnavailable, CapsuleAllocator, CapsuleCleanup,
@@ -154,6 +155,7 @@ struct AllocatedRunStart {
     environment: Arc<RunEnvironment>,
     controller_claim: Arc<dyn ExclusiveControllerClaim>,
     capsule: AllocatedCapsule,
+    wake_preparation: Option<preparation::WakePreparation>,
 }
 
 impl NativeV2PlatformController {
@@ -608,6 +610,7 @@ impl NativeV2PlatformController {
             environment,
             controller_claim,
             capsule,
+            wake_preparation,
         } = start;
         let run_id = stored.snapshot.run_id.clone();
         let AllocatedCapsule {
@@ -620,20 +623,33 @@ impl NativeV2PlatformController {
             loss,
             cleanup,
         } = capsule;
+        let restored = wake_preparation
+            .as_ref()
+            .is_some_and(|wake| wake.continuing)
+            || wake_answers::has_restored_workspace(&run_id, &vector_seed);
+        let cancellation = wake_preparation
+            .as_ref()
+            .map(|wake| wake.cancellation.clone());
         let initialized = async {
             self.reserve_node_instance_floor(&mut stored, node_instance_floor)
                 .await?;
             self.initialize_allocated(&mut stored, execution_seed, vector_seed)
-                .await
+                .await?;
+            if let Some(wake) =
+                wake_preparation.filter(|_| restored && self.allocator.supports_request_ask())
+            {
+                self.finish_wake_preparation(&mut stored, runner.as_ref(), wake)
+                    .await?;
+            }
+            Ok::<_, NativeV2PlatformError>(())
         }
         .await;
         if let Err(error) = initialized {
-            // Runtime-loss cleanup preserves the restored workspace and its recovery lineage.
-            cleanup
-                .destroy_or_confirm_absent(RunRuntimeExit::RuntimeLost)
-                .await
-                .map_err(|_| NativeV2SupervisorError::RuntimeCleanup(RuntimeCleanupUnavailable))?;
-            self.append_unavailable(&run_id, "runtime_unavailable")
+            let failure = PreparationFailure::during_handoff(
+                cancellation.is_some_and(|cancel| *cancel.borrow()),
+                &error,
+            );
+            self.cleanup_allocated_start(&run_id, cleanup, failure)
                 .await?;
             return Err(error);
         }

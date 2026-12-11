@@ -679,6 +679,7 @@ async fn target_oecp_routes_workspace_recovery_methods_to_the_controller() {
                 github_token: None,
                 git_credentials: None,
                 commit_identity: None,
+                answer_vector_id: None,
                 commit_co_author: None,
             })
             .await
@@ -706,6 +707,7 @@ async fn target_oecp_routes_workspace_recovery_methods_to_the_controller() {
                 github_token: None,
                 git_credentials: None,
                 commit_identity: None,
+                answer_vector_id: None,
                 commit_co_author: None,
             })
             .await
@@ -734,6 +736,7 @@ async fn target_oecp_routes_workspace_recovery_methods_to_the_controller() {
             github_token: None,
             git_credentials: None,
             commit_identity: None,
+            answer_vector_id: None,
             commit_co_author: None,
         },
         RunResumeParams {
@@ -748,6 +751,7 @@ async fn target_oecp_routes_workspace_recovery_methods_to_the_controller() {
             github_token: None,
             git_credentials: None,
             commit_identity: None,
+            answer_vector_id: None,
             commit_co_author: None,
         },
     ] {
@@ -1092,6 +1096,7 @@ async fn assert_workspace_recovery(endpoint: &str, bearer: Option<&str>, adverti
                 github_token: None,
                 git_credentials: None,
                 commit_identity: None,
+                answer_vector_id: None,
                 commit_co_author: None,
             })
             .await

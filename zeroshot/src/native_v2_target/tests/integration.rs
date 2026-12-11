@@ -530,6 +530,7 @@ async fn assert_direct_continuation_authorization(
         github_token: None,
         git_credentials: None,
         commit_identity: None,
+        answer_vector_id: None,
         commit_co_author: None,
         from: from.clone(),
     };
@@ -607,6 +608,7 @@ async fn assert_direct_recovery_rejects_resolver(
         github_token: None,
         git_credentials: None,
         commit_identity: None,
+        answer_vector_id: None,
         commit_co_author: None,
         from,
     };
@@ -659,6 +661,7 @@ async fn named_target_recovery_and_checkpoints_require_advertisement_before_dial
                     github_token: None,
                     git_credentials: None,
                     commit_identity: None,
+                    answer_vector_id: None,
                     commit_co_author: None,
                     from: None,
                 },
