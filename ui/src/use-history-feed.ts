@@ -283,7 +283,9 @@ function useHistoryRecords(setRun: Dispatch<SetStateAction<RunDetail | undefined
     retained.current = next;
     setEvents(next);
     if (!next.at(-1)?.partId && next.some(({ event }) => event.kind === 'suspend_requested'))
-      setRun((previous) => (previous ? { ...previous, suspendRequested: true } : previous));
+      setRun((previous) =>
+        previous && previous.version !== 2 ? { ...previous, suspendRequested: true } : previous
+      );
   }
   function retainControl(next: ControlRecord[]) {
     retainedControl.current = next;

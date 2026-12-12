@@ -14,11 +14,12 @@ import type { HistoryObserver } from './history-stream';
 import type { RunHistoryReader } from './run-history-source';
 import { installBrowser } from './run-history-test-support';
 import { position, v5Detail } from './v5-test-support';
+import { runMenuStatus } from './run-menu';
 
 const id = 'original-run';
 const oldDefinition = position(0, 'before-answer');
 const newDefinition = position(0, 'after-answer');
-const before = position(1, 'before-answer');
+const before = position(2, 'before-answer');
 const after = position(1, 'after-answer');
 const suspension = {
   reason: 'request' as const,
@@ -74,7 +75,18 @@ function page(resumed: boolean, empty = false): HistoryPage {
     definitionPosition: resumed ? newDefinition : oldDefinition,
     headDefinitionPosition: resumed ? newDefinition : oldDefinition,
     afterCursor: resumed ? before : oldDefinition,
-    events: empty ? [] : [resumed ? startedRecord : suspendedRecord],
+    events: empty
+      ? []
+      : resumed
+        ? [startedRecord]
+        : [
+            {
+              cursor: position(1, 'before-answer'),
+              definitionPosition: oldDefinition,
+              event: { kind: 'suspend_requested' },
+            },
+            suspendedRecord,
+          ],
     nextCursor: cursor,
     headCursor: cursor,
     complete: true,
@@ -86,7 +98,7 @@ function page(resumed: boolean, empty = false): HistoryPage {
 }
 
 for (const empty of [false, true]) {
-  test(`a v5 answer handoff clears suspension on ${empty ? 'an empty' : 'a populated'} page`, async (t) => {
+  test(`a v5 answer handoff keeps old suspension requests cleared after ${empty ? 'an empty' : 'a populated'} page`, async (t) => {
     installBrowser(t);
     let resumed = false;
     let observer: HistoryObserver | undefined;
@@ -116,6 +128,40 @@ for (const empty of [false, true]) {
       assert.equal(feed?.run?.phase, 'running');
       assert.equal(feed?.run?.suspension, undefined);
       assert.equal(feed?.run?.definitionPosition, newDefinition);
+      let cursor = empty ? before : after;
+      for (const [sequence, kind, requested] of [
+        [2, 'safe_log', false],
+        [3, 'safe_log', false],
+        [4, 'suspend_requested', true],
+        [5, 'safe_log', true],
+      ] as const) {
+        const next = position(sequence, 'after-answer');
+        const update = readV5Page(
+          {
+            ...page(true),
+            afterCursor: cursor,
+            events: [
+              {
+                cursor: next,
+                definitionPosition: newDefinition,
+                event:
+                  kind === 'suspend_requested'
+                    ? { kind }
+                    : { kind, execution: 1, stream: 'stdout', line: 'Continued work' },
+              },
+            ],
+            nextCursor: next,
+            headCursor: next,
+          },
+          id,
+          cursor
+        );
+        await act(async () => observer!.page(update));
+        assert.equal(feed?.error, '');
+        assert.equal(feed?.run?.suspendRequested, requested);
+        assert.equal(runMenuStatus(feed!.run!), requested ? 'Suspension requested' : 'Running');
+        cursor = next;
+      }
     } finally {
       await act(async () => mount.unmount());
     }

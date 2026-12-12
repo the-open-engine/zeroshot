@@ -408,6 +408,10 @@ jobs:
         if: runner.os == 'Linux'
         working-directory: ui
         run: node --import tsx --test --test-concurrency=1 src/*.test.ts
+      - name: Test viewer lifecycle handoffs
+        if: runner.os != 'Linux'
+        working-directory: ui
+        run: node --import tsx --test src/history-v5-lifecycle.test.ts
 
   target-image:
     name: Target image
