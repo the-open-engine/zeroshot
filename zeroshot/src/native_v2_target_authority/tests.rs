@@ -112,6 +112,7 @@ fn fixture_run_sizes() -> openengine_cluster_protocol::TargetRunSizesDiscovery {
 
 #[derive(Default)]
 struct FakeFactory {
+    diagnostics: OperatorDiagnosticStore,
     suspension: bool,
     workspace_checkpoints: bool,
     controllers: AtomicUsize,
@@ -128,6 +129,10 @@ type CommitAttribution = (
 
 #[async_trait]
 impl TargetControllerFactory for FakeFactory {
+    fn operator_diagnostics(&self, run_id: &RunId) -> TargetOperatorDiagnostics {
+        self.diagnostics.snapshot(run_id)
+    }
+
     fn supports_run_suspension(&self) -> bool {
         self.suspension
     }
@@ -942,8 +947,8 @@ async fn private_test_server() -> (
     let listener = TcpListener::bind("127.0.0.1:0").await.assert_value();
     let address = listener.local_addr().assert_value();
     let endpoint = format!("ws://{address}{OECP_PATH}");
-    let diagnostics = Arc::new(OperatorDiagnosticStore::default());
-    diagnostics.record(NewOperatorDiagnostic {
+    let factory = FakeFactory::default();
+    factory.diagnostics.record(NewOperatorDiagnostic {
         run_id: other_run_id(),
         code: "git_push_failed",
         operation: "delivery.git_push",
@@ -953,7 +958,7 @@ async fn private_test_server() -> (
         stdout_truncated: false,
         stderr_truncated: false,
     });
-    diagnostics.record(NewOperatorDiagnostic {
+    factory.diagnostics.record(NewOperatorDiagnostic {
         run_id: run_id(),
         code: "git_push_failed",
         operation: "delivery.git_push",
@@ -965,10 +970,7 @@ async fn private_test_server() -> (
     });
     let server = Arc::new(
         NativeV2TargetServer::new_private(
-            Arc::new(NativeV2TargetAuthority::new_with_operator_diagnostics(
-                Arc::new(FakeFactory::default()),
-                diagnostics,
-            )),
+            Arc::new(NativeV2TargetAuthority::new(Arc::new(factory))),
             identity(),
             endpoint.clone(),
             bootstrap_key,

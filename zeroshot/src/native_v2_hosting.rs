@@ -208,10 +208,7 @@ impl ProductionTargetControllerFactory {
     /// require the private server's operator capability; this does not expose the store.
     #[must_use]
     pub fn target_authority(&self) -> NativeV2TargetAuthority {
-        NativeV2TargetAuthority::new_with_operator_diagnostics(
-            Arc::new(self.clone()),
-            self.operator_diagnostics.clone(),
-        )
+        NativeV2TargetAuthority::new(Arc::new(self.clone()))
     }
 
     /// Admit a private hosted task under its authenticated original public run ID.
@@ -269,6 +266,13 @@ impl ProductionTargetControllerFactory {
 
 #[async_trait]
 impl TargetControllerFactory for ProductionTargetControllerFactory {
+    fn operator_diagnostics(
+        &self,
+        run_id: &RunId,
+    ) -> openengine_cluster_protocol::TargetOperatorDiagnostics {
+        self.operator_diagnostics.snapshot(run_id)
+    }
+
     fn run_sizes(&self) -> Option<TargetRunSizesDiscovery> {
         self.config.run_sizes.clone()
     }

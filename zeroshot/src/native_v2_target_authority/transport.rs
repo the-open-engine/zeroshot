@@ -409,7 +409,7 @@ impl NativeV2TargetServer {
         let Some(run_id) = operator_diagnostics_run_id(&request.path) else {
             return invalid_request_response("operator diagnostic request is malformed");
         };
-        HttpResponse::private_json(200, &self.target.operator_diagnostics(&run_id))
+        HttpResponse::private_json(200, &self.target.factory.operator_diagnostics(&run_id))
     }
 
     async fn handle_private_bootstrap(&self, request: HttpRequest) -> HttpResponse {
