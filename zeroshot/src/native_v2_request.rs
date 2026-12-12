@@ -476,10 +476,37 @@ pub(crate) fn replay_answer(
         .answer
         .as_ref()
         .ok_or("Historical answer is unavailable; it cannot be retried")?;
-    if &accepted.signals != signals || &accepted.output != output {
+    if &accepted.signals != signals || !same_answer_output(&accepted.output, output) {
         return Err("Request already has a different accepted answer".into());
     }
     Ok(true)
+}
+
+fn same_answer_output(left: &serde_json::Value, right: &serde_json::Value) -> bool {
+    use serde_json::Value;
+    match (left, right) {
+        (Value::Number(left), Value::Number(right)) => {
+            // Number equality alone equates signed zeros. Keep its integer precision checks
+            // and also require the same floating-point representation.
+            left == right && left.as_f64().map(f64::to_bits) == right.as_f64().map(f64::to_bits)
+        }
+        (Value::Array(left), Value::Array(right)) => {
+            left.len() == right.len()
+                && left
+                    .iter()
+                    .zip(right)
+                    .all(|(left, right)| same_answer_output(left, right))
+        }
+        (Value::Object(left), Value::Object(right)) => {
+            left.len() == right.len()
+                && left.iter().all(|(key, left)| {
+                    right
+                        .get(key)
+                        .is_some_and(|right| same_answer_output(left, right))
+                })
+        }
+        _ => left == right,
+    }
 }
 
 /// A private staged/user-library selector has meaning in its submitting principal's namespace.

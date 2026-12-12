@@ -242,3 +242,51 @@ fn attribution_is_not_an_answer_input_and_local_label_does_not_guess_a_person() 
         "Unidentified local caller"
     );
 }
+
+#[test]
+fn answer_retries_preserve_signed_zero_and_integer_precision() {
+    for (schema, first, second) in [
+        (json!({"kind":"number"}), json!(-0.0), json!(0.0)),
+        (
+            json!({"kind":"integer"}),
+            json!(9_007_199_254_740_992_u64),
+            json!(9_007_199_254_740_993_u64),
+        ),
+        (
+            json!({"kind":"array","items":{"kind":"number"}}),
+            json!([-0.0]),
+            json!([0.0]),
+        ),
+        (
+            json!({"kind":"record","fields":{"values":{"required":true,"type":{
+                "kind":"array","items":{"kind":"record","fields":{
+                    "value":{"required":true,"type":{"kind":"number"}}
+                }}
+            }}}}),
+            json!({"values":[{"value":-0.0}]}),
+            json!({"values":[{"value":0.0}]}),
+        ),
+    ] {
+        for (accepted, conflicting) in [(&first, &second), (&second, &first)] {
+            let detail = serde_json::from_value(json!({
+                "runId":"run-1","node":"approval","createdAt":1000,
+                "request":{"id":"request-1","text":"Number?","signals":{},"expiresAt":2000,
+                    "output":{"kind":"record","fields":{"value":{"required":true,"type":schema}}}},
+                "state":"answered","answer":{"signals":{},"output":{"value":accepted}},
+                "answeredBy":{"kind":"service","displayName":"Fixture service"},
+                "answeredAt":1500
+            }))
+            .unwrap();
+            let retry = |output| {
+                answer(
+                    json!({"kind":"answer","requestId":"request-1","signals":{},"output":{"value":output}}),
+                )
+            };
+            assert!(replay_answer(&detail, &retry(accepted)).unwrap());
+            assert_eq!(
+                replay_answer(&detail, &retry(conflicting)).unwrap_err(),
+                "Request already has a different accepted answer"
+            );
+        }
+    }
+}

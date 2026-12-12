@@ -159,16 +159,18 @@ async def exercise():
             )
             == receipt
         )
-        changed = {
-            "signals": {},
-            "output": {"values": [math.nextafter(numbers[0], math.inf), *numbers[1:]]},
-        }
-        try:
-            await run.answer(changed, request_id=question)
-        except SubmissionConflictError:
-            pass
-        else:
-            raise AssertionError("A different adjacent finite value must conflict")
+        for index, replacement in [(0, math.nextafter(numbers[0], math.inf)), (2, 0.0)]:
+            changed_values = [*numbers]
+            changed_values[index] = replacement
+            changed = {"signals": {}, "output": {"values": changed_values}}
+            try:
+                await run.answer(changed, request_id=question)
+            except SubmissionConflictError:
+                pass
+            else:
+                raise AssertionError(
+                    f"A different finite value at {index} must conflict"
+                )
         detail = await run.request(request_id=question)
         exact(detail.answer)
         assert (detail.answered_by, detail.answered_at) == (actor, accepted_at)
