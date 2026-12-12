@@ -35,6 +35,15 @@ impl FakeBackend {
             ..Self::default()
         }
     }
+
+    pub(in crate::native_v2_cli) fn with_unrecorded_log_history(pending: bool) -> Self {
+        Self {
+            unrecorded_log_history: true,
+            pending_logs: pending,
+            error_logs: 2,
+            ..Self::default()
+        }
+    }
 }
 
 pub(super) fn runtime_failure_watch(

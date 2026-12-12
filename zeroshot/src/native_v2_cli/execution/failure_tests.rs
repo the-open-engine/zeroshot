@@ -92,6 +92,39 @@ async fn error_log_read_ends_at_its_deadline_or_ctrl_c() {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn error_log_read_waits_for_the_admitted_successors_history_boundary() {
+    let backend = FakeBackend::with_unrecorded_log_history(false);
+    let detach = std::future::pending();
+    tokio::pin!(detach);
+    let failure = RunFailure::read(
+        &backend,
+        None,
+        RunStatusParams::new(RunId::new("run-local")),
+        detach.as_mut(),
+    )
+    .await;
+    assert!(failure.incomplete_memory_notice(true).is_none());
+    assert!(failure.to_string().contains("error 1"));
+    assert!(failure.to_string().contains("error 2"));
+
+    for (detach_after, waited) in [(60, 5), (2, 2)] {
+        let backend = FakeBackend::with_unrecorded_log_history(true);
+        let detach = tokio::time::sleep(Duration::from_secs(detach_after));
+        tokio::pin!(detach);
+        let started = tokio::time::Instant::now();
+        let failure = RunFailure::read(
+            &backend,
+            None,
+            RunStatusParams::new(RunId::new("run-local")),
+            detach.as_mut(),
+        )
+        .await;
+        assert_eq!(started.elapsed(), Duration::from_secs(waited));
+        assert!(failure.incomplete_memory_notice(true).is_some());
+    }
+}
+
 #[test]
 fn foreground_failure_uses_structured_evidence_without_attributing_recorded_errors() {
     let context = serde_json::from_value(serde_json::json!({

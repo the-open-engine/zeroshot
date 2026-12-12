@@ -232,6 +232,7 @@ pub(in crate::native_v2_cli) struct FakeBackend {
     runtime_failure_before_terminal: bool,
     unanswered_status: Option<tokio::sync::watch::Sender<()>>,
     error_logs: usize,
+    unrecorded_log_history: bool,
     pending_logs: bool,
     queued_lifecycle: bool,
     context_sources: Vec<openengine_cluster_protocol::ResolvedSource>,
@@ -1043,6 +1044,12 @@ impl NativeV2CliBackend for FakeBackend {
                 execution: params.execution.as_ref(),
             },
         );
+        if self.unrecorded_log_history && attempt == 1 {
+            return Err(crate::v2_run_ledger::RunLedgerError::InvalidEvent(
+                "legacy recovery has no exact history boundary",
+            )
+            .into());
+        }
         if let Some(outage) = self.observation_outage.filter(|_| attempt > 1) {
             return outage.reopen().await;
         }

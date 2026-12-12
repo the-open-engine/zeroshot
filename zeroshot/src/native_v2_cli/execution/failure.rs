@@ -121,7 +121,7 @@ impl RunFailure {
         backend: &B,
         target: Option<&str>,
         run: openengine_cluster_protocol::RunStatusParams,
-        detach: Pin<&mut D>,
+        mut detach: Pin<&mut D>,
     ) -> Self
     where
         B: NativeV2CliBackend,
@@ -137,16 +137,41 @@ impl RunFailure {
             complete: false,
             context: None,
         };
-        let follow = DurableFollow {
-            part_id,
-            backend,
-            target,
-            run_id,
-            kind: DurableFollowKind::Logs,
-            initial_cursor: None,
-            execution: None,
+        let read = async {
+            loop {
+                let follow = DurableFollow {
+                    part_id: part_id.clone(),
+                    backend,
+                    target,
+                    run_id: run_id.clone(),
+                    kind: DurableFollowKind::Logs,
+                    initial_cursor: None,
+                    execution: None,
+                };
+                let result =
+                    follow_durable_with_detach(follow, detach.as_mut(), &mut failure).await;
+                if !matches!(
+                    result,
+                    Err(NativeV2CliError::Ledger(
+                        crate::v2_run_ledger::RunLedgerError::InvalidEvent(
+                            "legacy recovery has no exact history boundary"
+                        )
+                    ))
+                ) {
+                    break result;
+                }
+                // Admission can precede recording the successor's exact history boundary.
+                // Keep history strict and retry this read within the original deadline.
+                failure.errors.clear();
+                failure.memory_errors.clear();
+                failure.omitted = 0;
+                tokio::select! {
+                    biased;
+                    () = detach.as_mut() => break Ok(CliOutcome::Detached),
+                    () = tokio::time::sleep(Duration::from_millis(20)) => {}
+                }
+            }
         };
-        let read = follow_durable_with_detach(follow, detach, &mut failure);
         let read = tokio::time::timeout(ERROR_LOG_DEADLINE, read).await;
         failure.complete = matches!(read, Ok(Ok(CliOutcome::Completed)));
         failure

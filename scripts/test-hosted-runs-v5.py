@@ -35,6 +35,7 @@ for selection in (
     "native_v2_platform::tests::runtime_failure::",
     "native_v2_cli::execution::request_tests::",
     "native_v2_cli::execution::incomplete_stream_tests::",
+    "native_v2_cli::execution::failure_tests::",
     "native_v2_cli::execution::resume_due::tests::",
     "native_v2_cli::local::local_contract_tests::stream_tests::",
     "native_v2_cli::local::backend::discard_tests::",
