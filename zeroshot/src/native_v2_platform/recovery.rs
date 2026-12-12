@@ -13,6 +13,14 @@ pub trait HostedLiveAnswerAdmission: Send + Sync {
     ) -> Result<openengine_cluster_protocol::UnixTimestampMillis, NativeV2PlatformError>;
 }
 
+struct LiveAnswer<'a> {
+    selection: &'a openengine_cluster_protocol::RunResumeFrom,
+    actor: Option<&'a openengine_cluster_protocol::VerifiedAnswerActor>,
+    public_answer: Option<&'a openengine_cluster_protocol::RequestAnswer>,
+    answer_vector_id: Option<openengine_cluster_protocol::VectorId>,
+    admission: Option<&'a dyn HostedLiveAnswerAdmission>,
+}
+
 impl NativeV2PlatformController {
     pub async fn resume(
         &self,
@@ -604,13 +612,13 @@ impl NativeV2PlatformController {
                     .settle_live_answer(
                         &engine,
                         &source,
-                        (
-                            &selection,
-                            answer_actor.as_ref(),
-                            public_answer.as_ref(),
+                        LiveAnswer {
+                            selection: &selection,
+                            actor: answer_actor.as_ref(),
+                            public_answer: public_answer.as_ref(),
                             answer_vector_id,
-                        ),
-                        admission.as_deref(),
+                            admission: admission.as_deref(),
+                        },
                     )
                     .await
             };
@@ -680,14 +688,15 @@ impl NativeV2PlatformController {
         &self,
         engine: &PortableRunEngine,
         source: &StoredRun,
-        (selection, actor, public_answer, answer_vector_id): (
-            &openengine_cluster_protocol::RunResumeFrom,
-            Option<&openengine_cluster_protocol::VerifiedAnswerActor>,
-            Option<&openengine_cluster_protocol::RequestAnswer>,
-            Option<openengine_cluster_protocol::VectorId>,
-        ),
-        admission: Option<&dyn HostedLiveAnswerAdmission>,
+        answer: LiveAnswer<'_>,
     ) -> Result<Option<RunResumeResult>, NativeV2PlatformError> {
+        let LiveAnswer {
+            selection,
+            actor,
+            public_answer,
+            answer_vector_id,
+            admission,
+        } = answer;
         let run_id = &source.snapshot.run_id;
         let hold = crate::native_v2_request::selected(&source.snapshot, selection.request_id())
             .map_err(NativeV2PlatformError::InvalidRequest)?;
