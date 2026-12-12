@@ -2565,6 +2565,12 @@ current tail with no gap, then switches to live delivery; client-side dedup remo
 redelivered boundary event. Cancelling a subscription (dropping the client's watch handle, or
 <code>subscription/cancel</code>) only removes that subscription's live-delivery registration; it never
 mutates admission or lifecycle cluster state.</p>
+<p>Native run watch/log subscriptions also close with <code>HISTORY_RESET</code> after a rewind changes the
+observed history. Consumers must discard derived state and reload that run without the old
+cursor. <code>lastDeliveredCursor</code>, when present, describes prior delivery and may now be discarded;
+it is not a retry instruction. A fresh subscription accepts retained positions and refuses
+discarded ones. <code>SOURCE_UNAVAILABLE</code> instead means remaining history could not be read, so the
+stream is incomplete. Neither close is a successful end or a slow-consumer reconnect.</p>
 <h2 id="snapshot-tail-handoff">Snapshot-tail handoff<a class="headerlink" href="#snapshot-tail-handoff" title="Permanent link">&para;</a></h2>
 <p>Subscription establishment is atomic: resolve the requested run (explicit <code>runId</code>, or the current
 run when omitted), capture the coherent retained replay tail, and register live delivery, all under
@@ -2609,7 +2615,7 @@ projection is outside this contract and consumes these wire types unchanged.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-11-22">22 November 2026</time>
+    Last updated <time datetime="2026-12-12">12 December 2026</time>
   </span>
 
     

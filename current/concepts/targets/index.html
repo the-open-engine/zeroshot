@@ -2758,7 +2758,7 @@ profiles and run history. The <code>zeroshot-data</code> volume preserves both w
 If you change the browser origin, set <code>--public-origin</code> to match it.</p>
 <p>Docker must be running. The restart policy recovers from reboots and unexpected exits; after a
 manual stop, use <code>docker start zeroshot-target</code>. Interrupted runs are marked lost. If recovery data
-exists, start a successor with <code>zeroshot resume RUN_ID --target local-target</code>.</p>
+exists, continue the run with <code>zeroshot resume RUN_ID --target local-target</code>.</p>
 <p>Git-backed runs on direct and hosted targets use an exact remote revision. PR review URLs supply
 the source directly. When selecting source from a client checkout, <code>--cwd</code> chooses that checkout.
 Its upstream takes precedence. Otherwise zeroshot selects the unique eligible HTTPS or SSH remote.
@@ -2884,7 +2884,7 @@ reads require advertised routes in the independent <code>hosted_inbox</code> ext
 <code>openengine.hosted-inbox/v1</code>. Vector reads need only <code>openengine.run-vectors/v1</code>.
 See <a href="../../guides/ask-a-person/">Ask a person</a>.</p>
 <p>On a local or direct target, a run keeps its original ID across suspension, answers and checkpoint
-retries. Status includes the current part ID. Each part owns its logs and checkpoints. A Docker
+retries. Status, logs and checkpoint selection use that original ID. A Docker
 or Helm target keeps the handoff records on the same persistent volume as its run storage.</p>
 
 
@@ -2906,7 +2906,7 @@ or Helm target keeps the handoff records on the same persistent volume as its ru
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-12-09">9 December 2026</time>
+    Last updated <time datetime="2026-12-12">12 December 2026</time>
   </span>
 
     

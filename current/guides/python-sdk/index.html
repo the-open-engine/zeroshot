@@ -2796,25 +2796,21 @@ A complete request cannot be combined with string-submission overrides.</p>
 <p>Before starting a local controller or contacting a direct target, the bundled executable performs
 the same preflight as the CLI.</p>
 <p>The <a href="../../reference/python/">Python API reference</a> documents the public client surface.</p>
-<p>A logical run keeps its <code>Run.id</code> through every answer, resume, and checkpoint retry.
-<code>await run.status()</code> reports the current part. To inspect an earlier part, use
-<code>client.get_run(run.id, part_id=part_id)</code>. Its status reports the selected <code>part_id</code> and the
-latest <code>current_part_id</code>. Status events, logs, and vector entries identify their originating part.
-<code>run.watch()</code> returns at a suspension. Use <code>run.watch(follow=True)</code> to follow the run across handoffs. Reconnect with the last cursor from that
-stream. <code>Run.wait()</code> and <code>Client.run()</code> raise <code>RunSuspendedError</code> with the handle and status when
-the current part suspends. <code>await run.suspend()</code> returns the status immediately.
-Recovery selects <code>extensions.hosted_workspace_recovery.kind</code> before reading a head. Hosted v2
-keeps one run-scoped checkpoint inventory: <code>await run.checkpoints(after=None, limit=50)</code>.
-<code>await run.resume(operation_key="my-continuation")</code> delegates failure/pause/due-wait selection to the server.
-Use <code>await run.resume(from_checkpoint="C1", operation_key="my-rewind")</code> to rewind, or
-<code>await run.resume(restart=True, operation_key="my-root")</code> to begin at the original graph entry.
-Hosted v2 SDK recovery requires <code>operation_key</code>; omission fails before any recovery write. Generate
-and retain the key before calling <code>resume</code>, for example <code>key = str(uuid.uuid4())</code>. Reuse that key and
-identical arguments after a lost reply: the receipt is replayed even after further progress or a
-stale explicit pin. A new key deliberately starts another operation. Observing status does not
-silently pin hosted v2 recovery; <code>part_id=...</code> is an explicit mutation precondition.
-Local, direct (including named direct targets), and hosted v1 resumes retain the last observed
-head guard. Serial answers also retain it; addressed answers follow their request ID unless pinned.</p>
+<p>Keep the original <code>Run.id</code> and handle through answers, resume, failure and replay. Status,
+logs, vectors and checkpoints are addressed by that same run ID. Stream cursors are opaque:
+pass them back unchanged. <code>run.watch()</code> returns at a suspension; use <code>follow=True</code> to continue
+across handoffs. <code>Run.wait()</code> raises <code>RunSuspendedError</code> with the original handle at a current suspension.</p>
+<p>Read a question with <code>question = await run.request(request_id=q)</code> and answer with
+<code>await run.answer(answer, request_id=question.request.id)</code>. After acceptance, read the same Q:
+<code>detail.answer</code> preserves the accepted JSON and <code>detail.answered_by.display_name</code> gives the
+answer-time person or service label. An identical retry returns the original success; a conflicting
+answer fails without changing the winner. Existing answers with no identity evidence show
+“Answerer unknown”. Local callers without a verified identity show “Unidentified local caller”.</p>
+<p><code>await run.resume(operation_key="my-recovery")</code> delegates recovery selection to the target.
+Hosted workspace recovery requires a retained operation key for non-answer recovery. Reuse the
+same key and arguments after a lost reply. Select an exact checkpoint with <code>from_checkpoint="C1"</code>
+or the original graph entry with <code>restart=True</code>. <code>await run.checkpoints()</code> lists surviving
+checkpoints. <code>await run.export_workspace("workspace.tar", from_checkpoint="C1")</code> exports C1 exactly.</p>
 <p>Recovery keeps the exact current workspace. Pass <code>discard_workspace_changes=True</code> to restore
 checkpoint files, or original prepared files with <code>restart=True</code>. Unsupported keep choices fail
 before mutation; canonical errors never trigger another recovery mode.
@@ -2831,9 +2827,7 @@ workspace discard behavior.</p>
 <p><code>await client.inbox(after=None, limit=50)</code> returns an <code>InboxPage</code> with requests and <code>next_after</code>.
 <code>question = await run.request()</code> reads the question, its answer contract, deadline, state,
 and request identity. Keep <code>question.request.id</code> when displaying a question to someone.
-Hosted v2 requires <code>request_id</code>; serial <code>run.answer(answer)</code> is supported by local/direct targets
-and hosted v1. Address the answer by its ID so the hosted v2 gateway resolves handoffs; an optional <code>part_id</code>
-explicitly pins the mutation. A resolved question alone does not prove this caller won.</p>
+The request ID is required when answering, including retries after the run has continued.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">approve</span><span class="p">(</span><span class="n">run</span><span class="p">,</span> <span class="n">question</span><span class="p">):</span>
 <a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>    <span class="n">continued</span> <span class="o">=</span> <span class="k">await</span> <span class="n">run</span><span class="o">.</span><span class="n">answer</span><span class="p">(</span>
 <a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a>        <span class="p">{</span><span class="s2">"signals"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"decision"</span><span class="p">:</span> <span class="s2">"approved"</span><span class="p">},</span> <span class="s2">"output"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"feedback"</span><span class="p">:</span> <span class="s2">""</span><span class="p">}},</span>
@@ -2844,9 +2838,10 @@ explicitly pins the mutation. A resolved question alone does not prove this call
 </code></pre></div>
 <p><code>RunStatus.request</code> also carries the human request when suspended. Named targets need
 <code>openengine.request-ask/v1</code>. Answers follow resume's credential and forwarding rules.
-Invalid, repeated and late answers raise the existing CLI command error with its message. A late
-answer still starts the <code>timeout</code> successor. Deadlines default to 7 days and have a 30-day maximum;
-inbox reads never apply them. See <a href="../ask-a-person/">Ask a person</a>.</p>
+An identical retry returns the original success. Conflicting, invalid and late answers raise the
+existing CLI command error with its message. A late answer still takes the authored <code>timeout</code> route.
+Deadlines default to 7 days and have a 30-day maximum; inbox reads never apply them.
+See <a href="../ask-a-person/">Ask a person</a>.</p>
 <h2 id="standing-direction">Standing direction<a class="headerlink" href="#standing-direction" title="Permanent link">&para;</a></h2>
 <p><code>steer = await run.steer("Prioritize the parser regression.")</code> records standing direction without
 continuing a suspended run. Use <code>await run.steer(text, mode="once")</code> to deliver once per node instance;
@@ -2878,7 +2873,7 @@ UTF-8 bytes and is stored as given; do not include secrets. Existing SDK error t
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-12-05">5 December 2026</time>
+    Last updated <time datetime="2026-12-12">12 December 2026</time>
   </span>
 
     
