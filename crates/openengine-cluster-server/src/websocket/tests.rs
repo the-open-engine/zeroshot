@@ -84,6 +84,7 @@ async fn spawn_passthrough_registers_cancellation_before_the_task_can_run() {
         gate: Arc::new(Notify::new()),
     };
     let dispatcher = Dispatcher::new(backend, ConnectionContext::default());
+    crate::test_support::initialize(&dispatcher).await;
     let permit = test_permit(&task_slots);
     assert!(permit.is_some(), "fresh semaphore must have a free permit");
     let Some(permit) = permit else {
@@ -130,6 +131,7 @@ async fn run_passthrough_request_on_instant_completion_leaves_registry_empty() {
     let (outbound_tx, mut outbound_rx) = mpsc::channel::<String>(4);
     let ConnectionSetup { state, .. } = new_connection_setup(&outbound_tx);
     let dispatcher = Dispatcher::new(fixture_backend(), ConnectionContext::default());
+    crate::test_support::initialize(&dispatcher).await;
     let cancel_registry: CancelRegistry = Arc::new(Mutex::new(HashMap::new()));
     let cancel_notify = Arc::new(Notify::new());
     let id = RequestId::Integer(7);

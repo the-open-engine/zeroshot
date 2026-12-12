@@ -2,8 +2,8 @@
 //! key, problem replies, and the failures it reports without target detail.
 
 use openengine_cluster_protocol::{
-    Cursor, RUN_HISTORY_KIND, RUN_HISTORY_TIMELINE_KIND, RUN_LAUNCH_NAMES_KIND, RunId,
-    TargetAuthentication, TargetDiscoveryDocument,
+    Cursor, RUN_HISTORY_TIMELINE_KIND, RUN_LAUNCH_NAMES_KIND, RunId, TargetAuthentication,
+    TargetDiscoveryDocument,
 };
 use openengine_cluster_testkit::assertions::AssertValue;
 use zeroshot_engine::profile_ui::{RunHistoryRequest, RunHistoryTransport, RunHistoryTransportError};
@@ -13,7 +13,7 @@ use super::*;
 
 const API_KEY: &str = "history-machine-secret";
 const RUN: &str = "018f5e78-7f95-7c22-8d98-3f15af20c991";
-const PART: &str = "018f5e79-0c1d-7a42-9b3e-5d2c8e4f6a10";
+
 const DISCOVERY_PATH: &str = "/.well-known/zeroshot-native-v2";
 
 /// The reply to one connection; `None` reads the request and hangs up without replying.
@@ -62,13 +62,13 @@ fn hosted_timeline_discovery(origin: &str) -> String {
     discovery.to_string()
 }
 
-/// A direct target with physical history only.
+/// A direct target with canonical history.
 fn direct_discovery(origin: &str) -> String {
     let mut discovery =
         serde_json::to_value(TargetDiscoveryDocument::direct(TargetAuthentication::None))
             .assert_value();
-    discovery["extensions"]["run_history"] = json!({
-        "kind": RUN_HISTORY_KIND,
+    discovery["extensions"]["run_history_timeline"] = json!({
+        "kind": RUN_HISTORY_TIMELINE_KIND,
         "baseUrl": origin,
         "routeTemplates": {
             "list": "/direct-history{?after}",
@@ -102,7 +102,7 @@ fn direct_transport(root: &TempRoot, origin: String) -> TargetRunHistoryTranspor
 }
 
 #[tokio::test]
-async fn machine_key_reads_the_logical_timeline_and_physical_part_definitions() {
+async fn machine_key_reads_one_timeline_and_position_selected_definitions() {
     let root = temp_root();
     let (listener, _, origin) = bind_target_authority().await;
     let mut replies = vec![ok(hosted_timeline_discovery(&origin))];
@@ -119,10 +119,11 @@ async fn machine_key_reads_the_logical_timeline_and_physical_part_definitions() 
         },
         RunHistoryRequest::TimelinePage {
             id: run.clone(),
-            after: Some(Cursor::new(format!("{PART}@v2:7"))),
+            after: Some(Cursor::new(format!("r5.7.{}", "a".repeat(64)))),
         },
-        RunHistoryRequest::PartDetail {
-            id: RunId::new(PART),
+        RunHistoryRequest::DefinitionAt {
+            id: run.clone(),
+            position: Cursor::new(format!("r5.7.{}", "a".repeat(64))),
         },
         RunHistoryRequest::detail(run),
     ] {
@@ -135,8 +136,8 @@ async fn machine_key_reads_the_logical_timeline_and_physical_part_definitions() 
         [
             DISCOVERY_PATH.to_owned(),
             format!("/logical/runs/{RUN}/timeline"),
-            format!("/logical/runs/{RUN}/timeline?after={PART}%40v2%3A7"),
-            format!("/native-v2/workspaces/user/runs/{PART}"),
+            format!("/logical/runs/{RUN}/timeline?after=r5.7.{}", "a".repeat(64)),
+            format!("/logical/runs/{RUN}?at=r5.7.{}", "a".repeat(64)),
             format!("/logical/runs/{RUN}"),
         ]
     );
@@ -220,26 +221,12 @@ async fn machine_key_problem_replies_must_be_json_while_keyless_replies_pass_thr
 }
 
 #[tokio::test]
-async fn physical_only_targets_serve_no_timeline_and_a_lost_connection_is_unavailable() {
+async fn a_lost_canonical_connection_is_unavailable() {
     let root = temp_root();
     let (listener, _, origin) = bind_target_authority().await;
     let server = tokio::spawn(serve(listener, vec![ok(direct_discovery(&origin)), None]));
     let transport = direct_transport(&root, origin);
-
-    assert_eq!(transport.canonical().await, Ok(false));
-    // Refused from the discovered capability alone: no request reaches the target.
-    assert_eq!(
-        transport
-            .get(RunHistoryRequest::TimelinePage {
-                id: RunId::new(RUN),
-                after: None,
-            })
-            .await
-            .err()
-            .assert_value(),
-        RunHistoryTransportError::Incompatible
-    );
-    // The target hangs up on the next request without replying.
+    assert_eq!(transport.canonical().await, Ok(true));
     assert_eq!(
         transport
             .get(RunHistoryRequest::list(None))
@@ -264,7 +251,7 @@ async fn a_failed_discovery_is_unavailable_and_is_read_again_on_the_next_request
         transport.canonical().await,
         Err(RunHistoryTransportError::Unavailable)
     );
-    assert_eq!(transport.canonical().await, Ok(false));
+    assert_eq!(transport.canonical().await, Ok(true));
     assert_eq!(
         paths(&server.await.assert_value()),
         [DISCOVERY_PATH, DISCOVERY_PATH]

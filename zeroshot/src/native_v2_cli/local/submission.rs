@@ -159,6 +159,7 @@ impl LocalCliBackend {
                 .map_err(local_error)?;
             prepared.run_id = frozen.run_id.clone();
             prepared.delivery_run_id = frozen.run_id;
+            prepared.original_input = Some(prepared.submission.initial_input.clone());
             prepared.submission.initial_input = frozen.value;
         }
         Ok(())
@@ -267,7 +268,7 @@ impl LocalCliBackend {
         self.freeze_submission_inputs(&mut prepared)?;
         let harnesses = crate::harnesses::HarnessRegistry::local();
         let sizes = crate::native_v2_hosting::host_run_sizes();
-        let admitted = NativeV2Admission
+        let mut admitted = NativeV2Admission
             .admit_with_context(
                 prepared.submission.clone(),
                 crate::native_v2_admission::NativeV2AdmissionContext::new(
@@ -278,6 +279,7 @@ impl LocalCliBackend {
             )
             .await
             .map_err(NativeV2CliError::InvalidRun)?;
+        admitted.public_run_id = Some(prepared.run_id.clone());
         crate::v2_run_ledger::validate_admitted_run(&admitted)?;
         if worktree.is_some() {
             crate::native_v2_local::create_run_worktree(

@@ -13,8 +13,8 @@ after the terminal result.
 
 On Linux, each local command has a private supervisor that also owns descendants which detach with
 `setsid`, change process group, or double-fork. It stops and reaps them when the command finishes,
-the run cancels, or the controller dies. Workspace ownership remains held through cleanup, so a
-successor cannot resume while that command's descendants can still write. This uses the kernel's
+the run cancels, or the controller dies. Workspace ownership remains held through cleanup, so the
+run cannot resume while that command's descendants can still write. This uses the kernel's
 subreaper support and procfs; it needs no root access or cgroup setup. Windows uses Job Objects.
 macOS retains process-group cleanup; descendants that detach can outlive the command there.
 
@@ -49,7 +49,7 @@ wake a recipient. It also keeps suspended runs suspended. The originating node i
 receives that message, while other mapped copies of its logical node remain eligible members.
 
 Network messages default to `once`, with receipt tracking by recipient node instance across
-retries, fresh conversations and successors. `standing` tracks each provider conversation; a
+retries, fresh conversations and run continuations. `standing` tracks each provider conversation; a
 continued conversation retains messages kept in its saved session and a fresh conversation receives
 them again. At a tool call a message arrives as a user message of its own on Claude Code, Copilot,
 Pi and OpenCode, with hook context on Codex, or in a retained plugin notice on Hermes. Antigravity

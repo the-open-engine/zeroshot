@@ -4,6 +4,128 @@ use crate::native_v2_observability::lineage::UnrecordedCut;
 mod lineage;
 
 impl NativeV2PlatformController {
+    /// Private single-ledger controller reads. Public target routes use verified run lineage.
+    pub(crate) async fn watch_private(
+        &self,
+        params: RunWatchParams,
+    ) -> Result<(RunWatchResult, RunWatchEventStream), BackendError> {
+        let (result, source) = self
+            .observability
+            .watch_part(params, None, None)
+            .await
+            .map_err(|error| platform_backend_error(error.into()))?;
+        Ok((result, RunSubscriptionStream::new(WatchSource(source))))
+    }
+
+    pub(crate) async fn logs_private(
+        &self,
+        params: RunLogsParams,
+    ) -> Result<(RunLogsResult, RunLogEventStream), BackendError> {
+        let (result, source) = self
+            .observability
+            .logs_part(params, None)
+            .await
+            .map_err(|error| platform_backend_error(error.into()))?;
+        Ok((result, RunSubscriptionStream::new(LogsSource(source))))
+    }
+
+    pub(crate) async fn attach_private(
+        &self,
+        params: RunAttachParams,
+    ) -> Result<(RunAttachResult, RunAttachEventStream), BackendError> {
+        let run_id = params.run_id.clone();
+        let (result, source) = self.attach(params).await.map_err(platform_backend_error)?;
+        Ok((
+            result,
+            RunSubscriptionStream::new(AttachSource { source, run_id }),
+        ))
+    }
+
+    // These operations are selected by the authenticated private target listener. They must not
+    // resolve a task capability through public lineage or turn the original public ID into an alias.
+    pub(crate) async fn list_private(&self) -> Result<RunListResult, BackendError> {
+        let mut runs = Vec::new();
+        for run in self
+            .ledger
+            .list()
+            .await
+            .map_err(|error| platform_backend_error(error.into()))?
+        {
+            let mut result = self
+                .status(RunStatusParams::new(run.run_id))
+                .await
+                .map_err(platform_backend_error)?;
+            result.steering = Default::default();
+            runs.push(result);
+        }
+        Ok(RunListResult { runs })
+    }
+
+    pub(crate) async fn inbox_show_private(
+        &self,
+        params: openengine_cluster_protocol::InboxShowParams,
+    ) -> Result<openengine_cluster_protocol::InboxShowResult, BackendError> {
+        self.inbox_part(&params.run_id, None, params.request_id.as_ref())
+            .await
+            .map_err(platform_backend_error)
+    }
+
+    pub(crate) async fn inbox_list_private(
+        &self,
+        params: openengine_cluster_protocol::InboxListParams,
+    ) -> Result<openengine_cluster_protocol::InboxListResult, BackendError> {
+        let now = self.inbox_time().map_err(platform_backend_error)?;
+        params.validate().map_err(|error| {
+            platform_backend_error(NativeV2PlatformError::InvalidRequest(error.to_string()))
+        })?;
+        let mut runs = self
+            .ledger
+            .list()
+            .await
+            .map_err(|error| platform_backend_error(error.into()))?;
+        runs.sort_by(|a, b| a.run_id.cmp(&b.run_id));
+        let mut requests = Vec::new();
+        for run in runs {
+            if !crate::v2_run_ledger::inbox::includes_run(&params, &run.run_id) {
+                continue;
+            }
+            let stored = self
+                .ledger
+                .get(&run.run_id)
+                .await
+                .map_err(|error| platform_backend_error(error.into()))?
+                .ok_or_else(|| platform_backend_error(RunLedgerError::RunNotFound.into()))?;
+            let rows = crate::v2_run_ledger::inbox::entries(&stored.snapshot, &run.run_id, now);
+            if crate::v2_run_ledger::inbox::append_page(&mut requests, rows, &params) {
+                break;
+            }
+        }
+        crate::v2_run_ledger::inbox::page(requests, params)
+            .map_err(|error| platform_backend_error(error.into()))
+    }
+
+    pub(crate) async fn resume_requirements_private(
+        &self,
+        params: openengine_cluster_protocol::RunResumeRequirementsParams,
+    ) -> Result<openengine_cluster_protocol::RunResumeRequirementsResult, BackendError> {
+        let source = self
+            .recoverable_resume_source(&params.run_id)
+            .await
+            .map_err(platform_backend_error)?;
+        let submission = crate::native_v2_runtime_config::replacement_submission(
+            &source.admitted,
+            params.runtime,
+            source.submission_key,
+        )
+        .map_err(|error| platform_backend_error(error.into()))?;
+        let connections = submission
+            .connection_requirements()
+            .into_iter()
+            .map(|(key, fields)| (key, fields.into_iter().collect()))
+            .collect();
+        Ok(openengine_cluster_protocol::RunResumeRequirementsResult { connections })
+    }
+
     pub(super) async fn admit_resume_runtime(
         &self,
         saved: &AdmittedRun,
@@ -107,11 +229,18 @@ impl ClusterBackend for NativeV2PlatformController {
         _context: &ConnectionContext,
         params: RunStatusParams,
     ) -> Result<RunStatusResult, BackendError> {
-        let family = self
-            .run_lineage(&params.run_id)
-            .await
-            .map_err(platform_backend_error)?;
-        self.projected_status(&family, params.part_id.as_ref())
+        if params.part_id.is_none()
+            && let Some(failure) = self
+                .cached_public_failure(&params.run_id)
+                .await
+                .map_err(platform_backend_error)?
+        {
+            return Ok(failure);
+        }
+        let (family, _) = self
+            .read_target(&params.run_id, params.part_id.as_ref())
+            .await?;
+        self.projected_status(&family, None)
             .await
             .map_err(platform_backend_error)
     }
@@ -121,6 +250,8 @@ impl ClusterBackend for NativeV2PlatformController {
         _context: &ConnectionContext,
         params: RunWatchParams,
     ) -> Result<(RunWatchResult, RunWatchEventStream), BackendError> {
+        self.read_target(&params.run_id, params.part_id.as_ref())
+            .await?;
         let (result, source) = self.watch(params).await.map_err(platform_backend_error)?;
         Ok((result, RunSubscriptionStream::new(WatchSource(source))))
     }
@@ -130,6 +261,8 @@ impl ClusterBackend for NativeV2PlatformController {
         _context: &ConnectionContext,
         params: RunLogsParams,
     ) -> Result<(RunLogsResult, RunLogEventStream), BackendError> {
+        self.read_target(&params.run_id, params.part_id.as_ref())
+            .await?;
         let (result, source) = self.logs(params).await.map_err(platform_backend_error)?;
         Ok((result, RunSubscriptionStream::new(LogsSource(source))))
     }
@@ -180,6 +313,10 @@ impl ClusterBackend for NativeV2PlatformController {
         self.aggregate_status(&family, &mut result.status, &mut result.at_cursor)
             .await
             .map_err(platform_backend_error)?;
+        crate::native_v2_observability::lineage::scope_publications(
+            family.root(),
+            &mut result.status,
+        );
         result
             .fit_published_steering()
             .map_err(|_| platform_backend_error(RunLedgerError::Corrupt.into()))?;
@@ -233,13 +370,27 @@ impl ClusterBackend for NativeV2PlatformController {
         _context: &ConnectionContext,
         mut params: openengine_cluster_protocol::InboxShowParams,
     ) -> Result<openengine_cluster_protocol::InboxShowResult, BackendError> {
+        if let Some(id) = params.request_id.as_ref() {
+            let (family, _) = self
+                .read_target(&params.run_id, params.part_id.as_ref())
+                .await?;
+            return crate::native_v2_observability::lineage::vectors::retained_request::<
+                RunLedgerError,
+                _,
+            >(&family, id, self.request_time(), |_| {
+                Ok(self.ledger.clone())
+            })
+            .await
+            .map_err(|error| platform_backend_error(error.into()));
+        }
         let (family, mut selected, timeline) = self
             .read_history_target(
                 &params.run_id,
                 params.part_id.as_ref(),
-                UnrecordedCut::Append,
+                UnrecordedCut::Refuse,
             )
             .await?;
+
         if let Some(timeline) = timeline {
             let (owner, id) = crate::native_v2_observability::lineage::vectors::select_request::<
                 RunLedgerError,
@@ -275,7 +426,7 @@ impl ClusterBackend for NativeV2PlatformController {
             .read_history_target(
                 &params.run_id,
                 params.part_id.as_ref(),
-                UnrecordedCut::Append,
+                UnrecordedCut::Refuse,
             )
             .await?;
         if let Some(timeline) = timeline {
@@ -310,7 +461,7 @@ impl ClusterBackend for NativeV2PlatformController {
             .read_history_target(
                 &params.run_id,
                 params.part_id.as_ref(),
-                UnrecordedCut::Append,
+                UnrecordedCut::Refuse,
             )
             .await?;
         if let Some(timeline) = timeline {
@@ -370,33 +521,52 @@ impl ClusterBackend for NativeV2PlatformController {
         let (_, run_id) = self
             .current_target(&params.run_id, params.part_id.as_ref())
             .await?;
-        let source = self
-            .recoverable_resume_source(&run_id)
-            .await
-            .map_err(platform_backend_error)?;
-        let submission = crate::native_v2_runtime_config::replacement_submission(
-            &source.admitted,
-            params.runtime,
-            source.submission_key,
-        )
-        .map_err(|error| platform_backend_error(error.into()))?;
-        let connections = submission
-            .connection_requirements()
-            .into_iter()
-            .map(|(key, fields)| (key, fields.into_iter().collect()))
-            .collect();
-        Ok(openengine_cluster_protocol::RunResumeRequirementsResult { connections })
+        self.resume_requirements_private(openengine_cluster_protocol::RunResumeRequirementsParams {
+            run_id,
+            ..params
+        })
+        .await
     }
 
     async fn run_resume(
         &self,
-        _context: &ConnectionContext,
-        params: RunResumeParams,
+        context: &ConnectionContext,
+        mut params: RunResumeParams,
     ) -> Result<RunResumeResult, BackendError> {
-        let (family, run_id) = match self
-            .current_target(&params.run_id, Some(&params.part_id))
-            .await
+        params.answer_actor = crate::native_v2_request::actor(context);
+        if let Some(
+            from @ openengine_cluster_protocol::RunResumeFrom::Answer {
+                request_id: Some(id),
+                ..
+            },
+        ) = params.from.as_ref()
         {
+            let detail = ClusterBackend::inbox_show(
+                self,
+                context,
+                openengine_cluster_protocol::InboxShowParams {
+                    run_id: params.run_id.clone(),
+                    part_id: None,
+                    request_id: Some(id.clone()),
+                },
+            )
+            .await?;
+            if crate::native_v2_request::replay_answer_as(
+                &detail,
+                from,
+                params.answer_actor.as_ref(),
+            )
+            .map_err(|message| {
+                platform_backend_error(NativeV2PlatformError::InvalidRequest(message))
+            })? {
+                return Ok(RunResumeResult {
+                    run_id: params.run_id.clone(),
+                    current_part_id: detail.part_id.clone(),
+                    resumed_from: detail.part_id,
+                });
+            }
+        }
+        let (family, run_id) = match self.current_target(&params.run_id, None).await {
             Ok(target) => target,
             Err(error) => {
                 if error.code != openengine_cluster_protocol::RUN_CONFLICT {
@@ -406,8 +576,10 @@ impl ClusterBackend for NativeV2PlatformController {
                 return Err(error);
             }
         };
+        params.part_id = run_id.clone();
+        params.successor_run_id = RunId::new(uuid::Uuid::now_v7().to_string());
         let mut result = self
-            .resume(RunResumeParams { run_id, ..params })
+            .resume_public(RunResumeParams { run_id, ..params })
             .await
             .map_err(platform_backend_error)?;
         result.run_id = family.root().clone();
@@ -454,6 +626,9 @@ fn durable_item<E>(result: Result<Option<E>, NativeV2ObservationError>) -> RunSu
         Ok(Some(event)) => RunSubscriptionItem::Event(event),
         Ok(None) => RunSubscriptionItem::Closed {
             reason: SubscriptionCloseReason::Done,
+        },
+        Err(NativeV2ObservationError::HistoryReset) => RunSubscriptionItem::Closed {
+            reason: SubscriptionCloseReason::HistoryReset,
         },
         Err(_) => RunSubscriptionItem::Closed {
             reason: SubscriptionCloseReason::SourceUnavailable,
@@ -538,13 +713,10 @@ pub(crate) fn platform_backend_error(error: NativeV2PlatformError) -> BackendErr
                 serde_json::json!({"reason": openengine_cluster_protocol::SUSPENDED_CONTINUATION_REQUIRED}),
             ),
         ),
-        NativeV2PlatformError::StalePart(current) => BackendError::application(
+        NativeV2PlatformError::StalePart(_) => BackendError::application(
             openengine_cluster_protocol::RUN_CONFLICT,
-            format!(
-                "the current part is {}; refresh the run before acting",
-                current.as_str()
-            ),
-            Some(serde_json::json!({"currentPartId":current})),
+            "Run state changed; refresh the run before acting",
+            Some(serde_json::json!({"reason":"run_state_changed"})),
         ),
         NativeV2PlatformError::InvalidRequest(message) => {
             BackendError::application("invalid_request", message, None)
@@ -568,7 +740,10 @@ pub(crate) fn platform_backend_error(error: NativeV2PlatformError) -> BackendErr
         ) => BackendError::application(GONE, "execution is no longer active", None),
         NativeV2PlatformError::Observation(NativeV2ObservationError::Ledger(
             RunLedgerError::Storage | RunLedgerError::SqliteStorage(_) | RunLedgerError::Corrupt,
-        )) => BackendError::application(
+        ))
+        | NativeV2PlatformError::Ledger(
+            RunLedgerError::Storage | RunLedgerError::SqliteStorage(_) | RunLedgerError::Corrupt,
+        ) => BackendError::application(
             "SOURCE_UNAVAILABLE",
             "durable run history is unavailable",
             None,

@@ -4,6 +4,8 @@ import { act, createElement } from 'react';
 import type { HistoryPage, RunDetail } from './run-history';
 import type { RunHistoryReader } from './run-history-source';
 import { runDetailFixture } from './test-support';
+import { v5Detail, v5Event, v5Page } from './v5-test-support';
+import { parseLosslessJson } from './lossless-json';
 import {
   stubWorker,
   viewerModule,
@@ -14,6 +16,187 @@ import {
   installBrowser,
   flushEffects,
 } from './run-history-test-support';
+
+test('completed and restored question cards keep exact accepted files, numbers and strings in Steps and Graph', async (t) => {
+  stubWorker(t);
+  installBrowser(t);
+  const { RunHistoryView } = await viewerModule(t);
+  const { createRoot } = await import('react-dom/client');
+  for (const restored of [false, true]) {
+    for (const unavailable of [false, true]) {
+      const detail = v5Detail('original-run');
+      detail.observation = { state: 'complete' };
+      detail.graph.root = {
+        kind: 'verifier',
+        name: 'approval',
+        worker: 'builtin.request.ask@1',
+      };
+      const reference = {
+        runId: detail.runId,
+        node: 'approval',
+        nodeInstance: 'question-instance',
+        execution: `nv2-${'a'.repeat(64)}`,
+      };
+      const outcome = {
+        status: 'verifier' as const,
+        signals: { decision: 'approved' },
+        output: { file: '/private/worker/hydrated-input' },
+      };
+      const selection = {
+        file: { staged: { runId: 'upload-attempt', operation: 'choose-file' } },
+        zero: parseLosslessJson('-0.0'),
+        nested: [parseLosslessJson('-0.0'), 0],
+        objectText: '{"approved":false}',
+        arrayText: '[1, 2]',
+        wrappedText: { only: '{"note":"chosen"}' },
+        markdownText: [
+          '# Accepted heading',
+          '```',
+          '`literal`',
+          '**literal**',
+          ' \tline\n\nnext  ',
+          '<b>literal</b>',
+        ],
+      };
+      assert.ok(Object.is(selection.zero, -0));
+      assert.ok(Object.is(selection.nested[0], -0));
+      const events = [
+        v5Event(1, { kind: 'node_started', reference }),
+        v5Event(2, { kind: 'request_deferred', reference }),
+        v5Event(3, {
+          kind: 'vector',
+          vector: {
+            kind: 'request',
+            id: 'question',
+            runId: detail.runId,
+            node: 'approval',
+            text: 'Choose a file',
+            signals: { decision: ['approved', 'rejected'] },
+            output: {
+              kind: 'record',
+              fields: {
+                file: { type: { kind: 'filepath' }, required: true },
+                zero: { type: { kind: 'number' }, required: true },
+                nested: { type: { kind: 'array', items: { kind: 'number' } }, required: true },
+                objectText: { type: { kind: 'string' }, required: true },
+                arrayText: { type: { kind: 'string' }, required: true },
+                wrappedText: {
+                  type: {
+                    kind: 'record',
+                    fields: { only: { type: { kind: 'string' }, required: true } },
+                  },
+                  required: true,
+                },
+                markdownText: {
+                  type: { kind: 'array', items: { kind: 'string' } },
+                  required: true,
+                },
+              },
+            },
+            createdAt: 1000,
+            expiresAt: 2000,
+          },
+        }),
+        v5Event(4, {
+          kind: 'vector',
+          vector: {
+            kind: 'answer',
+            id: 'answer',
+            runId: detail.runId,
+            requestId: 'question',
+            createdAt: 1500,
+            ...(unavailable
+              ? { answerUnavailable: true }
+              : {
+                  answer: { signals: { decision: 'approved' }, output: selection },
+                  answeredAt: 1500,
+                }),
+            answeredBy: unavailable
+              ? { kind: 'unknown', displayName: 'Answerer unknown' }
+              : { kind: 'person', displayName: 'Alex Rivera' },
+          },
+        }),
+        ...(restored ? [] : [v5Event(5, { kind: 'execution_restored', reference, active: true })]),
+        v5Event(
+          6,
+          restored
+            ? { kind: 'execution_restored', reference, outcome }
+            : { kind: 'node_completed', completion: { reference, outcome } }
+        ),
+      ];
+      const source: RunHistoryReader = {
+        detail: async () => detail,
+        page: async () => v5Page(detail.runId, events),
+      };
+      const container = document.createElement('div');
+      document.body.append(container);
+      const root = createRoot(container);
+      const assertReceipt = async (card: Element | null) => {
+        assert.ok(card, container.innerHTML);
+        for (const group of card.querySelectorAll<HTMLDetailsElement>('.recorded-group')) {
+          await act(async () => {
+            group.open = true;
+            group.dispatchEvent(new window.Event('toggle'));
+          });
+        }
+        const text = card.textContent!;
+        assert.ok(!text.includes(outcome.output.file), text);
+        assert.match(
+          text,
+          unavailable
+            ? /Historical answer unavailable.*Answered by Answerer unknown/s
+            : /Answered by Alex Rivera.*upload-attempt.*choose-file/s
+        );
+        assert.equal(card.querySelectorAll('.request-answer').length, 1);
+        if (!unavailable) {
+          assert.match(card.querySelector('.request-answer')!.textContent!, /-0/);
+          const strings = [...card.querySelectorAll('.request-answer .recorded-text')].map(
+            (value) => value.textContent
+          );
+          for (const literal of [
+            selection.objectText,
+            selection.arrayText,
+            selection.wrappedText.only,
+            ...selection.markdownText,
+          ]) {
+            assert.ok(strings.includes(literal), JSON.stringify(strings));
+          }
+          assert.deepEqual(
+            [...card.querySelectorAll('.request-answer .recorded-scalar')].map(
+              (scalar) => scalar.textContent
+            ),
+            ['-0', '-0', '0']
+          );
+        }
+      };
+      try {
+        await act(async () =>
+          root.render(
+            createElement(RunHistoryView, {
+              runId: detail.runId,
+              source,
+              workers: [],
+            })
+          )
+        );
+        await flushEffects();
+        const step = container.querySelector<HTMLButtonElement>('button.story-step-head');
+        assert.ok(step, container.textContent!);
+        assert.ok(step.closest('.state-succeeded'), container.textContent!);
+        if (step.getAttribute('aria-expanded') !== 'true') await act(async () => step.click());
+        await assertReceipt(container.querySelector('.story-step.open'));
+        await showGraph(container);
+        await act(async () =>
+          container.querySelector<HTMLButtonElement>('.react-flow__node')!.click()
+        );
+        await assertReceipt(container.querySelector('.invocation-detail'));
+      } finally {
+        await act(async () => root.unmount());
+        container.remove();
+      }
+    }
+  }
+});
 
 test('opening steps keeps a live run followed; Show node and a node picked in Graph open it in Steps', async (t) => {
   stubWorker(t);

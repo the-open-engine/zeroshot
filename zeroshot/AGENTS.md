@@ -30,8 +30,8 @@ Node.js commands, state migrations and compatibility aliases out of the product.
 - The [ledger](src/v2_run_ledger/) owns cursor order, `recordedAt` and storage limits. Preserve
   producer log timestamps. Readers must handle older ledgers. Read-only inspection must not create
   a controller or mutate a run. Keep the primary graph outcome distinct from final settlement and delivery.
-- The logical `runId` survives continuation. A `partId` selects one physical ledger. Advance
-  the head only on a committed, reciprocal handoff. Use the [history and lineage services](src/native_v2_observability/)
+- Public `runId` is the original admission identity. Physical selectors and child aliases are
+  private. Advance the head only on a committed, reciprocal handoff. Use the [history and lineage services](src/native_v2_observability/)
   for status, CLI and UI so rewound branches and imported events are counted correctly.
 - [Checkpoint restore](src/native_v2_checkpoints/) must respect the selected entry, admitted
   graph, workspace policy and source revision. Keep the current files unless the caller requests
@@ -39,6 +39,8 @@ Node.js commands, state migrations and compatibility aliases out of the product.
 - [File inputs, publication and cleanup](src/native_v2_files/) use host-authorized roots and
   typed references. Preserve link rejection, ownership and atomic publication. A target path never
   falls back to a checkout. [File contract](../docs/reference/target-files.md)
+  A v5 publication proves retained file ownership, not completed legacy-owner binding. Verify and
+  persist that mapping separately; publication reads must survive independent ledger retirement.
 - [Execution](src/execution/) owns OS process cleanup. [The supervisor](src/native_v2_supervisor/)
   settles durable output and cancellation before releasing resources. Preserve the original failure
   and represent incomplete output or usage explicitly. [Process cleanup](../docs/reference/execution.md#process-cleanup)
@@ -62,3 +64,43 @@ Resolve `--task-from` through the [shared resource projection](src/native_v2_rev
 Select the connection by installation, freeze the PR comparison in the source and authorize each
 write at its destination. Local, direct and embedded targets use the same graph fields and adapters.
 [Supported inputs and connection fields](../docs/guides/issue-trackers.md)
+
+## Hosted Runs v5
+
+- Close watch/log histories with `HISTORY_RESET` only when a delivered position was removed,
+  including a nonterminal old source. Refresh replay bounds and continue after surviving positions.
+  Consumers reload derived state instead of retrying the old cursor; reserve `SOURCE_UNAVAILABLE`
+  for read failures. Keep retained-position reconnects valid and discarded positions refused.
+- Use the trusted hosted admission origin and attested continuation APIs for gateway-proven public
+  identity and acceptance. Keep task/file ownership private; public JSON cannot override these facts.
+  Installed hosts use [`ProductionTargetControllerFactory::submit_hosted_with_origin`](src/native_v2_hosting.rs)
+  so ordinary credential resolution and file freezing preserve the original public identity.
+  Compose its authority with `factory.target_authority()` and obtain the controller from that
+  authority so private diagnostic reads share the factory's store and existing access checks.
+  Mount exact-task OECP on `new_private`; its authenticated adapter must keep task capabilities
+  separate from public lineage resolution, which rejects private task IDs as run aliases.
+- Freeze accepted JSON, trusted actor and time together, separately from worker file hydration.
+  Carry private accepted context through restored allocation and commit it with the answer vector.
+  Retain storage-specific readers for older ledgers; missing attribution stays unknown.
+  Keep finite JSON numbers exact across transport and SQLite round-trips; compare retries exactly.
+  Mark legacy hydrated filepath answers unavailable when their original selections cannot be proven.
+  Reclaim confirmed answer uploads using retained R/Q declarations, independently of worker pins.
+  Prepare live-answer file authority for filepath leaves in nested records and arrays, even when
+  the launch input has no files.
+- Resolve omitted failed-run recovery at the public authority under its control turn. Select the
+  newest eligible surviving entry checkpoint, or require explicit restart when none survives.
+- Before dispatching a runtime replacement, persist its authorized prospective connection names.
+  Reconcile uncertain acknowledgements against the target's admitted requirements before comparing
+  recovery grants; never trust unrecorded fields. Keep source authority immutable under the original R.
+- Carry the original identity and author-facing input through trusted controller re-admission.
+  Retain that verified identity with cached runtime failures so public status can survive unreadable
+  storage. Select the committed current execution without reopening ledgers; keep history checks strict.
+  The private version-specific first-frame stop can queue while stalled; public OECP requires initialization.
+  Box suspended recovery at the live-answer boundary to preserve the portable 1 MiB stack budget.
+- Serve one surviving history with opaque run/definition positions. Never rewrite authored JSON
+  to hide similarly named fields. Refuse ambiguous historical cuts rather than guessing an append.
+  List warnings for unreadable entries must not publish their directory IDs or raw storage errors.
+  Controller deadlines and generated recovery help must not identify private execution records.
+  Interpolate only generated command hints; preserve authored field names in validation errors.
+  Seek vector reconnects through the vector index; use the steering index to deduplicate carried
+  actions without decoding unrelated payloads before the requested position.

@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-from contextlib import aclosing
+import json
+import os
 from pathlib import Path
 
 import pytest
@@ -715,7 +716,7 @@ def test_closed_client_rejects_run_handle(fake_native: Path) -> None:
 
 
 def test_failed_result_has_opt_in_exception_projection() -> None:
-    result = RunResult(run_id="run-1", part_id="run-1", succeeded=False, failure="worker_failed")
+    result = RunResult(run_id="run-1", succeeded=False, failure="worker_failed")
     with pytest.raises(RunFailedError) as caught:
         result.raise_for_failure()
     assert caught.value.result is result
@@ -1038,7 +1039,7 @@ def test_suspension_continuation_and_vector_target_arguments(
             assert (await run.suspend()).suspend_requested
             resumed = await run.resume()
             assert resumed.id == run.id
-            assert resumed.current_part_id == "successor"
+            assert not hasattr(resumed, "current_part_id")
             page = await run.vectors(after="cursor", limit=2)
             assert page.next_after == "vector-1"
             assert (await run.vector(page.vectors[0].id)).run_id == "original"
@@ -1046,8 +1047,6 @@ def test_suspension_continuation_and_vector_target_arguments(
         assert ["suspend", "original", *route] in args
         assert [
             "resume",
-            "original",
-            "--part" if target_kind == "direct" else "--api-observed-part",
             "original",
             *route,
             *(["--forward-gh-token"] if forward else []),
@@ -1095,13 +1094,15 @@ def test_request_inbox_and_answer_keep_client_target_arguments(fake_native: Path
             page = await client.inbox(after="before", limit=2)
             assert page.next_after == "original"
             assert page.requests[0].state == "pending"
-            assert page.requests[0].request_id is None
+            assert page.requests[0].request_id == "question"
             run = client.get_run("original")
             pending = await run.request()
             assert pending.request.text == "Approve?"
-            successor = await run.answer({"signals": {"decision": "approved"}, "output": {}})
+            successor = await run.answer(
+                {"signals": {"decision": "approved"}, "output": {}}, request_id="question"
+            )
             assert successor.id == run.id
-            assert successor.current_part_id == "successor"
+            assert successor is run
 
     asyncio.run(exercise())
     calls = read_invocations(fake_native)
@@ -1141,13 +1142,18 @@ def test_request_is_preserved_by_status_and_run_inventory(
     asyncio.run(exercise())
 
 
-@pytest.mark.parametrize("text_bytes", [70_000, 1024 * 1024 - 4096])
+@pytest.mark.parametrize(
+    ("text_bytes", "large_schema"),
+    [(70_000, False), (1024 * 1024 - 4096, False), (1_047_000, True)],
+)
 def test_watch_and_wait_preserve_large_request_suspensions(
-    fake_native: Path, monkeypatch: pytest.MonkeyPatch, text_bytes: int
+    fake_native: Path, monkeypatch: pytest.MonkeyPatch, text_bytes: int, large_schema: bool
 ) -> None:
     from zeroshot import RunSuspendedError
 
     monkeypatch.setenv("FAKE_REQUEST_STREAM_BYTES", str(text_bytes))
+    if large_schema:
+        monkeypatch.setenv("FAKE_LARGE_V5_REQUEST", "1")
 
     async def exercise() -> None:
         async with Client(target=HostedTarget("prod")) as client:
@@ -1159,6 +1165,15 @@ def test_watch_and_wait_preserve_large_request_suspensions(
             assert suspended.reason == "request"
             assert suspended.request is not None
             assert suspended.request.text == "?" * text_bytes
+            if large_schema:
+                wire = json.loads(
+                    Path(os.environ["FAKE_ZEROSHOT_LOG"] + ".status.original").read_text()
+                )
+                declaration = wire["status"]["request"]
+                compact = {"separators": (",", ":")}
+                assert len(json.dumps(declaration, **compact).encode()) < 3 * 1024 * 1024
+                assert len(json.dumps(declaration["output"], **compact).encode()) < 2 * 1024 * 1024
+                assert len(json.dumps(wire).encode()) > 3 * 1024 * 1024 + 2048
             with pytest.raises(RunSuspendedError) as error:
                 await run.wait()
             assert error.value.run is run
@@ -1166,7 +1181,7 @@ def test_watch_and_wait_preserve_large_request_suspensions(
 
     asyncio.run(exercise())
     calls = read_invocations(fake_native)
-    assert [call["args"][0] for call in calls] == ["status", "watch", "status", "watch", "status"]
+    assert [call["args"][0] for call in calls] == ["status", "watch", "status"]
     assert all("prod" in call["args"] for call in calls)
 
 
@@ -1189,7 +1204,9 @@ def test_answer_refusals_raise_existing_cli_error(fake_native: Path, message: st
             }
         ) as client:
             with pytest.raises(InvalidRequestError, match=__import__("re").escape(message)):
-                await client.get_run("original").answer({"signals": {}, "output": {}})
+                await client.get_run("original").answer(
+                    {"signals": {}, "output": {}}, request_id="question"
+                )
 
     asyncio.run(exercise())
     commands = [call["args"] for call in read_invocations(fake_native)]
@@ -1299,7 +1316,7 @@ def test_resume_replaces_runtime_files(fake_native: Path, target_kind: str, unif
         )
         async with Client(target=target) as client:
             resumed = await client.get_run("original").resume(runtime=selected)
-            assert resumed.id == "original" and resumed.current_part_id == "successor"
+            assert resumed.id == "original"
         calls = read_invocations(fake_native)
         assert all(entry["args"][0] != "status" for entry in calls)
         record = next(entry for entry in calls if entry["args"][0] == "resume")
@@ -1327,7 +1344,7 @@ def test_local_controller_policy_reaches_every_launch_path(
             run = client.get_run("original")
             await run.status()
             await run.resume()
-            await run.answer({"signals": {}, "output": None})
+            await run.answer({"signals": {}, "output": None}, request_id="question")
             await run.force_stop()
 
     asyncio.run(exercise())
@@ -1354,142 +1371,70 @@ def test_wait_reopens_when_another_observer_resumes_at_watch_close(
     async def exercise() -> None:
         async with Client() as client:
             result = await client.get_run("parent").wait(wait_timeout=5)
-            assert result.succeeded and result.part_id == "child"
+            assert result.succeeded and result.run_id == "parent"
 
     asyncio.run(exercise())
     watches = [row["args"] for row in read_invocations(fake_native) if row["args"][0] == "watch"]
     assert [args[args.index("--after") + 1] for args in watches] == ["v2:0", "child@v2:1"]
 
 
-def test_logical_history_crosses_suspension_and_wait_ignores_a_superseded_question(
+def test_logical_history_and_named_reads_keep_one_original_handle(
     fake_native: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("FAKE_HEAD_PART", "part-2")
-    monkeypatch.setenv("FAKE_HISTORY_PART", "part-1")
-
-    async def exercise() -> None:
-        async with Client() as client:
-            run = client.get_run("logical")
-            status = await run.status()
-            assert status.run_id == run.id
-            assert status.part_id == status.current_part_id == "part-2"
-            events = [event async for event in run.watch(follow=True)]
-            assert all(event.run_id == run.id and event.current_part_id is None for event in events)
-            assert [(e.phase, e.part_id) for e in events] == [
-                ("suspended", "part-1"),
-                ("queued", "part-2"),
-                ("running", "part-2"),
-                ("finished", "part-2"),
-            ]
-            result = await run.wait()
-            assert result.succeeded and result.part_id == "part-2"
-            old = client.get_run(run.id, part_id="part-1")
-            old_status = await old.status()
-            assert old_status.part_id == "part-1" and old_status.current_part_id == "part-2"
-            assert {event.part_id async for event in old.watch()} == {"part-1"}
-            assert {log.part_id async for log in old.logs()} == {"part-1"}
-            page = await old.vectors()
-            assert page.part_id == old.part_id
-            assert (await old.vector(page.vectors[0].id)).part_id == "original"
-            assert (await old.request()).part_id == old.part_id
-
-    asyncio.run(exercise())
-    watches = [row["args"] for row in read_invocations(fake_native) if row["args"][0] == "watch"]
-    assert ["--follow" in args for args in watches] == [True, False, False]
-    pinned = [row["args"] for row in read_invocations(fake_native) if "--part" in row["args"]]
-    assert {args[0] for args in pinned} == {"status", "watch", "logs", "vectors", "inbox"}
-    assert all(args[args.index("--part") + 1] == "part-1" for args in pinned)
-
-
-def test_sending_a_stale_answer_or_resume_never_advances_a_later_part(
-    fake_native: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("FAKE_HEAD_PART", "question-a")
-
-    async def exercise() -> None:
-        async with Client() as client:
-            run = client.get_run("logical")
-            old = await run.request()
-            monkeypatch.setenv("FAKE_HEAD_PART", "question-b")
-            with pytest.raises(InvalidRequestError, match="no longer current"):
-                await run.answer({"signals": {}, "output": {}})
-            new = await run.request()
-            assert new.part_id != old.part_id
-            with pytest.raises(InvalidRequestError, match="no longer current"):
-                await run.answer({"signals": {}, "output": {}}, part_id=old.part_id)
-            with pytest.raises(InvalidRequestError, match="no longer current"):
-                await run.resume(part_id=old.part_id)
-            resumed = await run.answer({"signals": {}, "output": {}}, part_id=new.part_id)
-            assert resumed.id == run.id and resumed.current_part_id == "successor"
-
-    asyncio.run(exercise())
-
-
-def test_answers_guard_the_last_suspension_yielded_by_watch(
-    fake_native: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("FAKE_HISTORY_PART", "question-a")
-    monkeypatch.setenv("FAKE_HEAD_PART", "question-b")
-    monkeypatch.setenv("FAKE_REQUEST_STREAM_BYTES", "32")
-
-    async def exercise() -> None:
-        async with Client() as client:
-            run = client.get_run("logical")
-            stream = run.watch(follow=True)
-            async with aclosing(stream):
-                assert (await anext(stream)).part_id == "question-a"
-                with pytest.raises(InvalidRequestError, match="no longer current"):
-                    await run.answer({"signals": {}, "output": {}})
-                assert (await anext(stream)).phase == "queued"
-                assert run.current_part_id == "question-a"
-                assert (await anext(stream)).phase == "running"
-                assert run.current_part_id == "question-a"
-                assert (await anext(stream)).part_id == "question-b"
-                answered = await run.answer({"signals": {}, "output": {}})
-                assert answered.current_part_id == "successor"
-
-    asyncio.run(exercise())
-
-
-def test_resuming_after_follow_uses_the_part_that_finished(
-    fake_native: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("FAKE_HISTORY_PART", "suspended-part")
-    monkeypatch.setenv("FAKE_HEAD_PART", "finished-part")
-    monkeypatch.setenv("FAKE_WATCH_FAILURE", "terminal")
+    monkeypatch.setenv("FAKE_HISTORY_PART", "private-predecessor")
+    monkeypatch.setenv("FAKE_HEAD_PART", "private-current")
 
     async def exercise() -> None:
         async with Client() as client:
             run = client.get_run("logical")
             events = [event async for event in run.watch(follow=True)]
-            assert [(event.phase, event.part_id) for event in events] == [
-                ("suspended", "suspended-part"),
-                ("queued", "finished-part"),
-                ("running", "finished-part"),
-                ("finished", "finished-part"),
+            assert [event.phase for event in events] == [
+                "suspended",
+                "queued",
+                "running",
+                "finished",
             ]
-            resumed = await run.resume()
-            assert resumed.id == run.id and resumed.current_part_id == "successor"
+            assert all(event.run_id == run.id == "logical" for event in events)
+            assert (await run.wait()).run_id == run.id
+            assert (await run.vectors()).run_id == run.id
+            assert (await run.vector("vector-1")).run_id == run.id
+            assert (await run.request(request_id="question")).run_id == run.id
+            for value in [run, *events, await run.status()]:
+                assert not hasattr(value, "part_id") and not hasattr(value, "current_part_id")
+
+    asyncio.run(exercise())
+    assert all(
+        "--part" not in row["args"] and "--api-observed-part" not in row["args"]
+        for row in read_invocations(fake_native)
+    )
+
+
+def test_private_alias_reply_is_refused_without_rebinding_handle(
+    fake_native: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FAKE_ALIAS", "private-child")
+
+    async def exercise() -> None:
+        async with Client() as client:
+            handle = client.get_run("private-child")
+            with pytest.raises(ProtocolError, match="different run"):
+                await handle.status()
+            assert handle.id == "private-child"
 
     asyncio.run(exercise())
 
 
-def test_saved_part_alias_resolves_the_root_for_status_watch_steer_and_discard(
-    fake_native: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("FAKE_ALIAS", "old-part")
-    monkeypatch.setenv("FAKE_HEAD_PART", "tip")
-    monkeypatch.setenv("FAKE_WATCH_FAILURE", "terminal")
-
+def test_removed_physical_selectors_are_not_public_sdk_arguments(fake_native: Path) -> None:
     async def exercise() -> None:
         async with Client() as client:
-            handle = client.get_run("old-part")
-            assert (await handle.status()).run_id == handle.id == "logical-root"
-            assert handle.current_part_id == "tip"
-            events = [event async for event in client.get_run("old-part").watch()]
-            assert events[-1].result and events[-1].result.failure == "worker_failed"
-            assert events[-1].run_id == "logical-root"
-            assert (await client.get_run("old-part").steer("direction")).id == "steer-1"
-            assert await client.get_run("old-part").discard_workspace()
+            with pytest.raises(TypeError):
+                client.get_run("logical", part_id="private")  # type: ignore[call-arg]
+            run = client.get_run("logical")
+            with pytest.raises(TypeError):
+                await run.answer(
+                    {"signals": {}, "output": {}}, request_id="question", part_id="private"
+                )  # type: ignore[call-arg]
+            with pytest.raises(TypeError):
+                await run.resume(part_id="private")  # type: ignore[call-arg]
 
     asyncio.run(exercise())

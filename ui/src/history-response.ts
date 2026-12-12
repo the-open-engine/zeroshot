@@ -1,3 +1,5 @@
+import { parseLosslessJson } from './lossless-json';
+import { readV5Page } from './history-v5';
 import { ApiError } from './api';
 import type { HistoryPage } from './run-history';
 import {
@@ -140,7 +142,7 @@ export async function readHistoryProblem(
 }
 function parseJson(text: string): unknown {
   try {
-    return JSON.parse(text);
+    return parseLosslessJson(text);
   } catch {
     return undefined;
   }
@@ -187,6 +189,7 @@ function readHistoryPage(data: string, id: string): HistoryPage {
   const result = page as HistoryPage;
   readPageRuntimeFailure(result);
   readObservation(result.observation);
+  if (result.version === 2) return readV5Page(result, result.runId ?? '');
   validateLedgerRanges(result.ledgerRanges, result.historyRevision);
   return result;
 }

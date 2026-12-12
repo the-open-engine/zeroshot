@@ -1,3 +1,5 @@
+#[path = "support/initialize.rs"]
+mod initialized;
 use async_trait::async_trait;
 use openengine_cluster_protocol::{
     Cursor, DispatchState, Generation, GetParams, GetResult, InitializeParams, InitializeResult,
@@ -71,6 +73,7 @@ impl ClusterBackend for RoutingBackend {
 #[tokio::test]
 async fn retry_dispatches_to_cluster_backend_and_maps_no_retryable_frontier() {
     let dispatcher = Dispatcher::new(RoutingBackend, ConnectionContext::default());
+    initialized::initialize(&dispatcher).await;
 
     let success: serde_json::Value = serde_json::from_str(
         &dispatcher

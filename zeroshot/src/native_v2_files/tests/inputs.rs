@@ -606,6 +606,7 @@ fn accepted_published_folder_survives_its_source_retention_boundary() {
             &access,
             &workspace,
             &FilePublication {
+                public_run_id: None,
                 owner: FilePublicationOwner::Final {
                     run_id: RunId::new("publisher"),
                 },

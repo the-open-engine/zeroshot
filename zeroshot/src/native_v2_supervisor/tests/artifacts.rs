@@ -101,6 +101,14 @@ fn attach(
         )
         .unwrap(),
     );
+    // This legacy ledger fixture is an independently admitted root. Bind its retained files
+    // through that proven identity before testing public enumeration.
+    store
+        .bind_public_run(
+            &harness.supervisor.run_id,
+            std::slice::from_ref(&harness.supervisor.run_id),
+        )
+        .unwrap();
     harness.supervisor = harness
         .supervisor
         .clone()
@@ -199,6 +207,9 @@ async fn request_capture_replays_the_committed_receipt_before_suspension_and_red
     };
     assert_eq!(request.id, pending.id);
     assert_eq!(request.artifacts.len(), 1);
+    store
+        .bind_public_run(&snapshot.run_id, std::slice::from_ref(&snapshot.run_id))
+        .unwrap();
     assert_eq!(
         store
             .list(

@@ -184,6 +184,8 @@ pub(super) fn bootstrap(
     )
     .assert_value_with("exact empty environment");
     PortableControllerBootstrap {
+        public_run_id: None,
+        original_input: None,
         predecessor: None,
         request_resolution: None,
         delivery_receipt: None,
@@ -254,22 +256,25 @@ async fn one_run_server_is_ready_reconnectable_and_rejects_external_submission()
     let run_id = RunId::new("run-portable-server");
     let mut submitted = submission("portable-server");
     submitted.runtime.size = None;
+    let mut prepared = bootstrap(
+        run_id.clone(),
+        submitted.clone(),
+        workspace,
+        storage.clone(),
+    );
+    prepared.delivery_run_id = RunId::new("independent-delivery");
     let controller = Arc::new(
-        PortableRunController::start(
-            bootstrap(
-                run_id.clone(),
-                submitted.clone(),
-                workspace,
-                storage.clone(),
-            ),
-            |_| Ok::<_, std::convert::Infallible>(PortableRuntime::new(Arc::new(NeverDispatched))),
-        )
+        PortableRunController::start(prepared, |_| {
+            Ok::<_, std::convert::Infallible>(PortableRuntime::new(Arc::new(NeverDispatched)))
+        })
         .await
         .assert_value_with("start portable controller"),
     );
     let ledger = SqliteRunLedger::open(controller.paths().ledger()).assert_value();
     let stored = ledger.get(&run_id).await.assert_value().assert_value();
     assert_eq!(stored.admitted.runtime.size(), Some(&run_size("host")));
+    assert_eq!(stored.admitted.public_run_id.as_ref(), Some(&run_id));
+    assert_eq!(stored.snapshot.public_run_id.as_ref(), Some(&run_id));
     assert_eq!(
         stored.submission_digest,
         crate::native_v2_platform::submission_digest(&submitted).assert_value()

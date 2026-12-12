@@ -118,16 +118,19 @@ Preserve the collection URL's query parameters when addressing a resource or rec
 | ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | `GET bootstrap`                                                        | Workspace identity, templates, workers, runtime schema and host catalogs.                                             |
 | `POST validate`, `POST authoring`, `POST data`, `POST profile-outputs` | Validate or transform a draft, or resolve typed profile output paths.                                                 |
-| `GET runs/{id}`                                                        | Admitted definition and projection, both version 1. The standalone run picker also uses `GET runs`.                   |
+| `GET runs/{id}`                                                        | Admitted definition and projection, both version 2. The standalone run picker also uses `GET runs`.                   |
 | `GET runs/{id}/history?after=CURSOR`                                   | Ordered native history page. Omit `after` for the first page, then follow `nextCursor`, even on empty pages.          |
 | `GET runs/{id}/events?after=CURSOR`                                    | Server-sent `history` pages and `history_error` problems. Reconnect with `Last-Event-ID`.                             |
 | `GET environmentApi` or `GET environmentApi/{id}`                      | List `{environments: [{id, name, revision}]}` or load `{id, name, definition, revision}`.                             |
 | `POST environmentApi`, `DELETE environmentApi/{id}`                    | The host saves the snapshot with `expectedRevision`. Delete takes `{expectedRevision}` and returns `{deleted: true}`. |
 
-Steps and Graph replay the same surviving history for the logical `runId`. Definitions identify
-`currentPartId`, ordered `parts` and, for old bookmarks, `requestedRunId`. Use `runCursor` to
-bookmark an event across parts. A rewind invalidates earlier history revisions. The selected cursor
-controls the runtime shown in the inspector. Queued leaves have no execution ID until a worker starts.
+Steps and Graph replay the same surviving history under the original `runId`. Positions are opaque:
+pass `nextCursor` and definition positions back unchanged. Private record selectors are rejected.
+A removed suffix requires a reset; a retained position continues exclusively after that event.
+The selected position chooses the admitted definition, runtime, occurrence, diagnostics and files.
+Queued leaves have no execution ID until a worker starts. Answered question cards show the exact
+accepted value and authoritative answer-time label; unavailable historical values remain explicit.
+Network readers accept the v5 projection only. File-backed legacy examples use a read-only decoder.
 
 Observation tracks retained history independently of run termination. A finished run can still be
 `active` or `collecting`. Drain the observed head before closing the stream. Keep `incomplete`,
@@ -155,14 +158,13 @@ advertise file actions through `init` according to the permissions they implemen
 
 `requestAttachments` enables `GET runs/{encodedRunId}/requests/{encodedRequestId}/files` under
 `apiBase`. Require request-read authority and return `{artifacts: {NAME: PublishedFile}}`. Final
-publications use the selected part definition's `metadata.artifacts` under run-read authority.
+publications use the selected definition's `metadata.artifacts` under run-read authority.
 
 Inspect and download send `file_action` with `selection: {runId, requestId?, name, file, action}`.
 Here `requestId` identifies the attachment's request. The host checks the workspace and document,
 reauthorizes the publication and supplies the preview or download. Direct React hosts can supply
 `RunHistoryReader.files` with `attachments`, `actions` and `open`. Standalone viewers show metadata
-and CLI/SDK retrieval hints. Managed references identify retained bytes on a target and producing
-part. Local references point to live paths. [File contract](src/file-workflows.ts)
+and CLI/SDK retrieval hints. Managed references identify retained bytes under the original run and an immutable publication path. Local references point to live paths. [File contract](src/file-workflows.ts)
 
 ## Verification
 

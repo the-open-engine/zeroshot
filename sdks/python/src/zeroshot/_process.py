@@ -9,12 +9,18 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
-from .errors import InvalidRequestError, ProtocolError, TargetError, ZeroshotError
+from .errors import (
+    HistoryResetError,
+    InvalidRequestError,
+    ProtocolError,
+    TargetError,
+    ZeroshotError,
+)
 from .run_errors import RunNotFoundError, SubmissionConflictError
 
 _ERROR_SCHEMA = "zeroshot.error/v1"
 # Match the native protocol client's full-request response and JSON-RPC framing allowance.
-_MAX_STREAM_FRAME_BYTES = 3 * 1024 * 1024 + 2048
+_MAX_STREAM_FRAME_BYTES = 4 * 1024 * 1024 + 4096 + 1024
 
 
 class _RunFailed(ZeroshotError):
@@ -116,6 +122,8 @@ class NativeProcess:
         spawn = asyncio.create_task(
             asyncio.create_subprocess_exec(
                 str(self._binary),
+                "--api-contract",
+                "zeroshot.hosted-runs/v5",
                 *arguments,
                 cwd=self._cwd,
                 env=self._environment,
@@ -171,8 +179,9 @@ class NativeProcess:
             except json.JSONDecodeError:
                 value = None
         if isinstance(value, dict) and value.get("schema") == _ERROR_SCHEMA:
-            if value.get("kind") == "run_failed":
-                # Keep the private run identity intact for the watcher's equality check.
+            if value.get("kind") in ("run_failed", "history_reset"):
+                # Keep protocol classification and the watcher's identity check intact;
+                # these exceptions expose only the redacted message and typed identity.
                 message = value.get("message")
                 if isinstance(message, str):
                     value["message"] = _redact_text(message, self._secrets)
@@ -299,6 +308,19 @@ def _target_diagnostic(
     return TargetError(message, exit_code=exit_code)
 
 
+def _history_reset_diagnostic(
+    message: str,
+    code: str,
+    _details: dict[str, Any],
+    _node: str | None,
+    _path: tuple[str | int, ...] | None,
+    _exit_code: int,
+) -> ZeroshotError:
+    if code != "history.reset":
+        return _malformed_diagnostic()
+    return HistoryResetError(message)
+
+
 def _diagnostic_path(value: Any) -> tuple[str | int, ...] | None:
     if value is None:
         return None
@@ -326,6 +348,7 @@ def _redact_value(value: Any, secrets: Sequence[str]) -> Any:
 
 
 _DIAGNOSTIC_PROJECTORS = {
+    "history_reset": _history_reset_diagnostic,
     "invalid_request": _invalid_request_diagnostic,
     "protocol": _protocol_diagnostic,
     "run_failed": _run_failed_diagnostic,

@@ -677,16 +677,9 @@ where
             // Platform resolves the admitted connection references with fresh hosted credentials.
             return Ok(RunConnectionRequirements::new());
         }
-        let trusted = self
-            .registry
-            .recovery_authorization(&target.id, run_id)
-            .map_err(cli_target_error)?;
-        if trusted != requirements {
-            return Err(cli_target_error(
-                TargetConnectorError::RecoveryAuthorizationMismatch,
-            ));
-        }
-        Ok(trusted)
+        self.registry
+            .reconcile_recovery_connections(&target.id, run_id, &requirements)
+            .map_err(cli_target_error)
     }
 
     async fn validate_resume_runtime(
@@ -785,25 +778,27 @@ where
         &self,
         name: &str,
         params: &RunResumeParams,
-    ) -> Result<(), NativeV2CliError> {
+    ) -> Result<Option<RunConnectionRequirements>, NativeV2CliError> {
         let target = self.direct_recovery_target(name)?;
-        // A live answer operates under the existing run's authority. No successor receives
-        // credentials or an entry in the client-side recovery authorization registry.
-        if params.is_live_answer() {
-            if params.has_successor_configuration() {
-                return Err(cli_target_error(
-                    TargetConnectorError::RecoveryAuthorizationMismatch,
-                ));
-            }
-            return Ok(());
+        // An addressed answer without new credentials uses the existing authority. A parked
+        // answer may need fresh authorized credentials; the server decides its live state.
+        if params
+            .from
+            .as_ref()
+            .and_then(openengine_cluster_protocol::RunResumeFrom::request_id)
+            .is_some()
+            && !params.has_successor_configuration()
+        {
+            return Ok(None);
         }
         let mut trusted = self
             .registry
-            .recovery_authorization_with_source(&target.id, &params.part_id)
+            .recovery_authorization_with_source(&target.id, &params.run_id)
             .map_err(cli_target_error)?;
+        let previous_connections = params.runtime.as_ref().map(|_| trusted.connections.clone());
         if let Some(runtime) = &params.runtime {
             trusted.connections = self
-                .replacement_workspace_recovery_requirements(name, &params.part_id, runtime)
+                .replacement_workspace_recovery_requirements(name, &params.run_id, runtime)
                 .await?;
         }
         if params.connection_resolver.is_some()
@@ -818,12 +813,35 @@ where
                 TargetConnectorError::RecoveryAuthorizationMismatch,
             ));
         }
+        if let Some(previous) = &previous_connections {
+            self.registry
+                .stage_recovery_connections(
+                    &target.id,
+                    &params.run_id,
+                    (previous, &trusted.connections),
+                )
+                .map_err(cli_target_error)?;
+        }
+        Ok(previous_connections)
+    }
+
+    async fn workspace_recovery_resumed(
+        &self,
+        name: &str,
+        params: &RunResumeParams,
+        previous_connections: Option<RunConnectionRequirements>,
+    ) -> Result<(), NativeV2CliError> {
+        let Some(previous) = previous_connections else {
+            return Ok(());
+        };
+        let target = self.direct_recovery_target(name)?;
+        let replacement = params
+            .connections
+            .iter()
+            .map(|(key, values)| (key.clone(), values.field_names()))
+            .collect();
         self.registry
-            .record_recovery_authorization_with_source(
-                &target.id,
-                &params.successor_run_id,
-                &trusted,
-            )
+            .replace_recovery_connections(&target.id, &params.run_id, (&previous, &replacement))
             .map_err(cli_target_error)
     }
 

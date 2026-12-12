@@ -15,6 +15,7 @@ fn node() -> GraphNode {
 fn visits(count: u64) -> Vec<DurableExecution> {
     (1..=count)
         .map(|id| DurableExecution {
+            origin_run_id: None,
             branch: None,
             delivery_state: None,
             dispatch_position: HistoryPosition::new(id * 2).expect("position"),

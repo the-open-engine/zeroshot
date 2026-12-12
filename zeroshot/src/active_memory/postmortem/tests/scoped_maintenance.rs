@@ -1,4 +1,40 @@
 use super::*;
+use std::collections::BTreeSet;
+
+#[tokio::test]
+async fn all_postmortem_roles_preserve_public_environment_and_private_ownership() {
+    let root = RunId::new("original-public-run");
+    let fixture = fixture_with_options(
+        Default::default(),
+        mixed_lessons().await,
+        true,
+        FixtureOptions {
+            max_concurrency: 64,
+            public_root: Some(root.clone()),
+        },
+    )
+    .await;
+    fixture.drive().await;
+    let references = fixture.driver.references.lock().assert_value();
+    let roles: BTreeSet<_> = references
+        .iter()
+        .map(|reference| reference.node.as_str())
+        .collect();
+    assert_eq!(
+        roles,
+        BTreeSet::from([
+            "active_memory_repository",
+            "active_memory_repository_maintenance",
+            "active_memory_graph",
+            "active_memory_graph_maintenance",
+        ])
+    );
+    for reference in references.iter() {
+        assert_eq!(reference.public_run_id.as_ref(), Some(&root));
+        assert_eq!(reference.run_id, fixture.run_id);
+        assert_ne!(reference.run_id, root);
+    }
+}
 
 async fn mixed_lessons() -> Vec<LessonDraft> {
     let template = fixture(Default::default(), None, true).await;

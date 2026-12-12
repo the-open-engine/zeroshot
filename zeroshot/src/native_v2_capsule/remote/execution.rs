@@ -81,7 +81,7 @@ async fn apply_remote_input(
         RemoteInput::Cancel => cancel_remote_input(&mut context).await,
         RemoteInput::Event(event) => {
             handle_remote_event(
-                event,
+                *event,
                 RemoteEventContext {
                     runtime: context.runtime,
                     reference: context.reference,

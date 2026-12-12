@@ -7,6 +7,9 @@ use openengine_cluster_testkit::assertions::AssertAt;
 use crate::v2_run_ledger::{AppendResult, SnapshotAndTail};
 use crate::native_v2_target_authority::{OperatorDiagnosticOutput, OperatorDiagnosticStore};
 
+#[path = "runtime_failure/public_status.rs"]
+mod public_status;
+
 const RETAINED_OUTPUT: &str = "retained before storage failure";
 const UNPERSISTED_OUTPUT: &str = "output rejected by storage";
 
@@ -80,6 +83,7 @@ impl FaultLedger {
 struct LedgerGate {
     held: watch::Sender<bool>,
     entered: tokio::sync::Notify,
+    attempts: AtomicUsize,
 }
 
 impl Default for LedgerGate {
@@ -87,6 +91,7 @@ impl Default for LedgerGate {
         Self {
             held: watch::channel(false).0,
             entered: tokio::sync::Notify::new(),
+            attempts: AtomicUsize::new(0),
         }
     }
 }
@@ -97,6 +102,7 @@ impl LedgerGate {
     }
 
     async fn wait(&self) {
+        self.attempts.fetch_add(1, Ordering::SeqCst);
         let mut held = self.held.subscribe();
         while *held.borrow_and_update() {
             self.entered.notify_one();
@@ -292,6 +298,14 @@ struct FailureHarness {
     before: RunStatusResult,
 }
 
+struct FailureSetup {
+    point: FailurePoint,
+    permanent: bool,
+    lose_reads: bool,
+    report: Option<Arc<crate::native_v2_portable_controller::process::LocalRuntimeFailureReport>>,
+    public_root: Option<RunId>,
+}
+
 impl FailureHarness {
     async fn new(point: FailurePoint, permanent: bool, lose_reads: bool) -> Self {
         Self::with_report(point, permanent, lose_reads, None).await
@@ -305,6 +319,24 @@ impl FailureHarness {
             Arc<crate::native_v2_portable_controller::process::LocalRuntimeFailureReport>,
         >,
     ) -> Self {
+        Self::with_setup(FailureSetup {
+            point,
+            permanent,
+            lose_reads,
+            report,
+            public_root: None,
+        })
+        .await
+    }
+
+    async fn with_setup(setup: FailureSetup) -> Self {
+        let FailureSetup {
+            point,
+            permanent,
+            lose_reads,
+            report,
+            public_root,
+        } = setup;
         let inner = Arc::new(FakeRunLedger::new());
         let ledger = Arc::new(FaultLedger::new(
             inner.clone(),
@@ -324,7 +356,18 @@ impl FailureHarness {
             Some(report) => controller.with_local_runtime_failure_report(report),
             None => controller,
         };
-        let receipt = submit_test_request(&controller, request(Value::Null))
+        let request = request(Value::Null);
+        let environment = exact_test_environment(&request).assert_value();
+        let origin = public_root.map(|run_id| RunAdmissionOrigin {
+            run_id,
+            original_input: None,
+        });
+        let receipt = controller
+            .submit_with_exact_environment_until(
+                (request, origin),
+                environment,
+                tokio::time::Instant::now() + Duration::from_secs(30),
+            )
             .await
             .assert_value_with("run admitted before fault");
         tokio::time::timeout(Duration::from_secs(2), async {
@@ -635,7 +678,8 @@ async fn permanent_storage_failure_preserves_status_and_reports_stream_completen
                 logs.assert_at(1).record.message.as_str(),
                 "Preparing execution environment"
             );
-            let cursor = crate::native_v2_observability::lineage::part_cursor(
+            let cursor = crate::native_v2_observability::lineage::run_position(
+                &harness.before.run_id,
                 &harness.before.run_id,
                 &harness.before.at_cursor,
             );

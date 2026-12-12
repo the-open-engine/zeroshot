@@ -14,3 +14,9 @@ Preserve tombstones on conflict and defer destructive changes without verified s
 
 Memory work can add usage and diagnostics after the graph finishes. Preserve the latched graph
 outcome. Test cancellation and partial publication at the [backend boundary](backend/).
+Carry admitted public identity into every postmortem invocation, including mapped maintenance;
+keep its private run owner for execution authority and retained output.
+
+Initialization selects each original run once per admitted graph/repository scope. Resolve surviving
+completion and hook citations by opaque logical positions; never rebound legacy local counters to
+new occurrences or discard successor evidence while displaying only the root ID.

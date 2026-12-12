@@ -51,11 +51,27 @@ fn rewound_copy(value: &Value) -> Value {
 
 /// The page a poll reads at the head of `samples`: nothing new after the first page.
 async fn head_page(fixture: &Fixture, first: &Value) -> Value {
+    let ledger = fixture.service.open(&fixture.id).await.assert_value();
+    let after = ledger
+        .get(&fixture.id)
+        .await
+        .assert_value()
+        .assert_value()
+        .snapshot
+        .cursor;
+    assert_eq!(
+        first["nextCursor"],
+        crate::native_v2_observability::lineage::run_position(&fixture.id, &fixture.id, &after)
+            .as_str()
+    );
     let timeline = RunHistoryTimeline {
         revision: PositiveInteger::new(1).assert_value(),
-        ranges: serde_json::from_value(first["ledgerRanges"].clone()).assert_value(),
+        ranges: vec![SurvivingLedgerRange {
+            part_id: fixture.id.clone(),
+            after_cursor: initial_cursor(),
+            through_cursor: after.clone(),
+        }],
     };
-    let after = Cursor::new(first["partNextCursor"].as_str().assert_value());
     let page = fixture
         .service
         .page(&fixture.id, Some(after.clone()))
@@ -211,8 +227,8 @@ async fn a_finished_remote_run_is_replayed_page_by_page_and_the_feed_closes_at_i
     assert_eq!(
         ids,
         [
-            format!("{}@v2:{MAX_REPLAY_EVENTS}", id.as_str()),
-            format!("{}@v2:{head}", id.as_str()),
+            super::super::super::lineage::position(&id, &id, MAX_REPLAY_EVENTS as u64),
+            super::super::super::lineage::position(&id, &id, head as u64),
         ]
     );
     assert_eq!(frames.matches("event: history\n").count(), 2);
@@ -227,7 +243,8 @@ async fn a_rewind_between_polls_ends_a_live_remote_feed_with_the_new_history_rev
     let remote = proxied(fixture).await;
     let (_, before) = read(&remote.proxy, &format!("/{}", root.as_str())).await;
     assert_eq!(before["historyRevision"], 1, "{before}");
-    assert_eq!(before["parts"], json!([root, middle]));
+    assert!(before.get("parts").is_none());
+    assert!(!before.to_string().contains(middle.as_str()));
     let mut response = history_stream(&reqwest::Client::new(), &remote.proxy.origin, &root).await;
     let first = response.chunk().await.assert_value().assert_value();
     assert!(String::from_utf8_lossy(&first).contains("event: history\n"));
@@ -250,7 +267,8 @@ async fn a_rewind_between_polls_ends_a_live_remote_feed_with_the_new_history_rev
     let (status, after) = read(&remote.proxy, &format!("/{}", root.as_str())).await;
     assert_eq!(status, StatusCode::OK, "{after}");
     assert_eq!(after["historyRevision"], 2);
-    assert_eq!(after["parts"], json!([root, current]));
+    assert!(after.get("parts").is_none());
+    assert!(!after.to_string().contains(current.as_str()));
 }
 
 /// Everything the feed sends within `window`.
@@ -322,8 +340,8 @@ async fn an_unchanged_remote_run_is_polled_at_a_doubling_wait_until_a_change_res
         asked: Mutex::new(Vec::new()),
     });
     let query = crate::profile_ui::runs::lineage::BrowserQuery {
+        at: None,
         after: None,
-        part_id: None,
     };
     let request = (
         fixture.id.as_str().to_owned(),

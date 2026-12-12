@@ -723,6 +723,7 @@ test('a continued run carries earlier work over and settles the question a perso
   assert.equal(ask.request?.text, 'Approve these changes?');
   assert.deepEqual(ask.request?.resolution, {
     kind: 'answer',
+    answeredBy: { kind: 'unknown', displayName: 'Answerer unknown' },
     signals: { decision: 'approved' },
     output: {},
     at: 7_000,

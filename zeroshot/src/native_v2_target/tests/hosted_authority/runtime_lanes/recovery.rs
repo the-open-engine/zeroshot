@@ -5,6 +5,8 @@ use openengine_cluster_protocol::{
 
 fn control_document(origin: &str) -> Value {
     let mut document = hosted_document(origin);
+    document["extensions"]["request_ids"] =
+        json!({"kind":openengine_cluster_protocol::REQUEST_IDS_KIND});
     document["extensions"]["run_suspension"] = json!({"kind":"openengine.run-suspension/v1"});
     document
 }
@@ -78,16 +80,16 @@ async fn hosted_request_status_list_and_watch_accept_large_requests_with_bounded
                 "output":{"kind":"record","fields":{}},"expiresAt":2000},"metadata":{}});
         let returned = status.clone();
         let target = RecordingTarget::spawn(move |request, origin, tokens| {
-            let run = json!({"runId":"question-run","partId":"question-run","currentPartId":"question-run","title":"Approval","size":"medium","atCursor":"v2:1","status":returned});
+            let run = json!({"runId":"question-run","title":"Approval","size":"medium","atCursor":"v2:1","status":returned});
             match (request.method.as_str(), request.path.as_str()) {
                 DISCOVERY => ("200 OK", control_document(origin).to_string()),
                 ("GET", "/native-v2/runs") => ("200 OK", json!({"runs":[run]}).to_string()),
                 ("GET", "/native-v2/runs/question-run") => ("200 OK", run.to_string()),
                 ("GET", "/native-v2/runs/question-run/watch") => ("200 OK", format!("{}\n{}\n",
-                    json!({"type":"event","event":{"subscriptionId":"watch-1","runId":"question-run","partId":"question-run","title":"Approval",
+                    json!({"type":"event","event":{"subscriptionId":"watch-1","runId":"question-run","title":"Approval",
                         "size":"medium","cursor":"v2:1","status":returned}}), json!({"type":"closed","reason":"done"}))),
                 ("GET", "/native-v2/runs/question-run/logs") => ("200 OK", format!("{}\n",
-                    json!({"type":"event","event":{"subscriptionId":"logs-1","runId":"question-run","partId":"question-run","cursor":"v2:2",
+                    json!({"type":"event","event":{"subscriptionId":"logs-1","runId":"question-run","cursor":"v2:2",
                         "timestamp":1000,"execution":"worker/1","record":{"level":"info","target":"agent","message":"x".repeat(70_000)}}}))),
                 _ => hosted_response(request, origin, tokens, true),
             }
@@ -163,8 +165,8 @@ async fn hosted_request_status_list_and_watch_accept_large_requests_with_bounded
 #[tokio::test]
 async fn hosted_request_list_bounds_each_status_in_a_collection_of_large_requests() {
     let root = temp_root();
-    let runs = (0..9).map(|index| json!({
-        "runId":format!("request-{index}"),"partId":format!("request-{index}"),"currentPartId":format!("request-{index}"),"title":"Approval","size":"medium","atCursor":"v2:1",
+    let runs = (0..12).map(|index| json!({
+        "runId":format!("request-{index}"),"title":"Approval","size":"medium","atCursor":"v2:1",
         "status":{"phase":"suspended","reason":"request","node":"approval","createdAt":1000,
             "request":{"id":format!("question-{index}"),"text":"x".repeat(750_000),
                 "signals":{"decision":["approved","rejected"]},
@@ -216,24 +218,19 @@ async fn hosted_request_answer_requires_the_marker_and_uses_the_resume_route() {
             } else if (request.method.as_str(), request.path.as_str())
                 == ("POST", "/native-v2/runs/run-recoverable/resume")
             {
-                (
-                    "200 OK",
-                    json!({"runId":"run-recoverable","currentPartId":"successor","resumedFromPartId":"run-recoverable"}).to_string(),
-                )
+                ("200 OK", json!({"runId":"run-recoverable"}).to_string())
             } else {
                 hosted_response(request, origin, tokens, true)
             }
         })
         .await;
         let (record, authority) = authenticated_authority(&root, &target.origin).await;
-        let from = json!({"kind":"answer","signals":{"decision":"approved"},"output":{"feedback":"Ready."}});
-        let params = serde_json::from_value(
-            json!({"runId":"run-recoverable","partId":"run-recoverable","successorPartId":"successor","from":from}),
-        )
-        .assert_value();
+        let from = json!({"kind":"answer","requestId":"question","signals":{"decision":"approved"},"output":{"feedback":"Ready."}});
+        let params =
+            serde_json::from_value(json!({"runId":"run-recoverable","from":from})).assert_value();
         let result = authority.hosted_run_resume(&record, params).await;
         if enabled {
-            assert_eq!(result.assert_value().current_part_id.as_str(), "successor");
+            assert_eq!(result.assert_value().run_id.as_str(), "run-recoverable");
         } else {
             assert!(
                 result
@@ -266,7 +263,7 @@ async fn hosted_suspend_uses_the_advertised_authenticated_http_route() {
         match (request.method.as_str(), request.path.as_str()) {
             DISCOVERY => ("200 OK", control_document(origin).to_string()),
             ("POST", "/native-v2/runs/run-recoverable/suspend") => ("200 OK", json!({
-                "runId":"run-recoverable","partId":"run-recoverable","currentPartId":"run-recoverable", "title":"Suspend", "source":null, "size":"medium", "atCursor":"1",
+                "runId":"run-recoverable", "title":"Suspend", "source":null, "size":"medium", "atCursor":"1",
                 "status":{"phase":"running","activeExecutions":[],"suspendRequested":true}
             }).to_string()),
             _ => hosted_response(request, origin, tokens, true),
@@ -416,8 +413,8 @@ async fn hosted_inbox_reads_advertised_routes_with_an_explicit_large_show_bound(
     let target=RecordingTarget::spawn(|request,origin,tokens| {
         match (request.method.as_str(),request.path.as_str()) {
             DISCOVERY=>{let mut document=control_document(origin);document["extensions"]["request_ask"]=json!({"kind":"openengine.request-ask/v1"});document["extensions"]["hosted_inbox"]=json!({"kind":"openengine.hosted-inbox/v1","route_templates":{"list":"/inbox/list","show":"/inbox/{run_id}"}});("200 OK",document.to_string())},
-            ("POST","/inbox/list")=>("200 OK",json!({"requests":[{"runId":"question-run","partId":"question-run","node":"approval","createdAt":1000,"expiresAt":2000,"state":"pending"}],"nextAfter":"question-run"}).to_string()),
-            ("POST","/inbox/question-run")=>("200 OK",json!({"runId":"question-run","partId":"question-run","node":"approval","createdAt":1000,"request":{"id":"question","text":"x".repeat(1024 * 1024 - 1024),"signals":{"decision":["approved","rejected"]},"output":{"kind":"record","fields":{}},"expiresAt":2000},"state":"pending"}).to_string()),
+            ("POST","/inbox/list")=>("200 OK",json!({"requests":[{"runId":"question-run","requestId":"question","node":"approval","createdAt":1000,"expiresAt":2000,"state":"pending"}],"nextAfter":"question-run"}).to_string()),
+            ("POST","/inbox/question-run")=>("200 OK",json!({"runId":"question-run","node":"approval","createdAt":1000,"request":{"id":"question","text":"x".repeat(1024 * 1024 - 1024),"signals":{"decision":["approved","rejected"]},"output":{"kind":"record","fields":{}},"expiresAt":2000},"state":"pending"}).to_string()),
             _=>hosted_response(request,origin,tokens,true),
         }
     }).await;
@@ -426,7 +423,6 @@ async fn hosted_inbox_reads_advertised_routes_with_an_explicit_large_show_bound(
         .hosted_inbox_list(
             &record,
             InboxListParams {
-                include_request_ids: true,
                 after: Some(RunId::new("before")),
                 limit: Some(100),
             },
@@ -435,7 +431,7 @@ async fn hosted_inbox_reads_advertised_routes_with_an_explicit_large_show_bound(
         .assert_value()
         .assert_value();
     assert_eq!(page.next_after, Some(RunId::new("question-run")));
-    assert_eq!(page.requests[0].request_id, None);
+    assert_eq!(page.requests[0].request_id.as_str(), "question");
     let show = authority
         .hosted_inbox_show(
             &record,
@@ -467,4 +463,51 @@ async fn hosted_inbox_reads_advertised_routes_with_an_explicit_large_show_bound(
             .filter(|request| request.path.starts_with("/inbox/"))
             .all(|request| request.authorization.as_deref() == Some("Bearer access-1"))
     );
+}
+
+#[tokio::test]
+async fn hosted_inbox_details_are_bound_to_the_requested_run_and_question() {
+    use openengine_cluster_protocol::InboxShowParams;
+    for selected in [None, Some("question")] {
+        for (run, question) in [
+            ("question-run", "question"),
+            ("foreign", "question"),
+            ("question-run", "sibling"),
+        ] {
+            let root = temp_root();
+            let target = RecordingTarget::spawn(move |request, origin, tokens| {
+                match (request.method.as_str(), request.path.as_str()) {
+                    DISCOVERY => { let mut document = control_document(origin);
+                        document["extensions"]["request_ask"] = json!({"kind":"openengine.request-ask/v1"});
+                        document["extensions"]["hosted_inbox"] = json!({"kind":"openengine.hosted-inbox/v1","route_templates":{"list":"/inbox/list","show":"/inbox/{run_id}"}});
+                        ("200 OK", document.to_string()) },
+                    ("POST", "/inbox/question-run") => ("200 OK", json!({"runId":run,"node":"approval","createdAt":1,"state":"pending",
+                        "request":{"id":question,"text":"Approve?","signals":{},"output":{"kind":"record","fields":{}},"expiresAt":2000}}).to_string()),
+                    _ => hosted_response(request, origin, tokens, true),
+                }
+            }).await;
+            let (record, authority) = authenticated_authority(&root, &target.origin).await;
+            let mut params = InboxShowParams::new(RunId::new("question-run"));
+            params.request_id = selected.map(|id| VectorId::new(id).unwrap());
+            let result = authority.hosted_inbox_show(&record, params).await;
+            if run == "question-run" && selected.is_none_or(|id| id == question) {
+                assert_eq!(result.unwrap().unwrap().request.id.as_str(), question);
+            } else {
+                assert!(result.unwrap_err().to_string().contains("does not match"));
+            }
+            let requests = target.stop();
+            assert_eq!(
+                requests
+                    .iter()
+                    .filter(|request| request.path == "/inbox/question-run")
+                    .count(),
+                1
+            );
+            assert!(
+                !requests
+                    .iter()
+                    .any(|request| request.path.contains("resume"))
+            );
+        }
+    }
 }

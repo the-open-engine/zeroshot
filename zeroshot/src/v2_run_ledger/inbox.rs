@@ -20,7 +20,7 @@ pub fn entry(
         return None;
     };
     Some(InboxEntry {
-        request_id: Some(request.id.clone()),
+        request_id: request.id.clone(),
         part_id: run_id.clone(),
         run_id,
         node: node.clone(),
@@ -80,35 +80,14 @@ fn open_holds(snapshot: &RunSnapshot) -> impl Iterator<Item = &RunSuspension> {
         .filter(move |hold| open && matches!(hold, RunSuspension::Request { .. }))
 }
 
-pub fn entries(
-    snapshot: &RunSnapshot,
-    root: &RunId,
-    now: UnixTimestampMillis,
-    include_ids: bool,
-) -> Vec<InboxEntry> {
-    if !include_ids
-        && !matches!(
-            (&snapshot.phase, &snapshot.suspension),
-            (RunPhase::Suspended, Some(RunSuspension::Request { .. }))
-        )
-    {
-        return Vec::new();
-    }
-    let mut rows: Vec<_> = open_holds(snapshot)
+pub fn entries(snapshot: &RunSnapshot, root: &RunId, now: UnixTimestampMillis) -> Vec<InboxEntry> {
+    open_holds(snapshot)
         .filter_map(|hold| {
             let mut row = entry(snapshot.run_id.clone(), hold, now)?;
             row.run_id = root.clone();
-            if !include_ids {
-                row.request_id = None;
-            }
-            Some(row)
+            (row.state == RequestState::Pending).then_some(row)
         })
-        .collect();
-    // Legacy callers can answer only a single request addressed by its run.
-    if !include_ids && rows.len() > 1 {
-        rows.clear();
-    }
-    rows
+        .collect()
 }
 
 #[cfg(test)]
@@ -160,6 +139,7 @@ async fn show_snapshot(
             ));
         }
         return Ok(InboxShowResult {
+            answer_subject: None,
             run_id: run_id.clone(),
             part_id: run_id.clone(),
             node: node.clone(),
@@ -171,9 +151,15 @@ async fn show_snapshot(
                 RequestState::Pending
             },
             successor_run_id: None,
+            answer: None,
+            answer_unavailable: false,
+            answered_by: None,
+            answered_at: None,
         });
     }
-    historical_request(ledger, run_id, selected).await
+    let mut detail = historical_request(ledger, run_id, selected).await?;
+    detail.answer_subject = snapshot.answer_subjects.get(&detail.request.id).cloned();
+    Ok(detail)
 }
 
 fn recorded_question(vector: RunVector, part: &RunId) -> Option<InboxShowResult> {
@@ -189,6 +175,7 @@ fn recorded_question(vector: RunVector, part: &RunId) -> Option<InboxShowResult>
         return None;
     };
     Some(InboxShowResult {
+        answer_subject: None,
         part_id: part.clone(),
         run_id: part.clone(),
         node,
@@ -203,13 +190,29 @@ fn recorded_question(vector: RunVector, part: &RunId) -> Option<InboxShowResult>
         },
         state: RequestState::Stopped,
         successor_run_id: None,
+        answer: None,
+        answer_unavailable: false,
+        answered_by: None,
+        answered_at: None,
     })
 }
 
-fn apply_resolution(question: &mut InboxShowResult, content: RunVectorContent) {
+fn apply_resolution(question: &mut InboxShowResult, mut content: RunVectorContent) {
+    super::vectors::project_answer(&mut content, Some(&question.request.output));
     match content {
-        RunVectorContent::Answer { request_id, .. } if request_id == question.request.id => {
+        RunVectorContent::Answer {
+            request_id,
+            answer,
+            answer_unavailable,
+            answered_by,
+            answered_at,
+        } if request_id == question.request.id => {
             question.state = RequestState::Answered;
+            question.answer = answer;
+            question.answer_unavailable = answer_unavailable;
+            question.answered_by =
+                Some(answered_by.unwrap_or_else(openengine_cluster_protocol::AnsweredBy::unknown));
+            question.answered_at = answered_at;
         }
         RunVectorContent::Expiry { request_id } if request_id == question.request.id => {
             question.state = RequestState::Expired;
@@ -287,7 +290,12 @@ pub async fn with_successor(
             if latest.state != RequestState::Stopped
                 || stored.snapshot.phase != RunPhase::Admitted =>
         {
-            request.state = latest.state
+            request.state = latest.state;
+            request.answer_subject = latest.answer_subject;
+            request.answer = latest.answer;
+            request.answer_unavailable = latest.answer_unavailable;
+            request.answered_by = latest.answered_by;
+            request.answered_at = latest.answered_at;
         }
         Ok(_) => {}
         Err(RunLedgerError::VectorNotFound) => {
@@ -348,12 +356,7 @@ pub(crate) fn append_page(
     let eligible = rows.into_iter().filter(|row| {
         after.is_none_or(|(run, id)| {
             row.run_id.as_str() > run
-                || (row.run_id.as_str() == run
-                    && id.is_some_and(|id| {
-                        row.request_id
-                            .as_ref()
-                            .is_some_and(|request| request.as_str() > id)
-                    }))
+                || (row.run_id.as_str() == run && id.is_some_and(|id| row.request_id.as_str() > id))
         })
     });
     requests.extend(eligible.take((limit + 1).saturating_sub(requests.len())));
@@ -372,10 +375,12 @@ pub fn page(
     let limit = params.limit.unwrap_or(50) as usize;
     let next_after = requests.get(limit).map(|next| {
         let last = &requests[limit - 1];
-        if last.run_id == next.run_id
-            && let Some(id) = &last.request_id
-        {
-            RunId::new(format!("{}/{}", last.run_id.as_str(), id.as_str()))
+        if last.run_id == next.run_id {
+            RunId::new(format!(
+                "{}/{}",
+                last.run_id.as_str(),
+                last.request_id.as_str()
+            ))
         } else {
             last.run_id.clone()
         }

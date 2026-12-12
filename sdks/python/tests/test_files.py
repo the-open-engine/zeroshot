@@ -191,8 +191,6 @@ def test_publications_preserve_cli_metadata_and_status_redaction() -> None:
     local = {"kind": "local", "root": "/work", "path": "report"}
     base = {
         "runId": "run",
-        "partId": "part",
-        "currentPartId": "part",
         "title": "files",
         "source": None,
         "size": "host",

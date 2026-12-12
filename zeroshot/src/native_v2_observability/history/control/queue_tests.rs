@@ -34,6 +34,8 @@ fn an_authentic_start_completes_the_queue_record_instead_of_stopping_it() {
             cursor: cursor_for(2),
             event: RunEvent::NodeStarted {
                 reference: ExecutionRef {
+                    origin_run_id: None,
+                    public_run_id: None,
                     run_id,
                     node: "left".parse().unwrap(),
                     node_instance: NodeInstanceId::new(1).unwrap(),

@@ -94,7 +94,7 @@ If you change the browser origin, set `--public-origin` to match it.
 
 Docker must be running. The restart policy recovers from reboots and unexpected exits; after a
 manual stop, use `docker start zeroshot-target`. Interrupted runs are marked lost. If recovery data
-exists, start a successor with `zeroshot resume RUN_ID --target local-target`.
+exists, continue the run with `zeroshot resume RUN_ID --target local-target`.
 
 Git-backed runs on direct and hosted targets use an exact remote revision. PR review URLs supply
 the source directly. When selecting source from a client checkout, `--cwd` chooses that checkout.
@@ -273,5 +273,5 @@ reads require advertised routes in the independent `hosted_inbox` extension, kin
 See [Ask a person](../guides/ask-a-person.md).
 
 On a local or direct target, a run keeps its original ID across suspension, answers and checkpoint
-retries. Status includes the current part ID. Each part owns its logs and checkpoints. A Docker
+retries. Status, logs and checkpoint selection use that original ID. A Docker
 or Helm target keeps the handoff records on the same persistent volume as its run storage.

@@ -224,18 +224,18 @@ async fn history_rejects_absent_or_unsafe_discovered_capabilities_explicitly() {
                     discovery["extensions"]
                         .as_object_mut()
                         .assert_value()
-                        .remove("run_history");
+                        .remove("run_history_timeline");
                 }
                 1 => {
-                    discovery["extensions"]["run_history"]["kind"] =
-                        json!("zeroshot.run-history/v2")
+                    discovery["extensions"]["run_history_timeline"]["kind"] =
+                        json!("zeroshot.run-history-timeline/v1")
                 }
                 2 => {
-                    discovery["extensions"]["run_history"]["baseUrl"] =
+                    discovery["extensions"]["run_history_timeline"]["baseUrl"] =
                         json!("https://attacker.example")
                 }
                 _ => {
-                    discovery["extensions"]["run_history"]["routeTemplates"]["list"] =
+                    discovery["extensions"]["run_history_timeline"]["routeTemplates"]["list"] =
                         json!("/../runs{?after}")
                 }
             }

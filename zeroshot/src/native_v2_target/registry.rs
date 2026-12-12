@@ -18,7 +18,8 @@ const MAX_REGISTRY_BYTES: u64 = 1024 * 1024;
 const RECOVERY_AUTHORIZATION_VERSION: u32 = 1;
 const MAX_RECOVERY_AUTHORIZATION_BYTES: u64 = 1024 * 1024;
 
-/// Immutable, secret-free authority retained for one direct-target run and its successors.
+/// Secret-free recovery authority. Source fields are immutable; runtime changes use the
+/// pre-admission value as a compare-and-swap guard.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct RecoveryConnectionAuthorization {
     pub connections: RunConnectionRequirements,
@@ -72,6 +73,37 @@ pub trait TargetRegistry: Send + Sync {
             connections: self.recovery_authorization(target_id, run_id)?,
             source_connections: RunConnectionRequirements::new(),
         })
+    }
+
+    fn replace_recovery_connections(
+        &self,
+        _target_id: &str,
+        _run_id: &RunId,
+        _change: (&RunConnectionRequirements, &RunConnectionRequirements),
+    ) -> Result<(), TargetConnectorError> {
+        Err(TargetConnectorError::RecoveryAuthorizationUnavailable)
+    }
+
+    fn stage_recovery_connections(
+        &self,
+        _target_id: &str,
+        _run_id: &RunId,
+        _change: (&RunConnectionRequirements, &RunConnectionRequirements),
+    ) -> Result<(), TargetConnectorError> {
+        Err(TargetConnectorError::RecoveryAuthorizationUnavailable)
+    }
+
+    fn reconcile_recovery_connections(
+        &self,
+        target_id: &str,
+        run_id: &RunId,
+        observed: &RunConnectionRequirements,
+    ) -> Result<RunConnectionRequirements, TargetConnectorError> {
+        let trusted = self.recovery_authorization(target_id, run_id)?;
+        if trusted != *observed {
+            return Err(TargetConnectorError::RecoveryAuthorizationMismatch);
+        }
+        Ok(trusted)
     }
 
     fn remove_recovery_authorization(
@@ -253,6 +285,7 @@ impl TargetRegistry for FileTargetRegistry {
                 run_id: run_id.clone(),
                 connection_requirements: authorized.connections.clone(),
                 source_connections: authorized.source_connections.clone(),
+                pending_connections: Vec::new(),
             };
             write_recovery_authorization(&path, &authorization)
         })
@@ -285,6 +318,61 @@ impl TargetRegistry for FileTargetRegistry {
         })
     }
 
+    fn replace_recovery_connections(
+        &self,
+        target_id: &str,
+        run_id: &RunId,
+        (previous, replacement): (&RunConnectionRequirements, &RunConnectionRequirements),
+    ) -> Result<(), TargetConnectorError> {
+        self.update_recovery_authorization(target_id, run_id, |stored| {
+            if stored.connection_requirements != *previous
+                && stored.connection_requirements != *replacement
+            {
+                return Err(TargetConnectorError::RecoveryAuthorizationMismatch);
+            }
+            stored.connection_requirements = replacement.clone();
+            stored
+                .pending_connections
+                .retain(|value| value != replacement);
+            Ok(())
+        })
+    }
+
+    fn stage_recovery_connections(
+        &self,
+        target_id: &str,
+        run_id: &RunId,
+        (previous, replacement): (&RunConnectionRequirements, &RunConnectionRequirements),
+    ) -> Result<(), TargetConnectorError> {
+        self.update_recovery_authorization(target_id, run_id, |stored| {
+            if stored.connection_requirements != *previous {
+                return Err(TargetConnectorError::RecoveryAuthorizationMismatch);
+            }
+            if previous != replacement && !stored.pending_connections.contains(replacement) {
+                stored.pending_connections.push(replacement.clone());
+            }
+            Ok(())
+        })
+    }
+
+    fn reconcile_recovery_connections(
+        &self,
+        target_id: &str,
+        run_id: &RunId,
+        observed: &RunConnectionRequirements,
+    ) -> Result<RunConnectionRequirements, TargetConnectorError> {
+        self.update_recovery_authorization(target_id, run_id, |stored| {
+            if stored.connection_requirements != *observed {
+                if !stored.pending_connections.contains(observed) {
+                    return Err(TargetConnectorError::RecoveryAuthorizationMismatch);
+                }
+                stored.connection_requirements = observed.clone();
+                stored.pending_connections.retain(|value| value != observed);
+            }
+            Ok(stored.connection_requirements.clone())
+        })
+    }
+
     fn remove_recovery_authorization(
         &self,
         target_id: &str,
@@ -302,6 +390,32 @@ impl TargetRegistry for FileTargetRegistry {
 }
 
 impl FileTargetRegistry {
+    fn update_recovery_authorization<T>(
+        &self,
+        target_id: &str,
+        run_id: &RunId,
+        operation: impl FnOnce(&mut RecoveryAuthorization) -> Result<T, TargetConnectorError>,
+    ) -> Result<T, TargetConnectorError> {
+        let path = recovery_authorization_path(&self.path, target_id, run_id)?;
+        self.with_state(false, |state| {
+            if !state.targets.values().any(|target| target.id == target_id) {
+                return Err(TargetConnectorError::RegistrationChanged);
+            }
+            let _lock = self.lock_recovery_authorizations()?;
+            let mut stored = read_recovery_authorization(&path)?
+                .ok_or(TargetConnectorError::RecoveryAuthorizationUnavailable)?;
+            if !stored.matches_identity(target_id, run_id) {
+                return Err(TargetConnectorError::RecoveryAuthorizationInvalid);
+            }
+            let result = operation(&mut stored)?;
+            if !stored.matches_identity(target_id, run_id) {
+                return Err(TargetConnectorError::RecoveryAuthorizationInvalid);
+            }
+            write_recovery_authorization(&path, &stored)?;
+            Ok(result)
+        })
+    }
+
     fn lock_recovery_authorizations(&self) -> Result<File, TargetConnectorError> {
         let parent = self
             .path
@@ -324,6 +438,10 @@ struct RecoveryAuthorization {
     connection_requirements: RunConnectionRequirements,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     source_connections: RunConnectionRequirements,
+    // Persist only already-authorized field names, before dispatch. A lost reply or client crash
+    // cannot prove refusal. Keep other unresolved transitions when reconciling concurrent calls.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pending_connections: Vec<RunConnectionRequirements>,
 }
 
 impl RecoveryAuthorization {
@@ -334,6 +452,12 @@ impl RecoveryAuthorization {
             && valid_authorization(&RecoveryConnectionAuthorization {
                 connections: self.connection_requirements.clone(),
                 source_connections: self.source_connections.clone(),
+            })
+            && self.pending_connections.iter().all(|connections| {
+                valid_authorization(&RecoveryConnectionAuthorization {
+                    connections: connections.clone(),
+                    source_connections: self.source_connections.clone(),
+                })
             })
     }
 

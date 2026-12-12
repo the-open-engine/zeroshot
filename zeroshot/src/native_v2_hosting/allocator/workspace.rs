@@ -27,6 +27,13 @@ impl CapsuleBuildPaths {
     }
 }
 
+pub(super) struct PreparedCapsule {
+    pub(super) request_continuation: Option<super::super::HostedRequestContinuation>,
+    pub(super) filesystem: CapsuleFilesystem,
+    pub(super) hosted_workspace: HostedWorkspace,
+    pub(super) paths: CapsuleBuildPaths,
+}
+
 pub(super) struct WorkspacePreparation<'a> {
     pub(super) run_id: &'a RunId,
     pub(super) checkpoint_source: Option<&'a RunId>,
@@ -258,7 +265,13 @@ impl ProductionCapsuleAllocator {
     pub(super) async fn prepare_hosted_workspace(
         &self,
         request: WorkspacePreparation<'_>,
-    ) -> Result<HostedWorkspace, CapsuleAllocationUnavailable> {
+    ) -> Result<
+        (
+            HostedWorkspace,
+            Option<super::super::HostedRequestContinuation>,
+        ),
+        CapsuleAllocationUnavailable,
+    > {
         let directory = checkpoint_directory(&self.config.storage_root, request.run_id);
         let writers = writer_nodes(request.admitted);
         let inputs = match &self.config.workspace_files {
@@ -306,6 +319,7 @@ impl ProductionCapsuleAllocator {
                     return Err(CapsuleAllocationUnavailable::Runtime);
                 }
             }
+            let continuation = prepared.request_continuation.clone();
             prepared
                 .settle_request(request.run_id)
                 .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
@@ -317,39 +331,42 @@ impl ProductionCapsuleAllocator {
                     .set(id.clone())
                     .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
             }
-            return Ok(prepared);
+            return Ok((prepared, continuation));
         }
-        Ok(HostedWorkspace {
-            history_through: None,
-            workspace_prepared: false,
-            resumed_from: None,
-            comment_publications: None,
-            checkpoints: Arc::new(
-                ResticCheckpointStore::new_with_fallback(
-                    checkpoints::ResticCheckpointStoreRequest {
-                        directory: directory.clone(),
-                        repository: checkpoint_repository(
+        Ok((
+            HostedWorkspace {
+                history_through: None,
+                workspace_prepared: false,
+                resumed_from: None,
+                comment_publications: None,
+                checkpoints: Arc::new(
+                    ResticCheckpointStore::new_with_fallback(
+                        checkpoints::ResticCheckpointStoreRequest {
+                            directory: directory.clone(),
+                            repository: checkpoint_repository(
+                                &self.config.storage_root,
+                                request.delivery_run_id,
+                            ),
+                            workspace: request.workspace.to_owned(),
+                            writers,
+                        },
+                        Some(&checkpoint_directory(
                             &self.config.storage_root,
-                            request.delivery_run_id,
-                        ),
-                        workspace: request.workspace.to_owned(),
-                        writers,
-                    },
-                    Some(&checkpoint_directory(
-                        &self.config.storage_root,
-                        request.checkpoint_source.unwrap_or(request.run_id),
-                    )),
-                )
-                .map_err(|_| CapsuleAllocationUnavailable::Runtime)?
-                .with_file_inputs(inputs)
-                .with_redactions(request.redactions.to_vec())
-                .with_conversation_restore(request.state.conversation_restore.get().cloned()),
-            ),
-            execution_seed: Vec::new(),
-            request_continuation: None,
-            vector_seed: Vec::new(),
-            delivery_run_id: None,
-        })
+                            request.checkpoint_source.unwrap_or(request.run_id),
+                        )),
+                    )
+                    .map_err(|_| CapsuleAllocationUnavailable::Runtime)?
+                    .with_file_inputs(inputs)
+                    .with_redactions(request.redactions.to_vec())
+                    .with_conversation_restore(request.state.conversation_restore.get().cloned()),
+                ),
+                execution_seed: Vec::new(),
+                request_continuation: None,
+                vector_seed: Vec::new(),
+                delivery_run_id: None,
+            },
+            None,
+        ))
     }
 }
 

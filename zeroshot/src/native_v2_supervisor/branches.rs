@@ -125,7 +125,10 @@ impl NativeV2Supervisor {
     ) -> Result<bool, NativeV2SupervisorError> {
         let boundary = reduction.boundary.as_ref().filter(|b| b.attempt == 0);
         let mut paths = BTreeMap::new();
-        let dispatches = dispatch_decisions(&self.run_id, reduction.decisions, &mut paths);
+        let mut dispatches = dispatch_decisions(&self.run_id, reduction.decisions, &mut paths);
+        for dispatch in &mut dispatches {
+            dispatch.reference.public_run_id = program.admitted.public_run_id.clone();
+        }
         let had_dispatches = !dispatches.is_empty();
         let mut workers = Vec::new();
         for dispatch in dispatches {
@@ -226,9 +229,9 @@ pub(crate) fn branch_answer_events(
     let RunSuspension::Request { request, .. } = hold else {
         return Err("request is no longer pending".into());
     };
-    let vector = crate::native_v2_request::resolution_event(&snapshot.run_id, request, resolution)
-        .map_err(|error| error.to_string())?;
-    let mut events = vec![vector];
+    let mut events =
+        crate::native_v2_request::acceptance_events(&snapshot.run_id, request, resolution)
+            .map_err(|error| error.to_string())?;
     events.extend(
         logging::completion_events(
             NodeCompletion {

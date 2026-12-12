@@ -50,6 +50,7 @@ impl TlsFixture {
         }
         native_environment.extend(self.ca_environment());
         crate::native_v2_local::PreparedLocalRun {
+            original_input: None,
             run_id: openengine_cluster_protocol::RunId::new("forge-preflight"),
             delivery_run_id: openengine_cluster_protocol::RunId::new("forge-preflight"),
             submission,
@@ -76,6 +77,8 @@ impl TlsFixture {
         use crate::native_v2_supervisor::checkpoints::{CheckpointRestore, CheckpointRestoreSelection};
         let prepared = self.prepared(mode, "test-private-token");
         crate::native_v2_portable_controller::PortableControllerBootstrap {
+            public_run_id: None,
+            original_input: None,
             predecessor: None,
             request_resolution: None,
             delivery_receipt: None,

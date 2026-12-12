@@ -100,6 +100,7 @@ async fn rejected_initialization_leaves_source_resumable(point: FailurePoint, su
     let source = seed_controller_reconstructed_run(&inner, "initialization-source").await;
     // Keep one settled prerequisite in the suspended source's continuation.
     let execution = crate::full_v1_reducer::DurableExecution {
+        origin_run_id: None,
         branch: None,
         delivery_state: None,
         dispatch_position: crate::full_v1_reducer::HistoryPosition::new(1).assert_value(),
@@ -334,7 +335,6 @@ async fn inbox_cursor_and_limit_do_not_load_histories_outside_the_page() {
     ledger.failed.store(false, Ordering::SeqCst);
     let page = controller
         .inbox_list(InboxListParams {
-            include_request_ids: true,
             after: Some(RunId::new("inbox-a")),
             limit: Some(1),
         })
@@ -465,7 +465,12 @@ async fn watch_and_reconnect_match_status_when_a_successor_cannot_report_usage()
             complete: false,
         })
     );
-    let reconnect = open_watch(Some(Cursor::new("usage-child@v2:1"))).await;
+    let reconnect = open_watch(Some(crate::native_v2_observability::lineage::run_position(
+        &root.run_id,
+        &child.run_id,
+        &Cursor::new("v2:1"),
+    )))
+    .await;
     for mut watch in [live, reconnect] {
         let terminal = tokio::time::timeout(Duration::from_secs(2), async {
             loop {
@@ -480,4 +485,155 @@ async fn watch_and_reconnect_match_status_when_a_successor_cannot_report_usage()
         assert_eq!(terminal.status, status.status);
         assert_eq!(terminal.cursor, status.at_cursor);
     }
+}
+
+#[tokio::test]
+async fn restored_file_answer_keeps_private_authority_after_ledger_reopen() {
+    use crate::native_v2_hosting::HostedRequestContinuation;
+    use crate::v2_run_ledger::{CreateRun, sqlite::SqliteRunLedger};
+    use openengine_cluster_protocol::{
+        RequestAnswer, RunResumeFrom, RunSuspension, VectorId, VerifiedAnswerActor,
+        UnixTimestampMillis,
+    };
+    let harness = harness(Behavior::Complete).await;
+    let run = seed_controller_reconstructed_run(&harness.ledger, "restored-file-answer").await;
+    let source = harness.ledger.get(&run).await.unwrap().unwrap();
+    let allocator = Arc::new(SuspensionAllocator::new(harness.allocator.clone()));
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("restored.sqlite");
+    let ledger = Arc::new(SqliteRunLedger::open(&path).unwrap());
+    let controller = NativeV2PlatformController::new_with_delivery_policy(
+        ledger.clone(),
+        allocator.clone(),
+        DeliveryPolicy::Optional,
+    )
+    .await
+    .unwrap();
+    let mut stored = ledger
+        .create_or_get(CreateRun {
+            run_id: run.clone(),
+            submission_key: source.submission_key,
+            submission_digest: source.submission_digest,
+            admitted: source.admitted,
+        })
+        .await
+        .unwrap()
+        .stored()
+        .clone();
+    let question = VectorId::new("restored-question").unwrap();
+    let suspension: RunSuspension = serde_json::from_value(json!({"reason":"request","node":"worker","createdAt":1000,
+        "request":{"id":question,"text":"Review file?","signals":{},"expiresAt":2000,
+            "output":{"kind":"record","fields":{"file":{"required":true,"type":{"kind":"filepath"}}}}}})).unwrap();
+    let original = RequestAnswer {
+        signals: Default::default(),
+        output: json!({"file":{"kind":"staged","runId":"released-upload","operation":"answer"}}),
+    };
+    let actor = VerifiedAnswerActor {
+        subject: "private-verified-winner".into(),
+        answered_by: serde_json::from_value(json!({"kind":"person","displayName":"Alex Rivera"}))
+            .unwrap(),
+    };
+    let continuation = HostedRequestContinuation::validate_attested(
+        suspension,
+        RunResumeFrom::Answer {
+            request_id: Some(question.clone()),
+            signals: original.signals.clone(),
+            output: json!({"file":"/private/frozen/report.txt"}),
+        },
+        (original.clone(), actor.clone()),
+        UnixTimestampMillis::new(1500).unwrap(),
+    )
+    .unwrap();
+    let RunSuspension::Request { request, node, .. } = &continuation.suspension else {
+        unreachable!()
+    };
+    let request_event = crate::v2_run_ledger::vector_event_with_id(
+        &run,
+        openengine_cluster_protocol::RunVectorContent::Request {
+            node: node.clone(),
+            text: request.text.clone(),
+            signals: request.signals.clone(),
+            output: request.output.clone(),
+            expires_at: request.expires_at,
+            artifacts: Default::default(),
+        },
+        question.clone(),
+    );
+    let answer_event =
+        crate::native_v2_request::resolution_event(&run, request, &continuation.resolution)
+            .unwrap();
+    let vectors = [request_event, answer_event]
+        .into_iter()
+        .map(|event| match event {
+            RunEvent::Vector { vector } => vector,
+            _ => unreachable!(),
+        })
+        .collect();
+    controller
+        .initialize_allocated(&mut stored, Vec::new(), (vectors, Some(continuation)))
+        .await
+        .unwrap();
+    drop(controller);
+    drop(ledger);
+    let ledger = Arc::new(SqliteRunLedger::open(&path).unwrap());
+    let controller = NativeV2PlatformController::new_with_delivery_policy(
+        ledger.clone(),
+        allocator.clone(),
+        DeliveryPolicy::Optional,
+    )
+    .await
+    .unwrap();
+    let detail = crate::v2_run_ledger::inbox::show_selected(
+        ledger.as_ref(),
+        &run,
+        crate::native_v2_runner::current_timestamp(),
+        Some(&question),
+    )
+    .await
+    .unwrap();
+    assert_eq!(detail.answer.as_ref(), Some(&original));
+    assert_eq!(detail.answered_by.as_ref(), Some(&actor.answered_by));
+    assert_eq!(
+        detail.answered_at.unwrap().get(),
+        1500,
+        "restore must not recheck expiry"
+    );
+    assert_eq!(
+        detail.answer_subject.as_deref(),
+        Some(actor.subject.as_str())
+    );
+    assert!(
+        !serde_json::to_string(&detail)
+            .unwrap()
+            .contains(&actor.subject)
+    );
+    let mut retry = openengine_cluster_protocol::RunResumeParams::new(run.clone());
+    retry.from = Some(RunResumeFrom::Answer {
+        request_id: Some(question),
+        signals: original.signals,
+        output: original.output,
+    });
+    retry.answer_actor = Some(actor);
+    let before = ledger.get(&run).await.unwrap().unwrap().snapshot.cursor;
+    controller
+        .resume(retry.clone())
+        .await
+        .expect("same actor replays without reading the released stage");
+    retry.answer_actor.as_mut().unwrap().subject = "different-verified-actor".into();
+    let error = controller.resume(retry).await.unwrap_err().to_string();
+    assert!(error.contains("different file authority"), "{error}");
+    assert_eq!(
+        ledger.get(&run).await.unwrap().unwrap().snapshot.cursor,
+        before
+    );
+    assert_eq!(harness.driver.starts.load(Ordering::SeqCst), 0);
+    assert_eq!(harness.allocator.allocation_count(), 0);
+    let events = ledger.snapshot_and_tail(&run, None).await.unwrap().events;
+    assert_eq!(
+        events
+            .iter()
+            .filter(|record| matches!(record.event, RunEvent::AnswerActorRecorded { .. }))
+            .count(),
+        1
+    );
 }

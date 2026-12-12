@@ -137,7 +137,8 @@ async fn force_reply_has_one_deadline_and_names_the_queued_request() {
     .expect("force-stop must return within one request deadline")
     .unwrap_err();
     let message = error.to_string();
-    assert!(message.contains(fixture.id.as_str()), "{message}");
+    assert!(!message.contains(fixture.id.as_str()), "{message}");
+    assert!(message.contains("force-stop"), "{message}");
     assert!(
         message.contains(&std::process::id().to_string()),
         "{message}"

@@ -122,7 +122,7 @@ fn checkpoint_survives(
         return timeline.revision.get() == 1;
     };
     timeline
-        .position(&range.part_id, Some(through.clone()))
+        .stored_position(through)
         .is_some_and(|(index, _)| timeline.ranges[index].part_id == range.part_id)
 }
 

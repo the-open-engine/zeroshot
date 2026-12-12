@@ -285,6 +285,8 @@ async fn invocation(adapter: &IssueDeliveryAdapter, input: Value) -> DriverInvoc
     .unwrap();
     let node = NodeInvocation {
         reference: ExecutionRef {
+            origin_run_id: None,
+            public_run_id: None,
             run_id: openengine_cluster_protocol::RunId::new("run"),
             node: NodeName::new("issues").unwrap(),
             node_instance: NodeInstanceId::new(1).unwrap(),

@@ -151,6 +151,19 @@ pub struct FileRetention<'a> {
 /// Operations are scoped to the authenticated target/identity. Stable operation keys make recovery
 /// retries select the same bytes, or fail on conflicting reuse. Release is persistent and idempotent.
 pub trait TargetFileHost: Send + Sync {
+    /// Persisted publication evidence survives run-history retirement independently.
+    fn has_public_run(&self, _root: &RunId) -> Result<bool> {
+        Ok(false)
+    }
+    /// Whether verified legacy-owner mapping is complete, independently of new publications.
+    fn public_run_is_bound(&self, root: &RunId) -> Result<bool> {
+        self.has_public_run(root)
+    }
+    /// Host-only evidence of an original admission and its reciprocally committed owners.
+    /// This is never accepted from a file request or a caller's claimed run mapping.
+    fn bind_public_run(&self, _root: &RunId, _owners: &[RunId]) -> Result<()> {
+        Ok(())
+    }
     fn list(
         &self,
         access: &FileAccess<'_>,

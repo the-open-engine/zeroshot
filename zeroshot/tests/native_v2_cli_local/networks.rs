@@ -258,7 +258,9 @@ fn network_captures(
                     .ends_with(&suffix)
         })
         .collect::<Vec<_>>();
-    paths.sort();
+    paths.sort_by_key(|path| path.file_name().unwrap().to_string_lossy()
+        .strip_prefix(&prefix).and_then(|tail| tail.strip_suffix(&suffix))
+        .and_then(|instance| instance.parse::<u64>().ok()).unwrap());
     paths
         .into_iter()
         .map(|path| fs::read_to_string(path).assert_value())
@@ -272,12 +274,9 @@ fn network_capture(
     kind: &str,
 ) -> String {
     let captures = network_captures(fixture, run, (node, iteration), kind);
-    assert_eq!(
-        captures.len(),
-        1,
-        "unexpected launches for {node}/{iteration}/{kind}"
-    );
-    captures[0].clone()
+    // Node-instance IDs are observed, monotonically fresh identities across replay. Select the
+    // newest named visit while retaining all captures for explicit population/identity assertions.
+    captures.last().unwrap_or_else(|| panic!("missing {node}/{iteration}/{kind}")).clone()
 }
 
 async fn network_wait(fixture: &LocalFixture, run: &str, marker: &str) {
@@ -655,7 +654,7 @@ async fn networks_suspended_successor_keeps_once_consumption_and_sender_exclusio
     fixture.wait_suspended(&run).await;
     wait_for_exit(fixture.ready_pid(&run)).await;
     let next = fixture.json(&["resume", &run], "networks").await;
-    let next = next["currentPartId"].as_str().assert_value();
+    let next = next["runId"].as_str().assert_value();
     fixture.wait_succeeded(next, "networks").await;
     wait_for_exit(fixture.ready_pid(next)).await;
     network_no_messages(&fixture, next, "sender", 2);
@@ -782,7 +781,7 @@ async fn networks_failed_restart_and_earlier_checkpoint_deliver_to_distinct_new_
         } else {
             None
         };
-        let mut args = vec!["resume", &logical, "--part", &run];
+        let mut args = vec!["resume", &logical];
         if let Some(checkpoint_id) = &checkpoint_id {
             args.extend([
                 "--from-checkpoint",
@@ -794,8 +793,8 @@ async fn networks_failed_restart_and_earlier_checkpoint_deliver_to_distinct_new_
         }
         let next = fixture.json(&args, "networks").await;
         assert_eq!(next["runId"], logical);
-        assert_eq!(next["resumedFromPartId"], run);
-        let next = next["currentPartId"].as_str().assert_value().to_owned();
+        assert!(next.get("resumedFromPartId").is_none());
+        let next = next["runId"].as_str().assert_value().to_owned();
         fixture
             .wait_terminal(&next, "networks", "network_retry")
             .await;
@@ -821,7 +820,7 @@ async fn networks_failed_restart_and_earlier_checkpoint_deliver_to_distinct_new_
             );
             assert_eq!(received.matches(STANDING).count(), 1);
         }
-        let status = fixture.json(&["status", &logical, "--part", &next], "networks").await;
+        let status = fixture.json(&["status", &logical], "networks").await;
         let steers = status["steers"].as_array().assert_value();
         assert_eq!(steers.len(), 2, "the alternate branch must not republish");
         assert_eq!(steers[0]["network"]["origin"], source);

@@ -81,6 +81,9 @@ pub enum DurableExecutionState {
 /// one verified graph and one run-local history.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct DurableExecution {
+    /// Private identity of the original dispatch, retained across checkpoint imports.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin_run_id: Option<openengine_cluster_protocol::RunId>,
     /// Forward continuation of a host wait inside its atomic group.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<Box<BranchCheckpoint>>,

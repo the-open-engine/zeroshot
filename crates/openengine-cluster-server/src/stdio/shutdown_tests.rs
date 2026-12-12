@@ -13,7 +13,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use openengine_cluster_testkit::assertions::AssertValue;
-use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader, DuplexStream};
 use tokio::task::JoinHandle;
 use tokio::sync::{Notify, oneshot};
 
@@ -124,7 +124,18 @@ impl ClusterBackend for PendingGet {
 #[tokio::test]
 async fn host_shutdown_joins_started_nested_requests_before_returning() {
     let probe = Arc::new(Probe::default());
-    let (mut peer, stop, task) = spawn(PendingGet(probe.clone()), tokio::io::sink());
+    let (writer, output) = tokio::io::duplex(4096);
+    let (mut peer, stop, task) = spawn(PendingGet(probe.clone()), writer);
+    let initialize = serde_json::json!({"jsonrpc":"2.0", "id":0, "method":"initialize",
+        "params":{"protocolVersion":openengine_cluster_protocol::PROTOCOL_VERSION}})
+    .to_string()
+        + "\n";
+    peer.write_all(initialize.as_bytes()).await.assert_value();
+    let mut output = BufReader::new(output);
+    let mut response = String::new();
+    output.read_line(&mut response).await.assert_value();
+    let response: serde_json::Value = serde_json::from_str(&response).assert_value();
+    assert!(response.get("error").is_none());
     peer.write_all(GET_REQUEST).await.assert_value();
     probe.wait().await;
     retire(stop, task).await;

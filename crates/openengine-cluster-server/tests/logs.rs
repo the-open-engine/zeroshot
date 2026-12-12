@@ -1,6 +1,9 @@
 //! Unit-level `LogStore`/`LogEventStream` contract tests against a minimal fixture store,
 //! independent of the testkit's `InMemoryAdmissionStore`.
 
+#[path = "support/initialize.rs"]
+mod initialized;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -49,13 +52,14 @@ fn sample_log_record(message: &str) -> LogRecord {
 async fn open_logs() -> (LogEventStream, LogsHandle) {
     let store = Arc::new(LogsFixtureStore::new());
     let dispatcher = Dispatcher::new(LogsFixtureBackend::new(store), ConnectionContext::default());
+    initialized::initialize(&dispatcher).await;
     let (_result, stream, handle) = dispatcher.logs(LogsParams::default()).await.assert_value();
     (stream, handle)
 }
 
 #[tokio::test]
 async fn default_logs_is_unsupported_unless_the_backend_overrides_it() {
-    let dispatcher = bare_watch_dispatcher(AMPLE_CAPACITY);
+    let dispatcher = bare_watch_dispatcher(AMPLE_CAPACITY).await;
     let error = dispatcher.logs(LogsParams::default()).await.assert_error();
     assert_eq!(error.code, INVALID_PHASE);
 }
@@ -67,6 +71,7 @@ async fn logs_streams_only_future_records_no_replay() {
         LogsFixtureBackend::new(Arc::clone(&store)),
         ConnectionContext::default(),
     );
+    initialized::initialize(&dispatcher).await;
 
     // Published before the subscription is established: `logs` has no retained history, so this
     // must never be observed.
@@ -180,6 +185,7 @@ async fn logs_wire_rejects_invalid_params_and_reports_slow_consumers() {
         inner: LogsFixtureBackend::new(Arc::clone(&store)),
     });
     let mut read = BufReader::new(read);
+    ndjson_test_support::initialize(&mut write, &mut read).await;
 
     write_line(
         &mut write,

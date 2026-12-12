@@ -209,12 +209,16 @@ async fn sse_route_emits_named_pages_and_validates_resume_before_headers() {
     let (authority, task) = serve_local_ui(&fixture).await;
     let client = reqwest::Client::new();
     let url = format!(
-        "http://{authority}/ui/api/runs/{}/events?after=v2%3A0",
-        fixture.id.as_str()
+        "http://{authority}/ui/api/runs/{}/events?after={}",
+        fixture.id.as_str(),
+        super::lineage::position(&fixture.id, &fixture.id, 0)
     );
     let response = client
         .get(&url)
-        .header("last-event-id", "v2:3")
+        .header(
+            "last-event-id",
+            super::lineage::position(&fixture.id, &fixture.id, 3),
+        )
         .send()
         .await
         .assert_value();
@@ -223,7 +227,10 @@ async fn sse_route_emits_named_pages_and_validates_resume_before_headers() {
     assert_eq!(response.headers()["cache-control"], "no-store");
     let body = response.text().await.assert_value();
     assert!(body.contains("event: history\n"));
-    assert!(body.contains(&format!("id: {}@v2:4\n", fixture.id.as_str())));
+    assert!(body.contains(&format!(
+        "id: {}\n",
+        super::lineage::position(&fixture.id, &fixture.id, 4)
+    )));
     let page: Value = serde_json::from_str(
         body.lines()
             .find_map(|line| line.strip_prefix("data: "))
@@ -231,7 +238,10 @@ async fn sse_route_emits_named_pages_and_validates_resume_before_headers() {
     )
     .assert_value();
     assert_eq!(page["events"].as_array().assert_value().len(), 1);
-    assert_eq!(page["events"][0]["cursor"], "v2:4");
+    assert_eq!(
+        page["events"][0]["cursor"],
+        super::lineage::position(&fixture.id, &fixture.id, 4)
+    );
     assert_eq!(page["finished"], true);
     for cursor in ["bad", "v2:999"] {
         let response = client

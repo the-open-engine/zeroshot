@@ -114,7 +114,7 @@ mod ui {
         fn new() -> Self {
             let path =
                 std::env::temp_dir().join(format!("zeroshot-target-ui-{}", uuid::Uuid::now_v7()));
-            std::fs::create_dir(&path).assert_value();
+            crate::execution::platform::create_private_directory(&path).assert_value();
             Self(path)
         }
 
@@ -184,22 +184,23 @@ mod ui {
         assert_eq!(factory.controllers.load(Ordering::SeqCst), 0);
 
         let discovery = target_discovery(address).await;
-        let history = discovery.extensions.run_history.assert_value();
-        assert_eq!(history.kind, openengine_cluster_protocol::RUN_HISTORY_KIND);
+        assert!(discovery.extensions.run_history.is_none());
+        let history = discovery.extensions.run_history_timeline.assert_value();
+        assert_eq!(
+            history.kind,
+            openengine_cluster_protocol::RUN_HISTORY_TIMELINE_KIND
+        );
         assert_eq!(history.base_url, format!("http://{address}"));
         assert_eq!(
             history.route_templates.list,
-            "/native-v2/run-history{?after}"
+            "/native-v2/run-timeline{?after}"
         );
-        assert_eq!(
-            http(
-                address,
-                TestHttpRequest::empty("GET", "/native-v2/run-history", None)
-            )
-            .await
-            .status,
-            200
-        );
+        let history_response = http(
+            address,
+            TestHttpRequest::empty("GET", "/native-v2/run-timeline", None),
+        )
+        .await;
+        assert_eq!(history_response.status, 200, "{:?}", history_response.body);
         let mut stream = TcpStream::connect(address).await.assert_value();
         let pipelined = format!(
             "GET /ui/api/bootstrap HTTP/1.1\r\nHost: {address}\r\n\r\nPOST {SESSION_PATH} HTTP/1.1\r\nHost: {address}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"

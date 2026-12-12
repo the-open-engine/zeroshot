@@ -223,7 +223,7 @@ async fn direct_target_advertises_suspension_and_routes_vector_reads() {
     let ClientError::Rpc(error) = error else {
         panic!("controller response expected")
     };
-    assert_eq!(error.data.assert_value().code, "invalid_request");
+    assert_eq!(error.data.assert_value().code, NOT_FOUND);
     task.abort();
 }
 
@@ -451,8 +451,8 @@ async fn hosted_sessions_are_authenticated_and_run_scoped() {
     assert_eq!(accepted.status, 200);
     let receipt: TargetRunReceipt = serde_json::from_slice(&accepted.body).assert_value();
     assert_eq!(
-        (receipt.run_id, receipt.current_part_id),
-        (run_id(), run_id())
+        serde_json::to_value(receipt).assert_value(),
+        json!({"runId":run_id()})
     );
 
     let session_body = serde_json::to_vec(&TargetOecpSessionRequest {
@@ -666,6 +666,9 @@ async fn target_oecp_routes_workspace_recovery_methods_to_the_controller() {
             .expect_err("unsupported checkpoint query must be rejected"),
         client
             .run_resume(RunResumeParams {
+                if_revision: None,
+                public_answer: None,
+                answer_actor: None,
                 discard_workspace_changes: None,
                 runtime: None,
                 part_id: run_id(),
@@ -696,6 +699,9 @@ async fn target_oecp_routes_workspace_recovery_methods_to_the_controller() {
     for from in [None, Some(RunResumeFrom::Restart {})] {
         let error = client
             .run_resume(RunResumeParams {
+                if_revision: None,
+                public_answer: None,
+                answer_actor: None,
                 discard_workspace_changes: None,
                 runtime: None,
                 part_id: run_id(),
@@ -725,6 +731,9 @@ async fn target_oecp_routes_workspace_recovery_methods_to_the_controller() {
 
     for params in [
         RunResumeParams {
+            if_revision: None,
+            public_answer: None,
+            answer_actor: None,
             discard_workspace_changes: None,
             runtime: None,
             part_id: RunId::new("not-a-run-id"),
@@ -740,11 +749,14 @@ async fn target_oecp_routes_workspace_recovery_methods_to_the_controller() {
             commit_co_author: None,
         },
         RunResumeParams {
+            if_revision: None,
+            public_answer: None,
+            answer_actor: None,
             discard_workspace_changes: None,
             runtime: None,
             part_id: run_id(),
-            run_id: run_id(),
-            successor_run_id: RunId::new("not-a-run-id"),
+            run_id: RunId::new("not-a-run-id"),
+            successor_run_id: RunId::new("private"),
             from: None,
             connections: BTreeMap::new(),
             connection_resolver: None,
@@ -1085,6 +1097,9 @@ async fn assert_workspace_recovery(endpoint: &str, bearer: Option<&str>, adverti
     let errors = [
         client
             .run_resume(RunResumeParams {
+                if_revision: None,
+                public_answer: None,
+                answer_actor: None,
                 discard_workspace_changes: None,
                 runtime: None,
                 part_id: run_id(),
@@ -1206,6 +1221,8 @@ async fn steer_direct_target_routes_running_suspended_and_finished_records() {
             .assert_value(),
     );
     let admitted = crate::native_v2_contract::AdmittedRun {
+        original_input: None,
+        public_run_id: None,
         profile_name: None,
         environment_name: None,
         workspace: None,
@@ -1339,3 +1356,72 @@ async fn steer_direct_target_routes_running_suspended_and_finished_records() {
 
 #[path = "tests/files.rs"]
 mod files;
+
+#[tokio::test]
+async fn obsolete_http_write_refuses_a_stalled_body_before_controller_or_submission() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let factory = Arc::new(FakeFactory::default());
+    let (address, _, task) = direct_test_server(factory.clone()).await;
+    let discovery = http(address, TestHttpRequest::empty("GET", DISCOVERY_PATH, None)).await;
+    assert_eq!(discovery.status, 200);
+    let discovery: Value = serde_json::from_slice(&discovery.body).assert_value();
+    assert_eq!(discovery["kind"], "zeroshot.native-v2-target/v6");
+    // Released v4 clients require the exact v5 envelope before posting HTTP work.
+    assert_ne!(discovery["kind"], "zeroshot.native-v2-target/v5");
+    assert_eq!(
+        discovery["runPath"],
+        openengine_cluster_protocol::TARGET_RUN_PATH
+    );
+    for buffered_body in [false, true] {
+        let mut stream = tokio::net::TcpStream::connect(address).await.assert_value();
+        let mut request = format!("POST /native-v2/run HTTP/1.1\r\nHost: {address}\r\nContent-Length: 1048576\r\nConnection: close\r\n\r\n").into_bytes();
+        if buffered_body {
+            request.extend_from_slice(b"body stays unconsumed");
+        }
+        stream.write_all(&request).await.assert_value();
+        // Keep the write side open: no body completion or EOF can unblock this refusal.
+        let response = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            let mut response = Vec::new();
+            loop {
+                let mut byte = [0];
+                assert_eq!(
+                    stream.read(&mut byte).await.assert_value(),
+                    1,
+                    "truncated upgrade response"
+                );
+                response.push(byte[0]);
+                if let Some(split) = response.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let head = std::str::from_utf8(&response[..split]).assert_value();
+                    let length: usize = head
+                        .lines()
+                        .find_map(|line| {
+                            line.to_ascii_lowercase()
+                                .strip_prefix("content-length:")
+                                .map(|v| v.trim().parse().assert_value())
+                        })
+                        .assert_value();
+                    if response.len() == split + 4 + length {
+                        break response;
+                    }
+                }
+            }
+        })
+        .await
+        .assert_value();
+        let split = response
+            .windows(4)
+            .position(|w| w == b"\r\n\r\n")
+            .assert_value();
+        assert!(
+            std::str::from_utf8(&response[..split])
+                .assert_value()
+                .starts_with("HTTP/1.1 426")
+        );
+        let problem: Value = serde_json::from_slice(&response[split + 4..]).assert_value();
+        assert_eq!(problem["code"], "protocol.upgrade_required");
+        assert!(problem["message"].as_str().assert_value().contains("v5"));
+    }
+    assert_eq!(factory.controllers.load(Ordering::SeqCst), 0);
+    assert_eq!(factory.submissions.load(Ordering::SeqCst), 0);
+    task.abort();
+}

@@ -127,6 +127,36 @@ fn failure(fixture: &Fixture, args: &[&str], code: &str) {
 }
 
 #[tokio::test]
+async fn list_warnings_do_not_publish_an_unreadable_private_record_identity() {
+    let fixture = Fixture::new();
+    let healthy = Retained::new(&fixture, "finished").await;
+    let root = Retained::new(&fixture, "finished").await;
+    let child = Retained::new(&fixture, "finished").await;
+    root.link(&fixture, None, Some(&child));
+    child.link(&fixture, Some(&root), None);
+    drop(child.ledger);
+    std::fs::write(child.storage.join("runs.sqlite3"), b"not a database").unwrap();
+
+    let output = fixture.command(&["list"]).output().unwrap();
+    success(&output);
+    let listed: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let runs = listed["runs"].as_array().unwrap();
+    assert!(runs.iter().any(|run| run["runId"] == healthy.id.as_str()));
+    assert!(runs.iter().all(|run| run["runId"] != child.id.as_str()));
+    let diagnostic = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        diagnostic.contains("unavailable local history"),
+        "{diagnostic}"
+    );
+    assert!(!diagnostic.contains(child.id.as_str()), "{diagnostic}");
+    assert!(
+        !diagnostic.contains(&child.storage.display().to_string()),
+        "{diagnostic}"
+    );
+    assert!(!String::from_utf8_lossy(&output.stdout).contains(child.id.as_str()));
+}
+
+#[tokio::test]
 async fn history_paginates_typed_completions_and_exports_the_admitted_definition() {
     let fixture = Fixture::new();
     let run = Retained::new(&fixture, "finished").await;
@@ -188,15 +218,11 @@ async fn history_paginates_typed_completions_and_exports_the_admitted_definition
     assert_eq!(definition["initialInput"], Value::Null);
     assert_eq!(definition["terminal"]["output"], json!({"answer":42}));
     assert_eq!(definition["phase"], "finished");
-    // Exact part mode is the unmodified native service contract.
-    let service = zeroshot_engine::native_v2_observability::NativeV2Observability::new(
-        std::sync::Arc::new(run.ledger.clone()),
-    )
-    .history();
-    let exact = history(&fixture, &run.id, &["--part", run.id.as_str()]);
-    assert_eq!(
-        exact,
-        serde_json::to_value(service.page(&run.id, None).await.unwrap()).unwrap()
+    // Physical selectors are rejected even for the original record.
+    failure(
+        &fixture,
+        &["history", run.id.as_str(), "--part", run.id.as_str()],
+        "request.invalid",
     );
     assert_eq!(before, tree(&run.storage));
 }
@@ -214,11 +240,11 @@ async fn history_errors_preserve_cursor_gap_and_unavailable_distinctions() {
     assert!(!fixture.root.path("state").exists());
     let run = Retained::new(&fixture, "finished").await;
     let before = tree(&run.storage);
-    let head = history(&fixture, &run.id, &["--part", run.id.as_str()])["headCursor"]
+    let head = history(&fixture, &run.id, &[])["headCursor"]
         .as_str()
         .unwrap()
         .to_owned();
-    let padded_head = head.replacen("v2:", "v2:0", 1);
+    let padded_head = head.replacen("r5.", "r5.0", 1);
     for cursor in [
         "invalid",
         "v2:999999",
@@ -229,7 +255,7 @@ async fn history_errors_preserve_cursor_gap_and_unavailable_distinctions() {
         &padded_head,
         "part:foreign:v2:0",
     ] {
-        for part in [vec![], vec!["--part", run.id.as_str()]] {
+        for part in [Vec::<&str>::new()] {
             for cursor in [cursor.to_owned(), format!("{}@{cursor}", run.id.as_str())] {
                 let mut args = vec!["history", run.id.as_str(), "--after", &cursor];
                 args.extend_from_slice(&part);
@@ -237,27 +263,12 @@ async fn history_errors_preserve_cursor_gap_and_unavailable_distinctions() {
             }
         }
     }
-    for cursor in ["v2:2", &head] {
-        let raw = history(
-            &fixture,
-            &run.id,
-            &["--part", run.id.as_str(), "--after", cursor],
-        );
-        let qualified = history(
-            &fixture,
-            &run.id,
-            &[
-                "--part",
-                run.id.as_str(),
-                "--after",
-                &format!("{}@{cursor}", run.id.as_str()),
-            ],
-        );
-        assert_eq!(raw, qualified);
+    for cursor in [position(&run.id, &run.id, 2), head.clone()] {
+        let page = history(&fixture, &run.id, &["--after", &cursor]);
         if cursor == head {
-            assert_eq!(raw["complete"], true);
-            assert!(raw["events"].as_array().unwrap().is_empty());
-            assert_eq!(raw["nextCursor"], head);
+            assert_eq!(page["complete"], true);
+            assert!(page["events"].as_array().unwrap().is_empty());
+            assert_eq!(page["nextCursor"], head);
         }
     }
     failure(
@@ -315,12 +326,7 @@ async fn history_reports_unavailable_for_inaccessible_directories_and_ledgers() 
     let fixture = Fixture::new();
     let run = Retained::new(&fixture, "finished").await;
     drop(run.ledger);
-    let options = [
-        vec![],
-        vec!["--definition"],
-        vec!["--part", run.id.as_str()],
-        vec!["--part", run.id.as_str(), "--definition"],
-    ];
+    let options = [vec![], vec!["--definition"]];
     for options in &options {
         history(&fixture, &run.id, options);
     }
@@ -354,7 +360,7 @@ async fn history_reports_unavailable_for_inaccessible_directories_and_ledgers() 
 }
 
 #[tokio::test]
-async fn history_follows_continuations_and_rewinds_but_exact_parts_remain_readable() {
+async fn history_follows_continuations_and_rewinds_without_private_aliases() {
     let fixture = Fixture::new();
     let first = Retained::new(&fixture, "suspended").await;
     let second = Retained::new(&fixture, "finished").await;
@@ -363,73 +369,45 @@ async fn history_follows_continuations_and_rewinds_but_exact_parts_remain_readab
     let before = tree(&fixture.root.path("state"));
     let definition = history(&fixture, &first.id, &["--definition"]);
     assert_eq!(definition["runId"], first.id.as_str());
-    assert_eq!(definition["currentPartId"], second.id.as_str());
+    assert!(definition.get("parts").is_none());
     let mut cursor = None;
-    let mut parts = Vec::new();
+    let mut definitions = std::collections::HashSet::new();
+    let mut count = 0;
     for _ in 0..10 {
         let options = cursor
             .as_deref()
             .map(|c| vec!["--after", c])
             .unwrap_or_default();
         let page = history(&fixture, &first.id, &options);
-        parts.push(page["partId"].as_str().unwrap().to_owned());
+        assert_eq!(page["runId"], first.id.as_str());
+        assert!(page.get("partId").is_none());
+        definitions.insert(page["definitionPosition"].as_str().unwrap().to_owned());
+        count += page["events"].as_array().unwrap().len();
         if page["complete"] == true {
             break;
         }
         cursor = Some(page["nextCursor"].as_str().unwrap().to_owned());
     }
-    assert_eq!(
-        parts,
-        [
-            first.id.as_str(),
-            first.id.as_str(),
-            second.id.as_str(),
-            second.id.as_str()
-        ]
-    );
-    assert_eq!(
-        history(
-            &fixture,
-            &second.id,
-            &["--part", first.id.as_str(), "--definition"]
-        )["phase"],
-        "suspended"
-    );
+    assert_eq!(definitions.len(), 2);
+    assert_eq!(count, 616);
+    failure(&fixture, &["history", second.id.as_str()], "run_not_found");
     let foreign = Retained::new(&fixture, "finished").await;
-    let before_foreign = tree(&foreign.storage);
-    let foreign_cursor = format!("{}@v2:0", foreign.id.as_str());
+    let foreign_cursor = history(&fixture, &foreign.id, &[])["nextCursor"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     failure(
         &fixture,
         &["history", first.id.as_str(), "--after", &foreign_cursor],
         "invalid_cursor",
     );
-    failure(
-        &fixture,
-        &[
-            "history",
-            first.id.as_str(),
-            "--part",
-            first.id.as_str(),
-            "--after",
-            &foreign_cursor,
-        ],
-        "invalid_cursor",
-    );
-    failure(
-        &fixture,
-        &["history", first.id.as_str(), "--part", foreign.id.as_str()],
-        "submission.conflict",
-    );
-    assert_eq!(before_foreign, tree(&foreign.storage));
-    // Compare only the original family: creating the foreign fixture changes its parent.
     for part in [&first, &second] {
         for (path, entry) in tree(&part.storage) {
             assert_eq!(before.get(&path), Some(&entry));
         }
     }
-    // A rewind retains only the accepted predecessor prefix in logical history.
     let rewind = Retained::new(&fixture, "running").await;
-    rewind.ledger.append(&rewind.id, vec![serde_json::from_value(json!({"kind":"vector","vector":{
+    rewind.ledger.append(&rewind.id,vec![serde_json::from_value(json!({"kind":"vector","vector":{
         "id":"restart-cut","runId":rewind.id,"createdAt":123_000,
         "kind":"continuation","resumedFrom":second.id,"historyThrough":format!("{}@v2:1",first.id.as_str())
     }})).unwrap()]).await.unwrap();
@@ -438,30 +416,32 @@ async fn history_follows_continuations_and_rewinds_but_exact_parts_remain_readab
     let before = tree(&fixture.root.path("state"));
     let page = history(&fixture, &first.id, &[]);
     assert_eq!(page["events"].as_array().unwrap().len(), 1);
-    assert_eq!(page["nextCursor"], format!("{}@v2:0", rewind.id.as_str()));
+    assert_eq!(page["nextCursor"], position(&first.id, &rewind.id, 0));
     failure(
         &fixture,
         &[
             "history",
             first.id.as_str(),
             "--after",
-            &format!("{}@v2:2", first.id.as_str()),
+            &position(&first.id, &first.id, 2),
         ],
         "invalid_cursor",
     );
     assert_eq!(
-        history(
-            &fixture,
-            &first.id,
-            &["--part", second.id.as_str(), "--definition"]
-        )["runId"],
-        second.id.as_str()
-    );
-    assert_eq!(
-        history(&fixture, &first.id, &["--definition"])["currentPartId"],
-        rewind.id.as_str()
+        history(&fixture, &first.id, &["--definition"])["runId"],
+        first.id.as_str()
     );
     assert_eq!(before, tree(&fixture.root.path("state")));
+}
+
+fn position(root: &RunId, owner: &RunId, sequence: u64) -> String {
+    zeroshot_engine::native_v2_observability::run_position(
+        root,
+        owner,
+        &openengine_cluster_protocol::Cursor::new(format!("v2:{sequence}")),
+    )
+    .as_str()
+    .to_owned()
 }
 
 #[tokio::test]
@@ -498,34 +478,12 @@ async fn history_definitions_aggregate_usage_without_hiding_incomplete_predecess
         "inputTokens":300,"outputTokens":30,"cacheReadInputTokens":60,
         "cacheCreationInputTokens":15,"complete":false
     });
-    for addressed in [&first, &second] {
-        let status = fixture.json(&["status", addressed.id.as_str()]);
-        assert_eq!(status["status"]["metadata"]["tokenUsage"], expected);
-        for part in [&first, &second] {
-            let exact = history(
-                &fixture,
-                &addressed.id,
-                &["--part", part.id.as_str(), "--definition"],
-            );
-            let usage = part
-                .ledger
-                .get(&part.id)
-                .await
-                .unwrap()
-                .unwrap()
-                .snapshot
-                .token_usage;
-            assert_eq!(exact["runId"], part.id.as_str());
-            assert_eq!(
-                exact["metadata"]["tokenUsage"],
-                serde_json::to_value(usage).unwrap()
-            );
-        }
-        let definition = history(&fixture, &addressed.id, &["--definition"]);
-        assert_eq!(definition["runId"], first.id.as_str());
-        assert_eq!(definition["currentPartId"], second.id.as_str());
-        assert_eq!(definition["metadata"]["tokenUsage"], expected);
-    }
+    let status = fixture.json(&["status", first.id.as_str()]);
+    assert_eq!(status["status"]["metadata"]["tokenUsage"], expected);
+    let definition = history(&fixture, &first.id, &["--definition"]);
+    assert_eq!(definition["runId"], first.id.as_str());
+    assert_eq!(definition["metadata"]["tokenUsage"], expected);
+    failure(&fixture, &["history", second.id.as_str()], "run_not_found");
     assert_eq!(before, tree(&fixture.root.path("state")));
 }
 
@@ -552,11 +510,7 @@ async fn history_named_targets_fail_closed_without_reading_local_runs() {
             let output = fixture.command(&args).output().unwrap();
             assert!(!output.status.success());
             assert!(output.stdout.is_empty());
-            assert!(
-                String::from_utf8(output.stderr)
-                    .unwrap()
-                    .contains("private history")
-            );
+            assert!(String::from_utf8(output.stderr).unwrap().contains("local"));
         }
     }
     assert_eq!(before, tree(&fixture.root.path("state")));

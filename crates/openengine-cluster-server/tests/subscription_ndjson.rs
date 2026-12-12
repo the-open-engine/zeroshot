@@ -73,21 +73,32 @@ struct Harness {
     server: JoinHandle<std::io::Result<()>>,
 }
 
-fn spawn_server<B>(backend: B) -> Harness
+async fn spawn_server<B>(backend: B) -> Harness
 where
     B: ClusterBackend,
 {
-    let (write, read, server) = spawn_ndjson(backend);
+    let (mut write, read, server) = spawn_ndjson(backend);
+    let mut read = BufReader::new(read);
+    write_line(
+        &mut write,
+        &request_line(
+            -1,
+            "initialize",
+            json!({"protocolVersion":openengine_cluster_protocol::PROTOCOL_VERSION}),
+        ),
+    )
+    .await;
+    assert!(read_value(&mut read).await.get("error").is_none());
     Harness {
         write,
-        read: BufReader::new(read),
+        read,
         server,
     }
 }
 
-fn empty_watch_harness(capacity: usize) -> (Arc<FixtureStore>, Harness) {
+async fn empty_watch_harness(capacity: usize) -> (Arc<FixtureStore>, Harness) {
     let store = Arc::new(FixtureStore::new(RunId::new("run-1"), Vec::new(), capacity));
-    let harness = spawn_server(FixtureBackend::new(Arc::clone(&store)));
+    let harness = spawn_server(FixtureBackend::new(Arc::clone(&store))).await;
     (store, harness)
 }
 
@@ -111,7 +122,7 @@ impl RequestChannel for Harness {
 
 impl GatedHarnessSpawn for Harness {
     async fn spawn_gated(backend: GatedBackend) -> Self {
-        spawn_server(backend)
+        spawn_server(backend).await
     }
 
     async fn shut_down(self) {
@@ -121,7 +132,7 @@ impl GatedHarnessSpawn for Harness {
 
 impl SubscriptionValidationHarness for Harness {
     async fn spawn_subscription_validation(backend: SubscriptionCountingBackend) -> Self {
-        spawn_server(backend)
+        spawn_server(backend).await
     }
 }
 
@@ -202,7 +213,7 @@ async fn shut_down(harness: Harness) {
 
 #[tokio::test]
 async fn unary_and_subscription_share_connection() {
-    let (store, mut harness) = empty_watch_harness(8);
+    let (store, mut harness) = empty_watch_harness(8).await;
 
     let subscription_id = open_watch(&mut harness, 1).await;
 
@@ -235,7 +246,7 @@ async fn unary_and_subscription_share_connection() {
 
 #[tokio::test]
 async fn oversized_and_malformed_frames_are_deterministic() {
-    let (_store, mut harness) = empty_watch_harness(8);
+    let (_store, mut harness) = empty_watch_harness(8).await;
 
     let oversized = "a".repeat(OVERSIZED_LINE_BYTES);
     harness
@@ -296,7 +307,7 @@ async fn malformed_frame_remains_subject_to_task_slot_saturation() {
 #[tokio::test]
 async fn duplicate_subscription_cancel_keys_are_malformed_and_cancel_nothing() {
     let store = Arc::new(FixtureStore::new(RunId::new("run-1"), Vec::new(), 8));
-    let mut harness = spawn_server(FixtureBackend::new(Arc::clone(&store)));
+    let mut harness = spawn_server(FixtureBackend::new(Arc::clone(&store))).await;
     {
         let mut channel = NdjsonDuplicateCancellation {
             harness: &mut harness,
@@ -415,7 +426,7 @@ async fn assert_cancel_stops_only_selected_subscription(
 #[tokio::test]
 async fn cancel_releases_only_the_selected_subscription() {
     let store = Arc::new(FixtureStore::new(RunId::new("run-1"), Vec::new(), 8));
-    let mut harness = spawn_server(FixtureBackend::new(Arc::clone(&store)));
+    let mut harness = spawn_server(FixtureBackend::new(Arc::clone(&store))).await;
 
     let sub_a = open_watch(&mut harness, 1).await;
 
@@ -431,7 +442,7 @@ async fn cancel_releases_only_the_selected_subscription() {
 #[tokio::test]
 async fn slow_consumer_closes_with_the_last_delivered_cursor() {
     const FIXTURE_QUEUE_CAPACITY: usize = 2;
-    let (store, mut harness) = empty_watch_harness(FIXTURE_QUEUE_CAPACITY);
+    let (store, mut harness) = empty_watch_harness(FIXTURE_QUEUE_CAPACITY).await;
 
     let subscription_id = open_watch(&mut harness, 1).await;
 
@@ -466,7 +477,7 @@ async fn slow_consumer_closes_with_the_last_delivered_cursor() {
 
 #[tokio::test]
 async fn eof_terminates_deterministically() {
-    let (_store, harness) = empty_watch_harness(8);
+    let (_store, harness) = empty_watch_harness(8).await;
     shut_down(harness).await;
 }
 

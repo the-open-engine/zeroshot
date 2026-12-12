@@ -39,6 +39,8 @@ async fn seed_request(ledger: &FakeRunLedger, event: usize) -> RunId {
         .await
         .assert_value();
     let reference = ExecutionRef {
+        origin_run_id: None,
+        public_run_id: None,
         run_id: run_id.clone(),
         node: node.clone(),
         node_instance: NodeInstanceId::new(1).assert_value(),
@@ -101,6 +103,17 @@ fn resolution_events(snapshot: &RunSnapshot, run_id: &RunId, output: &Value) -> 
         panic!("request fixture required");
     };
     let resolution = RequestResolution::Answer {
+        accepted: Some(Box::new(
+            openengine_cluster_protocol::AcceptedRequestAnswer {
+                answer: openengine_cluster_protocol::RequestAnswer {
+                    signals: serde_json::from_value(json!({"decision":"approved"})).assert_value(),
+                    output: output.clone(),
+                },
+                answered_by: openengine_cluster_protocol::AnsweredBy::local(),
+                answered_at: UnixTimestampMillis::new(1999).assert_value(),
+                subject: None,
+            },
+        )),
         request_id: None,
         answer_vector_id: None,
         answer: openengine_cluster_protocol::RequestAnswer {

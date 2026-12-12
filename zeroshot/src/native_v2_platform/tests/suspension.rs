@@ -22,6 +22,12 @@ mod request_bounds;
 #[path = "suspension/request_artifacts.rs"]
 mod request_artifacts;
 
+#[path = "suspension/v5.rs"]
+mod v5;
+
+#[path = "suspension/public_controls.rs"]
+mod public_controls;
+
 #[path = "suspension/branches.rs"]
 mod branches;
 
@@ -307,6 +313,9 @@ fn wait_request() -> RunSubmitParams {
 
 pub(super) fn resume_params(run: &RunId) -> RunResumeParams {
     RunResumeParams {
+        if_revision: None,
+        public_answer: None,
+        answer_actor: None,
         discard_workspace_changes: None,
         runtime: None,
         part_id: run.clone(),
@@ -504,7 +513,8 @@ async fn pending_continuation_reserves_source_against_duplicate_resume_and_force
     let mut second = resume_params(&source);
     second.successor_run_id = RunId::new("competing-successor");
     let error = controller.resume(second).await.unwrap_err();
-    assert!(error.to_string().contains(first.run_id.as_str()), "{error}");
+    assert!(error.to_string().contains("Run state changed"), "{error}");
+    assert!(!error.to_string().contains(first.current_part_id.as_str()));
     assert_eq!(ledger.list().await.assert_value().len(), 2);
     let forced = controller
         .force(RunForceParams::new(source.clone()))
@@ -656,7 +666,8 @@ async fn suspension_restart_due_guard_and_continuation_preserve_state_and_vector
         openengine_cluster_protocol::RunVectorSummaryContent::Continuation { .. }
     ));
     let error = controller.resume(params).await.unwrap_err();
-    assert!(error.to_string().contains("wait-successor"));
+    assert!(error.to_string().contains("Run state changed"));
+    assert!(!error.to_string().contains("wait-successor"));
     assert!(matches!(
         controller
             .force(RunForceParams::new(receipt.run_id))

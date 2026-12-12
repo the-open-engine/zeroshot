@@ -1,6 +1,9 @@
 //! Unit-level `AgentAttachStore`/`AgentAttachEventStream` contract tests against a minimal
 //! fixture store, independent of the testkit's `InMemoryAdmissionStore`.
 
+#[path = "support/initialize.rs"]
+mod initialized;
+
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -54,13 +57,15 @@ fn sample_output_event(text: &str) -> AgentAttachEvent {
 }
 
 async fn rejected_attach(store: Arc<AgentAttachFixtureStore>) -> BackendError {
-    Dispatcher::new(
+    let dispatcher = Dispatcher::new(
         AgentAttachFixtureBackend::new(store),
         ConnectionContext::default(),
-    )
-    .agent_attach(agent_attach_params())
-    .await
-    .assert_error()
+    );
+    initialized::initialize(&dispatcher).await;
+    dispatcher
+        .agent_attach(agent_attach_params())
+        .await
+        .assert_error()
 }
 
 async fn active_store() -> (Arc<AgentAttachFixtureStore>, ExecutionRef) {
@@ -72,7 +77,7 @@ async fn active_store() -> (Arc<AgentAttachFixtureStore>, ExecutionRef) {
 
 #[tokio::test]
 async fn default_agent_attach_is_unsupported_unless_backend_overrides_it() {
-    let dispatcher = bare_watch_dispatcher(AMPLE_CAPACITY);
+    let dispatcher = bare_watch_dispatcher(AMPLE_CAPACITY).await;
     let error = dispatcher
         .agent_attach(agent_attach_params())
         .await
@@ -118,6 +123,7 @@ async fn agent_attach_streams_only_future_events_no_replay() {
         AgentAttachFixtureBackend::new(Arc::clone(&store)),
         ConnectionContext::default(),
     );
+    initialized::initialize(&dispatcher).await;
 
     // Published before the subscription is established: `agent_attach` has no retained history,
     // so this must never be observed.
@@ -268,6 +274,7 @@ async fn subscription_cancel_is_sole_post_establishment_operation() {
     let (mut write, read, server) =
         spawn_ndjson(AgentAttachFixtureBackend::new(Arc::clone(&store)));
     let mut read = BufReader::new(read);
+    ndjson_test_support::initialize(&mut write, &mut read).await;
 
     write_line(
         &mut write,

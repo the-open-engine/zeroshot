@@ -722,8 +722,15 @@ async fn open_live_ui_run(
     assert_eq!(detail["title"], "ACP turn");
     assert_eq!(detail["graph"]["root"]["name"], "root");
 
-    let mut events = client
+    let obsolete = client
         .get(format!("{origin}/ui/api/runs/{run_id}/events?after=v2%3A0"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(obsolete.status(), reqwest::StatusCode::BAD_REQUEST);
+
+    let mut events = client
+        .get(format!("{origin}/ui/api/runs/{run_id}/events"))
         .send()
         .await
         .unwrap()

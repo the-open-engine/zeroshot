@@ -70,6 +70,7 @@ struct LedgerConnection {
     connection: Connection,
     path: Option<PathBuf>,
     _snapshot: Option<tempfile::TempDir>,
+    _directory: Option<std::fs::File>,
 }
 
 #[derive(Clone)]
@@ -110,6 +111,15 @@ impl SqliteRunLedger {
         })
     }
 
+    /// Retain the validated directory through clones and cancelled blocking reads.
+    pub(crate) fn with_directory_guard(mut self, directory: std::fs::File) -> Self {
+        Arc::get_mut(&mut self.connection)
+            .expect("newly opened ledger has one owner")
+            .get_mut()
+            ._directory = Some(directory);
+        self
+    }
+
     pub fn open_in_memory() -> Result<Self, RunLedgerError> {
         let connection = Connection::open_in_memory().map_err(sqlite_error)?;
         Self::from_connection(connection, None)
@@ -133,6 +143,7 @@ impl SqliteRunLedger {
                 connection,
                 path,
                 _snapshot: None,
+                _directory: None,
             })),
             clock: system_clock(),
             recorded_at: true,

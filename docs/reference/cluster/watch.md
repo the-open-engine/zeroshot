@@ -75,6 +75,13 @@ redelivered boundary event. Cancelling a subscription (dropping the client's wat
 `subscription/cancel`) only removes that subscription's live-delivery registration; it never
 mutates admission or lifecycle cluster state.
 
+Native run watch/log subscriptions also close with `HISTORY_RESET` after a rewind changes the
+observed history. Consumers must discard derived state and reload that run without the old
+cursor. `lastDeliveredCursor`, when present, describes prior delivery and may now be discarded;
+it is not a retry instruction. A fresh subscription accepts retained positions and refuses
+discarded ones. `SOURCE_UNAVAILABLE` instead means remaining history could not be read, so the
+stream is incomplete. Neither close is a successful end or a slow-consumer reconnect.
+
 ## Snapshot-tail handoff
 
 Subscription establishment is atomic: resolve the requested run (explicit `runId`, or the current

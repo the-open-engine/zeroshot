@@ -290,13 +290,25 @@ pub struct RunSubmitParams {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunSubmitResult {
     pub run_id: RunId,
-    /// Physical identity of the current part of the run.
+    /// Host-only execution routing; never part of the public run contract.
+    #[doc(hidden)]
+    #[serde(skip, default = "crate::private_run_id")]
+    #[schemars(skip)]
     pub current_part_id: RunId,
 }
 
 #[derive(Clone, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunResumeParams {
+    /// Optional observed run position. A changed run refuses recovery before admission.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub if_revision: Option<crate::Cursor>,
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub public_answer: Option<super::RequestAnswer>,
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub answer_actor: Option<super::VerifiedAnswerActor>,
     /// Keep the exact current workspace unless explicitly true. Sent only with the
     /// openengine.workspace-preservation/v1 discovery capability.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -305,17 +317,28 @@ pub struct RunResumeParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime: Option<super::RunResumeRuntime>,
     pub run_id: RunId,
-    /// Part observed by the caller. This must still be the current part when resume claims it.
+    /// Host-only execution routing; never part of the public run contract.
+    #[doc(hidden)]
+    #[serde(skip, default = "crate::private_run_id")]
+    #[schemars(skip)]
     pub part_id: RunId,
-    #[serde(rename = "successorPartId")]
+    /// Host-only execution routing; never part of the public run contract.
+    #[doc(hidden)]
+    #[serde(skip, default = "crate::private_run_id")]
+    #[schemars(skip)]
     pub successor_run_id: RunId,
-    /// Omission continues a suspension or restarts the graph, keeping current files.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Omission continues a suspension or selects the newest eligible surviving entry checkpoint
+    /// of a failed run, keeping current files. Without an eligible checkpoint, select restart explicitly.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_resume_selection"
+    )]
     pub from: Option<super::RunResumeFrom>,
-    /// Identity reserved by the controlling host for a same-part answer record.
+    /// Identity reserved by the controlling host for an accepted live answer record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer_vector_id: Option<crate::VectorId>,
-    /// Fresh static connection values for the successor attempt.
+    /// Fresh static connection values for the resumed run.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub connections: RunConnectionValues,
     /// Run-scoped callback used to resolve fresh dynamic connection values.
@@ -327,17 +350,58 @@ pub struct RunResumeParams {
     /// Fresh generic Git authority, excluded from immutable source and submission identity.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub git_credentials: Option<super::GitTransportCredentials>,
-    /// Author and committer of every commit the successor's delivery creates. Omission keeps the
+    /// Author and committer of every commit the resumed run's delivery creates. Omission keeps the
     /// target's default delivery identity.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commit_identity: Option<crate::CommitIdentity>,
-    /// Person credited by a `Co-authored-by` trailer on every commit carrying the successor's
+    /// Person credited by a `Co-authored-by` trailer on every commit carrying the resumed run's
     /// changes. Author and committer stay as `commitIdentity` selects.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commit_co_author: Option<crate::CommitIdentity>,
 }
 
+fn deserialize_resume_selection<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<super::RunResumeFrom>, D::Error> {
+    let selected = Option::<super::RunResumeFrom>::deserialize(deserializer)?;
+    if matches!(
+        &selected,
+        Some(
+            super::RunResumeFrom::Answer {
+                request_id: None,
+                ..
+            } | super::RunResumeFrom::Expiry { request_id: None }
+        )
+    ) {
+        return Err(serde::de::Error::custom(
+            "answer and expiry require requestId",
+        ));
+    }
+    Ok(selected)
+}
+
 impl RunResumeParams {
+    /// Address the original submission. The authority selects and locks its current execution.
+    pub fn new(run_id: RunId) -> Self {
+        Self {
+            run_id,
+            part_id: crate::private_run_id(),
+            successor_run_id: crate::private_run_id(),
+            if_revision: None,
+            public_answer: None,
+            answer_actor: None,
+            discard_workspace_changes: None,
+            runtime: None,
+            from: None,
+            answer_vector_id: None,
+            connections: BTreeMap::new(),
+            connection_resolver: None,
+            github_token: None,
+            git_credentials: None,
+            commit_identity: None,
+            commit_co_author: None,
+        }
+    }
     /// An addressed answer targeting the same part must never allocate a successor.
     pub fn is_live_answer(&self) -> bool {
         self.successor_run_id == self.part_id
@@ -367,8 +431,6 @@ impl std::fmt::Debug for RunResumeParams {
             .debug_struct("RunResumeParams")
             .field("runtime", &self.runtime)
             .field("run_id", &self.run_id)
-            .field("part_id", &self.part_id)
-            .field("successor_run_id", &self.successor_run_id)
             .field("from", &self.from)
             .field("connections", &self.connections.keys().collect::<Vec<_>>())
             .field("connection_resolver", &self.connection_resolver)
@@ -387,9 +449,15 @@ impl std::fmt::Debug for RunResumeParams {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunResumeResult {
     pub run_id: RunId,
-    /// Physical identity of the current part of the run.
+    /// Host-only execution routing; never part of the public run contract.
+    #[doc(hidden)]
+    #[serde(skip, default = "crate::private_run_id")]
+    #[schemars(skip)]
     pub current_part_id: RunId,
-    #[serde(rename = "resumedFromPartId")]
+    /// Host-only execution routing; never part of the public run contract.
+    #[doc(hidden)]
+    #[serde(skip, default = "crate::private_run_id")]
+    #[schemars(skip)]
     pub resumed_from: RunId,
 }
 
@@ -397,8 +465,10 @@ pub struct RunResumeResult {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunDiscardWorkspaceParams {
     pub run_id: RunId,
-    /// When supplied, the observed part must still be current.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Host-only execution routing; never part of the public run contract.
+    #[doc(hidden)]
+    #[serde(skip)]
+    #[schemars(skip)]
     pub part_id: Option<RunId>,
 }
 
@@ -406,7 +476,10 @@ pub struct RunDiscardWorkspaceParams {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunDiscardWorkspaceResult {
     pub run_id: RunId,
-    /// Part that owns this record.
+    /// Host-only execution routing; never part of the public run contract.
+    #[doc(hidden)]
+    #[serde(skip, default = "crate::private_run_id")]
+    #[schemars(skip)]
     pub part_id: RunId,
     pub discarded: bool,
 }

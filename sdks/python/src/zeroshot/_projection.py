@@ -8,6 +8,7 @@ from typing import Literal, TypeAlias, TypedDict, cast
 from .errors import ProtocolError
 from .runs import (
     ActiveExecution,
+    AnsweredBy,
     ControllerObservation,
     ExhaustedLoop,
     FailureContext,
@@ -34,6 +35,22 @@ _Level: TypeAlias = Literal["debug", "info", "error"]
 _MAX_JAVASCRIPT_SAFE_INTEGER = 9_007_199_254_740_991
 
 
+def _run_mapping(value: object, label: str) -> Mapping[str, object]:
+    root = _mapping(value, label)
+    if {
+        "partId",
+        "currentPartId",
+        "successorPartId",
+        "resumedFromPartId",
+        "parts",
+        "ledgerRanges",
+    }.intersection(root):
+        raise ProtocolError(
+            "Zeroshot emitted an incompatible v4 run response; upgrade the executable"
+        )
+    return root
+
+
 def _named_target(value: object) -> NamedTarget:
     root = _mapping(value, "named target")
     return NamedTarget(
@@ -47,9 +64,8 @@ def _named_target(value: object) -> NamedTarget:
 
 
 def _status(value: object, *, watch: bool = False) -> RunStatus:
-    root = _mapping(value, "run status")
+    root = _run_mapping(value, "run status")
     run_id = _string(root, "runId", "run status")
-    part_id = _string(root, "partId", "run status")
     native_status = _mapping(root.get("status"), "run status.status")
     phase = cast(
         _Phase,
@@ -77,21 +93,17 @@ def _status(value: object, *, watch: bool = False) -> RunStatus:
     if phase in {"running", "stopping"} and native_status.get("graphResult") is not None:
         graph_result = _terminal_result(
             run_id,
-            part_id,
             native_status["graphResult"],
             None,
         )
     if phase == "finished":
         result = _terminal_result(
             run_id,
-            part_id,
             native_status.get("terminalResult"),
             native_status.get("metadata"),
         )
     return RunStatus(
         run_id=run_id,
-        part_id=part_id,
-        current_part_id=None if watch else _string(root, "currentPartId", "run status"),
         title=_string(root, "title", "run status"),
         source=_source(root.get("source")),
         workspace=cast(JsonValue, root.get("workspace")),
@@ -110,13 +122,9 @@ def _status(value: object, *, watch: bool = False) -> RunStatus:
 
 
 def _summary(status: RunStatus) -> RunSummary:
-    if status.current_part_id is None:
-        raise ProtocolError("Zeroshot omitted currentPartId from run inventory")
     failure = status.result.failure if status.result is not None else None
     return RunSummary(
         run_id=status.run_id,
-        part_id=status.part_id,
-        current_part_id=status.current_part_id,
         title=status.title,
         source=status.source,
         size=status.size,
@@ -149,14 +157,13 @@ def _controller(value: object) -> ControllerObservation | None:
 
 
 def _log_event(value: object) -> LogEvent:
-    root = _mapping(value, "log event")
+    root = _run_mapping(value, "log event")
     record = _mapping(root.get("record"), "log event.record")
     execution = root.get("execution")
     if execution is not None and not isinstance(execution, str):
         raise ProtocolError("Zeroshot emitted a non-string log execution selector")
     return LogEvent(
         run_id=_string(root, "runId", "log event"),
-        part_id=_string(root, "partId", "log event"),
         cursor=_string(root, "cursor", "log event"),
         timestamp=_positive_javascript_safe_integer(root, "timestamp", "log event"),
         execution=execution,
@@ -204,9 +211,7 @@ def _remote(value: object) -> ResolvedGitRemote | None:
     )
 
 
-def _terminal_result(
-    run_id: str, part_id: str, value: object, metadata: object = None
-) -> RunResult:
+def _terminal_result(run_id: str, value: object, metadata: object = None) -> RunResult:
     receipt = None
     artifacts: dict[str, JsonValue] = {}
     if metadata is not None:
@@ -226,7 +231,6 @@ def _terminal_result(
             raise ProtocolError("Zeroshot omitted terminal success output")
         return RunResult(
             run_id=run_id,
-            part_id=part_id,
             succeeded=True,
             delivery_receipt=receipt,
             output=cast(JsonValue, terminal["output"]),
@@ -234,7 +238,6 @@ def _terminal_result(
         )
     return RunResult(
         run_id=run_id,
-        part_id=part_id,
         succeeded=False,
         delivery_receipt=receipt,
         failure=_string(terminal, "reason", "run status.status.terminalResult"),
@@ -498,11 +501,10 @@ def _suspension(value: Mapping[str, object], phase: str) -> _SuspensionFields:
 
 
 def _vector(value: object) -> RunVector:
-    entry = _mapping(value, "vector")
+    entry = _run_mapping(value, "vector")
     return RunVector(
         id=_string(entry, "id", "vector"),
         run_id=_string(entry, "runId", "vector"),
-        part_id=_string(entry, "partId", "vector"),
         created_at=_positive_javascript_safe_integer(entry, "createdAt", "vector"),
         kind=_string(entry, "kind", "vector"),
         content=cast(JsonValue, dict(entry)),
@@ -510,10 +512,9 @@ def _vector(value: object) -> RunVector:
 
 
 def _vectors(value: object) -> RunVectorsPage:
-    page = _mapping(value, "vector page")
+    page = _run_mapping(value, "vector page")
     return RunVectorsPage(
         run_id=_string(page, "runId", "vector page"),
-        part_id=_string(page, "partId", "vector page"),
         vectors=tuple(_vector(item) for item in _mapping_list(page.get("vectors"), "vectors")),
         next_after=_nullable_string(
             {"nextAfter": page.get("nextAfter")}, "nextAfter", "vector page"
@@ -585,11 +586,8 @@ def _inbox(value: object) -> InboxPage:
     return InboxPage(
         requests=tuple(
             InboxEntry(
-                request_id=(
-                    _nullable_string(entry, "requestId", "inbox") if "requestId" in entry else None
-                ),
+                request_id=_string(entry, "requestId", "inbox"),
                 run_id=_string(entry, "runId", "inbox"),
-                part_id=_string(entry, "partId", "inbox"),
                 node=_string(entry, "node", "inbox"),
                 created_at=_positive_javascript_safe_integer(entry, "createdAt", "inbox"),
                 expires_at=_positive_javascript_safe_integer(entry, "expiresAt", "inbox"),
@@ -605,10 +603,31 @@ def _inbox(value: object) -> InboxPage:
 
 
 def _inbox_request(value: object) -> InboxRequest:
-    request = _mapping(value, "inbox request")
+    request = _run_mapping(value, "inbox request")
+    answered = request.get("state") == "answered"
+    unavailable = request.get("answerUnavailable", False)
+    if not isinstance(unavailable, bool):
+        raise ProtocolError("Zeroshot returned invalid answer availability")
+    if answered and (("answer" not in request) != unavailable or "answeredBy" not in request):
+        raise ProtocolError("Zeroshot omitted the accepted answer receipt")
+    if not answered and (
+        unavailable or any(key in request for key in ("answer", "answeredBy", "answeredAt"))
+    ):
+        raise ProtocolError("Zeroshot attributed an unanswered question")
+    actor = _answered_by(request.get("answeredBy"))
+    if unavailable and (actor is None or actor.kind != "unknown"):
+        raise ProtocolError("Zeroshot returned invalid legacy answer availability")
+    if answered and not unavailable:
+        answer = _mapping(request.get("answer"), "accepted answer receipt")
+        if set(answer) != {"signals", "output"} or actor is None:
+            raise ProtocolError("Zeroshot omitted the accepted answer receipt")
+        signals = _mapping(answer["signals"], "accepted answer receipt signals")
+        if any(not isinstance(label, str) for label in signals.values()):
+            raise ProtocolError("Zeroshot returned invalid accepted answer receipt signals")
+        if actor.kind != "unknown" and request.get("answeredAt") is None:
+            raise ProtocolError("Zeroshot omitted the accepted answer receipt time")
     return InboxRequest(
         run_id=_string(request, "runId", "inbox request"),
-        part_id=_string(request, "partId", "inbox request"),
         node=_string(request, "node", "inbox request"),
         created_at=_positive_javascript_safe_integer(request, "createdAt", "inbox request"),
         request=_human_request(request.get("request")),
@@ -618,9 +637,10 @@ def _inbox_request(value: object) -> InboxRequest:
                 request, "state", {"pending", "answered", "expired", "stopped"}, "inbox request"
             ),
         ),
-        successor_part_id=_nullable_string(
-            {"successorPartId": request.get("successorPartId")}, "successorPartId", "inbox request"
-        ),
+        answer=cast(JsonValue | None, request.get("answer")),
+        answer_unavailable=unavailable,
+        answered_by=actor,
+        answered_at=_optional_timestamp(request, "answeredAt", "inbox request"),
     )
 
 
@@ -653,4 +673,17 @@ def _steer(value: object) -> RunSteer:
         network=None
         if entry.get("network") is None
         else cast(dict[str, JsonValue], dict(_mapping(entry["network"], "steer.network"))),
+    )
+
+
+def _answered_by(value: object) -> AnsweredBy | None:
+    if value is None:
+        return None
+    actor = _mapping(value, "answerer")
+    return AnsweredBy(
+        kind=cast(
+            Literal["person", "service", "unknown"],
+            _enum_string(actor, "kind", {"person", "service", "unknown"}, "answerer"),
+        ),
+        display_name=_string(actor, "displayName", "answerer"),
     )

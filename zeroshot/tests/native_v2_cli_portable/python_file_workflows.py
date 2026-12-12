@@ -127,7 +127,7 @@ async def assert_cleaned_publication_unavailable(client, publication):
     try:
         await download(client, publication, root / "cleaned")
     except TargetError as error:
-        assert "not found" in str(error), error
+        assert "publication unavailable" in str(error), error
     else:
         raise AssertionError("cleaned publication remained downloadable")
 
@@ -183,7 +183,7 @@ async def local(managed):
             await client.upload_file(source, "examples/source")
         reply = await client.stage_file(answer)
         answer.write_text("changed after staging")
-        continued = await run.answer({"signals": {}, "output": {"reply": reply}})
+        continued = await run.answer({"signals": {}, "output": {"reply": reply}}, request_id=request.request.id)
         result = await continued.wait(wait_timeout=90)
         result.raise_for_failure()
         assert result.output is None
@@ -192,7 +192,7 @@ async def local(managed):
         native_status = cli("status", run.id, state=state)
         assert native_status["status"]["metadata"]["artifacts"] == result.artifacts
         if managed:
-            assert publication["address"]["scope"]["runId"] == result.part_id != run.id
+            assert publication["address"]["scope"]["runId"] == result.run_id == run.id
             assert not Path(final_status.workspace["localDirectory"]).exists()
             assert not work.joinpath("report").exists()
             destination = root / "final"
@@ -201,8 +201,8 @@ async def local(managed):
             old = root / "request-after"
             await download(client, attachment, old)
             assert old.joinpath("draft.txt").read_text() == "before"
-            assert (await client.list_files(run_id=result.part_id)) == cli(
-                "file", "list", "--run", result.part_id, state=state
+            assert (await client.list_files(run_id=result.run_id)) == cli(
+                "file", "list", "--run", result.run_id, state=state
             )
             cleanup = await client.cleanup(all=True)
             assert cleanup["publications"] == 2, cleanup
@@ -218,7 +218,7 @@ async def local(managed):
                 Path(attachment["root"], attachment["path"], "draft.txt").read_text()
                 == "live edit"
             )
-            assert (await client.list_files(run_id=result.part_id))["paths"] == []
+            assert (await client.list_files(run_id=result.run_id))["paths"] == []
             assert (await client.cleanup(all=True))["publications"] == 0
             assert work.joinpath("report/draft.txt").read_text() == "live edit"
 

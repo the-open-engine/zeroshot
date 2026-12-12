@@ -217,7 +217,7 @@ fn imported_bytes_nodes_and_depth_remain_bounded() {
     );
     let mut leaf = definition(done("done"));
     let binding: NodeRuntimeBinding = serde_json::from_value(json!({"kind":"agent","model":"model","harnessConfig":{"options":{"blob":"x".repeat(60_000)}}})).assert_value();
-    for index in 0..=(openengine_cluster_protocol::MAX_REQUEST_RESPONSE_BYTES / 60_000) {
+    for index in 0..=(openengine_cluster_protocol::MAX_REQUEST_DECLARATION_BYTES / 60_000) {
         leaf.1.nodes_mut().insert(
             NodeName::new(format!("worker{index}")).assert_value(),
             binding.clone(),
@@ -231,7 +231,8 @@ fn imported_bytes_nodes_and_depth_remain_bounded() {
             .contains("request size limit")
     );
     let half = &mut catalog.values_mut().next().assert_value().1;
-    while half.nodes().len() > openengine_cluster_protocol::MAX_REQUEST_RESPONSE_BYTES / 120_000 + 1
+    while half.nodes().len()
+        > openengine_cluster_protocol::MAX_REQUEST_DECLARATION_BYTES / 120_000 + 1
     {
         half.nodes_mut().pop_last();
     }

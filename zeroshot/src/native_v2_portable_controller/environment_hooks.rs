@@ -122,9 +122,16 @@ impl EnvironmentHooks {
                 .environment
                 .insert("ZEROSHOT_INPUTS".into(), location.clone());
         }
-        shell
-            .environment
-            .insert("ZEROSHOT_RUN_ID".into(), request.run_id.as_str().into());
+        shell.environment.insert(
+            "ZEROSHOT_RUN_ID".into(),
+            request
+                .admitted
+                .public_run_id
+                .as_ref()
+                .unwrap_or(request.run_id)
+                .as_str()
+                .into(),
+        );
         let attempt = HookAttempt {
             shell,
             definition: definition.clone(),

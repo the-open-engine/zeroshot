@@ -381,231 +381,119 @@ test('loading another bounded batch detects a rewind in detail before using its 
   }
 });
 
-test('cold open replays retained steps while the head is queued and preserves a pinned graph on arrival', async (t) => {
-  const pending = () =>
-    Response.json(
-      { code: 'history_pending', message: 'Preparing the current part' },
-      { status: 503 }
-    );
-  const metadataRequested = deferred<void>();
-  const retainedLoaded = deferred<void>();
-  const headPage = deferred<HistoryPage>();
-  const headDetail = deferred<RunDetail>();
-  const first = page(
-    root,
-    child,
-    0,
-    [
-      { kind: 'node_started', reference: ref(root, 'work', '1') },
-      { kind: 'safe_log', execution: '1', line: 'retained compiler output' },
-      suspended,
-    ],
-    0
-  );
-  const exact = {
-    ...definition(child, 'suspended'),
-    partId: root,
-    partView: true,
-    runtime: { ...doc.runtime, harness: 'pi', provider: 'anthropic' },
-  };
-  let opens = 0;
-  const reads: (string | undefined)[] = [];
-  const base = new URL('http://localhost/ui/api/');
-  const fetcher: typeof fetch = async (url) => {
-    const { pathname, searchParams } = new URL(String(url));
-    if (pathname.endsWith('/history')) {
-      assert.equal(pathname, base.pathname + 'runs/' + child + '/history');
-      const after = searchParams.get('after') ?? undefined;
-      reads.push(after);
-      if (after === undefined) return reads.length === 1 ? pending() : Response.json(first);
-      assert.equal(after, `${child}@v2:0`);
-      retainedLoaded.resolve();
-      return Response.json(await headPage.promise);
-    }
-    if (searchParams.has('partId')) {
-      assert.equal(searchParams.get('partId'), root);
-      assert.equal(pathname, base.pathname + 'runs/' + child);
-      return Response.json(exact);
-    }
-    if (pathname === base.pathname + 'runs/' + child) {
-      return pending();
-    }
-    assert.equal(pathname, base.pathname + 'runs/' + root);
-    if (++opens === 1) return pending();
-    metadataRequested.resolve();
-    return Response.json(await headDetail.promise);
-  };
-  const source = createRunHistorySource(createApiClient(base, fetcher), base, fetcher);
-  source.retryDelay = (cause) =>
-    cause instanceof ApiError && cause.code === 'history_pending' ? 1 : undefined;
-  const { container, close } = await renderViewer(t, source, child);
-  try {
-    await act(async () => retainedLoaded.promise);
-    assert.match(renderedText(container), /retained compiler output/);
-    assert.deepEqual(reads, [undefined, undefined, `${child}@v2:0`]);
-    await showGraph(container);
-    await clickButton(container, 'Previous event');
-    await clickButton(container, 'Show details');
-    const position = () =>
-      container.querySelector<HTMLInputElement>('[aria-label="History position"]')!.value;
-    const pinned = position();
-    assert.match(renderedText(container), /pi \/ anthropic/);
-    await act(async () =>
-      headPage.resolve({
-        ...page(child, child, 0, [continuation, terminal], 2),
-        finished: true,
-        observation: { state: 'complete' },
-      })
-    );
-    await metadataRequested.promise;
-    await act(async () => headDetail.resolve(definition(child, 'finished')));
-    await flushEffects();
-    assert.equal(position(), pinned);
-    assert.match(renderedText(container), /pi \/ anthropic/);
-    await clickButton(container, 'Go to latest');
-    assert.match(renderedText(container), /codex \/ openai/);
-  } finally {
-    await close();
-  }
-});
-
-for (const [version, retainedPart, lower] of [
-  ['v2', root, 2],
-  ['v2', child, 0],
-  ['v1', root, 2],
-  ['v1', child, 0],
-] as const) {
-  test(
-    `queued ${version} retained history with ${retainedPart === root ? 'a nonzero boundary' : 'a different first part'}`,
-    { timeout: 5000 },
-    async (t) => {
-      const queued = '0199f33f-3b44-7d21-9000-000000000033';
-      const publicStart = 1_760_722_631_492;
-      const privateStart = 1_796_275_375_212;
-      const ranges = [
-        { partId: retainedPart, afterCursor: `v2:${lower}`, throughCursor: `v2:${lower + 3}` },
-      ];
-      const retained = page(
-        retainedPart,
-        queued,
-        lower,
+for (const boundary of [0, 40])
+  test(`v5 cold open retains queued history after position ${boundary} and selects definitions by position`, async (t) => {
+    const { position, v5Detail, v5Page } = await import('./v5-test-support');
+    const start = position(boundary, 'retained');
+    const firstPosition = position(boundary + 1, 'retained');
+    const queued = position(0, 'queued');
+    const initial = {
+      ...v5Detail(root),
+      graph: doc.graph,
+      definitionPosition: start,
+      cursor: firstPosition,
+      runtime: { ...doc.runtime, harness: 'pi', provider: 'anthropic' },
+      history: { initialCursor: start, cursor: firstPosition, complete: false, limitations: [] },
+    };
+    const prefix = {
+      ...v5Page(
+        root,
         [
-          { kind: 'node_started', reference: ref(retainedPart, 'work', '1') },
-          { kind: 'safe_log', execution: '1', line: 'canonical surviving transcript' },
           {
-            kind: 'node_completed',
-            completion: {
-              reference: ref(retainedPart, 'work', '1'),
-              outcome: { status: 'succeeded' },
+            cursor: firstPosition,
+            definitionPosition: start,
+            event: {
+              kind: 'node_started' as const,
+              reference: ref(root, 'work', `nv2-${'a'.repeat(64)}`),
+            },
+          },
+          {
+            cursor: position(boundary + 2, 'retained'),
+            definitionPosition: start,
+            event: {
+              kind: 'safe_log' as const,
+              execution: `nv2-${'a'.repeat(64)}`,
+              line: 'retained compiler output',
             },
           },
         ],
-        0
-      );
-      if (version === 'v2') Object.assign(retained, { historyRevision: 3, ledgerRanges: ranges });
-      const exact = {
-        ...definition(queued, 'suspended'),
-        createdAt: retainedPart === root ? publicStart : privateStart,
-        partId: retainedPart,
-        partView: true,
-        parts: [retainedPart, queued],
-      };
-      const progress = deferred<'retained' | 'retried'>();
-      const metadataRequested = deferred<void>();
-      const heldDetail = deferred<RunDetail>();
-      const heldPage = deferred<HistoryPage>();
-      const exactReads: string[] = [];
-      let detailReads = 0;
-      const base = new URL('http://localhost/ui/api/');
-      const fetcher: typeof fetch = async (url) => {
-        const { pathname, searchParams } = new URL(String(url));
-        assert.equal(pathname.replace(/\/history$/, ''), base.pathname + 'runs/' + root);
-        if (pathname.endsWith('/history')) {
-          const after = searchParams.get('after');
-          if (after === null) return Response.json(retained);
-          assert.equal(after, `${queued}@v2:0`);
-          progress.resolve('retained');
-          return Response.json(await heldPage.promise);
-        }
-        if (searchParams.has('partId')) {
-          exactReads.push(searchParams.get('partId')!);
-          return Response.json(exact);
-        }
-        if (++detailReads === 1) return Response.json({ code: 'history_pending' }, { status: 503 });
-        progress.resolve('retried');
-        metadataRequested.resolve();
-        return Response.json(await heldDetail.promise);
-      };
-      const source = createRunHistorySource(createApiClient(base, fetcher), base, fetcher);
-      source.watch = undefined;
-      source.retryDelay = (cause) =>
-        cause instanceof ApiError && cause.code === 'history_pending' ? 1 : undefined;
-      const { container, close } = await renderViewer(t, source);
-      const url = window.location.href;
-      try {
-        let observed: string | undefined;
-        await act(async () => {
-          observed = await progress.promise;
-        });
-        assert.equal(observed, version === 'v2' ? 'retained' : 'retried');
-        assert.deepEqual(exactReads, version === 'v2' ? [retainedPart] : []);
-        assert.equal(
-          container.querySelectorAll('[data-invocation]').length,
-          version === 'v2' ? 1 : 0
-        );
-        if (version === 'v2') {
-          assert.match(renderedText(container), /canonical surviving transcript/);
-          await showGraph(container);
-          assert.ok(
-            container.querySelector('[aria-label="Work"]')?.classList.contains('state-succeeded')
-          );
-          await clickButton(container, 'Show details');
-          const started = () =>
-            [...container.querySelectorAll('dt')].find((label) => label.textContent === 'Started')
-              ?.nextElementSibling?.textContent;
-          assert.equal(started(), undefined, 'private detail cannot establish the public start');
-          await act(async () =>
-            heldPage.resolve({
-              ...page(queued, queued, 0, [], 0),
-              historyRevision: 3,
-              ledgerRanges: ranges,
-            })
-          );
-          await metadataRequested.promise;
-          await act(async () =>
-            heldDetail.resolve({
-              ...exact,
-              partId: queued,
-              partView: false,
-              createdAt: publicStart,
-              historyRevision: 3,
-              ledgerRanges: ranges,
-            })
-          );
-          await flushEffects();
-          assert.equal(
-            started(),
-            new Date(publicStart).toLocaleString(undefined, {
-              month: 'short',
-              day: 'numeric',
-              hour: '2-digit',
-              minute: '2-digit',
-            })
-          );
-          await clickButton(container, 'Close inspector');
-        } else {
-          assert.doesNotMatch(renderedText(container), /canonical surviving transcript/);
-        }
-        assert.equal(window.location.href, url);
-        assert.doesNotMatch(renderedText(container), new RegExp(`${root}|${child}|${queued}|@v2:`));
-      } finally {
-        await close();
-        heldDetail.resolve(exact);
-        heldPage.resolve(page(queued, queued, 0, [], 0));
+        start
+      ),
+      definitionPosition: start,
+      headDefinitionPosition: queued,
+      finished: false,
+      observation: { state: 'active' as const },
+    };
+    let admitted = false;
+    let observer!: HistoryObserver;
+    const reads: string[] = [];
+    const base = new URL('http://localhost/ui/api/');
+    const fetcher: typeof fetch = async (url) => {
+      const { pathname, searchParams } = new URL(String(url));
+      reads.push(pathname + '?' + searchParams);
+      assert.equal(pathname.replace(/\/history$/, ''), base.pathname + 'runs/' + root);
+      assert.equal(searchParams.has('partId'), false);
+      if (pathname.endsWith('/history')) return Response.json(prefix);
+      if (searchParams.has('at')) {
+        assert.equal(searchParams.get('at'), start);
+        return Response.json(initial);
       }
+      if (!admitted) return Response.json({ code: 'history_pending' }, { status: 503 });
+      const head = {
+        ...initial,
+        definitionPosition: queued,
+        runtime: doc.runtime,
+        cursor: position(2, 'queued'),
+      };
+      return Response.json({ ...head, history: { ...head.history, cursor: head.cursor } });
+    };
+    const source = createRunHistorySource(createApiClient(base, fetcher), base, fetcher);
+    source.retryDelay = (cause) =>
+      cause instanceof ApiError && cause.code === 'history_pending' ? 1 : undefined;
+    source.watch = (_, __, receiver) => {
+      observer = receiver;
+      return () => {};
+    };
+    const { container, close } = await renderViewer(t, source);
+    try {
+      assert.match(renderedText(container), /retained compiler output/);
+      assert.ok(reads.some((url) => url.includes('at=' + encodeURIComponent(start))));
+      await showGraph(container);
+      await clickButton(container, 'Previous event');
+      await clickButton(container, 'Show details');
+      const slider = () =>
+        container.querySelector<HTMLInputElement>('[aria-label="History position"]')!.value;
+      const pinned = slider();
+      admitted = true;
+      const handoffStart = {
+        cursor: position(1, 'queued'),
+        definitionPosition: queued,
+        event: { kind: 'run_started' as const },
+      };
+      await act(async () =>
+        observer.page({
+          ...v5Page(
+            root,
+            [
+              handoffStart,
+              { cursor: position(2, 'queued'), definitionPosition: queued, event: terminal },
+            ],
+            prefix.nextCursor
+          ),
+          definitionPosition: queued,
+          headDefinitionPosition: queued,
+        })
+      );
+      await flushEffects();
+      assert.equal(slider(), pinned);
+      assert.match(renderedText(container), /pi \/ anthropic/);
+      await clickButton(container, 'Go to latest');
+      assert.match(renderedText(container), /codex \/ openai/);
+      assert.doesNotMatch(renderedText(container), new RegExp(child));
+    } finally {
+      await close();
     }
-  );
-}
+  });
 
 test('embedded Steps follows a committed handoff without a menu and preserves the original request in replay', async (t) => {
   const request = {
@@ -653,7 +541,7 @@ test('embedded Steps follows a committed handoff without a menu and preserves th
       throw pending;
     },
     retryDelay: (error) => (error === pending ? 1 : undefined),
-    forPart: () => ({ ...source, detail: async () => exact }),
+    forDefinition: () => ({ ...source, detail: async () => exact }),
     page: async (_, after) => (after ? deferred<HistoryPage>().promise : prefix),
     watch: () => () => {},
   };
@@ -712,7 +600,7 @@ for (const pinned of [false, true])
     const subscriptions: string[] = [];
     const exactReads: string[] = [];
     const source: RunHistoryReader = {
-      forPart(part) {
+      forDefinition(part) {
         return {
           ...source,
           async detail(id) {
@@ -780,7 +668,12 @@ test('menu refresh removes provisional rows across multiple confirmed handoffs b
   const middle = '0199f33f-3b44-7d21-9000-000000000033';
   const other = '0199f33f-3b44-7d21-9000-000000000030';
   const summary = (id: string) => ({ ...definition(id, 'finished'), runId: id, terminal: null });
-  const final = { ...summary(root), currentPartId: middle, phase: 'running' };
+  const final = {
+    ...summary(root),
+    currentPartId: middle,
+    phase: 'running',
+    cursor: `${middle}@v2:1`,
+  };
   const merged = mergeRunPage([summary(root), summary(child), summary(middle), summary(other)], {
     runs: [final],
     nextCursor: root,
@@ -794,17 +687,36 @@ test('menu refresh removes provisional rows across multiple confirmed handoffs b
   );
 });
 
-test('run search finds the current part and offers exact lookup for a prior or unloaded ID', () => {
+test('run search uses the original identity and offers exact lookup for an unloaded run', () => {
   const run = { ...definition(root, 'finished'), currentPartId: child, title: 'Release review' };
   const older = '0199f33f-3b44-7d21-9000-000000000033';
-  for (const query of [root, child, 'RELEASE']) {
+  for (const query of [root, 'RELEASE']) {
     assert.deepEqual(searchRunMenu([run], query), { matches: [run], lookupId: undefined });
   }
+  assert.deepEqual(searchRunMenu([run], child), { matches: [], lookupId: child });
   assert.deepEqual(searchRunMenu([run], ' ' + older.toUpperCase() + ' '), {
     matches: [],
     lookupId: older,
   });
   assert.deepEqual(searchRunMenu([], older.slice(0, 8)), { matches: [], lookupId: undefined });
+});
+
+test('a restarted run replaces its terminal menu row when its opaque position changes', () => {
+  const finished = { ...definition(root, 'finished'), cursor: 'r5.old', historyRevision: 1 };
+  const restarted = {
+    ...finished,
+    phase: 'running',
+    terminal: null,
+    cursor: 'r5.new',
+    historyRevision: 2,
+  };
+  assert.deepEqual(mergeRunPage([finished], { runs: [restarted], nextCursor: null }), [restarted]);
+  const stale = {
+    ...restarted,
+    cursor: finished.cursor,
+    historyRevision: finished.historyRevision,
+  };
+  assert.deepEqual(mergeRunPage([finished], { runs: [stale], nextCursor: null }), [finished]);
 });
 
 test('a failed successor’s verifier link opens its own log when an earlier part reused the cursor and execution', async (t) => {
@@ -1034,7 +946,7 @@ test('one v2 viewer resolves a question in place and invalidates a cross-part re
     },
     retryDelay: () => 1,
     page: async (_, after) => (rewound ? (after === `${queued}@v2:0` ? empty : kept) : original),
-    forPart: () => ({
+    forDefinition: () => ({
       ...source,
       detail: async () => ({ ...current, partId: root, partView: true }),
     }),
@@ -1378,95 +1290,19 @@ test('a handoff metadata refresh invalidates a rewind before the stream revision
   }
 });
 
-test('a discarded execution bookmark opens only surviving history in the mounted viewer', async (t) => {
-  const head = '0199f33f-3b44-7d21-9000-000000000033';
-  const ranges = [
-    { partId: root, afterCursor: 'v2:0', throughCursor: 'v2:3' },
-    { partId: head, afterCursor: 'v2:0', throughCursor: 'v2:3' },
-  ];
-  const retained = page(
-    root,
-    head,
-    0,
-    [
-      { kind: 'node_started', reference: ref(root, 'work', '1') },
-      { kind: 'safe_log', execution: '1', line: 'surviving bookmark transcript' },
-      {
-        kind: 'node_completed',
-        completion: {
-          reference: ref(root, 'work', '1'),
-          outcome: { status: 'succeeded' },
-        },
-      },
-    ],
-    3
-  );
-  const replay = page(
-    head,
-    head,
-    0,
-    [
-      { kind: 'node_started', reference: ref(head, 'later', '1') },
-      {
-        kind: 'node_completed',
-        completion: {
-          reference: ref(head, 'later', '1'),
-          outcome: { status: 'succeeded' },
-        },
-      },
-      terminal,
-    ],
-    3
-  );
-  const resolved = {
-    ...definition(head, 'finished'),
-    parts: [root, head],
-    requestedRunId: child,
-    historyRevision: 3,
-    ledgerRanges: ranges,
-    cursor: `${head}@v2:3`,
-    terminal: { status: 'succeeded' as const, output: null },
-    history: {
-      ...doc.history,
-      initialCursor: `${root}@v2:0`,
-      cursor: `${head}@v2:3`,
-      complete: true,
-    },
-  };
-  for (const part of [retained, replay])
-    Object.assign(part, {
-      historyRevision: 3,
-      ledgerRanges: ranges,
-      complete: part === replay,
-      finished: part === replay,
-      observation: { state: 'complete' },
-    });
-  const requested: string[] = [];
+test('v5 refuses a private execution bookmark without resolving it as a run', async (t) => {
+  const reads: string[] = [];
   const base = new URL('http://localhost/ui/api/');
   const fetcher: typeof fetch = async (url) => {
-    const { pathname, searchParams } = new URL(String(url));
-    requested.push(pathname + '?' + searchParams);
-    assert.ok(!searchParams.has('partId'), 'discarded parts never become selectable replay');
-    if (!pathname.endsWith('/history')) return Response.json(resolved);
-    const after = searchParams.get('after');
-    assert.ok(after === null || after === `${root}@v2:0` || after === `${head}@v2:0`);
-    return Response.json(after === `${head}@v2:0` ? replay : retained);
+    reads.push(new URL(String(url)).pathname);
+    return Response.json({ code: 'not_found', message: 'Run not found' }, { status: 404 });
   };
   const source = createRunHistorySource(createApiClient(base, fetcher), base, fetcher);
-  source.watch = undefined;
   const { container, close } = await renderViewer(t, source, child);
   try {
-    assert.doesNotMatch(renderedText(container), /Could not open|different run|discarded/i);
-    assert.equal(container.querySelectorAll('[data-invocation]').length, 2);
-    const first = container.querySelector<HTMLButtonElement>('[data-invocation] .story-step-head')!;
-    await act(async () => first.click());
-    assert.match(renderedText(container), /surviving bookmark transcript/);
-    await showGraph(container);
-    assert.ok(
-      container.querySelector('[aria-label="Later"]')?.classList.contains('state-succeeded')
-    );
-    assert.ok(requested.some((path) => path.includes(encodeURIComponent(`${head}@v2:0`))));
-    assert.doesNotMatch(renderedText(container), new RegExp(`${root}|${child}|${head}|@v2:`));
+    assert.match(renderedText(container), /Run not found/);
+    assert.deepEqual(reads, [base.pathname + 'runs/' + child]);
+    assert.equal(container.querySelectorAll('[data-invocation]').length, 0);
   } finally {
     await close();
   }

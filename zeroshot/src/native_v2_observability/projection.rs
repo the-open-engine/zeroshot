@@ -104,6 +104,7 @@ pub(super) fn changes_public_status(event: &RunEvent) -> bool {
     !matches!(
         event,
         RunEvent::FinalArtifactsPublished { .. }
+            | RunEvent::AnswerActorRecorded { .. }
             | RunEvent::RequestPrepared { .. }
             | RunEvent::Vector { .. }
             | RunEvent::DeliveryState { .. }

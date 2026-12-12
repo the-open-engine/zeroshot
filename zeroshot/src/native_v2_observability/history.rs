@@ -13,6 +13,7 @@ pub(crate) mod control;
 #[path = "history/legacy_v1_definition.rs"]
 pub(crate) mod legacy_v1_definition;
 pub mod parts;
+pub mod public;
 pub(crate) mod status;
 pub mod timeline;
 mod wire;
@@ -87,7 +88,7 @@ impl RunHistoryService {
             "suspension":stored.snapshot.suspension.as_ref().map(super::public_suspension),"suspendRequested":stored.snapshot.suspend_requested,
             "terminal":stored.snapshot.terminal,"metadata":super::run_metadata(&stored.snapshot),"historyAvailable":true,
             "graph":graph, "runtime":stored.admitted.runtime,
-            "initialInput":stored.admitted.initial_input,"source":stored.admitted.source,
+            "initialInput":stored.admitted.original_input.as_ref().unwrap_or(&stored.admitted.initial_input),"source":stored.admitted.source,
             "observation":observation,
             "history":{
                 "initialCursor":initial_cursor(),"cursor":stored.snapshot.cursor,
@@ -207,12 +208,18 @@ async fn read_page(
     source: &RunHistoryService,
 ) -> Result<HistoryPage, HistoryError> {
     let start = cursor_sequence(&after).map_err(ledger_error)?;
-    let observation = ledger
+    let mut observation = ledger
         .snapshot_and_tail(id, Some(&after))
         .await
         .map_err(ledger_error)?;
+    for stored in &mut observation.events {
+        if let crate::v2_run_ledger::RunEvent::Vector { vector } = &mut stored.event {
+            crate::v2_run_ledger::vectors::project_public_answer(ledger, id, vector).await;
+        }
+    }
     let head = cursor_sequence(&observation.snapshot.cursor).map_err(ledger_error)?;
-    let (events, next, sequence) = project_page(observation.events, after, head)?;
+    let (events, next, sequence) =
+        project_page(observation.events, after, head, &observation.snapshot)?;
     let controls = source.control.project(ledger, id, start..sequence).await;
     let runtime = status::runtime_observation(source.status.as_ref(), &observation.snapshot).await;
     let runtime_available = runtime.is_ok();
@@ -238,6 +245,7 @@ fn project_page(
     source: Vec<crate::v2_run_ledger::StoredRunEvent>,
     after: Cursor,
     head: u64,
+    snapshot: &RunSnapshot,
 ) -> Result<(Vec<Value>, Cursor, u64), HistoryError> {
     let mut next = after;
     let mut sequence = cursor_sequence(&next).map_err(ledger_error)?;
@@ -269,6 +277,17 @@ fn project_page(
         }
         let mut value = serde_json::to_value(stored).map_err(|_| unavailable())?;
         project_event(&mut value["event"]);
+        for key in ["execution", "delivery_execution"] {
+            if let Some(id) = value["event"][key]
+                .as_str()
+                .and_then(|s| s.parse::<u64>().ok())
+                .and_then(|n| crate::native_v2_contract::ExecutionId::new(n).ok())
+                && let Some(node) = snapshot.executions.get(&id)
+                && let Ok(execution) = node.reference.public_execution()
+            {
+                value["event"][key] = json!(execution);
+            }
+        }
         events.push(value);
     }
     if events.is_empty() && sequence < head {
@@ -299,6 +318,15 @@ fn stringify_identifiers(value: &mut Value, keys: &[&str]) {
 
 fn project_event(event: &mut Value) {
     match event["kind"].as_str() {
+        Some("vector") if event["vector"]["kind"] == "continuation" => {
+            if let Some(fields) = event["vector"].as_object_mut() {
+                fields.remove("resumedFrom");
+                fields.remove("historyThrough");
+            }
+        }
+        Some("answer_actor_recorded") => {
+            *event = serde_json::json!({"kind": "private_record"});
+        }
         // Keep the cursor position, but never expose an uncommitted request or its selected paths.
         Some("branch_parked") => {
             *event = json!({

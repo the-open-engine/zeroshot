@@ -78,8 +78,15 @@ async fn request_answer_at_deadline_is_timeout_and_before_it_is_accepted_once() 
         assert!(!status.workspace_recovery.recoverable);
         assert_eq!(driver.starts.load(Ordering::SeqCst), 0);
         let mut params = resume_params(&run);
+        let RunStatus::Suspended {
+            suspension: openengine_cluster_protocol::RunSuspension::Request { ref request, .. },
+            ..
+        } = status.status
+        else {
+            panic!("request suspension")
+        };
         params.from = Some(RunResumeFrom::Answer {
-            request_id: None,
+            request_id: Some(request.id.clone()),
             signals: serde_json::from_value(json!({"decision":"approved"})).assert_value(),
             output: json!({}),
         });
@@ -114,30 +121,27 @@ async fn request_answer_at_deadline_is_timeout_and_before_it_is_accepted_once() 
             .inbox_list(InboxListParams::default())
             .await
             .assert_value();
-        assert_eq!(list.requests.len(), 1);
-        let legacy = serde_json::to_value(&list.requests[0]).assert_value();
-        assert_eq!(
-            legacy,
-            json!({"runId":run,"partId":run,"node":list.requests[0].node,
-            "createdAt":list.requests[0].created_at,"expiresAt":list.requests[0].expires_at,
-            "state":list.requests[0].state})
-        );
+        assert_eq!(list.requests.len(), usize::from(!expired));
+        if let Some(row) = list.requests.first() {
+            let value = serde_json::to_value(row).assert_value();
+            assert_eq!(
+                value,
+                json!({"runId":run,"requestId":request.id,"node":"wait",
+                "createdAt":1000,"expiresAt":request.expires_at,"state":"pending"})
+            );
+        }
         let enriched = controller
             .inbox_list(InboxListParams {
-                include_request_ids: true,
                 ..Default::default()
             })
             .await
             .assert_value();
-        assert!(enriched.requests[0].request_id.is_some());
-        assert_eq!(
-            list.requests[0].state,
-            if expired {
-                RequestState::Expired
-            } else {
-                RequestState::Pending
-            }
-        );
+        assert_eq!(enriched, list);
+        let expected_state = if expired {
+            RequestState::Expired
+        } else {
+            RequestState::Pending
+        };
         // Retained workspace ownership is published before the successor ledger is created.
         allocator
             .successors
@@ -148,7 +152,7 @@ async fn request_answer_at_deadline_is_timeout_and_before_it_is_accepted_once() 
             .inbox_show(RunStatusParams::new(run.clone()))
             .await
             .assert_value();
-        assert_eq!(starting.state, list.requests[0].state);
+        assert_eq!(starting.state, expected_state);
         assert_eq!(
             starting.successor_run_id,
             Some(params.successor_run_id.clone())
@@ -231,28 +235,30 @@ async fn request_answer_at_deadline_is_timeout_and_before_it_is_accepted_once() 
                 .await
                 .is_err()
         );
-        let vectors = controller
-            .vectors(RunVectorsParams {
+        let vectors = ClusterBackend::run_vectors(
+            &controller,
+            &ConnectionContext::default(),
+            RunVectorsParams {
                 part_id: None,
-                run_id: params.successor_run_id.clone(),
+                run_id: run.clone(),
                 after: None,
                 limit: None,
-            })
-            .await
-            .assert_value();
+            },
+        )
+        .await
+        .assert_value();
         assert!(vectors.vectors.iter().any(|entry| matches!(
             (&entry.content, expired),
             (RunVectorSummaryContent::Expiry { .. }, true)
                 | (RunVectorSummaryContent::Answer { .. }, false)
         )));
-        assert!(
-            controller
-                .resume(params)
-                .await
-                .unwrap_err()
-                .to_string()
-                .contains("wait-successor")
-        );
+        if expired {
+            let error = controller.resume(params).await.unwrap_err();
+            assert!(!error.to_string().contains("wait-successor"));
+        } else {
+            let retried = controller.resume(params).await.assert_value();
+            assert_eq!(retried.run_id, run);
+        }
         assert_eq!(ledger.list().await.assert_value().len(), 2);
     }
 }
@@ -360,7 +366,7 @@ async fn lost_answer_successor_restarts_at_the_original_request() {
         &ConnectionContext::default(),
         RunVectorsParams {
             part_id: None,
-            run_id: restart.successor_run_id.clone(),
+            run_id: run.clone(),
             after: None,
             limit: None,
         },

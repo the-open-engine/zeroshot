@@ -201,6 +201,9 @@ async fn exercise_named_run_rejections(backend: &LocalCliBackend) {
             .run_resume(
                 Some("prod"),
                 RunResumeParams {
+                    if_revision: None,
+                    public_answer: None,
+                    answer_actor: None,
                     discard_workspace_changes: None,
                     runtime: None,
                     git_credentials: None,
@@ -312,6 +315,9 @@ async fn exercise_absent_local_run_failures(backend: &LocalCliBackend) {
             .run_resume(
                 None,
                 RunResumeParams {
+                    if_revision: None,
+                    public_answer: None,
+                    answer_actor: None,
                     discard_workspace_changes: None,
                     part_id: run_id.clone(),
                     runtime: None,
@@ -435,6 +441,9 @@ async fn local_resume_rejects_an_unusable_state_root_before_observing_the_run() 
     let error = backend
         .resume_local(
             RunResumeParams {
+                if_revision: None,
+                public_answer: None,
+                answer_actor: None,
                 discard_workspace_changes: None,
                 runtime: None,
                 git_credentials: None,
@@ -476,6 +485,9 @@ async fn local_resume_rejects_a_commit_identity_or_co_author_before_touching_loc
         let error = backend
             .resume_local(
                 RunResumeParams {
+                    if_revision: None,
+                    public_answer: None,
+                    answer_actor: None,
                     discard_workspace_changes: None,
                     runtime: None,
                     part_id: run_id("0199f33f-3b44-7d21-9000-000000000044").clone(),
@@ -537,6 +549,7 @@ async fn local_resume_reconciles_a_failed_successor_start_for_retry() {
         .write_recovery_document(
             &original,
             &LocalRecoveryDocument {
+                original_input: None,
                 delivery_receipt: None,
                 local_branch: None,
                 invoking_workspace: None,
@@ -598,6 +611,7 @@ async fn local_resume_claimability_fails_closed_before_controller_effects() {
     let workspace = root.path().join("workspace");
     std::fs::create_dir(&workspace).assert_value();
     let mut recovery = LocalRecoveryDocument {
+        original_input: None,
         delivery_receipt: None,
         local_branch: None,
         invoking_workspace: None,
@@ -779,6 +793,9 @@ async fn legacy_git_delivery_resume_without_branch_ownership_refuses_before_any_
             let error = backend
                 .resume_local(
                     RunResumeParams {
+                        if_revision: None,
+                        public_answer: None,
+                        answer_actor: None,
                         discard_workspace_changes: None,
                         runtime: None,
                         part_id: original.clone(),
@@ -906,7 +923,7 @@ async fn logical_vector_pages_seek_the_owning_range_and_reject_discarded_ids() {
             &own[0],
         );
     }
-    assert_eq!(&actual[1..], &own);
+    assert_eq!(actual, own);
     assert!(!actual.contains(&source[2]));
 }
 

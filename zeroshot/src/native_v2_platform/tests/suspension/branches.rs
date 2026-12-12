@@ -49,7 +49,6 @@ async fn paged_request_ids(
 ) {
     let first = controller
         .inbox_list(InboxListParams {
-            include_request_ids: true,
             limit: Some(1),
             after: None,
         })
@@ -57,14 +56,13 @@ async fn paged_request_ids(
         .assert_value();
     let second = controller
         .inbox_list(InboxListParams {
-            include_request_ids: true,
             limit: Some(1),
             after: first.next_after.clone(),
         })
         .await
         .assert_value();
     assert!(first.next_after.is_some() && second.next_after.is_none());
-    let id = |row: &openengine_cluster_protocol::InboxEntry| row.request_id.clone().assert_value();
+    let id = |row: &openengine_cluster_protocol::InboxEntry| row.request_id.clone();
     let first = id(&first.requests[0]);
     let second = id(&second.requests[0]);
     assert_ne!(first, second);
@@ -108,13 +106,12 @@ async fn mapped_requests_wake_independently_and_accept_answers_while_a_sibling_r
     .expect("the answered item must start its worker");
     let pending = controller
         .inbox_list(InboxListParams {
-            include_request_ids: true,
             ..Default::default()
         })
         .await
         .assert_value();
     assert_eq!(pending.requests.len(), 1);
-    assert_eq!(pending.requests[0].request_id.as_ref(), Some(&first));
+    assert_eq!(&pending.requests[0].request_id, &first);
     let mut live = live_answer(&successor, first.clone());
     live.answer_vector_id = Some(first);
     assert!(matches!(
@@ -131,20 +128,12 @@ async fn mapped_requests_wake_independently_and_accept_answers_while_a_sibling_r
         controller.resume(live.clone()),
         controller.resume(competing.clone())
     );
-    assert_ne!(left.is_ok(), right.is_ok());
-    let (receipt, winner, loser) = if let Ok(receipt) = left {
-        (
-            receipt,
-            live.answer_vector_id.clone(),
-            competing.answer_vector_id,
-        )
-    } else {
-        (
-            right.assert_value(),
-            competing.answer_vector_id,
-            live.answer_vector_id.clone(),
-        )
-    };
+    // Identical v5 retries recover the first receipt, even with another proposed vector ID.
+    let receipt = left.assert_value();
+    assert_eq!(
+        right.assert_value().current_part_id,
+        receipt.current_part_id
+    );
     assert_eq!(receipt.current_part_id, successor);
     let vectors = controller
         .vectors(RunVectorsParams {
@@ -156,15 +145,16 @@ async fn mapped_requests_wake_independently_and_accept_answers_while_a_sibling_r
         .await
         .assert_value()
         .vectors;
-    assert!(
+    assert_eq!(
         vectors
             .iter()
-            .any(|vector| Some(&vector.id) == winner.as_ref())
-    );
-    assert!(
-        !vectors
-            .iter()
-            .any(|vector| Some(&vector.id) == loser.as_ref())
+            .filter(|vector| {
+                Some(&vector.id) == live.answer_vector_id.as_ref()
+                    || Some(&vector.id) == competing.answer_vector_id.as_ref()
+            })
+            .count(),
+        1,
+        "only the winning vector identity is committed",
     );
     tokio::time::timeout(Duration::from_secs(5), async {
         while driver.starts.load(Ordering::SeqCst) < 2 {
@@ -173,11 +163,13 @@ async fn mapped_requests_wake_independently_and_accept_answers_while_a_sibling_r
     })
     .await
     .assert_value();
-    assert!(controller.resume(live).await.is_err());
+    assert_eq!(
+        controller.resume(live).await.assert_value().current_part_id,
+        successor
+    );
     assert!(
         controller
             .inbox_list(InboxListParams {
-                include_request_ids: true,
                 ..Default::default()
             })
             .await
@@ -199,6 +191,152 @@ async fn mapped_requests_wake_independently_and_accept_answers_while_a_sibling_r
         .collect();
     assert_eq!(outer.len(), 1);
     assert_eq!(outer[0].1, 0);
+}
+
+#[tokio::test]
+async fn live_answers_check_revision_under_the_answer_turn_and_replay_committed_receipts() {
+    let driver = Arc::new(FakeDriver::new(Behavior::Hang));
+    let (ledger, _, runtime) = runtime_parts(driver.clone());
+    let mut allocator = SuspensionAllocator::new(runtime);
+    allocator.store = Arc::new(SuspensionStore {
+        retained_ledger: true,
+        ..Default::default()
+    });
+    let controller = NativeV2PlatformController::new_with_delivery_policy(
+        ledger.clone(),
+        Arc::new(allocator),
+        DeliveryPolicy::Optional,
+    )
+    .await
+    .assert_value();
+    let run = submit_test_request(&controller, mapped_request())
+        .await
+        .assert_value()
+        .run_id;
+    requests::suspended(&controller, &run).await;
+    let (first, second) = paged_request_ids(&controller).await;
+    let successor = controller
+        .resume(answer(&run, second))
+        .await
+        .assert_value()
+        .current_part_id;
+    tokio::time::timeout(Duration::from_secs(5), driver.wait_started())
+        .await
+        .assert_value();
+    let Some(RuntimeSlot::Running(engine)) =
+        controller.runtimes.lock().await.get(&successor).cloned()
+    else {
+        panic!("the successor must be running its answered branch");
+    };
+    let turn = engine.branch_answer_turn().await;
+    let context = ConnectionContext::default();
+    let observed =
+        ClusterBackend::run_status(&controller, &context, RunStatusParams::new(run.clone()))
+            .await
+            .assert_value();
+    let mut params = live_answer(&run, first.clone());
+    params.if_revision = Some(observed.at_cursor);
+    let attempt = ClusterBackend::run_resume(&controller, &context, params.clone());
+    tokio::pin!(attempt);
+    assert!(futures_util::poll!(&mut attempt).is_pending());
+    // Advance the actual ledger while the answer is queued for its turn. Checking the
+    // revision before acquiring that turn would accept the now-stale answer.
+    ClusterBackend::run_steer(
+        &controller,
+        &context,
+        serde_json::from_value(json!({
+            "runId":run, "text":"Keep the unanswered question open", "mode":"standing",
+        }))
+        .assert_value(),
+    )
+    .await
+    .assert_value();
+    let before = ledger
+        .get(&successor)
+        .await
+        .assert_value()
+        .unwrap()
+        .snapshot
+        .cursor;
+    drop(turn);
+    let error = attempt.await.assert_error();
+    assert_eq!(error.code, openengine_cluster_protocol::RUN_CONFLICT);
+    assert!(!format!("{error:?}").contains(successor.as_str()));
+    assert_eq!(
+        ledger
+            .get(&successor)
+            .await
+            .assert_value()
+            .unwrap()
+            .snapshot
+            .cursor,
+        before,
+        "a stale answer must not append acceptance or completion events",
+    );
+    let query = InboxShowParams {
+        run_id: run.clone(),
+        part_id: None,
+        request_id: Some(first),
+    };
+    let pending = ClusterBackend::inbox_show(&controller, &context, query.clone())
+        .await
+        .assert_value();
+    assert_eq!(
+        pending.state,
+        openengine_cluster_protocol::RequestState::Pending
+    );
+    assert!(
+        pending.answer.is_none() && pending.answered_by.is_none() && pending.answered_at.is_none()
+    );
+    assert_eq!(driver.starts.load(Ordering::SeqCst), 1);
+    assert_eq!(ledger.list().await.assert_value().len(), 2);
+    params.if_revision = Some(
+        ClusterBackend::run_status(&controller, &context, RunStatusParams::new(run.clone()))
+            .await
+            .assert_value()
+            .at_cursor,
+    );
+    assert_eq!(
+        ClusterBackend::run_resume(&controller, &context, params.clone())
+            .await
+            .assert_value()
+            .run_id,
+        run,
+    );
+    let accepted = ClusterBackend::inbox_show(&controller, &context, query.clone())
+        .await
+        .assert_value();
+    assert_eq!(
+        accepted.state,
+        openengine_cluster_protocol::RequestState::Answered
+    );
+    assert!(
+        accepted.answer.is_some()
+            && accepted.answered_by.is_some()
+            && accepted.answered_at.is_some()
+    );
+    // A lost acknowledgement is retried with the original precondition. The winning
+    // receipt must replay even though acceptance itself advanced the revision.
+    assert_eq!(
+        ClusterBackend::run_resume(&controller, &context, params)
+            .await
+            .assert_value()
+            .run_id,
+        run,
+    );
+    assert_eq!(
+        ClusterBackend::inbox_show(&controller, &context, query)
+            .await
+            .assert_value(),
+        accepted,
+    );
+    driver.release_workers.send_replace(true);
+    assert!(matches!(
+        terminal(&controller, &successor).await,
+        TerminalResult::Succeeded { .. }
+    ));
+    assert_eq!(driver.starts.load(Ordering::SeqCst), 2);
+    assert_eq!(ledger.list().await.assert_value().len(), 2);
 }
 
 #[tokio::test]
@@ -306,7 +444,6 @@ async fn pending_inbox(
 ) -> Vec<openengine_cluster_protocol::InboxEntry> {
     controller
         .inbox_list(InboxListParams {
-            include_request_ids: true,
             ..Default::default()
         })
         .await
@@ -469,25 +606,19 @@ async fn addressed_answers_and_deadlines_across_a_preparing_successor() {
             .contains("several requests are pending; select a request ID")
     );
     let successor = controller
-        .resume(answer(&run, rows[0].request_id.clone().unwrap()))
+        .resume(answer(&run, rows[0].request_id.clone()))
         .await
         .unwrap()
         .current_part_id;
     let pending = pending_inbox(&controller).await;
     assert_eq!(pending.len(), 3);
     assert_eq!(pending[0].request_id, rows[1].request_id);
-    answer_while_preparing(
-        &controller,
-        &successor,
-        pending[0].request_id.clone().unwrap(),
-        gate,
-    )
-    .await;
+    answer_while_preparing(&controller, &successor, pending[0].request_id.clone(), gate).await;
     tokio::time::timeout(Duration::from_secs(5), driver.wait_started())
         .await
         .expect("a sibling is executing when the deadline is reached");
-    let late = pending[1].request_id.clone().unwrap();
-    let sibling = pending[2].request_id.clone().unwrap();
+    let late = pending[1].request_id.clone();
+    let sibling = pending[2].request_id.clone();
     clock.store(pending[1].expires_at.get(), Ordering::SeqCst);
     let mut reply = live_answer(&successor, late.clone());
     if let Some(RunResumeFrom::Answer { output, .. }) = &mut reply.from {
@@ -574,16 +705,17 @@ async fn suspended_any_join(
 async fn any_join_voids_the_other_parked_question() {
     let controller = completing_branch_controller().await;
     let (run, rows) = suspended_any_join(&controller, &["second_question"]).await;
-    assert!(
+    assert_eq!(
         controller
             .inbox_list(InboxListParams::default())
             .await
             .unwrap()
             .requests
-            .is_empty()
+            .len(),
+        2
     );
     let successor = controller
-        .resume(answer(&run, rows[0].request_id.clone().unwrap()))
+        .resume(answer(&run, rows[0].request_id.clone()))
         .await
         .unwrap()
         .current_part_id;
@@ -595,7 +727,7 @@ async fn any_join_voids_the_other_parked_question() {
         .inbox_show(InboxShowParams {
             run_id: successor.clone(),
             part_id: None,
-            request_id: rows[1].request_id.clone(),
+            request_id: Some(rows[1].request_id.clone()),
         })
         .await
         .unwrap();
@@ -604,14 +736,19 @@ async fn any_join_voids_the_other_parked_question() {
         &ConnectionContext::default(),
         InboxShowParams {
             run_id: run.clone(),
-            part_id: Some(run.clone()),
-            request_id: rows[1].request_id.clone(),
+            part_id: None,
+            request_id: Some(rows[1].request_id.clone()),
         },
     )
     .await
     .unwrap();
-    assert_eq!(pinned.part_id, run);
-    assert_eq!(pinned.successor_run_id.as_ref(), Some(&successor));
+    assert_eq!(pinned.run_id, run);
+    assert!(pinned.successor_run_id.is_none());
+    assert!(
+        !serde_json::to_string(&pinned)
+            .unwrap()
+            .contains(successor.as_str())
+    );
     assert_eq!(pinned.state, loser.state);
     assert_eq!(
         loser.state,
@@ -619,7 +756,7 @@ async fn any_join_voids_the_other_parked_question() {
     );
     assert!(
         controller
-            .resume(live_answer(&successor, rows[1].request_id.clone().unwrap()))
+            .resume(live_answer(&successor, rows[1].request_id.clone()))
             .await
             .is_err()
     );
@@ -636,8 +773,8 @@ async fn accepted_wake_answer_precedes_the_first_any_join_decision() {
         store,
     } = gated_restored_run(driver.clone(), gate.clone()).await;
     let (run, rows) = suspended_any_join(&controller, &["second_question"]).await;
-    let first = rows[0].request_id.clone().unwrap();
-    let second = rows[1].request_id.clone().unwrap();
+    let first = rows[0].request_id.clone();
+    let second = rows[1].request_id.clone();
     let source = ledger.get(&run).await.unwrap().unwrap();
     let suspension = crate::native_v2_request::selected(&source.snapshot, Some(&second))
         .unwrap()
@@ -648,11 +785,22 @@ async fn accepted_wake_answer_precedes_the_first_any_join_decision() {
         .unwrap()
         .current_part_id;
     let saved_id = openengine_cluster_protocol::VectorId::new("saved-answer").unwrap();
+    let accepted_at = UnixTimestampMillis::new(1_100).unwrap();
+    let original = openengine_cluster_protocol::RequestAnswer {
+        signals: serde_json::from_value(json!({"decision":"approved"})).unwrap(),
+        output: json!({}),
+    };
+    let actor = openengine_cluster_protocol::VerifiedAnswerActor {
+        answered_by: serde_json::from_value(json!({"kind":"person","displayName":"Alex Rivera"}))
+            .unwrap(),
+        subject: "verified-wake-winner".into(),
+    };
     store.wake_answers.lock().unwrap().push(
-        crate::native_v2_hosting::HostedRequestContinuation::validate_answer(
+        crate::native_v2_hosting::HostedRequestContinuation::validate_attested(
             suspension,
             answer(&run, second.clone()).from.unwrap(),
-            UnixTimestampMillis::new(1_100).unwrap(),
+            (original.clone(), actor.clone()),
+            accepted_at,
         )
         .unwrap()
         .with_answer_vector_id(Some(saved_id.clone())),
@@ -683,7 +831,41 @@ async fn accepted_wake_answer_precedes_the_first_any_join_decision() {
         .collect();
     assert_eq!(disposition, [&first, &second]);
     assert!(vectors.vectors.iter().any(|vector| vector.id == saved_id));
+    let detail = ClusterBackend::inbox_show(
+        &controller,
+        &ConnectionContext::default(),
+        InboxShowParams {
+            run_id: run.clone(),
+            part_id: None,
+            request_id: Some(second.clone()),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(detail.answer.as_ref(), Some(&original));
+    assert_eq!(detail.answered_by.as_ref(), Some(&actor.answered_by));
+    assert_eq!(detail.answered_at, Some(accepted_at));
+    let accepted = crate::v2_run_ledger::vectors::show(
+        ledger.as_ref(),
+        openengine_cluster_protocol::RunVectorParams {
+            run_id: successor.clone(),
+            part_id: None,
+            id: saved_id,
+        },
+    )
+    .await
+    .unwrap();
+    assert!(matches!(accepted.content,
+        openengine_cluster_protocol::RunVectorContent::Answer {
+            answer: Some(value), answered_by: Some(label), answered_at: Some(time), ..
+        } if value == original && label == actor.answered_by && time == accepted_at));
     let mut stored = ledger.get(&successor).await.unwrap().unwrap();
+    let tail = ledger.snapshot_and_tail(&successor, None).await.unwrap();
+    assert!(tail.events.iter().any(|entry| matches!(
+        &entry.event,
+        RunEvent::AnswerActorRecorded { request_id, subject }
+            if request_id == &second && subject == &actor.subject
+    )));
     let before = stored.snapshot.cursor.clone();
     let replay = NativeNodeRunner::new(
         &stored.admitted,
@@ -733,7 +915,7 @@ async fn wake_batch_rejects_two_requests_with_the_same_answer_vector_id() {
     let (run, rows) = suspended_any_join(&controller, &["second_question", "third_question"]).await;
     let source = ledger.get(&run).await.unwrap().unwrap();
     let successor = controller
-        .resume(answer(&run, rows[0].request_id.clone().unwrap()))
+        .resume(answer(&run, rows[0].request_id.clone()))
         .await
         .unwrap()
         .current_part_id;
@@ -741,7 +923,7 @@ async fn wake_batch_rejects_two_requests_with_the_same_answer_vector_id() {
     *store.wake_answers.lock().unwrap() = rows[1..]
         .iter()
         .map(|row| {
-            let id = row.request_id.clone().unwrap();
+            let id = row.request_id.clone();
             let suspension = crate::native_v2_request::selected(&source.snapshot, Some(&id))
                 .unwrap()
                 .clone();
@@ -766,7 +948,7 @@ async fn wake_batch_rejects_two_requests_with_the_same_answer_vector_id() {
 }
 
 #[tokio::test]
-async fn pinned_inbox_uses_later_answers_and_keeps_the_direct_successor() {
+async fn named_inbox_retains_later_answers_and_rejects_private_aliases() {
     let controller = completing_branch_controller().await;
     let run = submit_test_request(&controller, mapped_request())
         .await
@@ -775,19 +957,18 @@ async fn pinned_inbox_uses_later_answers_and_keeps_the_direct_successor() {
     requests::suspended(&controller, &run).await;
     let rows = controller
         .inbox_list(InboxListParams {
-            include_request_ids: true,
             ..Default::default()
         })
         .await
         .unwrap()
         .requests;
     let middle = controller
-        .resume(answer(&run, rows[0].request_id.clone().unwrap()))
+        .resume(answer(&run, rows[0].request_id.clone()))
         .await
         .unwrap()
         .current_part_id;
     requests::suspended(&controller, &middle).await;
-    let id = rows[1].request_id.clone().unwrap();
+    let id = rows[1].request_id.clone();
     let mut last_answer = answer(&middle, id.clone());
     last_answer.successor_run_id = RunId::new("final-answer");
     let latest = controller
@@ -804,14 +985,32 @@ async fn pinned_inbox_uses_later_answers_and_keeps_the_direct_successor() {
         &ConnectionContext::default(),
         InboxShowParams {
             run_id: run.clone(),
-            part_id: Some(run.clone()),
-            request_id: Some(id),
+            part_id: None,
+            request_id: Some(id.clone()),
         },
     )
     .await
     .unwrap();
-    assert_eq!(pinned.part_id, run);
-    assert_eq!(pinned.successor_run_id, Some(middle));
+    assert_eq!(pinned.run_id, run);
+    assert!(pinned.answer.is_some());
+    assert!(pinned.answered_by.is_some());
+    assert!(pinned.answered_at.is_some());
+    assert!(
+        ClusterBackend::inbox_show(
+            &controller,
+            &ConnectionContext::default(),
+            InboxShowParams {
+                run_id: latest,
+                part_id: None,
+                request_id: Some(id)
+            }
+        )
+        .await
+        .is_err()
+    );
+    let value = serde_json::to_value(&pinned).unwrap();
+    assert!(value.get("partId").is_none());
+    assert!(value.get("successorPartId").is_none());
     assert_eq!(
         pinned.state,
         openengine_cluster_protocol::RequestState::Answered

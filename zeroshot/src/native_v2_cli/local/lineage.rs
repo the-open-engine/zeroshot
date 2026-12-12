@@ -1,12 +1,17 @@
 //! Translate logical run operations before calling part-local controller and ledger operations.
 use super::*;
 use crate::native_v2_observability::lineage::{
-    part_cursor, scope_diagnostic_cursors, split_cursor, LineageError, RunLineage, UnrecordedCut,
+    run_position, scope_diagnostic_cursors, LineageError, RunLineage, UnrecordedCut,
 };
 use crate::v2_run_ledger::{RunLedgerError, StoredRun};
 use openengine_cluster_protocol::{RunStatus, TokenUsage};
 
 impl LocalCliBackend {
+    pub async fn public_file_owners(&self, root: &RunId) -> Result<Vec<RunId>, NativeV2CliError> {
+        let (family, _) = self.select_part(root, None, false).await?;
+        Ok(family.parts().to_vec())
+    }
+
     /// A proposed handoff needs independent evidence that the controller admitted this part.
     pub(crate) async fn part_recovery(
         &self,
@@ -55,7 +60,7 @@ impl LocalCliBackend {
         Ok(read_part(ledger_path, successor_run_id).await?.is_some())
     }
 
-    pub(super) async fn lineage(&self, id: &RunId) -> Result<RunLineage, NativeV2CliError> {
+    pub(crate) async fn lineage(&self, id: &RunId) -> Result<RunLineage, NativeV2CliError> {
         RunLineage::resolve(id, |part| self.part_recovery(part))
             .await
             .map_err(|e| match e {
@@ -64,13 +69,14 @@ impl LocalCliBackend {
             })
     }
 
-    pub(super) fn history_ledger(
+    pub(crate) fn history_ledger(
         &self,
         id: &RunId,
     ) -> Result<std::sync::Arc<dyn crate::v2_run_ledger::RunLedger>, NativeV2CliError> {
-        let (paths, _guard) = self.recorded_storage(id)?;
+        let (paths, guard) = self.recorded_storage(id)?;
         Ok(std::sync::Arc::new(
-            crate::v2_run_ledger::sqlite::SqliteRunLedger::open_read_only(paths.ledger())?,
+            crate::v2_run_ledger::sqlite::SqliteRunLedger::open_read_only(paths.ledger())?
+                .with_directory_guard(guard),
         ))
     }
 
@@ -110,20 +116,53 @@ impl LocalCliBackend {
         mutation: bool,
     ) -> Result<(RunLineage, RunId), NativeV2CliError> {
         let lineage = self.lineage(id).await?;
+        if id != lineage.root() {
+            return Err(crate::v2_run_ledger::RunLedgerError::RunNotFound.into());
+        }
+        self.verify_original_run(id).await?;
         let part = part.unwrap_or(lineage.current());
         if !lineage.contains(part) || (mutation && lineage.current() != part) {
             return Err(NativeV2CliError::Remote {
                 code: openengine_cluster_protocol::RUN_CONFLICT.into(),
-                message: format!(
-                    "part {} is unavailable for this operation; current part is {}",
-                    part.as_str(),
-                    lineage.current().as_str()
-                ),
-                details: Some(serde_json::json!({"currentPartId": lineage.current()})),
+                message: "Run state changed; refresh the run and retry the operation".into(),
+                details: None,
             });
         }
         let selected = part.clone();
         Ok((lineage, selected))
+    }
+
+    async fn verify_original_run(&self, id: &RunId) -> Result<(), NativeV2CliError> {
+        // Either retained admission or recovery evidence can prove the original identity.
+        // Missing recovery metadata must not make an otherwise intact history unreadable.
+        let recovery = self.read_recovery_document(id).ok();
+        if recovery
+            .as_ref()
+            .is_some_and(|document| document.resumed_from.is_some())
+        {
+            return Err(crate::v2_run_ledger::RunLedgerError::RunNotFound.into());
+        }
+        // Reject redirected storage before considering retained recovery evidence.
+        if self.paths(id)?.ledger().exists() {
+            self.recorded_storage(id)?;
+        }
+        match self.history_ledger(id) {
+            Ok(ledger) => match ledger.get(id).await {
+                Ok(Some(stored)) => crate::native_v2_observability::lineage::verify_public_root(
+                    ledger.as_ref(),
+                    &stored,
+                )
+                .await
+                .map_err(Into::into),
+                Ok(None) => Err(NativeV2CliError::RunNotFound {
+                    run_id: id.as_str().to_owned(),
+                }),
+                Err(_) if recovery.is_some() => Ok(()),
+                Err(error) => Err(error.into()),
+            },
+            Err(_) if recovery.is_some() => Ok(()),
+            Err(error) => Err(error),
+        }
     }
 
     pub(super) async fn read_history_target(
@@ -182,9 +221,13 @@ impl LocalCliBackend {
         result.run_id = lineage.root().clone();
         result.current_part_id = lineage.current().clone();
         if !exact {
-            result.at_cursor = part_cursor(&result.part_id, &result.at_cursor);
-            scope_diagnostic_cursors(&result.part_id, &mut result.status);
+            result.at_cursor = run_position(lineage.root(), &result.part_id, &result.at_cursor);
+            scope_diagnostic_cursors(lineage.root(), &result.part_id, &mut result.status);
         }
+        crate::native_v2_observability::lineage::scope_publications(
+            lineage.root(),
+            &mut result.status,
+        );
         result.fit_published_steering()?;
         Ok(result)
     }
@@ -196,11 +239,11 @@ impl LocalCliBackend {
     ) -> Result<(), NativeV2CliError> {
         result.run_id = lineage.root().clone();
         lineage.project_recovery(&result.part_id, &mut result.workspace_recovery);
-        if split_cursor(&result.at_cursor).is_none() {
-            result.at_cursor = part_cursor(&result.part_id, &result.at_cursor);
+        if crate::v2_run_ledger::cursor_sequence(&result.at_cursor).is_ok() {
+            result.at_cursor = run_position(lineage.root(), &result.part_id, &result.at_cursor);
         }
         if let super::super::CliRunStatus::Target(status) = &mut result.status {
-            scope_diagnostic_cursors(&result.part_id, status);
+            scope_diagnostic_cursors(lineage.root(), &result.part_id, status);
         }
         if let super::super::CliRunStatus::Target(
             RunStatus::Finished { metadata, .. } | RunStatus::Suspended { metadata, .. },
@@ -208,6 +251,9 @@ impl LocalCliBackend {
         {
             let previous = self.previous_usage(lineage, &result.part_id).await?;
             crate::v2_run_ledger::merge_usage(&mut metadata.token_usage, previous.as_ref())?;
+        }
+        if let super::super::CliRunStatus::Target(status) = &mut result.status {
+            crate::native_v2_observability::lineage::scope_publications(lineage.root(), status);
         }
         result.fit_published_steering()?;
         Ok(())
@@ -310,10 +356,17 @@ impl LocalCliBackend {
                     }
                 }
             }
+            if self.select_part(lineage.root(), None, false).await.is_err() {
+                continue;
+            }
+            crate::native_v2_observability::lineage::scope_publications(
+                lineage.root(),
+                &mut status.status,
+            );
             status.run_id = lineage.root().clone();
             lineage.project_recovery(&status.part_id, &mut status.workspace_recovery);
-            status.at_cursor = part_cursor(&status.part_id, &status.at_cursor);
-            scope_diagnostic_cursors(&status.part_id, &mut status.status);
+            status.at_cursor = run_position(lineage.root(), &status.part_id, &status.at_cursor);
+            scope_diagnostic_cursors(lineage.root(), &status.part_id, &mut status.status);
             runs.push(status);
         }
         runs.sort_by(|a, b| a.run_id.cmp(&b.run_id));

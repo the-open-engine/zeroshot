@@ -395,6 +395,8 @@ impl Fixture {
                 submission_key: IdempotencyKey::new("test-history").assert_value(),
                 submission_digest: Sha256Digest::new("a".repeat(64)).assert_value(),
                 admitted: AdmittedRun {
+                    original_input: None,
+                    public_run_id: None,
                     profile_name: None,
                     environment_name: None,
                     workspace: None,
@@ -424,6 +426,8 @@ impl Fixture {
     }
     fn reference(&self, execution: u64) -> ExecutionRef {
         ExecutionRef {
+            origin_run_id: None,
+            public_run_id: None,
             run_id: self.id.clone(),
             node: NodeName::new("worker").assert_value(),
             node_instance: NodeInstanceId::new(execution).assert_value(),
@@ -498,10 +502,29 @@ async fn definition_uses_admitted_inputs_and_history_preserves_browser_identitie
     assert!(detail["graph"].get("bounds").is_none());
     assert!(detail["graph"]["root"].is_object());
     assert!(detail.get("snapshot").is_none());
-    let page = fixture.service.page(&fixture.id, None).await.assert_value();
+    let (authority, task) = serve_local_ui(&fixture).await;
+    let page = reqwest::Client::new()
+        .get(format!(
+            "http://{authority}/ui/api/runs/{}/history",
+            fixture.id.as_str()
+        ))
+        .send()
+        .await
+        .assert_value()
+        .json::<Value>()
+        .await
+        .assert_value();
     assert_eq!(
         page["events"][1]["event"]["reference"]["nodeInstance"],
         identity.to_string()
+    );
+    assert_eq!(
+        page["events"][1]["event"]["reference"]["execution"],
+        fixture
+            .reference(identity)
+            .public_execution()
+            .assert_value()
+            .as_str()
     );
     assert_eq!(
         page["events"][1]["event"]["occurrence"]["mapIndices"],
@@ -509,7 +532,7 @@ async fn definition_uses_admitted_inputs_and_history_preserves_browser_identitie
     );
     assert_eq!(
         page["events"][2]["event"]["execution"],
-        identity.to_string()
+        page["events"][1]["event"]["reference"]["execution"]
     );
     assert_eq!(
         page["events"][2]["event"]["timestamp"],
@@ -517,7 +540,7 @@ async fn definition_uses_admitted_inputs_and_history_preserves_browser_identitie
     );
     assert_eq!(
         page["events"][3]["event"]["completion"]["reference"]["execution"],
-        identity.to_string()
+        page["events"][1]["event"]["reference"]["execution"]
     );
     // Ledger-recorded times ride on the envelope beside the cursor, never inside the event.
     let recorded: Vec<u64> = page["events"]
@@ -537,10 +560,14 @@ async fn definition_uses_admitted_inputs_and_history_preserves_browser_identitie
     );
     assert_eq!(page["complete"], true);
     assert_eq!(page["finished"], true);
-    assert_eq!(page["nextCursor"], "v2:5");
+    assert_eq!(
+        page["nextCursor"],
+        lineage::position(&fixture.id, &fixture.id, 5)
+    );
     let listed = fixture.service.list(None).await.assert_value();
     assert_eq!(listed["runs"][0]["terminal"]["status"], "succeeded");
     assert!(listed["runs"][0]["createdAt"].as_u64().assert_value() > 0);
+    task.abort();
 }
 
 #[tokio::test]
@@ -779,7 +806,11 @@ async fn history_routes_keep_json_errors_and_the_local_browser_boundary() {
     let response: Value = response.json().await.assert_value();
     assert_eq!(
         response["events"][1]["event"]["reference"]["execution"],
-        "1"
+        fixture
+            .reference(1)
+            .public_execution()
+            .assert_value()
+            .as_str()
     );
     for query in [
         "after=v2%3A999",

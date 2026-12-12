@@ -110,7 +110,7 @@ fn failed_loop_rewinds_across_handoffs_and_restarts_at_the_original_entry() {
     );
     let rewound = resume(&["--from-checkpoint", earlier], "review-fail");
     wait_finished(&fixture, id, "failed");
-    assert_ne!(rewound["currentPartId"], resumed["currentPartId"]);
+    assert_eq!(rewound["runId"], resumed["runId"]);
     assert_eq!(fs::read_to_string(&receipts).unwrap().lines().count(), 7);
     let stale = fixture
         .command(&["checkpoints", id, "--after", latest])
@@ -124,7 +124,8 @@ fn failed_loop_rewinds_across_handoffs_and_restarts_at_the_original_entry() {
     wait_finished(&fixture, id, "failed");
     assert_eq!(fs::read_to_string(&receipts).unwrap().lines().count(), 10);
     assert!(fixture.workspace.join("later-edit").exists());
-    let part = restarted["currentPartId"].as_str().unwrap();
+    assert_eq!(restarted["runId"], id);
+    let part = fixture.execution(id);
     let ledger = rusqlite::Connection::open_with_flags(
         fixture
             .root
@@ -265,7 +266,7 @@ fn earlier_version_checkpoints_stay_listed_and_each_refusal_names_the_restart() 
     );
     assert_interrupted_earlier_restore_names_its_version(&fixture, id, newest);
     // Every refusal precedes mutation: same part, same points, same files.
-    assert_eq!(fixture.json(&["status", id])["currentPartId"], id);
+    assert_eq!(fixture.json(&["status", id])["runId"], id);
     assert_eq!(
         fixture.json(&["checkpoints", id])["checkpoints"]
             .as_array()
@@ -505,11 +506,11 @@ fn assert_python_resume_after_controller_loss(checkpoints: bool, interrupted: bo
     success(&resumed);
     let resumed: Value = serde_json::from_slice(&resumed.stdout).unwrap();
     assert_eq!(resumed["runId"], id);
-    let successor = resumed["currentPartId"].as_str().unwrap();
-    assert_ne!(successor, id);
+    let successor = resumed["runId"].as_str().unwrap();
+    assert_eq!(successor, id);
     wait_finished(&fixture, successor, "succeeded");
     assert_eq!(
-        fixture.json(&["status", id, "--part", id])["status"]["terminalResult"]["reason"],
+        fixture.private_snapshot(id)["status"]["terminalResult"]["reason"],
         "runtime_lost"
     );
     assert_eq!(
@@ -544,10 +545,11 @@ async def main():
     async with Client(target=LocalTarget(state_dir=sys.argv[1])) as client:
         run = client.get_run(sys.argv[2])
         if sys.argv[3] == "answer":
-            successor = await run.answer({"signals":{},"output":{}})
+            detail = await run.request()
+            successor = await run.answer({"signals":{},"output":{}}, request_id=detail.request.id)
         else:
             successor = await run.resume(restart=sys.argv[3] == "restart", from_checkpoint=sys.argv[4] or None)
-        print(json.dumps({"runId": successor.id, "currentPartId": successor.current_part_id}))
+        print(json.dumps({"runId": successor.id}))
 asyncio.run(main())
 "#);
     command
@@ -641,15 +643,10 @@ fn inbox_default_selects_a_surviving_answer_after_rewind_discards_a_later_questi
         fixture.json(&["inbox", "show", run, "--request-id", &q1])["request"]["id"],
         q1
     );
-    let discarded = fixture
-        .command(&["inbox", "show", run, "--request-id", &q2])
-        .output()
-        .unwrap();
-    assert!(!discarded.status.success());
-    assert!(
-        String::from_utf8_lossy(&discarded.stderr).contains("NOT_FOUND"),
-        "{discarded:?}"
-    );
+    // Rewind removes the visit from the current timeline, not its retained settlement.
+    let discarded = fixture.json(&["inbox", "show", run, "--request-id", &q2]);
+    assert_eq!(discarded["state"], "answered");
+    assert!(discarded.get("answer").is_some());
 }
 
 #[test]
@@ -692,16 +689,13 @@ fn request_suspension_rewinds_to_checkpoint_and_root_with_current_files() {
         };
         let receipt = control_receipt(&mut command);
         assert_eq!(receipt["runId"], run);
-        assert_ne!(receipt["currentPartId"], before["currentPartId"]);
+        assert_eq!(receipt["runId"], before["runId"]);
         let next = wait_question(&fixture, run);
         assert_ne!(next, question);
         assert_discarded_cursor(&fixture, run, before["atCursor"].as_str().unwrap());
-        let removed = fixture
-            .command(&["inbox", "show", run, "--request-id", &question])
-            .output()
-            .unwrap();
-        assert!(!removed.status.success());
-        assert!(String::from_utf8_lossy(&removed.stderr).contains("NOT_FOUND"));
+        let removed = fixture.json(&["inbox", "show", run, "--request-id", &question]);
+        assert_ne!(removed["state"], "pending");
+        assert!(removed.get("answer").is_none());
         assert_eq!(
             fs::read_to_string(fixture.workspace.join("later-edit")).unwrap(),
             "preserve current files"
@@ -730,8 +724,7 @@ fn interrupted_serial_answers_retry_without_losing_history_or_workspace() {
     .unwrap();
     for sdk in [false, true] {
         let question = wait_question(&fixture, &run);
-        let before = fixture.json(&["status", &run]);
-        let part = before["currentPartId"].as_str().unwrap();
+        let part = fixture.execution(&run);
         let storage = fixture.root.path(&format!("state/runs/{part}"));
         crate::inspection::wait_released(&storage);
         let interrupted = uuid::Uuid::now_v7().to_string();
@@ -751,12 +744,15 @@ fn interrupted_serial_answers_retry_without_losing_history_or_workspace() {
             .output()
             .unwrap();
         assert!(!blocked.status.success());
-        assert!(String::from_utf8_lossy(&blocked.stderr).contains("successor"));
+        let diagnostic = String::from_utf8_lossy(&blocked.stderr);
+        assert!(!diagnostic.is_empty(), "{blocked:?}");
+        assert!(!diagnostic.contains(&interrupted), "{blocked:?}");
         assert_eq!(fs::read(&path).unwrap(), saved);
         assert!(abandoned.exists());
         drop(lease);
         let visible = fixture.json(&["status", &run]);
-        assert_eq!(visible["currentPartId"], part);
+        assert_eq!(visible["runId"], run);
+        assert_eq!(fixture.execution(&run), part);
         assert!(visible["workspaceRecovery"].get("successorRunId").is_none());
         let mut command = if sdk {
             sdk_recovery(&fixture, &run, "answer", None)
@@ -767,10 +763,10 @@ fn interrupted_serial_answers_retry_without_losing_history_or_workspace() {
         };
         let receipt = control_receipt(&mut command);
         assert_eq!(receipt["runId"], run);
-        assert_ne!(receipt["currentPartId"], part);
+        assert_ne!(fixture.execution(&run), part);
         assert!(!abandoned.exists());
         let record: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        assert_eq!(record["successorRunId"], receipt["currentPartId"]);
+        assert_eq!(record["successorRunId"], fixture.execution(&run));
         assert_eq!(
             fixture.json(&["inbox", "show", &run, "--request-id", &question])["state"],
             "answered"

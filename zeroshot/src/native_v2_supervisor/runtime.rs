@@ -147,6 +147,8 @@ pub(super) fn dispatch_decisions(
                 input,
             } => Some(Dispatch {
                 reference: ExecutionRef {
+                    origin_run_id: None,
+                    public_run_id: None,
                     run_id: run_id.clone(),
                     node: occurrence.node.clone(),
                     node_instance,
@@ -491,6 +493,13 @@ pub(super) fn durable_execution(
         },
     };
     Ok(DurableExecution {
+        origin_run_id: Some(
+            node.reference
+                .origin_run_id
+                .as_ref()
+                .unwrap_or(&node.reference.run_id)
+                .clone(),
+        ),
         branch: None,
         delivery_state: node.delivery_state.clone(),
         dispatch_position: history_position(&node.started_at)?,

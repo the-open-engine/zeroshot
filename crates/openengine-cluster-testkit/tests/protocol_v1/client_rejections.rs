@@ -1,11 +1,16 @@
 use super::*;
 
-struct FixedResponseTransport(String);
+struct FixedResponseTransport(String, bool);
 
 #[async_trait]
 impl JsonRpcTransport for FixedResponseTransport {
-    async fn request(&self, _request: String) -> Result<String, TransportError> {
-        Ok(self.0.clone())
+    async fn request(&self, request: String) -> Result<String, TransportError> {
+        let mut response: serde_json::Value = serde_json::from_str(&self.0).assert_value();
+        if self.1 && response.get("id").is_some_and(|id| !id.is_null()) {
+            let request: serde_json::Value = serde_json::from_str(&request).assert_value();
+            response["id"] = request["id"].clone();
+        }
+        Ok(response.to_string())
     }
 }
 
@@ -23,10 +28,10 @@ fn initialize_response(id: &str, version: &str) -> String {
 
 #[tokio::test]
 async fn client_rejects_a_response_with_the_wrong_id() {
-    let client = ClusterClient::new(FixedResponseTransport(initialize_response(
-        r#""id":2,"#,
-        PROTOCOL_VERSION,
-    )));
+    let client = ClusterClient::new(FixedResponseTransport(
+        initialize_response(r#""id":"wrong-response-id","#, PROTOCOL_VERSION),
+        false,
+    ));
 
     let error = client.initialize().await.assert_error();
     let rejected = matches!(
@@ -38,10 +43,10 @@ async fn client_rejects_a_response_with_the_wrong_id() {
 
 #[tokio::test]
 async fn client_rejects_a_success_with_the_wrong_protocol_version() {
-    let client = ClusterClient::new(FixedResponseTransport(initialize_response(
-        r#""id":1,"#,
-        "openengine.cluster/v0",
-    )));
+    let client = ClusterClient::new(FixedResponseTransport(
+        initialize_response(r#""id":1,"#, "openengine.cluster/v0"),
+        true,
+    ));
 
     let error = client.initialize().await.assert_error();
     let rejected = matches!(
@@ -53,10 +58,10 @@ async fn client_rejects_a_success_with_the_wrong_protocol_version() {
 
 #[tokio::test]
 async fn client_rejects_a_success_that_does_not_echo_the_requested_version() {
-    let client = ClusterClient::new(FixedResponseTransport(initialize_response(
-        r#""id":1,"#,
-        PROTOCOL_VERSION,
-    )));
+    let client = ClusterClient::new(FixedResponseTransport(
+        initialize_response(r#""id":1,"#, PROTOCOL_VERSION),
+        true,
+    ));
 
     let error = client
         .initialize_with_version("openengine.cluster/v0")
@@ -66,7 +71,7 @@ async fn client_rejects_a_success_that_does_not_echo_the_requested_version() {
         error,
         ClientError::InvalidResponse(message)
             if message.contains("requested openengine.cluster/v0")
-                && message.contains("received openengine.cluster/v4")
+                && message.contains(&format!("received {PROTOCOL_VERSION}"))
     );
     assert!(rejected);
 }
@@ -77,7 +82,7 @@ async fn client_rejects_success_responses_without_a_non_null_id() {
         initialize_response("", PROTOCOL_VERSION),
         initialize_response(r#""id":null,"#, PROTOCOL_VERSION),
     ] {
-        let client = ClusterClient::new(FixedResponseTransport(response));
+        let client = ClusterClient::new(FixedResponseTransport(response, true));
         assert!(matches!(
             client.initialize().await.assert_error(),
             ClientError::InvalidResponse(_)

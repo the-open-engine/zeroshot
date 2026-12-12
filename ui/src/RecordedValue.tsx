@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { humanize } from './run-history';
 import { Prose } from './Prose';
+import { ExactInteger } from './lossless-json';
 import {
   decodeRecordedValue,
   isRecordedObject,
@@ -13,30 +14,44 @@ import {
 } from './recorded-value';
 
 const MAX_DISPLAY_DEPTH = 32;
-type ValueProps = { value: unknown; ancestors: readonly object[]; depth: number };
+type ValueProps = {
+  value: unknown;
+  ancestors: readonly object[];
+  depth: number;
+  decodeJsonStrings: boolean;
+};
 
-/** A bounded, read-only presentation of recorded data. Strings are always rendered as text. */
-export function RecordedValue({ value }: { value: unknown }) {
+/** Bounded read-only values. Disable string decoding to display typed JSON literally. */
+export function RecordedValue({
+  value,
+  decodeJsonStrings = true,
+}: {
+  value: unknown;
+  decodeJsonStrings?: boolean;
+}) {
   return (
     <div className="recorded-value">
-      <Value value={value} ancestors={[]} depth={0} />
+      <Value value={value} ancestors={[]} depth={0} decodeJsonStrings={decodeJsonStrings} />
     </div>
   );
 }
 
-function Value({ value: rawValue, ancestors, depth }: ValueProps) {
-  const value = useMemo(() => decodeRecordedValue(rawValue), [rawValue]);
+function Value({ value: rawValue, ancestors, depth, decodeJsonStrings }: ValueProps) {
+  const value = useMemo(
+    () => (decodeJsonStrings ? decodeRecordedValue(rawValue) : rawValue),
+    [rawValue, decodeJsonStrings]
+  );
   if (value === null) return <code className="recorded-scalar recorded-empty">null</code>;
   if (value === undefined) return <span className="recorded-empty">Not recorded</span>;
   if (value === UNREADABLE_VALUE)
     return <span className="recorded-limit">Unavailable property</span>;
   if (typeof value === 'string')
     return value ? (
-      <Text value={value} />
+      <Text value={value} literal={!decodeJsonStrings} />
     ) : (
       <code className="recorded-scalar recorded-empty">&quot;&quot;</code>
     );
-  if (typeof value === 'boolean' || typeof value === 'number')
+  if (typeof value === 'boolean' || typeof value === 'number' || value instanceof ExactInteger)
     return <code className="recorded-scalar">{Object.is(value, -0) ? '-0' : String(value)}</code>;
   if (!Array.isArray(value) && !isRecordedObject(value))
     return <span className="recorded-limit">Unsupported value</span>;
@@ -49,11 +64,32 @@ function Value({ value: rawValue, ancestors, depth }: ValueProps) {
       <code className="recorded-scalar recorded-empty">{Array.isArray(value) ? '[]' : '{}'}</code>
     );
   if (depth >= 2 && (Array.isArray(value) || count > 1))
-    return <Group value={value} ancestors={ancestors} depth={depth} count={count} />;
-  return <Collection value={value} ancestors={ancestors} depth={depth} />;
+    return (
+      <Group
+        value={value}
+        ancestors={ancestors}
+        depth={depth}
+        count={count}
+        decodeJsonStrings={decodeJsonStrings}
+      />
+    );
+  return (
+    <Collection
+      value={value}
+      ancestors={ancestors}
+      depth={depth}
+      decodeJsonStrings={decodeJsonStrings}
+    />
+  );
 }
 
-function Group({ value, ancestors, depth, count }: ValueProps & { value: object; count: number }) {
+function Group({
+  value,
+  ancestors,
+  depth,
+  count,
+  decodeJsonStrings,
+}: ValueProps & { value: object; count: number }) {
   const [open, setOpen] = useState(false);
   const noun = Array.isArray(value)
     ? count === 1
@@ -67,12 +103,24 @@ function Group({ value, ancestors, depth, count }: ValueProps & { value: object;
       <summary>
         {count} {noun}
       </summary>
-      {open && <Collection value={value} ancestors={ancestors} depth={depth} />}
+      {open && (
+        <Collection
+          value={value}
+          ancestors={ancestors}
+          depth={depth}
+          decodeJsonStrings={decodeJsonStrings}
+        />
+      )}
     </details>
   );
 }
 
-function Collection({ value, ancestors, depth }: ValueProps & { value: object }) {
+function Collection({
+  value,
+  ancestors,
+  depth,
+  decodeJsonStrings,
+}: ValueProps & { value: object }) {
   const [page, setPage] = useState(0);
   const array = Array.isArray(value);
   const keys = useMemo(() => (array ? undefined : Object.keys(value)), [value, array]);
@@ -93,6 +141,7 @@ function Collection({ value, ancestors, depth }: ValueProps & { value: object })
                 value={recordedProperty(value, String(index))}
                 ancestors={lineage}
                 depth={depth + 1}
+                decodeJsonStrings={decodeJsonStrings}
               />
             </li>
           ))}
@@ -101,7 +150,12 @@ function Collection({ value, ancestors, depth }: ValueProps & { value: object })
         <dl className="recorded-values">
           {visible.map((index) => {
             const key = keys![index];
-            const field = recordedFieldPath(key, recordedProperty(value, key), lineage);
+            const field = recordedFieldPath(
+              key,
+              recordedProperty(value, key),
+              lineage,
+              decodeJsonStrings
+            );
             return (
               <div className="recorded-field" key={key}>
                 <dt className="recorded-path">
@@ -117,6 +171,7 @@ function Collection({ value, ancestors, depth }: ValueProps & { value: object })
                     value={field.value}
                     ancestors={field.ancestors}
                     depth={depth + field.path.length}
+                    decodeJsonStrings={decodeJsonStrings}
                   />
                 </dd>
               </div>
@@ -139,14 +194,14 @@ function Collection({ value, ancestors, depth }: ValueProps & { value: object })
   );
 }
 
-function Text({ value }: { value: string }) {
+function Text({ value, literal }: { value: string; literal: boolean }) {
   const [page, setPage] = useState(0);
   const count = value.length;
   const { current, last: lastPage, start, end } = recordedTextRange(value, page);
   return (
     <>
       <div className="recorded-text">
-        <Prose text={value.slice(start, end)} />
+        {literal ? value.slice(start, end) : <Prose text={value.slice(start, end)} />}
       </div>
       {count > RECORDED_TEXT_PAGE_SIZE && (
         <Pager

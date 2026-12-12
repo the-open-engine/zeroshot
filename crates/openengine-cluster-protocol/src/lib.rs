@@ -50,7 +50,7 @@ use thiserror::Error;
 pub const JSON_RPC_VERSION: &str = "2.0";
 pub const PROTOCOL_NAME: &str = "openengine.cluster";
 /// The single current wire contract accepted at Cluster Protocol initialization.
-pub const PROTOCOL_VERSION: &str = "openengine.cluster/v4";
+pub const PROTOCOL_VERSION: &str = "openengine.cluster/v5";
 pub const BASE_PROFILE: &str = "openengine.cluster/base/v1";
 
 pub const PARSE_ERROR: i64 = -32700;
@@ -325,6 +325,12 @@ impl Cursor {
 )]
 #[serde(transparent)]
 pub struct RunId(String);
+
+/// Placeholder for execution routing that never crosses the public wire boundary.
+#[doc(hidden)]
+pub fn private_run_id() -> RunId {
+    RunId::new("private")
+}
 
 impl RunId {
     #[must_use]

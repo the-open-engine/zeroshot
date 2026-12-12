@@ -1,11 +1,102 @@
 #[path = "support/mod.rs"]
 pub mod support;
 
-use openengine_cluster_client::ClusterClient;
-use openengine_cluster_protocol::{ApplyParams, GetParams, PlanParams};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, AtomicUsize, Ordering},
+};
+
+use async_trait::async_trait;
+use openengine_cluster_client::{ClusterClient, ClientError, InProcessTransport};
+use openengine_cluster_protocol::{
+    ApplyParams, ClusterStatus, GetParams, GetResult, InitializeParams, InitializeResult,
+    PlanParams, ServerCapabilities, INTERNAL_ERROR_CODE, UNSUPPORTED_PROTOCOL_VERSION,
+};
+use openengine_cluster_server::{BackendError, ClusterBackend, ConnectionContext, Dispatcher};
 use serde_json::json;
 use serde_json::Value;
 use support::{AssertAt, AssertValue, RecordingTransport};
+use tokio::sync::Notify;
+
+struct ReinitializingBackend {
+    calls: AtomicUsize,
+    started: Notify,
+    release: Notify,
+    fail: AtomicBool,
+}
+
+#[async_trait]
+impl ClusterBackend for ReinitializingBackend {
+    async fn initialize(
+        &self,
+        _: &ConnectionContext,
+        _: InitializeParams,
+    ) -> Result<InitializeResult, BackendError> {
+        if self.calls.fetch_add(1, Ordering::SeqCst) > 0 {
+            self.started.notify_one();
+            self.release.notified().await;
+        }
+        if self.fail.load(Ordering::SeqCst) {
+            return Err(BackendError::new(
+                INTERNAL_ERROR_CODE,
+                "fixture initialization failure",
+            ));
+        }
+        Ok(InitializeResult::new(
+            ServerCapabilities::default(),
+            ClusterStatus::empty(),
+        ))
+    }
+
+    async fn get(&self, _: &ConnectionContext, _: GetParams) -> Result<GetResult, BackendError> {
+        Ok(GetResult::empty())
+    }
+}
+
+#[tokio::test]
+async fn compatible_reinitialization_keeps_shared_clients_admitted_until_a_failure() {
+    for fail in [false, true] {
+        let backend = Arc::new(ReinitializingBackend {
+            calls: AtomicUsize::new(0),
+            started: Notify::new(),
+            release: Notify::new(),
+            fail: AtomicBool::new(false),
+        });
+        let transport = InProcessTransport::new(Dispatcher::from_shared(
+            backend.clone(),
+            ConnectionContext::default(),
+        ));
+        let first = ClusterClient::new(&transport);
+        let second = ClusterClient::new(&transport);
+        first.get(GetParams::default()).await.assert_value();
+        backend.fail.store(fail, Ordering::SeqCst);
+        let during = async {
+            backend.started.notified().await;
+            let result = first.get(GetParams::default()).await;
+            backend.release.notify_one();
+            result.assert_value();
+        };
+        let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            tokio::join!(second.initialize(), during)
+        })
+        .await
+        .assert_value();
+        assert_eq!(result.is_err(), fail);
+        let after = first.get(GetParams::default()).await;
+        if fail {
+            let error = after.unwrap_err();
+            assert!(matches!(
+                error,
+                ClientError::Rpc(error)
+                    if error.data.as_ref().is_some_and(|data|
+                        data.code == UNSUPPORTED_PROTOCOL_VERSION)
+            ));
+        } else {
+            after.assert_value();
+        }
+        assert_eq!(backend.calls.load(Ordering::SeqCst), 2);
+    }
+}
 
 fn response(method: &str) -> Value {
     [

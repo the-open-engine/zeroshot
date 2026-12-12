@@ -70,13 +70,15 @@ export type RunSummary = {
   example?: boolean;
 };
 export type RunDetail = Omit<RunSummary, 'cursor' | 'terminal'> & {
+  definitionPosition?: string;
+  definitionId?: string;
   profileName?: string;
   environmentName?: string;
   parts?: string[];
   /** The authenticated host resolved this bookmark to runId; it is not a replay part. */
   requestedRunId?: string;
-  version: 1;
-  projectionVersion: 1;
+  version: 1 | 2;
+  projectionVersion: 1 | 2;
   cursor: string;
   terminal?: RunTerminal | null;
   metadata?: { deliveryReceipt?: unknown; tokenUsage?: unknown; artifacts?: PublishedFiles };
@@ -102,6 +104,7 @@ export type Outcome = {
   artifacts?: unknown[];
 };
 export type HistoryEvent = {
+  definitionPosition?: string;
   partId?: string;
   partCursor?: string;
   runCursor?: string;
@@ -115,6 +118,8 @@ export type HistoryEvent = {
   recordedAt?: number;
   event: {
     kind: string;
+    active?: boolean;
+    outcome?: Outcome;
     node?: string;
     reference?: Reference;
     occurrence?: { node: string; mapIndices: number[] };
@@ -133,6 +138,11 @@ export type HistoryEvent = {
   };
 };
 export type HistoryPage = {
+  version?: number;
+  projectionVersion?: number;
+  definitionPosition?: string;
+  headDefinitionPosition?: string;
+  afterCursor?: string;
   historyRevision?: number;
   ledgerRanges?: SurvivingLedgerRange[];
   runId?: string;
@@ -168,8 +178,20 @@ function runtimeFailureTerminal(failure: RuntimeFailure): RunTerminal {
 export function finishRunHistory(
   run: RunDetail,
   events: readonly HistoryEvent[],
-  page: Pick<HistoryPage, 'headCursor' | 'runtimeFailure' | 'observation'>
+  page: Pick<
+    HistoryPage,
+    'headCursor' | 'runtimeFailure' | 'observation' | 'headDefinitionPosition'
+  >
 ): RunDetail {
+  const sameOccurrence =
+    run.version !== 2 ||
+    !page.headDefinitionPosition ||
+    page.headDefinitionPosition === run.definitionPosition;
+  if (run.version === 2)
+    events = events.filter(
+      (entry) =>
+        entry.definitionPosition === (page.headDefinitionPosition ?? run.definitionPosition)
+    );
   if (run.parts && !run.partView)
     events = events.filter((entry) => entry.partId === run.currentPartId);
   let recordedTerminal: RunTerminal | undefined;
@@ -181,17 +203,24 @@ export function finishRunHistory(
   }
   const suspended =
     [...events].reverse().find(({ event }) => event.kind === 'suspended')?.event.suspension ??
-    (run.phase === 'suspended' ? run.suspension : undefined);
-  const runtimeFailure = recordedTerminal ? undefined : (page.runtimeFailure ?? run.runtimeFailure);
+    (sameOccurrence && run.phase === 'suspended' ? run.suspension : undefined);
+  const runtimeFailure = recordedTerminal
+    ? undefined
+    : (page.runtimeFailure ?? (sameOccurrence ? run.runtimeFailure : undefined));
   return {
     ...run,
     observation: page.observation ?? run.observation,
     phase: suspended && !recordedTerminal ? 'suspended' : 'finished',
-    suspension: suspended ?? run.suspension,
+    suspension: suspended,
     suspendRequested: false,
     cursor: page.headCursor,
     terminal:
-      recordedTerminal ?? (runtimeFailure ? runtimeFailureTerminal(runtimeFailure) : run.terminal),
+      recordedTerminal ??
+      (runtimeFailure
+        ? runtimeFailureTerminal(runtimeFailure)
+        : sameOccurrence
+          ? run.terminal
+          : null),
     runtimeFailure,
     history: {
       ...run.history,
@@ -248,12 +277,13 @@ export type PersonRequest = {
   resolution?:
     | {
         kind: 'answer';
+        answeredBy?: AnsweredBy;
         signals: Record<string, string>;
         output: unknown;
         at?: number;
         runId?: string;
       }
-    | { kind: 'expiry'; at?: number; runId?: string };
+    | { kind: 'expiry' | 'unavailable'; at?: number; runId?: string };
 };
 /** Where this run continued an earlier one, at the index of its continuation record. */
 export type RunHandoff = { kind: 'continued'; index: number; from: string; label?: string };
@@ -265,6 +295,9 @@ type PriorExecution = {
   input?: unknown;
   state: 'Active' | { Settled: { outcome: Outcome } } | { Voided: { reason: string } };
 };
+export type AnsweredBy = { kind: 'person' | 'service' | 'unknown'; displayName: string };
+const unknownAnswerer: AnsweredBy = { kind: 'unknown', displayName: 'Answerer unknown' };
+
 type VectorRecord = {
   id: string;
   runId?: string;
@@ -277,6 +310,8 @@ type VectorRecord = {
   expiresAt?: number;
   requestId?: string;
   answer?: { signals: Record<string, string>; output: unknown };
+  answeredBy?: AnsweredBy;
+  answeredAt?: number;
   reason?: string;
   resumedFrom?: string;
   checkpointId?: string;
@@ -592,9 +627,10 @@ export function projectHistory(
   for (let index = 0; index <= Math.min(through, events.length - 1); index++) {
     const record = events[index];
     const { event, recordedAt } = record;
-    if (record.partId !== projection.partId) {
+    const scope = record.definitionPosition ?? record.partId;
+    if (scope !== projection.partId) {
       if (suspended) holdRunning(invocations.slice(partStart));
-      beginPart(projection, record.partId);
+      beginPart(projection, scope);
       partStart = invocations.length;
       terminal = undefined;
       suspended = false;
@@ -604,6 +640,21 @@ export function projectHistory(
     else {
       if (!untimedStart) clock.first ??= recordedAt;
       clock.at = recordedAt;
+    }
+    if (
+      record.definitionPosition &&
+      event.kind === 'vector' &&
+      event.vector?.kind === 'continuation'
+    ) {
+      terminal = undefined;
+      suspended = false;
+      suspension = undefined;
+      handoffs.push({
+        kind: 'continued',
+        index,
+        from: record.definitionPosition,
+        label: 'Run continued',
+      });
     }
     if (event.kind === 'terminal') terminal = event.result;
     else {
@@ -618,7 +669,9 @@ export function projectHistory(
   }
   // A run that ended suspended runs nothing: its open groups and held-back work wait with it.
   const held = suspended && !terminal;
-  const partInvocations = invocations.slice(partStart);
+  const partInvocations = [
+    ...new Set([...invocations.slice(partStart), ...projection.byId.values()]),
+  ];
   const allControls = projectControlHistory(control, events, through);
   const controls = settleControlVisits(
     document.graph.root,
@@ -725,7 +778,7 @@ function readHistoryEvent(
   projection: HistoryProjection,
   recordedAt?: number
 ) {
-  const { byId, systemLogs } = projection;
+  const { byId } = projection;
   const prior = priorExecution(event);
   if (event.kind === 'node_started' && event.reference) {
     const invocation = startInvocation(projection, index, {
@@ -742,6 +795,8 @@ function readHistoryEvent(
   } else if (event.kind === 'suspended' && event.suspension?.request) {
     const { request, node, createdAt } = event.suspension;
     recordRequest(projection, { ...request, node, createdAt });
+  } else if (event.kind === 'execution_restored' && event.reference) {
+    restoreExecution(event, index, projection, recordedAt);
   } else if (event.kind === 'node_completed' && event.completion) {
     const invocation = openInvocation(projection, event.completion.reference);
     if (!invocation) return;
@@ -766,17 +821,57 @@ function readHistoryEvent(
   } else if (event.kind === 'branch_parked') {
     parkInvocation(projection, event);
   } else if (event.kind === 'safe_log') {
-    const log = {
-      index,
-      timestamp: event.timestamp,
-      stream: event.stream ?? 'output',
-      text: event.line ?? '',
-    };
-    const invocation = event.execution == null ? undefined : byId.get(identity(event.execution));
-    (invocation?.logs ?? systemLogs).push(log);
+    readHistoryLog(event, index, projection);
   } else if (event.kind === 'token_usage_observed' && event.execution != null) {
     const invocation = byId.get(identity(event.execution));
     if (invocation) invocation.usage = accumulateUsage(invocation.usage, event.usage);
+  }
+}
+
+function readHistoryLog(
+  event: HistoryEvent['event'],
+  index: number,
+  projection: HistoryProjection
+) {
+  const log = {
+    index,
+    timestamp: event.timestamp,
+    stream: event.stream ?? 'output',
+    text: event.line ?? '',
+  };
+  const invocation =
+    event.execution == null ? undefined : projection.byId.get(identity(event.execution));
+  (invocation?.logs ?? projection.systemLogs).push(log);
+}
+
+function restoreExecution(
+  event: HistoryEvent['event'],
+  index: number,
+  projection: HistoryProjection,
+  recordedAt?: number
+) {
+  const reference = event.reference;
+  if (!reference) return;
+  const id = identity(reference.execution);
+  const restored = projection.byId.get(id) ?? projection.previousPart.get(id);
+  if (
+    !restored ||
+    restored.node !== reference.node ||
+    restored.instance !== identity(reference.nodeInstance)
+  )
+    return;
+  projection.byId.set(id, restored);
+  projection.references.set(id, reference);
+  projection.latestVisit.set(JSON.stringify([restored.node, restored.mapIndices]), restored);
+  if (event.active) {
+    restored.state = 'suspended';
+    delete restored.end;
+    delete restored.endedAt;
+  } else if (event.outcome) {
+    restored.outcome = event.outcome;
+    restored.state = event.outcome.status === 'error' ? 'failed' : 'succeeded';
+    restored.end ??= index;
+    restored.endedAt ??= recordedAt;
   }
 }
 
@@ -932,8 +1027,14 @@ function readVector(vector: VectorRecord, index: number, projection: HistoryProj
     if (!request) return;
     request.resolution =
       vector.kind === 'answer' && vector.answer
-        ? { kind: 'answer', ...vector.answer, at, runId: vector.runId }
-        : { kind: 'expiry', at, runId: vector.runId };
+        ? {
+            kind: 'answer',
+            ...vector.answer,
+            answeredBy: vector.answeredBy ?? unknownAnswerer,
+            at: vector.answeredAt ?? at,
+            runId: vector.runId,
+          }
+        : { kind: vector.kind === 'expiry' ? 'expiry' : 'unavailable', at, runId: vector.runId };
   } else if (vector.kind === 'continuation' && vector.resumedFrom) {
     handoffs.push({ kind: 'continued', index, from: vector.resumedFrom });
   }

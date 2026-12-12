@@ -2,6 +2,9 @@
 //! other `WatchEvent` variant, against the minimal `FixtureStore` independent of the testkit's
 //! `InMemoryAdmissionStore`.
 
+#[path = "support/initialize.rs"]
+mod initialized;
+
 use std::sync::Arc;
 
 use openengine_cluster_protocol::{
@@ -47,6 +50,7 @@ async fn watch_seeded_history(
         FixtureBackend::new(Arc::clone(&store)),
         ConnectionContext::default(),
     );
+    initialized::initialize(&dispatcher).await;
     let (result, stream, handle) = dispatcher
         .watch(WatchParams::default())
         .await

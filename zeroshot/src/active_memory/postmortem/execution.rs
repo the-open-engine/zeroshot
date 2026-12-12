@@ -292,6 +292,8 @@ fn invocation(
     }
     Ok(NodeInvocation {
         reference: ExecutionRef {
+            origin_run_id: None,
+            public_run_id: execution.request.admitted.public_run_id.clone(),
             run_id: execution.request.run_id.clone(),
             node,
             node_instance: NodeInstanceId::new(number).map_err(|_| PostmortemError::Preparation)?,

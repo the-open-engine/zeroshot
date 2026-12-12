@@ -1,3 +1,4 @@
+import { parseLosslessJson } from './lossless-json';
 import type { WorkerOption } from './workers';
 import { validMachineCatalog, type MachineOption } from './machines';
 import { validRunSizeCatalog, type RunSizeCatalog } from './run-sizes';
@@ -45,14 +46,21 @@ export function createApiClient(base: URL, fetcher: typeof fetch = fetch): ApiCl
       signal,
       cache: 'no-store',
     });
-    const data = await response.json().catch(() => null);
-    if (!response.ok)
+    const data = await response
+      .text()
+      .then(parseLosslessJson)
+      .catch(() => null);
+    if (!response.ok) {
+      const problem = data && typeof data === 'object' ? (data as Record<string, unknown>) : {};
       throw new ApiError(
         response.status,
-        typeof data?.code === 'string' ? data.code : 'request_failed',
-        typeof data?.message === 'string' ? data.message : `Request failed (${response.status}).`,
-        data?.details
+        typeof problem.code === 'string' ? problem.code : 'request_failed',
+        typeof problem.message === 'string'
+          ? problem.message
+          : `Request failed (${response.status}).`,
+        problem.details
       );
+    }
     if (data === null)
       throw new ApiError(
         response.status,

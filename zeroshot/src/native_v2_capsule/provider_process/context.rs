@@ -64,7 +64,12 @@ fn apply_for_platform(
         .public_execution()
         .map_err(|_| NodeRunnerError::Driver)?;
     let values = [
-        reference.run_id.as_str().to_owned(),
+        reference
+            .public_run_id
+            .as_ref()
+            .unwrap_or(&reference.run_id)
+            .as_str()
+            .to_owned(),
         reference.node.as_str().to_owned(),
         kind.to_owned(),
         reference.node_instance.to_string(),

@@ -4,7 +4,9 @@ use crate::native_v2_hosting::{ProductionHostingConfig, ProductionTargetControll
 use crate::v2_run_ledger::{
     CreateRun, MAX_EVENT_BYTES, PrimaryGraphCompletion, sqlite::SqliteRunLedger,
 };
-use openengine_cluster_protocol::{FieldName, PublishedFile, RunSuspension, MAX_REQUEST_RESPONSE_BYTES};
+use openengine_cluster_protocol::{
+    FieldName, PublishedFile, RunSuspension, MAX_REQUEST_DECLARATION_BYTES,
+};
 
 fn field(index: usize) -> String {
     format!("f{index:04}{}", "x".repeat(122))
@@ -22,7 +24,12 @@ fn receipt(count: usize) -> PublishedFiles {
                         scope: FileScope::Run {
                             run_id: RunId::new("run-supervisor-test"),
                         },
-                        path: FilePath::new(format!("final/{field}/{}", "x".repeat(128))).unwrap(),
+                        path: FilePath::new(format!(
+                            "publications/{}/final/{field}/{}",
+                            "0".repeat(64),
+                            "x".repeat(128)
+                        ))
+                        .unwrap(),
                     },
                 },
             )
@@ -97,7 +104,7 @@ async fn receipt_preflight_uses_the_complete_existing_ledger_and_request_envelop
             .unwrap()
             .len(),
     );
-    let remaining = MAX_REQUEST_RESPONSE_BYTES - 1024 - overhead;
+    let remaining = MAX_REQUEST_DECLARATION_BYTES - overhead;
     let PublishedFile::Local { root, .. } = files.values_mut().next().unwrap() else {
         panic!()
     };

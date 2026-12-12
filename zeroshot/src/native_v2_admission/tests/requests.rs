@@ -166,6 +166,10 @@ async fn request_contract_at_profile_and_run_admission() {
             node.as_object_mut().assert_value().remove("signals");
             node.as_object_mut().assert_value().remove("diagnostic");
         }
+        if field == "output" && node["output"]["kind"] == "record" {
+            check(node, true).await.unwrap();
+            continue;
+        }
         let error = check(node, true).await.unwrap_err();
         assert!(error.to_string().contains("approval"), "{error}");
     }

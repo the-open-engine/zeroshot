@@ -25,7 +25,7 @@ async fn explicit_restart_keeps_the_work_done_after_a_failure() {
         .json(&["resume", &failed, "--restart"], "finish")
         .await;
     let successor = resumed
-        .assert_key("currentPartId")
+        .assert_key("runId")
         .as_str()
         .assert_value_with("successor part identity")
         .to_owned();
@@ -58,7 +58,7 @@ async fn checkpoint_selection_keeps_the_work_done_after_a_failure() {
         .await;
     assert_eq!(resumed["runId"], failed);
     let successor = resumed
-        .assert_key("currentPartId")
+        .assert_key("runId")
         .as_str()
         .assert_value_with("successor part identity")
         .to_owned();
@@ -108,7 +108,7 @@ async fn checkpoint_discard_restores_its_files_and_keeps_the_branch() {
         )
         .await;
     let successor = restored
-        .assert_key("currentPartId")
+        .assert_key("runId")
         .as_str()
         .assert_value_with("successor part identity")
         .to_owned();

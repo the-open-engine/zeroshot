@@ -293,7 +293,7 @@ impl Fixture {
 
 pub(super) fn receipt(output: &Output) -> String {
     success(output);
-    serde_json::from_slice::<Value>(&output.stdout).unwrap()["currentPartId"]
+    serde_json::from_slice::<Value>(&output.stdout).unwrap()["runId"]
         .as_str()
         .unwrap()
         .into()
@@ -348,3 +348,16 @@ fn install_shim(bin: &Path, node: &str, name: &str, script: &str) {
 
 #[path = "../support/local_graph.rs"]
 mod local_graph;
+
+mod private_identity {
+    include!("../support/run_identity.rs");
+}
+
+impl Fixture {
+    pub(super) fn execution(&self, run: &str) -> String {
+        private_identity::current(&self.root.path("state"), run)
+    }
+    pub(super) fn private_snapshot(&self, run: &str) -> Value {
+        private_identity::snapshot(&self.root.path("state"), run)
+    }
+}

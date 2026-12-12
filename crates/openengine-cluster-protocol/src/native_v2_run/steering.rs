@@ -78,8 +78,10 @@ pub fn validate_steer(text: &str) -> Result<(), String> {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunSteerParams {
     pub run_id: RunId,
-    /// When supplied, the observed part must still be current.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Host-only execution routing; never part of the public run contract.
+    #[doc(hidden)]
+    #[serde(skip)]
+    #[schemars(skip)]
     pub part_id: Option<RunId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node: Option<NodeName>,
@@ -112,7 +114,10 @@ pub struct RunSteer {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunSteerResult {
     pub run_id: RunId,
-    /// Part that owns this record.
+    /// Host-only execution routing; never part of the public run contract.
+    #[doc(hidden)]
+    #[serde(skip, default = "crate::private_run_id")]
+    #[schemars(skip)]
     pub part_id: RunId,
     pub steer: RunSteer,
 }

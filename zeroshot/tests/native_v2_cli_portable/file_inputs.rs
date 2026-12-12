@@ -309,7 +309,7 @@ fn restart_preserves_current_input_bytes_and_directory_permissions() {
             continue;
         }
         let part = receipt(&output);
-        assert_ne!(part, id);
+        assert_eq!(part, id);
         let status = settled(&fixture, &part, "finished");
         if mode == 0o000 {
             assert_eq!(
@@ -397,7 +397,8 @@ fn addressed_live_answer_preserves_files_and_releases_rejected_upload() {
     let request = loop {
         let pending = fixture.json(&["inbox", "list"]);
         if let Some(row) = pending["requests"].as_array().unwrap().first() {
-            assert_eq!(row["partId"], id);
+            assert!(row.get("partId").is_none());
+            assert_eq!(row["runId"], id);
             assert_eq!(row["node"], "approval");
             break row["requestId"].as_str().unwrap().to_owned();
         }
@@ -504,7 +505,7 @@ fn answered_request_refusals_reclaim_only_declared_uploads() {
     // Keep the accepted successor's files live while refusing new answers to its predecessor.
     let mut retained_objects = 0;
     let mut failures = Vec::new();
-    for explicit_part in [false, true] {
+    for explicit_request in [false, true] {
         let upload = fixture.json(&["file", "stage", source.to_str().unwrap()]);
         let mut output = fixture.json(&["file", "stage", source.to_str().unwrap()]);
         output["reply"] = upload;
@@ -514,8 +515,9 @@ fn answered_request_refusals_reclaim_only_declared_uploads() {
             .count();
         let mut command = fixture.command(&["answer", &id, "--input"]);
         command.arg(fixture.root.path("answer.json"));
-        if explicit_part {
-            command.args(["--part", &id]);
+        if explicit_request {
+            let detail = fixture.json(&["inbox", "show", &id]);
+            command.args(["--request-id", detail["request"]["id"].as_str().unwrap()]);
         }
         let refused = command.output().unwrap();
         assert!(!refused.status.success());
@@ -524,14 +526,14 @@ fn answered_request_refusals_reclaim_only_declared_uploads() {
             .count();
         if after != before - 1 {
             failures.push((
-                explicit_part,
+                explicit_request,
                 before,
                 after,
                 String::from_utf8_lossy(&refused.stderr).into_owned(),
             ));
         }
         retained_objects += 1;
-        assert_eq!(fixture.json(&["status", &id])["currentPartId"], successor);
+        assert_eq!(fixture.json(&["status", &id])["runId"], successor);
     }
     fs::write(fixture.root.path("release"), "release").unwrap();
     assert_eq!(
@@ -1146,9 +1148,10 @@ fn rejected_file_answers_release_uploads_without_prior_file_inputs() {
         );
         let current = fixture.json(&["status", &id]);
         if late {
-            assert_ne!(current["currentPartId"], id, "expiry owns one successor");
+            assert_eq!(current["runId"], id);
+            assert_ne!(fixture.execution(&id), id, "expiry owns one successor");
         } else {
-            assert_eq!(current["currentPartId"], id);
+            assert_eq!(current["runId"], id);
             success(&fixture.command(&["force-stop", &id]).output().unwrap());
         }
     }

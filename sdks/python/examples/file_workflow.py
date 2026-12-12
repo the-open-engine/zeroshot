@@ -53,7 +53,9 @@ async def main() -> None:
             request = await run.request()
             print(json.dumps(request.request.artifacts))
             answer = await client.stage_file(args.answer)
-            continued = await run.answer({"signals": {}, "output": {"reply": answer}})
+            continued = await run.answer(
+                {"signals": {}, "output": {"reply": answer}}, request_id=request.request.id
+            )
             result = await continued.wait()
         result.raise_for_failure()
         publication = result.artifacts["result"]

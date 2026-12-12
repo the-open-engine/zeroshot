@@ -1,9 +1,11 @@
 //! Host-owned human requests. No provider, session, timer or separate inbox storage.
 use openengine_cluster_protocol::{
     ContractValueError, FieldName, PayloadType, RecordField, RequestAnswer, RequestResolution,
-    RunResumeFrom, RunSuspension, UnixTimestampMillis, WorkerErrorCode, WorkerOutcome,
+    RunId, RunRequest, RunResumeFrom, RunSuspension, UnixTimestampMillis, WorkerErrorCode,
+    WorkerOutcome,
 };
 use serde_json::json;
+use crate::v2_run_ledger::RunEvent;
 
 pub const ASK_WORKER_REF: &str = "builtin.request.ask@1";
 pub const DEFAULT_DEADLINE_MILLIS: u64 = 7 * 24 * 60 * 60 * 1000;
@@ -25,12 +27,26 @@ pub fn input_schema() -> Result<PayloadType, ContractValueError> {
 
 pub(crate) fn has_live_file_answers(root: &openengine_cluster_protocol::GraphNode) -> bool {
     use openengine_cluster_protocol::GraphNode;
+    fn has_filepath(schema: &PayloadType) -> bool {
+        match schema {
+            PayloadType::Filepath => true,
+            PayloadType::Record { fields } => {
+                fields.values().any(|field| has_filepath(&field.value_type))
+            }
+            PayloadType::Array { items } => has_filepath(items),
+            PayloadType::Null
+            | PayloadType::Boolean
+            | PayloadType::Integer
+            | PayloadType::Number
+            | PayloadType::String
+            | PayloadType::Enum { .. } => false,
+        }
+    }
     fn visit(node: &GraphNode, parallel: bool) -> bool {
         if let GraphNode::Verifier(verifier) = node {
             return parallel
                 && verifier.worker.as_str() == ASK_WORKER_REF
-                && matches!(&verifier.output, PayloadType::Record { fields }
-                    if fields.values().any(|field| field.value_type == PayloadType::Filepath));
+                && has_filepath(&verifier.output);
         }
         let parallel = parallel || matches!(node, GraphNode::Par(_) | GraphNode::Map(_));
         openengine_cluster_server::graph_verifier::graph_node_children(node)
@@ -41,8 +57,7 @@ pub(crate) fn has_live_file_answers(root: &openengine_cluster_protocol::GraphNod
 }
 
 pub fn valid_output(output: &PayloadType) -> bool {
-    matches!(output, PayloadType::Record { fields } if fields.values().all(|field| matches!(field.value_type,
-        PayloadType::Boolean | PayloadType::Integer | PayloadType::Number | PayloadType::String | PayloadType::Filepath | PayloadType::Enum { .. })))
+    matches!(output, PayloadType::Record { .. })
 }
 
 pub fn deadline(
@@ -118,7 +133,10 @@ pub fn resolve(
         from,
         Some(RunResumeFrom::Answer { .. } | RunResumeFrom::Expiry { .. })
     ) {
-        return Err("request suspension requires zeroshot answer RUN_ID --input FILE".to_owned());
+        return Err(format!(
+            "request suspension requires zeroshot answer RUN_ID --request-id {} --input FILE",
+            request.id.as_str()
+        ));
     }
     if now >= request.expires_at {
         return Ok(RequestResolution::Expiry { request_id });
@@ -148,6 +166,17 @@ pub fn resolve(
     crate::native_v2_files::inputs::validate_input(&request.output, output)
         .map_err(|error| format!("$.output: {error}"))?;
     let resolution = RequestResolution::Answer {
+        accepted: Some(Box::new(
+            openengine_cluster_protocol::AcceptedRequestAnswer {
+                answer: RequestAnswer {
+                    signals: signals.clone(),
+                    output: output.clone(),
+                },
+                answered_by: openengine_cluster_protocol::AnsweredBy::local(),
+                answered_at: now,
+                subject: None,
+            },
+        )),
         request_id,
         answer_vector_id: None,
         answer: RequestAnswer {
@@ -159,6 +188,43 @@ pub fn resolve(
         .outcome()
         .validate()
         .map_err(|error| format!("$: {error}"))?;
+    Ok(resolution)
+}
+
+/// Trusted host materialization must preserve a separately validated public acceptance.
+pub(crate) fn resolve_attested(
+    suspension: &RunSuspension,
+    from: Option<&RunResumeFrom>,
+    now: UnixTimestampMillis,
+    (original, actor): (
+        Option<&RequestAnswer>,
+        Option<&openengine_cluster_protocol::VerifiedAnswerActor>,
+    ),
+) -> Result<RequestResolution, String> {
+    let mut resolution = resolve(suspension, from, now)?;
+    if let (
+        Some(original),
+        RequestResolution::Answer {
+            request_id,
+            answer,
+            accepted: Some(receipt),
+            ..
+        },
+    ) = (original, &mut resolution)
+    {
+        if original.signals != answer.signals {
+            return Err("materialized answer must preserve accepted signals".into());
+        }
+        let selection = RunResumeFrom::Answer {
+            request_id: request_id.clone(),
+            signals: original.signals.clone(),
+            output: original.output.clone(),
+        };
+        // Both the author's selectors and the worker value must satisfy the declaration.
+        resolve(suspension, Some(&selection), now)?;
+        receipt.answer = original.clone();
+    }
+    attest(&mut resolution, actor);
     Ok(resolution)
 }
 
@@ -180,6 +246,36 @@ pub(crate) trait RequestOutcome {
     fn outcome(&self) -> WorkerOutcome;
 }
 
+pub(crate) fn attest(
+    resolution: &mut RequestResolution,
+    actor: Option<&openengine_cluster_protocol::VerifiedAnswerActor>,
+) {
+    if let (
+        RequestResolution::Answer {
+            accepted: Some(receipt),
+            ..
+        },
+        Some(actor),
+    ) = (resolution, actor)
+    {
+        receipt.answered_by = actor.answered_by.clone();
+        receipt.subject = Some(actor.subject.clone());
+    }
+}
+
+pub(crate) fn actor(
+    context: &openengine_cluster_server::ConnectionContext,
+) -> Option<openengine_cluster_protocol::VerifiedAnswerActor> {
+    let identity = context.identity();
+    identity.answerer().map(
+        |answered_by| openengine_cluster_protocol::VerifiedAnswerActor {
+            answered_by: answered_by.clone(),
+            subject: serde_json::json!([identity.tenant().as_str(), identity.principal().as_str()])
+                .to_string(),
+        },
+    )
+}
+
 pub(crate) fn find<'a>(
     root: &'a openengine_cluster_protocol::GraphNode,
     name: &openengine_cluster_protocol::NodeName,
@@ -199,12 +295,20 @@ pub(crate) fn resolution_vector(
     resolution: &RequestResolution,
 ) -> openengine_cluster_protocol::RunVectorContent {
     match resolution {
-        RequestResolution::Answer { answer, .. } => {
-            openengine_cluster_protocol::RunVectorContent::Answer {
-                request_id: request.id.clone(),
-                answer: answer.clone(),
-            }
-        }
+        RequestResolution::Answer {
+            answer, accepted, ..
+        } => openengine_cluster_protocol::RunVectorContent::Answer {
+            request_id: request.id.clone(),
+            answer: Some(
+                accepted
+                    .as_ref()
+                    .map_or(answer, |receipt| &receipt.answer)
+                    .clone(),
+            ),
+            answer_unavailable: false,
+            answered_by: accepted.as_ref().map(|receipt| receipt.answered_by.clone()),
+            answered_at: accepted.as_ref().map(|receipt| receipt.answered_at),
+        },
         RequestResolution::Expiry { .. } => openengine_cluster_protocol::RunVectorContent::Expiry {
             request_id: request.id.clone(),
         },
@@ -315,10 +419,135 @@ pub(crate) fn validate_resolution(
     let RunSuspension::Request { request, .. } = hold else {
         return Err("run has no request".to_owned());
     };
-    let vector = resolution_event(successor_run_id, request, resolution)
-        .map_err(|error| format!("$.output: {error}"))?;
-    crate::v2_run_ledger::validate_event(&vector).map_err(|error| format!("$.output: {error}"))
+    for event in acceptance_events(successor_run_id, request, resolution)
+        .map_err(|error| format!("$.output: {error}"))?
+    {
+        crate::v2_run_ledger::validate_event(&event)
+            .map_err(|error| format!("$.output: {error}"))?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests;
+
+/// The public value and private actor correlation share one ledger transaction.
+pub(crate) fn acceptance_events(
+    run_id: &RunId,
+    request: &RunRequest,
+    resolution: &RequestResolution,
+) -> Result<Vec<RunEvent>, crate::v2_run_ledger::RunLedgerError> {
+    let mut events = vec![resolution_event(run_id, request, resolution)?];
+    if let RequestResolution::Answer {
+        accepted: Some(receipt),
+        ..
+    } = resolution
+    {
+        if let Some(subject) = &receipt.subject {
+            events.push(RunEvent::AnswerActorRecorded {
+                request_id: request.id.clone(),
+                subject: subject.clone(),
+            });
+        }
+    }
+    Ok(events)
+}
+
+/// A settled question is an immutable transaction receipt, independent of the current worker.
+pub(crate) fn replay_answer(
+    detail: &openengine_cluster_protocol::InboxShowResult,
+    from: &RunResumeFrom,
+) -> Result<bool, String> {
+    let RunResumeFrom::Answer {
+        request_id: Some(id),
+        signals,
+        output,
+    } = from
+    else {
+        return Ok(false);
+    };
+    if id != &detail.request.id {
+        return Err("Request identity mismatch".into());
+    }
+    if detail.state != openengine_cluster_protocol::RequestState::Answered {
+        return Ok(false);
+    }
+    let accepted = detail
+        .answer
+        .as_ref()
+        .ok_or("Historical answer is unavailable; it cannot be retried")?;
+    if &accepted.signals != signals || !same_answer_output(&accepted.output, output) {
+        return Err("Request already has a different accepted answer".into());
+    }
+    Ok(true)
+}
+
+fn same_answer_output(left: &serde_json::Value, right: &serde_json::Value) -> bool {
+    use serde_json::Value;
+    match (left, right) {
+        (Value::Number(left), Value::Number(right)) => {
+            // Number equality alone equates signed zeros. Keep its integer precision checks
+            // and also require the same floating-point representation.
+            left == right && left.as_f64().map(f64::to_bits) == right.as_f64().map(f64::to_bits)
+        }
+        (Value::Array(left), Value::Array(right)) => {
+            left.len() == right.len()
+                && left
+                    .iter()
+                    .zip(right)
+                    .all(|(left, right)| same_answer_output(left, right))
+        }
+        (Value::Object(left), Value::Object(right)) => {
+            left.len() == right.len()
+                && left.iter().all(|(key, left)| {
+                    right
+                        .get(key)
+                        .is_some_and(|right| same_answer_output(left, right))
+                })
+        }
+        _ => left == right,
+    }
+}
+
+/// A private staged/user-library selector has meaning in its submitting principal's namespace.
+/// The durable binding lets a retry use the accepted pins after its upload is reclaimed.
+pub(crate) fn replay_answer_as(
+    detail: &openengine_cluster_protocol::InboxShowResult,
+    from: &RunResumeFrom,
+    actor: Option<&openengine_cluster_protocol::VerifiedAnswerActor>,
+) -> Result<bool, String> {
+    if !replay_answer(detail, from)? {
+        return Ok(false);
+    }
+    let Some(answer) = &detail.answer else {
+        return Ok(false);
+    };
+    let mut private = false;
+    crate::native_v2_files::inputs::visit(
+        &detail.request.output,
+        &mut answer.output.clone(),
+        "",
+        &mut |_, value| {
+            use openengine_cluster_protocol::{RunFileInput, FileScope};
+            private |= matches!(
+                serde_json::from_value::<RunFileInput>(value.clone()),
+                Ok(RunFileInput::Staged { .. }
+                    | RunFileInput::Target {
+                        selection: openengine_cluster_protocol::FileSelection {
+                            address: openengine_cluster_protocol::FileAddress {
+                                scope: FileScope::User,
+                                ..
+                            },
+                            ..
+                        }
+                    })
+            );
+            Ok(())
+        },
+    )
+    .map_err(|_| "Historical file authority is unavailable".to_owned())?;
+    if private && detail.answer_subject.as_deref() != actor.map(|actor| actor.subject.as_str()) {
+        return Err("Request already has an answer bound to a different file authority".into());
+    }
+    Ok(true)
+}

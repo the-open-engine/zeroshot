@@ -1,3 +1,5 @@
+#[path = "support/initialize.rs"]
+mod support;
 use std::collections::BTreeMap;
 
 use async_trait::async_trait;
@@ -14,6 +16,9 @@ struct CheckpointTransport;
 impl JsonRpcTransport for CheckpointTransport {
     async fn request(&self, request: String) -> Result<String, TransportError> {
         let request: Value = serde_json::from_str(&request).assert_value();
+        if let Some(reply) = support::initialize_reply(&request) {
+            return Ok(reply);
+        }
         let result = match request["method"].as_str() {
             Some("run/checkpoints") => {
                 assert_eq!(
@@ -23,7 +28,7 @@ impl JsonRpcTransport for CheckpointTransport {
                     })
                 );
                 json!({
-                    "runId": "prior", "partId":"prior", "checkpoints": [{
+                    "runId": "prior", "checkpoints": [{
                         "checkpointId": "entry-2", "sequence": 2, "node": "write",
                         "mapIndices": [], "loopIterations": [], "createdAt": 42
                     }], "nextAfter": "entry-2"
@@ -33,11 +38,11 @@ impl JsonRpcTransport for CheckpointTransport {
                 assert_eq!(
                     request["params"],
                     json!({
-                        "runId": "prior", "partId":"prior", "successorPartId": "successor",
+                        "runId": "prior",
                         "from": {"kind": "checkpoint", "checkpointId": "entry-2"}
                     })
                 );
-                json!({"runId":"prior","currentPartId":"successor","resumedFromPartId":"prior"})
+                json!({"runId":"prior"})
             }
             _ => return Err(TransportError::Protocol("unexpected method".to_owned())),
         };
@@ -66,6 +71,9 @@ async fn typed_client_lists_and_resumes_using_the_returned_checkpoint_identity()
     assert_eq!(checkpoint.node.as_str(), "write");
     let successor = client
         .run_resume(RunResumeParams {
+            if_revision: None,
+            public_answer: None,
+            answer_actor: None,
             discard_workspace_changes: None,
             runtime: None,
             part_id: result.run_id.clone(),
@@ -85,8 +93,10 @@ async fn typed_client_lists_and_resumes_using_the_returned_checkpoint_identity()
         .await
         .assert_value();
     assert_eq!(successor.run_id, RunId::new("prior"));
-    assert_eq!(successor.current_part_id, RunId::new("successor"));
-    assert_eq!(successor.resumed_from, RunId::new("prior"));
+    assert_eq!(
+        serde_json::to_value(successor).assert_value(),
+        json!({"runId":"prior"})
+    );
 }
 
 struct RuntimeReplacementTransport;
@@ -95,6 +105,9 @@ struct RuntimeReplacementTransport;
 impl JsonRpcTransport for RuntimeReplacementTransport {
     async fn request(&self, request: String) -> Result<String, TransportError> {
         let request: Value = serde_json::from_str(&request).assert_value();
+        if let Some(reply) = support::initialize_reply(&request) {
+            return Ok(reply);
+        }
         let result = if request["method"] == "run/resume_requirements" {
             assert_eq!(request["params"]["runId"], "prior");
             assert_eq!(
@@ -109,7 +122,7 @@ impl JsonRpcTransport for RuntimeReplacementTransport {
                 request["params"]["runtime"]["runtime"]["model"],
                 "replacement-model"
             );
-            json!({"runId":"prior","currentPartId":"successor","resumedFromPartId":"prior"})
+            json!({"runId":"prior"})
         };
         Ok(json!({"jsonrpc":"2.0","id":request["id"],"result":result}).to_string())
     }
@@ -129,10 +142,8 @@ async fn typed_client_queries_fixed_requirements_and_carries_runtime_replacement
         serde_json::to_value(result).assert_value(),
         json!({"connections":{"setup":["SETUP_TOKEN"]}})
     );
-    let mut params: RunResumeParams = serde_json::from_value(
-        json!({"runId":"prior","partId":"prior","successorPartId":"successor"}),
-    )
-    .assert_value();
+    let mut params: RunResumeParams =
+        serde_json::from_value(json!({"runId":"prior"})).assert_value();
     params.runtime = Some(
         serde_json::from_value(json!({"kind":"uniform","runtime":{
             "harness":"codex","provider":"openai","model":"replacement-model"
@@ -140,11 +151,7 @@ async fn typed_client_queries_fixed_requirements_and_carries_runtime_replacement
         .assert_value(),
     );
     assert_eq!(
-        client
-            .run_resume(params)
-            .await
-            .assert_value()
-            .current_part_id,
-        RunId::new("successor")
+        client.run_resume(params).await.assert_value().run_id,
+        RunId::new("prior")
     );
 }

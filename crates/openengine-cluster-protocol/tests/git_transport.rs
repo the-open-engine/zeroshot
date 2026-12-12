@@ -213,7 +213,7 @@ fn transport_credentials_are_bounded_closed_and_redacted_in_every_envelope() {
         .assert_value();
         assert!(request.requires_git_transport());
         let resume: RunResumeParams = serde_json::from_value(json!({
-            "runId":"run-1", "partId":"run-1", "successorPartId":"run-2", "gitCredentials":wire
+            "runId":"run-1", "gitCredentials":wire
         }))
         .assert_value();
         for debug in [

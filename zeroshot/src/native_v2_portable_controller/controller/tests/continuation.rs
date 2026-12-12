@@ -241,6 +241,7 @@ async fn the_prepared_root_is_captured_by_the_first_part_that_saves_it() {
             runs.join(part),
         );
         bootstrap.predecessor = predecessor.replace(RunId::new(part));
+        bootstrap.public_run_id = Some(RunId::new("first"));
         bootstrap.checkpoint_repository = root.path().join("checkpoint-repositories/run");
         let prepared = prepare_controller_start(&bootstrap).await.assert_value();
         let runtime = configure_workspace_checkpoints(

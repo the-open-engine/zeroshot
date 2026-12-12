@@ -30,7 +30,10 @@ impl Drop for SetupGuard<'_> {
 
 #[async_trait]
 impl JsonRpcTransport for OutageTransport {
-    async fn request(&self, _: String) -> Result<String, TransportError> {
+    async fn request(&self, request: String) -> Result<String, TransportError> {
+        if let Some(reply) = initialize_reply(&serde_json::from_str(&request).assert_value()) {
+            return Ok(reply);
+        }
         self.unary_requests.fetch_add(1, Ordering::SeqCst);
         Err(TransportError::Protocol(
             "unexpected unary request".to_owned(),
@@ -100,7 +103,8 @@ fn outage_backend(
         let request: Value = serde_json::from_str(&request).assert_value();
         let mut result = json!({"subscriptionId":"first","runId":"run-contract","atCursor":"v2:0"});
         if command == "attach" {
-            result = json!({"subscriptionId":"first","partId":"run-contract","runId":"run-contract","execution":"worker-1"});
+            result =
+                json!({"subscriptionId":"first","runId":"run-contract","execution":"worker-1"});
         }
         let response = json!({"jsonrpc":"2.0","id":request["id"],"result":result});
         write
@@ -110,11 +114,11 @@ fn outage_backend(
         let mut event = match command.as_str() {
             "watch" => serde_json::to_value(status("admitted")).assert_value(),
             "logs" => json!({
-                "partId":"run-contract","runId":"run-contract", "timestamp":1725000000123_u64,
+                "runId":"run-contract", "timestamp":1725000000123_u64,
                 "record":{"level":"info","target":"agent","message":"before disconnect"}
             }),
             "attach" => json!({
-                "partId":"run-contract","runId":"run-contract","execution":"worker-1",
+                "runId":"run-contract","execution":"worker-1",
                 "event":{"type":"output","text":"before disconnect"}
             }),
             _ => unreachable!(),

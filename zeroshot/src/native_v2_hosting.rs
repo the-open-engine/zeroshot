@@ -28,6 +28,8 @@ pub use delivery_validation::{HostedDeliveryValidationFactory, HostedDeliveryVal
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) use allocator::test_workspace_paths;
 #[cfg(test)]
+mod authority_tests;
+#[cfg(test)]
 mod input_size_tests;
 #[cfg(test)]
 mod tests;
@@ -94,11 +96,7 @@ pub async fn build_production_target_authority(
             .map_err(|_| ProductionHostingError::CapsuleConfiguration)?;
     }
     prepare_storage_root(&config.storage_root)?;
-    let factory = Arc::new(ProductionTargetControllerFactory::new(config));
-    Ok(NativeV2TargetAuthority::new_with_operator_diagnostics(
-        factory.clone(),
-        factory.operator_diagnostics.clone(),
-    ))
+    Ok(ProductionTargetControllerFactory::new(config).target_authority())
 }
 
 /// Host-owned non-secret capabilities used to compose one installed target.
@@ -201,6 +199,41 @@ impl ProductionTargetControllerFactory {
             operator_diagnostics,
             workspace_admission: Arc::new(tokio::sync::Mutex::new(())),
         }
+    }
+
+    /// Compose an authority sharing this factory's admission state and private diagnostic store.
+    ///
+    /// A trusted host can retain the factory for [`Self::submit_hosted_with_origin`] and obtain
+    /// its controller through [`NativeV2TargetAuthority::controller`]. Diagnostic reads still
+    /// require the private server's operator capability; this does not expose the store.
+    #[must_use]
+    pub fn target_authority(&self) -> NativeV2TargetAuthority {
+        NativeV2TargetAuthority::new_with_operator_diagnostics(
+            Arc::new(self.clone()),
+            self.operator_diagnostics.clone(),
+        )
+    }
+
+    /// Admit a private hosted task under its authenticated original public run ID.
+    ///
+    /// Pass `(request, profile_digest, original_run_id)`. Use `None` for an exact submission's
+    /// digest, or the host's frozen selector digest for a resolved profile. The host must prove
+    /// the original ID independently of submission JSON. `request.run_id` still owns task
+    /// routing, credentials and file pins; the returned receipt retains that private routing.
+    /// The factory captures author-facing input before hydration and uses the same credential,
+    /// validation, retry and cleanup path as [`TargetControllerFactory::submit`]. Identical keyed
+    /// retries keep the first admitted origin.
+    pub async fn submit_hosted_with_origin(
+        &self,
+        controller: &NativeV2PlatformController,
+        request: (
+            TargetRunRequest,
+            Option<openengine_cluster_protocol::Sha256Digest>,
+            RunId,
+        ),
+    ) -> Result<TargetRunReceipt, TargetAuthorityError> {
+        self.submit_with_files(controller, (request.0, request.1, Some(request.2)))
+            .await
     }
 
     pub async fn create_controller(
@@ -369,7 +402,8 @@ impl TargetControllerFactory for ProductionTargetControllerFactory {
         controller: &NativeV2PlatformController,
         request: TargetRunRequest,
     ) -> Result<TargetRunReceipt, TargetAuthorityError> {
-        self.submit_with_files(controller, request, None).await
+        self.submit_with_files(controller, (request, None, None))
+            .await
     }
 
     fn supports_profile_submissions(&self) -> bool {
@@ -382,7 +416,7 @@ impl TargetControllerFactory for ProductionTargetControllerFactory {
         request: TargetRunRequest,
         digest: openengine_cluster_protocol::Sha256Digest,
     ) -> Result<TargetRunReceipt, TargetAuthorityError> {
-        self.submit_with_files(controller, request, Some(digest))
+        self.submit_with_files(controller, (request, Some(digest), None))
             .await
     }
 }
@@ -391,14 +425,15 @@ impl ProductionTargetControllerFactory {
     async fn submit_with_files(
         &self,
         controller: &NativeV2PlatformController,
-        request: TargetRunRequest,
-        digest: Option<openengine_cluster_protocol::Sha256Digest>,
+        request: (
+            TargetRunRequest,
+            Option<openengine_cluster_protocol::Sha256Digest>,
+            Option<RunId>,
+        ),
     ) -> Result<TargetRunReceipt, TargetAuthorityError> {
-        let uploads = request.submission.initial_input.clone();
-        let schema = request.submission.graph.initial_input.clone();
-        let result = self
-            .submit_prepared_with_files(controller, request, digest)
-            .await;
+        let uploads = request.0.submission.initial_input.clone();
+        let schema = request.0.submission.graph.initial_input.clone();
+        let result = self.submit_prepared_with_files(controller, request).await;
         if let Some(files) = &self.config.workspace_files {
             let _ = files.release_staged_inputs(&schema, &uploads);
         }
@@ -496,10 +531,13 @@ impl ProductionTargetControllerFactory {
     async fn submit_prepared_with_files(
         &self,
         controller: &NativeV2PlatformController,
-        request: TargetRunRequest,
-        profile_digest: Option<openengine_cluster_protocol::Sha256Digest>,
+        request: (
+            TargetRunRequest,
+            Option<openengine_cluster_protocol::Sha256Digest>,
+            Option<RunId>,
+        ),
     ) -> Result<TargetRunReceipt, TargetAuthorityError> {
-        let mut request = request;
+        let (mut request, profile_digest, public_run_id) = request;
         self.prepare_submission_files(&mut request)?;
         let TargetRunRequest {
             run_id,
@@ -538,6 +576,7 @@ impl ProductionTargetControllerFactory {
             .await
             .map_err(project_platform_error)?;
         let run_id = self.freeze_submission_files(run_id, &mut submission, &original_input)?;
+        let original_input = (original_input != submission.initial_input).then_some(original_input);
         let run_id = if let Some(workspace) = &submission.workspace {
             if let Some(files) = &self.config.workspace_files {
                 let files = files.clone();
@@ -614,26 +653,20 @@ impl ProductionTargetControllerFactory {
             commit_identity,
             commit_co_author,
         };
-        let receipt = match profile_digest {
-            Some(digest) => {
-                controller
-                    .submit_profile_with_exact_environment(
-                        (params, digest),
-                        environment,
-                        credentials,
-                    )
-                    .await
-            }
-            None => {
-                controller
-                    .submit_with_exact_environment_and_source_credentials(
-                        params,
-                        environment,
-                        credentials,
-                    )
-                    .await
-            }
-        };
+        let receipt = controller
+            .submit_hosted_with_exact_environment(
+                (
+                    params,
+                    profile_digest,
+                    crate::native_v2_platform::RunAdmissionOrigin {
+                        run_id: public_run_id.unwrap_or_else(|| run_id.clone()),
+                        original_input,
+                    },
+                ),
+                environment,
+                credentials,
+            )
+            .await;
         // These refusals precede durable acceptance. Ambiguous storage/runtime failures retain
         // pins so that lost-ack replay and accepted-run recovery never depend on mutable inputs.
         if let Err(

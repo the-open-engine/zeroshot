@@ -1,6 +1,7 @@
 import { humanize, type PersonRequest } from './run-history';
 import type { PendingHandoff } from './run-story';
 import { RequestAttachments } from './PublishedFiles';
+import { RecordedValue } from './RecordedValue';
 import { smallestValue } from './schema';
 
 /** The run lists' date and time format, local time; another year is named. */
@@ -70,6 +71,7 @@ export function requestStatus(request: PersonRequest, context: RequestContext, n
     return resolution.at !== undefined && createdAt !== undefined
       ? `Answered after ${formatWait(resolution.at - createdAt)}`
       : 'Answered';
+  if (resolution?.kind === 'unavailable') return 'Historical answer unavailable';
   if (resolution?.kind === 'expiry') return `No answer before ${formatMoment(expiresAt, now)}`;
   if (context.pendingHandoff) return 'Handed off';
   if (context.successor) return 'Continuing';
@@ -95,11 +97,7 @@ export function answerExample(request: PersonRequest): string {
   return JSON.stringify({ signals, output: output === undefined ? {} : output });
 }
 
-/**
- * The question and its allowed answers. Who answered is not recorded, so it is never shown;
- * the chosen label is marked, the others stay quiet. The answer's own output is the
- * execution's output, shown with it.
- */
+/** The issued question and its immutable accepted answer, including its answer-time label. */
 export function PersonRequestView({
   request,
   runId,
@@ -143,6 +141,17 @@ export function PersonRequestView({
         </div>
       )}
       <p className="request-status">{requestStatus(request, context)}</p>
+      {(answer || request.resolution?.kind === 'unavailable') && (
+        <div className="request-answer">
+          <p>Answered by {answer?.answeredBy?.displayName ?? 'Answerer unknown'}</p>
+          {answer && (
+            <RecordedValue
+              value={{ signals: answer.signals, output: answer.output }}
+              decodeJsonStrings={false}
+            />
+          )}
+        </div>
+      )}
       {pending &&
         context.answerable &&
         context.waiting &&

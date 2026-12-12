@@ -215,10 +215,20 @@ impl PortableRunController {
         require_preparing(&prepared, preparation_deadline)?;
         let receipt = inner
             .submit_with_exact_environment_until(
-                RunSubmitParams {
-                    run_id: bootstrap.run_id.clone(),
-                    submission: bootstrap.submission,
-                },
+                (
+                    RunSubmitParams {
+                        run_id: bootstrap.run_id.clone(),
+                        submission: bootstrap.submission,
+                    },
+                    Some(crate::native_v2_platform::RunAdmissionOrigin {
+                        run_id: prepared
+                            .admitted
+                            .public_run_id
+                            .clone()
+                            .ok_or(PortableControllerError::DurableIdentity)?,
+                        original_input: prepared.admitted.original_input.clone(),
+                    }),
+                ),
                 prepared.environment,
                 preparation_deadline,
             )
@@ -276,6 +286,19 @@ impl PortableRunController {
     #[must_use]
     pub fn run_id(&self) -> &RunId {
         &self.run_id
+    }
+
+    /// Version-gated private socket stop; its frame may queue while this process is stalled.
+    pub(super) async fn queued_force(
+        &self,
+        params: openengine_cluster_protocol::RunForceParams,
+    ) -> Result<openengine_cluster_protocol::RunForceResult, openengine_cluster_server::BackendError>
+    {
+        self.require_run(&params.run_id)?;
+        self.inner
+            .force(params)
+            .await
+            .map_err(crate::native_v2_platform::platform_backend_error)
     }
 
     #[must_use]
@@ -405,9 +428,11 @@ async fn prepare_controller_start(
     )
     .with_run_sizes(&sizes);
     admission.checkpointless_requests = bootstrap.predecessor.is_some();
-    let admitted = NativeV2Admission
+    let mut admitted = NativeV2Admission
         .admit_with_context(bootstrap.submission.clone(), admission)
         .await?;
+    admitted.public_run_id = Some(original_run_id(bootstrap).await?);
+    admitted.original_input = bootstrap.original_input.clone();
     let environment = bootstrap
         .environment
         .for_runtime(&admitted.runtime, admitted.environment.as_ref())?;
@@ -424,6 +449,34 @@ async fn prepare_controller_start(
         ledger,
         existing,
     })
+}
+
+async fn original_run_id(
+    bootstrap: &PortableControllerBootstrap,
+) -> Result<RunId, PortableControllerError> {
+    if let Some(id) = &bootstrap.public_run_id {
+        return Ok(id.clone());
+    }
+    let Some(predecessor) = &bootstrap.predecessor else {
+        return Ok(bootstrap.run_id.clone());
+    };
+    let root = bootstrap
+        .storage
+        .parent()
+        .ok_or(PortableControllerError::Bootstrap)?;
+    let source =
+        SqliteRunLedger::open_read_only(root.join(predecessor.as_str()).join("runs.sqlite3"))?;
+    let stored = source
+        .get(predecessor)
+        .await?
+        .ok_or(PortableControllerError::DurableIdentity)?;
+    if let Some(id) = stored.admitted.public_run_id {
+        return Ok(id);
+    }
+    if source.owned_continuation(predecessor).await?.is_some() {
+        return Err(PortableControllerError::DurableIdentity);
+    }
+    Ok(predecessor.clone())
 }
 
 fn open_controller_storage(
@@ -686,7 +739,11 @@ async fn seed_predecessor_history(
                 )
             } else {
                 Some(crate::native_v2_observability::lineage::part_cursor(
-                    &bootstrap.delivery_run_id,
+                    prepared
+                        .admitted
+                        .public_run_id
+                        .as_ref()
+                        .ok_or(PortableControllerError::DurableIdentity)?,
                     &crate::v2_run_ledger::initial_cursor(),
                 ))
             },
@@ -1107,6 +1164,7 @@ impl CapsuleAllocator for SingleRunAllocator {
             None => runtime.cleanup,
         };
         Ok(AllocatedCapsule {
+            request_continuation: None,
             file_publisher: runtime.file_publisher,
             node_instance_floor: runtime.node_instance_floor,
             checkpoints: runtime.checkpoints,

@@ -1,3 +1,5 @@
+#[path = "support/initialize.rs"]
+mod initialized;
 use async_trait::async_trait;
 use openengine_cluster_protocol::{
     ApplyParams, ApplyResult, ClusterStatus, GetParams, GetResult, InitializeParams,
@@ -75,6 +77,7 @@ fn graph() -> serde_json::Value {
 #[tokio::test]
 async fn admission_dispatch_routes_typed_plan_and_apply() {
     let dispatcher = Dispatcher::new(RoutingBackend, ConnectionContext::default());
+    initialized::initialize(&dispatcher).await;
     let plan: serde_json::Value = serde_json::from_str(
         &dispatcher
             .dispatch(

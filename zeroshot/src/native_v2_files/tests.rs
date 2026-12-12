@@ -387,6 +387,8 @@ fn temporary_uploads_cannot_replace_or_be_released_as_internal_pins() {
 fn staged_inputs_and_managed_publications_have_separate_idempotent_ownership() {
     let temp = tempdir();
     let disk = store(temp.path());
+    disk.bind_public_run(&pin().run_id, &[pin().run_id])
+        .unwrap();
     let who = identity("user");
     let access = FileAccess {
         target: "target-one",
@@ -437,7 +439,7 @@ fn staged_inputs_and_managed_publications_have_separate_idempotent_ownership() {
     assert_eq!(
         disk.list(&access, run_scope.clone(), &path(""))
             .assert_value(),
-        vec![address.clone()]
+        vec![publication::canonical_address(&pin().run_id, &address)]
     );
     assert!(disk.remove(&access, &address).is_err());
     assert!(
@@ -758,6 +760,8 @@ fn restart_reclaims_abandoned_transfers_and_objects_but_preserves_active_leases(
 fn request_and_final_publications_keep_independent_names_and_operation_domains() {
     let temp = tempdir();
     let disk = store(temp.path());
+    disk.bind_public_run(&pin().run_id, &[pin().run_id])
+        .unwrap();
     let who = identity("user");
     let access = FileAccess {
         target: "target-one",

@@ -193,6 +193,9 @@ async fn websocket_resolves_once_before_frames_and_keeps_identity_stable() {
     );
     let (mut client, server) = connect_websocket(binding).await;
 
+    client.send(Message::Text(json!({"jsonrpc":"2.0","id":-1,"method":"initialize","params":{"protocolVersion":openengine_cluster_protocol::PROTOCOL_VERSION}}).to_string().into())).await.assert_value();
+    let reply = client.next().await.assert_value().assert_value();
+    assert!(reply.to_text().unwrap().contains("result"));
     for id in [1, 2] {
         client
             .send(Message::Text(
@@ -209,12 +212,15 @@ async fn websocket_resolves_once_before_frames_and_keeps_identity_stable() {
         }
     }
     assert_eq!(resolver_calls.load(Ordering::SeqCst), 1);
-    assert_eq!(backend.calls.load(Ordering::SeqCst), 2);
+    assert_eq!(backend.calls.load(Ordering::SeqCst), 3);
     assert_eq!(
         backend.identities.lock().as_slice(),
-        &[identity(100), identity(100)]
+        &[identity(100), identity(100), identity(100)]
     );
-    assert_eq!(backend.cancellations.lock().as_slice(), &[false, true]);
+    assert_eq!(
+        backend.cancellations.lock().as_slice(),
+        &[false, false, true]
+    );
 
     client.close(None).await.assert_value();
     server.await.assert_value().assert_value();
@@ -307,6 +313,19 @@ async fn identity_shaped_params_are_invalid_and_cannot_change_context() {
         ConnectionContext::new(expected_identity, Default::default()),
     );
 
+    let reply = dispatcher
+        .dispatch_decoded(
+            openengine_cluster_protocol::RequestId::Integer(-1),
+            "initialize",
+            json!({"protocolVersion":openengine_cluster_protocol::PROTOCOL_VERSION}),
+        )
+        .await;
+    assert!(
+        serde_json::from_str::<Value>(&reply)
+            .unwrap()
+            .get("result")
+            .is_some()
+    );
     for (index, params) in [
         json!({"principal":"attacker"}),
         json!({"tenant":"other-tenant"}),
@@ -334,7 +353,7 @@ async fn identity_shaped_params_are_invalid_and_cannot_change_context() {
             INVALID_PARAMS
         );
     }
-    assert_eq!(backend.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(backend.calls.load(Ordering::SeqCst), 1);
 }
 #[path = "support/assert_value.rs"]
 mod assert_value;

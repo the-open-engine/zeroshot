@@ -50,12 +50,13 @@ impl LocalCliBackend {
         discard_workspace_changes: bool,
     ) -> Result<openengine_cluster_protocol::RunResumeResult, NativeV2CliError> {
         if !physical.is_live_answer() {
-            return self.resume_local(physical, discard_workspace_changes).await;
+            // Suspended recovery owns an admitted graph and runtime. Keep that future out
+            // of the live-answer/CLI frame instead of reserving both paths on its stack.
+            return Box::pin(self.resume_local(physical, discard_workspace_changes)).await;
         }
-        let mut params = physical;
+        let params = physical;
         let part = params.part_id.clone();
         let result = async {
-            self.absolutize_live_answer(&mut params).await?;
             let transport = match self.connect_run(&part, false).await {
                 Ok(transport) => transport,
                 Err(error) => {
@@ -65,6 +66,14 @@ impl LocalCliBackend {
                     return Err(error);
                 }
             };
+            drop(transport);
+            let transport =
+                crate::native_v2_portable_controller::process::connect_answer_transport(
+                    &self.existing_run_paths(&part)?,
+                    &self.current_directory,
+                )
+                .await
+                .map_err(local_error)?;
             ClusterClient::new(transport.as_ref())
                 .run_resume(params)
                 .await
@@ -104,39 +113,6 @@ impl LocalCliBackend {
             .ok_or_else(|| invalid_request(missing))
     }
 
-    pub(super) async fn absolutize_live_answer(
-        &self,
-        params: &mut openengine_cluster_protocol::RunResumeParams,
-    ) -> Result<(), NativeV2CliError> {
-        let Some(RunResumeFrom::Answer {
-            output, request_id, ..
-        }) = &mut params.from
-        else {
-            return Ok(());
-        };
-        let stored = self
-            .stored_request_part(&params.run_id, "request is unavailable")
-            .await?;
-        let hold = crate::native_v2_request::selected(&stored.snapshot, request_id.as_ref())
-            .map_err(invalid_request)?;
-        if let openengine_cluster_protocol::RunSuspension::Request { request, .. } = hold {
-            crate::native_v2_files::inputs::visit(&request.output, output, "", &mut |_, value| {
-                if let Some(path) = value.as_str() {
-                    *value = serde_json::Value::String(
-                        self.current_directory
-                            .join(path)
-                            .to_str()
-                            .ok_or("invalid local path")?
-                            .to_owned(),
-                    );
-                }
-                Ok(())
-            })
-            .map_err(invalid_request)?;
-        }
-        Ok(())
-    }
-
     pub(super) async fn release_selected_answer_uploads(
         &self,
         run: &RunSelector,
@@ -145,21 +121,6 @@ impl LocalCliBackend {
     ) -> Result<(), NativeV2CliError> {
         let schema = self.selected_request_schema(run, request_id).await?;
         crate::native_v2_cli::files::release_staged_uploads(&self.state_root, &schema, output)
-    }
-
-    pub(super) async fn release_answer_uploads(
-        &self,
-        run_id: &RunId,
-        id: Option<&openengine_cluster_protocol::VectorId>,
-        output: &serde_json::Value,
-    ) -> Result<(), NativeV2CliError> {
-        let (paths, _directory) = self.recorded_storage(run_id)?;
-        let ledger = SqliteRunLedger::open_read_only(paths.ledger()).map_err(local_error)?;
-        if let Some(schema) = crate::v2_run_ledger::inbox::answer_schema(&ledger, run_id, id).await
-        {
-            crate::native_v2_cli::files::release_staged_uploads(&self.state_root, &schema, output)?;
-        }
-        Ok(())
     }
 
     pub(super) async fn resolve_local_request(

@@ -118,7 +118,7 @@ mod tests {
     }
 
     #[test]
-    fn released_continuation_record_reads_with_its_original_identity() {
+    fn released_continuation_keeps_its_storage_identity_and_is_refused_as_v5_wire() {
         let prior = released_protocol::RunVector {
             id: released_protocol::VectorId::new("continuation-1").unwrap(),
             run_id: released_protocol::RunId::new("successor"),
@@ -128,16 +128,11 @@ mod tests {
             },
         };
         let stored = serde_json::to_value(prior).unwrap();
-        let current: openengine_cluster_protocol::RunVector =
-            serde_json::from_value(stored.clone()).unwrap();
-        assert_eq!(serde_json::to_value(&current).unwrap(), stored);
-        assert!(matches!(
-            current.content,
-            openengine_cluster_protocol::RunVectorContent::Continuation {
-                history_through: None,
-                checkpoint_id: None,
-                ..
-            }
-        ));
+        let legacy: released_protocol::RunVector = serde_json::from_value(stored.clone()).unwrap();
+        assert_eq!(serde_json::to_value(legacy).unwrap(), stored);
+        assert_eq!(stored["runId"], "successor");
+        assert_eq!(stored["resumedFrom"], "root");
+        // Native storage has its own legacy decoder; a v5 public reader is never that adapter.
+        assert!(serde_json::from_value::<openengine_cluster_protocol::RunVector>(stored).is_err());
     }
 }

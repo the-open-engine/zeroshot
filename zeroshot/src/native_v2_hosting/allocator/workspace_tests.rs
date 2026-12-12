@@ -384,6 +384,7 @@ async fn completed_input_cleanup_preserves_an_explicit_managed_publication() {
         .file_publisher(&workspace)
         .assert_value()
         .publish(FilePublication {
+            public_run_id: None,
             owner: FilePublicationOwner::Final {
                 run_id: run.clone(),
             },

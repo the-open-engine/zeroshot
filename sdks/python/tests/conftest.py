@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -14,8 +17,11 @@ import sys
 import time
 
 args = sys.argv[1:]
+assert args[:2] == ["--api-contract", "zeroshot.hosted-runs/v5"]
+args = args[2:]
 log_path = os.environ.get("FAKE_ZEROSHOT_LOG")
 handoff = os.environ.get("FAKE_WATCH_HANDOFF")
+reset = os.environ.get("FAKE_HISTORY_RESET")
 if handoff and os.path.exists(handoff):
     os.environ["FAKE_HEAD_PART"] = "child"
 
@@ -27,10 +33,17 @@ def option(name):
 
 def request_status():
     text_bytes = os.environ.get("FAKE_REQUEST_STREAM_BYTES")
-    return {"phase":"suspended","reason":"request","node":"approval","createdAt":1000,
+    status = {"phase":"suspended","reason":"request","node":"approval","createdAt":1000,
             "request":{"id":"question","text":"?" * int(text_bytes) if text_bytes else "Approve?",
                        "signals":{"decision":["approved","rejected"]},
                        "output":{"kind":"record","fields":{}},"expiresAt":2000},"metadata":{}}
+    if os.environ.get("FAKE_LARGE_V5_REQUEST"):
+        status["request"]["output"]["fields"] = {
+            "field" + str(field): {"required": True, "type": {"kind": "enum", "values": [
+                f"l{index:04d}" + "a" * 123 for index in range(count)
+            ]}} for field, count in enumerate([4096, 4096, 4096, 3694])
+        }
+    return status
 
 def canonical(run_id):
     return "logical-root" if run_id == os.getenv("FAKE_ALIAS") else run_id
@@ -38,10 +51,8 @@ def canonical(run_id):
 def projection(run_id, status, cursor):
     if os.environ.get("FAKE_REQUEST_STATUS") == "1" and status["phase"] == "admitted":
         status = request_status()
-    return {
+    value = {
         "runId": canonical(run_id),
-        "partId": option("--part") or os.getenv("FAKE_HEAD_PART") or run_id,
-        "currentPartId": os.getenv("FAKE_HEAD_PART") or run_id,
         "title": "Fake run",
         "source": {
             "repository": "owner/repo",
@@ -52,6 +63,12 @@ def projection(run_id, status, cursor):
         "atCursor": cursor,
         "status": status,
     }
+    if os.environ.get("FAKE_LARGE_V5_REQUEST"):
+        value["contextSources"] = [
+            {"repository": f"owner/project{index}", "branch": "b" * 200, "revision": "0" * 40}
+            for index in range(24)
+        ]
+    return value
 
 def fail(kind, code, message, details):
     print(json.dumps({
@@ -206,7 +223,7 @@ elif args and args[0] == "run":
         print(json.dumps({"valid": True}))
     else:
         run_id = "01900000-0000-7000-8000-000000000001"
-        print(json.dumps({"runId": run_id, "currentPartId": run_id}))
+        print(json.dumps({"runId": run_id}))
 elif args and args[0] == "list":
     runs = []
     if os.environ.get("FAKE_LIST_ONE") == "1":
@@ -222,7 +239,7 @@ elif args and args[0] == "steer":
     if os.environ.get("FAKE_STEER_FAIL"):
         fail("invalid_request", "invalid_request", "run already has successor next", {})
     text = entry["text"]
-    print(json.dumps({"runId":canonical(args[1]),"partId":option("--part") or args[1],
+    print(json.dumps({"runId":canonical(args[1]),
         "steer":{"id":"steer-1","createdAt":1000,
         "textBytes":len(text.encode()),"excerpt":text.encode()[:1024].decode("utf-8", "ignore"),
         "receivedExecutions":0,"executions":[],
@@ -231,15 +248,17 @@ elif args and args[0] == "suspend":
     status = {"phase":"running","activeExecutions":[],"suspendRequested":True}
     print(json.dumps(projection(args[1], status, "v2:1")))
 elif args[:2] in (["inbox", "list"], ["inbox", "show"]):
-    request={"id":"question","text":"Approve?","signals":{"decision":["approved","rejected"]},"output":{"kind":"record","fields":{}},"expiresAt":2000}
-    row={"runId":"original","partId":os.getenv("FAKE_HEAD_PART") or "original",
+    request={"id":option("--request-id") or "question","text":"Approve?",
+             "signals":{"decision":["approved","rejected"]},
+             "output":{"kind":"record","fields":{}},"expiresAt":2000}
+    row={"runId":"original","requestId":"question",
          "node":"approval","createdAt":1000,"expiresAt":2000,"state":"pending"}
     if os.getenv("FAKE_INBOX_REQUEST_ID"):
         row["requestId"] = os.environ["FAKE_INBOX_REQUEST_ID"]
     if args[1] == "list": print(json.dumps({"requests":[row],"nextAfter":"original"}))
     else:
         part = option("--part") or os.getenv("FAKE_HEAD_PART") or args[2]
-        print(json.dumps({"runId":args[2],"partId":part,
+        print(json.dumps({"runId":args[2],
                           "node":"approval","createdAt":1000,
                           "request":request,"state":"pending"}))
 elif args and args[0] in ("answer", "resume"):
@@ -250,15 +269,15 @@ elif args and args[0] in ("answer", "resume"):
     current = os.getenv("FAKE_HEAD_PART") or args[1]
     if option("--part") is not None and option("--part") != current:
         fail("invalid_request","stale_part","selected part is no longer current",{})
-    print(json.dumps({"runId":args[1],"currentPartId":"successor",
-                      "resumedFromPartId":current}))
+    print(json.dumps({"runId":args[1]}))
 elif args and args[0] == "vectors":
-    root = args[2] if args[1] == "show" else args[1]
-    vector={"id":"vector-1","kind":"suspend_request","runId":root,"partId":"original","createdAt":1762905600000}
+    root = canonical(args[2] if args[1] == "show" else args[1])
+    vector={"id":os.getenv("FAKE_VECTOR_ID", "vector-1"),"kind":"suspend_request",
+            "runId":os.getenv("FAKE_VECTOR_RUN_ID", root),"createdAt":1762905600000}
     vectors=[vector]
     if os.environ.get("FAKE_STEER_VECTORS"):
-        vector={"id":"steer-1","kind":"steer","runId":root,"partId":"original","createdAt":1762905600000}
-        receipt={"id":"receipt-1","kind":"steer_receipt","runId":root,"partId":"original",
+        vector={"id":"steer-1","kind":"steer","runId":root,"createdAt":1762905600000}
+        receipt={"id":"receipt-1","kind":"steer_receipt","runId":root,
                  "createdAt":1762905600001,"steerId":"steer-1","execution":"execution-1"}
         vectors=[{**vector,"textBytes":262144},receipt]
         vector={**vector,"text":"é"*131072}
@@ -266,9 +285,16 @@ elif args and args[0] == "vectors":
         print(json.dumps(vector))
     else:
         part = option("--part") or os.getenv("FAKE_HEAD_PART") or args[1]
-        print(json.dumps({"runId":args[1],"partId":part,"vectors":vectors,"nextAfter":"vector-1"}))
+        print(json.dumps({"runId":root,"vectors":vectors,"nextAfter":"vector-1"}))
 elif args and args[0] == "status":
-    if os.environ.get("FAKE_WATCH_FAILURE") in ("early", "outage_failed_run"):
+    saved = (log_path or "") + ".status." + args[1].replace("/", "_")
+    if os.path.exists(saved):
+        with open(saved) as stream:
+            print(stream.read())
+    elif reset and os.path.exists(reset):
+        status = {"phase":"running","activeExecutions":[]}
+        print(json.dumps(projection(args[1], status, "fresh-position")))
+    elif os.environ.get("FAKE_WATCH_FAILURE") in ("early", "outage_failed_run"):
         print(json.dumps(projection(args[1], failed_status, "v2:2")))
     elif handoff and os.path.exists(handoff):
         running = {"phase": "running", "activeExecutions": []}
@@ -290,7 +316,6 @@ elif args and args[0] == "watch":
         raise SystemExit(0)
     if os.getenv("FAKE_HISTORY_PART") and option("--part") is None:
         previous = projection(args[1], request_status(), "previous:2")
-        previous["partId"] = os.environ["FAKE_HISTORY_PART"]
         previous["cursor"] = previous.pop("atCursor")
         print(json.dumps(previous), flush=True)
         queued = projection(args[1], {"phase": "queued"}, "current@cloud:0")
@@ -306,6 +331,11 @@ elif args and args[0] == "watch":
     )
     running["cursor"] = running.pop("atCursor")
     print(json.dumps(running), flush=True)
+    if reset and not os.path.exists(reset):
+        with open(reset, "w"):
+            pass
+        print("Reconnecting to target", file=sys.stderr)
+        fail("history_reset", "history.reset", "history rewound; reload without after", {})
     if failure in ("outage", "outage_failed_run"):
         fail("target", "target.unavailable", "cannot reach target", {})
     if failure in ("early", "wrong_run"):
@@ -334,6 +364,9 @@ elif args and args[0] == "watch":
         finished["padding"] = "x" * (
             int(os.environ["FAKE_WATCH_FRAME_BYTES"]) - len(json.dumps(finished))
         )
+    if log_path:
+        with open(log_path + ".status." + args[1].replace("/", "_"), "w") as stream:
+            json.dump({**finished, "atCursor": finished["cursor"]}, stream)
     print(json.dumps(finished), flush=True)
     time.sleep(float(os.environ.get("FAKE_WATCH_HOLD_OPEN", "0")))
     if failure == "terminal":
@@ -346,7 +379,6 @@ elif args and args[0] == "watch":
 elif args and args[0] == "logs":
     event = {
         "runId": args[1],
-        "partId": option("--part") or os.getenv("FAKE_HEAD_PART") or args[1],
         "cursor": "v2:3",
         "timestamp": 1725000000123,
         "record": {"level": "info", "target": "agent", "message": "done"},
@@ -354,13 +386,16 @@ elif args and args[0] == "logs":
     if option("--execution") is not None:
         event["execution"] = option("--execution")
     print(json.dumps(event))
+    if reset:
+        print("Reconnecting to target", file=sys.stderr)
+        fail("history_reset", "history.reset", "history rewound; reload without after", {})
 elif args and args[0] == "discard-workspace":
     if args[1] == "missing":
         fail("run_not_found", "run.not_found", "run not found", {})
     if args[1] == "running":
         fail("invalid_request", "request.invalid", "run is running; use force-stop first", {})
     print(os.environ.get("FAKE_DISCARD_RESULT", json.dumps({
-        "runId": canonical(args[1]), "partId": option("--part") or args[1],
+        "runId": canonical(args[1]),
         "discarded": args[1] != "empty",
     })))
 elif args and args[0] == "force-stop":
@@ -381,9 +416,19 @@ else:
 @pytest.fixture
 def fake_native(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Install a fake sidecar and expose its invocation log to a test."""
-    executable = tmp_path / "zeroshot"
+    executable = (tmp_path / "fake sidecar" / "zeroshot.py").resolve()
+    executable.parent.mkdir()
     executable.write_text(_FAKE_NATIVE, encoding="utf-8")
-    executable.chmod(0o755)
+    create_subprocess_exec = asyncio.create_subprocess_exec
+
+    async def launch(program: str, *args: str, **kwargs: Any) -> asyncio.subprocess.Process:
+        # Windows cannot execute a shebang script. Only this fixture uses an interpreter;
+        # keep NativeProcess's arguments, pipes, framing and child cleanup under test.
+        if Path(program) == executable:
+            return await create_subprocess_exec(sys.executable, program, *args, **kwargs)
+        return await create_subprocess_exec(program, *args, **kwargs)
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", launch)
     log = tmp_path / "native.jsonl"
     monkeypatch.setenv("ZEROSHOT_PYTHON_NATIVE_BINARY", str(executable))
     monkeypatch.setenv("FAKE_ZEROSHOT_LOG", str(log))

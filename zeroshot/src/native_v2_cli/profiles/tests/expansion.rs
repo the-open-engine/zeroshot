@@ -1,5 +1,5 @@
 use super::*;
-use openengine_cluster_protocol::{MAX_REQUEST_RESPONSE_BYTES, NodeName, WorkerRef};
+use openengine_cluster_protocol::{MAX_REQUEST_DECLARATION_BYTES, NodeName, WorkerRef};
 use serde_json::Value;
 
 fn signal(name: &str) -> Value {
@@ -187,7 +187,7 @@ fn profile_expansion_checks_the_store_before_accepting_a_body() {
     let mut snapshot = store.read().assert_value();
     snapshot.profiles.insert(
         selector("leaf").name,
-        to_raw_value(&"x".repeat(MAX_REQUEST_RESPONSE_BYTES)).assert_value(),
+        to_raw_value(&"x".repeat(MAX_REQUEST_DECLARATION_BYTES + 1024)).assert_value(),
     );
     assert!(matches!(
         super::super::expansion::expand(&snapshot, parent.graph, parent.runtime, None),

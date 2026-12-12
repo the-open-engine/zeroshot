@@ -1,5 +1,13 @@
 use super::*;
 
+/// Host-proven public admission facts, separate from a private worker's runtime input.
+/// Only the authenticating host may construct these facts; never populate them from public
+/// submission fields. `run_id` does not replace the private task or its file ownership.
+pub struct RunAdmissionOrigin {
+    pub run_id: RunId,
+    pub original_input: Option<serde_json::Value>,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PlatformRunReceipt {
     pub run_id: RunId,
@@ -80,6 +88,8 @@ pub trait CapsuleCleanup: Send + Sync {
 }
 
 pub struct AllocatedCapsule {
+    /// Private acceptance context for the host-restored answer in `vector_seed`.
+    pub request_continuation: Option<crate::native_v2_hosting::HostedRequestContinuation>,
     pub file_publisher: Option<Arc<dyn crate::native_v2_files::publication::RunFilePublisher>>,
     pub vector_seed: Vec<openengine_cluster_protocol::RunVector>,
     pub checkpoints: Option<Arc<dyn crate::native_v2_supervisor::checkpoints::RunCheckpointStore>>,
@@ -98,6 +108,7 @@ impl AllocatedCapsule {
         cleanup: Arc<dyn CapsuleCleanup>,
     ) -> Self {
         Self {
+            request_continuation: None,
             runner,
             file_publisher: None,
             loss,

@@ -1,15 +1,14 @@
 {
   "createdAt": 1762905600000,
   "node": "approval",
-  "partId": "run-2",
   "request": {
     "artifacts": {
       "report": {
         "address": {
-          "path": "requests/request-1/report/report",
+          "path": "publications/publication-1/report",
           "scope": {
             "kind": "run",
-            "runId": "run-2"
+            "runId": "run-1"
           }
         },
         "kind": "managed",

@@ -135,18 +135,16 @@ class RunResult:
 
     Args:
         run_id: Public durable run identity.
-        part_id: Physical part that owns this projection or event.
         succeeded: Whether the graph completed successfully.
         output: Successful graph-authored output, which may be JSON null.
         delivery_receipt: Native delivery evidence, independent of output; None when unavailable.
         failure: Stable nonempty failure reason when succeeded is false.
         context: Structured safe failure evidence, or None for older run data.
         artifacts: Named explicit publications, with the unchanged CLI managed or live local
-            references. Managed addresses use their producing part ID for file retrieval.
+            references. Retained managed addresses belong to the original public run.
     """
 
     run_id: str
-    part_id: str
     succeeded: bool
     output: JsonValue = None
     delivery_receipt: JsonValue = None
@@ -181,8 +179,6 @@ class RunStatus:
 
     Args:
         run_id: Public durable run identity.
-        part_id: Part represented by this status.
-        current_part_id: Current part at lookup time. None for watch events.
         title: Immutable persisted title.
         source: Immutable Git source snapshot, or None when unavailable for a local run.
         size: Opaque size identifier accepted by the target.
@@ -207,8 +203,6 @@ class RunStatus:
     """
 
     run_id: str
-    part_id: str
-    current_part_id: str | None = None
     title: str
     source: ResolvedSource | None
     size: str
@@ -236,8 +230,6 @@ class RunSummary:
 
     Args:
         run_id: Public durable run identity.
-        part_id: Part represented by this status.
-        current_part_id: Current part at lookup time.
         title: Immutable persisted title.
         source: Immutable Git source snapshot, or None when unavailable for a local run.
         size: Opaque size identifier accepted by the target.
@@ -256,8 +248,6 @@ class RunSummary:
     """
 
     run_id: str
-    part_id: str
-    current_part_id: str
     title: str
     source: ResolvedSource | None
     size: str
@@ -281,7 +271,6 @@ class LogEvent:
 
     Args:
         run_id: Public durable run identity.
-        part_id: Physical part that owns this projection or event.
         cursor: Opaque durable log cursor.
         timestamp: Producer-captured Unix epoch milliseconds, preserved by replay.
         execution: Opaque execution selector, or None for run-wide records.
@@ -292,7 +281,6 @@ class LogEvent:
     """
 
     run_id: str
-    part_id: str
     cursor: str
     timestamp: int
     execution: str | None
@@ -337,14 +325,12 @@ class RunVector:
     Args:
         id: Opaque ordered entry identity, preserved by continuation.
         run_id: Stable public run identity.
-        part_id: Physical part that owns this projection or event.
         created_at: Entry time in Unix epoch milliseconds.
         kind: Entry kind.
         content: Complete kind-specific JSON fields.
     """
 
     run_id: str
-    part_id: str
     id: str
     created_at: int
     kind: str
@@ -357,13 +343,11 @@ class RunVectorsPage:
 
     Args:
         run_id: Run whose record was read.
-        part_id: Physical part that owns this projection or event.
         vectors: Ordered bounded summaries; use Run.vector() for complete content.
         next_after: Cursor for the next page, or None at the end.
     """
 
     run_id: str
-    part_id: str
     vectors: tuple[RunVector, ...]
     next_after: str | None
 
@@ -395,7 +379,6 @@ class InboxEntry:
 
     Args:
         run_id: Logical run that owns the question.
-        part_id: Physical part that owns this projection or event.
         node: Request verifier name.
         created_at: Creation time in Unix epoch milliseconds.
         expires_at: Exclusive answer deadline in Unix epoch milliseconds.
@@ -404,12 +387,11 @@ class InboxEntry:
     """
 
     run_id: str
-    part_id: str
     node: str
     created_at: int
     expires_at: int
     state: Literal["pending", "expired"]
-    request_id: str | None = None
+    request_id: str
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -426,23 +408,32 @@ class InboxPage:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class AnsweredBy:
+    """Readable identity captured by the authority when the answer won."""
+
+    kind: Literal["person", "service", "unknown"]
+    display_name: str
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class InboxRequest:
     """The request made by a run, including its disposition.
 
     Args:
         run_id: Run that asked the question.
-        part_id: Physical part that owns this projection or event.
         node: Request verifier name.
         created_at: Creation time in Unix epoch milliseconds.
         request: Complete question and answer contract.
         state: Pending, answered, expired, or stopped.
-        successor_part_id: Part created by the accepted continuation, if any.
+        answer_unavailable: Legacy acceptance is known but its original public JSON is unavailable.
     """
 
     run_id: str
-    part_id: str
     node: str
     created_at: int
     request: HumanRequest
     state: Literal["pending", "answered", "expired", "stopped"]
-    successor_part_id: str | None
+    answer: JsonValue | None = None
+    answered_by: AnsweredBy | None = None
+    answered_at: int | None = None
+    answer_unavailable: bool = False

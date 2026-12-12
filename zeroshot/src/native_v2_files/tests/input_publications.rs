@@ -38,6 +38,7 @@ fn publication(
     inputs: &[PathBuf],
 ) -> FilePublication {
     FilePublication {
+        public_run_id: None,
         owner,
         paths: paths
             .iter()

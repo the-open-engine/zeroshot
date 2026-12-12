@@ -267,6 +267,7 @@ where
         &self,
         params: WatchParams,
     ) -> Result<(WatchResult, WatchEventStream, WatchHandle), BackendError> {
+        self.require_initialized()?;
         self.backend()
             .watch(self.context(), params, DEFAULT_SUBSCRIPTION_QUEUE_CAPACITY)
             .await

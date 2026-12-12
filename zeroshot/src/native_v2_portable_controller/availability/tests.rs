@@ -26,24 +26,7 @@ impl ServedEndpoint {
         let listener = super::super::transport::Listener::bind(&paths.socket()).unwrap();
         let serving = tokio::spawn(async move {
             while let Ok(stream) = listener.accept().await {
-                let (reader, writer) = tokio::io::split(stream);
-                let identity = ConnectionIdentity::new(ConnectionIdentityConfig {
-                    principal: PrincipalId::new("local-controller"),
-                    tenant: TenantId::new("local-run"),
-                    issued_at_ms: None,
-                    expires_at_ms: u64::MAX,
-                    binding_attributes: BindingAttributes::default(),
-                });
-                tokio::spawn(serve_ndjson_until_shutdown(
-                    ConnectionBinding::new(
-                        backend.clone(),
-                        StaticConnectionIdentityResolver::new(identity),
-                        SystemConnectionTime,
-                        CancellationSignal::default(),
-                    ),
-                    NdjsonIo::new(reader, writer, tokio::io::sink()),
-                    std::future::pending(),
-                ));
+                tokio::spawn(serve_endpoint(stream, backend.clone()));
             }
         });
         Self {
@@ -51,6 +34,62 @@ impl ServedEndpoint {
             serving,
         }
     }
+}
+
+async fn serve_endpoint<B: ClusterBackend>(
+    stream: super::super::transport::Server,
+    backend: Arc<B>,
+) {
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
+    let (reader, mut writer) = tokio::io::split(stream);
+    let mut reader = tokio::io::BufReader::new(reader);
+    let mut first = String::new();
+    if reader.read_line(&mut first).await.is_err() {
+        return;
+    }
+    if serde_json::from_str::<serde_json::Value>(&first)
+        .is_ok_and(|frame| frame["method"] == super::super::process::LOCAL_FORCE_METHOD)
+    {
+        let request: openengine_cluster_protocol::JsonRpcRequest<
+            openengine_cluster_protocol::RunForceParams,
+        > = serde_json::from_str(&first).unwrap();
+        let response = match backend
+            .run_force(
+                &openengine_cluster_server::ConnectionContext::default(),
+                request.params,
+            )
+            .await
+        {
+            Ok(result) => serde_json::json!({"jsonrpc":"2.0","id":request.id,"result":result}),
+            Err(error) => serde_json::json!({"jsonrpc":"2.0","id":request.id,"error":{
+                "code":openengine_cluster_protocol::APPLICATION_ERROR,"message":error.message,
+                "data":{"code":error.code,"details":error.details}}}),
+        };
+        let _ = writer.write_all(format!("{response}\n").as_bytes()).await;
+        return;
+    }
+    let identity = ConnectionIdentity::new(ConnectionIdentityConfig {
+        principal: PrincipalId::new("local-controller"),
+        tenant: TenantId::new("local-run"),
+        issued_at_ms: None,
+        expires_at_ms: u64::MAX,
+        binding_attributes: BindingAttributes::default(),
+    });
+    let _ = serve_ndjson_until_shutdown(
+        ConnectionBinding::new(
+            backend,
+            StaticConnectionIdentityResolver::new(identity),
+            SystemConnectionTime,
+            CancellationSignal::default(),
+        ),
+        NdjsonIo::new(
+            std::io::Cursor::new(first.into_bytes()).chain(reader),
+            writer,
+            tokio::io::sink(),
+        ),
+        std::future::pending(),
+    )
+    .await;
 }
 
 impl Drop for ServedEndpoint {

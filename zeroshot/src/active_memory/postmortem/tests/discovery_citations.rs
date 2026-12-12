@@ -60,6 +60,8 @@ async fn discovery_citations_distinguish_recognized_context_from_own_node_eviden
     ] {
         let name: NodeName = name.parse().assert_value();
         let reference = ExecutionRef {
+            origin_run_id: None,
+            public_run_id: None,
             run_id: fixture.run_id.clone(),
             node: name.clone(),
             node_instance: NodeInstanceId::new(number).assert_value(),
@@ -286,8 +288,8 @@ fn discovery_prompts_explain_qualifying_citations_and_supporting_context() {
     for role in [plan::Role::Graph, plan::Role::Repository] {
         let instruction = plan::specialist_instruction(role);
         for requirement in [
-            "own observed main-run completion as v2:<sequence>",
-            "tool receipt as hook:<seq>",
+            "own observed main-run completion using the exact completion position",
+            "native tool receipt reference supplied in impact_episodes",
             "node_completed event",
             "log/transcript cursors and node:<node_id> references are supporting context only",
             "reviewer evidence may supplement but never replace",

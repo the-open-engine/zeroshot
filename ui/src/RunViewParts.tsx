@@ -237,14 +237,14 @@ export function StepDetail({
         </DetailSection>
       )}
       {/* One decision is already on the step's line; several are named here beside their values. */}
-      {Object.keys(outcome?.signals ?? {}).length > 1 && (
+      {!invocation.request && Object.keys(outcome?.signals ?? {}).length > 1 && (
         <DetailSection title="Signals" hint={fieldNames(outcome!.signals)}>
           <Facts value={outcome!.signals} />
         </DetailSection>
       )}
-      {hasValue(outcome?.output) && (
+      {!invocation.request && hasValue(outcome?.output) && (
         <DetailSection
-          title={invocation.request ? 'Answer' : 'Result'}
+          title="Result"
           hint={fieldNames(outcome!.output)}
           count={matchesIn(outcome!.output)}
         >

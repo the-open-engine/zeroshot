@@ -1,8 +1,8 @@
 use openengine_cluster_testkit::fixture::run_size;
 use openengine_cluster_protocol::{
-    ConnectionKey, EnvironmentVariableName, NodeName, NodeRuntimeBinding, RunStatusParams,
-    RuntimeLane, Sha256Digest, StaticConnectionValues, WorkerErrorCode, WorkspaceRecovery,
-    INTERNAL_ERROR_CODE,
+    ConnectionKey, EnvironmentVariableName, NodeName, NodeRuntimeBinding, RunResumeFrom,
+    RunStatusParams, RuntimeLane, Sha256Digest, StaticConnectionValues, WorkerErrorCode,
+    WorkspaceRecovery, INTERNAL_ERROR_CODE,
 };
 
 use super::*;
@@ -155,6 +155,9 @@ fn resume(
     connections: openengine_cluster_protocol::RunConnectionValues,
 ) -> RunResumeParams {
     RunResumeParams {
+        if_revision: None,
+        public_answer: None,
+        answer_actor: None,
         discard_workspace_changes: None,
         runtime: None,
         part_id: run_id(),
@@ -278,12 +281,21 @@ async fn resume_runtime_rpc_query_and_successor_share_contained_policy_and_provi
                 .assert_value(),
             )]),
         );
+        params.from = Some(RunResumeFrom::Restart {});
         params.runtime = Some(runtime);
         let resumed = client.run_resume(params).await;
         assert!(resumed.is_ok(), "{resumed:?}");
         resumed.assert_value();
+        let successor_id = ledger
+            .list()
+            .await
+            .assert_value()
+            .into_iter()
+            .find(|stored| stored.run_id != run_id())
+            .assert_value()
+            .run_id;
         let successor = ledger
-            .get(&other_run_id())
+            .get(&successor_id)
             .await
             .assert_value()
             .assert_value();
@@ -333,8 +345,10 @@ async fn direct_target_resume_names_a_missing_declared_connection() {
     );
 
     // The variable is unset in the resuming shell, so the CLI sends no connection values.
+    let mut params = resume(other_run_id(), BTreeMap::new());
+    params.from = Some(RunResumeFrom::Restart {});
     let refusal = client
-        .run_resume(resume(other_run_id(), BTreeMap::new()))
+        .run_resume(params)
         .await
         .expect_err("resume without the declared connection value must be refused");
     let (code, message) = cli_remote_error(refusal);
@@ -347,14 +361,16 @@ async fn direct_target_resume_names_a_missing_declared_connection() {
     let values =
         StaticConnectionValues::new(BTreeMap::from([(oauth_token(), "fresh-token".to_owned())]))
             .assert_value();
-    let resumed = client
-        .run_resume(resume(
-            RunId::new("018f5e78-7f95-7c22-8d98-3f15af20c993"),
-            BTreeMap::from([(anthropic(), values)]),
-        ))
-        .await
-        .assert_value();
-    assert_eq!(resumed.resumed_from, run_id());
+    let mut params = resume(
+        RunId::new("018f5e78-7f95-7c22-8d98-3f15af20c993"),
+        BTreeMap::from([(anthropic(), values)]),
+    );
+    params.from = Some(RunResumeFrom::Restart {});
+    let resumed = client.run_resume(params).await.assert_value();
+    assert_eq!(
+        serde_json::to_value(resumed).assert_value(),
+        json!({"runId":run_id()})
+    );
     task.abort();
 }
 
@@ -413,7 +429,7 @@ async fn direct_target_keeps_authoritative_deadline_refusal_without_a_successor(
         .run_status(RunStatusParams::new(run_id()))
         .await
         .assert_value();
-    assert_eq!(status.current_part_id, run_id());
+    assert_eq!(status.run_id, run_id());
     assert!(matches!(
         status.status,
         openengine_cluster_protocol::RunStatus::Suspended { .. }

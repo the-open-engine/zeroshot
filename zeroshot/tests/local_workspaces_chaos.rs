@@ -540,23 +540,20 @@ fn folder_resume_uses_stored_workspace_from_a_different_launcher() {
         .output()
         .unwrap();
     success(&resumed);
-    let resumed_id = receipt(&resumed)["currentPartId"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let resumed_id = receipt(&resumed)["runId"].as_str().unwrap().to_owned();
     let guard = StopRun {
         fixture: &fixture,
         run_id: resumed_id.clone(),
         stopped: false,
     };
-    assert_ne!(resumed_id, original_id);
+    assert_eq!(resumed_id, original_id);
     let status = fixture.finished_status(&resumed_id);
     assert_eq!(
         status["status"]["terminalResult"]["reason"],
         "chaos_failure"
     );
     assert!(status["source"].is_null());
-    assert_eq!(status["workspaceRecovery"]["resumedFrom"], original_id);
+    assert!(status["workspaceRecovery"].get("resumedFrom").is_none());
     let starts = fixture.provider_starts();
     let workspace = fs::canonicalize(&fixture.workspace).unwrap();
     assert_eq!(
@@ -571,13 +568,13 @@ fn folder_resume_uses_stored_workspace_from_a_different_launcher() {
         "resume imported an old provider session"
     );
     let current = fixture.json(&["status", &original_id]);
-    assert_eq!(current["currentPartId"], resumed_id);
-    let predecessor = fixture.json(&["status", &original_id, "--part", &original_id]);
-    assert_eq!(predecessor["workspaceRecovery"]["recoverable"], false);
-    assert_eq!(
-        predecessor["workspaceRecovery"]["successorRunId"],
-        resumed_id
-    );
+    assert_eq!(current["runId"], resumed_id);
+    assert!(current["workspaceRecovery"].get("successorRunId").is_none());
+    let retired = fixture
+        .command(&["status", &original_id, "--part", &original_id])
+        .output()
+        .unwrap();
+    assert!(!retired.status.success());
     guard.stop();
 }
 
@@ -779,10 +776,8 @@ fn selected_plain_folder_checkpoint_restores_bytes_and_a_fresh_worker_session() 
         .output()
         .unwrap();
     success(&resumed);
-    let run_id = receipt(&resumed)["currentPartId"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let run_id = receipt(&resumed)["runId"].as_str().unwrap().to_owned();
+    assert_eq!(run_id, original_id);
     let active = StopRun {
         fixture: &fixture,
         run_id: run_id.clone(),
@@ -790,7 +785,7 @@ fn selected_plain_folder_checkpoint_restores_bytes_and_a_fresh_worker_session() 
     };
     let terminal = fixture.finished_status(&run_id);
     assert!(terminal["source"].is_null());
-    assert_eq!(terminal["workspaceRecovery"]["resumedFrom"], original_id);
+    assert!(terminal["workspaceRecovery"].get("resumedFrom").is_none());
     assert_eq!(
         terminal["status"]["terminalResult"]["reason"],
         "chaos_failure"

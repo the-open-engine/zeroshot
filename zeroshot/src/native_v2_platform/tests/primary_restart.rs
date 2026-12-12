@@ -44,6 +44,8 @@ async fn seed_tail(
     request.submission.initial_input = Value::Null;
     persist_request(ledger, &request).await;
     let reference = ExecutionRef {
+        origin_run_id: None,
+        public_run_id: None,
         run_id: request.run_id.clone(),
         node: NodeName::new("worker").assert_value(),
         node_instance: NodeInstanceId::new(1).assert_value(),

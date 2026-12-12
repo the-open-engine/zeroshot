@@ -102,7 +102,7 @@ fn due_wait_batch_continues_mapped_waits_once_preserving_completed_work_and_edit
         lines(&future.stdout),
         vec![json!({"attempted":0,"resumed":0,"failed":0})]
     );
-    assert_eq!(fixture.json(&["status", id])["currentPartId"], id);
+    assert_eq!(fixture.json(&["status", id])["runId"], id);
     let old_vectors = fixture.json(&["vectors", id]);
     let due = suspended["status"]["wait"]["dueAt"].as_u64().unwrap();
     while SystemTime::now()
@@ -118,12 +118,12 @@ fn due_wait_batch_continues_mapped_waits_once_preserving_completed_work_and_edit
     assert!(!missing_credentials.status.success());
     let refused = lines(&missing_credentials.stdout);
     assert_eq!(refused[0]["action"], "failed");
-    assert_eq!(refused[0]["partId"], id);
+    assert_eq!(refused[0]["runId"], id);
     assert_eq!(
         refused.last().unwrap(),
         &json!({"attempted":1,"resumed":0,"failed":1})
     );
-    assert_eq!(fixture.json(&["status", id])["currentPartId"], id);
+    assert_eq!(fixture.json(&["status", id])["runId"], id);
     let start = |args: &[&str]| {
         fixture
             .command(args)
@@ -136,7 +136,7 @@ fn due_wait_batch_continues_mapped_waits_once_preserving_completed_work_and_edit
     };
     let first = start(&["resume", "--due", "--controller", "contained"]);
     let second = start(&["resume", "--due"]);
-    let manual = start(&["resume", id, "--part", id]);
+    let manual = start(&["resume", id]);
     let results = [first, second, manual].map(|child| child.wait_with_output().unwrap());
     let mut accepted = Vec::new();
     for result in &results[..2] {
@@ -148,9 +148,9 @@ fn due_wait_batch_continues_mapped_waits_once_preserving_completed_work_and_edit
             "{result:?}"
         );
         for action in &report[..report.len() - 1] {
-            assert_eq!(action["partId"], id);
+            assert_eq!(action["runId"], id);
             if action["action"] == "resumed" {
-                accepted.push(action["result"]["currentPartId"].clone());
+                accepted.push(action["result"]["runId"].clone());
             } else {
                 assert_eq!(action["action"], "failed");
             }
@@ -158,7 +158,7 @@ fn due_wait_batch_continues_mapped_waits_once_preserving_completed_work_and_edit
     }
     if results[2].status.success() {
         let receipt: Value = serde_json::from_slice(&results[2].stdout).unwrap();
-        accepted.push(receipt["currentPartId"].clone());
+        accepted.push(receipt["runId"].clone());
     }
     assert_eq!(accepted.len(), 1, "{results:?}");
     let finished = loop {
@@ -176,7 +176,7 @@ fn due_wait_batch_continues_mapped_waits_once_preserving_completed_work_and_edit
         finished["status"]["terminalResult"]["status"], "succeeded",
         "{finished}"
     );
-    assert_eq!(finished["currentPartId"], accepted[0]);
+    assert_eq!(finished["runId"], accepted[0]);
     assert_eq!(fs::read_to_string(receipts).unwrap().lines().count(), 2);
     assert_eq!(
         fs::read_to_string(fixture.workspace.join("later-edit")).unwrap(),

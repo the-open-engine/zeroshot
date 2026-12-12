@@ -4,6 +4,7 @@ use crate::v2_run_ledger::{
     CreateRun, RunEvent, RunLedger, SafeLogLine, SafeLogStream, fake::FakeRunLedger,
 };
 use super::*;
+use crate::native_v2_observability::lineage::{run_position, resolve_position};
 
 async fn start_ledger_run(ledger: &FakeRunLedger, id: &RunId) {
     ledger
@@ -70,10 +71,13 @@ async fn emitted_queued_cursor_is_readable_before_ledger_creation_and_after_admi
         .unwrap();
     assert_eq!(first["events"].as_array().unwrap().len(), 2);
     assert_eq!(first["events"][1]["event"]["line"], "retained");
-    assert_eq!(first["complete"], false);
-    let (part, after) =
-        super::super::parts::split_cursor(&Cursor::new(first["nextCursor"].as_str().unwrap()))
-            .unwrap();
+    assert_eq!(first["complete"], true);
+    let (part, after) = resolve_position(
+        &root,
+        &[root.clone(), queued.clone()],
+        &Cursor::new(first["nextCursor"].as_str().unwrap()),
+    )
+    .unwrap();
     assert_eq!(part, queued);
     assert!(ledger.get(&queued).await.unwrap().is_none());
 
@@ -94,7 +98,8 @@ async fn emitted_queued_cursor_is_readable_before_ledger_creation_and_after_admi
         assert_eq!(empty["nextCursor"], first["nextCursor"]);
         assert_eq!(empty["headCursor"], first["nextCursor"]);
         assert_eq!(empty["historyRevision"], first["historyRevision"]);
-        assert_eq!(empty["ledgerRanges"], first["ledgerRanges"]);
+        assert!(empty.get("ledgerRanges").is_none());
+        assert!(first.get("ledgerRanges").is_none());
     }
     for offset in [(1, Cursor::new("v2:1")), (2, initial_cursor())] {
         assert!(
@@ -129,7 +134,11 @@ async fn emitted_queued_cursor_is_readable_before_ledger_creation_and_after_admi
         .await
         .unwrap();
     assert_eq!(admitted["events"].as_array().unwrap().len(), 1);
-    assert_eq!(admitted["partNextCursor"], "v2:1");
+    assert_eq!(
+        admitted["nextCursor"],
+        json!(run_position(&root, &queued, &Cursor::new("v2:1")))
+    );
+    assert!(admitted.get("partNextCursor").is_none());
 }
 #[test]
 fn surviving_ranges_clip_discarded_events_and_controls_with_a_queued_head() {
@@ -165,10 +174,13 @@ fn surviving_ranges_clip_discarded_events_and_controls_with_a_queued_head() {
     assert_eq!(projected["historyRevision"], 2);
     assert_eq!(projected["events"].as_array().unwrap().len(), 2);
     assert!(projected.get("control").is_none());
-    assert_eq!(projected["partHeadCursor"], "v2:2");
-    assert_eq!(projected["nextCursor"], "queued@v2:0");
+    assert!(projected.get("partHeadCursor").is_none());
+    assert_eq!(
+        projected["nextCursor"],
+        json!(run_position(&root, &current, &initial_cursor()))
+    );
     assert_eq!(projected["finished"], false);
-    assert_eq!(projected["complete"], false);
+    assert_eq!(projected["complete"], true);
     assert_eq!(projected["observation"]["state"], "collecting");
 }
 #[test]
@@ -230,24 +242,25 @@ async fn definitions_keep_the_selected_start_and_recorded_launch_names_across_ha
             .unwrap();
         assert_eq!(projected["runId"], public.as_str());
         assert_eq!(projected["createdAt"], 1_760_722_631_492_u64);
-        assert_eq!(projected["parts"], json!([retained, current]));
+        assert!(projected.get("parts").is_none());
+        assert_eq!(
+            projected["definitionPosition"],
+            json!(run_position(&public, &current, &initial_cursor()))
+        );
         assert_eq!(
             projected["history"]["initialCursor"],
-            format!("{}@v2:2", retained.as_str())
+            json!(run_position(&public, &retained, &Cursor::new("v2:2")))
         );
         assert_eq!(
             projected["history"]["cursor"],
-            format!("{}@v2:1", current.as_str())
+            json!(run_position(&public, &current, &Cursor::new("v2:1")))
         );
         assert_eq!(projected["historyRevision"], 3);
-        assert_eq!(projected["ledgerRanges"][0], json!(timeline.ranges[0]));
-        assert_eq!(projected["ledgerRanges"].as_array().unwrap().len(), 2);
-        assert_eq!(projected["ledgerRanges"][1]["partId"], current.as_str());
-        assert_eq!(projected["ledgerRanges"][1]["afterCursor"], "v2:0");
-        assert_eq!(
-            projected["ledgerRanges"][1]["throughCursor"],
-            body["cursor"]
-        );
+        assert!(projected.get("ledgerRanges").is_none());
+        let text = projected.to_string();
+        for private in [&retained, &current] {
+            assert!(!text.contains(private.as_str()));
+        }
         super::super::validate_canonical_definition(&projected).unwrap();
         for field in [
             "graph",
@@ -348,8 +361,14 @@ fn pages_follow_selected_range_boundaries_and_preserve_only_current_terminal_sta
         head: None,
     };
     let retained = timeline.page(request(0, "v2:2"), physical_page()).unwrap();
-    assert_eq!(retained["nextCursor"], "current@v2:2");
-    assert_eq!(retained["headCursor"], "current@v2:6");
+    assert_eq!(
+        retained["nextCursor"],
+        json!(run_position(&public, &current, &Cursor::new("v2:2")))
+    );
+    assert_eq!(
+        retained["headCursor"],
+        json!(run_position(&public, &current, &Cursor::new("v2:6")))
+    );
     assert_eq!(retained["finished"], false);
     assert_eq!(retained["complete"], false);
     assert!(retained.get("runtimeFailure").is_none());
@@ -360,9 +379,15 @@ fn pages_follow_selected_range_boundaries_and_preserve_only_current_terminal_sta
                 .as_array()
                 .unwrap()
                 .iter()
-                .map(|record| record["cursor"].as_str().unwrap())
+                .map(|record| record["cursor"].as_str().unwrap().to_owned())
                 .collect::<Vec<_>>(),
-            ["v2:3", "v2:4"]
+            [3, 4].map(|at| run_position(
+                &public,
+                &RunId::new("retained"),
+                &Cursor::new(format!("v2:{at}"))
+            )
+            .as_str()
+            .to_owned())
         );
     }
 
@@ -373,16 +398,26 @@ fn pages_follow_selected_range_boundaries_and_preserve_only_current_terminal_sta
     partial.observation.state = ObservationState::Complete;
     partial.observation.code = None;
     let partial = timeline.page(request(1, "v2:2"), partial).unwrap();
-    assert_eq!(partial["nextCursor"], "current@v2:4");
+    assert_eq!(
+        partial["nextCursor"],
+        json!(run_position(&public, &current, &Cursor::new("v2:4")))
+    );
     assert_eq!(partial["complete"], false);
     assert_eq!(partial["observation"]["state"], "collecting");
 
     let terminal = timeline.page(request(1, "v2:4"), physical_page()).unwrap();
     assert_eq!(terminal["runId"], "public");
-    assert_eq!(terminal["nextCursor"], "current@v2:6");
+    assert_eq!(
+        terminal["nextCursor"],
+        json!(run_position(&public, &current, &Cursor::new("v2:6")))
+    );
     assert_eq!(terminal["complete"], true);
     assert_eq!(terminal["finished"], true);
-    assert_eq!(terminal["runtimeFailure"]["runCursor"], "current@v2:6");
+    assert_eq!(
+        terminal["runtimeFailure"]["atCursor"],
+        json!(run_position(&public, &current, &Cursor::new("v2:6")))
+    );
+    assert!(terminal["runtimeFailure"].get("runCursor").is_none());
     assert_eq!(terminal["observation"]["code"], "runtime_unavailable");
 }
 

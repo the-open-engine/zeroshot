@@ -33,11 +33,16 @@ pub use startup_failure::{record_unloaded_startup_failure, take_startup_failure}
 
 const BOOTSTRAP_MAX_BYTES: u64 = 4 * 1024 * 1024;
 const READY_MAX_BYTES: u64 = 16 * 1024;
+pub(crate) const LOCAL_FORCE_METHOD: &str = "zeroshot.local.force/v5";
 const READY_KIND: &str = "zeroshot.portable-controller-ready/v1";
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct PortableBootstrapDocument {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    public_run_id: Option<RunId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    original_input: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     predecessor: Option<RunId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -110,6 +115,8 @@ impl PortableBootstrapDocument {
             return Err(PortableControllerError::Bootstrap);
         }
         Ok(PortableControllerBootstrap {
+            public_run_id: self.public_run_id,
+            original_input: self.original_input,
             predecessor: self.predecessor,
             request_resolution: self.request_resolution,
             delivery_receipt: self.delivery_receipt,
@@ -141,6 +148,30 @@ pub type PortableControllerTransport = NdjsonTransport<
     tokio::io::ReadHalf<super::transport::Client>,
     tokio::io::WriteHalf<super::transport::Client>,
 >;
+
+/// Private local socket preface. Public OECP does not accept filesystem roots or answer identity.
+pub(crate) async fn connect_answer_transport(
+    paths: &PortableControllerPaths,
+    input_root: &Path,
+) -> Result<Arc<PortableControllerTransport>, PortableControllerError> {
+    use tokio::io::AsyncWriteExt;
+    require_absolute(input_root)?;
+    let ready = read_ready(paths)?;
+    let mut stream = super::transport::connect(&ready.socket)
+        .await
+        .map_err(PortableControllerError::Io)?;
+    let preface =
+        serde_json::json!({"kind":"zeroshot.local-input-context/v1", "inputRoot":input_root});
+    let mut bytes = serde_json::to_vec(&preface).map_err(|_| PortableControllerError::Bootstrap)?;
+    bytes.push(b'\n');
+    stream
+        .write_all(&bytes)
+        .await
+        .map_err(PortableControllerError::Io)?;
+    stream.flush().await.map_err(PortableControllerError::Io)?;
+    let (reader, writer) = tokio::io::split(stream);
+    Ok(Arc::new(NdjsonTransport::new(reader, writer)))
+}
 
 pub async fn connect_transport(
     paths: &PortableControllerPaths,
@@ -378,6 +409,8 @@ fn encode_bootstrap(
         .filter(|milliseconds| *milliseconds > 0)
         .ok_or(PortableControllerError::Bootstrap)?;
     let document = PortableBootstrapDocument {
+        original_input: bootstrap.original_input.clone(),
+        public_run_id: bootstrap.public_run_id.clone(),
         predecessor: bootstrap.predecessor.clone(),
         request_resolution: bootstrap.request_resolution.clone(),
         delivery_receipt: bootstrap.delivery_receipt.clone(),
@@ -583,15 +616,68 @@ impl PortableControllerServer {
 
 async fn serve_connection(
     controller: Arc<PortableRunController>,
-    stream: super::transport::Server,
+    mut stream: super::transport::Server,
     shutdown: impl std::future::Future<Output = ()> + Send + 'static,
 ) {
     let human_steering = super::transport::peer_pid(&stream)
         .and_then(crate::execution::process::authority::require_human)
         .is_ok();
+    use tokio::io::AsyncReadExt;
+    let mut shutdown = Box::pin(shutdown);
+    let first = tokio::select! {
+        () = &mut shutdown => return,
+        first = tokio::time::timeout(Duration::from_secs(10), async {
+        let mut frame = Vec::new();
+        loop {
+            let byte = stream.read_u8().await?;
+            frame.push(byte);
+            if byte == b'\n' { return Ok::<_, io::Error>(frame); }
+            if frame.len() > 16 * 1024 { return Err(io::Error::other("local context too large")); }
+        }
+        }) => first,
+    };
+    let Ok(Ok(mut first)) = first else { return };
+    // This private, version-specific first frame can queue before the stopped process wakes.
+    // Public OECP still requires initialization. Older controllers reject this unknown method.
+    if serde_json::from_slice::<serde_json::Value>(&first)
+        .is_ok_and(|frame| frame["method"] == LOCAL_FORCE_METHOD)
+    {
+        use tokio::io::AsyncWriteExt;
+        if let Ok(request) = serde_json::from_slice::<
+            openengine_cluster_protocol::JsonRpcRequest<
+                openengine_cluster_protocol::RunForceParams,
+            >,
+        >(&first)
+        {
+            let response = match controller.queued_force(request.params).await {
+                Ok(result) => {
+                    serde_json::json!({"jsonrpc":"2.0", "id":request.id, "result":result})
+                }
+                Err(error) => {
+                    serde_json::json!({"jsonrpc":"2.0", "id":request.id, "error":{"code":openengine_cluster_protocol::APPLICATION_ERROR,"message":error.message,"data":{"code":error.code,"details":error.details}}})
+                }
+            };
+            let _ = stream.write_all(format!("{response}\n").as_bytes()).await;
+        }
+        return;
+    }
+    let input_root = serde_json::from_slice::<serde_json::Value>(&first)
+        .ok()
+        .and_then(|frame| {
+            (frame["kind"] == "zeroshot.local-input-context/v1")
+                .then(|| frame["inputRoot"].as_str().map(str::to_owned))
+                .flatten()
+        });
+    if let Some(root) = &input_root {
+        if !Path::new(root).is_absolute() {
+            return;
+        }
+        first.clear();
+    }
     let (reader, writer) = tokio::io::split(stream);
+    let reader = tokio::io::AsyncReadExt::chain(std::io::Cursor::new(first), reader);
     let _ = openengine_cluster_server::stdio::serve_ndjson_until_shutdown(
-        local_binding(controller, human_steering),
+        local_binding_with_root(controller, human_steering, input_root),
         openengine_cluster_server::stdio::NdjsonIo::new(reader, writer, tokio::io::sink()),
         shutdown,
     )
@@ -602,20 +688,25 @@ async fn serve_connection(
 #[path = "process/shutdown_tests.rs"]
 mod shutdown_tests;
 
-fn local_binding(
+fn local_binding_with_root(
     controller: Arc<PortableRunController>,
     human_steering: bool,
+    input_root: Option<String>,
 ) -> ConnectionBinding<PortableRunController, StaticConnectionIdentityResolver, SystemConnectionTime>
 {
+    let mut attributes = BTreeMap::from([(
+        crate::execution::process::authority::HUMAN_STEERING_ATTRIBUTE.into(),
+        human_steering.to_string(),
+    )]);
+    if let Some(root) = input_root {
+        attributes.insert("zeroshot.local.input-root".into(), root);
+    }
     let identity = ConnectionIdentity::new(ConnectionIdentityConfig {
         principal: PrincipalId::new("local-controller"),
         tenant: TenantId::new("local-run"),
         issued_at_ms: None,
         expires_at_ms: u64::MAX,
-        binding_attributes: BindingAttributes::new(BTreeMap::from([(
-            crate::execution::process::authority::HUMAN_STEERING_ATTRIBUTE.into(),
-            human_steering.to_string(),
-        )])),
+        binding_attributes: BindingAttributes::new(attributes),
     });
     ConnectionBinding::new(
         controller,

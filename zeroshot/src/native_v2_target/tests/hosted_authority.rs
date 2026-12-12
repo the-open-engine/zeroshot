@@ -212,7 +212,7 @@ pub(super) fn authority_response(
 fn hosted_run_response(request: &CapturedHttpRequest) -> Option<String> {
     let queued = || {
         json!({
-            "runId": "run-hosted", "partId": "run-hosted", "currentPartId": "run-hosted",
+            "runId": "run-hosted",
             "title": "Hosted queue test",
             "source": source(),
             "size": "medium",
@@ -228,7 +228,7 @@ fn hosted_run_response(request: &CapturedHttpRequest) -> Option<String> {
                 "type": "event",
                 "event": {
                     "subscriptionId": "watch-1",
-                    "runId": "run-hosted", "partId": "run-hosted",
+                    "runId": "run-hosted",
                     "title": "Hosted queue test",
                     "source": source(),
                     "size": "medium",
@@ -245,7 +245,7 @@ fn hosted_run_response(request: &CapturedHttpRequest) -> Option<String> {
                 "type": "event",
                 "event": {
                     "subscriptionId": "watch-2",
-                    "runId": "run-hosted", "partId": "run-hosted",
+                    "runId": "run-hosted",
                     "title": "Hosted queue test",
                     "source": source(),
                     "size": "medium",
@@ -258,7 +258,7 @@ fn hosted_run_response(request: &CapturedHttpRequest) -> Option<String> {
             }),
             json!({"type": "closed", "reason": "done"})
         )),
-        ("GET", "/native-v2/runs/run-hosted/logs?partId=run-hosted") => {
+        ("GET", "/native-v2/runs/run-hosted/logs") => {
             Some(format!("{}\n", json!({"type": "closed", "reason": "done"})))
         }
         ("GET", "/native-v2/runs/run-hosted/logs?from_cursor=v2%3A2&execution=worker%2F1") => {
@@ -268,7 +268,7 @@ fn hosted_run_response(request: &CapturedHttpRequest) -> Option<String> {
                     "type": "event",
                     "event": {
                         "subscriptionId": "logs-1",
-                        "runId": "run-hosted", "partId": "run-hosted",
+                        "runId": "run-hosted",
                         "cursor": "v2:4",
                         "timestamp": 1_725_000_000_123_u64,
                         "execution": "worker/1",
@@ -306,8 +306,8 @@ fn controller_response(
         ("GET", "/api/v1/machine") => Some(json!({"owner":
             if request.authorization.as_deref() == Some("Bearer user-machine-key") { "user" } else { "org" }
         }).to_string()),
-        ("POST", "/native-v2/run") => {
-            Some(r#"{"runId":"018f5e78-7f95-7c22-8d98-3f15af20c991","currentPartId":"018f5e78-7f95-7c22-8d98-3f15af20c991"}"#.to_owned())
+        ("POST", "/native-v2/v5/run") => {
+            Some(r#"{"runId":"018f5e78-7f95-7c22-8d98-3f15af20c991"}"#.to_owned())
         }
         ("POST", "/native-v2/oecp-session") => Some(format!(
             r#"{{"endpoint":"ws://{address}/native-v2/oecp","bearerToken":"oecp-session-token"}}"#
@@ -318,9 +318,9 @@ fn controller_response(
 
 fn hosted_discovery(origin: &str) -> String {
     json!({
-        "kind": "zeroshot.native-v2-target/v5",
+        "kind": "zeroshot.native-v2-target/v6",
         "authentication": "hosted_oauth",
-        "runPath": "/native-v2/run",
+        "runPath": "/native-v2/v5/run",
         "sessionPath": "/native-v2/oecp-session",
         "oecpPath": "/native-v2/oecp",
         "audience": "controller",
@@ -360,7 +360,7 @@ fn hosted_discovery(origin: &str) -> String {
                 }
             },
             "hosted_runs": {
-                "kind": "zeroshot.hosted-runs/v4",
+                "kind": "zeroshot.hosted-runs/v5",
                 "base_url": origin,
                 "route_templates": hosted_run_routes()
             },
@@ -376,8 +376,8 @@ fn hosted_discovery(origin: &str) -> String {
                 "kind": "openengine.hosted-workspace-recovery/v1",
                 "route_templates": hosted_workspace_recovery_routes()
             },
-            "run_history": {
-                "kind": "zeroshot.run-history/v1",
+            "run_history_timeline": {
+                "kind": "zeroshot.run-history-timeline/v2",
                 "baseUrl": origin,
                 "routeTemplates": {
                     "list": "/native-v2/workspaces/user/runs{?after}",

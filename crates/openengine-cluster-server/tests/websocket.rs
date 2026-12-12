@@ -5,6 +5,9 @@
 //! coverage, driven over raw tungstenite frames instead of NDJSON lines so binary/oversize/
 //! malformed framing can be crafted directly.
 
+#[path = "support/initialize.rs"]
+mod initialized;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -52,7 +55,17 @@ async fn spawn_server<B>(backend: B) -> Harness
 where
     B: ClusterBackend,
 {
-    let (client, server) = spawn_websocket(backend).await;
+    let (mut client, server) = spawn_websocket(backend).await;
+    send_text(
+        &mut client,
+        request_text(
+            -1,
+            "initialize",
+            json!({"protocolVersion":openengine_cluster_protocol::PROTOCOL_VERSION}),
+        ),
+    )
+    .await;
+    assert!(recv_json(&mut client).await.get("error").is_none());
     Harness { client, server }
 }
 
@@ -111,7 +124,7 @@ async fn unary_initialize_and_get_match_in_process_dispatch() {
     let init_request = request_text(
         1,
         "initialize",
-        json!({"protocolVersion": "openengine.cluster/v4"}),
+        json!({"protocolVersion": "openengine.cluster/v5"}),
     );
     send_text(&mut harness.client, init_request.clone()).await;
     let ws_init_response = recv_json(&mut harness.client).await;
@@ -123,6 +136,7 @@ async fn unary_initialize_and_get_match_in_process_dispatch() {
     // AC1: in-process and WebSocket dispatcher results must be byte-equivalent for the same
     // request against an equivalently seeded backend.
     let in_process = Dispatcher::new(FixtureBackend::new(store), ConnectionContext::default());
+    initialized::initialize(&in_process).await;
     let in_process_init: Value =
         serde_json::from_str(&in_process.dispatch(&init_request).await).assert_value();
     let in_process_get: Value =
@@ -276,7 +290,7 @@ impl DuplicateCancellationChannel for WebsocketDuplicateCancellation<'_> {
             .await;
         self.harness
             .send_raw(
-                r#"{"jsonrpc":"2.0","id":99,"method":"initialize","params":{"protocolVersion":"openengine.cluster/v4"}}"#,
+                r#"{"jsonrpc":"2.0","id":99,"method":"initialize","params":{"protocolVersion":"openengine.cluster/v5"}}"#,
             )
             .await;
         let sync = self.harness.recv_value().await;
@@ -374,7 +388,7 @@ async fn cancel_pending_get_and_confirm_no_response(harness: &mut Harness, id: i
         request_text(
             sync_id,
             "initialize",
-            json!({"protocolVersion": "openengine.cluster/v4"}),
+            json!({"protocolVersion": "openengine.cluster/v5"}),
         ),
     )
     .await;

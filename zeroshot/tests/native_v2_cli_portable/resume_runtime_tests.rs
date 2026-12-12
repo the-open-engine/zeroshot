@@ -95,7 +95,7 @@ fn resume_checkpoint_keeps_worktree_identity_with_recorded_runtime() {
         .unwrap();
     success(&output);
     let receipt: Value = serde_json::from_slice(&output.stdout).unwrap();
-    let id = receipt["currentPartId"].as_str().unwrap();
+    let id = receipt["runId"].as_str().unwrap();
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let status = fixture.json(&["status", id]);
@@ -144,8 +144,8 @@ fn resume_checkpoint_keeps_worktree_identity_with_recorded_runtime() {
     success(&output);
     let resumed: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(resumed["runId"], receipt["runId"]);
-    let successor = resumed["currentPartId"].as_str().unwrap();
-    assert_ne!(successor, id);
+    let successor = resumed["runId"].as_str().unwrap();
+    assert_eq!(successor, id);
     await_success(&fixture, successor);
     assert_eq!(
         git(workspace, &["symbolic-ref", "HEAD"]),
@@ -216,13 +216,14 @@ fn resume_runtime_replaces_both_file_forms_and_preserves_checkpoint_outputs() {
             .unwrap();
         success(&output);
         let receipt: Value = serde_json::from_slice(&output.stdout).unwrap();
-        let successor = receipt["currentPartId"].as_str().unwrap();
+        let successor = receipt["runId"].as_str().unwrap();
         await_success(&fixture, successor);
+        let private = fixture.execution(successor);
         let recovery: Value = serde_json::from_slice(
             &fs::read(
                 fixture
                     .root
-                    .path(&format!("state/runs/{successor}/workspace-recovery.json")),
+                    .path(&format!("state/runs/{private}/workspace-recovery.json")),
             )
             .unwrap(),
         )
@@ -288,6 +289,44 @@ fn resume_runtime_replaces_both_file_forms_and_preserves_checkpoint_outputs() {
                 .any(|arg| arg.as_str().unwrap().contains("high"))
         );
     }
+}
+
+#[test]
+fn replacement_runtime_remains_valid_across_repeated_local_handoffs() {
+    use crate::fixture::{receipt, settled};
+    let fixture = Fixture::new().outside_workspace();
+    let id = receipt(&fixture.run("fail", true));
+    settled(&fixture, &id, "finished");
+    let mut owners = std::collections::BTreeSet::from([fixture.execution(&id)]);
+    for mode in ["fail", "fail", "finish"] {
+        let resumed = fixture
+            .command(&["resume", &id, "--restart", "--runtime-config"])
+            .arg(fixture.root.path("runtime.json"))
+            .env("FIXTURE_MODE", mode)
+            .output()
+            .unwrap();
+        assert_eq!(receipt(&resumed), id);
+        let status = settled(&fixture, &id, "finished");
+        assert_eq!(
+            status["status"]["terminalResult"]["status"],
+            if mode == "finish" {
+                "succeeded"
+            } else {
+                "failed"
+            },
+            "{status}"
+        );
+        let owner = fixture.execution(&id);
+        assert!(owners.insert(owner.clone()), "each recovery executes once");
+        let refused = fixture
+            .command(&["resume", &owner, "--restart", "--runtime-config"])
+            .arg(fixture.root.path("runtime.json"))
+            .output()
+            .unwrap();
+        assert!(!refused.status.success());
+        assert!(String::from_utf8_lossy(&refused.stderr).contains("not found"));
+    }
+    assert_eq!(fixture.json(&["list"])["runs"].as_array().unwrap().len(), 1);
 }
 
 #[test]
@@ -416,7 +455,7 @@ fn resume_runtime_uses_the_harness_restored_from_the_selected_snapshot() {
             .unwrap();
         success(&resumed);
         let receipt: Value = serde_json::from_slice(&resumed.stdout).unwrap();
-        let successor = receipt["currentPartId"].as_str().unwrap();
+        let successor = receipt["runId"].as_str().unwrap();
         await_success(&fixture, successor);
         assert!(
             bin.join(if cfg!(windows) { "codex.cmd" } else { "codex" })
