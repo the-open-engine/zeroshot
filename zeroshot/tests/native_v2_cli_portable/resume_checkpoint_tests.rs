@@ -179,11 +179,16 @@ fn checkpointless_failed_resume_explains_explicit_restart_and_keeps_later_work()
     let refused = fixture.command(&["resume", id]).output().unwrap();
     assert!(!refused.status.success());
     let stderr = String::from_utf8_lossy(&refused.stderr);
+    let route = if cfg!(windows) {
+        " --controller contained"
+    } else {
+        ""
+    };
     assert!(
         stderr.contains("no entry checkpoints")
             && stderr.contains("original graph entry")
             && stderr.contains("keep the current files")
-            && stderr.contains(&format!("zeroshot resume {id} --restart")),
+            && stderr.contains(&format!("zeroshot resume {id}{route} --restart")),
         "{stderr}"
     );
     let resumed = fixture
