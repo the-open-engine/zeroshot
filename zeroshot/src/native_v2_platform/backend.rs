@@ -537,6 +537,7 @@ impl ClusterBackend for NativeV2PlatformController {
         if let Some(
             from @ openengine_cluster_protocol::RunResumeFrom::Answer {
                 request_id: Some(id),
+                output,
                 ..
             },
         ) = params.from.as_ref()
@@ -551,19 +552,27 @@ impl ClusterBackend for NativeV2PlatformController {
                 },
             )
             .await?;
-            if crate::native_v2_request::replay_answer_as(
+            match crate::native_v2_request::replay_answer_as(
                 &detail,
                 from,
                 params.answer_actor.as_ref(),
-            )
-            .map_err(|message| {
-                platform_backend_error(NativeV2PlatformError::InvalidRequest(message))
-            })? {
-                return Ok(RunResumeResult {
-                    run_id: params.run_id.clone(),
-                    current_part_id: detail.part_id.clone(),
-                    resumed_from: detail.part_id,
-                });
+            ) {
+                Ok(true) => {
+                    return Ok(RunResumeResult {
+                        run_id: params.run_id.clone(),
+                        current_part_id: detail.part_id.clone(),
+                        resumed_from: detail.part_id,
+                    });
+                }
+                Ok(false) => {}
+                Err(message) => {
+                    self.allocator
+                        .release_answer_uploads(&detail.request.output, output)
+                        .await;
+                    return Err(platform_backend_error(
+                        NativeV2PlatformError::InvalidRequest(message),
+                    ));
+                }
             }
         }
         let (family, run_id) = match self.current_target(&params.run_id, None).await {

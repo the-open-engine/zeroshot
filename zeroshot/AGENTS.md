@@ -84,7 +84,9 @@ write at its destination. Local, direct and embedded targets use the same graph 
   Retain storage-specific readers for older ledgers; missing attribution stays unknown.
   Keep finite JSON numbers exact across transport and SQLite round-trips; compare retries exactly.
   Mark legacy hydrated filepath answers unavailable when their original selections cannot be proven.
-  Reclaim confirmed answer uploads using retained R/Q declarations, independently of worker pins.
+  Reclaim confirmed answer uploads, including retained-answer conflicts, using retained R/Q
+  declarations, independently of worker pins. Verify removal with `read_pin` and a readable
+  pre-submission control; `pin_exists` rejects even an existing temporary upload.
   Prepare live-answer file authority for filepath leaves in nested records and arrays, even when
   the launch input has no files.
 - Resolve omitted failed-run recovery at the public authority under its control turn. Select the

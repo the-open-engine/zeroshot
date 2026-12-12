@@ -20,17 +20,18 @@ fn stage(
     };
     let mut data = Vec::new();
     crate::native_v2_files::pack(path, &mut data).unwrap();
+    let access = FileAccess {
+        target: &files.target,
+        identity: &files.identity,
+    };
     files
         .host
-        .stage_upload(
-            &FileAccess {
-                target: &files.target,
-                identity: &files.identity,
-            },
-            &pin,
-            &mut std::io::Cursor::new(data),
-        )
+        .stage_upload(&access, &pin, &mut std::io::Cursor::new(data))
         .unwrap();
+    assert!(
+        files.host.read_pin(&access, &pin, &mut Vec::new()).is_ok(),
+        "control: staged upload must be readable before submission"
+    );
     (
         json!({"kind":"staged","runId":pin.run_id,"operation":pin.operation}),
         pin,
@@ -351,7 +352,7 @@ async fn hosted_file_answer_refusals_winner_replay_and_expiry_keep_one_owner() {
             target: &files.target,
             identity: &files.identity,
         };
-        assert!(files.host.pin_exists(&access, &pin).is_err());
+        assert!(files.host.read_pin(&access, &pin, &mut Vec::new()).is_err());
         let foreign = json!({"kind":"target","selection":{"address":{"scope":{"kind":"user"},"path":"not-authorized"},"member":""}});
         let mut unauthorized = params(&source, json!({"data":foreign}));
         unauthorized.successor_run_id = RunId::new("018f5e78-7f95-7c22-8d98-3f15af20d901");
@@ -379,10 +380,8 @@ async fn hosted_file_answer_refusals_winner_replay_and_expiry_keep_one_owner() {
             !expired,
             "an accepted answer replays its receipt: {retry:?}"
         );
-        assert_eq!(ledger.list().await.unwrap().len(), 2);
-        assert_eq!(allocator.claims.lock().unwrap().len(), 1);
         assert!(
-            files.host.pin_exists(&access, &pin).is_err(),
+            files.host.read_pin(&access, &pin, &mut Vec::new()).is_err(),
             "temporary upload reclaimed after winning or losing"
         );
         let (late, late_pin) = stage(&files, &original, "late");
@@ -393,9 +392,14 @@ async fn hosted_file_answer_refusals_winner_replay_and_expiry_keep_one_owner() {
                 .is_err()
         );
         assert!(
-            files.host.pin_exists(&access, &late_pin).is_err(),
+            files
+                .host
+                .read_pin(&access, &late_pin, &mut Vec::new())
+                .is_err(),
             "late upload must not leak"
         );
+        assert_eq!(ledger.list().await.unwrap().len(), 2);
+        assert_eq!(allocator.claims.lock().unwrap().len(), 1);
         std::fs::remove_file(&original).unwrap();
         let roots = files.materialize_file_inputs(&source, true).unwrap();
         assert_eq!(roots.len(), usize::from(!expired));
