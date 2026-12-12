@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import os
 import subprocess
+import sys
 
 
 def run(*arguments: str) -> None:
@@ -102,8 +103,10 @@ run(
     "--",
     "--test-threads=2",
 )
-if os.name != "nt":
+# Hosted allocation transfers workspace ownership on Linux; receipt-only checks above are portable.
+if sys.platform == "linux":
     run("-p", "zeroshot", "--features", "ui", "--lib", "native_v2_hosting::tests::checkout::workspace_storage::external_storage_restores_attested_receipt_separately_from_worker_file_value", "--", "--exact")
+if os.name != "nt":
     run("-p", "zeroshot", "--features", "ui", "--test", "local_workspaces_chaos", "--test", "native_v2_acp", "--", "--test-threads=2")
     run("-p", "zeroshot", "--features", "ui", "--lib", "native_v2_cli::local::inspection::tests::", "--", "--test-threads=2")
     run(

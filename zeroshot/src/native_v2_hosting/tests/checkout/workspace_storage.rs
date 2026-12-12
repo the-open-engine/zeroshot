@@ -810,6 +810,7 @@ async fn external_request_history_settles_before_any_worker_and_requires_indepen
             .assert_value();
     }
 }
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn external_storage_restores_attested_receipt_separately_from_worker_file_value() {
     use crate::full_v1_reducer::DurableExecutionState;
