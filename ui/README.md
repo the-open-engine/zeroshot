@@ -135,8 +135,8 @@ Network readers accept the v5 projection only. File-backed legacy examples use a
 Observation tracks retained history independently of run termination. A finished run can still be
 `active` or `collecting`. Drain the observed head before closing the stream. Keep `incomplete`,
 `expired` and `unavailable` visible. HTTP denials or invalid history stop reconnects. Browser frames
-have an 8 MiB limit. When reading a target, the native server discovers the timeline or legacy
-physical history API and owns target credentials. For recorded `profileName` and `environmentName`,
+have an 8 MiB limit. When reading a target, the native server requires the v5 timeline capability
+and owns target credentials. For recorded `profileName` and `environmentName`,
 discover `openengine.run-launch-names/v1` before sending that value in `x-zeroshot-run-launch-names`
 on definition reads. [Reader contract](src/run-history-source.ts)
 
