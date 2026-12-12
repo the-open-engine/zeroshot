@@ -3,6 +3,16 @@
 use super::*;
 use crate::native_v2_observability::lineage::UnrecordedCut;
 
+/// A task host durably accepts a pending question under its own authority and clock.
+/// A repeated call for the same admitted command must return the original instant.
+#[async_trait]
+pub trait HostedLiveAnswerAdmission: Send + Sync {
+    async fn accept(
+        &self,
+        pending: &openengine_cluster_protocol::RunSuspension,
+    ) -> Result<openengine_cluster_protocol::UnixTimestampMillis, NativeV2PlatformError>;
+}
+
 impl NativeV2PlatformController {
     pub async fn resume(
         &self,
@@ -58,7 +68,7 @@ impl NativeV2PlatformController {
         select_failed_checkpoint: bool,
     ) -> Result<RunResumeResult, NativeV2PlatformError> {
         let _turn = self.submission_turn.lock().await;
-        if let Some(receipt) = self.replay_committed_answer(params).await? {
+        if let Some(receipt) = self.replay_committed_answer(params, false).await? {
             return Ok(receipt);
         }
         let mut input_claim = None;
@@ -510,6 +520,33 @@ impl NativeV2PlatformController {
         &self,
         params: &RunResumeParams,
     ) -> Result<Option<RunResumeResult>, NativeV2PlatformError> {
+        self.try_live_answer_with(params, None).await
+    }
+
+    /// Deliver an already authenticated host command to this capsule's exact task.
+    pub async fn apply_hosted_live_answer(
+        &self,
+        params: &RunResumeParams,
+        admission: Arc<dyn HostedLiveAnswerAdmission>,
+    ) -> Result<RunResumeResult, NativeV2PlatformError> {
+        if !params.is_live_answer()
+            || params.run_id != params.part_id
+            || params.if_revision.is_some()
+        {
+            return Err(NativeV2PlatformError::InvalidRequest(
+                "expected an exact-task live answer".into(),
+            ));
+        }
+        self.try_live_answer_with(params, Some(admission))
+            .await?
+            .ok_or(NativeV2PlatformError::NeedsContinuation)
+    }
+
+    async fn try_live_answer_with(
+        &self,
+        params: &RunResumeParams,
+        admission: Option<Arc<dyn HostedLiveAnswerAdmission>>,
+    ) -> Result<Option<RunResumeResult>, NativeV2PlatformError> {
         let Some((selection, id)) = params
             .from
             .as_ref()
@@ -518,13 +555,19 @@ impl NativeV2PlatformController {
             return Ok(None);
         };
         let Some(engine) = self.answer_engine(&params.run_id, id).await? else {
-            return match self.replay_committed_answer(params).await {
+            return match self
+                .replay_committed_answer(params, admission.is_some())
+                .await
+            {
                 Err(NativeV2PlatformError::Ledger(RunLedgerError::VectorNotFound)) => Ok(None),
                 result => result,
             };
         };
         let turn = engine.branch_answer_turn().await;
-        if let Some(receipt) = self.replay_committed_answer(params).await? {
+        if let Some(receipt) = self
+            .replay_committed_answer(params, admission.is_some())
+            .await?
+        {
             return Ok(Some(receipt));
         }
         let source = self
@@ -567,6 +610,7 @@ impl NativeV2PlatformController {
                             public_answer.as_ref(),
                             answer_vector_id,
                         ),
+                        admission.as_deref(),
                     )
                     .await
             };
@@ -585,6 +629,7 @@ impl NativeV2PlatformController {
     async fn replay_committed_answer(
         &self,
         params: &RunResumeParams,
+        exact_task: bool,
     ) -> Result<Option<RunResumeResult>, NativeV2PlatformError> {
         let Some(
             from @ openengine_cluster_protocol::RunResumeFrom::Answer {
@@ -595,12 +640,19 @@ impl NativeV2PlatformController {
         else {
             return Ok(None);
         };
-        let family = self.run_lineage(&params.run_id).await?;
-        let detail = crate::native_v2_observability::lineage::vectors::retained_request::<
-            NativeV2PlatformError,
-            _,
-        >(&family, id, self.inbox_time()?, |_| Ok(self.ledger.clone()))
-        .await?;
+        let (detail, root, current) = if exact_task {
+            let detail = self.hosted_request_detail(&params.run_id, id).await?;
+            (detail, params.run_id.clone(), params.run_id.clone())
+        } else {
+            let family = self.run_lineage(&params.run_id).await?;
+            let detail =
+                crate::native_v2_observability::lineage::vectors::retained_request::<
+                    NativeV2PlatformError,
+                    _,
+                >(&family, id, self.inbox_time()?, |_| Ok(self.ledger.clone()))
+                .await?;
+            (detail, family.root().clone(), family.current().clone())
+        };
         let original = params.public_answer.as_ref().map(|answer| {
             openengine_cluster_protocol::RunResumeFrom::Answer {
                 request_id: Some(id.clone()),
@@ -618,9 +670,9 @@ impl NativeV2PlatformController {
             return Ok(None);
         }
         Ok(Some(RunResumeResult {
-            run_id: family.root().clone(),
-            current_part_id: family.current().clone(),
-            resumed_from: family.current().clone(),
+            run_id: root,
+            current_part_id: current.clone(),
+            resumed_from: current,
         }))
     }
 
@@ -634,21 +686,12 @@ impl NativeV2PlatformController {
             Option<&openengine_cluster_protocol::RequestAnswer>,
             Option<openengine_cluster_protocol::VectorId>,
         ),
+        admission: Option<&dyn HostedLiveAnswerAdmission>,
     ) -> Result<Option<RunResumeResult>, NativeV2PlatformError> {
         let run_id = &source.snapshot.run_id;
         let hold = crate::native_v2_request::selected(&source.snapshot, selection.request_id())
             .map_err(NativeV2PlatformError::InvalidRequest)?;
-        let mut resolution = crate::native_v2_request::resolve_attested(
-            hold,
-            Some(selection),
-            self.inbox_time()?,
-            (public_answer, actor),
-        )
-        .map_err(NativeV2PlatformError::InvalidRequest)?
-        .with_answer_vector_id(answer_vector_id);
-        crate::native_v2_request::validate_resolution(&source.snapshot, run_id, &resolution)
-            .map_err(NativeV2PlatformError::InvalidRequest)?;
-        if let Some(id) = resolution.answer_vector_id() {
+        if let Some(id) = &answer_vector_id {
             super::wake_answers::ensure_answer_vector_id_available(
                 self.ledger.as_ref(),
                 run_id,
@@ -656,6 +699,20 @@ impl NativeV2PlatformController {
             )
             .await?;
         }
+        let accepted_at = match admission {
+            Some(host) => host.accept(hold).await?,
+            None => self.inbox_time()?,
+        };
+        let mut resolution = crate::native_v2_request::resolve_attested(
+            hold,
+            Some(selection),
+            accepted_at,
+            (public_answer, actor),
+        )
+        .map_err(NativeV2PlatformError::InvalidRequest)?
+        .with_answer_vector_id(answer_vector_id);
+        crate::native_v2_request::validate_resolution(&source.snapshot, run_id, &resolution)
+            .map_err(NativeV2PlatformError::InvalidRequest)?;
         let has_files = matches!((hold, &resolution),
             (openengine_cluster_protocol::RunSuspension::Request { request, .. },
              openengine_cluster_protocol::RequestResolution::Answer { answer, .. })

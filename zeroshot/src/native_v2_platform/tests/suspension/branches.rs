@@ -1016,3 +1016,93 @@ async fn named_inbox_retains_later_answers_and_rejects_private_aliases() {
         openengine_cluster_protocol::RequestState::Answered
     );
 }
+
+#[tokio::test]
+async fn hosted_answer_uses_the_task_hosts_durable_decision_once() {
+    use crate::native_v2_platform::HostedLiveAnswerAdmission;
+    use openengine_cluster_protocol::{RequestState, RunSuspension, UnixTimestampMillis};
+
+    struct Host {
+        calls: AtomicUsize,
+    }
+    #[async_trait]
+    impl HostedLiveAnswerAdmission for Host {
+        async fn accept(
+            &self,
+            hold: &RunSuspension,
+        ) -> Result<UnixTimestampMillis, NativeV2PlatformError> {
+            let RunSuspension::Request { created_at, .. } = hold else {
+                panic!("expected pending question")
+            };
+            match self.calls.fetch_add(1, Ordering::SeqCst) {
+                0 => Err(NativeV2PlatformError::InvalidRequest(
+                    "authority revoked".into(),
+                )),
+                1 => Ok(*created_at),
+                _ => panic!("an accepted delivery must reuse its receipt"),
+            }
+        }
+    }
+    let driver = Arc::new(FakeDriver::new(Behavior::Hang));
+    let (ledger, _, runtime) = runtime_parts(driver.clone());
+    let mut allocator = SuspensionAllocator::new(runtime);
+    allocator.store = Arc::new(SuspensionStore {
+        retained_ledger: true,
+        ..Default::default()
+    });
+    let controller = NativeV2PlatformController::new_with_delivery_policy(
+        ledger,
+        Arc::new(allocator),
+        DeliveryPolicy::Optional,
+    )
+    .await
+    .assert_value();
+    let run = submit_test_request(&controller, mapped_request())
+        .await
+        .assert_value()
+        .run_id;
+    requests::suspended(&controller, &run).await;
+    let (q, sibling) = paged_request_ids(&controller).await;
+    let task = controller
+        .resume(answer(&run, sibling))
+        .await
+        .assert_value()
+        .current_part_id;
+    tokio::time::timeout(Duration::from_secs(5), driver.wait_started())
+        .await
+        .assert_value();
+    let params = live_answer(&task, q.clone());
+    let host = Arc::new(Host {
+        calls: AtomicUsize::new(0),
+    });
+    assert!(
+        controller
+            .apply_hosted_live_answer(&params, host.clone())
+            .await
+            .is_err()
+    );
+    let pending = controller
+        .hosted_request_detail(&task, &q)
+        .await
+        .assert_value();
+    assert_eq!(pending.state, RequestState::Pending);
+    for _ in 0..2 {
+        controller
+            .apply_hosted_live_answer(&params, host.clone())
+            .await
+            .assert_value();
+    }
+    let winner = controller
+        .hosted_request_detail(&task, &q)
+        .await
+        .assert_value();
+    assert_eq!(winner.answered_at, Some(pending.created_at));
+    assert_eq!(host.calls.load(Ordering::SeqCst), 2);
+    controller
+        .force(RunForceParams {
+            run_id: task,
+            part_id: None,
+        })
+        .await
+        .assert_value();
+}

@@ -56,6 +56,7 @@ pub(crate) mod hook_output;
 mod preparation;
 mod publication_recovery;
 mod recovery;
+pub use recovery::HostedLiveAnswerAdmission;
 mod wake_answers;
 use preparation::{PreparationFailure, PreparationStart, PreparationTask, ResumePreparation};
 pub use contracts::{
@@ -1387,6 +1388,15 @@ impl NativeV2PlatformController {
         });
         self.inbox_part(&params.run_id, lineage, params.request_id.as_ref())
             .await
+    }
+
+    /// Inspect the question retained by one authenticated task, including an isolated successor.
+    pub async fn hosted_request_detail(
+        &self,
+        task: &RunId,
+        request: &openengine_cluster_protocol::VectorId,
+    ) -> Result<openengine_cluster_protocol::InboxShowResult, NativeV2PlatformError> {
+        self.inbox_part(task, None, Some(request)).await
     }
 
     async fn inbox_part(
