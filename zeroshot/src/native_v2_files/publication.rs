@@ -227,11 +227,18 @@ pub fn canonical_address(
     }
     let digest =
         Sha256::digest(serde_json::to_vec(address).expect("typed file address serializes"));
+    // Workspace seeds use the last path component as their destination.
+    let name = address
+        .path
+        .as_str()
+        .rsplit('/')
+        .find(|name| !name.is_empty())
+        .unwrap_or("workspace");
     FileAddress {
         scope: FileScope::Run {
             run_id: root.clone(),
         },
-        path: FilePath::new(format!("publications/legacy-{digest:x}"))
+        path: FilePath::new(format!("publications/legacy-{digest:x}/{name}"))
             .expect("bounded publication address"),
     }
 }

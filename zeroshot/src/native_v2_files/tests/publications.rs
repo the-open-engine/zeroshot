@@ -1120,6 +1120,14 @@ fn legacy_receipts_reissue_under_verified_root_without_aliasing_or_resurrecting_
         .enumerate()
     {
         assert!(listed.contains(&canonical[index]));
+        let seed = FileSelection {
+            address: canonical[index].clone(),
+            member: path(""),
+        };
+        assert_eq!(
+            openengine_cluster_protocol::seed_name(&seed).unwrap(),
+            "report"
+        );
         assert_eq!(
             read_member(&disk, &access, canonical[index].clone(), "data"),
             *bytes
