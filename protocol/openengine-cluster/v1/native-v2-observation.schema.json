@@ -396,7 +396,7 @@
     },
     "InboxListParams": {
       "additionalProperties": false,
-      "description": "Lists requests pending in current parts, ordered by logical run and request ID.",
+      "description": "Lists pending requests, ordered by run ID and request ID.",
       "properties": {
         "after": {
           "type": [

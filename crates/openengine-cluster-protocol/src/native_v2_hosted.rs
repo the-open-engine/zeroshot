@@ -62,7 +62,7 @@ impl From<RunStatus> for HostedRunStatus {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct HostedRunStatusResult {
     pub run_id: RunId,
@@ -137,7 +137,7 @@ impl From<RunListResult> for HostedRunListResult {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct HostedRunWatchEventNotification {
     /// Same ledger recording time as the target notification; omitted when unknown.

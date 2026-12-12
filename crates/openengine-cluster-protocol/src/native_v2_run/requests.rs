@@ -140,7 +140,7 @@ pub enum RequestState {
 }
 
 /// A bounded inbox row; text, shape and answers are available only through show.
-#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[derive(Clone, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct InboxEntry {
     pub request_id: VectorId,
@@ -158,7 +158,7 @@ pub struct InboxEntry {
     pub state: RequestState,
 }
 
-/// Lists requests pending in current parts, ordered by logical run and request ID.
+/// Lists pending requests, ordered by run ID and request ID.
 #[derive(Clone, Debug, Default, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct InboxListParams {
@@ -185,7 +185,7 @@ pub struct InboxListResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_after: Option<RunId>,
 }
-#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[derive(Clone, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct InboxShowParams {
     pub run_id: RunId,
@@ -217,7 +217,7 @@ impl From<crate::RunStatusParams> for InboxShowParams {
 }
 
 /// The request made by this run, including its current disposition and continuation.
-#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[derive(Clone, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct InboxShowResult {
     #[doc(hidden)]

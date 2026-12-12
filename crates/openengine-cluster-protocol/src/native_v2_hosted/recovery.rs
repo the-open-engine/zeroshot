@@ -55,7 +55,6 @@ impl std::fmt::Debug for HostedRunResumeParams {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("HostedRunResumeParams")
             .field("run_id", &self.run_id)
-            .field("part_id", &self.part_id)
             .field("operation_key", &self.operation_key)
             .field("from", &self.from)
             .field("runtime", &self.runtime)
@@ -68,6 +67,28 @@ impl std::fmt::Debug for HostedRunResumeParams {
 }
 
 impl HostedRunResumeParams {
+    /// Address a hosted recovery or named answer using its public run ID.
+    pub fn new(
+        run_id: RunId,
+        operation_key: Option<RecoveryOperationKey>,
+        from: Option<RunResumeFrom>,
+    ) -> Self {
+        Self {
+            run_id,
+            operation_key,
+            from,
+            part_id: None,
+            discard_workspace_changes: None,
+            runtime: None,
+            connections: Default::default(),
+            connection_resolver: None,
+            github_token: None,
+            git_credentials: None,
+            commit_identity: None,
+            commit_co_author: None,
+        }
+    }
+
     pub fn validate(&self) -> Result<(), &'static str> {
         if self.discard_workspace_changes == Some(true)
             && matches!(

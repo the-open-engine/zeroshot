@@ -286,7 +286,7 @@ pub struct RunSubmitParams {
 }
 
 /// A successful submission returns the one public identity used by every later run method.
-#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[derive(Clone, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunSubmitResult {
     pub run_id: RunId,
@@ -303,9 +303,11 @@ pub struct RunResumeParams {
     /// Optional observed run position. A changed run refuses recovery before admission.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub if_revision: Option<crate::Cursor>,
+    #[doc(hidden)]
     #[serde(skip)]
     #[schemars(skip)]
     pub public_answer: Option<super::RequestAnswer>,
+    #[doc(hidden)]
     #[serde(skip)]
     #[schemars(skip)]
     pub answer_actor: Option<super::VerifiedAnswerActor>,
@@ -402,7 +404,8 @@ impl RunResumeParams {
             commit_co_author: None,
         }
     }
-    /// An addressed answer targeting the same part must never allocate a successor.
+    /// The host can deliver this answer to the running worker in place.
+    #[doc(hidden)]
     pub fn is_live_answer(&self) -> bool {
         self.successor_run_id == self.part_id
             && self
@@ -412,7 +415,8 @@ impl RunResumeParams {
                 .is_some()
     }
 
-    /// A same-part answer has no successor to receive replacement configuration or credentials.
+    /// Detect configuration and credentials that need a new worker.
+    #[doc(hidden)]
     pub fn has_successor_configuration(&self) -> bool {
         self.discard_workspace_changes == Some(true)
             || self.runtime.is_some()
@@ -445,7 +449,7 @@ impl std::fmt::Debug for RunResumeParams {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[derive(Clone, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunResumeResult {
     pub run_id: RunId,
@@ -461,7 +465,7 @@ pub struct RunResumeResult {
     pub resumed_from: RunId,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[derive(Clone, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunDiscardWorkspaceParams {
     pub run_id: RunId,
@@ -472,7 +476,17 @@ pub struct RunDiscardWorkspaceParams {
     pub part_id: Option<RunId>,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+impl RunDiscardWorkspaceParams {
+    /// Discard the retained workspace of a run.
+    pub fn new(run_id: RunId) -> Self {
+        Self {
+            run_id,
+            part_id: None,
+        }
+    }
+}
+
+#[derive(Clone, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunDiscardWorkspaceResult {
     pub run_id: RunId,

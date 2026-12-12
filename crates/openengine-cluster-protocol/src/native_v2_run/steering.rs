@@ -74,7 +74,7 @@ pub fn validate_steer(text: &str) -> Result<(), String> {
     Ok(())
 }
 
-#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
+#[derive(Clone, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunSteerParams {
     pub run_id: RunId,
@@ -89,6 +89,19 @@ pub struct RunSteerParams {
     pub mode: SteeringMode,
     #[schemars(with = "NodeInstructions")]
     pub text: String,
+}
+
+impl RunSteerParams {
+    /// Send a steering instruction to a run.
+    pub fn new(run_id: RunId, text: String) -> Self {
+        Self {
+            run_id,
+            part_id: None,
+            node: None,
+            mode: SteeringMode::default(),
+            text,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
@@ -110,7 +123,7 @@ pub struct RunSteer {
     pub executions_omitted: bool,
 }
 
-#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
+#[derive(Clone, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunSteerResult {
     pub run_id: RunId,

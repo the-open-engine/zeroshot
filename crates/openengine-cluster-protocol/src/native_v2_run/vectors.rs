@@ -184,7 +184,7 @@ impl RunVectorContent {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[derive(Clone, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunVectorsParams {
     pub run_id: RunId,
@@ -204,12 +204,22 @@ pub struct RunVectorsParams {
     pub limit: Option<u32>,
 }
 impl RunVectorsParams {
+    /// Read the first page of run vectors.
+    pub fn new(run_id: RunId) -> Self {
+        Self {
+            run_id,
+            part_id: None,
+            after: None,
+            limit: None,
+        }
+    }
+
     pub fn validate(&self) -> Result<(), super::NativeV2RunValueError> {
         super::checkpoints::validate_page_limit(self.limit.unwrap_or(50))
     }
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[derive(Clone, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunVectorsResult {
     pub run_id: RunId,
@@ -224,7 +234,7 @@ pub struct RunVectorsResult {
     pub next_after: Option<VectorId>,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[derive(Clone, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunVectorParams {
     pub run_id: RunId,
@@ -236,8 +246,19 @@ pub struct RunVectorParams {
     pub id: VectorId,
 }
 
+impl RunVectorParams {
+    /// Read a named vector in a run.
+    pub fn new(run_id: RunId, id: VectorId) -> Self {
+        Self {
+            run_id,
+            part_id: None,
+            id,
+        }
+    }
+}
+
 /// Full vector content. Kept separate from page response bounds.
-#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[derive(Clone, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunVectorResult {
     pub id: VectorId,
@@ -328,7 +349,7 @@ fn validate_vector(
 }
 
 /// Bounded list projection. Full text, schemas and answers require run/vector.
-#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[derive(Clone, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunVectorSummary {
     pub id: VectorId,

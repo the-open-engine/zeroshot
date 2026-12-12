@@ -92,7 +92,7 @@ pub struct RunCheckpoint {
 
 /// Lists retained entry checkpoints in increasing sequence order. `after` is exclusive and must
 /// identify a checkpoint in this run. Omitted `limit` means 50; accepted limits are 1 through 100.
-#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[derive(Clone, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunCheckpointsParams {
     pub run_id: RunId,
@@ -113,6 +113,16 @@ pub struct RunCheckpointsParams {
 }
 
 impl RunCheckpointsParams {
+    /// Read the first page of retained checkpoints.
+    pub fn new(run_id: RunId) -> Self {
+        Self {
+            run_id,
+            part_id: None,
+            after: None,
+            limit: None,
+        }
+    }
+
     #[must_use]
     pub fn page_limit(&self) -> u32 {
         self.limit.unwrap_or(DEFAULT_CHECKPOINT_PAGE_SIZE)
@@ -125,7 +135,7 @@ impl RunCheckpointsParams {
 }
 
 /// One bounded page. `nextAfter` is the last returned checkpoint identity only when more remain.
-#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[derive(Clone, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunCheckpointsResult {
     pub run_id: RunId,

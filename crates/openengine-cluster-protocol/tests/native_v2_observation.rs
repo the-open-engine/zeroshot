@@ -675,3 +675,38 @@ fn v5_recovery_negotiation_rejects_retired_physical_selectors() {
         );
     }
 }
+
+#[test]
+fn rust_clients_construct_and_inspect_a_run_using_its_public_identity() {
+    use openengine_cluster_protocol::{RunCheckpointsParams, RunSubmitResult};
+
+    let run = RunId::new("public-run");
+    let private = RunId::new("internal-execution-identifier");
+    let mut logs = RunLogsParams::new(run.clone());
+    let watch = RunWatchParams::new(run.clone());
+    let checkpoints = RunCheckpointsParams::new(run.clone());
+    let receipt = RunSubmitResult {
+        run_id: run.clone(),
+        current_part_id: private.clone(),
+    };
+    // Simulate host routing populated before logging a typed request or receipt.
+    logs.part_id = Some(private);
+    for rendered in [
+        format!("{logs:?}"),
+        format!("{watch:?}"),
+        format!("{checkpoints:?}"),
+        format!("{receipt:#?}"),
+    ] {
+        assert!(rendered.contains(run.as_str()));
+        assert!(!rendered.contains("part_id"));
+        assert!(!rendered.contains("internal-execution-identifier"));
+    }
+    assert_eq!(
+        serde_json::to_value(logs).assert_value(),
+        json!({ "runId": run })
+    );
+    assert_eq!(
+        serde_json::to_value(receipt).assert_value(),
+        json!({ "runId": run })
+    );
+}

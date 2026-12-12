@@ -99,7 +99,7 @@ impl UniformRuntimePlan {
 }
 
 /// Resolve replacement declarations against the retained graph and source without starting work.
-#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[derive(Clone, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunResumeRequirementsParams {
     pub run_id: crate::RunId,
@@ -109,6 +109,17 @@ pub struct RunResumeRequirementsParams {
     #[schemars(skip)]
     pub part_id: Option<crate::RunId>,
     pub runtime: RunResumeRuntime,
+}
+
+impl RunResumeRequirementsParams {
+    /// Read the connection requirements for a proposed recovery runtime.
+    pub fn new(run_id: crate::RunId, runtime: RunResumeRuntime) -> Self {
+        Self {
+            run_id,
+            part_id: None,
+            runtime,
+        }
+    }
 }
 
 /// Effective connection declarations, including unchanged source/environment and delivery defaults.
