@@ -11,6 +11,7 @@ from zeroshot import (
     Client,
     GraphSpec,
     HostedTarget,
+    LocalTarget,
     RunRequest,
     RunSuspendedError,
     RuntimePlan,
@@ -31,7 +32,9 @@ async def main() -> None:
     args = parser.parse_args()
     graph = GraphSpec.from_dict(json.loads(args.graph.read_text()))
     runtime = RuntimePlan.from_dict(json.loads(args.runtime.read_text()))
-    async with Client(target=HostedTarget(args.target) if args.target else None) as client:
+    # This example waits for completion, including inside a non-breakaway Windows Job.
+    target = HostedTarget(args.target) if args.target else LocalTarget(controller="contained")
+    async with Client(target=target) as client:
         await client.upload_file(args.source, "examples/source")
         source = await client.stage_file(args.source)
         run = await client.submit(
