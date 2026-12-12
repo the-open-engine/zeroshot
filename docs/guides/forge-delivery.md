@@ -193,6 +193,19 @@ connection fields their own bindings declare.
 
 ## Scope and limits
 
+`reviewResponses` contains replies to actual external review threads. Copy each thread's exact
+`threadId` and supplied `version` (64 ASCII hexadecimal characters), with one reply per thread.
+Internal reviewer feedback alone requires `reviewResponses: []`; a Git commit SHA or an internal
+feedback field name cannot replace external thread metadata. Delivery still checks that the thread
+and version are current before posting a reply or resolving it.
+
+Invalid delivery metadata identifies the field or array element and its rule in the admission error,
+or in run failure details and logs when generated during execution. `issueNumber` accepts a positive
+decimal within the unsigned 64-bit range without leading zeros, a supported issue URL, or an empty
+string in a full manifest. Descriptions must omit the reserved
+`<!-- zeroshot-delivery:generated:v1:start -->` and
+`<!-- zeroshot-delivery:generated:v1:end -->` markers; delivery owns that generated section.
+
 `--task-from` accepts issue and PR URLs on the supported forges, plus Jira Cloud and Linear issue URLs. The graph's declared fields select the task text, review context and optional comparison. A read connection, Git checkout and publication node can use three different installations. [Resource inputs and credentials](issue-trackers.md)
 
 Before first publication, GitHub delivery reads merge-queue policy for the exact repository and

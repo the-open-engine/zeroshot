@@ -111,8 +111,8 @@ pub enum NativeV2AdmissionError {
     DeclaredEnvironmentTooLarge { found: usize },
     #[error("Git delivery node {node} declares an invalid contract for worker {worker}")]
     InvalidDeliveryContract { node: NodeName, worker: WorkerRef },
-    #[error("Git delivery node {node} has invalid metadata")]
-    InvalidDeliveryInput { node: NodeName },
+    #[error("Git delivery node {node} has invalid metadata: {detail}")]
+    InvalidDeliveryInput { node: NodeName, detail: String },
     #[error(
         "worker {worker} is reused with inconsistent executable declarations ({first}, {second})"
     )]

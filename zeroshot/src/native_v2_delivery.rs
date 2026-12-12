@@ -6,7 +6,7 @@
 //! conflict and CI failure remain routable attempt results.
 
 mod adapter;
-pub(crate) use adapter::valid_delivery_input;
+pub(crate) use adapter::validate_delivery_input;
 mod authority_error;
 pub(crate) mod command;
 pub(crate) mod contract;

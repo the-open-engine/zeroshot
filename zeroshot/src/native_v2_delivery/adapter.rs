@@ -30,8 +30,10 @@ use input::delivery_input;
 use review::{review_completion, ReviewProgress, ReviewStep};
 use super::validation::DeliveryValidationStage;
 
-pub(crate) fn valid_delivery_input(input: &Value) -> bool {
-    delivery_input(input).is_ok()
+pub(crate) fn validate_delivery_input(input: &Value) -> Result<(), String> {
+    delivery_input(input)
+        .map(|_| ())
+        .map_err(|error| error.to_string())
 }
 
 #[derive(Clone)]

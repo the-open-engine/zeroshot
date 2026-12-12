@@ -3,7 +3,7 @@ use openengine_cluster_protocol::{DataSelector, GraphNode};
 use serde_json::Value;
 
 use super::NativeV2AdmissionError;
-use crate::native_v2_delivery::{DeliveryMode, valid_delivery_input};
+use crate::native_v2_delivery::{DeliveryMode, validate_delivery_input};
 
 pub(super) fn validate_known_metadata(
     node: &GraphNode,
@@ -33,6 +33,7 @@ pub(super) fn validate_known_metadata(
                 crate::full_v1_reducer::bind_payload(&known, input, None).map_err(|_| {
                     NativeV2AdmissionError::InvalidDeliveryInput {
                         node: verifier.name.clone(),
+                        detail: "input: could not bind delivery metadata".to_owned(),
                     }
                 })?;
             // A partial manifest can receive title/description from workers later. Supply only
@@ -47,11 +48,12 @@ pub(super) fn validate_known_metadata(
                         .or_insert_with(|| Value::String(String::new()));
                 }
             }
-            if !valid_delivery_input(&input) {
-                return Err(NativeV2AdmissionError::InvalidDeliveryInput {
+            validate_delivery_input(&input).map_err(|detail| {
+                NativeV2AdmissionError::InvalidDeliveryInput {
                     node: verifier.name.clone(),
-                });
-            }
+                    detail,
+                }
+            })?;
         }
         GraphNode::Profile(profile) => {
             if let Some(body) = &profile.body {

@@ -118,7 +118,11 @@ fn software_worker(delivery: TemplateDelivery) -> Result<GraphNode, BuiltinTempl
              checks after repairs. Delivery owns remote publication; do not push branches or weaken \
              forge restrictions. For each delivery conversation you address, return reviewResponses with \
              its exact threadId and version, disposition addressed or declined, and a concise response \
-             explaining the fix or reason. Return an empty array when no conversation was addressed. \
+             explaining the fix or reason. reviewResponses describes actual external review threads; \
+             copy their supplied versions (exactly 64 ASCII hexadecimal characters). Internal reviewer \
+             feedback alone requires an empty array. A Git commit SHA or an internal feedback field \
+             name cannot substitute for external thread metadata. Return an empty array when no \
+             conversation was addressed. \
              Both independent reviewers verify these responses before trusted delivery posts them and \
              resolves those exact unchanged threads. Never resolve threads yourself.",
         )?),
