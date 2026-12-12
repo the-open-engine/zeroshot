@@ -1,4 +1,5 @@
 use super::*;
+use openengine_cluster_testkit::assertions::AssertError;
 
 pub(crate) fn manifest() -> Value {
     json!({"title":"fix: repair checkout", "description":"Repair checkout.",
@@ -46,6 +47,19 @@ pub(crate) fn invalid_metadata() -> Vec<(&'static str, Value)> {
         ("boolean description", json!({"description":false})),
         ("object responses", json!({"reviewResponses":{}})),
     ]
+}
+
+pub(crate) fn expected_diagnostic(label: &str) -> &[&str] {
+    match label {
+        "commit version" | "text version" | "nonhex version" => &[
+            "reviewResponses[0].version",
+            "64 ASCII hexadecimal characters",
+        ],
+        "duplicate thread" => &["reviewResponses[1].threadId", "unique"],
+        "padded issue" => &["issueNumber", "without leading zeros"],
+        "start marker" | "end marker" => &["description", "reserved", "generated-body"],
+        _ => &[], // Wrong JSON types are rejected by the graph schema or input decoder.
+    }
 }
 
 pub(crate) fn response_bounds() -> Vec<(&'static str, Value, bool)> {
@@ -125,6 +139,16 @@ async fn check(request: RunSubmission, valid: bool, label: &str) {
             .await;
         assert_eq!(intent.is_ok(), valid, "intent {label}: {intent:?}");
         assert_eq!(admitted.is_ok(), valid, "admit {label}: {admitted:?}");
+        if !valid {
+            for error in [
+                intent.assert_error().to_string(),
+                admitted.assert_error().to_string(),
+            ] {
+                for expected in expected_diagnostic(label) {
+                    assert!(error.contains(expected), "{label}: {error}");
+                }
+            }
+        }
     }
 }
 

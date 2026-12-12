@@ -157,6 +157,7 @@ impl NodeDriver for ReviewedLane {
 #[tokio::test]
 async fn app_conversation_repairs_through_both_existing_reviewers_then_resolves_and_merges() {
     run_conversation_loop("Bot", true, None).await;
+    run_conversation_loop_with_mode("Bot", true, None, TemplateDelivery::PullRequest).await;
 }
 
 #[tokio::test]
@@ -196,6 +197,15 @@ async fn confirmed_conversation_changed_during_later_ci_repair_is_reassessed_aft
 }
 
 async fn run_conversation_loop(kind: &str, respond: bool, race: Option<&str>) {
+    run_conversation_loop_with_mode(kind, respond, race, TemplateDelivery::Merge).await;
+}
+
+async fn run_conversation_loop_with_mode(
+    kind: &str,
+    respond: bool,
+    race: Option<&str>,
+    delivery_mode: TemplateDelivery,
+) {
     let repo = TempRepo::delivery();
     let receipt = SourceReviewReceipt {
         repository: "acme/project".into(),
@@ -242,7 +252,7 @@ async fn run_conversation_loop(kind: &str, respond: bool, race: Option<&str>) {
     authority.feedback_authority = Some((tokio::sync::Mutex::new(forge), program.clone()));
     let authority = Arc::new(authority);
     let graph = BuiltinGraphTemplate::SoftwareChange
-        .materialize(TemplateDelivery::Merge)
+        .materialize(delivery_mode)
         .unwrap();
     let mut nodes = BTreeMap::new();
     for name in ["worker", "acceptance", "code"] {
@@ -344,7 +354,7 @@ async fn run_conversation_loop(kind: &str, respond: bool, race: Option<&str>) {
     );
     assert_eq!(
         authority.merge_requests.load(Ordering::SeqCst),
-        usize::from(expected_merge)
+        usize::from(expected_merge && delivery_mode == TemplateDelivery::Merge)
     );
     let data = state(&program);
     assert_eq!(data["threads"][0]["resolved"], expected_merge);

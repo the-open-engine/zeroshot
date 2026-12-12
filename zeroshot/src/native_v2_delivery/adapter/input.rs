@@ -6,6 +6,28 @@ use crate::source_code_provider::valid_delivery_description;
 
 const LEGACY_TITLE: &str = "feat: complete Zeroshot task";
 const LEGACY_DESCRIPTION: &str = "Created by Zeroshot v2.";
+const ISSUE_RULE: &str = "expected a positive decimal within the u64 range without leading zeros or a supported issue URL (an empty string is allowed in a full manifest)";
+
+/// Only field names, array indices and static rules may enter delivery diagnostics.
+#[derive(Debug, thiserror::Error)]
+#[error("{field}: {rule}")]
+pub(super) struct DeliveryInputError {
+    field: String,
+    rule: &'static str,
+}
+
+fn invalid(field: impl Into<String>, rule: &'static str) -> DeliveryInputError {
+    DeliveryInputError {
+        field: field.into(),
+        rule,
+    }
+}
+
+impl From<DeliveryInputError> for DeliveryStop {
+    fn from(error: DeliveryInputError) -> Self {
+        Self::failure(WorkerOutcome::malformed(), error.to_string())
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -60,19 +82,27 @@ impl PreparedDeliveryInput {
     }
 }
 
-pub(super) fn delivery_input(input: &Value) -> Result<PreparedDeliveryInput, DeliveryStop> {
+pub(super) fn delivery_input(input: &Value) -> Result<PreparedDeliveryInput, DeliveryInputError> {
     if input.is_null() {
         return Ok(legacy_input(None));
     }
-    let malformed = || DeliveryStop::Outcome(WorkerOutcome::malformed());
+    // Never format serde errors: they can contain rejected values or unknown field names.
+    let malformed = || {
+        invalid(
+            "input",
+            "expected a delivery manifest with string title and description, optional string issueNumber and reviewResponses array, a legacy issueNumber object, or null",
+        )
+    };
     if let Ok(input) = serde_json::from_value::<ManifestInput>(input.clone()) {
-        if !valid_delivery_description(&input.description)
-            || !valid_responses(&input.review_responses)
-        {
-            return Err(malformed());
+        if !valid_delivery_description(&input.description) {
+            return Err(invalid(
+                "description",
+                "must not contain reserved zeroshot-delivery generated-body start or end markers",
+            ));
         }
+        validate_responses(&input.review_responses)?;
         let issue = parse_issue_field(input.issue_number.as_deref().unwrap_or_default())
-            .map_err(|_| malformed())?;
+            .map_err(|_| invalid("issueNumber", ISSUE_RULE))?;
         return Ok(PreparedDeliveryInput {
             review_responses: input.review_responses,
             title: titled_for(issue.as_ref(), input.title),
@@ -82,8 +112,14 @@ pub(super) fn delivery_input(input: &Value) -> Result<PreparedDeliveryInput, Del
     }
     let input: LegacyIssueInput = serde_json::from_value(input.clone()).map_err(|_| malformed())?;
     // The legacy input names exactly one issue.
-    let issue = parse_issue_field(&input.issue_number).map_err(|_| malformed())?;
-    Ok(legacy_input(Some(issue.ok_or_else(malformed)?)))
+    let issue =
+        parse_issue_field(&input.issue_number).map_err(|_| invalid("issueNumber", ISSUE_RULE))?;
+    Ok(legacy_input(Some(issue.ok_or_else(|| {
+        invalid(
+            "issueNumber",
+            "must name an issue in a legacy issue-only input",
+        )
+    })?)))
 }
 
 fn legacy_input(issue: Option<IssueField>) -> PreparedDeliveryInput {
@@ -127,22 +163,56 @@ fn has_token(text: &str, key: &str) -> bool {
 #[path = "input/tests.rs"]
 mod tests;
 
-fn valid_responses(responses: &[SourceReviewResponse]) -> bool {
+fn validate_responses(responses: &[SourceReviewResponse]) -> Result<(), DeliveryInputError> {
+    if responses.len() > 1000 {
+        return Err(invalid(
+            "reviewResponses",
+            "must contain at most 1000 responses",
+        ));
+    }
+    if !serde_json::to_vec(responses).is_ok_and(|bytes| bytes.len() <= 1024 * 1024) {
+        return Err(invalid(
+            "reviewResponses",
+            "must serialize to at most 1048576 bytes",
+        ));
+    }
     let mut ids = std::collections::BTreeSet::new();
-    responses.len() <= 1000
-        && serde_json::to_vec(responses).is_ok_and(|bytes| bytes.len() <= 1024 * 1024)
-        && responses.iter().all(|response| {
-            !response.thread_id.is_empty()
-                && response.thread_id.len() <= 2048
-                && !response.thread_id.chars().any(char::is_control)
-                && ids.insert(&response.thread_id)
-                && response.version.len() == 64
-                && response.version.bytes().all(|b| b.is_ascii_hexdigit())
-                && !response.response.trim().is_empty()
-                && response.response.len() <= 64 * 1024
-                && !response
-                    .response
-                    .chars()
-                    .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
-        })
+    for (index, response) in responses.iter().enumerate() {
+        let error = |field: &str, rule| invalid(format!("reviewResponses[{index}].{field}"), rule);
+        if response.thread_id.is_empty()
+            || response.thread_id.len() > 2048
+            || response.thread_id.chars().any(char::is_control)
+        {
+            return Err(error(
+                "threadId",
+                "must be nonempty, at most 2048 bytes, and contain no control characters",
+            ));
+        }
+        if !ids.insert(&response.thread_id) {
+            return Err(error(
+                "threadId",
+                "must be unique; only one response per external review thread is allowed",
+            ));
+        }
+        if response.version.len() != 64 || !response.version.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Err(error(
+                "version",
+                "expected exactly 64 ASCII hexadecimal characters from the supplied external review thread version",
+            ));
+        }
+        if response.response.trim().is_empty()
+            || response.response.len() > 64 * 1024
+            || response
+                .response
+                .chars()
+                .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
+        {
+            return Err(error(
+                "response",
+                "must be nonblank, at most 65536 bytes, and contain no control characters except newline and tab",
+            ));
+        }
+    }
+    Ok(())
 }

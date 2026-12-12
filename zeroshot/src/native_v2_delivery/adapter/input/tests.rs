@@ -4,6 +4,29 @@ use serde_json::json;
 use super::*;
 
 #[test]
+fn delivery_metadata_errors_identify_fields_and_rules_without_rejected_values() {
+    use crate::native_v2_admission::tests::delivery_metadata::*;
+    for (label, patch) in invalid_metadata() {
+        let mut input = manifest();
+        input
+            .as_object_mut()
+            .assert_value()
+            .extend(patch.as_object().assert_value().clone());
+        let Err(error) = delivery_input(&input) else {
+            panic!("accepted {label}")
+        };
+        let diagnostic = error.to_string();
+        for expected in expected_diagnostic(label) {
+            assert!(diagnostic.contains(expected), "{label}: {diagnostic}");
+        }
+        assert_eq!(
+            DeliveryStop::from(error).result().assert_value(),
+            WorkerOutcome::malformed()
+        );
+    }
+}
+
+#[test]
 fn runtime_delivery_metadata_rejects_the_same_invalid_values_as_admission() {
     use crate::native_v2_admission::tests::delivery_metadata::*;
     for (label, patch) in invalid_metadata() {

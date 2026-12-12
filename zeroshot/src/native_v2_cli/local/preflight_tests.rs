@@ -151,6 +151,9 @@ async fn delivery_metadata_rejection_precedes_local_execution() {
                 error.contains("invalid metadata") || error.contains("initial input"),
                 "{label}: {error}"
             );
+            for expected in expected_diagnostic(label) {
+                assert!(error.contains(expected), "{label}: {error}");
+            }
             assert!(!fixture.backend.state_root.join("runs").exists());
             assert!(!started.exists());
             assert!(fixture.observations().is_empty());

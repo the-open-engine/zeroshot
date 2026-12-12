@@ -625,6 +625,9 @@ async fn delivery_metadata_rejection_precedes_hosted_allocation_and_execution() 
                     || error.message().contains("initial input"),
                 "{label}: {error:?}"
             );
+            for expected in expected_diagnostic(label) {
+                assert!(error.message().contains(expected), "{label}: {error:?}");
+            }
             assert!(controller.list().await.assert_value().is_empty());
             assert_eq!(fs::read_dir(root.child("runs")).assert_value().count(), 0);
             assert!(!started.exists());
