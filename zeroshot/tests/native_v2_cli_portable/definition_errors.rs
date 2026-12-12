@@ -35,8 +35,11 @@ fn graph_errors(fixture: &Fixture, graph: &Value, expected: &[(Value, Option<&st
     fixture.write("graph.json", graph);
     let value = diagnostic(
         &fixture
-            .run_command("finish", false)
-            .args(["--validate-only", "--target", "unregistered"])
+            .run_command_with(
+                "finish",
+                false,
+                &["--validate-only", "--target", "unregistered"],
+            )
             .env("ZEROSHOT_ERROR_FORMAT", "json")
             .output()
             .unwrap(),
@@ -338,9 +341,12 @@ fn definition_files_report_nested_siblings_and_runtime_fields_in_one_pass() {
             "ask":{"kind":"request"}
         }}),
     );
-    let mut command = fixture.run_command("finish", false);
+    let mut command = fixture.run_command_with(
+        "finish",
+        false,
+        &["--validate-only", "--target", "unregistered"],
+    );
     command
-        .args(["--validate-only", "--target", "unregistered"])
         .env("ZEROSHOT_ERROR_FORMAT", "json")
         .env_remove("OPENAI_API_KEY");
     let value = diagnostic(&command.output().unwrap());
@@ -450,7 +456,7 @@ fn definition_files_cover_uniform_runtime_and_all_entry_points_before_target_acc
     let graph = fixture.root.path("graph.json");
     let runtime = fixture.root.path("uniform.json");
     let input = fixture.root.path("input.json");
-    for args in [
+    for mut args in [
         vec![
             "run",
             "--title",
@@ -478,9 +484,9 @@ fn definition_files_cover_uniform_runtime_and_all_entry_points_before_target_acc
             runtime.to_str().unwrap(),
         ],
     ] {
+        args.extend(["--target", "unregistered"]);
         let output = fixture
             .command(&args)
-            .args(["--target", "unregistered"])
             .env("ZEROSHOT_ERROR_FORMAT", "json")
             .output()
             .unwrap();

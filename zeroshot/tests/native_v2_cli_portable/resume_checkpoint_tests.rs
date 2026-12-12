@@ -542,7 +542,7 @@ fn sdk_recovery(fixture: &Fixture, id: &str, operation: &str, checkpoint: Option
     let mut command = fixture.sdk_command(r#"import asyncio, json, sys
 from zeroshot import Client, LocalTarget
 async def main():
-    async with Client(target=LocalTarget(state_dir=sys.argv[1])) as client:
+    async with Client(target=LocalTarget(state_dir=sys.argv[1], controller="contained")) as client:
         run = client.get_run(sys.argv[2])
         if sys.argv[3] == "answer":
             detail = await run.request()

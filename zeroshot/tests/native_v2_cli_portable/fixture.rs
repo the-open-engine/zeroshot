@@ -123,8 +123,20 @@ impl Fixture {
 
     pub(super) fn command(&self, args: &[&str]) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_zeroshot"));
+        if let Some((subcommand, options)) = args.split_first() {
+            command.arg(subcommand);
+            // A Windows CI Job permits contained controllers. Keep explicit policies and target requests intact.
+            if cfg!(windows)
+                && matches!(*subcommand, "run" | "resume" | "answer")
+                && !options
+                    .iter()
+                    .any(|opt| matches!(*opt, "--target" | "--controller" | "--validate-only"))
+            {
+                command.args(["--controller", "contained"]);
+            }
+            command.args(options);
+        }
         command
-            .args(args)
             .current_dir(self.launch_directory.as_ref().unwrap_or(&self.workspace))
             .env_clear()
             .env("PATH", &self.path)
@@ -207,6 +219,10 @@ impl Fixture {
     }
 
     pub(super) fn run_command(&self, mode: &str, detach: bool) -> Command {
+        self.run_command_with(mode, detach, &[])
+    }
+
+    pub(super) fn run_command_with(&self, mode: &str, detach: bool, options: &[&str]) -> Command {
         if mode == "volume" {
             let mut graph = local_graph::graph();
             let payload = json!({"kind":"record","fields":{"blob":{"type":{"kind":"string"},"required":true}}});
@@ -219,7 +235,9 @@ impl Fixture {
             self.write("graph.json", &graph);
             self.write("input.json", &json!({"blob":"x".repeat(256 * 1024)}));
         }
-        let mut command = self.command(&["run", "--title", "Native portability fixture"]);
+        let mut args = vec!["run", "--title", "Native portability fixture"];
+        args.extend_from_slice(options);
+        let mut command = self.command(&args);
         if self.launch_directory.is_some() {
             command.arg("--cwd").arg(&self.workspace);
         }
@@ -268,13 +286,15 @@ impl Fixture {
     }
 
     pub(super) fn start_blocked(&self) -> (String, u32) {
-        let output = self.run("block", true);
-        success(&output);
-        let receipt: Value = serde_json::from_slice(&output.stdout).unwrap();
-        (
-            receipt["runId"].as_str().unwrap().to_owned(),
-            self.await_child(),
-        )
+        self.start_blocked_with(&[])
+    }
+
+    pub(super) fn start_blocked_with(&self, options: &[&str]) -> (String, u32) {
+        let output = self
+            .run_command_with("block", true, options)
+            .output()
+            .unwrap();
+        (receipt(&output), self.await_child())
     }
 
     pub(super) fn await_child(&self) -> u32 {

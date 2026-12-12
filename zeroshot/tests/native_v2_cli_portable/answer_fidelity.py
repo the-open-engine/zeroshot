@@ -11,7 +11,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from zeroshot import Client, SubmissionConflictError
+from zeroshot import Client, LocalTarget, SubmissionConflictError
 
 root = Path(sys.argv[1])
 binary = os.environ["ZEROSHOT_PYTHON_NATIVE_BINARY"]
@@ -98,7 +98,8 @@ for name, value in [
 
 
 def command(*args):
-    result = subprocess.run([binary, *args], capture_output=True, text=True)
+    policy = ["--controller", "contained"] if args[0] in ("run", "answer") else []
+    result = subprocess.run([binary, args[0], *policy, *args[1:]], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     return result
 
@@ -126,7 +127,7 @@ async def exercise():
         ).stdout
     )
     run_id = receipt["runId"]
-    async with Client() as client:
+    async with Client(target=LocalTarget(controller="contained")) as client:
         run = client.get_run(run_id)
         for _ in range(600):
             status = await run.status()
@@ -143,7 +144,7 @@ async def exercise():
         actor, accepted_at = detail.answered_by, detail.answered_at
     before = set((root / "state/runs").iterdir())
     # Reopen the Python client and native reader processes, and retry the identical file bytes.
-    async with Client() as client:
+    async with Client(target=LocalTarget(controller="contained")) as client:
         run = client.get_run(run_id)
         assert await run.answer(answer, request_id=question) is run
         assert (

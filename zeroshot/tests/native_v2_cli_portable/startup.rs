@@ -508,8 +508,7 @@ fn profile_imports_validate_nested_local_catalog_and_refuse_untrusted_or_named_i
 fn contained_local_policy_reaches_submission_and_resume() {
     let fixture = Fixture::new();
     let failed = fixture
-        .run_command("fail", false)
-        .args(["--controller", "contained"])
+        .run_command_with("fail", false, &["--controller", "contained"])
         .output()
         .unwrap();
     assert!(!failed.status.success());
@@ -542,17 +541,9 @@ fn contained_local_policy_reaches_submission_and_resume() {
 #[test]
 fn contained_force_stop_survives_restart() {
     let fixture = Fixture::new();
-    let submitted = fixture
-        .run_command("block", true)
-        .args(["--controller", "contained"])
-        .output()
-        .unwrap();
-    success(&submitted);
-    let receipt: Value = serde_json::from_slice(&submitted.stdout).unwrap();
-    let id = receipt["runId"].as_str().unwrap();
-    let worker = fixture.await_child();
-    success(&fixture.command(&["force-stop", id]).output().unwrap());
-    assert_terminal_restart(&fixture, id, worker, "force_stopped");
+    let (id, worker) = fixture.start_blocked_with(&["--controller", "contained"]);
+    success(&fixture.command(&["force-stop", &id]).output().unwrap());
+    assert_terminal_restart(&fixture, &id, worker, "force_stopped");
 }
 
 // Shared with the native Windows Job fixture so portable CI exercises the same restart checks.

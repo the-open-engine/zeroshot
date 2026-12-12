@@ -141,7 +141,7 @@ async def local(managed):
     source.joinpath("data.txt").write_text("before")
     answer = root / ("answer-" + label)
     answer.write_text("after")
-    async with Client(target=LocalTarget(workspace=work, state_dir=state)) as client:
+    async with Client(target=LocalTarget(workspace=work, state_dir=state, controller="contained")) as client:
         if managed:
             uploaded = await client.upload_file(
                 source, "examples/source", operation="source-upload"

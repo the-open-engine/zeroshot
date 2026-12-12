@@ -24,7 +24,8 @@ struct WorkspaceFixture {
 
 impl WorkspaceFixture {
     fn new() -> Self {
-        let root = TemporaryDirectory::for_test("wc");
+        let temp = std::env::temp_dir().canonicalize().unwrap();
+        let root = TemporaryDirectory::new_in("wc", &temp).unwrap();
         let launch = root.path("launcher");
         let workspace = root.path("workspace space-é");
         let bin = root.path("bin");
@@ -32,6 +33,9 @@ impl WorkspaceFixture {
         for directory in [&launch, &workspace, &bin] {
             fs::create_dir(directory).unwrap();
         }
+        // macOS uses ps for process-group cleanup. Keep Git absent from the plain-folder fixture.
+        #[cfg(target_os = "macos")]
+        std::os::unix::fs::symlink("/bin/ps", bin.join("ps")).unwrap();
         let output = Command::new("node")
             .args(["-p", "process.execPath"])
             .output()
