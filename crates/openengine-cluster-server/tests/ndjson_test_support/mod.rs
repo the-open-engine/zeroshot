@@ -31,4 +31,19 @@ pub async fn read_value(reader: &mut BufReader<DuplexStream>) -> Value {
 pub fn request_line(id: i64, method: &str, params: Value) -> String {
     json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}).to_string()
 }
+
+#[allow(dead_code)] // Shared with raw-transport targets that initialize outside their fixture.
+pub async fn initialize(write: &mut DuplexStream, read: &mut BufReader<DuplexStream>) {
+    write_line(
+        write,
+        &request_line(
+            -1,
+            "initialize",
+            json!({"protocolVersion":openengine_cluster_protocol::PROTOCOL_VERSION}),
+        ),
+    )
+    .await;
+    let reply = read_value(read).await;
+    assert!(reply.get("result").is_some(), "{reply}");
+}
 use crate::assert_value::AssertValue;

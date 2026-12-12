@@ -18,6 +18,7 @@ const CONNECTION_SET_HELP_COMMAND: &str = "zeroshot connection set --help";
 enum DiagnosticKind {
     InvalidRequest,
     Protocol,
+    HistoryReset,
     RunFailed,
     RunNotFound,
     SubmissionConflict,
@@ -67,6 +68,13 @@ impl NativeV2CliDiagnostic {
 impl NativeV2CliError {
     #[must_use]
     pub fn diagnostic(&self) -> NativeV2CliDiagnostic {
+        if matches!(self, Self::HistoryReset) {
+            return NativeV2CliDiagnostic::new(
+                DiagnosticKind::HistoryReset,
+                "history.reset",
+                self.to_string(),
+            );
+        }
         request_diagnostic(self)
             .or_else(|| run_diagnostic(self))
             .or_else(|| protocol_diagnostic(self))

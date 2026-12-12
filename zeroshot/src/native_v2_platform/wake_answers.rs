@@ -30,6 +30,92 @@ pub(super) async fn ensure_answer_vector_id_available(
 }
 
 impl NativeV2PlatformController {
+    pub(super) async fn initialize_allocated(
+        &self,
+        stored: &mut StoredRun,
+        execution_seed: Vec<crate::full_v1_reducer::DurableExecution>,
+        (vector_seed, mut continuation): (Vec<RunVector>, Option<HostedRequestContinuation>),
+    ) -> Result<(), NativeV2PlatformError> {
+        let run_id = stored.snapshot.run_id.clone();
+        let expiry = vector_seed.iter().find_map(|vector| match &vector.content {
+            openengine_cluster_protocol::RunVectorContent::Expiry { request_id }
+                if vector.run_id == run_id =>
+            {
+                Some(request_id)
+            }
+            _ => None,
+        });
+        let node = expiry.and_then(|id| {
+            vector_seed.iter().find_map(|vector| match &vector.content {
+                openengine_cluster_protocol::RunVectorContent::Request { node, .. }
+                    if &vector.id == id =>
+                {
+                    Some(node)
+                }
+                _ => None,
+            })
+        });
+        let mut log =
+            crate::native_v2_supervisor::logging::request_expiry_log(&execution_seed, node)?;
+        let expected = continuation.as_ref().and_then(|receipt| {
+            let RunSuspension::Request { request, .. } = &receipt.suspension else {
+                return None;
+            };
+            Some(crate::native_v2_request::resolution_vector(
+                request,
+                &receipt.resolution,
+            ))
+        });
+        for vector in vector_seed {
+            let mut events = Vec::new();
+            if let Some(receipt) = &continuation
+                && let RunSuspension::Request { request, .. } = &receipt.suspension
+                && vector.run_id == run_id
+                && expected.as_ref() == Some(&vector.content)
+            {
+                events = crate::native_v2_request::acceptance_events(
+                    &run_id,
+                    request,
+                    &receipt.resolution,
+                )?;
+                continuation = None;
+            }
+            // Preserve the host's vector identity and timestamp. Commit its public value and
+            // private actor correlation together, just as for live and waking answers.
+            let event = RunEvent::Vector { vector };
+            if events.is_empty() {
+                events.push(event);
+            } else {
+                events[0] = event;
+            }
+            stored.snapshot = self
+                .ledger
+                .append(&stored.snapshot.run_id, events)
+                .await?
+                .snapshot;
+        }
+        if continuation.is_some() {
+            return Err(invalid_receipt());
+        }
+        if !execution_seed.is_empty() {
+            let mut events = Vec::new();
+            for execution in execution_seed {
+                if matches!(&log, Some((id, _)) if *id == execution.execution) {
+                    events.extend(log.take().map(|(_, event)| event));
+                }
+                events.push(RunEvent::PriorExecution { execution });
+            }
+            stored.snapshot = self
+                .ledger
+                .append(&stored.snapshot.run_id, events)
+                .await?
+                .snapshot;
+        }
+        self.observability
+            .track_runtime(&stored.snapshot, Some(&stored.admitted))?;
+        Ok(())
+    }
+
     pub(super) async fn finish_wake_preparation(
         &self,
         stored: &mut StoredRun,

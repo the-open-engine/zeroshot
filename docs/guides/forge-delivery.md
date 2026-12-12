@@ -42,7 +42,7 @@ Runs without forge delivery and `--validate-only` keep their existing behavior.
 Local `--push`, `--pr` and `--ship` runs require a clean checkout before agents start. Commit, stash
 or remove staged, unstaged and unignored untracked changes named in the refusal. Finish or abort a
 pending merge first. Changed submodule commit pointers count; files inside submodules do not.
-`zeroshot resume RUN_ID --restart` does not repeat this check: the successor works on the checkout as it is,
+`zeroshot resume RUN_ID --restart` does not repeat this check: the run continues on the checkout as it is,
 so changes you make after a failure can be delivered with the run's own work. Runs without Git
 delivery keep their normal behavior. Delivery shows Git's warning when a run adds an unregistered
 embedded repository, but permits the gitlink; register it as a submodule when others need to clone it.
@@ -281,7 +281,7 @@ admission. Changes discovered there are durably acknowledged before delivery con
 a merge, including partial settlement when a forge read fails. Failed acknowledgement preserves the
 previous receipts, including when removing the last conversation, so subsequent feedback and merge
 attempts must retry that checkpoint. Recovery reconciles receipts acknowledged before a runtime or controller failure before
-starting a successor. Compact receipt storage is bounded across repair rounds; reaching its limit stops
+continuing the run. Compact receipt storage is bounded across repair rounds; reaching its limit stops
 further automated replies and resolution with a maintainer intervention diagnostic.
 
 When a reviewed response is replayed after recovery, an unrecognized resolved revision requires

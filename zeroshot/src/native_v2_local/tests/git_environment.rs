@@ -152,6 +152,8 @@ async fn local_delivery_uses_caller_snapshot_from_minimal_controller_environment
                 environment: ResolvedEnvironment::exact(&binding, connection_values).assert_value(),
                 invocation: NodeInvocation {
                     reference: ExecutionRef {
+                        origin_run_id: None,
+                        public_run_id: None,
                         run_id,
                         node: name,
                         node_instance: NodeInstanceId::new(1).assert_value(),

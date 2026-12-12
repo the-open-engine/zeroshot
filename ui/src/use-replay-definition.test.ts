@@ -32,7 +32,7 @@ test('the definition on view stays while another part loads, but not after a fai
   // A host whose read of an earlier part ends only when the test says so.
   let settle!: { resolve: (detail: RunDetail) => void; reject: (cause: Error) => void };
   const source = {
-    forPart: () => ({
+    forDefinition: () => ({
       detail: () => new Promise<RunDetail>((resolve, reject) => (settle = { resolve, reject })),
       retryDelay: () => undefined,
     }),

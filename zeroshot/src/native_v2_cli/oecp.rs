@@ -76,11 +76,12 @@ impl<C: TargetConnector> NamedTargetCliBackend<C> {
             part_id: part_id.cloned(),
         };
         let status = self.connector.hosted_run_status(target, selected).await?;
-        if let Some(status) = &status
-            && part_id.is_some_and(|part| part != &status.part_id)
+        if status
+            .as_ref()
+            .is_some_and(|status| &status.run_id != run_id)
         {
             return Err(NativeV2CliError::Protocol(
-                "hosted status returned a different part".to_owned(),
+                "hosted status returned a different run".to_owned(),
             ));
         }
         Ok(status)
@@ -440,25 +441,17 @@ where
     async fn run_attach(
         &self,
         target: Option<&str>,
-        mut params: RunAttachParams,
+        params: RunAttachParams,
     ) -> Result<Self::Attach, NativeV2CliError> {
         let target = require_named_target(target)?;
-        let status = self
-            .capsule_status(target, &params.run_id, params.part_id.as_ref())
+        self.capsule_status(target, &params.run_id, params.part_id.as_ref())
             .await?;
-        let logical_run = status.map(|status| {
-            params.run_id = status.part_id.clone();
-            params.part_id = Some(status.part_id);
-            status.run_id
-        });
         let transport = self
             .connector
             .connect(target, Some(params.run_id.clone()))
             .await?;
         Ok(BoxedSubscription::new(
-            spawn_attach(transport, params, logical_run)
-                .established()
-                .await?,
+            spawn_attach(transport, params).established().await?,
         ))
     }
 
@@ -536,36 +529,19 @@ where
     async fn run_steer(
         &self,
         target: Option<&str>,
-        mut params: openengine_cluster_protocol::RunSteerParams,
+        params: openengine_cluster_protocol::RunSteerParams,
     ) -> Result<openengine_cluster_protocol::RunSteerResult, NativeV2CliError> {
         let target = require_named_target(target)?;
-        let status = self
-            .capsule_status(target, &params.run_id, params.part_id.as_ref())
+        self.capsule_status(target, &params.run_id, params.part_id.as_ref())
             .await?;
-        if let Some(status) = &status {
-            if status.part_id != status.current_part_id {
-                return Err(super::execution::stale_part(&status.current_part_id));
-            }
-            params.run_id = status.part_id.clone();
-            params.part_id = Some(status.part_id.clone());
-        }
         let transport = self
             .connector
             .connect_steering(target, params.run_id.clone())
             .await?;
-        let mut result = ClusterClient::new(transport.as_ref())
+        ClusterClient::new(transport.as_ref())
             .run_steer(params)
             .await
-            .map_err(protocol_error)?;
-        if let Some(status) = status {
-            if result.part_id != status.part_id {
-                return Err(NativeV2CliError::Protocol(
-                    "hosted steer returned a different part".to_owned(),
-                ));
-            }
-            result.run_id = status.run_id;
-        }
-        Ok(result)
+            .map_err(protocol_error)
     }
 
     async fn run_suspend(
@@ -827,32 +803,20 @@ where
                 .connect_workspace_recovery(target, params.run_id.clone())
                 .await?
         };
-        self.connector
+        // Persist the authorized transition before dispatch. Any missing/invalid reply leaves it
+        // available for reconciliation with the next status, including after a client restart.
+        let previous_connections = self
+            .connector
             .prepare_workspace_recovery_resume(target, &params)
             .await?;
-        let successor = params.successor_run_id.clone();
-        let proposed = params
-            .from
-            .as_ref()
-            .and_then(|from| from.request_id())
-            .is_some()
-            && successor != params.part_id;
         let result = ClusterClient::new(transport.as_ref())
-            .run_resume(params)
+            .run_resume(params.clone())
             .await
-            .map_err(protocol_error);
-        // The target identified a different current part, so this proposed successor never
-        // received the workspace. Keep authorization when the transport outcome is unknown.
-        if proposed
-            && let Err(error) = &result
-            && error
-                .conflicting_part()
-                .is_some_and(|part| part != successor.as_str())
-        {
-            self.connector
-                .revoke_workspace_recovery(target, &successor)?;
-        }
-        result
+            .map_err(protocol_error)?;
+        self.connector
+            .workspace_recovery_resumed(target, &params, previous_connections)
+            .await?;
+        Ok(result)
     }
 
     async fn run_discard_workspace(
@@ -878,19 +842,13 @@ where
                 .await
                 .map_err(protocol_error)?
         };
-        if result.run_id != run_id
-            && self
-                .run_status(Some(target), RunStatusParams::new(run_id))
-                .await?
-                .run_id
-                != result.run_id
-        {
+        if result.run_id != run_id {
             return Err(NativeV2CliError::Protocol(
                 "workspace discard returned a different run ID".to_owned(),
             ));
         }
         self.connector
-            .revoke_workspace_recovery(target, &result.part_id)?;
+            .revoke_workspace_recovery(target, &result.run_id)?;
         Ok(result)
     }
 }
@@ -904,6 +862,7 @@ where
 {
     let (sender, receiver) = mpsc::channel(32);
     let (ready, established) = oneshot::channel();
+    let owner = params.run_id.clone();
     let task = tokio::spawn(async move {
         match RunSubscriptionClient::new(transport.as_ref())
             .run_watch(params)
@@ -911,7 +870,11 @@ where
         {
             Ok((_result, mut stream)) => {
                 let _ = ready.send(());
-                forward(&mut stream, sender, |event| Ok(event.into())).await;
+                forward(&mut stream, sender, move |mut event| {
+                    event.part_id = owner.clone();
+                    Ok(event.into())
+                })
+                .await;
             }
             Err(error) => {
                 let _ = sender.send(Err(subscription_error(error))).await;
@@ -934,6 +897,7 @@ where
 {
     let (sender, receiver) = mpsc::channel(32);
     let (ready, established) = oneshot::channel();
+    let owner = params.run_id.clone();
     let task = tokio::spawn(async move {
         match RunSubscriptionClient::new(transport.as_ref())
             .run_logs(params)
@@ -941,7 +905,11 @@ where
         {
             Ok((_result, mut stream)) => {
                 let _ = ready.send(());
-                forward(&mut stream, sender, Ok).await;
+                forward(&mut stream, sender, move |mut event| {
+                    event.part_id = owner.clone();
+                    Ok(event)
+                })
+                .await;
             }
             Err(error) => {
                 let _ = sender.send(Err(subscription_error(error))).await;
@@ -958,7 +926,6 @@ where
 pub(super) fn spawn_attach<T>(
     transport: Arc<T>,
     params: RunAttachParams,
-    logical_run: Option<openengine_cluster_protocol::RunId>,
 ) -> ChannelSubscription<RunAttachEventNotification>
 where
     T: SubscriptionTransport + Send + Sync + 'static,
@@ -970,33 +937,12 @@ where
             .run_attach(params.clone())
             .await
         {
-            Ok((result, mut stream)) => {
-                if logical_run.is_some()
-                    && (result.part_id != params.run_id || result.execution != params.execution)
-                {
-                    let _ = sender
-                        .send(Err(NativeV2CliError::Protocol(
-                            "unexpected hosted attachment identity".to_owned(),
-                        )))
-                        .await;
-                    return;
-                }
+            Ok((_, mut stream)) => {
                 let _ = ready.send(());
                 forward(
                     &mut stream,
                     sender,
-                    move |mut event: RunAttachEventNotification| {
-                        if let Some(run_id) = &logical_run {
-                            if event.part_id != params.run_id || event.execution != params.execution
-                            {
-                                return Err(NativeV2CliError::Protocol(
-                                    "unexpected hosted attachment identity".to_owned(),
-                                ));
-                            }
-                            event.run_id = run_id.clone();
-                        }
-                        Ok(event)
-                    },
+                    Ok::<RunAttachEventNotification, NativeV2CliError>,
                 )
                 .await;
             }
@@ -1018,7 +964,7 @@ async fn forward<T, E, O>(
     project: impl Fn(E) -> Result<O, NativeV2CliError>,
 ) where
     T: SubscriptionTransport,
-    E: serde::de::DeserializeOwned + Send,
+    E: serde::de::DeserializeOwned + serde::Serialize + Send,
 {
     while let Some(item) = stream.next().await {
         let item = match item {

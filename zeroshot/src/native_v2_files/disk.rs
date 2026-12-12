@@ -11,6 +11,7 @@ use openengine_cluster_protocol::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+mod legacy;
 mod publications;
 
 use super::{
@@ -30,6 +31,8 @@ pub struct DiskFileStore {
 #[serde(deny_unknown_fields)]
 struct Catalog {
     target: String,
+    #[serde(default)]
+    public_runs: BTreeMap<openengine_cluster_protocol::RunId, openengine_cluster_protocol::RunId>,
     trees: BTreeMap<String, Tree>,
     pins: BTreeMap<String, Pin>,
     operations: BTreeMap<String, String>,
@@ -452,6 +455,27 @@ impl DiskFileStore {
 }
 
 impl TargetFileHost for DiskFileStore {
+    fn public_run_is_bound(&self, root: &openengine_cluster_protocol::RunId) -> Result<bool> {
+        let (_lock, catalog) = self.load()?;
+        Ok(catalog.public_runs.get(root) == Some(root))
+    }
+
+    fn has_public_run(&self, root: &openengine_cluster_protocol::RunId) -> Result<bool> {
+        let (_lock, catalog) = self.load()?;
+        Ok(catalog.public_runs.get(root) == Some(root)
+            || catalog
+                .publications
+                .values()
+                .any(|p| p.public_run_id.as_ref() == Some(root)))
+    }
+
+    fn bind_public_run(
+        &self,
+        root: &openengine_cluster_protocol::RunId,
+        owners: &[openengine_cluster_protocol::RunId],
+    ) -> Result<()> {
+        self.bind_public_run_in(root, owners)
+    }
     fn list(
         &self,
         access: &FileAccess<'_>,
@@ -473,12 +497,14 @@ impl TargetFileHost for DiskFileStore {
         let (_lock, catalog) = self.load()?;
         let mut paths = Vec::new();
         for tree in catalog.trees.values() {
-            if tree.partition == partition
-                && tree.address.scope == scope
+            let Some(address) = legacy::public_address(&catalog, tree) else {
+                continue;
+            };
+            if (tree.partition == partition || address != tree.address)
+                && address.scope == scope
                 && (prefix.as_str().is_empty()
-                    || tree.address.path == *prefix
-                    || tree
-                        .address
+                    || address.path == *prefix
+                    || address
                         .path
                         .as_str()
                         .starts_with(&format!("{}/", prefix.as_str())))
@@ -500,10 +526,10 @@ impl TargetFileHost for DiskFileStore {
                 {
                     continue;
                 }
-                if self.selection(access, &tree.address, FileAction::List)? != partition {
+                if self.selection(access, &tree.address, FileAction::List)? != tree.partition {
                     return Err(denied());
                 }
-                paths.push(tree.address.clone());
+                paths.push(address);
             }
         }
         paths.sort_by(|a, b| a.path.cmp(&b.path));
@@ -517,12 +543,16 @@ impl TargetFileHost for DiskFileStore {
     ) -> Result<Vec<FileEntry>> {
         let partition = self.member_authority(access, selection, FileAction::List)?;
         let (_lock, catalog) = self.load()?;
-        let tree = catalog
-            .trees
-            .get(&key(&(&partition, &selection.address))?)
-            .ok_or_else(|| {
-                std::io::Error::new(std::io::ErrorKind::NotFound, "file path was not found")
-            })?;
+        let tree = legacy::tree(
+            self,
+            &catalog,
+            &partition,
+            FileAuthorization {
+                access,
+                selection,
+                action: FileAction::List,
+            },
+        )?;
         self.authorize_owner(
             FileAuthorization {
                 access,
@@ -535,13 +565,13 @@ impl TargetFileHost for DiskFileStore {
             &mut self.object(&tree.blob)?,
             &selection.member,
             &mut |entry| {
-                self.check_entry(
+                self.check_publication_entry(
                     FileAuthorization {
                         access,
                         action: FileAction::List,
                         selection,
                     },
-                    &partition,
+                    tree,
                     entry,
                 )
             },
@@ -625,12 +655,16 @@ impl TargetFileHost for DiskFileStore {
     ) -> Result<()> {
         let partition = self.member_authority(access, selection, FileAction::Read)?;
         let (_lock, catalog) = self.load()?;
-        let tree = catalog
-            .trees
-            .get(&key(&(&partition, &selection.address))?)
-            .ok_or_else(|| {
-                std::io::Error::new(std::io::ErrorKind::NotFound, "file path was not found")
-            })?;
+        let tree = legacy::tree(
+            self,
+            &catalog,
+            &partition,
+            FileAuthorization {
+                access,
+                selection,
+                action: FileAction::Read,
+            },
+        )?;
         self.authorize_owner(
             FileAuthorization {
                 access,
@@ -644,7 +678,7 @@ impl TargetFileHost for DiskFileStore {
             &selection.member,
             output,
             &mut |entry| {
-                self.check_entry(
+                self.check_publication_entry(
                     FileAuthorization {
                         access,
                         action: FileAction::Read,
@@ -653,7 +687,7 @@ impl TargetFileHost for DiskFileStore {
                             member: root_path(),
                         },
                     },
-                    &partition,
+                    tree,
                     entry,
                 )
             },
@@ -709,18 +743,22 @@ impl TargetFileHost for DiskFileStore {
             }
             return Ok(request.pin.clone());
         }
-        let tree = catalog
-            .trees
-            .get(&key(&(&partition, &request.source.address))?)
-            .ok_or_else(|| {
-                std::io::Error::new(std::io::ErrorKind::NotFound, "file path was not found")
-            })?;
+        let tree = legacy::tree(
+            self,
+            &catalog,
+            &partition,
+            FileAuthorization {
+                access,
+                selection: &request.source,
+                action: FileAction::Pin,
+            },
+        )?;
         transfer::project(
             &mut self.object(&tree.blob)?,
             &request.source.member,
             &mut std::io::sink(),
             &mut |entry| {
-                self.check_entry(
+                self.check_publication_entry(
                     FileAuthorization {
                         access,
                         action: FileAction::Pin,
@@ -729,7 +767,7 @@ impl TargetFileHost for DiskFileStore {
                             member: root_path(),
                         },
                     },
-                    &partition,
+                    tree,
                     entry,
                 )
             },
@@ -965,6 +1003,7 @@ impl TargetFileHost for DiskFileStore {
         catalog.publications.insert(
             operation,
             publications::Publication {
+                public_run_id: None,
                 partition,
                 owner: request.owner.clone(),
                 fingerprint,

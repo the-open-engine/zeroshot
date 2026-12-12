@@ -439,7 +439,7 @@ where
         target.as_deref(),
         RunStatusParams {
             run_id: result.run_id,
-            part_id: Some(result.current_part_id),
+            part_id: None,
         },
         detach.as_mut(),
     )
@@ -451,7 +451,10 @@ where
 async fn resume_native<B: NativeV2CliBackend>(
     mut command: RunResumeCommand,
     context: &CliExecutionContext<'_, B>,
-    due_before: Option<openengine_cluster_protocol::UnixTimestampMillis>,
+    due_before: Option<(
+        openengine_cluster_protocol::UnixTimestampMillis,
+        openengine_cluster_protocol::Cursor,
+    )>,
 ) -> Result<openengine_cluster_protocol::RunResumeResult, NativeV2CliError> {
     if command.operation_key.is_some() {
         return Err(NativeV2CliError::Usage(
@@ -470,6 +473,9 @@ async fn resume_native<B: NativeV2CliBackend>(
                 command.run.target.is_none() && read_github_token(context.environment)?.is_some(),
             )
             .await?;
+    }
+    if let Some(result) = replay_accepted_answer(&command, context.backend).await? {
+        return Ok(result);
     }
     let run = &command.run;
     let params = RunStatusParams {
@@ -500,11 +506,11 @@ async fn resume_native<B: NativeV2CliBackend>(
         )
     );
     check_resume_status(&command, &status, answering)?;
-    if let Some(scan_time) = due_before
-        && !resume_due::is_due(&status, scan_time)
+    if let Some((scan_time, observed)) = &due_before
+        && (!resume_due::is_due(&status, *scan_time) || observed != &status.at_cursor)
     {
         return Err(NativeV2CliError::Usage(
-            "selected part is no longer a due suspended wait".into(),
+            "Run state changed since the due-wait scan; no recovery was submitted".into(),
         ));
     }
     let workspace_choice = context
@@ -517,9 +523,7 @@ async fn resume_native<B: NativeV2CliBackend>(
         .await?;
     validate_root_recovery(&command, workspace_choice)?;
     let root = status.run_id.clone();
-    command.run.part_id = Some(status.current_part_id.clone());
     resume_selection::apply_default(&mut command, &status.status, context.backend).await?;
-    command.run.run_id = status.current_part_id.clone();
     let live_answer = addressed
         && matches!(
             status.status,
@@ -563,14 +567,13 @@ async fn resume_native<B: NativeV2CliBackend>(
         .run_resume(
             run.target.as_deref(),
             RunResumeParams {
+                if_revision: due_before.map(|(_, revision)| revision),
+                public_answer: None,
+                answer_actor: None,
                 discard_workspace_changes: workspace_choice,
                 runtime,
-                successor_run_id: if live_answer {
-                    status.current_part_id.clone()
-                } else {
-                    RunId::new(uuid::Uuid::now_v7().to_string())
-                },
-                part_id: status.current_part_id,
+                successor_run_id: RunId::new("private"),
+                part_id: RunId::new("private"),
                 run_id: root,
                 from: command.from,
                 connections,
@@ -590,6 +593,38 @@ async fn resume_native<B: NativeV2CliBackend>(
     Ok(result)
 }
 
+async fn replay_accepted_answer<B: NativeV2CliBackend>(
+    command: &RunResumeCommand,
+    backend: &B,
+) -> Result<Option<openengine_cluster_protocol::RunResumeResult>, NativeV2CliError> {
+    let Some(openengine_cluster_protocol::RunResumeFrom::Answer {
+        request_id: Some(id),
+        ..
+    }) = &command.from
+    else {
+        return Ok(None);
+    };
+    let detail = backend
+        .inbox_show(
+            command.run.target.as_deref(),
+            openengine_cluster_protocol::InboxShowParams {
+                run_id: command.run.run_id.clone(),
+                part_id: None,
+                request_id: Some(id.clone()),
+            },
+        )
+        .await?;
+    if detail.state != openengine_cluster_protocol::RequestState::Answered {
+        return Ok(None);
+    }
+    let mut params = RunResumeParams::new(command.run.run_id.clone());
+    params.from = command.from.clone();
+    backend
+        .run_resume(command.run.target.as_deref(), params, false)
+        .await
+        .map(Some)
+}
+
 fn check_resume_status(
     command: &RunResumeCommand,
     status: &super::CliRunStatusResult,
@@ -603,13 +638,17 @@ fn check_resume_status(
     {
         return Err(stale_part(&status.current_part_id));
     }
-    if let Some(successor) = &status.workspace_recovery.successor_run_id {
-        return Err(NativeV2CliError::Usage(format!(
-            "run already has successor {}",
-            successor.as_str()
-        )));
+    if status.workspace_recovery.successor_run_id.is_some() {
+        return Err(NativeV2CliError::Usage(
+            "Run state changed; refresh the run before acting".into(),
+        ));
     }
-    if let CliRunStatus::Target(RunStatus::Suspended { suspension, .. }) = &status.status {
+    if let CliRunStatus::Target(RunStatus::Suspended { suspension, .. }) = &status.status
+        && !command
+            .from
+            .as_ref()
+            .is_some_and(|from| from.request_id().is_some())
+    {
         check_suspended_resume(command, suspension, answering)?;
     }
     let rewinding = matches!(
@@ -946,7 +985,7 @@ where
                 () = detach.as_mut() => CliOutcome::Detached,
                 result = backend.run_status(target, params) => {
                     let result = result?;
-                    observed.origin = Some((result.run_id, result.part_id));
+                    observed.origin = Some(result.run_id);
                     observed.observe(&result.status);
                     outcome_for_status(&result.status)
                 }
@@ -956,17 +995,14 @@ where
     };
     // Auxiliary memory errors never populate the primary failure context. Read their existing
     // log stream for successful runs too, including recall-only runs and resumed controllers.
-    let (run_id, part_id) = observed
-        .origin
-        .take()
-        .map_or((run_id, part_id), |(run, part)| (run, Some(part)));
+    let run_id = observed.origin.take().unwrap_or(run_id);
     let logs = if matches!(outcome, CliOutcome::Finished | CliOutcome::Failed) {
         let logs = RunFailure::read(
             backend,
             target,
             RunStatusParams {
                 run_id: run_id.clone(),
-                part_id,
+                part_id: None,
             },
             detach.as_mut(),
         )
@@ -1290,6 +1326,9 @@ fn write_durable_event(
             output.log_event(event)?;
             None
         }
+        DurableItem::Closed(SubscriptionCloseReason::HistoryReset) => {
+            return Err(NativeV2CliError::HistoryReset);
+        }
         DurableItem::Closed(SubscriptionCloseReason::SourceUnavailable) => {
             return Err(NativeV2CliError::Protocol(
                 "observation source is unavailable; the stream is incomplete".to_owned(),
@@ -1343,11 +1382,11 @@ fn request_error(message: impl Into<String>) -> NativeV2CliError {
     }
 }
 
-pub(super) fn stale_part(current: &RunId) -> NativeV2CliError {
+pub(super) fn stale_part(_current: &RunId) -> NativeV2CliError {
     NativeV2CliError::Remote {
         code: openengine_cluster_protocol::RUN_CONFLICT.into(),
-        message: format!("the current run part is {}", current.as_str()),
-        details: Some(serde_json::json!({"currentPartId":current})),
+        message: "Run state changed; retry using the original run ID".into(),
+        details: Some(serde_json::json!({"reason":"run_state_changed"})),
     }
 }
 

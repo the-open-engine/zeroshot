@@ -36,6 +36,7 @@ const LOG_TARGET: &str = "agent";
 mod follow;
 pub mod history;
 pub(crate) mod lineage;
+pub use lineage::{run_position, valid_run_position};
 use follow::RunFollow;
 
 mod runtime;
@@ -141,7 +142,7 @@ impl NativeV2Observability {
         Ok(result)
     }
 
-    async fn watch_part(
+    pub(crate) async fn watch_part(
         &self,
         params: RunWatchParams,
         previous_usage: Option<TokenUsage>,
@@ -181,7 +182,7 @@ impl NativeV2Observability {
         Ok((result, subscription))
     }
 
-    async fn logs_part(
+    pub(crate) async fn logs_part(
         &self,
         params: RunLogsParams,
         follow: Option<RunFollow>,
@@ -300,8 +301,16 @@ impl NativeV2Observability {
     pub(crate) fn track_runtime(
         &self,
         snapshot: &RunSnapshot,
+        admitted: Option<&crate::native_v2_contract::AdmittedRun>,
     ) -> Result<(), NativeV2ObservationError> {
-        self.runtime.track(snapshot)
+        self.runtime.track(snapshot, admitted)
+    }
+
+    pub(crate) fn public_runtime_failures(
+        &self,
+        root: &RunId,
+    ) -> Vec<(RunStatusResult, runtime::PublicRuntime)> {
+        self.runtime.public_failures(root)
     }
 
     pub(crate) fn runtime_failed(&self, run_id: &RunId) {
@@ -349,6 +358,8 @@ pub enum NativeV2ObservationError {
     AttachClosed,
     #[error("durable run state is inconsistent")]
     InvalidState,
+    #[error("run history was rewound; reload the run without the previous cursor")]
+    HistoryReset,
     #[error(transparent)]
     Ledger(#[from] RunLedgerError),
 }

@@ -73,7 +73,13 @@ async fn assert_batch_clock_and_clamping(ledger: &dyn RunLedger, now: &AtomicU64
     );
     // The time lives on the envelope: replayed events equal what the producer appended.
     assert_eq!(replay.events.assert_at(0).event, RunEvent::RunStarted);
-    let mut snapshot = RunSnapshot::admitted(run_id.clone(), &admitted_run()).assert_value();
+    let admitted = ledger
+        .get(&run_id)
+        .await
+        .assert_value()
+        .assert_value()
+        .admitted;
+    let mut snapshot = RunSnapshot::admitted(run_id.clone(), &admitted).assert_value();
     for stored in &replay.events {
         apply_stored_event(&mut snapshot, stored).assert_value();
     }

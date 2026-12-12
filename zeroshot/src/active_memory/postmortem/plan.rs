@@ -59,7 +59,7 @@ impl Role {
                 "Legacy source-position pointers require adapt or defer, even when locations still match: remove file:line, prose line numbers and #L links from title/recommendation while preserving stable paths and useful guidance. Never merely renumber. Adapt updates associations while preserving repository identity. ",
                 "Before returning, check EVERY decision's references: keep/adapt/retire must include repository:<root-relative-file> for a current file you actually read, for example repository:README.md. Spell repository: in full; repo: is invalid and the repository scope key is not a citation. ",
                 "Copy current-run citations from evidence.current_run_references or exact references inspected in retained evidence; tool_seq and execution_id are not v2 cursors. When source_basis is known, cite only tracked source paths, never generated runtime reports. ",
-                "Adapt/retire ALSO require current v2:<sequence>, node:<node_id> or hook:<seq> evidence; those references never replace the repository: file citation. Defer when verification is unavailable. One invalid decision rejects the entire repository role, including other completed batches.",
+                "Adapt/retire ALSO require current completion-position, node:<node_id> or tool-receipt references supplied verbatim in current evidence evidence; those references never replace the repository: file citation. Defer when verification is unavailable. One invalid decision rejects the entire repository role, including other completed batches.",
             ),
             Self::Graph => concat!(
                 "Find procedures for authored agent nodes. Do not restate existing instructions or the response/output contract, or turn task requirements into permanent rules. ",
@@ -85,7 +85,7 @@ const MAINTENANCE_INSTRUCTION: &str = concat!(
     "Consolidate repository cards only within one repository, and graph cards only within the same graph hash, node and repository qualifier. Merge redundant advice for the same cause/prevention; preserve distinct operations. Keep or adapt one canonical card to retain all useful detail and associations before retiring duplicates; name the retained ID in retirement reasons. ",
     "source_basis is host-owned provenance, never an output reference. Honor lesson_changes[id].source_change_allowed: when false, choose keep/defer only; never invalidate that card from unknown or incompatible source. The host computed compatibility; do not run Git to infer it. ",
     "The host binds IDs to frozen revisions and owns increments; omit revision. Keep/defer leave title, recommendation, files, folders, identifiers and keyword_groups empty. Keep requires nonempty references and reason; defer may use empty references. Adapt preserves scope and supplies replacement text/associations. ",
-    "Use current-run citations, never historical lesson.evidence references or repeated advice as corroboration. Every adapt/retire needs a current v2:<sequence>, node:<node_id> or hook:<seq> citation. Follow your role's authority checks.",
+    "Use current-run citations, never historical lesson.evidence references or repeated advice as corroboration. Every adapt/retire needs a current completion-position, node:<node_id> or tool-receipt references supplied verbatim in current evidence citation. Follow your role's authority checks.",
 );
 
 const SHARED_INSTRUCTION: &str = concat!(
@@ -100,7 +100,7 @@ const SHARED_INSTRUCTION: &str = concat!(
 
 const DISCOVERY_INSTRUCTION: &str = concat!(
     "Find high-impact, non-obvious lessons likely to save recurring effort. Assess significance and causal attribution; no minimum failure/tool count or duration applies. Exclude generic advice, task summaries, facts obvious from source, style preferences and routine output corrections alone. ",
-    "Use an executed agent's node_id and explain the learning and expected reuse. Each lesson must cite that node's own observed main-run completion as v2:<sequence> or native tool receipt as hook:<seq>. ",
+    "Use an executed agent's node_id and explain the learning and expected reuse. Each lesson must cite that node's own observed main-run completion using the exact completion position or native tool receipt reference supplied in impact_episodes. ",
     "A retained records entry qualifies only when its event is that node's node_completed event; cite its reference cursor, not its execution ID. Ordinary log/transcript cursors and node:<node_id> references are supporting context only. ",
     "Another node's completion or receipt and related reviewer evidence may supplement but never replace the proposed node's own evidence. impact_episodes is only an index: qualifying completion records and tool_observations remain usable if that displayed index is trimmed. Distinguish map occurrences and retries. ",
     "Return {lessons:[...]} with every qualifying finding; zero is valid.",

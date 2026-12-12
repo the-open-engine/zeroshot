@@ -54,6 +54,7 @@ async fn missing_suspended_workspace_does_not_suggest_checkpoint_resume() {
             .await
             .unwrap();
         let document = LocalRecoveryDocument {
+            original_input: None,
             submission,
             workspace: root.path().join("retained workspace-é"),
             delivery_receipt: None,
@@ -125,6 +126,7 @@ async fn missing_failed_workspace_explains_restart_prerequisite_without_bypassin
     let submission = contract_submission("missing-failed-workspace");
     let status = contract_status(&submission, id.clone(), true);
     let mut document = LocalRecoveryDocument {
+        original_input: None,
         submission,
         workspace: root.path().join("retained workspace-é"),
         delivery_receipt: None,
@@ -364,7 +366,7 @@ fn readonly(path: &Path) {
 async fn drain<E: Send>(
     subscription: &mut ChannelSubscription<E>,
     finished: bool,
-    id: &RunId,
+    _id: &RunId,
 ) -> usize {
     let mut count = 0;
     loop {
@@ -375,8 +377,9 @@ async fn drain<E: Send>(
             })) if finished => return count,
             Err(error) if !finished => {
                 let message = error.to_string();
-                assert!(message.contains(&format!("zeroshot resume {}", id.as_str())));
-                assert!(message.contains(&format!("zeroshot force-stop {}", id.as_str())));
+                assert!(message.contains("zeroshot resume RUN_ID"), "{message}");
+                assert!(message.contains("zeroshot force-stop RUN_ID"), "{message}");
+                assert!(message.contains("original submission ID"));
                 return count;
             }
             _ => panic!("unexpected replay termination"),
@@ -598,7 +601,6 @@ async fn list_skips_a_run_directory_without_a_ledger() {
         .inbox_list(
             None,
             openengine_cluster_protocol::InboxListParams {
-                include_request_ids: true,
                 after: Some(RunId::new("garbage")),
                 limit: None,
             },
@@ -799,7 +801,12 @@ impl ClusterBackend for LiveController {
             gate.entered.notify_one();
             gate.release.notified().await;
         }
-        let stopped = self.stopped.clone();
+        let stopped = self
+            .status
+            .as_ref()
+            .filter(|status| matches!(status.status, RunStatus::Finished { .. }))
+            .cloned()
+            .unwrap_or_else(|| self.stopped.clone());
         Ok(RunForceResult {
             workspace: None,
             steering: Default::default(),

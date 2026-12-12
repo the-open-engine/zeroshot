@@ -186,7 +186,7 @@ fn local_resume_restores_checkpoint_into_recreated_empty_workspace() {
         .unwrap();
     success(&output);
     let receipt: Value = serde_json::from_slice(&output.stdout).unwrap();
-    let successor = receipt["currentPartId"].as_str().unwrap();
+    let successor = receipt["runId"].as_str().unwrap();
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let status = fixture.json(&["status", successor]);
@@ -215,6 +215,6 @@ fn local_resume_restores_checkpoint_into_recreated_empty_workspace() {
         .unwrap();
     assert_eq!(stale.status.code(), Some(1));
     let diagnostic: Value = serde_json::from_slice(&stale.stderr).unwrap();
-    assert_eq!(diagnostic["code"], "submission.conflict");
-    assert_eq!(diagnostic["details"]["currentPartId"], successor);
+    assert_eq!(diagnostic["code"], "request.invalid");
+    assert!(diagnostic["details"].get("currentPartId").is_none());
 }

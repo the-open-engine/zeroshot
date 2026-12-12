@@ -128,6 +128,11 @@ pub(super) fn request_preflight(
         };
         request.artifacts = files.clone();
         response(&InboxShowResult {
+            answer_subject: None,
+            answer: None,
+            answer_unavailable: false,
+            answered_by: None,
+            answered_at: None,
             run_id: run_id.clone(),
             part_id: run_id.clone(),
             node: node.clone(),

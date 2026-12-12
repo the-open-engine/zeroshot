@@ -4,6 +4,7 @@ use openengine_cluster_protocol::{NodeName, RunSuspension};
 
 fn recovery(fixture: &Fixture) -> LocalRecoveryDocument {
     let document = LocalRecoveryDocument {
+        original_input: None,
         delivery_receipt: None,
         submission: contract_submission(fixture.id.as_str()),
         workspace: fixture.root.path().to_owned(),
@@ -133,7 +134,7 @@ async fn unreadable_ancestor_keeps_the_head_status_with_partial_usage() {
     std::fs::write(source.ledger(), b"damaged ledger").unwrap();
 
     let status = backend
-        .run_status(None, RunStatusParams::new(child.id.clone()))
+        .run_status(None, RunStatusParams::new(parent.id.clone()))
         .await
         .unwrap();
     std::fs::remove_file(source.ledger()).unwrap();
@@ -332,8 +333,10 @@ async fn public_force_rechecks_its_selected_part_after_waiting_for_a_handoff() {
     let (explicit, implicit) = tokio::join!(explicit, implicit);
     for result in [explicit, implicit] {
         assert!(matches!(result,
-            Err(NativeV2CliError::Remote { code, details: Some(details), .. })
-                if code == openengine_cluster_protocol::RUN_CONFLICT && details["currentPartId"] == child.id.as_str()));
+            Err(NativeV2CliError::Remote { code, message, details, .. })
+                if code == openengine_cluster_protocol::RUN_CONFLICT
+                    && !message.contains(child.id.as_str())
+                    && !details.as_ref().is_some_and(|details| details.to_string().contains(child.id.as_str()))));
     }
     let child_status = backend
         .read_recorded_status(RunStatusParams::new(child.id))

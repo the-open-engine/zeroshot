@@ -286,10 +286,18 @@ pub trait TargetConnector: Send + Sync {
         &self,
         _name: &str,
         _params: &RunResumeParams,
-    ) -> Result<(), NativeV2CliError> {
+    ) -> Result<Option<RunConnectionRequirements>, NativeV2CliError> {
         Err(NativeV2CliError::Target(
             "local authorization for workspace recovery is unavailable".to_owned(),
         ))
+    }
+    async fn workspace_recovery_resumed(
+        &self,
+        _name: &str,
+        _params: &RunResumeParams,
+        _previous_connections: Option<RunConnectionRequirements>,
+    ) -> Result<(), NativeV2CliError> {
+        Ok(())
     }
     fn revoke_workspace_recovery(
         &self,

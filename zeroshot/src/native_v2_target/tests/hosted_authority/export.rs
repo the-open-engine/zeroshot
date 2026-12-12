@@ -85,7 +85,7 @@ async fn export_reuses_oauth_refresh_and_session_organization() {
     assert!(
         !requests
             .iter()
-            .any(|r| r.path == "/native-v2/run" || r.path == "/native-v2/oecp-session")
+            .any(|r| r.path == "/native-v2/v5/run" || r.path == "/native-v2/oecp-session")
     );
 }
 

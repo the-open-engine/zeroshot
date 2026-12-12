@@ -1,3 +1,5 @@
+{"id":"initialize","jsonrpc":"2.0","method":"initialize","params":{"protocolVersion":"openengine.cluster/v5"}}
+{"jsonrpc":"2.0","id":"initialize","result":{"protocolVersion":"openengine.cluster/v5","capabilities":{"graphProfiles":[],"logs":false,"agentAttach":false},"status":{"phase":"empty","observedGeneration":null,"currentRunId":null,"atCursor":null}}}
 {"id":"resubmit-apply","jsonrpc":"2.0","method":"apply","params":{"graph":{"initialInput":{"kind":"null"},"policy":{"default":"deny","policy":"policy.default@1"},"profile":"openengine.graph.single-worker/v1","root":{"attempts":1,"input":{"kind":"null"},"inputBindings":[],"kind":"step","name":"worker","output":{"kind":"null"},"timeoutMs":1000,"worker":"worker.main@1","writeBindings":[]}},"idempotencyKey":"resubmit-create","ifGeneration":0,"input":null}}
 {"jsonrpc":"2.0","id":"resubmit-apply","result":{"generation":1,"runId":"run-1","phase":"running","deduped":false}}
 {"id":"resubmit-stop","jsonrpc":"2.0","method":"stop","params":{"idempotencyKey":"resubmit-stop","ifGeneration":1,"mode":"force"}}

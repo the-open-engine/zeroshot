@@ -62,11 +62,17 @@ impl From<RunStatus> for HostedRunStatus {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct HostedRunStatusResult {
     pub run_id: RunId,
+    /// Host-only execution routing; never part of the public run contract.
+    #[doc(hidden)]
+    #[serde(skip, default = "crate::private_run_id")]
     pub part_id: RunId,
+    /// Host-only execution routing; never part of the public run contract.
+    #[doc(hidden)]
+    #[serde(skip, default = "crate::private_run_id")]
     pub current_part_id: RunId,
     pub title: RunTitle,
     #[serde(default)]
@@ -131,7 +137,7 @@ impl From<RunListResult> for HostedRunListResult {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct HostedRunWatchEventNotification {
     /// Same ledger recording time as the target notification; omitted when unknown.
@@ -139,6 +145,9 @@ pub struct HostedRunWatchEventNotification {
     pub recorded_at: Option<crate::UnixTimestampMillis>,
     pub subscription_id: SubscriptionId,
     pub run_id: RunId,
+    /// Host-only execution routing; never part of the public run contract.
+    #[doc(hidden)]
+    #[serde(skip, default = "crate::private_run_id")]
     pub part_id: RunId,
     pub title: RunTitle,
     #[serde(default)]

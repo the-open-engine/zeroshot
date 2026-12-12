@@ -4,6 +4,8 @@ use super::*;
 mod checkpoints;
 #[path = "backend/file_inputs.rs"]
 mod file_inputs;
+#[path = "backend/recovery.rs"]
+mod recovery;
 use checkpoints::{local_restore_selection, restore_command};
 use crate::native_v2_cli::RunSelector;
 use crate::native_v2_observability::lineage::UnrecordedCut;
@@ -219,98 +221,6 @@ impl LocalCliBackend {
         Ok(runs)
     }
 
-    async fn resume_local(
-        &self,
-        params: openengine_cluster_protocol::RunResumeParams,
-        discard_workspace_changes: bool,
-    ) -> Result<openengine_cluster_protocol::RunResumeResult, NativeV2CliError> {
-        if let Some(runtime) = &params.runtime {
-            self.validate_resume_runtime(
-                &RunSelector {
-                    target: None,
-                    part_id: None,
-                    run_id: params.run_id.clone(),
-                    controller: self.controller_mode,
-                },
-                runtime,
-                params.github_token.is_some(),
-            )
-            .await?;
-        }
-        if params.commit_identity.is_some() || params.commit_co_author.is_some() {
-            return Err(local_message(
-                "local runs keep the default delivery commit identity and credit no co-author",
-            ));
-        }
-        // A concurrent addressed answer can follow an earlier answer's successor. Wait for
-        // its claim outside the global submission lock so that launcher can publish the handoff.
-        let addressed = params
-            .from
-            .as_ref()
-            .and_then(RunResumeFrom::request_id)
-            .is_some();
-        let answer_claim = if addressed {
-            Some(
-                self.claim_recovery_workspace_within(&params.run_id, false, self.ready_timeout)
-                    .await?,
-            )
-        } else {
-            None
-        };
-        let (recovery, _claim) = {
-            let _submission_lock = self.acquire_submission_lock().await?;
-            self.reconcile_local_resume_claim(&params.run_id, self.ready_timeout)
-                .await?;
-            self.confirm_loss_for_resume(&params.run_id).await?;
-            let status = self
-                .status_local(RunStatusParams::new(params.run_id.clone()))
-                .await?;
-            if let Some(successor) = &status.workspace_recovery.successor_run_id {
-                return Err(if addressed {
-                    crate::native_v2_cli::execution::stale_part(successor)
-                } else {
-                    invalid_request(format!("run already has successor {}", successor.as_str()))
-                });
-            }
-            reject_suspended_selection(
-                &status.status,
-                params.from.as_ref(),
-                discard_workspace_changes,
-            )?;
-            let recoverable = status.workspace_recovery.recoverable
-                || file_inputs::request_can_resume(&status.status, params.from.as_ref());
-            let rewinding = matches!(
-                status.status,
-                openengine_cluster_protocol::RunStatus::Suspended { .. }
-            ) && matches!(
-                params.from,
-                Some(RunResumeFrom::Restart {} | RunResumeFrom::Checkpoint { .. })
-            );
-            let recovery = self
-                .claimable_recovery_document(&status, recoverable, rewinding)
-                .await?;
-            let claim = match answer_claim {
-                Some(claim) => claim,
-                None => {
-                    self.claim_recovery_workspace_within(
-                        &params.run_id,
-                        false,
-                        RECOVERY_CLAIM_HANDOFF,
-                    )
-                    .await?
-                }
-            };
-            if params.runtime.is_none() {
-                self.retain_predecessor_delivery(&params.run_id, &recovery)
-                    .await?;
-            }
-            (recovery, claim)
-        };
-        // Successor startup carries the prepared graph and checkpoint state; keep its large
-        // future out of the native CLI's bounded resume stack.
-        Box::pin(self.start_local_successor(params, recovery, discard_workspace_changes)).await
-    }
-
     async fn retain_predecessor_delivery(
         &self,
         run_id: &RunId,
@@ -425,7 +335,9 @@ impl LocalCliBackend {
         let interrupted = recovery.pending_restore.is_some();
         self.validate_checkpoint_history(&params.run_id, checkpoint.as_ref(), interrupted)
             .await?;
-        let prepared = self.prepare_successor(&params, &recovery).await?;
+        // Runtime preparation and controller startup each own a complete admitted run.
+        // Do not embed both futures in this frame on the portable 1 MiB stack.
+        let prepared = Box::pin(self.prepare_successor(&params, &recovery)).await?;
         if params.runtime.is_some() {
             self.retain_predecessor_delivery(&params.run_id, &recovery)
                 .await?;
@@ -460,13 +372,12 @@ impl LocalCliBackend {
             recovery.successor_run_id = Some(params.successor_run_id.clone());
             recovery.pending_restore = restore.flatten();
             self.write_recovery_document(&params.run_id, &recovery)?;
-            if let Err(failure) = self
-                .start_prepared_controller_with_lineage(
-                    prepared,
-                    Some((params.run_id.clone(), request_resolution)),
-                    checkpoint,
-                )
-                .await
+            if let Err(failure) = Box::pin(self.start_prepared_controller_with_lineage(
+                prepared,
+                Some((params.run_id.clone(), request_resolution)),
+                checkpoint,
+            ))
+            .await
             {
                 let handoff = if failure.controller_stopped {
                     Duration::ZERO
@@ -489,10 +400,9 @@ impl LocalCliBackend {
             let successor = self.read_recovery_document(&params.successor_run_id)?;
             debug_assert_eq!(successor.resumed_from.as_ref(), Some(&params.run_id));
             if expired {
-                return Err(invalid_request(format!(
-                    "request expired; successor {}",
-                    params.successor_run_id.as_str()
-                )));
+                return Err(invalid_request(
+                    "request expired; the run continued through its timeout path",
+                ));
             }
             Ok(openengine_cluster_protocol::RunResumeResult {
                 current_part_id: params.successor_run_id.clone(),
@@ -567,6 +477,7 @@ impl LocalCliBackend {
         // Keep recovery inspection off the native CLI's bounded stack, before constructing
         // the large prepared run (including its graph, environment and native configuration).
         Ok(PreparedLocalRun {
+            original_input: recovery.original_input.clone(),
             local_branch: recovery.local_branch.clone(),
             invoking_workspace: recovery.invoking_workspace.clone(),
             request_digest: recovery.request_digest.clone(),
@@ -886,9 +797,10 @@ impl NativeV2CliBackend for LocalCliBackend {
         command: &crate::native_v2_cli::RunResumeCommand,
     ) -> Result<(), NativeV2CliError> {
         require_local(command.run.target.as_deref())?;
-        let recovery = self.read_recovery_document(&command.run.run_id)?;
+        let (_, part) = self.select_part(&command.run.run_id, None, true).await?;
+        let recovery = self.read_recovery_document(&part)?;
         local_restore_selection(
-            &command.run.run_id,
+            &part,
             command.from.as_ref(),
             &recovery,
             command.discard_workspace_changes,
@@ -904,11 +816,13 @@ impl NativeV2CliBackend for LocalCliBackend {
         crate::execution::process::authority::require_human(std::process::id())
             .map_err(local_error)?;
         require_local(target)?;
+        openengine_cluster_protocol::validate_steer(&params.text)
+            .map_err(NativeV2CliError::Usage)?;
         let (lineage, part) = self
             .select_part(&params.run_id, params.part_id.as_ref(), true)
             .await?;
         params.run_id = part;
-        let run_id = params.run_id.clone();
+        let run_id = lineage.root().clone();
         let mut receipt = tokio::time::timeout(DEFAULT_READY_TIMEOUT, async {
             require_local(target)?;
             openengine_cluster_protocol::validate_steer(&params.text)
@@ -925,11 +839,15 @@ impl NativeV2CliBackend for LocalCliBackend {
                 .read_recorded_status(RunStatusParams::new(params.run_id.clone()))
                 .await?;
             // Status reads an interrupted launch as no successor; the next resume removes it.
-            if let Some(successor) = self.workspace_recovery(&status).await?.successor_run_id {
-                return Err(invalid_request(format!(
-                    "run already has successor {}",
-                    successor.as_str()
-                )));
+            if self
+                .workspace_recovery(&status)
+                .await?
+                .successor_run_id
+                .is_some()
+            {
+                return Err(invalid_request(
+                    "Run state changed; refresh the run and retry the operation",
+                ));
             }
             if matches!(
                 status.status,
@@ -958,25 +876,16 @@ impl NativeV2CliBackend for LocalCliBackend {
             // record above and must not keep force-stop from a controller that does not answer.
             drop(claim);
             let transport = self.connect_run(&params.run_id, false).await?;
-            controller_request(
-                &params.run_id,
-                "steer (it may have been recorded; check status)",
-                async {
-                    ClusterClient::new(transport.as_ref())
-                        .run_steer(params.clone())
-                        .await
-                        .map_err(protocol_error)
-                },
-            )
+            controller_request(&run_id, "steer", async {
+                ClusterClient::new(transport.as_ref())
+                    .run_steer(params.clone())
+                    .await
+                    .map_err(protocol_error)
+            })
             .await
         })
         .await
-        .map_err(|_| {
-            local_message(format!(
-                "steer timed out; it may have been recorded; check status for {}",
-                run_id.as_str()
-            ))
-        })??;
+        .map_err(|_| controller_request_timeout(&run_id, "steer"))??;
         receipt.run_id = lineage.root().clone();
         Ok(receipt)
     }
@@ -1061,12 +970,8 @@ impl NativeV2CliBackend for LocalCliBackend {
             let (paths, _directory) = self.recorded_storage(&status.part_id)?;
             let ledger = SqliteRunLedger::open_read_only(paths.ledger()).map_err(local_error)?;
             if let Some(stored) = ledger.get(&status.part_id).await.map_err(local_error)? {
-                let rows = crate::v2_run_ledger::inbox::entries(
-                    &stored.snapshot,
-                    &status.run_id,
-                    now,
-                    params.include_request_ids,
-                );
+                let rows =
+                    crate::v2_run_ledger::inbox::entries(&stored.snapshot, &status.run_id, now);
                 if crate::v2_run_ledger::inbox::append_page(&mut requests, rows, &params) {
                     break;
                 }
@@ -1089,13 +994,28 @@ impl NativeV2CliBackend for LocalCliBackend {
         target: Option<&str>,
         mut params: openengine_cluster_protocol::InboxShowParams,
     ) -> Result<openengine_cluster_protocol::InboxShowResult, NativeV2CliError> {
+        if let Some(id) = params.request_id.as_ref() {
+            require_local(target)?;
+            let (lineage, _) = self.select_part(&params.run_id, None, false).await?;
+            return crate::native_v2_observability::lineage::vectors::retained_request::<
+                NativeV2CliError,
+                _,
+            >(
+                &lineage,
+                id,
+                crate::native_v2_runner::current_timestamp(),
+                |id| self.history_ledger(id),
+            )
+            .await;
+        }
         let (lineage, mut part, timeline) = self
             .read_history_target(
                 target,
                 (&params.run_id, params.part_id.as_ref()),
-                UnrecordedCut::Append,
+                UnrecordedCut::Refuse,
             )
             .await?;
+
         if let Some(timeline) = timeline {
             let (owner, id) = crate::native_v2_observability::lineage::vectors::select_request(
                 &timeline,
@@ -1144,7 +1064,7 @@ impl NativeV2CliBackend for LocalCliBackend {
             .read_history_target(
                 target,
                 (&params.run_id, params.part_id.as_ref()),
-                UnrecordedCut::Append,
+                UnrecordedCut::Refuse,
             )
             .await?;
         if let Some(timeline) = timeline {
@@ -1179,7 +1099,7 @@ impl NativeV2CliBackend for LocalCliBackend {
             .read_history_target(
                 target,
                 (&params.run_id, params.part_id.as_ref()),
-                UnrecordedCut::Append,
+                UnrecordedCut::Refuse,
             )
             .await?;
         let vector = if let Some(timeline) = timeline {
@@ -1252,9 +1172,8 @@ impl NativeV2CliBackend for LocalCliBackend {
             .select_part(&run.run_id, run.part_id.as_ref(), true)
             .await?;
         let (_paths, _directory) = self.recorded_storage(&part)?;
-        let recovery = self.read_resume_recovery_document(&part)?;
-        let environment = native_forge::capture_native_environment(&self.current_directory)?;
-        admit_resume_runtime(&recovery, runtime, &environment, github_token).await?;
+        self.admit_local_resume_runtime(&part, runtime, github_token)
+            .await?;
         Ok(())
     }
 
@@ -1265,7 +1184,8 @@ impl NativeV2CliBackend for LocalCliBackend {
         github_token: bool,
     ) -> Result<openengine_cluster_protocol::RunConnectionRequirements, NativeV2CliError> {
         require_local(run.target.as_deref())?;
-        let recovery = self.read_resume_recovery_document(&run.run_id)?;
+        let (_, part) = self.select_part(&run.run_id, None, true).await?;
+        let recovery = self.read_resume_recovery_document(&part)?;
         let environment = native_forge::capture_native_environment(&self.current_directory)?;
         let mut submission = recovery.submission.clone();
         submission.runtime =
@@ -1283,16 +1203,71 @@ impl NativeV2CliBackend for LocalCliBackend {
         params: openengine_cluster_protocol::RunResumeParams,
         discard_workspace_changes: bool,
     ) -> Result<openengine_cluster_protocol::RunResumeResult, NativeV2CliError> {
+        if let Some(
+            from @ RunResumeFrom::Answer {
+                request_id: Some(id),
+                ..
+            },
+        ) = params.from.as_ref()
+        {
+            let detail = self
+                .inbox_show(
+                    target,
+                    openengine_cluster_protocol::InboxShowParams {
+                        run_id: params.run_id.clone(),
+                        part_id: None,
+                        request_id: Some(id.clone()),
+                    },
+                )
+                .await?;
+            if crate::native_v2_request::replay_answer_as(
+                &detail,
+                from,
+                params.answer_actor.as_ref(),
+            )
+            .map_err(|message| NativeV2CliError::Remote {
+                code: openengine_cluster_protocol::RUN_CONFLICT.into(),
+                message,
+                details: None,
+            })? {
+                return Ok(openengine_cluster_protocol::RunResumeResult {
+                    run_id: params.run_id.clone(),
+                    current_part_id: detail.part_id.clone(),
+                    resumed_from: detail.part_id,
+                });
+            }
+        }
         let mut params = params;
         params.discard_workspace_changes = Some(discard_workspace_changes);
         let result = async {
             require_local(target)?;
-            let (lineage, part) = self
-                .select_part(&params.run_id, Some(&params.part_id), true)
-                .await?;
+            let (lineage, part) = self.select_part(&params.run_id, None, true).await?;
+            let live = params
+                .from
+                .as_ref()
+                .and_then(RunResumeFrom::request_id)
+                .is_some()
+                && matches!(
+                    self.status_local(RunStatusParams::new(part.clone()))
+                        .await?
+                        .status,
+                    openengine_cluster_protocol::RunStatus::Running {
+                        graph_result: None,
+                        ..
+                    }
+                );
             let physical = openengine_cluster_protocol::RunResumeParams {
+                if_revision: params.if_revision.clone(),
+                public_answer: None,
+                answer_actor: None,
                 discard_workspace_changes: None,
                 run_id: part.clone(),
+                part_id: part.clone(),
+                successor_run_id: if live {
+                    part
+                } else {
+                    RunId::new(uuid::Uuid::now_v7().to_string())
+                },
                 ..params.clone()
             };
             let mut receipt = self
@@ -1306,13 +1281,18 @@ impl NativeV2CliBackend for LocalCliBackend {
             && !matches!(&result, Err(NativeV2CliError::Remote { code, .. })
                 if code == openengine_cluster_protocol::RUN_CONFLICT)
         {
-            let _ = self
-                .release_answer_uploads(
-                    &params.part_id,
-                    params.from.as_ref().and_then(|from| from.request_id()),
-                    output,
-                )
-                .await;
+            // Retained request lookup must fit the portable CLI's bounded resume stack.
+            let _ = Box::pin(self.release_selected_answer_uploads(
+                &RunSelector {
+                    target: target.map(str::to_owned),
+                    part_id: None,
+                    run_id: params.run_id.clone(),
+                    controller: self.controller_mode,
+                },
+                params.from.as_ref().and_then(|from| from.request_id()),
+                output,
+            ))
+            .await;
         }
         result
     }

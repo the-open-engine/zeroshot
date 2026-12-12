@@ -102,8 +102,8 @@ process tree. Run cleanup stops them after the optional `teardown` script.
 targets of this release or newer. It runs after success, setup or startup failure, graph failure,
 force-stop, and suspension. It gets a separate 60-second deadline; a failure is reported in the run
 logs and keeps the original result.
-A controller crash or machine loss can interrupt cleanup. On resume, the new attempt reuses the
-saved scripts in a fresh part of the same run and runs setup and startup again in the retained
+A controller crash or machine loss can interrupt cleanup. On resume, the new execution reuses the
+saved scripts under the same run ID and runs setup and startup again in the retained
 workspace. Startup must tolerate the files an earlier attempt prepared.
 
 Docker Compose resources belong to the Docker daemon. To clean up a disposable stack, use the same
@@ -117,8 +117,10 @@ per-run project name in both hooks:
 ```
 
 Use the same Compose file and settings in both hooks. Use project-scoped volumes for this example.
-`$ZEROSHOT_RUN_ID` names the attempt, so each attempt starts its own stack with empty volumes. Use
-distinct host ports when parallel attempts publish ports.
+`$ZEROSHOT_RUN_ID` stays the same through recovery and restart, so these hooks reuse the same Compose
+project. If teardown was interrupted, its containers and volumes can still exist. Make startup and
+cleanup idempotent; run the matching `down --remove-orphans --volumes` command before startup when
+the stack requires empty volumes. Use distinct host ports when independent runs publish ports.
 
 ## Example: pinned Node and npm dependencies
 
@@ -202,7 +204,7 @@ can escape that group, so this is not containment for untrusted root code. The t
 suppress Debian package service autostart. Parallel graph branches share mutable state, so scripts
 and graphs must coordinate concurrent writes.
 
-Hooks receive `ZEROSHOT_RUN_ID`, which names the attempt. On Docker targets of this release or
+Hooks receive `ZEROSHOT_RUN_ID`, the original run ID retained through recovery and restart. On Docker targets of this release or
 newer, teardown runs as the workspace user in the workspace after agents stop, with the variables,
 hook connections and `ZEROSHOT_*` values that startup received. It lacks `ZEROSHOT_INPUTS` and
 `ZEROSHOT_CONTEXT` when startup never began. Credentials are not fetched again. Its own process

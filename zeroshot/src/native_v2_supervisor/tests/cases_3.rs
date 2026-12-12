@@ -53,6 +53,8 @@ async fn crashed_node_instance_verifier_retries_with_a_fresh_provider_session() 
 
 async fn seed_active_execution(ledger: &FakeRunLedger, run_id: &RunId) -> ExecutionRef {
     let reference = ExecutionRef {
+        origin_run_id: None,
+        public_run_id: None,
         run_id: run_id.clone(),
         node: NodeName::new("worker").assert_value_with("node name"),
         node_instance: crate::native_v2_contract::NodeInstanceId::new(1)

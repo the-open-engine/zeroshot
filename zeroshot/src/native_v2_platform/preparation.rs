@@ -240,7 +240,8 @@ impl NativeV2PlatformController {
         &self,
         start: &mut PreparationStart,
     ) -> Result<(), NativeV2PlatformError> {
-        self.observability.track_runtime(&start.stored.snapshot)?;
+        self.observability
+            .track_runtime(&start.stored.snapshot, Some(&start.stored.admitted))?;
         crate::native_v2_supervisor::logging::record_run_version(
             self.ledger.as_ref(),
             &mut start.stored,
@@ -309,10 +310,7 @@ impl NativeV2PlatformController {
                 self.ledger
                     .append(
                         run_id,
-                        vec![crate::v2_run_ledger::vector_event(
-                            run_id,
-                            crate::native_v2_request::resolution_vector(request, resolution),
-                        )?],
+                        crate::native_v2_request::acceptance_events(run_id, request, resolution)?,
                     )
                     .await?;
             }

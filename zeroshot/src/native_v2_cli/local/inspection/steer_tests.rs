@@ -1,9 +1,7 @@
 use super::*;
 use crate::native_v2_cli::local::local_contract_tests::{contract_submission, create_contract_run};
 use crate::native_v2_candidate::test_support::TestDirectory;
-use crate::native_v2_cli::{
-    execute_native_v2_cli, NativeV2CliCommand, NeverDetach, RunSelector, SteerText,
-};
+use crate::native_v2_cli::{NativeV2CliCommand, NeverDetach, RunSelector, SteerText};
 use crate::v2_run_ledger::RunEvent;
 use openengine_cluster_protocol::{
     RunSteerParams, RunSteerResult, RunStatus, RunSuspension, UnixTimestampMillis,
@@ -27,6 +25,54 @@ fn params() -> RunSteerParams {
         text: "  Keep\t方向\r\nexactly.  ".into(),
         mode: openengine_cluster_protocol::SteeringMode::Standing,
     }
+}
+
+async fn handoff(backend: &LocalCliBackend, root: &RunId) -> (RunId, SqliteRunLedger) {
+    let child = RunId::new("0199f33f-3b44-7d21-9000-000000000072");
+    let submission = contract_submission("steer-handoff-root");
+    let ledger = create_contract_run(backend, root, &submission).await;
+    ledger
+        .append(
+            root,
+            vec![
+                RunEvent::RunStarted,
+                RunEvent::Suspended {
+                    suspension: RunSuspension::Command {
+                        node: "next".parse().assert_value(),
+                        created_at: UnixTimestampMillis::MIN,
+                    },
+                },
+            ],
+        )
+        .await
+        .assert_value();
+    let child_ledger = create_contract_run(backend, &child, &submission).await;
+    for (run, from, successor) in [
+        (root, None, Some(child.clone())),
+        (&child, Some(root.clone()), None),
+    ] {
+        backend
+            .write_recovery_document(
+                run,
+                &LocalRecoveryDocument {
+                    original_input: None,
+                    submission: submission.clone(),
+                    workspace: backend.current_directory.clone(),
+                    delivery_receipt: None,
+                    local_branch: None,
+                    invoking_workspace: None,
+                    request_digest: None,
+                    workspace_revision: None,
+                    resumed_from: from,
+                    delivery_run_id: None,
+                    successor_run_id: successor,
+                    workspace_checkpoints_discarded: false,
+                    pending_restore: None,
+                },
+            )
+            .assert_value();
+    }
+    (child, child_ledger)
 }
 
 #[tokio::test]
@@ -123,7 +169,7 @@ async fn steer_suspended_local_command_records_full_text_without_resuming_and_re
     let path = root.child("direction.txt");
     std::fs::write(&path, &params.text).assert_value();
     let mut output = Vec::new();
-    execute_native_v2_cli(
+    crate::native_v2_cli::execution::execute_native_v2_cli_with_context(
         NativeV2CliCommand::Steer {
             node: None,
             run: RunSelector {
@@ -136,7 +182,7 @@ async fn steer_suspended_local_command_records_full_text_without_resuming_and_re
             networks: vec![],
             mode: openengine_cluster_protocol::SteeringMode::Standing,
         },
-        &backend,
+        &crate::native_v2_cli::execution::CliExecutionContext::new(&backend, &|_| None),
         &mut NeverDetach,
         &mut output,
     )
@@ -157,6 +203,7 @@ async fn steer_suspended_local_command_records_full_text_without_resuming_and_re
     ));
     assert_eq!(status.steering.steers, [recorded.steer]);
     let mut recovery = LocalRecoveryDocument {
+        original_input: None,
         submission,
         workspace: root.path().into(),
         delivery_receipt: None,
@@ -202,7 +249,8 @@ async fn steer_suspended_local_command_records_full_text_without_resuming_and_re
     )
     .await;
     let error = backend.run_steer(None, params.clone()).await.assert_error();
-    assert!(error.to_string().contains(successor.as_str()), "{error}");
+    assert!(error.to_string().contains("Run state changed"), "{error}");
+    assert!(!error.to_string().contains(successor.as_str()), "{error}");
     assert_eq!(
         crate::v2_run_ledger::steering::all(&ledger, &params.run_id)
             .await
@@ -352,22 +400,21 @@ async fn steer_local_controller_forwarding_preserves_receipts_refusals_and_timeo
         let root = TestDirectory::new("steer-local-wire");
         let backend = backend(&root);
         let params = params();
-        let ledger = create_contract_run(
-            &backend,
-            &params.run_id,
-            &contract_submission("steer-local-wire"),
-        )
-        .await;
+        let (owner, ledger) = handoff(&backend, &params.run_id).await;
+        let private_params = RunSteerParams {
+            run_id: owner.clone(),
+            ..params.clone()
+        };
         if mode != "admitted" {
             ledger
-                .append(&params.run_id, vec![RunEvent::RunStarted])
+                .append(&owner, vec![RunEvent::RunStarted])
                 .await
                 .assert_value();
         }
-        let paths = backend.paths(&params.run_id).assert_value();
+        let paths = backend.paths(&owner).assert_value();
         let controller = Arc::new(SteeringController {
             ledger,
-            expected: params.clone(),
+            expected: private_params,
             mode,
             release: Default::default(),
         });
@@ -378,7 +425,7 @@ async fn steer_local_controller_forwarding_preserves_receipts_refusals_and_timeo
                 &serde_json::to_vec(
                     &crate::native_v2_portable_controller::PortableControllerReady {
                         kind: "zeroshot.portable-controller-ready/v1".into(),
-                        run_id: params.run_id.clone(),
+                        run_id: owner.clone(),
                         socket: paths.socket(),
                         pid: std::process::id(),
                         lease_identity: None,
@@ -394,6 +441,7 @@ async fn steer_local_controller_forwarding_preserves_receipts_refusals_and_timeo
             for expected in ["may have been recorded", "status", params.run_id.as_str()] {
                 assert!(error.contains(expected), "{error}");
             }
+            assert!(!error.contains(owner.as_str()), "{error}");
             assert!(started.elapsed() < DEFAULT_READY_TIMEOUT + Duration::from_secs(2));
             controller.release.notify_one();
         } else if mode == "refused" {
@@ -404,13 +452,50 @@ async fn steer_local_controller_forwarding_preserves_receipts_refusals_and_timeo
                     .contains("steer refused by controller")
             );
         } else {
-            assert_eq!(result.assert_value().steer.excerpt, params.text);
+            let receipt = result.assert_value();
+            assert_eq!(receipt.run_id, params.run_id);
+            assert_eq!(receipt.steer.excerpt, params.text);
         }
-        let vectors = crate::v2_run_ledger::steering::all(&controller.ledger, &params.run_id)
+        let vectors = crate::v2_run_ledger::steering::all(&controller.ledger, &owner)
             .await
             .assert_value();
         assert_eq!(vectors.len(), usize::from(mode != "refused"));
     }
+}
+
+#[tokio::test]
+async fn steer_handoff_controller_deadline_keeps_original_identity_without_recording() {
+    let directory = TestDirectory::new("steer-handoff-timeout");
+    let backend = backend(&directory);
+    let params = params();
+    let (owner, ledger) = handoff(&backend, &params.run_id).await;
+    let (lineage, selected) = backend
+        .select_part(&params.run_id, None, true)
+        .await
+        .assert_value();
+    assert_eq!(selected, owner);
+    // The inner request deadline uses the same selected root as the real outer timeout above.
+    let error = request_with_budget::<()>(
+        lineage.root(),
+        "steer",
+        Duration::from_millis(1),
+        std::future::pending(),
+    )
+    .await
+    .assert_error();
+    let diagnostic = serde_json::to_string(&error.diagnostic()).assert_value();
+    assert!(diagnostic.contains(params.run_id.as_str()), "{diagnostic}");
+    assert!(
+        diagnostic.contains("may have been recorded"),
+        "{diagnostic}"
+    );
+    assert!(!diagnostic.contains(owner.as_str()), "{diagnostic}");
+    assert!(
+        crate::v2_run_ledger::steering::all(&ledger, &owner)
+            .await
+            .assert_value()
+            .is_empty()
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -439,6 +524,7 @@ async fn steer_local_concurrent_steers_share_the_recovery_claim() {
         .write_recovery_document(
             &params.run_id,
             &LocalRecoveryDocument {
+                original_input: None,
                 submission,
                 workspace: root.path().into(),
                 delivery_receipt: None,

@@ -88,15 +88,15 @@ missing.
    the stable `runId`. If the schema supports run-wide recovery with `operationKey`, let the server
    select the default point; supply `from` for an intentional checkpoint or restart. Generate one
    operation key before the first write and retain the identical request for a lost-response retry,
-   even when the head advanced or an explicit pin became stale. A new key deliberately starts a
-   new operation. Send `partId` only for an explicit pin unless the schema requires the observed
-   current part. Supply a fresh UUIDv7 `successorPartId` only when required, and retain it with the
-   identical request for retries. Use only advertised fields and never downgrade after a canonical
+   even when the run advanced. A new key deliberately starts a new operation. Use only v5
+   fields and never downgrade after a canonical
    error. Recovery keeps the exact current workspace; select file restoration only with explicit
    user intent and the advertised workspace option. If the schema cannot honor that choice, refuse
    the mutation. Restart selects the original graph entry, including after an answer or rewind;
    checkpoint recovery keeps its exact saved history prefix. Ordinary answers and waits append.
-   Address answers by `requestId` when supported; a resolved request does not prove your answer won.
+   Address answers by `requestId`. Read the named request to inspect its accepted JSON, acceptance
+   time and authoritative answerer label. An identical retry returns the winning receipt; a conflicting
+   answer fails without changing the winner.
    Inspect checkpoints before explicit selection; removed points fail without substitution.
    Use `stop_run` or `discard_run_workspace` only when the user intends that action.
 
@@ -382,7 +382,7 @@ use `--from-checkpoint C1` for an earlier surviving point or `--restart` for the
 Current files stay in place unless `--discard-workspace-changes` explicitly restores selected files
 or the original prepared files at root. Hosted run-wide recovery uses `--operation-key KEY`;
 reuse the identical key and arguments after a lost reply. The CLI uses only advertised capabilities.
-`--part PART_ID` is an optional guard against changing an unobserved head.
+Use the original run ID throughout; executions remain selectable by their own execution IDs.
 
 A foreground run streams events. Ctrl-C detaches observation without stopping the run. Use
 `zeroshot force-stop RUN_ID --target platform` only when the user explicitly intends to stop it.

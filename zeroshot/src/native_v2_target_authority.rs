@@ -93,6 +93,17 @@ impl TargetAuthorityError {
 /// environment, exact source checkout, and private capsule allocator for this target process.
 #[async_trait]
 pub trait TargetControllerFactory: Send + Sync {
+    /// Read the diagnostics recorded by this host for one run. The private HTTP route
+    /// authenticates the operator before calling this method.
+    fn operator_diagnostics(
+        &self,
+        _run_id: &openengine_cluster_protocol::RunId,
+    ) -> TargetOperatorDiagnostics {
+        TargetOperatorDiagnostics {
+            diagnostics: Vec::new(),
+        }
+    }
+
     /// An operator may explicitly advertise machine sizes supported by this target.
     fn run_sizes(&self) -> Option<openengine_cluster_protocol::TargetRunSizesDiscovery> {
         None
@@ -233,7 +244,6 @@ pub struct NativeV2TargetAuthority {
     factory: Arc<dyn TargetControllerFactory>,
     state: Mutex<AuthorityState>,
     submission_turn: Mutex<()>,
-    operator_diagnostics: Arc<OperatorDiagnosticStore>,
 }
 
 impl NativeV2TargetAuthority {
@@ -269,26 +279,11 @@ impl NativeV2TargetAuthority {
 
     #[must_use]
     pub fn new(factory: Arc<dyn TargetControllerFactory>) -> Self {
-        Self::new_with_operator_diagnostics(factory, Arc::new(OperatorDiagnosticStore::default()))
-    }
-
-    pub(crate) fn new_with_operator_diagnostics(
-        factory: Arc<dyn TargetControllerFactory>,
-        operator_diagnostics: Arc<OperatorDiagnosticStore>,
-    ) -> Self {
         Self {
             factory,
             state: Mutex::new(AuthorityState { controller: None }),
             submission_turn: Mutex::new(()),
-            operator_diagnostics,
         }
-    }
-
-    fn operator_diagnostics(
-        &self,
-        run_id: &openengine_cluster_protocol::RunId,
-    ) -> TargetOperatorDiagnostics {
-        self.operator_diagnostics.snapshot(run_id)
     }
 
     fn supports_request_ask(&self) -> bool {

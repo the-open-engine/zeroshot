@@ -26,9 +26,9 @@ const DISCOVERY: (&str, &str) = ("GET", "/.well-known/zeroshot-native-v2");
 const OAUTH_METADATA: (&str, &str) = ("GET", "/oauth/metadata");
 const TOKEN: (&str, &str) = ("POST", "/oauth/token");
 const SESSION: (&str, &str) = ("GET", "/session");
-const RUN: (&str, &str) = ("POST", "/native-v2/run");
+const RUN: (&str, &str) = ("POST", "/native-v2/v5/run");
 const PROFILE_SET: (&str, &str) = ("POST", "/native-v2/profiles/set");
-const RUN_RECEIPT: &str = r#"{"runId":"018f5e78-7f95-7c22-8d98-3f15af20c991","currentPartId":"018f5e78-7f95-7c22-8d98-3f15af20c991"}"#;
+const RUN_RECEIPT: &str = r#"{"runId":"018f5e78-7f95-7c22-8d98-3f15af20c991"}"#;
 
 pub(super) struct RecordingTarget {
     pub(super) origin: String,
@@ -103,7 +103,7 @@ fn direct_without_marker(
 #[cfg(feature = "ui")]
 #[tokio::test]
 async fn launch_names_history_requests_opt_in_only_after_exact_discovery() {
-    use openengine_cluster_protocol::{Cursor, RunId, RUN_HISTORY_KIND, RUN_LAUNCH_NAMES_KIND};
+    use openengine_cluster_protocol::{Cursor, RunId, RUN_HISTORY_TIMELINE_KIND, RUN_LAUNCH_NAMES_KIND};
     use zeroshot_engine::profile_ui::{RunHistoryRequest, RunHistoryTransport};
     for hosted in [false, true] {
         for marker in [
@@ -122,8 +122,8 @@ async fn launch_names_history_requests_opt_in_only_after_exact_discovery() {
                         ))
                         .assert_value()
                     };
-                    document["extensions"]["run_history"] = json!({
-                        "kind": RUN_HISTORY_KIND, "baseUrl": origin,
+                    document["extensions"]["run_history_timeline"] = json!({
+                        "kind": RUN_HISTORY_TIMELINE_KIND, "baseUrl": origin,
                         "routeTemplates": {"list":"/launch-history{?after}",
                             "detail":"/launch-history/{run_id}",
                             "page":"/launch-history/{run_id}/page{?after}"}
@@ -154,7 +154,14 @@ async fn launch_names_history_requests_opt_in_only_after_exact_discovery() {
             for request in [
                 RunHistoryRequest::detail(id.clone()),
                 RunHistoryRequest::list(None),
-                RunHistoryRequest::page(id, Cursor::new("v2:0")),
+                RunHistoryRequest::TimelinePage {
+                    id: id.clone(),
+                    after: Some(zeroshot_engine::native_v2_observability::run_position(
+                        &id,
+                        &id,
+                        &Cursor::new("v2:0"),
+                    )),
+                },
             ] {
                 transport.get(request).await.assert_value();
             }
@@ -808,8 +815,6 @@ async fn old_hosted_target_refuses_profile_git_source_and_resume_credentials_bef
         .assert_error();
     let resume: openengine_cluster_protocol::RunResumeParams = serde_json::from_value(json!({
         "runId":"018f5e78-7f95-7c22-8d98-3f15af20c991",
-        "partId":"018f5e78-7f95-7c22-8d98-3f15af20c991",
-        "successorPartId":"018f5e78-7f95-7c22-8d98-3f15af20c992",
         "gitCredentials":{"kind":"ssh","privateKey":"private-key-secret","knownHosts":"known-host-secret"}
     })).assert_value();
     authority

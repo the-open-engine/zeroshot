@@ -62,7 +62,7 @@ async fn interrupted_submission_preserves_operation_without_claiming_it_was_reje
             &mut stream,
             &json!({
                 "kind":openengine_cluster_protocol::TARGET_DISCOVERY_KIND, "authentication":"none",
-                "runPath":"/native-v2/run", "sessionPath":"/native-v2/oecp-session",
+                "runPath":"/native-v2/v5/run", "sessionPath":"/native-v2/oecp-session",
                 "oecpPath":"/native-v2/oecp", "audience":"controller"
             })
             .to_string(),
@@ -71,7 +71,7 @@ async fn interrupted_submission_preserves_operation_without_claiming_it_was_reje
         drop(stream);
         let (mut stream, _) = listener.accept().await.assert_value();
         let request = read_http_request(&mut stream).await;
-        assert_eq!(request.path, "/native-v2/run");
+        assert_eq!(request.path, "/native-v2/v5/run");
         // The request reached the server, but no receipt reached the caller. The server then
         // stops, so every replay is refused and the admission stays unconfirmed.
         drop(stream);
@@ -98,7 +98,7 @@ async fn interrupted_submission_preserves_operation_without_claiming_it_was_reje
 async fn only_a_run_request_that_may_have_reached_the_target_is_unconfirmed() {
     let listener = TcpListener::bind("127.0.0.1:0").await.assert_value();
     let run_url = format!(
-        "http://{}/native-v2/run",
+        "http://{}/native-v2/v5/run",
         listener.local_addr().assert_value()
     );
     // The listener accepts the connection and never answers.

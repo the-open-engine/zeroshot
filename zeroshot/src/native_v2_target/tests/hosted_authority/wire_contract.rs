@@ -22,9 +22,9 @@ async fn wire_contract_mismatch_stops_submission_and_observation_at_http_discove
                 serde_json::from_str::<serde_json::Value>(&hosted_discovery(origin)).assert_value()
             };
             if variant == "hosted-runs" {
-                wire["extensions"]["hosted_runs"]["kind"] = json!("zeroshot.hosted-runs/v3");
+                wire["extensions"]["hosted_runs"]["kind"] = json!("zeroshot.hosted-runs/v4");
             } else {
-                wire["kind"] = json!("zeroshot.native-v2-target/v4");
+                wire["kind"] = json!("zeroshot.native-v2-target/v5");
             }
             ("200 OK", wire.to_string())
         })
@@ -134,6 +134,8 @@ async fn produced_observation(workspace: bool) -> (serde_json::Value, serde_json
         .assert_value();
     let node = NodeName::new("done").assert_value();
     let reference = ExecutionRef {
+        origin_run_id: None,
+        public_run_id: None,
         run_id: run_id.clone(),
         node: node.clone(),
         execution: ExecutionId::new(37).assert_value(),
@@ -263,14 +265,15 @@ async fn matching_hosted_wire_contract_preserves_producer_status_mixed_list_and_
 }
 
 #[tokio::test]
-async fn matching_hosted_workspace_wire_contract_preserves_status_list_watch_and_part_identity() {
+async fn matching_hosted_workspace_wire_contract_preserves_status_list_watch_and_public_identity() {
     matching_hosted_observation(true).await;
 }
 
 async fn matching_hosted_observation(workspace: bool) {
     let (status, list, stream) = produced_observation(workspace).await;
-    assert_eq!(status["partId"], "active");
-    assert_eq!(status["currentPartId"], "active");
+    assert!(status.get("partId").is_none());
+    assert_eq!(status["runId"], "active");
+    assert!(status.get("currentPartId").is_none());
     assert_eq!(status.get("workspace").is_some(), workspace);
     for row in list["runs"].as_array().assert_value() {
         assert_eq!(row.get("workspace").is_some(), workspace);
@@ -278,7 +281,8 @@ async fn matching_hosted_observation(workspace: bool) {
     for line in stream.lines() {
         let value: serde_json::Value = serde_json::from_str(line).assert_value();
         assert_eq!(value["event"].get("workspace").is_some(), workspace);
-        assert_eq!(value["event"]["partId"], "active");
+        assert!(value["event"].get("partId").is_none());
+        assert_eq!(value["event"]["runId"], "active");
     }
     assert_eq!(status["status"]["activeExecutions"][0]["startedAt"], 10_000);
     assert_eq!(list["runs"][0]["status"]["phase"], "admitted");

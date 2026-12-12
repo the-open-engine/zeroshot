@@ -403,6 +403,7 @@ fn settled(node: &str, sequence: u64) -> DurableExecution {
         map_indices: Vec::new(),
     };
     DurableExecution {
+        origin_run_id: None,
         branch: None,
         delivery_state: None,
         dispatch_position: HistoryPosition::new(sequence * 2).assert_value(),

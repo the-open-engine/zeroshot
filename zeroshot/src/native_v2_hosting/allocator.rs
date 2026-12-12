@@ -9,7 +9,7 @@ mod lifecycle;
 use lifecycle::CapsuleShutdown;
 mod workspace;
 use workspace::{
-    CapsuleBuildPaths, HostedPendingRestore, WorkspacePreparation,
+    CapsuleBuildPaths, HostedPendingRestore, PreparedCapsule, WorkspacePreparation,
     transfer_retained_workspace_to_writer,
 };
 use lifecycle::{AllocationTurns, transfer_workspace_ownership};
@@ -374,7 +374,7 @@ impl ProductionCapsuleAllocator {
         }
         self.install_capsule_source(request, &filesystem, active_process_pool)
             .await?;
-        let hosted_workspace = self
+        let (hosted_workspace, request_continuation) = self
             .prepare_hosted_workspace(WorkspacePreparation {
                 run_id,
                 checkpoint_source: request.retained_restore.as_ref().map(|(source, _)| *source),
@@ -433,6 +433,7 @@ impl ProductionCapsuleAllocator {
             },
             request,
             PreparedCapsule {
+                request_continuation,
                 filesystem,
                 hosted_workspace,
                 paths,
@@ -457,6 +458,7 @@ impl ProductionCapsuleAllocator {
             git_identity: _,
         } = pending;
         let PreparedCapsule {
+            request_continuation,
             paths,
             filesystem,
             hosted_workspace,
@@ -557,6 +559,7 @@ impl ProductionCapsuleAllocator {
             }
         }
         Ok(AllocatedCapsule {
+            request_continuation,
             file_publisher: self.config.file_publisher(&paths.workspace),
             node_instance_floor: Default::default(),
             runner,
@@ -996,12 +999,6 @@ struct ProductionControllerClaim {
 }
 
 impl ExclusiveControllerClaim for ProductionControllerClaim {}
-
-struct PreparedCapsule {
-    filesystem: CapsuleFilesystem,
-    hosted_workspace: HostedWorkspace,
-    paths: CapsuleBuildPaths,
-}
 
 struct PendingCapsule<'a> {
     run_id: &'a RunId,

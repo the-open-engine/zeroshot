@@ -135,6 +135,9 @@ pub(crate) struct RuntimePreparation {
 }
 
 pub struct PortableControllerBootstrap {
+    /// Original submission identity, independent of delivery and private controller IDs.
+    pub public_run_id: Option<RunId>,
+    pub original_input: Option<serde_json::Value>,
     pub predecessor: Option<RunId>,
     pub request_resolution: Option<openengine_cluster_protocol::RequestResolution>,
     pub delivery_receipt: Option<serde_json::Value>,

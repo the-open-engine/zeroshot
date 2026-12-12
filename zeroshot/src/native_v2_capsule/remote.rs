@@ -181,7 +181,7 @@ struct RemoteEventContext<'a> {
 }
 
 enum RemoteInput {
-    Event(Option<CapsuleNodeEvent>),
+    Event(Box<Option<CapsuleNodeEvent>>),
     Cancel,
     Closing,
     Closed,
@@ -221,7 +221,7 @@ async fn next_remote_input(context: RemoteInputContext<'_>) -> RemoteInput {
         tokio::select! {
             biased;
             () = wait_for_signal(context.connection_loss) => RemoteInput::Lost,
-            event = context.stream.recv() => RemoteInput::Event(event),
+            event = context.stream.recv() => RemoteInput::Event(Box::new(event)),
             () = wait_for_signal(context.closed_signal) => RemoteInput::Closed,
         }
     } else {
@@ -230,7 +230,7 @@ async fn next_remote_input(context: RemoteInputContext<'_>) -> RemoteInput {
             () = wait_for_signal(context.connection_loss) => RemoteInput::Lost,
             () = wait_for_signal(context.closing_signal) => RemoteInput::Closing,
             () = context.bridge.cancelled(), if !context.cancellation_handled => RemoteInput::Cancel,
-            event = context.stream.recv() => RemoteInput::Event(event),
+            event = context.stream.recv() => RemoteInput::Event(Box::new(event)),
         }
     }
 }

@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 fn receipt(output: &Output) -> String {
     success(output);
-    serde_json::from_slice::<Value>(&output.stdout).unwrap()["currentPartId"]
+    serde_json::from_slice::<Value>(&output.stdout).unwrap()["runId"]
         .as_str()
         .unwrap()
         .into()
@@ -68,16 +68,16 @@ fn workspace_artifacts_follow_placement_and_survive_managed_cleanup() {
         let part = receipt(&resumed);
         let submitted: Value = serde_json::from_slice(&resumed.stdout).unwrap();
         assert_eq!(submitted["runId"], id);
-        assert_ne!(part, id);
+        assert_eq!(part, id);
         let status = settled(&fixture, &id, "finished");
         assert_eq!(status["runId"], id);
-        assert_eq!(status["partId"], part);
-        assert_eq!(status["currentPartId"], part);
+        assert!(status.get("partId").is_none());
+        assert_eq!(status["runId"], part);
         assert_eq!(
             status["status"]["terminalResult"]["status"], "succeeded",
             "{status}"
         );
-        let exact = fixture.json(&["status", &id, "--part", &part]);
+        let exact = fixture.json(&["status", &id]);
         assert_eq!(exact["runId"], id);
         assert_eq!(exact["workspace"], status["workspace"]);
         let artifact = &status["status"]["metadata"]["artifacts"]["result"];
@@ -1367,7 +1367,7 @@ fn failed_workspace_resume_keeps_latest_checkpoint_and_in_place_authority() {
             b"later workspace edit"
         );
         assert!(workspace.join("later").exists());
-        assert_eq!(fixture.json(&["status", &id])["currentPartId"], id);
+        assert_eq!(fixture.json(&["status", &id])["runId"], id);
         let mut command = fixture.command(&["resume", &id]);
         if !managed {
             command.arg("--restart");

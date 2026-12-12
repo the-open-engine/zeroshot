@@ -305,6 +305,7 @@ fn http_reason(status: u16) -> &'static str {
         404 => "Not Found",
         408 => "Request Timeout",
         409 => "Conflict",
+        426 => "Upgrade Required",
         503 => "Service Unavailable",
         _ => "Internal Server Error",
     }

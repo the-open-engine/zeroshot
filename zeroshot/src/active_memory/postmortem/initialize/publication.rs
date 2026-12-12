@@ -60,7 +60,12 @@ async fn validate_task(
     directory: &Path,
 ) -> Result<(Value, Vec<LessonMutation>)> {
     let (input, output) = tasks::response(directory, &entry.task)?;
-    let loaded = history::open(&session.state_root, &entry.run.run_id).await?;
+    let loaded = history::open(
+        &session.state_root,
+        &entry.run.run_id,
+        entry.run.definition_position.as_ref(),
+    )
+    .await?;
     let evidence = loaded.evidence().await?;
     let supplied = input["supplied_lessons"]
         .as_object()

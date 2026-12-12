@@ -19,8 +19,7 @@ export function runMenuStatus(run: RunSummary) {
   return humanize(run.terminal?.status ?? run.phase);
 }
 
-/** A refreshed interval replaces the physical rows which may have just joined a family.
- * Preserve other pages in the menu, including unavailable or older entries. */
+/** A refreshed interval replaces its rows while preserving other loaded pages. */
 export function mergeRunPage(
   previous: RunSummary[],
   page: { runs: RunSummary[]; nextCursor: string | null },
@@ -35,7 +34,13 @@ export function mergeRunPage(
   }
   for (const run of page.runs) {
     const old = byId.get(run.runId);
-    if (old && old.currentPartId === run.currentPartId && staleStatus(old, run)) continue;
+    if (
+      old &&
+      old.cursor === run.cursor &&
+      old.historyRevision === run.historyRevision &&
+      staleStatus(old, run)
+    )
+      continue;
     byId.set(run.runId, run);
   }
   return [...byId.values()].sort((a, b) => b.runId.localeCompare(a.runId));
@@ -48,11 +53,11 @@ function staleStatus(old: RunSummary, current: RunSummary) {
     : old.phase === 'suspended' && ['admitted', 'running', 'stopping'].includes(current.phase);
 }
 
-/** Older parts and runs outside the loaded page can still open through their usual deep link. */
+/** Runs outside the loaded page can open through their original deep link. */
 export function searchRunMenu(runs: readonly RunSummary[], value: string) {
   const query = value.trim().toLowerCase();
   const matches = runs.filter((run) =>
-    [run.title, run.runId, run.currentPartId].some((field) => field?.toLowerCase().includes(query))
+    [run.title, run.runId].some((field) => field?.toLowerCase().includes(query))
   );
   return { matches, lookupId: !matches.length && runIdPattern.test(query) ? query : undefined };
 }

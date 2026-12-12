@@ -28,6 +28,9 @@ impl ScriptedTransport {
 impl JsonRpcTransport for ScriptedTransport {
     async fn request(&self, request: String) -> Result<String, TransportError> {
         let request: Value = serde_json::from_str(&request).assert_value();
+        if let Some(reply) = crate::support::initialize_reply(&request) {
+            return Ok(reply);
+        }
         self.requests.lock().await.push(request.clone());
         let result = self.results.lock().await.pop_front().assert_value();
         Ok(json!({"jsonrpc":"2.0","id":request.assert_key("id"),"result":result}).to_string())

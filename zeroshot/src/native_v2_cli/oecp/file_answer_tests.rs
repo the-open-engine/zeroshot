@@ -24,7 +24,7 @@ fn upload(files: &WorkspaceFiles, source: &std::path::Path, operation: &str) -> 
 
 #[tokio::test]
 async fn named_answer_preflight_reclaims_only_declared_uploads_and_preserves_accepted_pins() {
-    for mode in ["stale-part", "successor", "scalar-only"] {
+    for mode in ["conflict", "after-handoff", "scalar-only"] {
         let temp = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
         let state = temp.path().join("state");
         crate::execution::platform::create_private_directory(&state).unwrap();
@@ -69,21 +69,13 @@ async fn named_answer_preflight_reclaims_only_declared_uploads_and_preserves_acc
         )
         .unwrap();
         let request = json!({"id":"question", "text":"Select a file", "signals":{}, "output":schema,"expiresAt":4102444800000_u64});
-        let status = serde_json::from_value(json!({"partId":"original", "currentPartId":if mode=="stale-part" {"winner"} else {"original"},
-            "runId":"original", "title":"Question", "size":"host", "atCursor":"v2:1", "status":{"phase":"suspended","reason":"request", "node":"question", "createdAt":1,"request":request}})).unwrap();
+        let status = serde_json::from_value(json!({"runId":"original", "title":"Question", "size":"host", "atCursor":"v2:1", "status":{"phase":"suspended","reason":"request", "node":"question", "createdAt":1,"request":request}})).unwrap();
         let mut connector = StubConnector::new(Some(status));
-        if mode != "stale-part" {
-            connector
-                .hosted_status
-                .as_mut()
-                .unwrap()
-                .workspace_recovery
-                .successor_run_id = Some(owner.clone());
-        }
         connector.answer_files = Some((
             serde_json::from_value(
-                json!({"runId":"original", "partId":"original", "node":"question", "createdAt":1,
-            "request":request, "state":"answered", "successorPartId":"winner"}),
+                json!({"runId":"original", "node":"question", "createdAt":1,
+            "request":request, "state":"answered", "answer":{"signals":{},"output":accepted_output},
+            "answeredBy":{"kind":"unknown","displayName":"Unidentified local caller"},"answeredAt":1}),
             )
             .unwrap(),
             files,
@@ -99,11 +91,11 @@ async fn named_answer_preflight_reclaims_only_declared_uploads_and_preserves_acc
         let mut receipt = Vec::new();
         let result = super::super::super::execute_native_v2_cli(
             super::super::super::NativeV2CliCommand::Answer {
-                request_id: None,
+                request_id: Some(openengine_cluster_protocol::VectorId::new("question").unwrap()),
                 run: super::super::super::RunSelector {
                     target: Some("remote".into()),
                     run_id: RunId::new("original"),
-                    part_id: (mode == "stale-part").then(|| RunId::new("original")),
+                    part_id: None,
                     controller: Default::default(),
                 },
                 input: answer,
@@ -115,14 +107,7 @@ async fn named_answer_preflight_reclaims_only_declared_uploads_and_preserves_acc
         )
         .await;
         let error = result.expect_err("already answered").to_string();
-        assert!(
-            error.contains(if mode == "stale-part" {
-                "RUN_CONFLICT"
-            } else {
-                "already has successor"
-            }),
-            "{error}"
-        );
+        assert!(error.contains("different accepted answer"), "{error}");
         assert!(receipt.is_empty(), "refusal emits no successor");
         assert_eq!(count(), if mode == "scalar-only" { 3 } else { 2 });
         assert!(

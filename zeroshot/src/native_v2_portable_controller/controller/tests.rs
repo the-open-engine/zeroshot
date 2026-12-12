@@ -147,7 +147,9 @@ async fn local_force_confirms_cleanup_despite_an_unpersisted_runtime_failure() {
         .assert_value();
     // A controller can publish failure while its owned runtime still needs cleanup.
     let observation = inner.observations();
-    observation.track_runtime(&stored.snapshot).assert_value();
+    observation
+        .track_runtime(&stored.snapshot, None)
+        .assert_value();
     observation.runtime_failed_with_cause(&run_id, "cleanup is unconfirmed");
     assert!(stored.snapshot.terminal.is_none());
     let controller = Arc::new(PortableRunController {

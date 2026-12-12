@@ -9,6 +9,7 @@ These are rendering fixtures, not execution or reducer-conformance evidence.
 import argparse
 import copy
 import json
+import hashlib
 from pathlib import Path
 
 
@@ -516,6 +517,89 @@ def build_approval(profiles):
     return [{"detail": detail, "pages": pages}]
 
 
+def public_example(example):
+    """Project simulated private records through the v5 fixture contract."""
+    detail = example["detail"]
+    root = detail["runId"]
+    owners = detail.get("parts", [root])
+    head_owner = owners[-1]
+    def position(owner, cursor):
+        if "@" in cursor:
+            owner, cursor = cursor.rsplit("@", 1)
+        digest = hashlib.sha256(b"zeroshot.run-position/v5")
+        for item in [root, owner, cursor]:
+            encoded = item.encode()
+            digest.update(len(encoded).to_bytes(8, "big"))
+            digest.update(encoded)
+        return "r5." + cursor[3:] + "." + digest.hexdigest()
+    def execution(reference):
+        raw = ("zeroshot/native-v2/execution-ref/v1\0" + reference["runId"] + "\0" + reference["node"] +
+               "\0" + str(reference["nodeInstance"]) + "\0" + str(reference["execution"]))
+        return "nv2-" + hashlib.sha256(raw.encode()).hexdigest()
+    def public_reference(reference):
+        reference["execution"] = execution(reference)
+        reference["runId"] = root
+    private = {"parts", "partId", "currentPartId", "partCount", "ledgerRanges", "workspaceRecovery",
+               "partAfterCursor", "partNextCursor", "partHeadCursor", "imports", "omittedCursors", "runCursor"}
+    def clean(value):
+        for key in private: value.pop(key, None)
+    detail["definitionPosition"] = position(head_owner, "v2:0")
+    detail["definitionId"] = "d5-" + hashlib.sha256(json.dumps(
+        [detail.get(key) for key in ["graph", "runtime", "initialInput", "source"]],
+        sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
+    detail["version"] = detail["projectionVersion"] = 2
+    detail["historyRevision"] = 1
+    detail["cursor"] = position(head_owner, detail["cursor"])
+    detail["history"]["initialCursor"] = position(root, "v2:0")
+    detail["history"]["cursor"] = detail["cursor"]
+    clean(detail)
+    pages = example.get("pages", [{"partId":root, "events":example.get("events",[])}])
+    events = []
+    definitions = []
+    previous_references = {}
+    for page in pages:
+        owner = page.get("partId", root)
+        definition = copy.deepcopy(detail)
+        definition["definitionPosition"] = position(owner, "v2:0")
+        definitions.append(definition)
+        execution_refs = {}
+        for record in page.get("events", []):
+            event = record["event"]
+            if event["kind"] == "node_started":
+                ref = event["reference"]
+                execution_refs[str(ref["execution"])] = execution(ref)
+                previous_references[(str(ref["execution"]),ref["node"],str(ref["nodeInstance"]))] = copy.deepcopy(ref)
+        for record in sorted(page.get("events", []) + page.get("imports", []), key=lambda row:int(row["cursor"][3:])):
+            record = copy.deepcopy(record)
+            event = record["event"]
+            kind = event["kind"]
+            if kind == "prior_execution":
+                prior = event["execution"]
+                ref = previous_references.get((str(prior["execution"]),prior["occurrence"]["node"],str(prior["node_instance"])))
+                if ref is None: continue
+                event = {"kind":"execution_restored", "reference":copy.deepcopy(ref), "active":prior["state"] == "Active"}
+                if isinstance(prior["state"],dict) and "Settled" in prior["state"]:
+                    event["outcome"] = prior["state"]["Settled"]["outcome"]
+                record["event"] = event
+            if kind == "vector":
+                vector = event["vector"]
+                if vector["runId"] != owner: continue
+                if vector["kind"] == "continuation": continue
+                vector["runId"] = root
+                if vector["kind"] == "answer":
+                    vector["answeredBy"] = {"kind":"person", "displayName":"Example reviewer"}
+                    vector["answeredAt"] = vector["createdAt"]
+            if "reference" in event: public_reference(event["reference"])
+            if kind == "node_completed": public_reference(event["completion"]["reference"])
+            if kind == "safe_log" and "execution" in event:
+                event["execution"] = execution_refs.get(str(event["execution"]))
+            record["cursor"] = position(owner, record["cursor"])
+            record["definitionPosition"] = position(owner, "v2:0")
+            clean(record)
+            events.append(record)
+    return {"detail":detail, "definitions":definitions, "events":events}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profiles", type=Path)
@@ -525,7 +609,7 @@ def main():
     else:
         existing = json.loads(OUTPUT.read_text())
         profiles = {item["detail"]["source"]["profile"]: item["detail"] for item in existing}
-    examples = build(profiles)
+    examples = [public_example(example) for example in build(profiles)]
     assert len(examples) == 11
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)
     OUTPUT.write_text(json.dumps(examples, ensure_ascii=False, indent=2) + "\n")

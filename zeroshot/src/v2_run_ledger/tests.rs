@@ -23,6 +23,8 @@ use crate::native_v2_contract::{
 
 #[path = "tests/identities.rs"]
 mod identities;
+#[path = "tests/legacy_answers.rs"]
+mod legacy_answers;
 #[path = "tests/primary_restart.rs"]
 mod primary_restart;
 #[path = "tests/recorded_at.rs"]
@@ -34,6 +36,8 @@ fn admitted_run() -> AdmittedRun {
     ))
     .assert_value();
     AdmittedRun {
+        original_input: None,
+        public_run_id: None,
         profile_name: None,
         environment_name: None,
         workspace: None,
@@ -61,6 +65,8 @@ fn create(run: &str, key: &str, digest_byte: char) -> CreateRun {
 
 fn reference(run: &RunId, execution: u64) -> ExecutionRef {
     ExecutionRef {
+        origin_run_id: None,
+        public_run_id: None,
         run_id: run.clone(),
         node: NodeName::new("worker").assert_value(),
         node_instance: NodeInstanceId::new(execution).assert_value(),
@@ -709,6 +715,7 @@ async fn prerequisites_are_replayable_but_never_counted_as_new_work() {
         .assert_value();
     let original = reference(&run, 1);
     let prior = DurableExecution {
+        origin_run_id: None,
         branch: None,
         delivery_state: None,
         dispatch_position: HistoryPosition::new(1).assert_value(),
@@ -778,6 +785,8 @@ async fn sqlite_reopens_legacy_generic_and_absent_source_without_fabricated_prov
             request.admitted.source = source.clone();
             let stored = ledger.create_or_get(request).await.assert_value();
             assert_eq!(stored.stored().snapshot.source, *source);
+            assert_eq!(stored.stored().admitted.public_run_id, None);
+            assert_eq!(stored.stored().snapshot.public_run_id, None);
             ledger
                 .append(
                     &RunId::new(id),
@@ -802,6 +811,8 @@ async fn sqlite_reopens_legacy_generic_and_absent_source_without_fabricated_prov
             .assert_value()
             .assert_value();
         assert_eq!(stored.admitted.source, *source);
+        assert_eq!(stored.admitted.public_run_id, None);
+        assert_eq!(stored.snapshot.public_run_id, None);
         assert_eq!(stored.snapshot.source, *source);
         assert_eq!(stored.snapshot.replay_seed().source, *source);
         assert_eq!(super::RunSummary::from(&stored.snapshot).source, *source);

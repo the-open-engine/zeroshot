@@ -69,6 +69,8 @@ pub(crate) async fn interrupted_delivery_state(
             .await
             .assert_value();
         let reference = ExecutionRef {
+            origin_run_id: None,
+            public_run_id: None,
             run_id: run_id.clone(),
             node: NodeName::new("deliver").assert_value(),
             node_instance: NodeInstanceId::new(1).assert_value(),

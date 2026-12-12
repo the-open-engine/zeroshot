@@ -142,8 +142,9 @@ async fn matching_contract<T: SubscriptionTransport>(
         .assert_value();
     let serialized = serde_json::to_value(&status).assert_value();
     assert_eq!(serialized.get("workspace").is_some(), workspace);
-    assert_eq!(serialized["partId"], run_id.as_str());
-    assert_eq!(serialized["currentPartId"], run_id.as_str());
+    assert_eq!(serialized["runId"], run_id.as_str());
+    assert!(serialized.get("partId").is_none());
+    assert!(serialized.get("currentPartId").is_none());
     let started_at = serialized["status"]["activeExecutions"][0]["startedAt"].clone();
     assert!(started_at.as_u64().is_some());
     let stored = harness
@@ -202,7 +203,13 @@ async fn matching_contract<T: SubscriptionTransport>(
         if let RunSubscriptionEvent::Event(event) = event {
             assert_recorded_at(&event, &harness.ledger).await;
             assert_eq!(event.workspace.is_some(), workspace);
-            assert_eq!(event.part_id, run_id);
+            assert_eq!(event.run_id, run_id);
+            assert!(
+                serde_json::to_value(&event)
+                    .assert_value()
+                    .get("partId")
+                    .is_none()
+            );
             let value = serde_json::to_value(&event).assert_value();
             if value["status"]["activeExecutions"][0]["startedAt"] == started_at {
                 break;
@@ -220,7 +227,13 @@ async fn matching_contract<T: SubscriptionTransport>(
         if let RunSubscriptionEvent::Event(event) = event {
             assert_recorded_at(&event, &harness.ledger).await;
             assert_eq!(event.workspace.is_some(), workspace);
-            assert_eq!(event.part_id, run_id);
+            assert_eq!(event.run_id, run_id);
+            assert!(
+                serde_json::to_value(&event)
+                    .assert_value()
+                    .get("partId")
+                    .is_none()
+            );
             if matches!(event.status, RunStatus::Finished { .. }) {
                 break;
             }
@@ -229,9 +242,19 @@ async fn matching_contract<T: SubscriptionTransport>(
 }
 
 async fn assert_recorded_at(event: &RunWatchEventNotification, ledger: &FakeRunLedger) {
-    let (part_id, cursor) =
-        crate::native_v2_observability::lineage::split_cursor(&event.cursor).assert_value();
-    assert_eq!(part_id, event.part_id);
+    let parts = ledger
+        .list()
+        .await
+        .assert_value()
+        .into_iter()
+        .map(|row| row.run_id)
+        .collect::<Vec<_>>();
+    let (part_id, cursor) = crate::native_v2_observability::lineage::resolve_position(
+        &event.run_id,
+        &parts,
+        &event.cursor,
+    )
+    .assert_value();
     let tail = ledger
         .snapshot_and_tail(&part_id, None)
         .await

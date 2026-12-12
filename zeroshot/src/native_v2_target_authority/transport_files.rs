@@ -102,6 +102,46 @@ impl NativeV2TargetServer {
         }
     }
 
+    async fn bind_publication_run(
+        &self,
+        mount: &TargetFilesMount,
+        request: &FileRequest,
+    ) -> io::Result<()> {
+        if let Some(run) = crate::native_v2_files::publication::request_run(request) {
+            let root = run.clone();
+            let host = mount.host.clone();
+            let bound = tokio::task::spawn_blocking(move || host.public_run_is_bound(&root))
+                .await
+                .map_err(io::Error::other)??;
+            if !bound {
+                let owners = async {
+                    let controller = self.target.controller().await.map_err(io::Error::other)?;
+                    controller
+                        .public_file_owners(run)
+                        .await
+                        .map_err(|_| io::Error::other("run unavailable"))
+                }
+                .await;
+                let root = run.clone();
+                let host = mount.host.clone();
+                tokio::task::spawn_blocking(move || match owners {
+                    Ok(owners) => host.bind_public_run(&root, &owners),
+                    // Publication retention is independent of the run ledger's lifetime.
+                    Err(error) => {
+                        if host.has_public_run(&root)? {
+                            Ok(())
+                        } else {
+                            Err(error)
+                        }
+                    }
+                })
+                .await
+                .map_err(io::Error::other)??;
+            }
+        }
+        Ok(())
+    }
+
     async fn files_body(
         &self,
         stream: &mut TcpStream,
@@ -134,6 +174,7 @@ impl NativeV2TargetServer {
         tokio::time::timeout(Duration::from_secs(30), stream.read_exact(&mut metadata)).await??;
         let request: FileRequest = serde_json::from_slice(&metadata)
             .map_err(|_| io::Error::other("invalid file request"))?;
+        self.bind_publication_run(&mount, &request).await?;
         let payload_len = length - 4 - metadata_len as u64;
         if !matches!(
             request,

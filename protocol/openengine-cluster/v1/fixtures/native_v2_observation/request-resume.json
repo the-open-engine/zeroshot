@@ -1,15 +1,13 @@
 {
-  "connections": {},
   "from": {
     "kind": "answer",
     "output": {
       "feedback": ""
     },
+    "requestId": "request-1",
     "signals": {
       "decision": "approved"
     }
   },
-  "partId": "run-1",
-  "runId": "run-1",
-  "successorPartId": "run-2"
+  "runId": "run-1"
 }

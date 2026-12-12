@@ -1,5 +1,5 @@
 //! Logical vector views keep audit records in their physical ledgers while hiding discarded graph records.
-use std::{sync::Arc};
+use std::{collections::HashSet, sync::Arc};
 use openengine_cluster_protocol::{
     RunId, RunVector, RunVectorsParams, RunVectorsResult, RunVectorParams,
 };
@@ -20,6 +20,19 @@ where
         .map_err(|_| RunLedgerError::InvalidEvent("invalid vector page"))?;
     let mut selected = VectorPage::new(&params);
     let (start, after) = indexed_start(timeline, &params, &read).await?;
+    if let Some(cursor) = &after {
+        for (index, range) in timeline.ranges.iter().enumerate().take(start + 1) {
+            let ledger = read(&range.part_id)?;
+            let through = if index == start {
+                cursor
+            } else {
+                &range.through_cursor
+            };
+            selected
+                .remember_steers(ledger.as_ref(), range, through)
+                .await?;
+        }
+    }
     for (index, range) in timeline.ranges.iter().enumerate().skip(start) {
         let ledger = read(&range.part_id)?;
         let cursor = after
@@ -70,6 +83,7 @@ where
 struct VectorPage {
     limit: usize,
     vectors: Vec<openengine_cluster_protocol::RunVectorSummary>,
+    seen_steers: HashSet<openengine_cluster_protocol::VectorId>,
 }
 
 impl VectorPage {
@@ -77,6 +91,34 @@ impl VectorPage {
         Self {
             limit: params.limit.unwrap_or(50) as usize,
             vectors: Vec::new(),
+            seen_steers: HashSet::new(),
+        }
+    }
+
+    async fn remember_steers(
+        &mut self,
+        ledger: &dyn RunLedger,
+        range: &SurvivingLedgerRange,
+        through: &openengine_cluster_protocol::Cursor,
+    ) -> Result<(), RunLedgerError> {
+        let upper = crate::v2_run_ledger::cursor_sequence(through)?;
+        let mut after = range.after_cursor.clone();
+        loop {
+            let events = ledger.steering_events(&range.part_id, Some(&after)).await?;
+            if events.is_empty() {
+                return Ok(());
+            }
+            for stored in events {
+                if crate::v2_run_ledger::cursor_sequence(&stored.cursor)? > upper {
+                    return Ok(());
+                }
+                if let crate::v2_run_ledger::RunEvent::Vector { vector } = stored.event
+                    && is_steer(&vector)
+                {
+                    self.seen_steers.insert(vector.id);
+                }
+                after = stored.cursor;
+            }
         }
     }
 
@@ -113,7 +155,9 @@ impl VectorPage {
 
     fn push_event(&mut self, part: &RunId, event: crate::v2_run_ledger::RunEvent) -> bool {
         match event {
-            crate::v2_run_ledger::RunEvent::Vector { vector } if &vector.run_id == part => {
+            crate::v2_run_ledger::RunEvent::Vector { vector }
+                if &vector.run_id == part || is_steer(&vector) =>
+            {
                 self.push(vector)
             }
             _ => false,
@@ -122,6 +166,17 @@ impl VectorPage {
 
     /// Observe one further surviving vector before advertising another page.
     fn push(&mut self, vector: RunVector) -> bool {
+        if matches!(
+            vector.content,
+            openengine_cluster_protocol::RunVectorContent::Continuation { .. }
+        ) {
+            return false;
+        }
+        // Standing guidance is carried past a graph cut independently of execution prerequisites.
+        // Its inherited copies keep one action identity and never repeat on a later page.
+        if is_steer(&vector) && !self.seen_steers.insert(vector.id.clone()) {
+            return false;
+        }
         if self.vectors.len() == self.limit {
             return true;
         }
@@ -155,12 +210,24 @@ impl VectorPage {
     }
 }
 
+fn is_steer(vector: &RunVector) -> bool {
+    matches!(
+        vector.content,
+        openengine_cluster_protocol::RunVectorContent::Steer { .. }
+    )
+}
+
 async fn owned(
     ledger: &dyn RunLedger,
     range: &SurvivingLedgerRange,
     vector: &RunVector,
 ) -> Result<bool, RunLedgerError> {
-    if vector.run_id != range.part_id {
+    if (vector.run_id != range.part_id && !is_steer(vector))
+        || matches!(
+            vector.content,
+            openengine_cluster_protocol::RunVectorContent::Continuation { .. }
+        )
+    {
         return Ok(false);
     }
     let cursor = ledger.vector_cursor(&range.part_id, &vector.id).await?;
@@ -192,7 +259,10 @@ where
         )
         .await;
         match vector {
-            Ok(vector) if owned(ledger.as_ref(), range, &vector).await? => return Ok(vector),
+            Ok(mut vector) if owned(ledger.as_ref(), range, &vector).await? => {
+                vector.run_id = range.part_id.clone();
+                return Ok(vector);
+            }
             Ok(_) | Err(RunLedgerError::VectorNotFound) => {}
             Err(error) => return Err(error.into()),
         }
@@ -242,10 +312,9 @@ where
         &stored.snapshot,
         current,
         crate::native_v2_runner::current_timestamp(),
-        true,
     )
     .into_iter()
-    .filter_map(|entry| entry.request_id)
+    .map(|entry| entry.request_id)
     .collect();
     latest_request(timeline, current, &pending, read).await
 }
@@ -298,4 +367,45 @@ where
     }
     open.or(latest)
         .ok_or_else(|| RunLedgerError::VectorNotFound.into())
+}
+
+/// Named receipts outlive a replay cut. Only the current owner's active question can be pending.
+pub(crate) async fn retained_request<E, F>(
+    family: &super::RunLineage,
+    id: &openengine_cluster_protocol::VectorId,
+    now: openengine_cluster_protocol::UnixTimestampMillis,
+    read: F,
+) -> Result<openengine_cluster_protocol::InboxShowResult, E>
+where
+    E: From<RunLedgerError>,
+    F: Fn(&RunId) -> Result<Arc<dyn RunLedger>, E>,
+{
+    use openengine_cluster_protocol::RequestState;
+    let mut retained: Option<openengine_cluster_protocol::InboxShowResult> = None;
+    for owner in family.parts() {
+        let ledger = read(owner)?;
+        match crate::v2_run_ledger::inbox::show_selected(ledger.as_ref(), owner, now, Some(id))
+            .await
+        {
+            Ok(mut detail) => {
+                detail.run_id = family.root().clone();
+                crate::native_v2_files::publication::public_files(
+                    family.root(),
+                    &mut detail.request.artifacts,
+                );
+                if owner != family.current() && detail.state == RequestState::Pending {
+                    detail.state = RequestState::Stopped;
+                }
+                if retained
+                    .as_ref()
+                    .is_none_or(|prior| prior.state != RequestState::Answered)
+                {
+                    retained = Some(detail);
+                }
+            }
+            Err(RunLedgerError::VectorNotFound) => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    retained.ok_or_else(|| RunLedgerError::VectorNotFound.into())
 }

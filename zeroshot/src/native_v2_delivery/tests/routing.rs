@@ -497,6 +497,7 @@ fn settled_execution(
     let (execution, node_instance) = identity;
     let (dispatch_position, settle_position) = positions;
     DurableExecution {
+        origin_run_id: None,
         branch: None,
         delivery_state: None,
         dispatch_position: HistoryPosition::new(dispatch_position).assert_value(),

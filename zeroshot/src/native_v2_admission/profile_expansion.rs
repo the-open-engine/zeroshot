@@ -362,7 +362,7 @@ struct ImportBytes<'a>(&'a mut usize);
 impl std::io::Write for ImportBytes<'_> {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
         *self.0 = self.0.saturating_add(bytes.len());
-        if *self.0 > openengine_cluster_protocol::MAX_REQUEST_RESPONSE_BYTES {
+        if *self.0 > openengine_cluster_protocol::MAX_REQUEST_DECLARATION_BYTES + 1024 {
             return Err(std::io::Error::other("profile import byte limit"));
         }
         Ok(bytes.len())

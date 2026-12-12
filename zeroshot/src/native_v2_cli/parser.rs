@@ -27,6 +27,10 @@ pub struct Cli {
     #[arg(short = 'V', long, exclusive = true)]
     version: bool,
 
+    /// Exact private sidecar contract; obsolete binaries reject this before any command runs.
+    #[arg(long, hide = true, value_parser = ["zeroshot.hosted-runs/v5"])]
+    api_contract: Option<String>,
+
     #[command(subcommand)]
     command: Option<CliCommand>,
 }
@@ -213,8 +217,8 @@ enum UtilityCommand {
 
     /// Read one bounded page of retained run history as JSON, without starting or recovering a controller.
     ///
-    /// Local runs only. By default, reads surviving history across continuation and rewind parts.
-    /// Use --part for one exact ledger. A successful read exits 0, whatever the run's result.
+    /// Local runs only. Reads the surviving history across continuation and rewind.
+    /// A successful read exits 0, whatever the run's result.
     History(RunHistoryArgs),
 
     /// Follow durable status as NDJSON. graphResult appears when the graph ends; following continues until the run finishes, including its postmortem and finalization.
@@ -234,16 +238,16 @@ enum UtilityCommand {
 
     /// Request suspension at the next checkpoint and print status immediately.
     ///
-    /// Its successor continues captured node-instance conversations from that checkpoint.
+    /// Resuming continues captured node-instance conversations from that checkpoint.
     Suspend(RunSelectorArgs),
 
     /// Send direction to agents or publish guidance to authorized graph networks.
     Steer(RunSteerArgs),
 
-    /// Answer a suspended request from a JSON file and start its successor.
+    /// Answer a named request from a JSON file and continue the run.
     ///
     /// The file contains signals and output matching the request's declared shape. At or after
-    /// the deadline, the command starts the timeout successor and exits 1 naming it.
+    /// the deadline, the authority applies expiry and the command exits 1.
     /// The retained workspace is used as it is; earlier nodes and agent sessions do not restart.
     Answer(RunAnswerArgs),
 
@@ -265,14 +269,14 @@ enum UtilityCommand {
     /// to restore the selected checkpoint's files, or the original prepared files with --restart.
     /// Local restoration keeps attached HEAD, branch tips and Git configuration. In-place folders
     /// cannot restore snapshots. An interrupted file restore must finish before another run starts.
-    /// Every part runs setup and startup again. Credentials resolve freshly.
+    /// Each recovery runs setup and startup again. Credentials resolve freshly.
     ///
     /// Named targets must advertise workspace preservation before a failed run's keep request can
     /// be submitted; continuing a suspended run needs no advertisement because it restores nothing.
     /// Unsupported choices fail before mutation. Hosted v2 recovery prints an operation key before
     /// writing; reuse --operation-key with identical arguments after a lost reply. The Python SDK
-    /// requires a caller-retained operation_key. An explicit --part pins a mutation to its observed
-    /// head. Failed canonical requests never fall back to another history or file selection.
+    /// requires a caller-retained operation_key. Failed canonical requests never fall back to
+    /// another history or file selection.
     ///
     /// Checkpoint and suspended continuations restore supported node-instance conversations;
     /// unavailable conversations start new with a system log. Root restart starts new conversations.
@@ -918,8 +922,7 @@ struct TargetRouteArgs {
 
 #[derive(Debug, Args)]
 struct RunSelectorArgs {
-    /// Select the exact run part for inspection, or the expected current part for a control.
-    #[arg(long, value_name = "PART_ID")]
+    #[arg(skip)]
     part: Option<String>,
     /// Public run ID.
     #[arg(value_name = "RUN_ID")]
@@ -951,19 +954,17 @@ struct LocalLaunchArgs {
 struct RunResumeArgs {
     /// Continue all current suspended waits due at scan time, locally or on a direct target.
     /// Print one JSON action per attempt and a summary; exit 1 if any attempt fails.
-    #[arg(long, conflicts_with_all = ["run_id", "part", "api_observed_part", "api_require_operation_key", "operation_key", "runtime_config", "uniform_runtime_config", "from_checkpoint", "restart", "discard_workspace_changes"])]
+    #[arg(long, conflicts_with_all = ["run_id", "api_require_operation_key", "operation_key", "runtime_config", "uniform_runtime_config", "from_checkpoint", "restart", "discard_workspace_changes"])]
     due: bool,
     /// Public run ID, or omit with --due.
     #[arg(value_name = "RUN_ID", required_unless_present = "due")]
     run_id: Option<String>,
-    /// Expected current part for a single-run resume.
-    #[arg(long, value_name = "PART_ID")]
+    #[arg(skip)]
     part: Option<String>,
     /// Use this named target. If omitted, use local state.
     #[arg(long, value_name = "NAME")]
     target: Option<String>,
-    /// Preserve the SDK's observed head unless discovery selects hosted recovery v2.
-    #[arg(long, hide = true, conflicts_with = "part")]
+    #[arg(skip)]
     api_observed_part: Option<String>,
     /// Refuse hosted v2 recovery when the SDK has no caller-retained key.
     #[arg(long, hide = true)]
@@ -1054,8 +1055,7 @@ struct RunSteerArgs {
     subcommand_precedence_over_arg = true
 )]
 struct RunVectorsArgs {
-    /// Select the exact run part for inspection, or the expected current part for a control.
-    #[arg(long, value_name = "PART_ID")]
+    #[arg(skip)]
     part: Option<String>,
     /// Public run ID.
     #[arg(value_name = "RUN_ID")]
@@ -1153,8 +1153,7 @@ struct RunHistoryArgs {
 
 #[derive(Debug, Args)]
 struct AttachArgs {
-    /// Select the exact run part for inspection, or the expected current part for a control.
-    #[arg(long, value_name = "PART_ID")]
+    #[arg(skip)]
     part: Option<String>,
     /// Public run ID.
     #[arg(value_name = "RUN_ID")]
@@ -1178,7 +1177,7 @@ pub use convert::parse_native_v2_args;
 
 #[derive(Debug, Args)]
 struct RunAnswerArgs {
-    /// Select a pending request by its inbox or vector ID. Required on hosted recovery v2.
+    /// Select the question by its request ID. Reuse that ID to retry the same answer safely.
     #[arg(long, value_name = "ID")]
     request_id: Option<String>,
     #[command(flatten)]
@@ -1206,11 +1205,11 @@ enum InboxCommand {
         #[arg(long, value_name = "COUNT", value_parser = clap::value_parser!(u32).range(1..=100))]
         limit: Option<u32>,
     },
-    /// Show this run's own request, shape, deadline, state and successor.
+    /// Show a question's declaration, deadline, state, accepted answer and answerer.
     Show {
         #[command(flatten)]
         run: RunSelectorArgs,
-        /// Read one request when several are open.
+        /// Read a particular question by its stable request ID.
         #[arg(long, value_name = "ID")]
         request_id: Option<String>,
     },

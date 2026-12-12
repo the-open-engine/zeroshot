@@ -41,9 +41,9 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(discovery)
 
     def do_POST(self):
-        assert self.path == "/native-v2/run", self.path
+        assert self.path == "/native-v2/v5/run", self.path
         posts.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
-        self.reply({"runId": RUN_ID, "currentPartId": RUN_ID})
+        self.reply({"runId": RUN_ID})
 
 
 async def main():

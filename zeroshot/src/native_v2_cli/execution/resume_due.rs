@@ -44,24 +44,26 @@ pub(super) async fn execute<B: NativeV2CliBackend, W: Write>(
                 target: target.clone(),
                 controller,
                 run_id: entry.run_id.clone(),
-                part_id: Some(entry.current_part_id.clone()),
+                part_id: None,
             },
             from: None,
             discard_workspace_changes: false,
             forward_github_token,
         };
-        let action = match resume_native(command, context, Some(scan_time)).await {
-            Ok(result) => {
-                resumed += 1;
-                json!({"action":"resumed", "runId":entry.run_id,
-                    "partId":entry.current_part_id, "result":result})
-            }
-            Err(error) => {
-                failed += 1;
-                json!({"action":"failed", "runId":entry.run_id,
-                    "partId":entry.current_part_id, "error":error.diagnostic()})
-            }
-        };
+        let action =
+            match resume_native(command, context, Some((scan_time, entry.at_cursor.clone()))).await
+            {
+                Ok(result) => {
+                    resumed += 1;
+                    json!({"action":"resumed", "runId":entry.run_id,
+                    "result":result})
+                }
+                Err(error) => {
+                    failed += 1;
+                    json!({"action":"failed", "runId":entry.run_id,
+                    "error":error.diagnostic()})
+                }
+            };
         write_json(output, &action)?;
     }
     write_json(

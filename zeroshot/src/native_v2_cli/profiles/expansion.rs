@@ -1,4 +1,6 @@
-use openengine_cluster_protocol::{GraphSpec, RunProfileName, RuntimePlan, MAX_REQUEST_RESPONSE_BYTES};
+use openengine_cluster_protocol::{
+    GraphSpec, RunProfileName, RuntimePlan, MAX_REQUEST_DECLARATION_BYTES,
+};
 use crate::native_v2_admission::profile_expansion::{expand_profile_imports, ProfileExpansionError};
 #[cfg(feature = "ui")]
 use crate::native_v2_admission::profile_expansion::expand_profile_graph;
@@ -37,7 +39,7 @@ fn with_catalog<T>(
             return Ok(None);
         };
         imported_bytes = imported_bytes.saturating_add(raw.get().len());
-        if imported_bytes > MAX_REQUEST_RESPONSE_BYTES {
+        if imported_bytes > MAX_REQUEST_DECLARATION_BYTES + 1024 {
             return Err(ProfileExpansionError::new(
                 "expanded profile imports exceed the request size limit",
             ));

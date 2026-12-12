@@ -17,7 +17,7 @@ fn foreground_follow_prints_graph_result_and_only_settles_on_the_final_result() 
             let event = |cursor: &str, status: serde_json::Value| {
                 DurableItem::Watch(Box::new(
                     serde_json::from_value(serde_json::json!({
-                        "subscriptionId":"watch-1", "partId":"run-local","runId":"run-local", "title":"Task",
+                        "subscriptionId":"watch-1", "runId":"run-local", "title":"Task",
                         "size":"small", "cursor":cursor, "status":status
                     }))
                     .expect("valid watch event"),
@@ -92,6 +92,39 @@ async fn error_log_read_ends_at_its_deadline_or_ctrl_c() {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn error_log_read_waits_for_the_admitted_successors_history_boundary() {
+    let backend = FakeBackend::with_unrecorded_log_history(false);
+    let detach = std::future::pending();
+    tokio::pin!(detach);
+    let failure = RunFailure::read(
+        &backend,
+        None,
+        RunStatusParams::new(RunId::new("run-local")),
+        detach.as_mut(),
+    )
+    .await;
+    assert!(failure.incomplete_memory_notice(true).is_none());
+    assert!(failure.to_string().contains("error 1"));
+    assert!(failure.to_string().contains("error 2"));
+
+    for (detach_after, waited) in [(60, 5), (2, 2)] {
+        let backend = FakeBackend::with_unrecorded_log_history(true);
+        let detach = tokio::time::sleep(Duration::from_secs(detach_after));
+        tokio::pin!(detach);
+        let started = tokio::time::Instant::now();
+        let failure = RunFailure::read(
+            &backend,
+            None,
+            RunStatusParams::new(RunId::new("run-local")),
+            detach.as_mut(),
+        )
+        .await;
+        assert_eq!(started.elapsed(), Duration::from_secs(waited));
+        assert!(failure.incomplete_memory_notice(true).is_some());
+    }
+}
+
 #[test]
 fn foreground_failure_uses_structured_evidence_without_attributing_recorded_errors() {
     let context = serde_json::from_value(serde_json::json!({
@@ -131,7 +164,7 @@ fn foreground_failure_uses_structured_evidence_without_attributing_recorded_erro
 fn foreground_watch_keeps_the_terminal_context_and_ordinary_json_output() {
     let event: crate::native_v2_cli::CliRunWatchEventNotification =
         serde_json::from_value(serde_json::json!({
-            "partId":"run-local","runId": "run-local",
+            "runId": "run-local",
             "title": "Delivery failure",
             "size": "small",
             "subscriptionId": "sub-1",
@@ -172,7 +205,7 @@ fn foreground_watch_keeps_the_terminal_context_and_ordinary_json_output() {
 fn error_log(cursor: &str, level: &str, message: &str) -> RunLogEventNotification {
     serde_json::from_value(serde_json::json!({
         "subscriptionId": "sub-logs",
-        "partId":"run-local","runId": "run-local",
+        "runId": "run-local",
         "cursor": cursor,
         "timestamp": 1_700_000_000_000_u64,
         "record": {

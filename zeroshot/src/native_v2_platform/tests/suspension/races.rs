@@ -238,9 +238,10 @@ async fn accepted_continuation_fences_a_previously_captured_suspended_engine() {
         let stale = public_force.await.assert_error();
         assert_eq!(stale.code, openengine_cluster_protocol::RUN_CONFLICT);
         assert_eq!(
-            stale.details.assert_value()["currentPartId"],
-            successor.run_id.as_str()
+            stale.details.assert_value(),
+            json!({"reason":"run_state_changed"})
         );
+        assert!(!stale.message.contains(successor.current_part_id.as_str()));
         assert_eq!(forced.status, before.status);
         assert_eq!(forced.at_cursor, before.at_cursor);
         let after = harness

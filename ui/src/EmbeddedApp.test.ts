@@ -1,8 +1,9 @@
+import { v5Detail, v5Page, v5Event } from './v5-test-support';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { act, createElement } from 'react';
-import { createViteTestServer, runDetailFixture } from './test-support';
-import { completePage, flushEffects, installBrowser, stubWorker } from './run-history-test-support';
+import { createViteTestServer } from './test-support';
+import { flushEffects, installBrowser, stubWorker } from './run-history-test-support';
 
 for (const capable of [false, true]) {
   test(`embedded file actions ${capable ? 'reach a capable host' : 'keep the old host fallback'}`, async (t) => {
@@ -19,7 +20,7 @@ for (const capable of [false, true]) {
     };
     Object.defineProperty(browser, 'parent', { configurable: true, value: parent });
     const detail: any = {
-      ...runDetailFixture('selected-run'),
+      ...v5Detail('selected-run'),
       phase: 'finished',
       observation: { state: 'complete' },
       terminal: { status: 'succeeded', output: null },
@@ -28,7 +29,10 @@ for (const capable of [false, true]) {
           result: {
             kind: 'managed',
             target: 'selected',
-            address: { scope: { kind: 'run', runId: 'producing-part' }, path: 'report' },
+            address: {
+              scope: { kind: 'run', runId: 'selected-run' },
+              path: 'publications/frozen-capture/final/report',
+            },
           },
         },
       },
@@ -48,15 +52,12 @@ for (const capable of [false, true]) {
       if (url.pathname === '/host/profiles') return Response.json({ profiles: [] });
       if (url.pathname === '/host/runs/selected-run') return Response.json(detail);
       if (url.pathname === '/host/runs/selected-run/history')
-        return Response.json({
-          ...completePage(),
-          events: [
-            { cursor: 'v2:1', event: { kind: 'run_started' } },
-            { cursor: 'v2:2', event: { kind: 'terminal', result: detail.terminal } },
-          ],
-          nextCursor: 'v2:2',
-          headCursor: 'v2:2',
-        });
+        return Response.json(
+          v5Page(detail.runId, [
+            v5Event(1, { kind: 'run_started' }),
+            v5Event(2, { kind: 'terminal', result: detail.terminal }),
+          ])
+        );
       assert.fail(`Unexpected host read: ${url.pathname}`);
     });
     const server = await createViteTestServer(t);
@@ -119,7 +120,7 @@ for (const capable of [false, true]) {
       );
       const message = messages.find((m) => m.type === 'file_action');
       assert.equal(message.documentId, 'run-document');
-      assert.equal(message.selection.file.address.scope.runId, 'producing-part');
+      assert.equal(message.selection.file.address.scope.runId, 'selected-run');
       assert.equal(message.selection.action, 'download');
     } else {
       assert.equal(download, undefined);

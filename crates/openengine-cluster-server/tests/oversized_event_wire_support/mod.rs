@@ -32,6 +32,7 @@ pub async fn assert_oversized_event_does_not_block_unary_responses<F>(
     F: Future<Output = ()>,
 {
     let OversizedEventWire { write, read } = wire;
+    super::ndjson_test_support::initialize(write, read).await;
     write_line(write, &request_line(1, method, params)).await;
     let established = read_value(read).await;
     assert!(established.get("result").is_some(), "{established}");

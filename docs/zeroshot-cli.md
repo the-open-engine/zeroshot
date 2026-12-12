@@ -38,7 +38,7 @@ Commands:
   force-stop         Force a run to stop and write the result as JSON
   suspend            Request suspension at the next checkpoint and print status immediately
   steer              Send direction to agents or publish guidance to authorized graph networks
-  answer             Answer a suspended request from a JSON file and start its successor
+  answer             Answer a named request from a JSON file and continue the run
   inbox              Read pending requests or show the request made by one run. Reads never apply expiry
   vectors            Read one page of the run vector record, or show an entry in full
   resume             Continue or rewind a run, keeping its public ID and current workspace
@@ -1791,9 +1791,6 @@ Arguments:
           Public run ID
 
 Options:
-      --part <PART_ID>
-          Select the exact run part for inspection, or the expected current part for a control
-
       --target <NAME>
           Use this named target. If omitted, use the local controller
 
@@ -1806,7 +1803,7 @@ Options:
 ```text
 Read one bounded page of retained run history as JSON, without starting or recovering a controller.
 
-Local runs only. By default, reads surviving history across continuation and rewind parts. Use --part for one exact ledger. A successful read exits 0, whatever the run's result.
+Local runs only. Reads the surviving history across continuation and rewind. A successful read exits 0, whatever the run's result.
 
 Usage: zeroshot history [OPTIONS] <RUN_ID>
 
@@ -1815,9 +1812,6 @@ Arguments:
           Public run ID
 
 Options:
-      --part <PART_ID>
-          Select the exact run part for inspection, or the expected current part for a control
-
       --target <NAME>
           Use this named target. If omitted, use the local controller
 
@@ -1845,9 +1839,6 @@ Arguments:
 Options:
       --follow
           Keep watching the same run across suspensions and answers
-
-      --part <PART_ID>
-          Select the exact run part for inspection, or the expected current part for a control
 
       --target <NAME>
           Use this named target. If omitted, use the local controller
@@ -1878,9 +1869,6 @@ Arguments:
           Public run ID
 
 Options:
-      --part <PART_ID>
-          Select the exact run part for inspection, or the expected current part for a control
-
       --target <NAME>
           Use this named target. If omitted, use the local controller
 
@@ -1918,9 +1906,6 @@ Arguments:
           Execution reference emitted by the run
 
 Options:
-      --part <PART_ID>
-          Select the exact run part for inspection, or the expected current part for a control
-
       --target <NAME>
           Use this named target. If omitted, use the local controller
 
@@ -1940,9 +1925,6 @@ Arguments:
           Public run ID
 
 Options:
-      --part <PART_ID>
-          Select the exact run part for inspection, or the expected current part for a control
-
       --target <NAME>
           Use this named target. If omitted, use the local controller
 
@@ -1955,7 +1937,7 @@ Options:
 ```text
 Request suspension at the next checkpoint and print status immediately.
 
-Its successor continues captured node-instance conversations from that checkpoint.
+Resuming continues captured node-instance conversations from that checkpoint.
 
 Usage: zeroshot suspend [OPTIONS] <RUN_ID>
 
@@ -1964,9 +1946,6 @@ Arguments:
           Public run ID
 
 Options:
-      --part <PART_ID>
-          Select the exact run part for inspection, or the expected current part for a control
-
       --target <NAME>
           Use this named target. If omitted, use the local controller
 
@@ -1989,9 +1968,6 @@ Arguments:
           Direction, as given. Do not put secrets in a steer
 
 Options:
-      --part <PART_ID>
-          Select the exact run part for inspection, or the expected current part for a control
-
       --target <NAME>
           Use this named target. If omitted, use the local controller
 
@@ -2019,9 +1995,9 @@ Options:
 ### `zeroshot answer`
 
 ```text
-Answer a suspended request from a JSON file and start its successor.
+Answer a named request from a JSON file and continue the run.
 
-The file contains signals and output matching the request's declared shape. At or after the deadline, the command starts the timeout successor and exits 1 naming it. The retained workspace is used as it is; earlier nodes and agent sessions do not restart.
+The file contains signals and output matching the request's declared shape. At or after the deadline, the authority applies expiry and the command exits 1. The retained workspace is used as it is; earlier nodes and agent sessions do not restart.
 
 Usage: zeroshot answer [OPTIONS] --input <FILE> <RUN_ID>
 
@@ -2031,10 +2007,7 @@ Arguments:
 
 Options:
       --request-id <ID>
-          Select a pending request by its inbox or vector ID. Required on hosted recovery v2
-
-      --part <PART_ID>
-          Select the exact run part for inspection, or the expected current part for a control
+          Select the question by its request ID. Reuse that ID to retry the same answer safely
 
       --target <NAME>
           Use this named target. If omitted, use the local controller
@@ -2063,7 +2036,7 @@ Usage: zeroshot inbox <COMMAND>
 
 Commands:
   list  List one JSON page in run ID order. Expired requests remain until continued or stopped
-  show  Show this run's own request, shape, deadline, state and successor
+  show  Show a question's declaration, deadline, state, accepted answer and answerer
   help  Print this message or the help of the given subcommand(s)
 
 Options:
@@ -2095,7 +2068,7 @@ Options:
 #### `zeroshot inbox show`
 
 ```text
-Show this run's own request, shape, deadline, state and successor
+Show a question's declaration, deadline, state, accepted answer and answerer
 
 Usage: zeroshot inbox show [OPTIONS] <RUN_ID>
 
@@ -2104,14 +2077,11 @@ Arguments:
           Public run ID
 
 Options:
-      --part <PART_ID>
-          Select the exact run part for inspection, or the expected current part for a control
-
       --target <NAME>
           Use this named target. If omitted, use the local controller
 
       --request-id <ID>
-          Read one request when several are open
+          Read a particular question by its stable request ID
 
   -h, --help
           Print help
@@ -2126,7 +2096,7 @@ Usage: zeroshot inbox help [COMMAND]
 
 Commands:
   list  List one JSON page in run ID order. Expired requests remain until continued or stopped
-  show  Show this run's own request, shape, deadline, state and successor
+  show  Show a question's declaration, deadline, state, accepted answer and answerer
   help  Print this message or the help of the given subcommand(s)
 ```
 
@@ -2147,9 +2117,6 @@ Arguments:
           Public run ID
 
 Options:
-      --part <PART_ID>
-          Select the exact run part for inspection, or the expected current part for a control
-
       --target <NAME>
           Use this named target. If omitted, use the local controller
 
@@ -2178,9 +2145,6 @@ Arguments:
           Opaque vector ID returned by vectors
 
 Options:
-      --part <PART_ID>
-          Select the exact run part for inspection, or the expected current part for a control
-
       --target <NAME>
           Use this named target. If omitted, use the local controller
 
@@ -2207,9 +2171,9 @@ Continue or rewind a run, keeping its public ID and current workspace.
 
 A failed run selects its newest surviving entry checkpoint by default. The selected node can run again. Use --from-checkpoint for an earlier surviving entry, or --restart to begin at the original graph entry, including after an answer, resume or rewind. A suspended run's ordinary continuation preserves completed work; waits continue once due and requests need an answer. List surviving entries with `zeroshot checkpoints RUN_ID`.
 
-Graph selection keeps the exact current workspace by default. Add --discard-workspace-changes to restore the selected checkpoint's files, or the original prepared files with --restart. Local restoration keeps attached HEAD, branch tips and Git configuration. In-place folders cannot restore snapshots. An interrupted file restore must finish before another run starts. Every part runs setup and startup again. Credentials resolve freshly.
+Graph selection keeps the exact current workspace by default. Add --discard-workspace-changes to restore the selected checkpoint's files, or the original prepared files with --restart. Local restoration keeps attached HEAD, branch tips and Git configuration. In-place folders cannot restore snapshots. An interrupted file restore must finish before another run starts. Each recovery runs setup and startup again. Credentials resolve freshly.
 
-Named targets must advertise workspace preservation before a failed run's keep request can be submitted; continuing a suspended run needs no advertisement because it restores nothing. Unsupported choices fail before mutation. Hosted v2 recovery prints an operation key before writing; reuse --operation-key with identical arguments after a lost reply. The Python SDK requires a caller-retained operation_key. An explicit --part pins a mutation to its observed head. Failed canonical requests never fall back to another history or file selection.
+Named targets must advertise workspace preservation before a failed run's keep request can be submitted; continuing a suspended run needs no advertisement because it restores nothing. Unsupported choices fail before mutation. Hosted v2 recovery prints an operation key before writing; reuse --operation-key with identical arguments after a lost reply. The Python SDK requires a caller-retained operation_key. Failed canonical requests never fall back to another history or file selection.
 
 Checkpoint and suspended continuations restore supported node-instance conversations; unavailable conversations start new with a system log. Root restart starts new conversations. Services and Docker state are not restored. Run usage includes all work across recovery.
 
@@ -2222,9 +2186,6 @@ Arguments:
 Options:
       --due
           Continue all current suspended waits due at scan time, locally or on a direct target. Print one JSON action per attempt and a summary; exit 1 if any attempt fails
-
-      --part <PART_ID>
-          Expected current part for a single-run resume
 
       --target <NAME>
           Use this named target. If omitted, use local state
@@ -2277,9 +2238,6 @@ Arguments:
           Public run ID
 
 Options:
-      --part <PART_ID>
-          Select the exact run part for inspection, or the expected current part for a control
-
       --target <NAME>
           Use this named target. If omitted, use the local controller
 
@@ -2334,9 +2292,6 @@ Arguments:
           Public run ID
 
 Options:
-      --part <PART_ID>
-          Select the exact run part for inspection, or the expected current part for a control
-
       --target <NAME>
           Use this named target. If omitted, use the local controller
 
@@ -2388,7 +2343,7 @@ Commands:
   force-stop         Force a run to stop and write the result as JSON
   suspend            Request suspension at the next checkpoint and print status immediately
   steer              Send direction to agents or publish guidance to authorized graph networks
-  answer             Answer a suspended request from a JSON file and start its successor
+  answer             Answer a named request from a JSON file and continue the run
   inbox              Read pending requests or show the request made by one run. Reads never apply expiry
   vectors            Read one page of the run vector record, or show an entry in full
   resume             Continue or rewind a run, keeping its public ID and current workspace

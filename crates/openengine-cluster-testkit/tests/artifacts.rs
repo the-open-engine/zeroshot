@@ -113,7 +113,49 @@ async fn generated_artifacts_are_complete_and_committed_without_drift() {
         .parent()
         .assert_value()
         .to_path_buf();
-    check_artifacts(&workspace).await.assert_value();
+    check_artifacts(&workspace)
+        .await
+        .unwrap_or_else(|error| panic!("{error}"));
+}
+
+#[tokio::test]
+async fn generated_artifacts_keep_exact_bytes_with_autocrlf_checkout() {
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .assert_value()
+        .as_nanos();
+    let workspace = std::env::temp_dir().join(format!(
+        "openengine-artifact-checkout-{}-{unique}",
+        std::process::id()
+    ));
+    write_artifacts(&workspace).await.assert_value();
+    fs::write(
+        workspace.join(".gitattributes"),
+        include_bytes!("../../../.gitattributes"),
+    )
+    .assert_value();
+    let git = |arguments: &[&str]| {
+        let output = std::process::Command::new("git")
+            .args(["-c", "core.autocrlf=true", "-c", "core.safecrlf=false"])
+            .args(arguments)
+            .current_dir(&workspace)
+            .output()
+            .assert_value();
+        assert!(
+            output.status.success(),
+            "git {arguments:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    git(&["init"]);
+    git(&["add", "."]);
+    for artifact in generate_artifacts().await {
+        fs::remove_file(workspace.join(artifact.relative_path)).assert_value();
+    }
+    git(&["checkout-index", "--all"]);
+    let result = check_artifacts(&workspace).await;
+    fs::remove_dir_all(workspace).assert_value();
+    result.unwrap_or_else(|error| panic!("{error}"));
 }
 
 #[tokio::test]

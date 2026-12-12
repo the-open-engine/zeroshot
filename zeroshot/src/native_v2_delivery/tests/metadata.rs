@@ -40,6 +40,8 @@ async fn gitlab_normalizes_commit_messages_before_pushing_repairs_to_an_existing
             dispatch: Default::default(),
             invocation: NodeInvocation {
                 reference: ExecutionRef {
+                    origin_run_id: None,
+                    public_run_id: None,
                     run_id: RunId::new("gitlab-generated-commits"),
                     node: NodeName::new("deliver").assert_value(),
                     node_instance: native_v2_contract::NodeInstanceId::new(1).assert_value(),

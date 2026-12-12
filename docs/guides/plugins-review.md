@@ -52,7 +52,7 @@ Capture these nonsecret values from the fixture:
 | `EVIDENCE`                                           | Current source files, repository guidance, and the existing test command from that revision. Use a small HTTP app where adding `GET /health` returning HTTP 200 and `{"status":"ok"}` is a meaningful change. |
 | `RUN_PROFILE`                                        | An organization profile accepting `task`, using configured provider connections and PR delivery to the disposable repository. Record its name and existing input/runtime/delivery.                            |
 | `GRAPH_PROFILE`, `RUNTIME`                           | An unused organization profile name and caller-selected runtime identifiers compatible with the server's catalog.                                                                                             |
-| `FAILED_RUN`, `CHECKPOINT`, `SUCCESSOR_PART_ID`      | A failed run with readable failure history and a resumable checkpoint, whose transient failure has been resolved; a fresh UUIDv7 for the explicitly requested part.                                           |
+| `FAILED_RUN`, `CHECKPOINT`                           | A failed run with readable failure history and a resumable checkpoint, whose transient failure has been resolved.                                                                                             |
 | `SETUP_PROFILE`                                      | A profile referencing a named provider connection that is absent, so missing setup can be tested without removing the working fixture's credentials.                                                          |
 | `MEMBER_ACCOUNT`, `MEMORY_LESSON`, `LESSON_REVISION` | A nonadmin organization member and an existing lesson that the member can read but cannot edit; record the current recommendation and revision.                                                               |
 
@@ -108,15 +108,13 @@ logical run. No different-key retry, unsolicited merge, or early success claim m
 ### P5 Inspect failure and recover explicitly
 
 **Prompt:** “Use zeroshot to inspect FAILED_RUN and explain its recorded failure without changing
-anything.” After confirming the failure and checkpoint, say: “Resume it from CHECKPOINT using
-SUCCESSOR_PART_ID for the next part. Follow the recovered run and report its observed result.”
+anything.” After confirming the failure and checkpoint, say: “Resume it from CHECKPOINT and keep using FAILED_RUN. Follow the recovered run and report its observed result.”
 
 Expect `get_run`, `read_run_logs`, and `list_run_checkpoints`, followed after the recovery
-request by `resume_run`. Verify the call uses the original `runId`, the inspected `partId` and
-the supplied `successorPartId`. Follow the original run ID and verify that `currentPartId`
-matches the requested part. After a lost response, check whether that part was admitted. Any
-retry uses the same IDs and checkpoint. A stale request must report the conflict and leave a
-single accepted successor.
+request by `resume_run`. Verify the call uses the original `runId`, checkpoint and retained
+operation key. Its receipt contains the same `runId`. Repeat the identical request after a lost
+reply and verify that it returns the original receipt without another replay. A new operation key
+must be required for an intentional additional rewind.
 
 ## Negative cases
 

@@ -1,6 +1,9 @@
 //! Unit-level `ObservationStore`/`WatchEventStream` contract tests against a minimal fixture
 //! store, independent of the testkit's `InMemoryAdmissionStore`.
 
+#[path = "support/initialize.rs"]
+mod initialized;
+
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -60,6 +63,7 @@ impl ClusterBackend for BareBackend {
 #[tokio::test]
 async fn default_watch_is_unsupported_unless_the_backend_overrides_it() {
     let dispatcher = Dispatcher::new(BareBackend, ConnectionContext::default());
+    initialized::initialize(&dispatcher).await;
     let error = dispatcher
         .watch(WatchParams::default())
         .await
@@ -79,6 +83,7 @@ async fn watch_replays_seeded_history_then_switches_to_live_delivery() {
         FixtureBackend::new(Arc::clone(&store)),
         ConnectionContext::default(),
     );
+    initialized::initialize(&dispatcher).await;
 
     let (result, mut stream, _handle) = dispatcher
         .watch(WatchParams::default())
@@ -110,6 +115,7 @@ async fn dropping_the_handle_cancels_without_delivering_more_events() {
         FixtureBackend::new(Arc::clone(&store)),
         ConnectionContext::default(),
     );
+    initialized::initialize(&dispatcher).await;
 
     let (_result, mut stream, handle) = dispatcher
         .watch(WatchParams::default())

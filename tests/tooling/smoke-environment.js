@@ -25,6 +25,20 @@ async function until(check, label, timeout = 120_000) {
   }
 }
 
+function logCollector() {
+  const logs = new Map();
+  const seen = new Map();
+  const receive = ({ runId, cursor, record }) => {
+    assert.equal(typeof cursor, 'string', 'log events need an opaque run position');
+    const positions = seen.get(runId) || new Set();
+    if (positions.has(cursor)) return;
+    positions.add(cursor);
+    seen.set(runId, positions);
+    logs.set(runId, [...(logs.get(runId) || []), record.message]);
+  };
+  return { logs, receive };
+}
+
 async function connect(origin) {
   await until(
     async () => {
@@ -43,7 +57,7 @@ async function connect(origin) {
   );
   const socket = new WebSocket(new URL('/native-v2/oecp', origin).href.replace(/^http/, 'ws'));
   const pending = new Map();
-  const logs = new Map();
+  const { logs, receive } = logCollector();
   let sequence = 0;
   socket.addEventListener('message', ({ data }) => {
     const message = JSON.parse(data);
@@ -54,8 +68,7 @@ async function connect(origin) {
       if (message.error) waiter.reject(new Error(JSON.stringify(message.error)));
       else waiter.resolve(message.result);
     } else if (message.params?.record) {
-      const { partId, record } = message.params;
-      logs.set(partId, [...(logs.get(partId) || []), record.message]);
+      receive(message.params);
     }
   });
   await new Promise((resolve, reject) => {
@@ -72,7 +85,7 @@ async function connect(origin) {
       pending.set(id, { resolve, reject, timer });
       socket.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }));
     });
-  await rpc('initialize', { protocolVersion: 'openengine.cluster/v4' });
+  await rpc('initialize', { protocolVersion: 'openengine.cluster/v5' });
   return { rpc, logs, close: () => socket.close() };
 }
 
@@ -100,7 +113,7 @@ function submission(revision, environment, root) {
 
 async function submit(origin, request) {
   const started = Date.now();
-  const response = await fetch(new URL('/native-v2/run', origin), {
+  const response = await fetch(new URL('/native-v2/v5/run', origin), {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(request),
@@ -114,7 +127,7 @@ async function submit(origin, request) {
 
 async function observedSubmit(context, request) {
   await submit(context.origin, request);
-  await context.client.rpc('run/logs', { runId: request.runId, partId: request.runId });
+  await context.client.rpc('run/logs', { runId: request.runId });
 }
 
 async function terminal(client, runId) {
@@ -240,36 +253,37 @@ async function resume(context) {
   assert.equal(initial.status.terminalResult.reason, 'fixture_failed', JSON.stringify(initial));
   assert.equal(initial.workspaceRecovery?.recoverable, true, JSON.stringify(initial));
   await expectLog(context.client, request.runId, 'teardown-attempt=1');
-  const successorPartId = uuidV7();
   const resumed = await context.client.rpc('run/resume', {
     runId: request.runId,
-    partId: initial.currentPartId,
-    successorPartId,
+    from: { kind: 'restart' },
     connections: {},
   });
-  assert.equal(resumed.runId, request.runId);
-  assert.equal(resumed.currentPartId, successorPartId);
-  await context.client.rpc('run/logs', { runId: request.runId, partId: successorPartId });
+  assert.deepEqual(resumed, { runId: request.runId });
+  // Restart removes the old tail, so reload the surviving log history.
+  await context.client.rpc('run/logs', { runId: request.runId });
   const successor = await terminal(context.client, request.runId);
-  assert.equal(successor.currentPartId, successorPartId);
   assert.equal(successor.status.terminalResult.reason, 'fixture_failed', JSON.stringify(successor));
-  await expectLog(context.client, successorPartId, 'startup-attempt=2');
-  await expectLog(context.client, successorPartId, 'teardown-attempt=2');
-  for (const runId of [request.runId, successorPartId]) {
-    assert.equal(messages(context.client, runId).match(/setup-per-attempt/g)?.length, 1);
+  await expectLog(context.client, request.runId, 'startup-attempt=2');
+  await expectLog(context.client, request.runId, 'teardown-attempt=2');
+  const log = messages(context.client, request.runId);
+  assert.equal(log.match(/setup-per-attempt/g)?.length, 2);
+  for (const marker of [
+    'startup-attempt=1',
+    'startup-attempt=2',
+    'teardown-attempt=1',
+    'teardown-attempt=2',
+  ]) {
+    assert.equal(log.split(marker).length - 1, 1, marker);
   }
   const { runs } = await context.client.rpc('run/list', {});
-  assert.deepEqual(
-    runs
-      .filter((run) => [request.runId, successorPartId].includes(run.runId))
-      .map((run) => run.currentPartId),
-    [successorPartId]
-  );
-  const page = await fetch(new URL(`/ui/api/runs/${successorPartId}`, context.origin));
+  assert.equal(runs.filter((run) => run.runId === request.runId).length, 1);
+  const page = await fetch(new URL(`/ui/api/runs/${request.runId}`, context.origin));
   assert.equal(page.status, 200);
   const detail = await page.json();
   assert.equal(detail.runId, request.runId);
-  assert.deepEqual(detail.parts, [request.runId, successorPartId]);
+  assert.equal(detail.version, 2);
+  for (const field of ['parts', 'partId', 'currentPartId', 'ledgerRanges'])
+    assert.ok(!(field in detail));
   process.stdout.write('Every attempt ran setup, startup and teardown around restored files\n');
 }
 
@@ -326,4 +340,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { resume };
+module.exports = { resume, logCollector };

@@ -11,18 +11,41 @@ pub(super) struct RuntimeObservation {
 }
 
 struct RuntimeStatus {
+    public: Option<PublicRuntime>,
     last: RunStatusResult,
     metadata: RunMetadata,
     failed: bool,
     context: Option<Box<FailureContext>>,
 }
 
+#[derive(Clone)]
+pub(crate) struct PublicRuntime {
+    pub root: RunId,
+    pub workspace_checkpoints: bool,
+    pub connection_requirements: openengine_cluster_protocol::RunConnectionRequirements,
+}
+
 impl RuntimeObservation {
-    pub(super) fn track(&self, snapshot: &RunSnapshot) -> Result<(), NativeV2ObservationError> {
+    pub(super) fn track(
+        &self,
+        snapshot: &RunSnapshot,
+        admitted: Option<&crate::native_v2_contract::AdmittedRun>,
+    ) -> Result<(), NativeV2ObservationError> {
         let last = status_result(snapshot)?;
         self.entries().insert(
             last.run_id.clone(),
             RuntimeStatus {
+                public: admitted.and_then(|admitted| {
+                    Some(PublicRuntime {
+                        root: admitted.public_run_id.clone()?,
+                        workspace_checkpoints: admitted.runtime.workspace_checkpoints,
+                        connection_requirements: admitted
+                            .connection_requirements()
+                            .into_iter()
+                            .map(|(key, fields)| (key, fields.into_iter().collect()))
+                            .collect(),
+                    })
+                }),
                 last,
                 metadata: run_metadata(snapshot),
                 failed: false,
@@ -88,6 +111,28 @@ impl RuntimeObservation {
             .get(run_id)
             .filter(|runtime| runtime.failed)
             .map(|runtime| runtime.last.clone())
+    }
+
+    pub(super) fn public_failures(&self, root: &RunId) -> Vec<(RunStatusResult, PublicRuntime)> {
+        self.entries()
+            .values()
+            .filter(|runtime| {
+                runtime.failed
+                    && matches!(
+                        &runtime.last.status,
+                        RunStatus::Finished {
+                            terminal_result: TerminalResult::Failed { reason, .. }, ..
+                        } if reason.as_str() == "runtime_failed"
+                    )
+            })
+            .filter_map(|runtime| {
+                let public = runtime
+                    .public
+                    .as_ref()
+                    .filter(|public| &public.root == root)?;
+                Some((runtime.last.clone(), public.clone()))
+            })
+            .collect()
     }
 
     pub(super) fn observe_finished(

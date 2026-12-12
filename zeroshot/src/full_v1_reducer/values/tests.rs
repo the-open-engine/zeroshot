@@ -99,6 +99,7 @@ fn execution(
     state: DurableExecutionState,
 ) -> DurableExecution {
     DurableExecution {
+        origin_run_id: None,
         branch: None,
         delivery_state: None,
         dispatch_position: HistoryPosition::new(dispatch_position).expect("valid position"),

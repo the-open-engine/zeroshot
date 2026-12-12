@@ -6,7 +6,7 @@ use serde_json::Value;
 
 fn wait(id: &str, due: u64) -> CliRunStatusResult {
     serde_json::from_value(json!({
-        "runId":id, "partId":format!("{id}-part"), "currentPartId":format!("{id}-part"),
+        "runId":id,
         "title":"Wait", "size":"medium", "atCursor":"v2:3",
         "status":{"phase":"suspended", "reason":"wait", "node":"timer", "createdAt":1,
             "wait":{"dueAt":due}},
@@ -94,7 +94,7 @@ async fn batch_pins_parts_continues_after_refusals_and_reports_each_result() {
             assert!(line["error"]["message"].is_string());
         }
         assert_eq!(lines[3]["action"], "resumed");
-        assert_eq!(lines[3]["result"]["resumedFromPartId"], "good-part");
+        assert_eq!(lines[3]["result"], json!({"runId":"good"}));
         assert_eq!(lines[4], json!({"attempted":4,"resumed":1,"failed":3}));
         let attempts: Vec<_> = backend
             .calls()
@@ -109,8 +109,8 @@ async fn batch_pins_parts_continues_after_refusals_and_reports_each_result() {
                     assert!(!discard_workspace_changes);
                     assert_eq!(params.from, None);
                     assert_eq!(
-                        params.part_id.as_str(),
-                        format!("{}-part", params.run_id.as_str())
+                        params.if_revision.as_ref().map(|c| c.as_str()),
+                        Some("v2:3")
                     );
                     Some(params.run_id.as_str().to_owned())
                 }

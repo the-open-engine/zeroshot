@@ -34,6 +34,8 @@ pub(crate) enum InitializationError {
     Io(#[from] std::io::Error),
     #[error("invalid initialization JSON: {0}")]
     Json(#[from] serde_json::Error),
+    #[error("historical ledger unavailable")]
+    Ledger(#[from] crate::v2_run_ledger::RunLedgerError),
     #[error(transparent)]
     Memory(#[from] ActiveMemoryError),
 }
@@ -56,6 +58,8 @@ struct Session {
 #[serde(deny_unknown_fields)]
 struct HistoricalRun {
     run_id: RunId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    definition_position: Option<openengine_cluster_protocol::Cursor>,
     title: String,
     graph_hash: String,
     graph_name: String,
@@ -218,8 +222,11 @@ fn initial_files(session: &Session, directory: &Path, excluded: Vec<Value>) -> R
         runs: session
             .runs
             .iter()
-            .map(|run| SelectedRun {
-                run_id: run.run_id.clone(),
+            .map(|run| &run.run_id)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .map(|run_id| SelectedRun {
+                run_id: run_id.clone(),
                 include: false,
                 reason: "unclassified".to_owned(),
             })
@@ -236,11 +243,10 @@ fn initial_files(session: &Session, directory: &Path, excluded: Vec<Value>) -> R
 
 fn selected_runs(session: &Session, directory: &Path) -> Result<Vec<HistoricalRun>> {
     let selection: Selection = files::read(&directory.join("selection.json"))?;
-    let mut pending = session
-        .runs
-        .iter()
-        .map(|run| (run.run_id.as_str(), run))
-        .collect::<BTreeMap<_, _>>();
+    let mut pending = BTreeMap::<&str, Vec<&HistoricalRun>>::new();
+    for run in &session.runs {
+        pending.entry(run.run_id.as_str()).or_default().push(run);
+    }
     let mut selected = Vec::new();
     for entry in selection.runs {
         let run = pending
@@ -250,7 +256,7 @@ fn selected_runs(session: &Session, directory: &Path) -> Result<Vec<HistoricalRu
             return Err(invalid("classify every run with an explicit reason"));
         }
         if entry.include {
-            selected.push(run.clone());
+            selected.extend(run.into_iter().cloned());
         }
     }
     if !pending.is_empty() {

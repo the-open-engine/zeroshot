@@ -280,25 +280,23 @@ the same preflight as the CLI.
 
 The [Python API reference](../reference/python.md) documents the public client surface.
 
-A logical run keeps its `Run.id` through every answer, resume, and checkpoint retry.
-`await run.status()` reports the current part. To inspect an earlier part, use
-`client.get_run(run.id, part_id=part_id)`. Its status reports the selected `part_id` and the
-latest `current_part_id`. Status events, logs, and vector entries identify their originating part.
-`run.watch()` returns at a suspension. Use `run.watch(follow=True)` to follow the run across handoffs. Reconnect with the last cursor from that
-stream. `Run.wait()` and `Client.run()` raise `RunSuspendedError` with the handle and status when
-the current part suspends. `await run.suspend()` returns the status immediately.
-Recovery selects `extensions.hosted_workspace_recovery.kind` before reading a head. Hosted v2
-keeps one run-scoped checkpoint inventory: `await run.checkpoints(after=None, limit=50)`.
-`await run.resume(operation_key="my-continuation")` delegates failure/pause/due-wait selection to the server.
-Use `await run.resume(from_checkpoint="C1", operation_key="my-rewind")` to rewind, or
-`await run.resume(restart=True, operation_key="my-root")` to begin at the original graph entry.
-Hosted v2 SDK recovery requires `operation_key`; omission fails before any recovery write. Generate
-and retain the key before calling `resume`, for example `key = str(uuid.uuid4())`. Reuse that key and
-identical arguments after a lost reply: the receipt is replayed even after further progress or a
-stale explicit pin. A new key deliberately starts another operation. Observing status does not
-silently pin hosted v2 recovery; `part_id=...` is an explicit mutation precondition.
-Local, direct (including named direct targets), and hosted v1 resumes retain the last observed
-head guard. Serial answers also retain it; addressed answers follow their request ID unless pinned.
+Keep the original `Run.id` and handle through answers, resume, failure and replay. Status,
+logs, vectors and checkpoints are addressed by that same run ID. Stream cursors are opaque:
+pass them back unchanged. `run.watch()` returns at a suspension; use `follow=True` to continue
+across handoffs. `Run.wait()` raises `RunSuspendedError` with the original handle at a current suspension.
+
+Read a question with `question = await run.request(request_id=q)` and answer with
+`await run.answer(answer, request_id=question.request.id)`. After acceptance, read the same Q:
+`detail.answer` preserves the accepted JSON and `detail.answered_by.display_name` gives the
+answer-time person or service label. An identical retry returns the original success; a conflicting
+answer fails without changing the winner. Existing answers with no identity evidence show
+“Answerer unknown”. Local callers without a verified identity show “Unidentified local caller”.
+
+`await run.resume(operation_key="my-recovery")` delegates recovery selection to the target.
+Hosted workspace recovery requires a retained operation key for non-answer recovery. Reuse the
+same key and arguments after a lost reply. Select an exact checkpoint with `from_checkpoint="C1"`
+or the original graph entry with `restart=True`. `await run.checkpoints()` lists surviving
+checkpoints. `await run.export_workspace("workspace.tar", from_checkpoint="C1")` exports C1 exactly.
 
 Recovery keeps the exact current workspace. Pass `discard_workspace_changes=True` to restore
 checkpoint files, or original prepared files with `restart=True`. Unsupported keep choices fail
@@ -319,9 +317,7 @@ workspace discard behavior.
 `await client.inbox(after=None, limit=50)` returns an `InboxPage` with requests and `next_after`.
 `question = await run.request()` reads the question, its answer contract, deadline, state,
 and request identity. Keep `question.request.id` when displaying a question to someone.
-Hosted v2 requires `request_id`; serial `run.answer(answer)` is supported by local/direct targets
-and hosted v1. Address the answer by its ID so the hosted v2 gateway resolves handoffs; an optional `part_id`
-explicitly pins the mutation. A resolved question alone does not prove this caller won.
+The request ID is required when answering, including retries after the run has continued.
 
 ```python
 async def approve(run, question):
@@ -335,9 +331,10 @@ async def approve(run, question):
 
 `RunStatus.request` also carries the human request when suspended. Named targets need
 `openengine.request-ask/v1`. Answers follow resume's credential and forwarding rules.
-Invalid, repeated and late answers raise the existing CLI command error with its message. A late
-answer still starts the `timeout` successor. Deadlines default to 7 days and have a 30-day maximum;
-inbox reads never apply them. See [Ask a person](ask-a-person.md).
+An identical retry returns the original success. Conflicting, invalid and late answers raise the
+existing CLI command error with its message. A late answer still takes the authored `timeout` route.
+Deadlines default to 7 days and have a 30-day maximum; inbox reads never apply them.
+See [Ask a person](ask-a-person.md).
 
 ## Standing direction
 

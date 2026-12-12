@@ -101,7 +101,27 @@ pub enum RunVectorContent {
     Answer {
         #[serde(rename = "requestId")]
         request_id: VectorId,
-        answer: crate::RequestAnswer,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        answer: Option<crate::RequestAnswer>,
+        /// Original public JSON is unavailable in this legacy record.
+        #[serde(
+            default,
+            rename = "answerUnavailable",
+            skip_serializing_if = "std::ops::Not::not"
+        )]
+        answer_unavailable: bool,
+        #[serde(
+            default,
+            rename = "answeredBy",
+            skip_serializing_if = "Option::is_none"
+        )]
+        answered_by: Option<crate::AnsweredBy>,
+        #[serde(
+            default,
+            rename = "answeredAt",
+            skip_serializing_if = "Option::is_none"
+        )]
+        answered_at: Option<UnixTimestampMillis>,
     },
     Expiry {
         #[serde(rename = "requestId")]
@@ -114,11 +134,9 @@ pub enum RunVectorContent {
     },
     Continuation {
         /// Exact surviving public history boundary on an accepted rewind. Omitted for append.
-        #[serde(
-            default,
-            rename = "historyThrough",
-            skip_serializing_if = "Option::is_none"
-        )]
+        #[doc(hidden)]
+        #[serde(skip)]
+        #[schemars(skip)]
         history_through: Option<crate::Cursor>,
         /// Present when the operator explicitly rewound to a named checkpoint.
         #[serde(
@@ -127,8 +145,9 @@ pub enum RunVectorContent {
             skip_serializing_if = "Option::is_none"
         )]
         checkpoint_id: Option<super::CheckpointId>,
-        #[serde(rename = "resumedFrom", deserialize_with = "deserialize_record_run_id")]
-        #[schemars(with = "VectorId")]
+        #[doc(hidden)]
+        #[serde(skip, default = "crate::private_run_id")]
+        #[schemars(skip)]
         resumed_from: RunId,
     },
     Wait {
@@ -138,12 +157,41 @@ pub enum RunVectorContent {
     },
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+impl RunVectorContent {
+    /// Public answer events carry the same immutable receipt as named request detail.
+    pub fn validate_receipt(&self) -> Result<(), &'static str> {
+        if let Self::Answer {
+            answer,
+            answer_unavailable,
+            answered_by,
+            answered_at,
+            ..
+        } = self
+        {
+            let Some(actor) = answered_by else {
+                return Err("answer event omitted the accepted answer receipt");
+            };
+            if (answer.is_none() != *answer_unavailable)
+                || (*answer_unavailable && actor.kind != crate::AnswererKind::Unknown)
+            {
+                return Err("answer event omitted the accepted answer receipt");
+            }
+            if actor.kind != crate::AnswererKind::Unknown && answered_at.is_none() {
+                return Err("answer event omitted the acceptance time");
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunVectorsParams {
     pub run_id: RunId,
-    /// Select one physical part of this run. Omission addresses the logical run.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Host-only execution routing; never part of the public run contract.
+    #[doc(hidden)]
+    #[serde(skip)]
+    #[schemars(skip)]
     pub part_id: Option<RunId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after: Option<VectorId>,
@@ -156,16 +204,29 @@ pub struct RunVectorsParams {
     pub limit: Option<u32>,
 }
 impl RunVectorsParams {
+    /// Read the first page of run vectors.
+    pub fn new(run_id: RunId) -> Self {
+        Self {
+            run_id,
+            part_id: None,
+            after: None,
+            limit: None,
+        }
+    }
+
     pub fn validate(&self) -> Result<(), super::NativeV2RunValueError> {
         super::checkpoints::validate_page_limit(self.limit.unwrap_or(50))
     }
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[derive(Clone, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunVectorsResult {
     pub run_id: RunId,
-    /// Part that owns this record.
+    /// Host-only execution routing; never part of the public run contract.
+    #[doc(hidden)]
+    #[serde(skip, default = "crate::private_run_id")]
+    #[schemars(skip)]
     pub part_id: RunId,
     #[schemars(length(max = 100))]
     pub vectors: Vec<RunVectorSummary>,
@@ -173,27 +234,41 @@ pub struct RunVectorsResult {
     pub next_after: Option<VectorId>,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[derive(Clone, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunVectorParams {
     pub run_id: RunId,
-    /// Select one physical part of this run. Omission addresses the logical run.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Host-only execution routing; never part of the public run contract.
+    #[doc(hidden)]
+    #[serde(skip)]
+    #[schemars(skip)]
     pub part_id: Option<RunId>,
     pub id: VectorId,
 }
 
+impl RunVectorParams {
+    /// Read a named vector in a run.
+    pub fn new(run_id: RunId, id: VectorId) -> Self {
+        Self {
+            run_id,
+            part_id: None,
+            id,
+        }
+    }
+}
+
 /// Full vector content. Kept separate from page response bounds.
-#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[derive(Clone, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunVectorResult {
     pub id: VectorId,
     #[serde(deserialize_with = "deserialize_record_run_id")]
     #[schemars(with = "VectorId")]
     pub run_id: RunId,
-    /// Physical part that originally recorded this vector, including inherited entries.
-    #[serde(deserialize_with = "deserialize_record_run_id")]
-    #[schemars(with = "VectorId")]
+    /// Host-only execution routing; never part of the public run contract.
+    #[doc(hidden)]
+    #[serde(skip, default = "crate::private_run_id")]
+    #[schemars(skip)]
     pub part_id: RunId,
     pub created_at: UnixTimestampMillis,
     #[serde(flatten)]
@@ -274,15 +349,17 @@ fn validate_vector(
 }
 
 /// Bounded list projection. Full text, schemas and answers require run/vector.
-#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[derive(Clone, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunVectorSummary {
     pub id: VectorId,
     #[serde(deserialize_with = "deserialize_record_run_id")]
     #[schemars(with = "VectorId")]
     pub run_id: RunId,
-    #[serde(deserialize_with = "deserialize_record_run_id")]
-    #[schemars(with = "VectorId")]
+    /// Host-only execution routing; never part of the public run contract.
+    #[doc(hidden)]
+    #[serde(skip, default = "crate::private_run_id")]
+    #[schemars(skip)]
     pub part_id: RunId,
     pub created_at: UnixTimestampMillis,
     #[serde(flatten)]
@@ -319,8 +396,9 @@ pub enum RunVectorSummaryContent {
             skip_serializing_if = "Option::is_none"
         )]
         checkpoint_id: Option<super::CheckpointId>,
-        #[serde(rename = "resumedFrom", deserialize_with = "deserialize_record_run_id")]
-        #[schemars(with = "VectorId")]
+        #[doc(hidden)]
+        #[serde(skip, default = "crate::private_run_id")]
+        #[schemars(skip)]
         resumed_from: RunId,
     },
     Wait {

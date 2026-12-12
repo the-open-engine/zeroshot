@@ -1,9 +1,5 @@
 use crate::fixture::{Fixture, success};
-use openengine_cluster_protocol::RunId;
 use serde_json::{Value, json};
-use std::sync::Arc;
-use zeroshot_engine::native_v2_observability::NativeV2Observability;
-use zeroshot_engine::v2_run_ledger::sqlite::SqliteRunLedger;
 
 #[test]
 fn script_stderr_survives_input_failure_and_oversized_stdout() {
@@ -751,11 +747,7 @@ fn script_verifier_signals_route_and_persist_without_model_calls() {
             assert_eq!(evidence["execution"]["node"], "probe");
             assert_eq!(evidence["execution"]["execution"], reports[0]["execution"]);
             assert_eq!(evidence["cursor"], reports[0]["cursor"]);
-            let pinned = fixture.json(&["status", id, "--part", id]);
-            let raw = pinned["status"]["terminalResult"]["context"]["verifiers"][0]["cursor"]
-                .as_str()
-                .unwrap();
-            assert_eq!(evidence["cursor"], format!("{id}@{raw}"));
+            assert!(evidence["cursor"].as_str().unwrap().starts_with("r5."));
             let replay = fixture.command(&["watch", id]).output().unwrap();
             assert_eq!(replay.status.code(), Some(1));
             let terminal_event: Value = serde_json::from_slice(
@@ -773,28 +765,14 @@ fn script_verifier_signals_route_and_persist_without_model_calls() {
             assert!(context["primary"].is_null());
             assert!(context["recorded"].as_array().unwrap().is_empty());
         }
-        let ledger = SqliteRunLedger::open_read_only(
-            fixture.root.path(&format!("state/runs/{id}/runs.sqlite3")),
-        )
-        .unwrap();
-        let history = NativeV2Observability::new(Arc::new(ledger)).history();
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        let events = runtime.block_on(async {
-            let mut after = None;
-            let mut events = Vec::new();
-            loop {
-                let page = history.page(&RunId::new(id), after).await.unwrap();
-                events.extend(page.events.into_iter().map(|event| event["event"].clone()));
-                if page.complete {
-                    break;
-                }
-                after = Some(page.next_cursor);
-            }
-            events
-        });
+        let page = fixture.json(&["history", id]);
+        assert!(page["complete"].as_bool().unwrap());
+        let events = page["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|record| record["event"].clone())
+            .collect::<Vec<_>>();
         let completions = events
             .iter()
             .filter(|event| event["kind"] == "node_completed")

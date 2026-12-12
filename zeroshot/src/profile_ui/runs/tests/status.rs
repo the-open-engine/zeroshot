@@ -7,7 +7,7 @@ async fn failed_runtime() -> (Fixture, NativeRunHistory, NativeV2Observability) 
     fixture.start(1).await;
     let snapshot = stored_snapshot(&fixture).await;
     let observations = fixture.observations();
-    observations.track_runtime(&snapshot).assert_value();
+    observations.track_runtime(&snapshot, None).assert_value();
     observations.runtime_failed(&fixture.id);
     let source = NativeRunHistory::target(
         fixture.root.join("runs").join(fixture.id.as_str()),
@@ -164,7 +164,7 @@ async fn caught_up_stream_reports_later_runtime_failure_without_an_extra_event()
         .assert_value()
         .assert_value()
         .snapshot;
-    observations.track_runtime(&snapshot).assert_value();
+    observations.track_runtime(&snapshot, None).assert_value();
     let source = NativeRunHistory::target(
         fixture.root.join("runs").join(fixture.id.as_str()),
         observations.clone(),
@@ -444,6 +444,28 @@ mod local {
         let mut reader = BufReader::new(read);
         let mut line = String::new();
         reader.read_line(&mut line).await.assert_value();
+        let initialization: Value = serde_json::from_str(&line).assert_value();
+        assert_eq!(initialization["method"], "initialize");
+        assert_eq!(
+            initialization["params"]["protocolVersion"],
+            openengine_cluster_protocol::PROTOCOL_VERSION
+        );
+        let initialized = openengine_cluster_protocol::InitializeResult::new(
+            Default::default(),
+            openengine_cluster_protocol::ClusterStatus::empty(),
+        );
+        write
+            .write_all(
+                format!(
+                    "{}\n",
+                    json!({"jsonrpc":"2.0", "id":initialization["id"], "result":initialized})
+                )
+                .as_bytes(),
+            )
+            .await
+            .assert_value();
+        line.clear();
+        reader.read_line(&mut line).await.assert_value();
         let request: Value = serde_json::from_str(&line).assert_value();
         assert_eq!(
             request["method"],
@@ -620,7 +642,10 @@ async fn request_attachments_stay_out_of_run_history_lists_pages_and_sse() {
     .assert_value();
     task.abort();
     assert!(body.contains("event: history"));
-    assert!(body.contains(&format!("id: {}@v2:2\n", fixture.id.as_str())));
+    assert!(body.contains(&format!(
+        "id: {}\n",
+        super::lineage::position(&fixture.id, &fixture.id, 2)
+    )));
     assert!(body.contains("Approve?"));
     assert!(!body.contains("private-request-root"));
     assert!(!body.contains("\"artifacts\""));

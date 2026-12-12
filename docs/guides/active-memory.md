@@ -60,7 +60,7 @@ or carrier failures are reported once per execution; a conversation without tool
 not treated as a failure. These auxiliary errors do not become primary graph failure evidence.
 Foreground `run` and `watch` print the latest five memory error records on stderr when the run
 finishes or fails. `resume` also checks that stream after its receipt, within the existing five-second log-read
-deadline; longer-running successors can be followed with `watch`. Complete diagnostics remain in
+deadline; longer-running continuations can be followed with `watch RUN_ID`. Complete diagnostics remain in
 `zeroshot logs RUN_ID`. Disabling both memory scopes skips store initialization without a warning.
 
 While the postmortem runs, the run stays `running`. `status` and `list` carry the recorded graph

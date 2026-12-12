@@ -132,13 +132,17 @@ impl TargetHttpControlAuthority {
         let access = self
             .access_token(target, &auth, &controller.audience)
             .await?;
-        self.hosted_run_post(
-            (url, &access, params),
-            "hosted inbox show",
-            Some(openengine_cluster_protocol::MAX_REQUEST_RESPONSE_BYTES),
-        )
-        .await
-        .map(Some)
+        let detail: openengine_cluster_protocol::InboxShowResult = self
+            .hosted_run_post(
+                (url, &access, &params),
+                "hosted inbox show",
+                Some(openengine_cluster_protocol::MAX_REQUEST_RESPONSE_BYTES),
+            )
+            .await?;
+        detail
+            .validate_selection(&params)
+            .map_err(TargetAuthorityError::new)?;
+        Ok(Some(detail))
     }
 
     pub(in super::super) async fn hosted_run_vectors(
@@ -168,18 +172,10 @@ impl TargetHttpControlAuthority {
         let (auth, controller) = self
             .descriptors_inner(target, super::super::TargetSessionPurpose::RequestAsk)
             .await?;
-        let mut params = params;
-        if !controller.request_ids && params.include_request_ids {
-            if params
-                .after
-                .as_ref()
-                .is_some_and(|after| after.as_str().contains('/'))
-            {
-                return Err(TargetAuthorityError::new(
-                    "target does not support per-request inbox cursors",
-                ));
-            }
-            params.include_request_ids = false;
+        if !controller.request_ids {
+            return Err(TargetAuthorityError::new(
+                "Upgrade the target: v5 requires named requests",
+            ));
         }
         let url = auth.hosted_runs.inbox_list_url()?;
         let access = self

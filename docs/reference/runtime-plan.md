@@ -324,10 +324,11 @@ declarations, never inferences: they are validated at admission, emitted only in
 retains the provider's own limit; a present value must be a positive integer in the stated range.
 
 `sessionScope` controls provider conversation state. It does not change graph state or bindings.
-Checkpoint continuations and suspended successors restore supported `node_instance` conversations
+Checkpoint continuations and answers to suspended runs restore supported `node_instance` conversations
 from the checkpoint, including their provider files. Restarts and `execution` scopes start fresh.
-Missing, oversized or unrestorable conversations start new with a system log explanation. Successor
-usage begins at zero; Active Memory delivery sets begin fresh even for a continued conversation.
+Missing, oversized or unrestorable conversations start new with a system log explanation. Each
+controller starts its usage counter at zero; the run retains cumulative usage. Active Memory
+delivery sets begin fresh even for a continued conversation.
 
 | `sessionScope`  | Behavior                                                                                                |
 | --------------- | ------------------------------------------------------------------------------------------------------- |
@@ -540,7 +541,7 @@ the profile or its `lane` fields with the newer binary.
 
 Before any agent starts, a local `zeroshot run` or `zeroshot resume` checks that each lane's
 registered executable is on `PATH`. A missing executable fails the command, and a refused
-`resume` starts no successor, with a message such as:
+`resume` does not continue the run, with a message such as:
 
 ```text
 lane claude/anthropic needs the `claude` executable on PATH
@@ -808,11 +809,11 @@ item bodies. Neither limit changes the separate 65,536 logical-visit and loop-en
 ## Human request binding
 
 `{"kind":"request"}` also binds the host-run verifier `builtin.request.ask@1`. It has exactly one
-required string input `text`, a flat scalar-record output (boolean, integer, number, string or enum),
+required string input `text`, a record output whose fields may include nested records, arrays and filepaths,
 authored signals, the fixed `{message: string}` diagnostic, one attempt and no instructions.
 It has no model, lane, credentials or provider session. `--uniform-runtime-config` recognizes it.
 Request nodes require workspace checkpoints and can appear in parallel branches and map items.
 Stack profiles exclude requests. The deadline is `timeoutMs` from request creation, 7 days by default and at
-most 30 days. `answer` validates signals and output and starts a successor; late answers settle
+most 30 days. `answer` validates signals and output and continues the same run; late answers settle
 with the existing `timeout` error. `inbox` reads pending or historical questions from vectors.
 Named targets require `openengine.request-ask/v1`. See [Ask a person](../guides/ask-a-person.md).

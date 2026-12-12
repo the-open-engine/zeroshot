@@ -20,7 +20,7 @@ impl<T: RunHistoryTransport> RunHistoryTransport for Canonical<T> {
     }
 }
 
-async fn samples() -> (Fixture, Value, Value) {
+pub(super) async fn samples() -> (Fixture, Value, Value) {
     let fixture = Fixture::new().await;
     fixture.start(1).await;
     let definition = fixture.service.detail(&fixture.id).await.assert_value();
@@ -73,7 +73,7 @@ async fn incompatible_response(value: &Value, id: &RunId, path: &str) {
 async fn canonical_history_checks_definitions_and_pages_before_forwarding() {
     let (fixture, definition, page) = samples().await;
     for (path, value) in [
-        ("/projectionVersion", json!(2)),
+        ("/projectionVersion", json!(3)),
         (
             "/history/cursor",
             json!(format!("{}@v2:99", fixture.id.as_str())),
@@ -89,7 +89,11 @@ async fn canonical_history_checks_definitions_and_pages_before_forwarding() {
         incompatible_response(&missing, &fixture.id, path).await;
     }
     let mut unordered = page.clone();
-    unordered["events"].as_array_mut().assert_value().reverse();
+    let repeated = unordered["events"][0].clone();
+    unordered["events"]
+        .as_array_mut()
+        .assert_value()
+        .push(repeated);
     let mut incomplete = page.clone();
     incomplete["complete"] = json!(false);
     let mut no_finished = page.clone();
@@ -160,7 +164,6 @@ async fn canonical_history_reports_a_malformed_reconnect_page_as_an_error() {
 /// history; each part's own definition comes from a separate physical route.
 struct Platform {
     timeline: HttpRunHistoryTransport,
-    parts: NativeRunHistory,
     part_reply: Mutex<Option<(StatusCode, Value)>>,
     part_reads: Mutex<Vec<RunId>>,
     /// Held by a test while it changes the history, so that no read sees the change half made.
@@ -177,14 +180,14 @@ impl RunHistoryTransport for Platform {
         request: RunHistoryRequest,
     ) -> Result<RunHistoryResponse, RunHistoryTransportError> {
         let _turn = self.turn.lock().await;
-        let RunHistoryRequest::PartDetail { id } = &request else {
+        let RunHistoryRequest::DefinitionAt { id, .. } = &request else {
             return self.timeline.get(request).await;
         };
         self.part_reads.lock().assert_value().push(id.clone());
         let scripted = self.part_reply.lock().assert_value().clone();
         let (status, body) = match scripted {
             Some(reply) => reply,
-            None => (StatusCode::OK, self.parts.detail(id).await.assert_value()),
+            None => return self.timeline.get(request).await,
         };
         RunHistoryResponse::new(status.as_u16(), serde_json::to_vec(&body).assert_value())
     }
@@ -210,7 +213,6 @@ async fn proxied(fixture: Fixture) -> Proxied {
     timeline.canonical = true;
     let platform = Arc::new(Platform {
         timeline,
-        parts: fixture.service.clone(),
         part_reply: Mutex::new(None),
         part_reads: Mutex::new(Vec::new()),
         turn: tokio::sync::Mutex::new(()),
@@ -263,7 +265,16 @@ async fn a_remote_run_list_passes_through_and_leaves_rows_without_history_unchec
     let unreadable = RunId::new(uuid::Uuid::now_v7().to_string());
     std::fs::create_dir(fixture.root.join("runs").join(unreadable.as_str())).assert_value();
     let remote = proxied(fixture).await;
-    let (status, list) = read(&remote.proxy, "").await;
+    let (status, mut list) = read(&remote.proxy, "").await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    // An empty local directory cannot attest to an original public submission.
+    assert_eq!(list["runs"].as_array().assert_value().len(), 1);
+    assert!(!list.to_string().contains(unreadable.as_str()));
+    // A remote authority can retain an authorized submission after its history expires.
+    list["runs"].as_array_mut().assert_value().push(json!({
+        "runId":unreadable,"historyAvailable":false
+    }));
+    let (status, list) = listed(&list).await;
     assert_eq!(status, StatusCode::OK, "{list}");
     let rows = list["runs"].as_array().assert_value();
     assert_eq!(rows.len(), 2, "{list}");
@@ -279,10 +290,8 @@ async fn a_remote_run_list_passes_through_and_leaves_rows_without_history_unchec
     let readable = row(&remote.fixture.id);
     assert_eq!(readable["historyAvailable"], true);
     assert_eq!(readable["historyRevision"], 1);
-    assert_eq!(
-        readable["ledgerRanges"][0]["partId"],
-        json!(remote.fixture.id)
-    );
+    assert!(readable.get("ledgerRanges").is_none());
+    assert!(!list.to_string().contains("currentPartId"));
     assert!(list["nextCursor"].is_null());
 }
 
@@ -339,11 +348,15 @@ async fn a_remote_run_list_is_refused_past_the_page_size_or_with_an_invalid_row(
     ];
     for (field, value) in [
         ("/historyRevision", json!(0)),
-        ("/currentPartId", json!("not-a-run")),
-        ("/ledgerRanges", json!([])),
+        ("/cursor", json!("not-a-position")),
     ] {
         let mut changed = row.clone();
         *changed.pointer_mut(field).assert_value() = value;
+        invalid.push(json!({"runs":[changed],"nextCursor":null}));
+    }
+    for field in ["currentPartId", "ledgerRanges"] {
+        let mut changed = row.clone();
+        changed[field] = json!("retired-selector");
         invalid.push(json!({"runs":[changed],"nextCursor":null}));
     }
     for list in invalid {
@@ -431,52 +444,76 @@ async fn a_remote_run_refuses_positions_parts_and_ids_it_cannot_serve_without_as
 }
 
 #[tokio::test]
-async fn a_part_view_of_a_remote_run_shows_a_surviving_part_under_the_run_it_belongs_to() {
+async fn a_remote_definition_is_selected_by_logical_position_without_private_aliases() {
     let (fixture, middle, current) = rewound().await;
     let root = fixture.id.clone();
     let remote = proxied(fixture).await;
-    let (status, run) = read(&remote.proxy, &format!("/{}", root.as_str())).await;
+    let (status, run) = read(&remote.proxy, &format!("/{root}", root = root.as_str())).await;
     assert_eq!(status, StatusCode::OK, "{run}");
-    assert_eq!(run["parts"], json!([root, current]));
+    assert_eq!(run["runId"], root.as_str());
     assert_eq!(run["phase"], "finished");
-    assert!(run.get("partView").is_none());
-
-    let part_view = format!("/{}?partId={}", root.as_str(), root.as_str());
-    let (status, part) = read(&remote.proxy, &part_view).await;
-    assert_eq!(status, StatusCode::OK, "{part}");
-    assert_eq!(part["runId"], json!(root));
-    assert_eq!(part["partId"], json!(root));
-    assert_eq!(part["currentPartId"], json!(current));
-    assert_eq!(part["parts"], run["parts"]);
-    assert_eq!(part["partView"], true);
-    // Everything else is the part's own definition: it stopped suspended at its own head.
-    let own = remote.fixture.service.detail(&root).await.assert_value();
-    assert_eq!(part["phase"], "suspended");
-    for field in ["phase", "cursor", "history", "suspension"] {
-        assert_eq!(part[field], own[field], "{field}");
+    for key in [
+        "parts",
+        "partId",
+        "currentPartId",
+        "partView",
+        "ledgerRanges",
+    ] {
+        assert!(run.get(key).is_none(), "{key}");
     }
-
-    // The middle part was discarded by the rewind, and a malformed id names no part at all.
-    for absent in [middle.as_str(), "not-a-run"] {
-        let path = format!("/{}?partId={absent}", root.as_str());
-        let (status, problem) = read(&remote.proxy, &path).await;
-        assert_eq!(status, StatusCode::NOT_FOUND, "{path}: {problem}");
-        assert_eq!(problem["code"], "run_not_found", "{path}");
+    let position =
+        crate::native_v2_observability::lineage::run_position(&root, &root, &initial_cursor());
+    let (status, original) = read(
+        &remote.proxy,
+        &format!(
+            "/{root}?at={position}",
+            position = position.as_str(),
+            root = root.as_str()
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{original}");
+    assert_eq!(original["runId"], root.as_str());
+    assert_eq!(original["definitionPosition"], position.as_str());
+    for id in [&root, &middle, &current] {
+        let (status, _) = read(
+            &remote.proxy,
+            &format!(
+                "/{root}?partId={id}",
+                id = id.as_str(),
+                root = root.as_str()
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    for id in [&middle, &current] {
+        let (status, _) = read(&remote.proxy, &format!("/{id}", id = id.as_str())).await;
+        assert!(!status.is_success(), "private alias {id:?}");
     }
     assert_eq!(*remote.platform.part_reads.lock().assert_value(), [root]);
 }
 
 #[tokio::test]
-async fn a_part_view_is_refused_when_the_part_definition_is_unavailable_or_of_another_run() {
+async fn a_remote_definition_refuses_unavailable_and_foreign_position_results() {
     let (fixture, _, current) = rewound().await;
     let root = fixture.id.clone();
     let remote = proxied(fixture).await;
-    let part_view = format!("/{}?partId={}", root.as_str(), root.as_str());
-    let pending = json!({"code":"history_pending","message":"Preparing history."});
-    let other = remote.fixture.service.detail(&current).await.assert_value();
+    let position =
+        crate::native_v2_observability::lineage::run_position(&root, &root, &initial_cursor());
+    let path = format!(
+        "/{root}?at={position}",
+        position = position.as_str(),
+        root = root.as_str()
+    );
+    let (_, mut other, _) = samples().await;
+    other["runId"] = json!(current);
     for (reply, status, code) in [
         (
-            (StatusCode::SERVICE_UNAVAILABLE, pending),
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                json!({"code":"history_pending","message":"Preparing history."}),
+            ),
             StatusCode::SERVICE_UNAVAILABLE,
             "history_pending",
         ),
@@ -487,7 +524,7 @@ async fn a_part_view_is_refused_when_the_part_definition_is_unavailable_or_of_an
         ),
     ] {
         *remote.platform.part_reply.lock().assert_value() = Some(reply);
-        let (received, problem) = read(&remote.proxy, &part_view).await;
+        let (received, problem) = read(&remote.proxy, &path).await;
         assert_eq!(received, status, "{problem}");
         assert_eq!(problem["code"], code);
     }

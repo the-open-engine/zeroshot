@@ -120,7 +120,7 @@ struct ScriptedTransport {
 impl HttpRunHistoryTransport {
     fn new(origin: &str) -> Self {
         Self {
-            canonical: false,
+            canonical: true,
             origin: Url::parse(&format!("{origin}/")).assert_value(),
             client: reqwest::Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
@@ -135,7 +135,7 @@ impl HttpRunHistoryTransport {
                 "native-v2/run-history".to_owned(),
                 after.as_ref().map(RunId::as_str),
             ),
-            RunHistoryRequest::Detail { id } | RunHistoryRequest::PartDetail { id } => {
+            RunHistoryRequest::Detail { id } | RunHistoryRequest::DefinitionAt { id, .. } => {
                 (format!("native-v2/run-history/{}", id.as_str()), None)
             }
             RunHistoryRequest::TimelinePage { id, after } => (
@@ -155,6 +155,9 @@ impl HttpRunHistoryTransport {
             path
         };
         let mut url = self.origin.join(&path).assert_value();
+        if let RunHistoryRequest::DefinitionAt { position, .. } = request {
+            url.query_pairs_mut().append_pair("at", position.as_str());
+        }
         if let Some(after) = after {
             url.query_pairs_mut().append_pair("after", after);
         }
@@ -187,6 +190,9 @@ impl RunHistoryTransport for HttpRunHistoryTransport {
 
 #[async_trait::async_trait]
 impl RunHistoryTransport for FixedTransport {
+    async fn canonical(&self) -> Result<bool, RunHistoryTransportError> {
+        Ok(true)
+    }
     async fn get(
         &self,
         request: RunHistoryRequest,
@@ -199,7 +205,7 @@ impl RunHistoryTransport for FixedTransport {
                     .map(|after| format!("?after={}", after.as_str()))
                     .unwrap_or_default()
             ),
-            RunHistoryRequest::Detail { id } | RunHistoryRequest::PartDetail { id } => {
+            RunHistoryRequest::Detail { id } | RunHistoryRequest::DefinitionAt { id, .. } => {
                 format!("detail:{}", id.as_str())
             }
             RunHistoryRequest::TimelinePage { id, after } => format!(
@@ -327,8 +333,8 @@ async fn assert_remote_run_pages(
     .json()
     .await
     .assert_value();
-    assert_eq!(detail["version"], 1);
-    assert_eq!(detail["projectionVersion"], 1);
+    assert_eq!(detail["version"], 2);
+    assert_eq!(detail["projectionVersion"], 2);
     assert_eq!(
         detail["initialInput"]["request"],
         "Write a migration report"
@@ -337,7 +343,7 @@ async fn assert_remote_run_pages(
     let first: Value = ui_get(
         client,
         local,
-        &format!("/ui/api/runs/{}/history?after=v2%3A0", fixture.id.as_str()),
+        &format!("/ui/api/runs/{}/history", fixture.id.as_str()),
     )
     .send()
     .await
@@ -366,7 +372,15 @@ async fn assert_remote_run_pages(
     .json()
     .await
     .assert_value();
-    assert_eq!(second["events"][0]["cursor"], "v2:257");
+    assert_eq!(
+        second["events"][0]["cursor"],
+        crate::native_v2_observability::lineage::run_position(
+            &fixture.id,
+            &fixture.id,
+            &Cursor::new("v2:257")
+        )
+        .as_str()
+    );
     assert_eq!(second["events"].as_array().assert_value().len(), 14);
     assert_eq!(second["complete"], true);
     second["nextCursor"].as_str().assert_value().to_owned()
@@ -460,147 +474,61 @@ async fn remote_history_refuses_oversized_bodies_and_invalid_shared_definitions(
         ]),
         routes: Arc::new(Mutex::new(Vec::new())),
     };
-    let source = NativeRunHistory::transported(Arc::new(oversized));
+    let local = local_server_with_runs(NativeRunHistory::transported(Arc::new(oversized))).await;
+    let response = ui_get(&reqwest::Client::new(), &local, "/ui/api/runs")
+        .send()
+        .await
+        .assert_value();
     assert_eq!(
-        source.list(None).await.err().assert_value().code,
+        response.json::<Value>().await.assert_value()["code"],
         "history_unavailable"
     );
-
-    let fixture = Fixture::new().await;
-    let definition = fixture.service.detail(&fixture.id).await.assert_value();
-    let mut wrong_identity = definition.clone();
-    wrong_identity["runId"] = json!(uuid::Uuid::now_v7().to_string());
-    let mut wrong_version = definition.clone();
-    wrong_version["projectionVersion"] = json!(2);
-    let mut noncanonical_cursor = definition;
-    noncanonical_cursor["cursor"] = json!("v2:00");
-    for invalid in [wrong_identity, wrong_version, noncanonical_cursor] {
-        let source = fixed_remote(&invalid);
+    let (fixture, definition, _) = canonical::samples().await;
+    for (key, value) in [
+        ("runId", json!(uuid::Uuid::now_v7().to_string())),
+        ("projectionVersion", json!(3)),
+        ("cursor", json!("v2:00")),
+    ] {
+        let mut invalid = definition.clone();
+        invalid[key] = value;
+        let local = local_server_with_runs(fixed_remote(&invalid)).await;
+        let response = ui_get(
+            &reqwest::Client::new(),
+            &local,
+            &format!("/ui/api/runs/{}", fixture.id.as_str()),
+        )
+        .send()
+        .await
+        .assert_value();
         assert_eq!(
-            source.detail(&fixture.id).await.err().assert_value().code,
+            response.json::<Value>().await.assert_value()["code"],
             "history_incompatible"
         );
     }
 }
 
 #[tokio::test]
-async fn remote_page_validation_rejects_gaps_and_false_completion() {
-    let fixture = Fixture::new().await;
-    fixture.start(1).await;
-    let value = fixture.service.page(&fixture.id, None).await.assert_value();
-    let mut page: HistoryPage = serde_json::from_value(value).assert_value();
-    page.events[1]["cursor"] = json!("v2:3");
-    for invalid in [page.clone(), {
-        page.events[1]["cursor"] = json!("v2:2");
-        page.next_cursor = page.head_cursor.clone();
-        page.complete = false;
-        page
-    }] {
-        let source = fixed_remote(&invalid);
+async fn remote_page_validation_rejects_duplicate_positions_and_false_completion() {
+    let (fixture, _, page) = canonical::samples().await;
+    let mut duplicate = page.clone();
+    duplicate["events"][1]["cursor"] = duplicate["events"][0]["cursor"].clone();
+    let mut incomplete = page;
+    incomplete["complete"] = json!(false);
+    for invalid in [duplicate, incomplete] {
+        let local = local_server_with_runs(fixed_remote(&invalid)).await;
+        let response = ui_get(
+            &reqwest::Client::new(),
+            &local,
+            &format!("/ui/api/runs/{}/history", fixture.id.as_str()),
+        )
+        .send()
+        .await
+        .assert_value();
         assert_eq!(
-            source
-                .page(&fixture.id, Some(initial_cursor()))
-                .await
-                .err()
-                .assert_value()
-                .code,
+            response.json::<Value>().await.assert_value()["code"],
             "history_incompatible"
         );
     }
-}
-
-fn scripted_page(after: u64, event: Option<u64>, terminal: bool) -> HistoryPage {
-    let next = event.unwrap_or(after);
-    serde_json::from_value(json!({
-        "events": event.map(|cursor| vec![json!({"cursor":format!("v2:{cursor}")})])
-            .unwrap_or_default(),
-        "nextCursor": format!("v2:{next}"),
-        "headCursor": format!("v2:{next}"),
-        "complete": true,
-        "finished": terminal,
-        "observation": {"state": if terminal { "complete" } else { "collecting" }}
-    }))
-    .assert_value()
-}
-
-#[tokio::test(start_paused = true)]
-async fn remote_live_polling_backs_off_caps_resets_and_remains_demand_driven() {
-    let first = scripted_page(0, None, false);
-    let idle_at_zero = first.clone();
-    let material_at_one = scripted_page(0, Some(1), false);
-    let idle_at_one = scripted_page(1, None, false);
-    let terminal_at_two = scripted_page(1, Some(2), true);
-    let pages = [
-        first,
-        idle_at_zero.clone(),
-        idle_at_zero.clone(),
-        idle_at_zero.clone(),
-        idle_at_zero,
-        material_at_one,
-        idle_at_one,
-        terminal_at_two,
-    ];
-    let calls = Arc::new(Mutex::new(Vec::new()));
-    let transport = ScriptedTransport {
-        bodies: Arc::new(Mutex::new(
-            pages
-                .into_iter()
-                .map(|page| serde_json::to_vec(&page).assert_value())
-                .collect(),
-        )),
-        calls: calls.clone(),
-    };
-    let source = NativeRunHistory::transported(Arc::new(transport));
-    let id = RunId::new(uuid::Uuid::now_v7().to_string());
-    let stream = source.subscribe(id, None).await.assert_value();
-    futures_util::pin_mut!(stream);
-    assert_eq!(
-        stream
-            .next()
-            .await
-            .assert_value()
-            .assert_value()
-            .next_cursor
-            .as_str(),
-        "v2:0"
-    );
-
-    tokio::time::advance(Duration::from_secs(30)).await;
-    assert_eq!(calls.lock().assert_value().len(), 1);
-    let following_started = tokio::time::Instant::now();
-    assert_eq!(
-        stream
-            .next()
-            .await
-            .assert_value()
-            .assert_value()
-            .next_cursor
-            .as_str(),
-        "v2:1"
-    );
-    assert_eq!(
-        stream
-            .next()
-            .await
-            .assert_value()
-            .assert_value()
-            .next_cursor
-            .as_str(),
-        "v2:2"
-    );
-    assert!(stream.next().await.is_none());
-
-    let observed = calls
-        .lock()
-        .assert_value()
-        .iter()
-        .skip(1)
-        .map(|call| call.duration_since(following_started))
-        .collect::<Vec<_>>();
-    assert_eq!(
-        observed,
-        [500, 1_500, 3_500, 7_500, 11_500, 12_000, 13_000].map(Duration::from_millis)
-    );
 }
 
 #[test]
@@ -821,54 +749,6 @@ fn remote_problem_and_transport_failures_remain_bounded_and_typed() {
 }
 
 #[tokio::test]
-async fn pending_and_forbidden_problems_reach_history_and_initial_sse_reads_unchanged() {
-    let id = uuid::Uuid::now_v7().to_string();
-    for (status, code, route_reads) in [
-        (
-            StatusCode::SERVICE_UNAVAILABLE,
-            "history_pending",
-            vec![format!("detail:{id}"), "list".to_owned()],
-        ),
-        (
-            StatusCode::FORBIDDEN,
-            "forbidden",
-            vec![format!("detail:{id}")],
-        ),
-    ] {
-        let routes = Arc::new(Mutex::new(Vec::new()));
-        let problem =
-            openengine_cluster_protocol::TargetHttpProblem::new(code, "Archive response.", None)
-                .assert_value();
-        let transport = FixedTransport {
-            status: status.as_u16(),
-            body: Arc::new(serde_json::to_vec(&problem).assert_value()),
-            routes: routes.clone(),
-        };
-        let local =
-            local_server_with_runs(NativeRunHistory::transported(Arc::new(transport))).await;
-        for suffix in ["history?after=v2%3A0", "events?after=v2%3A0"] {
-            let response = ui_get(
-                &reqwest::Client::new(),
-                &local,
-                &format!("/ui/api/runs/{id}/{suffix}"),
-            )
-            .send()
-            .await
-            .assert_value();
-            assert_eq!(response.status(), status);
-            assert_eq!(
-                response.json::<Value>().await.assert_value(),
-                json!(problem)
-            );
-            assert_eq!(
-                std::mem::take(&mut *routes.lock().assert_value()),
-                route_reads
-            );
-        }
-    }
-}
-
-#[tokio::test]
 async fn launch_names_survive_live_to_archive_and_ignore_local_profiles() {
     use openengine_cluster_protocol::RunLaunchName;
     for profile in [None, Some("original-profile")] {
@@ -930,7 +810,7 @@ async fn launch_names_survive_live_to_archive_and_ignore_local_profiles() {
                 .assert_value();
             let completed: Value = client
                 .get(format!(
-                    "{}/native-v2/run-history/{}",
+                    "{}/ui/api/runs/{}",
                     target.origin,
                     named_id.as_str()
                 ))
@@ -953,39 +833,17 @@ async fn launch_names_survive_live_to_archive_and_ignore_local_profiles() {
                     crate::native_v2_observability::history::legacy_v1_definition::RunDefinition,
                 >(completed.clone()).is_err());
             }
-            for headers in [
-                vec![],
-                vec!["wrong-kind"],
-                vec![
-                    openengine_cluster_protocol::RUN_LAUNCH_NAMES_KIND,
-                    openengine_cluster_protocol::RUN_LAUNCH_NAMES_KIND,
-                ],
-            ] {
-                let mut request = client.get(format!(
+            // Retired physical routes refuse every header spelling before reading a record.
+            let obsolete = client
+                .get(format!(
                     "{}/native-v2/run-history/{}",
                     target.origin,
                     named_id.as_str()
-                ));
-                for value in headers {
-                    request =
-                        request.header(openengine_cluster_protocol::RUN_LAUNCH_NAMES_HEADER, value);
-                }
-                let legacy: Value = request
-                    .send()
-                    .await
-                    .assert_value()
-                    .error_for_status()
-                    .assert_value()
-                    .json()
-                    .await
-                    .assert_value();
-                assert!(legacy.get("profileName").is_none());
-                assert!(legacy.get("environmentName").is_none());
-                serde_json::from_value::<
-                    crate::native_v2_observability::history::legacy_v1_definition::RunDefinition,
-                >(legacy)
+                ))
+                .send()
+                .await
                 .assert_value();
-            }
+            assert_eq!(obsolete.status(), StatusCode::UPGRADE_REQUIRED);
             drop(live);
             drop(target);
             let archive = local_server_with_runs(fixed_remote(&completed)).await;

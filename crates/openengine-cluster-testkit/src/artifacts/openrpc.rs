@@ -131,7 +131,7 @@ fn native_v2_method(name: &str) -> Option<Value> {
             mode["$ref"] = json!("schema.json#/$defs/SteeringMode");
             json!({"paramStructure":"by-name", "params":[
                 {"name":"runId","required":true,"schema":property_schema(&schema,"runId")},
-                {"name":"partId","required":false,"schema":property_schema(&schema,"partId")},
+
                 {"name":"text","required":true,"schema":{"$ref":"schema.json#/$defs/NodeInstructions"}},
                 {"name":"mode","required":false,"schema":mode},
                 {"name":"node","required":false,"schema":{
@@ -164,13 +164,12 @@ fn native_v2_recovery_method(name: &str) -> Option<Value> {
     match name {
         RUN_CHECKPOINTS_METHOD => run_checkpoints_method(),
         openengine_cluster_protocol::RUN_RESUME_REQUIREMENTS_METHOD => {
-            let schema = serde_json::to_value(schema_for!(openengine_cluster_protocol::RunResumeRequirementsParams)).assert_value();
             json!({
             "summary":"Resolve runtime replacement connection declarations without starting a successor",
             "paramStructure":"by-name",
             "params":[
                 {"name":"runId","required":true,"schema":{"type":"string"}},
-                {"name":"partId","required":false,"schema":property_schema(&schema, "partId")},
+
                 {"name":"runtime","required":true,"schema":{"$ref":"schema.json#/$defs/RunResumeRequirementsParams/properties/runtime"}}
             ],
             "result":{"name":"runResumeRequirementsResult","schema":{"$ref":"schema.json#/$defs/RunResumeRequirementsResult"}}
@@ -471,7 +470,7 @@ fn run_checkpoints_method() -> Value {
         "paramStructure": "by-name",
         "params": [
             {"name": "runId", "required": true, "schema": property_schema(&schema, "runId")},
-            {"name": "partId", "required": false, "schema": property_schema(&schema, "partId")},
+
             {"name": "after", "required": false, "schema": property_schema(&schema, "after")},
             {"name": "limit", "required": false, "schema": property_schema(&schema, "limit")}
         ],
@@ -487,11 +486,12 @@ fn run_resume_method() -> Value {
         .assert_value_with("run resume parameter JSON Schema serialization must succeed");
     json!({
         "summary": "Admit a successor from a retained workspace or entry checkpoint",
-        "description": "RunId identifies the original submission. PartId must identify its current part. A successful resume \
-            keeps runId and returns the new currentPartId. A checkpoint keeps the exact graph history through its \
+        "description": "RunId identifies the original submission. A successful resume \
+            returns the same runId. A checkpoint keeps the exact graph history through its \
             saved cursor, removes the superseded suffix and reruns the selected node or atomic concurrent group. \
             Restart begins at the original graph entry, including after an answer or previous recovery. Omission \
-            continues a suspension or restarts a failed run. Recovery keeps the current workspace; \
+            continues a suspension or selects the newest eligible surviving entry checkpoint of a failed run. \
+            A failed run without an eligible checkpoint requires explicit restart. Recovery keeps the current workspace; \
             discardWorkspaceChanges explicitly restores checkpoint files or the original prepared root. Send that \
             field only with workspace_preservation (openengine.workspace-preservation/v1). Graph, input, source and delivery metadata remain fixed. Optional runtime replaces the saved \
             runtime after ordinary admission and requires resume_runtime (openengine.resume-runtime/v1). \
@@ -502,8 +502,7 @@ fn run_resume_method() -> Value {
         "paramStructure": "by-name",
         "params": [
             {"name": "runId", "required": true, "schema": property_schema(&schema, "runId")},
-            {"name": "partId", "required": true, "schema": property_schema(&schema, "partId")},
-            {"name": "successorPartId", "required": true, "schema": property_schema(&schema, "successorPartId")},
+            {"name": "ifRevision", "required": false, "schema": property_schema(&schema, "ifRevision")},
             {"name": "runtime", "required": false, "schema": {"$ref":"schema.json#/$defs/RunResumeParams/properties/runtime"}},
             {"name": "from", "required": false, "schema": property_schema(&schema, "from")},
             {"name": "answerVectorId", "required": false, "schema": {"$ref":"schema.json#/$defs/RunResumeParams/properties/answerVectorId"}},
@@ -530,7 +529,7 @@ fn run_id_method<P: schemars::JsonSchema>(result_name: &str, result_type: &str) 
         "params": [{
             "name": "runId", "required": true,
             "schema": property_schema(&schema, "runId")
-        }, { "name": "partId", "required": false, "schema": property_schema(&schema, "partId") }],
+        }],
         "result": {
             "name": result_name,
             "schema": { "$ref": format!("schema.json#/$defs/{result_type}") }
@@ -545,7 +544,6 @@ fn run_watch_method() -> Value {
         "paramStructure": "by-name",
         "params": [
             { "name": "runId", "required": true, "schema": property_schema(&schema, "runId") },
-            { "name": "partId", "required": false, "schema": property_schema(&schema, "partId") },
             { "name": "fromCursor", "required": false, "schema": property_schema(&schema, "fromCursor") }
         ],
         "result": {
@@ -562,7 +560,6 @@ fn run_logs_method() -> Value {
         "paramStructure": "by-name",
         "params": [
             { "name": "runId", "required": true, "schema": property_schema(&schema, "runId") },
-            { "name": "partId", "required": false, "schema": property_schema(&schema, "partId") },
             { "name": "fromCursor", "required": false, "schema": property_schema(&schema, "fromCursor") },
             { "name": "execution", "required": false, "schema": property_schema(&schema, "execution") }
         ],
@@ -580,7 +577,6 @@ fn run_attach_method() -> Value {
         "paramStructure": "by-name",
         "params": [
             { "name": "runId", "required": true, "schema": property_schema(&schema, "runId") },
-            { "name": "partId", "required": false, "schema": property_schema(&schema, "partId") },
             { "name": "execution", "required": true, "schema": property_schema(&schema, "execution") }
         ],
         "result": {
@@ -596,7 +592,7 @@ fn run_vectors_method() -> Value {
     json!({"summary":"Read an ordered page of the durable vector record", "paramStructure":"by-name",
         "params":[
             {"name":"runId","required":true,"schema":property_schema(&schema,"runId")},
-            {"name":"partId","required":false,"schema":property_schema(&schema,"partId")},
+
             {"name":"after","required":false,"schema":{"$ref":"schema.json#/$defs/RunVectorsParams/properties/after"}},
             {"name":"limit","required":false,"schema":property_schema(&schema,"limit")}],
         "result":{"name":"runVectorsResult","schema":{"$ref":"schema.json#/$defs/RunVectorsResult"}}})
@@ -608,7 +604,7 @@ fn run_vector_method() -> Value {
     json!({"summary":"Read one vector entry in full", "paramStructure":"by-name",
         "params":[
             {"name":"runId","required":true,"schema":property_schema(&schema,"runId")},
-            {"name":"partId","required":false,"schema":property_schema(&schema,"partId")},
+
             {"name":"id","required":true,"schema":{"$ref":"schema.json#/$defs/VectorId"}}],
         "result":{"name":"runVectorResult","schema":{"$ref":"schema.json#/$defs/RunVectorResult"}}})
 }
@@ -616,10 +612,10 @@ fn run_vector_method() -> Value {
 fn inbox_list_method() -> Value {
     let schema = serde_json::to_value(schema_for!(openengine_cluster_protocol::InboxListParams))
         .assert_value();
-    let params = ["includeRequestIds", "after", "limit"].map(
+    let params = ["after", "limit"].map(
         |name| json!({"name": name, "required": false, "schema": property_schema(&schema, name)}),
     );
-    json!({"summary":"List pending requests. Set includeRequestIds to include each waiting branch in running and suspended runs. Without it, the result contains one request per unambiguously suspended run.", "paramStructure":"by-name",
+    json!({"summary":"List open requests, each with its stable request ID, ordered by run and request.", "paramStructure":"by-name",
         "params":params,
         "result":{"name":"inboxListResult","schema":{"$ref":"schema.json#/$defs/InboxListResult"}}})
 }

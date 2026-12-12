@@ -9,7 +9,7 @@ use super::*;
 /// shutdown taking close to that grace period (rather than resolving promptly) is the symptom.
 #[tokio::test]
 async fn cancelling_an_idle_subscription_releases_its_task_promptly() {
-    let (_store, mut harness) = empty_watch_harness(8);
+    let (_store, mut harness) = empty_watch_harness(8).await;
 
     let subscription_id = open_watch(&mut harness, 1).await;
 

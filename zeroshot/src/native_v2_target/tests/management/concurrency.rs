@@ -139,12 +139,12 @@ async fn delayed_submission_receipt_cannot_restore_removed_resume_permissions() 
         .await;
         let (mut stream, _) = listener.accept().await.assert_value();
         let submission = read_http_request(&mut stream).await;
-        assert_eq!(submission.path, "/native-v2/run");
+        assert_eq!(submission.path, "/native-v2/v5/run");
         server_started.notify_one();
         server_release.notified().await;
         write_http_response(
             &mut stream,
-            &serde_json::json!({"runId": server_run, "currentPartId": server_run}).to_string(),
+            &serde_json::json!({"runId": server_run}).to_string(),
         )
         .await;
     });

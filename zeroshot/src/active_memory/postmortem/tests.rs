@@ -77,6 +77,7 @@ struct Driver {
     maintenance_action: StdMutex<Option<&'static str>>,
     maintenance_omit: StdMutex<Option<String>>,
     maintenance_inputs: StdMutex<Vec<Value>>,
+    references: StdMutex<Vec<crate::native_v2_contract::ExecutionRef>>,
     concurrent_store: StdMutex<Option<Arc<Mutex<ActiveMemoryStore>>>>,
 }
 
@@ -128,6 +129,10 @@ impl NodeDriver for Driver {
             None => None,
         };
         check_dispatch(&invocation);
+        self.references
+            .lock()
+            .assert_value()
+            .push(invocation.node.reference.clone());
         if self.fail_without_answer.load(Ordering::SeqCst) {
             return Err(NodeRunnerError::DriverDetail(
                 "provider stderr: model not available".into(),
@@ -213,7 +218,13 @@ fn check_dispatch(invocation: &DriverInvocation) {
     assert!(name.starts_with("active_memory_"));
     assert_eq!(
         labels["ZEROSHOT_RUN_ID"],
-        invocation.node.reference.run_id.as_str()
+        invocation
+            .node
+            .reference
+            .public_run_id
+            .as_ref()
+            .unwrap_or(&invocation.node.reference.run_id)
+            .as_str()
     );
     assert_eq!(labels["ZEROSHOT_NODE_NAME"], name);
     assert_eq!(labels["ZEROSHOT_NODE_KIND"], "verifier");
@@ -409,6 +420,33 @@ async fn fixture_with_limit(
     manifest_known: bool,
     max_concurrency: u64,
 ) -> Fixture {
+    fixture_with_options(
+        settings,
+        seeds,
+        manifest_known,
+        FixtureOptions {
+            max_concurrency,
+            public_root: None,
+        },
+    )
+    .await
+}
+
+struct FixtureOptions {
+    max_concurrency: u64,
+    public_root: Option<RunId>,
+}
+
+async fn fixture_with_options(
+    settings: ActiveMemoryConfig,
+    seeds: Vec<LessonDraft>,
+    manifest_known: bool,
+    options: FixtureOptions,
+) -> Fixture {
+    let FixtureOptions {
+        max_concurrency,
+        public_root,
+    } = options;
     let directory =
         tempfile::tempdir_in(std::env::temp_dir().canonicalize().assert_value()).assert_value();
     let workspace = directory.path().join("workspace");
@@ -430,7 +468,8 @@ async fn fixture_with_limit(
         "runtime":{"harness":"codex","provider":"openai","size":"small","activeMemory":settings,"maxConcurrency":max_concurrency,
             "nodes":{"worker":{"kind":"agent","model":"opaque-test-model","connections":{},"sessionScope":"node_instance"}}}
     })).assert_value();
-    let admitted = NativeV2Admission.admit(submission).await.assert_value();
+    let mut admitted = NativeV2Admission.admit(submission).await.assert_value();
+    admitted.public_run_id = public_root;
     let run_id = RunId::new("active-memory-run");
     let ledger = Arc::new(FakeRunLedger::new());
     ledger

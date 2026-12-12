@@ -428,7 +428,7 @@ impl<'a> ProposalContext<'a> {
         let references = tools
             .iter()
             .filter_map(|tool| tool["seq"].as_u64())
-            .map(|seq| format!("hook:{seq}"))
+            .map(|seq| super::evidence::public_reference(&self.request, &format!("hook:{seq}")))
             .filter(|reference| self.evidence.references.contains(reference))
             .collect::<BTreeSet<_>>();
         input["evidence"]["current_run_references"] = json!(references);
@@ -635,7 +635,9 @@ impl<'a> ProposalContext<'a> {
             title: candidate.title,
             recommendation: candidate.recommendation,
             evidence: LessonEvidence {
-                run_id: self.request.run_id.as_str().to_owned(),
+                run_id: super::evidence::public_run(&self.request)
+                    .as_str()
+                    .to_owned(),
                 node_id: candidate.node_id,
                 references: candidate.references,
                 costly_recurring_reason: candidate.costly_recurring_reason,
@@ -821,7 +823,9 @@ impl<'a> ProposalContext<'a> {
             *keyword_groups = decision.keyword_groups;
         }
         draft.evidence = LessonEvidence {
-            run_id: self.request.run_id.as_str().to_owned(),
+            run_id: super::evidence::public_run(&self.request)
+                .as_str()
+                .to_owned(),
             node_id: role.name().to_owned(),
             references: decision.references,
             costly_recurring_reason: decision.reason,

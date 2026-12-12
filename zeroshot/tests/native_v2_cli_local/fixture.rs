@@ -315,10 +315,8 @@ impl LocalFixture {
         interrupt_after_observation(child, expected).await
     }
 
-    pub(super) async fn assert_version_log(&self, run_id: &str) {
-        let logs = self
-            .output(&["logs", run_id, "--part", run_id], "finish")
-            .await;
+    pub(super) async fn assert_version_logs(&self, run_id: &str, count: usize) {
+        let logs = self.output(&["logs", run_id], "finish").await;
         assert_success(&logs, "finished run version logs");
         let records = json_lines(&logs.stdout);
         let expected = concat!("Zeroshot version: ", env!("CARGO_PKG_VERSION"));
@@ -333,9 +331,13 @@ impl LocalFixture {
         assert_eq!(
             records
                 .iter()
-                .filter(|log| log.assert_key("record").assert_key("message") == expected)
+                .filter(|log| log
+                    .get("record")
+                    .and_then(|record| record.get("message"))
+                    .and_then(Value::as_str)
+                    == Some(expected))
                 .count(),
-            1
+            count
         );
     }
 
@@ -454,11 +456,17 @@ impl LocalFixture {
     }
 
     pub(super) fn ready_pid(&self, run_id: &str) -> u32 {
-        let bytes = fs::read(self.run_storage(run_id).join("controller.ready.json"))
-            .assert_value_with("controller ready file");
+        let bytes = fs::read(
+            self.run_storage(&self.execution(run_id))
+                .join("controller.ready.json"),
+        )
+        .assert_value_with("controller ready file");
         let ready: Value =
             serde_json::from_slice(&bytes).assert_value_with("controller ready JSON");
-        assert_eq!(ready.assert_key("runId"), run_id);
+        assert_eq!(
+            ready.assert_key("runId").as_str().assert_value(),
+            self.execution(run_id)
+        );
         let pid = ready
             .assert_key("pid")
             .as_u64()
@@ -967,3 +975,16 @@ mod conversations;
 
 #[path = "live_conversations.rs"]
 mod live_conversations;
+
+mod private_identity {
+    include!("../support/run_identity.rs");
+}
+
+impl LocalFixture {
+    pub(super) fn execution(&self, run: &str) -> String {
+        private_identity::current(&self.state, run)
+    }
+    pub(super) fn private_snapshot(&self, run: &str) -> Value {
+        private_identity::snapshot(&self.state, run)
+    }
+}

@@ -21,8 +21,8 @@ Use portable ASCII names; absolute paths, traversal, Windows reserved names, cas
 links and special files are rejected. Permissions and executable bits are not transferred.
 
 `file list --run RUN_ID` lists host-managed publications. `file download PATH OUTPUT --run RUN_ID`
-reads one. After a resume, pass the producing part ID from the receipt’s `address.scope.runId`
-to `--run`. Clients cannot write or remove run publications. The host separately owns staged inputs,
+reads one. Each reference’s `address.scope.runId` remains the original run ID after a resume;
+its publication path selects the immutable capture. Clients cannot write or remove run publications. The host separately owns staged inputs,
 private pins, request publications and final publications. References to files in a live local
 workspace are not managed publications and do not appear in this tree.
 
@@ -61,14 +61,15 @@ basenames need no renaming. To select an existing target file or folder, use:
 ```
 
 For a declared filepath answer, put the same value in its field inside the answer JSON's `output`
-and pass that file to `zeroshot answer RUN_ID --input FILE`. Required and optional fields keep their
-ordinary schema rules. Files and folders use the same mechanism with no extension or MIME filtering.
+and pass that file to `zeroshot answer RUN_ID --request-id REQUEST_ID --input FILE`. Required and
+optional fields keep their ordinary schema rules. Files and folders use the same mechanism with
+no extension or MIME filtering.
 
 Admission freezes the accepted bytes. Retrying a submission key keeps them even if originals change.
 The graph receives usable run-owned paths under `ZEROSHOT_INPUTS`, also available to startup hooks.
 These paths remain outside the working folder, including in-place runs, and stay out of Git staging.
 Checkpoints restore changes to input copies; checkpoint-free restarts rebuild accepted originals.
-A winning answer belongs to its successor and stays available through failure and restart.
+A winning answer's frozen files stay available to the run through failure and restart.
 
 Accepted inputs remain while the run can recover, including after local checkpoint discard. Success
 or final recovery disposal releases the run's copies while preserving original local files, library

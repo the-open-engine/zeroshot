@@ -19,6 +19,9 @@ cannot recover change history. PRs run quick checks. A non-draft PR also waits f
 finish reviewing its current head.
 Merge groups and manual dispatch run the selected full lanes. The [required job](workflows/ci.yml)
 checks each lane's outcome. Run the [native tests](../CONTRIBUTING.md#validation) locally.
+The Hosted Runs matrix runs the shared v5 contract and portable CLI recovery suites on all
+three native OSes, plus local Unix integration. Build its Restic sidecar through the repository's
+pinned builder before testing; do not let missing checkpoint tools turn conformance into a skip.
 
 ## Release
 

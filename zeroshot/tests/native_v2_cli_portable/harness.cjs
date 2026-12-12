@@ -35,6 +35,21 @@ if (process.argv.includes('--version')) {
   let prompt = "";
   process.stdin.on('data', (chunk) => { inputBytes += chunk.length; prompt += chunk; });
   process.stdin.on('end', () => {
+    if (mode === 'postmortem-env') {
+      const node = process.env.ZEROSHOT_NODE_NAME;
+      fs.appendFileSync('environment.ndjson', JSON.stringify({
+        node, runId: process.env.ZEROSHOT_RUN_ID, execution: process.env.ZEROSHOT_EXECUTION_REF
+      }) + '\n');
+      emit({ type: 'thread.started', thread_id: 'fixture-' + node });
+      emit({ type: 'item.completed', item: { type: 'agent_message', text: JSON.stringify({
+        response: node === 'worker' ? null : {
+          output: node.endsWith('_maintenance') ? { decisions: [] } : { lessons: [] },
+          signals: {}, diagnostic: null
+        }
+      }) } });
+      emit({ type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } });
+      return;
+    }
     if (process.env.REVIEW_RECEIPTS) {
       fs.appendFileSync(process.env.REVIEW_RECEIPTS, 'review\n');
       emit({ type: 'thread.started', thread_id: 'review-session' });

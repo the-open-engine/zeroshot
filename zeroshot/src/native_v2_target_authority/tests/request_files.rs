@@ -20,17 +20,18 @@ fn stage(
     };
     let mut data = Vec::new();
     crate::native_v2_files::pack(path, &mut data).unwrap();
+    let access = FileAccess {
+        target: &files.target,
+        identity: &files.identity,
+    };
     files
         .host
-        .stage_upload(
-            &FileAccess {
-                target: &files.target,
-                identity: &files.identity,
-            },
-            &pin,
-            &mut std::io::Cursor::new(data),
-        )
+        .stage_upload(&access, &pin, &mut std::io::Cursor::new(data))
         .unwrap();
+    assert!(
+        files.host.read_pin(&access, &pin, &mut Vec::new()).is_ok(),
+        "control: staged upload must be readable before submission"
+    );
     (
         json!({"kind":"staged","runId":pin.run_id,"operation":pin.operation}),
         pin,
@@ -38,13 +39,24 @@ fn stage(
 }
 fn params(source: &RunId, output: Value) -> RunResumeParams {
     RunResumeParams {
+        if_revision: None,
+        public_answer: None,
+        answer_actor: None,
         discard_workspace_changes: None,
         run_id: source.clone(),
         part_id: source.clone(),
         successor_run_id: other_run_id(),
         runtime: None,
         from: Some(openengine_cluster_protocol::RunResumeFrom::Answer {
-            request_id: None,
+            request_id: Some(
+                openengine_cluster_protocol::VectorId::new(format!(
+                    "question-{}",
+                    source.as_str()[source.as_str().len() - 2..]
+                        .parse::<u8>()
+                        .unwrap()
+                ))
+                .assert_value(),
+            ),
             signals: serde_json::from_value(json!({"decision":"approved"})).unwrap(),
             output,
         }),
@@ -340,7 +352,7 @@ async fn hosted_file_answer_refusals_winner_replay_and_expiry_keep_one_owner() {
             target: &files.target,
             identity: &files.identity,
         };
-        assert!(files.host.pin_exists(&access, &pin).is_err());
+        assert!(files.host.read_pin(&access, &pin, &mut Vec::new()).is_err());
         let foreign = json!({"kind":"target","selection":{"address":{"scope":{"kind":"user"},"path":"not-authorized"},"member":""}});
         let mut unauthorized = params(&source, json!({"data":foreign}));
         unauthorized.successor_run_id = RunId::new("018f5e78-7f95-7c22-8d98-3f15af20d901");
@@ -350,7 +362,11 @@ async fn hosted_file_answer_refusals_winner_replay_and_expiry_keep_one_owner() {
         let answer = params(&source, json!({"data":upload}));
         let mut expiry = answer.clone();
         expiry.successor_run_id = RunId::new("018f5e78-7f95-7c22-8d98-3f15af20d902");
-        expiry.from = Some(openengine_cluster_protocol::RunResumeFrom::Expiry { request_id: None });
+        expiry.from = Some(openengine_cluster_protocol::RunResumeFrom::Expiry {
+            request_id: Some(
+                openengine_cluster_protocol::VectorId::new("question-1").assert_value(),
+            ),
+        });
         if expired {
             clock.store(
                 openengine_cluster_protocol::MAX_SAFE_GENERATION,
@@ -358,14 +374,14 @@ async fn hosted_file_answer_refusals_winner_replay_and_expiry_keep_one_owner() {
             );
         }
         let _results = tokio::join!(client.run_resume(answer.clone()), client.run_resume(expiry));
-        assert!(
-            client.run_resume(answer).await.is_err(),
-            "lost response replay must not create a second successor"
+        let retry = client.run_resume(answer).await;
+        assert_eq!(
+            retry.is_ok(),
+            !expired,
+            "an accepted answer replays its receipt: {retry:?}"
         );
-        assert_eq!(ledger.list().await.unwrap().len(), 2);
-        assert_eq!(allocator.claims.lock().unwrap().len(), 1);
         assert!(
-            files.host.pin_exists(&access, &pin).is_err(),
+            files.host.read_pin(&access, &pin, &mut Vec::new()).is_err(),
             "temporary upload reclaimed after winning or losing"
         );
         let (late, late_pin) = stage(&files, &original, "late");
@@ -376,9 +392,14 @@ async fn hosted_file_answer_refusals_winner_replay_and_expiry_keep_one_owner() {
                 .is_err()
         );
         assert!(
-            files.host.pin_exists(&access, &late_pin).is_err(),
+            files
+                .host
+                .read_pin(&access, &late_pin, &mut Vec::new())
+                .is_err(),
             "late upload must not leak"
         );
+        assert_eq!(ledger.list().await.unwrap().len(), 2);
+        assert_eq!(allocator.claims.lock().unwrap().len(), 1);
         std::fs::remove_file(&original).unwrap();
         let roots = files.materialize_file_inputs(&source, true).unwrap();
         assert_eq!(roots.len(), usize::from(!expired));
@@ -405,7 +426,7 @@ async fn hosted_file_answer_refusals_winner_replay_and_expiry_keep_one_owner() {
             let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
             loop {
                 let status = client
-                    .run_status(RunStatusParams::new(successor.clone()))
+                    .run_status(RunStatusParams::new(source.clone()))
                     .await
                     .unwrap();
                 if matches!(
@@ -417,7 +438,7 @@ async fn hosted_file_answer_refusals_winner_replay_and_expiry_keep_one_owner() {
                 assert!(tokio::time::Instant::now() < deadline);
                 tokio::task::yield_now().await;
             }
-            let mut restart = params(&successor, Value::Null);
+            let mut restart = params(&source, Value::Null);
             restart.successor_run_id = RunId::new("018f5e78-7f95-7c22-8d98-3f15af20d903");
             restart.from = Some(openengine_cluster_protocol::RunResumeFrom::Restart {});
             client.run_resume(restart).await.unwrap();

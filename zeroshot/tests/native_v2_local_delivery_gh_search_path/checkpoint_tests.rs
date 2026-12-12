@@ -134,8 +134,8 @@ async fn checkpoint_resume_checks_the_restored_certificate_once_before_agents_st
     let resumed = output(&fixture, &arguments, &path).await;
     assert!(resumed.status.success(), "{resumed:?}");
     let successor = receipt_part_id(&resumed);
-    assert_ne!(successor, run_id);
-    let watched = output(&fixture, &["watch", &run_id, "--part", &successor], &path).await;
+    assert_eq!(successor, run_id);
+    let watched = output(&fixture, &["watch", &run_id], &path).await;
     assert!(
         !watched.status.success(),
         "fake delivery unexpectedly succeeded"
@@ -362,7 +362,7 @@ fn receipt_part_id(result: &Output) -> String {
         .assert_value();
     let receipt: Value = serde_json::from_slice(first).assert_value();
     receipt
-        .assert_key("currentPartId")
+        .assert_key("runId")
         .as_str()
         .assert_value()
         .to_owned()

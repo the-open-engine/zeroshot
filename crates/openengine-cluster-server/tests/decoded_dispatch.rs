@@ -1,3 +1,5 @@
+#[path = "support/initialize.rs"]
+mod initialized;
 use async_trait::async_trait;
 use openengine_cluster_protocol::{
     ClusterStatus, GetParams, GetResult, InitializeParams, InitializeResult, RequestId,
@@ -38,6 +40,7 @@ impl ClusterBackend for EmptyBackend {
 #[tokio::test]
 async fn decoded_routing_accepts_rust_values_and_matches_envelope_dispatch_byte_for_byte() {
     let dispatcher = Dispatcher::new(EmptyBackend, ConnectionContext::default());
+    initialized::initialize(&dispatcher).await;
 
     let decoded_response = dispatcher
         .dispatch_decoded(RequestId::Integer(1), "get", Value::Object(Map::new()))
@@ -56,6 +59,7 @@ async fn decoded_routing_accepts_rust_values_and_matches_envelope_dispatch_byte_
 #[tokio::test]
 async fn decoded_unknown_method_precedes_parameter_shape_validation() {
     let dispatcher = Dispatcher::new(EmptyBackend, ConnectionContext::default());
+    initialized::initialize(&dispatcher).await;
 
     let response = dispatcher
         .dispatch_decoded(
@@ -157,6 +161,7 @@ const ENVELOPE_ERROR_CASES: &[(&str, &str, &str)] = &[
 #[tokio::test]
 async fn envelope_errors_retain_exact_frames_and_observable_validation_order() {
     let dispatcher = Dispatcher::new(EmptyBackend, ConnectionContext::default());
+    initialized::initialize(&dispatcher).await;
 
     for &(name, request, expected) in ENVELOPE_ERROR_CASES {
         assert_eq!(dispatcher.dispatch(request).await, expected, "{name}");

@@ -12,7 +12,7 @@ use crate::native_v2_observability::history::{
 pub enum RunHistoryRequest {
     List { after: Option<RunId> },
     Detail { id: RunId },
-    PartDetail { id: RunId },
+    DefinitionAt { id: RunId, position: Cursor },
     Page { id: RunId, after: Cursor },
     TimelinePage { id: RunId, after: Option<Cursor> },
 }
@@ -41,7 +41,7 @@ impl RunHistoryRequest {
     pub const fn maximum_response_bytes(&self) -> usize {
         match self {
             Self::List { .. } => RUN_HISTORY_LIST_MAX_BYTES,
-            Self::Detail { .. } | Self::PartDetail { .. } => RUN_HISTORY_DEFINITION_MAX_BYTES,
+            Self::Detail { .. } | Self::DefinitionAt { .. } => RUN_HISTORY_DEFINITION_MAX_BYTES,
             Self::Page { .. } | Self::TimelinePage { .. } => RUN_HISTORY_PAGE_MAX_BYTES,
         }
     }

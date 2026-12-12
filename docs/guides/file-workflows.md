@@ -57,11 +57,11 @@ zeroshot inbox show RUN_ID
 ```
 
 The run suspends at the request. The authorized inbox response's `request.artifacts.draft`
-contains a managed reference. Use its `address.path` and producing `address.scope.runId` to
+contains a managed reference. Use its `address.path` and original `address.scope.runId` to
 retrieve the draft:
 
 ```bash
-zeroshot file download PUBLICATION_PATH ./draft-download --run PRODUCING_PART_ID
+zeroshot file download PUBLICATION_PATH ./draft-download --run RUN_ID
 zeroshot file stage ./edits.txt
 ```
 
@@ -77,15 +77,16 @@ Put the new staged receipt in `answer.json`:
 ```
 
 ```bash
-zeroshot answer RUN_ID --input answer.json
+zeroshot answer RUN_ID --request-id REQUEST_ID --input answer.json
 zeroshot watch RUN_ID
 zeroshot status RUN_ID
-zeroshot file list --run FINAL_PRODUCING_PART_ID
-zeroshot file download FINAL_PUBLICATION_PATH ./final-download --run FINAL_PRODUCING_PART_ID
+zeroshot file list --run RUN_ID
+zeroshot file download FINAL_PUBLICATION_PATH ./final-download --run RUN_ID
 ```
 
-Final references are in `status.metadata.artifacts`. Follow each reference's producing part after
-an answer or resume; the logical run ID can differ. Downloads require a new destination. Use
+Final references are in `status.metadata.artifacts`. Each immutable publication belongs to the
+original run ID and has its own publication path, including after an answer or resume. Downloads
+require a new destination. Use
 `--member draft.txt` to retrieve only that member of the published folder.
 
 Omitting `--target` selects local state. Add the same `--target NAME` to **every** file, run, inbox,

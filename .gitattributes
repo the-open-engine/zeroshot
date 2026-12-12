@@ -1,2 +1,6 @@
 # Written by ui/qa/generate-history-examples.py; GitHub collapses it in diffs.
 ui/public/history-examples.json linguist-generated=true
+
+# Protocol checks compare generated artifacts byte for byte on every OS.
+protocol/openengine-cluster/v1/** text eol=lf
+docs/reference/cluster/api.md text eol=lf

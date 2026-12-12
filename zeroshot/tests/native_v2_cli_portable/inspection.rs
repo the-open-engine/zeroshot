@@ -287,10 +287,10 @@ fn inspection_commands_are_read_only_and_keep_finished_exit_codes() {
             if !finished && streaming {
                 let message = String::from_utf8_lossy(&output.stderr);
                 assert!(
-                    message.contains(&format!("zeroshot resume {id}")),
+                    message.contains("zeroshot resume RUN_ID"),
                     "{command}: {message}"
                 );
-                assert!(message.contains(&format!("zeroshot force-stop {id}")));
+                assert!(message.contains("zeroshot force-stop RUN_ID"));
                 assert!(
                     !output.stdout.is_empty(),
                     "{command} must print the recorded part"
@@ -361,7 +361,7 @@ fn explicit_controls_recover_interrupted_ledgers_without_a_temporary_image() {
         } else {
             success(&output);
         }
-        let status = fixture.json(&["status", &id, "--part", &id]);
+        let status = fixture.private_snapshot(&id);
         assert_eq!(
             status["status"]["terminalResult"]["reason"],
             "runtime_lost",
@@ -378,26 +378,21 @@ fn explicit_controls_recover_interrupted_ledgers_without_a_temporary_image() {
 #[test]
 fn contained_controller_loss_survives_restart() {
     let fixture = Fixture::new();
-    let submitted = fixture
-        .run_command("block", true)
-        .args(["--controller", "contained"])
-        .output()
-        .unwrap();
-    success(&submitted);
-    let receipt: Value = serde_json::from_slice(&submitted.stdout).unwrap();
-    let id = receipt["runId"].as_str().unwrap();
-    let worker = fixture.await_child();
+    let (id, worker) = fixture.start_blocked_with(&["--controller", "contained"]);
     let storage = fixture.root.path(&format!("state/runs/{id}"));
     let ready: Value =
         serde_json::from_slice(&std::fs::read(storage.join("controller.ready.json")).unwrap())
             .unwrap();
     kill_controller(u32::try_from(ready["pid"].as_u64().unwrap()).unwrap());
     wait_released(&storage);
-    assert_eq!(fixture.json(&["status", id])["controller"]["state"], "lost");
+    assert_eq!(
+        fixture.json(&["status", &id])["controller"]["state"],
+        "lost"
+    );
     for _ in 0..2 {
-        success(&fixture.command(&["force-stop", id]).output().unwrap());
+        success(&fixture.command(&["force-stop", &id]).output().unwrap());
     }
-    super::startup::assert_terminal_restart(&fixture, id, worker, "runtime_lost");
+    super::startup::assert_terminal_restart(&fixture, &id, worker, "runtime_lost");
 }
 
 #[test]
@@ -440,7 +435,10 @@ fn inspection_retains_controller_failure_after_a_fatal_ledger_write() {
         assert_eq!(status["status"]["phase"], "running");
         assert_eq!(status["controller"]["state"], "lost");
         let stderr = String::from_utf8(output.stderr).unwrap();
-        assert!(stderr.contains(&id) && stderr.contains(&report), "{stderr}");
+        assert!(
+            stderr.contains("controller failure:") && stderr.contains(&report),
+            "{stderr}"
+        );
         assert!(!status.to_string().contains(&report));
     }
     assert_eq!(before, tree(&storage), "status changed the note or ledger");
@@ -489,9 +487,11 @@ fn inspection_list_warns_about_unreadable_runs_and_ignores_empty_directories() {
     assert_eq!(result["runs"][0]["runId"], id);
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(
-        stderr.contains(&unreadable) && stderr.contains("SQLite"),
+        stderr.contains("skipping an unavailable local history"),
         "{stderr}"
     );
+    assert!(!stderr.contains(&unreadable), "{stderr}");
+    assert!(!stderr.contains("SQLite"), "{stderr}");
     assert!(!stderr.contains(empty), "{stderr}");
     assert_eq!(before, tree(&fixture.root.path("state/runs")));
 }

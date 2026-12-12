@@ -17,6 +17,7 @@ use crate::{
     RunSize, RunTitle, SubscriptionId, ResolvedSource, TerminalResult, MAX_SAFE_GENERATION,
 };
 
+mod debug;
 #[path = "native_v2_observation/failure.rs"]
 mod failure;
 mod publications;
@@ -211,17 +212,19 @@ pub enum RunStatus {
     },
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[derive(Clone, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunStatusParams {
     pub run_id: RunId,
-    /// Select one physical part of this run. Omission addresses the logical run.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Host-only execution routing; never part of the public run contract.
+    #[doc(hidden)]
+    #[serde(skip)]
+    #[schemars(skip)]
     pub part_id: Option<RunId>,
 }
 
 impl RunStatusParams {
-    /// Address the current part by its logical run ID.
+    /// Address a run by its public ID.
     pub fn new(run_id: RunId) -> Self {
         Self {
             run_id,
@@ -262,14 +265,20 @@ macro_rules! define_run_status_projection {
         )?
     ) => {
         $(#[$attribute])*
-        #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
+        #[derive(Clone, Deserialize, JsonSchema, PartialEq, Serialize)]
         #[serde(deny_unknown_fields, rename_all = "camelCase")]
         pub struct $name {
             $(#[$run_id_attribute])?
             pub run_id: RunId,
-            /// Part whose state is projected.
+            /// Host-only execution routing; never part of the public run contract.
+            #[doc(hidden)]
+            #[serde(skip, default = "crate::private_run_id")]
+            #[schemars(skip)]
             pub part_id: RunId,
-            /// Latest accepted part, including when inspecting an earlier part.
+            /// Host-only execution routing; never part of the public run contract.
+            #[doc(hidden)]
+            #[serde(skip, default = "crate::private_run_id")]
+            #[schemars(skip)]
             pub current_part_id: RunId,
             $(#[$title_attribute])?
             pub title: RunTitle,
@@ -300,7 +309,7 @@ macro_rules! define_run_status_projection {
 define_run_status_projection!(RunStatusResult);
 
 /// Public recovery state. It never contains credentials, workspace paths, or checkpoint bytes.
-#[derive(Clone, Debug, Default, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[derive(Clone, Default, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct WorkspaceRecovery {
     /// Whether this run can admit a successor from retained workspace state.
@@ -308,11 +317,15 @@ pub struct WorkspaceRecovery {
     /// Exact connection fields that the successor must resolve again.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub connection_requirements: RunConnectionRequirements,
-    /// Immediate predecessor when this run is itself a recovery successor.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Host-only execution routing; never part of the public run contract.
+    #[doc(hidden)]
+    #[serde(skip)]
+    #[schemars(skip)]
     pub resumed_from: Option<RunId>,
-    /// Successor already admitted from this run, if one exists.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Host-only execution routing; never part of the public run contract.
+    #[doc(hidden)]
+    #[serde(skip)]
+    #[schemars(skip)]
     pub successor_run_id: Option<RunId>,
 }
 
@@ -330,15 +343,28 @@ impl WorkspaceRecovery {
 ///
 /// `fromCursor` is exclusive. Reconnecting with the last delivered cursor therefore returns each
 /// later watch record once, with no replayed boundary record and no skipped later record.
-#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[derive(Clone, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunWatchParams {
     pub run_id: RunId,
-    /// Select one physical part of this run. Omission addresses the logical run.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Host-only execution routing; never part of the public run contract.
+    #[doc(hidden)]
+    #[serde(skip)]
+    #[schemars(skip)]
     pub part_id: Option<RunId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_cursor: Option<Cursor>,
+}
+
+impl RunWatchParams {
+    /// Watch a run from its beginning.
+    pub fn new(run_id: RunId) -> Self {
+        Self {
+            run_id,
+            part_id: None,
+            from_cursor: None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
@@ -351,7 +377,7 @@ pub struct RunWatchResult {
 
 /// One durable public status projection. `cursor` is stable run history, not a connection-local
 /// sequence; clients resume strictly after it.
-#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
+#[derive(Clone, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunWatchEventNotification {
     /// Ledger recording time of the event producing this projection, in Unix milliseconds.
@@ -361,7 +387,10 @@ pub struct RunWatchEventNotification {
     pub recorded_at: Option<UnixTimestampMillis>,
     pub subscription_id: SubscriptionId,
     pub run_id: RunId,
-    /// Part that owns this record.
+    /// Host-only execution routing; never part of the public run contract.
+    #[doc(hidden)]
+    #[serde(skip, default = "crate::private_run_id")]
+    #[schemars(skip)]
     pub part_id: RunId,
     pub title: RunTitle,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -381,17 +410,31 @@ pub struct RunWatchEventNotification {
 /// reference advertised by status. `fromCursor` is exclusive, with the same reconnect semantics
 /// as [`RunWatchParams`]. Omitting both fields after `runId` replays the run's complete retained
 /// safe log history.
-#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[derive(Clone, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunLogsParams {
     pub run_id: RunId,
-    /// Select one physical part of this run. Omission addresses the logical run.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Host-only execution routing; never part of the public run contract.
+    #[doc(hidden)]
+    #[serde(skip)]
+    #[schemars(skip)]
     pub part_id: Option<RunId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_cursor: Option<Cursor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub execution: Option<ExecutionRef>,
+}
+
+impl RunLogsParams {
+    /// Read logs for every execution of a run.
+    pub fn new(run_id: RunId) -> Self {
+        Self {
+            run_id,
+            part_id: None,
+            from_cursor: None,
+            execution: None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
@@ -404,7 +447,7 @@ pub struct RunLogsResult {
 
 /// One durable, reconnectable safe log record. Run-wide system records have no execution;
 /// execution output carries the stable opaque selector used by status and attach.
-#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[derive(Clone, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunLogEventNotification {
     /// Zero-based map indices of the associated execution; empty outside maps.
@@ -412,7 +455,10 @@ pub struct RunLogEventNotification {
     pub map_indices: Vec<u64>,
     pub subscription_id: SubscriptionId,
     pub run_id: RunId,
-    /// Part that owns this record.
+    /// Host-only execution routing; never part of the public run contract.
+    #[doc(hidden)]
+    #[serde(skip, default = "crate::private_run_id")]
+    #[schemars(skip)]
     pub part_id: RunId,
     pub cursor: Cursor,
     /// Producer-captured Unix epoch milliseconds, preserved unchanged by durable replay.
@@ -426,51 +472,72 @@ pub struct RunLogEventNotification {
 ///
 /// Attach has no cursor and no replay. Historical output is available through [`RunLogsParams`].
 /// No client-to-execution input message exists in this contract.
-#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[derive(Clone, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunAttachParams {
     pub run_id: RunId,
-    /// Select one physical part of this run. Omission addresses the logical run.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Host-only execution routing; never part of the public run contract.
+    #[doc(hidden)]
+    #[serde(skip)]
+    #[schemars(skip)]
     pub part_id: Option<RunId>,
     pub execution: ExecutionRef,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+impl RunAttachParams {
+    /// Attach to an execution in a run.
+    pub fn new(run_id: RunId, execution: ExecutionRef) -> Self {
+        Self {
+            run_id,
+            part_id: None,
+            execution,
+        }
+    }
+}
+
+#[derive(Clone, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunAttachResult {
     pub subscription_id: SubscriptionId,
     pub run_id: RunId,
-    /// Part that owns this record.
+    /// Host-only execution routing; never part of the public run contract.
+    #[doc(hidden)]
+    #[serde(skip, default = "crate::private_run_id")]
+    #[schemars(skip)]
     pub part_id: RunId,
     pub execution: ExecutionRef,
 }
 
 /// One live read-only attach event. Carrying both identities prevents events from simultaneous
 /// verifier attachments being confused on a multiplexed transport.
-#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[derive(Clone, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunAttachEventNotification {
     pub subscription_id: SubscriptionId,
     pub run_id: RunId,
-    /// Part that owns this record.
+    /// Host-only execution routing; never part of the public run contract.
+    #[doc(hidden)]
+    #[serde(skip, default = "crate::private_run_id")]
+    #[schemars(skip)]
     pub part_id: RunId,
     pub execution: ExecutionRef,
     pub event: AgentAttachEvent,
 }
 
 /// Requests the MVP's only stop mode: force. Repeated requests are idempotent at the run ledger.
-#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[derive(Clone, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunForceParams {
     pub run_id: RunId,
-    /// When supplied, the observed part must still be current.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Host-only execution routing; never part of the public run contract.
+    #[doc(hidden)]
+    #[serde(skip)]
+    #[schemars(skip)]
     pub part_id: Option<RunId>,
 }
 
 impl RunForceParams {
-    /// Address the current part by its logical run ID.
+    /// Address a run by its public ID.
     pub fn new(run_id: RunId) -> Self {
         Self {
             run_id,

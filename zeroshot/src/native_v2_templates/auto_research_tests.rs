@@ -97,6 +97,7 @@ impl ResearchProbe {
                     };
                 let position = (self.history.len() as u64 + 1) * 2;
                 self.history.push(DurableExecution {
+                    origin_run_id: None,
                     branch: None,
                     delivery_state: None,
                     dispatch_position: HistoryPosition::new(position - 1).assert_value(),

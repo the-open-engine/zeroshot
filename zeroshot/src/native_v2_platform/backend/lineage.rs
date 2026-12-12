@@ -1,9 +1,60 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::native_v2_observability::lineage::{LineageError, RunLineage, part_cursor};
+use crate::native_v2_observability::lineage::{LineageError, RunLineage, run_position};
 use super::*;
 
 impl NativeV2PlatformController {
+    pub(super) async fn cached_public_failure(
+        &self,
+        root: &RunId,
+    ) -> Result<Option<RunStatusResult>, NativeV2PlatformError> {
+        let failures = self.observability.public_runtime_failures(root);
+        if failures.is_empty() {
+            return Ok(None);
+        }
+        // Admission verified the public identity before storage failed. Consult only committed
+        // workspace links here: opening even an ancestor ledger can stall this status read.
+        let family = RunLineage::resolve(root, |id| async move {
+            Ok::<_, RunLedgerError>(Some(self.allocator.committed_recovery(&id).await))
+        })
+        .await
+        .map_err(|_| RunLedgerError::Corrupt)?;
+        let Some((mut failure, admission)) = failures
+            .into_iter()
+            .find(|(failure, _)| family.root() == root && &failure.run_id == family.current())
+        else {
+            return Ok(None);
+        };
+        failure.workspace_recovery = self.allocator.committed_recovery(family.current()).await;
+        if self.hosted_workspace_checkpoint_opt_out.is_some() && !admission.workspace_checkpoints {
+            failure.workspace_recovery.recoverable = false;
+        }
+        if failure.workspace_recovery.recoverable {
+            failure.workspace_recovery.connection_requirements = admission.connection_requirements;
+        }
+        failure.at_cursor = run_position(root, family.current(), &failure.at_cursor);
+        crate::native_v2_observability::lineage::scope_diagnostic_cursors(
+            root,
+            family.current(),
+            &mut failure.status,
+        );
+        if family.current() != root
+            && let RunStatus::Finished { metadata, .. } = &mut failure.status
+            && let Some(usage) = &mut metadata.token_usage
+        {
+            // The current worker's observed usage cannot certify an unreadable ancestor's total.
+            usage.complete = false;
+        }
+        self.project_status_result(&family, failure, false)
+            .await
+            .map(Some)
+    }
+
+    pub async fn public_file_owners(&self, root: &RunId) -> Result<Vec<RunId>, BackendError> {
+        let (family, _) = self.read_target(root, None).await?;
+        Ok(family.parts().to_vec())
+    }
+
     pub(crate) async fn run_lineage(
         &self,
         run_id: &RunId,
@@ -28,6 +79,18 @@ impl NativeV2PlatformController {
             }
             let family = self.run_lineage(&entry.run_id).await?;
             included.extend(family.parts().iter().cloned());
+            let Some(root) = self.ledger.get(family.root()).await? else {
+                continue;
+            };
+            if crate::native_v2_observability::lineage::verify_public_root(
+                self.ledger.as_ref(),
+                &root,
+            )
+            .await
+            .is_err()
+            {
+                continue;
+            }
             // A handoff may commit between two inventory reads.
             for child in family.parts().iter().skip(1) {
                 families.remove(child);
@@ -64,6 +127,10 @@ impl NativeV2PlatformController {
             self.aggregate_status(family, &mut result.status, &mut result.at_cursor)
                 .await?;
         }
+        crate::native_v2_observability::lineage::scope_publications(
+            family.root(),
+            &mut result.status,
+        );
         result
             .fit_published_steering()
             .map_err(|_| RunLedgerError::Corrupt)?;
@@ -76,8 +143,12 @@ impl NativeV2PlatformController {
         status: &mut RunStatus,
         cursor: &mut openengine_cluster_protocol::Cursor,
     ) -> Result<(), NativeV2PlatformError> {
-        *cursor = part_cursor(family.current(), cursor);
-        crate::native_v2_observability::lineage::scope_diagnostic_cursors(family.current(), status);
+        *cursor = run_position(family.root(), family.current(), cursor);
+        crate::native_v2_observability::lineage::scope_diagnostic_cursors(
+            family.root(),
+            family.current(),
+            status,
+        );
         if let RunStatus::Finished { metadata, .. } | RunStatus::Suspended { metadata, .. } = status
         {
             for id in family.parts().iter().take(family.parts().len() - 1) {
@@ -115,11 +186,9 @@ impl NativeV2PlatformController {
         run: &RunId,
         expected: Option<&RunId>,
     ) -> Result<Option<tokio::sync::OwnedMutexGuard<()>>, NativeV2PlatformError> {
-        let Some(expected) = expected else {
-            return Ok(None);
-        };
         let guard = self.lock_run_control(run).await;
-        self.ensure_current_part(Some(expected)).await?;
+        self.ensure_current_part(Some(expected.unwrap_or(run)))
+            .await?;
         Ok(Some(guard))
     }
 
@@ -128,10 +197,29 @@ impl NativeV2PlatformController {
         run: &RunId,
         selected: Option<&RunId>,
     ) -> Result<(RunLineage, RunId), BackendError> {
+        if selected.is_some() {
+            return Err(platform_backend_error(
+                NativeV2PlatformError::InvalidRequest(
+                    "Private execution selectors are unsupported; address the original run".into(),
+                ),
+            ));
+        }
         let family = self
             .run_lineage(run)
             .await
             .map_err(platform_backend_error)?;
+        let stored = self
+            .ledger
+            .get(run)
+            .await
+            .map_err(|e| platform_backend_error(e.into()))?
+            .ok_or_else(|| platform_backend_error(RunLedgerError::RunNotFound.into()))?;
+        if run != family.root() {
+            return Err(platform_backend_error(RunLedgerError::RunNotFound.into()));
+        }
+        crate::native_v2_observability::lineage::verify_public_root(self.ledger.as_ref(), &stored)
+            .await
+            .map_err(|error| platform_backend_error(error.into()))?;
         let part = selected_part(&family, selected)
             .map_err(platform_backend_error)?
             .clone();
@@ -174,6 +262,18 @@ impl NativeV2PlatformController {
             .run_lineage(run)
             .await
             .map_err(platform_backend_error)?;
+        let stored = self
+            .ledger
+            .get(run)
+            .await
+            .map_err(|e| platform_backend_error(e.into()))?
+            .ok_or_else(|| platform_backend_error(RunLedgerError::RunNotFound.into()))?;
+        if run != family.root() {
+            return Err(platform_backend_error(RunLedgerError::RunNotFound.into()));
+        }
+        crate::native_v2_observability::lineage::verify_public_root(self.ledger.as_ref(), &stored)
+            .await
+            .map_err(|error| platform_backend_error(error.into()))?;
         if expected.is_some_and(|expected| expected != family.current()) {
             return Err(platform_backend_error(NativeV2PlatformError::StalePart(
                 family.current().clone(),

@@ -748,6 +748,164 @@ fn recovery_source_metadata_is_atomic_immutable_and_legacy_records_remain_readab
     assert!(!stored.contains("private-user"));
 }
 
+#[test]
+fn runtime_recovery_updates_original_run_authority_atomically_without_losing_source_fields() {
+    let root = super::fixtures::temp_root();
+    let registry = FileTargetRegistry::new(root.path("targets.json"));
+    let target = direct_target("http://127.0.0.1:8080");
+    let run = run_request().run_id;
+    registry.insert(target.clone()).assert_value();
+    let original = source_authorization();
+    registry
+        .record_recovery_authorization_with_source(&target.id, &run, &original)
+        .assert_value();
+    let mut replacement = original.connections.clone();
+    replacement.insert(
+        ConnectionKey::new("replacement-provider").assert_value(),
+        vec![EnvironmentVariableName::new("ANTHROPIC_API_KEY").assert_value()],
+    );
+    for _ in 0..2 {
+        registry
+            .replace_recovery_connections(&target.id, &run, (&original.connections, &replacement))
+            .assert_value();
+    }
+    let updated = registry
+        .recovery_authorization_with_source(&target.id, &run)
+        .assert_value();
+    assert_eq!(updated.connections, replacement);
+    assert_eq!(updated.source_connections, original.source_connections);
+    assert!(matches!(
+        registry.replace_recovery_connections(
+            &target.id,
+            &run,
+            (&original.connections, &Default::default())
+        ),
+        Err(TargetConnectorError::RecoveryAuthorizationMismatch)
+    ));
+    assert!(matches!(
+        registry.replace_recovery_connections(
+            &target.id,
+            &run,
+            (&replacement, &Default::default())
+        ),
+        Err(TargetConnectorError::RecoveryAuthorizationInvalid)
+    ));
+    assert_eq!(
+        registry
+            .recovery_authorization_with_source(&target.id, &run)
+            .assert_value(),
+        updated
+    );
+    assert!(matches!(
+        registry.replace_recovery_connections(
+            &target.id,
+            &RunId::new(uuid::Uuid::now_v7().to_string()),
+            (&replacement, &replacement)
+        ),
+        Err(TargetConnectorError::RecoveryAuthorizationUnavailable)
+    ));
+    assert!(matches!(
+        registry.replace_recovery_connections(
+            &uuid::Uuid::now_v7().to_string(),
+            &run,
+            (&replacement, &replacement)
+        ),
+        Err(TargetConnectorError::RegistrationChanged)
+    ));
+}
+
+#[test]
+fn runtime_recovery_reconciles_only_durable_authorized_transitions_after_restart() {
+    let root = super::fixtures::temp_root();
+    let path = root.path("targets.json");
+    let registry = FileTargetRegistry::new(path.clone());
+    let target = direct_target("http://127.0.0.1:8080");
+    let run = run_request().run_id;
+    let original = source_authorization();
+    registry.insert(target.clone()).assert_value();
+    registry
+        .record_recovery_authorization_with_source(&target.id, &run, &original)
+        .assert_value();
+    let mut replacement = original.connections.clone();
+    replacement.insert(
+        ConnectionKey::new("new-provider").assert_value(),
+        vec![EnvironmentVariableName::new("ANTHROPIC_API_KEY").assert_value()],
+    );
+    // Neither a status response nor a prospective grant may invent or discard source authority.
+    assert!(
+        registry
+            .reconcile_recovery_connections(&target.id, &run, &replacement)
+            .is_err()
+    );
+    assert!(
+        registry
+            .stage_recovery_connections(
+                &target.id,
+                &run,
+                (&original.connections, &Default::default())
+            )
+            .is_err()
+    );
+    for _ in 0..2 {
+        registry
+            .stage_recovery_connections(&target.id, &run, (&original.connections, &replacement))
+            .assert_value();
+    }
+    let restarted = FileTargetRegistry::new(path);
+    // A crash before dispatch or a refused operation does not promote its prospective grant.
+    assert_eq!(
+        restarted
+            .reconcile_recovery_connections(&target.id, &run, &original.connections)
+            .assert_value(),
+        original.connections
+    );
+    assert_eq!(
+        restarted
+            .recovery_authorization_with_source(&target.id, &run)
+            .assert_value(),
+        original
+    );
+    let mut unapproved = replacement.clone();
+    unapproved.insert(
+        ConnectionKey::new("unapproved").assert_value(),
+        vec![EnvironmentVariableName::new("AWS_SECRET_ACCESS_KEY").assert_value()],
+    );
+    assert!(
+        restarted
+            .reconcile_recovery_connections(&target.id, &run, &unapproved)
+            .is_err()
+    );
+    // Preserve another unresolved dispatch when one transition is acknowledged/reconciled.
+    restarted
+        .stage_recovery_connections(&target.id, &run, (&original.connections, &unapproved))
+        .assert_value();
+    restarted
+        .replace_recovery_connections(&target.id, &run, (&original.connections, &unapproved))
+        .assert_value();
+    assert_eq!(
+        restarted
+            .reconcile_recovery_connections(&target.id, &run, &replacement)
+            .assert_value(),
+        replacement
+    );
+    let updated = restarted
+        .recovery_authorization_with_source(&target.id, &run)
+        .assert_value();
+    assert_eq!(updated.connections, replacement);
+    assert_eq!(updated.source_connections, original.source_connections);
+    // A consumed candidate is no longer a general alias for a former grant.
+    assert!(
+        restarted
+            .reconcile_recovery_connections(&target.id, &run, &unapproved)
+            .is_err()
+    );
+    assert!(
+        restarted
+            .reconcile_recovery_connections(&target.id, &run, &original.connections)
+            .is_err()
+    );
+}
+
 #[tokio::test]
 async fn standalone_profile_retry_namespace_tracks_the_complete_target_record() {
     let target = direct_target("http://127.0.0.1:8080");

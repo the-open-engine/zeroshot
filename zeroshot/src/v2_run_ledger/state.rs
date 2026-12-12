@@ -69,7 +69,7 @@ pub(crate) fn validate_event(event: &RunEvent) -> Result<(), RunLedgerError> {
         | RunEvent::RequestPrepared { .. }
         | RunEvent::Suspended {
             suspension: openengine_cluster_protocol::RunSuspension::Request { .. },
-        } => openengine_cluster_protocol::MAX_REQUEST_RESPONSE_BYTES - 1024,
+        } => openengine_cluster_protocol::MAX_REQUEST_DECLARATION_BYTES,
         _ => MAX_EVENT_BYTES,
     };
     let event_bytes = json_size(event)?;
@@ -258,6 +258,21 @@ fn apply_event_kind(
         }
         RunEvent::Suspended { suspension } => apply_suspension(snapshot, suspension),
         RunEvent::Vector { vector } => apply_vector_event(snapshot, vector),
+        RunEvent::AnswerActorRecorded {
+            request_id,
+            subject,
+        } => {
+            if snapshot
+                .answer_subjects
+                .insert(request_id.clone(), subject.clone())
+                .is_some()
+            {
+                return Err(RunLedgerError::InvalidEvent(
+                    "answer actor already recorded",
+                ));
+            }
+            Ok(())
+        }
         RunEvent::ForceStopRequested => apply_force_stop(snapshot),
         RunEvent::Terminal { result } => apply_terminal(snapshot, result),
     }
@@ -436,6 +451,8 @@ fn apply_run_started(snapshot: &mut RunSnapshot, sequence: u64) -> Result<(), Ru
             _ => return Err(RunLedgerError::InvalidEvent("invalid branch continuation")),
         };
         let reference = ExecutionRef {
+            origin_run_id: prior.origin_run_id.clone(),
+            public_run_id: snapshot.public_run_id.clone(),
             run_id: snapshot.run_id.clone(),
             node: prior.occurrence.node.clone(),
             node_instance: prior.node_instance,

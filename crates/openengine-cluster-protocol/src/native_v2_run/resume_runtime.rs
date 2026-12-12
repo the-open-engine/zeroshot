@@ -99,14 +99,27 @@ impl UniformRuntimePlan {
 }
 
 /// Resolve replacement declarations against the retained graph and source without starting work.
-#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[derive(Clone, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunResumeRequirementsParams {
     pub run_id: crate::RunId,
-    /// When supplied, the observed part must still be current.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Private host routing, never accepted from a public caller.
+    #[doc(hidden)]
+    #[serde(skip)]
+    #[schemars(skip)]
     pub part_id: Option<crate::RunId>,
     pub runtime: RunResumeRuntime,
+}
+
+impl RunResumeRequirementsParams {
+    /// Read the connection requirements for a proposed recovery runtime.
+    pub fn new(run_id: crate::RunId, runtime: RunResumeRuntime) -> Self {
+        Self {
+            run_id,
+            part_id: None,
+            runtime,
+        }
+    }
 }
 
 /// Effective connection declarations, including unchanged source/environment and delivery defaults.

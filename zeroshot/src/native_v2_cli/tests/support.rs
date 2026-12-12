@@ -232,6 +232,7 @@ pub(in crate::native_v2_cli) struct FakeBackend {
     runtime_failure_before_terminal: bool,
     unanswered_status: Option<tokio::sync::watch::Sender<()>>,
     error_logs: usize,
+    unrecorded_log_history: bool,
     pending_logs: bool,
     queued_lifecycle: bool,
     context_sources: Vec<openengine_cluster_protocol::ResolvedSource>,
@@ -931,8 +932,6 @@ impl NativeV2CliBackend for FakeBackend {
         }
         if let Some(requirements) = &self.resume_requirements {
             return serde_json::from_value(json!({
-                "partId":self.resume_part_id.as_ref().unwrap_or(&params.run_id),
-                "currentPartId":self.resume_part_id.as_ref().unwrap_or(&params.run_id),
                 "runId":params.run_id,
                 "title":"Repair checkout",
                 "source":self.resume_source.as_ref().cloned().unwrap_or_else(source),
@@ -1000,7 +999,7 @@ impl NativeV2CliBackend for FakeBackend {
                 CliSubscriptionItem::Event(
                     serde_json::from_value(json!({
                         "subscriptionId":"watch-1",
-                        "partId":params.run_id,"runId":params.run_id,
+                        "runId":params.run_id,
                         "title":"Repair checkout",
                         "source":source(),
                         "size":"medium",
@@ -1019,7 +1018,7 @@ impl NativeV2CliBackend for FakeBackend {
         Ok(FakeSubscription::items(vec![CliSubscriptionItem::Event(
             serde_json::from_value(json!({
                 "subscriptionId":"watch-1",
-                "partId":params.run_id,"runId":params.run_id,
+                "runId":params.run_id,
                 "title":"Repair checkout",
                 "source":source(),
                 "size":"medium",
@@ -1045,6 +1044,12 @@ impl NativeV2CliBackend for FakeBackend {
                 execution: params.execution.as_ref(),
             },
         );
+        if self.unrecorded_log_history && attempt == 1 {
+            return Err(crate::v2_run_ledger::RunLedgerError::InvalidEvent(
+                "legacy recovery has no exact history boundary",
+            )
+            .into());
+        }
         if let Some(outage) = self.observation_outage.filter(|_| attempt > 1) {
             return outage.reopen().await;
         }
@@ -1063,7 +1068,7 @@ impl NativeV2CliBackend for FakeBackend {
             let event = CliSubscriptionItem::Event(
                 serde_json::from_value(json!({
                     "subscriptionId":format!("logs-{attempt}"),
-                    "partId":params.run_id,"runId":params.run_id,
+                    "runId":params.run_id,
                     "cursor":cursor,
                     "timestamp":1_725_000_000_123_u64,
                     "record":{"level":"info","target":"agent","message":message}
@@ -1155,7 +1160,7 @@ impl NativeV2CliBackend for FakeBackend {
             run_id: params.run_id.as_str().to_owned(),
         });
         serde_json::from_value(json!({
-            "partId":params.run_id,"currentPartId":params.run_id,"runId":params.run_id,
+            "runId":params.run_id,
             "title":"Repair checkout",
             "source":source(),
             "size":"medium",
@@ -1177,7 +1182,7 @@ impl NativeV2CliBackend for FakeBackend {
         let trusted = self
             .due_inventory
             .as_ref()
-            .and_then(|runs| runs.iter().find(|entry| &entry.current_part_id == run_id))
+            .and_then(|runs| runs.iter().find(|entry| &entry.run_id == run_id))
             .map(|entry| &entry.workspace_recovery.connection_requirements)
             .or(self.trusted_resume_requirements.as_ref())
             .ok_or_else(|| {

@@ -37,7 +37,7 @@ async fn assert_admission_effects(store: &InMemoryAdmissionStore) {
 
 #[test]
 fn protocol_version_is_exact() {
-    assert_eq!(PROTOCOL_VERSION, "openengine.cluster/v4");
+    assert_eq!(PROTOCOL_VERSION, "openengine.cluster/v5");
 }
 
 #[test]
@@ -54,7 +54,7 @@ fn canonical_empty_results_have_exact_wire_shape() {
     assert_eq!(
         serde_json::to_value(initialize).assert_value(),
         serde_json::json!({
-            "protocolVersion": "openengine.cluster/v4",
+            "protocolVersion": "openengine.cluster/v5",
             "capabilities": { "graphProfiles": [], "logs": false, "agentAttach": false },
             "status": {
                 "phase": "empty",
@@ -355,7 +355,10 @@ impl ClusterBackend for FailingBackend {
         _context: &ConnectionContext,
         _params: openengine_cluster_protocol::InitializeParams,
     ) -> Result<InitializeResult, BackendError> {
-        Err(BackendError::new("BACKEND_FAILURE", "database unavailable"))
+        Ok(InitializeResult::new(
+            ServerCapabilities::default(),
+            ClusterStatus::empty(),
+        ))
     }
 
     async fn get(
@@ -370,6 +373,10 @@ impl ClusterBackend for FailingBackend {
 #[tokio::test]
 async fn backend_failures_are_structured_internal_errors() {
     let dispatcher = Dispatcher::new(FailingBackend, ConnectionContext::default());
+    ClusterClient::new(InProcessTransport::new(dispatcher.clone()))
+        .initialize()
+        .await
+        .assert_value();
     let response: serde_json::Value = serde_json::from_str(
         &dispatcher
             .dispatch(r#"{"jsonrpc":"2.0","id":9,"method":"get","params":{}}"#)
@@ -420,7 +427,7 @@ async fn dispatcher_rejects_a_backend_response_with_the_wrong_protocol_version()
     let response: serde_json::Value = serde_json::from_str(
         &dispatcher
             .dispatch(
-                r#"{"jsonrpc":"2.0","id":10,"method":"initialize","params":{"protocolVersion":"openengine.cluster/v4"}}"#,
+                r#"{"jsonrpc":"2.0","id":10,"method":"initialize","params":{"protocolVersion":"openengine.cluster/v5"}}"#,
             )
             .await,
     )
@@ -445,7 +452,7 @@ async fn stdio_emits_protocol_frames_only() {
     stdin
         .write_all(
             concat!(
-                "{\"jsonrpc\":\"2.0\",\"id\":\"init\",\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"openengine.cluster/v4\"}}\n",
+                "{\"jsonrpc\":\"2.0\",\"id\":\"init\",\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"openengine.cluster/v5\"}}\n",
                 "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"get\",\"params\":{}}\n"
             )
             .as_bytes(),

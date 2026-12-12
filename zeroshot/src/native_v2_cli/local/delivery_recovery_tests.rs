@@ -58,6 +58,8 @@ async fn record(ledger: &SqliteRunLedger, run: &RunId, output: Value) {
 
 async fn record_outcome(ledger: &SqliteRunLedger, run: &RunId, outcome: WorkerOutcome) {
     let reference = ExecutionRef {
+        origin_run_id: None,
+        public_run_id: None,
         run_id: run.clone(),
         node: NodeName::new("deliver").assert_value(),
         node_instance: NodeInstanceId::new(1).assert_value(),
@@ -115,6 +117,7 @@ async fn confirmed_review_survives_failed_delivery_and_a_crash_without_a_settled
             .write_recovery_document(
                 &run,
                 &LocalRecoveryDocument {
+                    original_input: None,
                     delivery_receipt: None,
                     submission: submission.clone(),
                     workspace: workspace.clone(),
@@ -148,6 +151,7 @@ async fn confirmed_review_survives_failed_delivery_and_a_crash_without_a_settled
         .assert_value();
         recorder(&review, false).assert_value();
         let prepared = PreparedLocalRun {
+            original_input: None,
             run_id: RunId::new("0199f33f-3b44-7d21-9000-0000000000d6"),
             delivery_run_id: run.clone(),
             environment: RunEnvironment::exact(&submission.runtime, None, Default::default())
@@ -236,6 +240,7 @@ async fn local_resume_recovers_the_owned_review_across_successors_without_delive
             .write_recovery_document(
                 run,
                 &LocalRecoveryDocument {
+                    original_input: None,
                     delivery_receipt: None,
                     submission,
                     workspace: workspace.clone(),
@@ -254,6 +259,7 @@ async fn local_resume_recovers_the_owned_review_across_successors_without_delive
     }
     let submission = submission("resume-review");
     let mut prepared = PreparedLocalRun {
+        original_input: None,
         run_id: RunId::new("0199f33f-3b44-7d21-9000-0000000000d3"),
         delivery_run_id: first,
         environment: RunEnvironment::exact(

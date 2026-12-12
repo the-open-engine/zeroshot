@@ -423,8 +423,12 @@ async fn failed_local_run_restarts_on_its_retained_workspace_with_fresh_connecti
     let forced = fixture
         .json(&["force-stop", &failed_run_id], "finish")
         .await;
+    assert_eq!(forced["runId"], failed_run_id);
+    assert_eq!(forced["status"], failed_status["status"]);
+    assert!(forced.get("currentPartId").is_none());
+    let forced_status = fixture.json(&["status", &failed_run_id], "finish").await;
     assert_eq!(
-        forced.assert_key("workspaceRecovery"),
+        forced_status.assert_key("workspaceRecovery"),
         failed_status.assert_key("workspaceRecovery")
     );
 
@@ -433,27 +437,19 @@ async fn failed_local_run_restarts_on_its_retained_workspace_with_fresh_connecti
         .await;
     assert_eq!(resumed["runId"], failed_run_id);
     let successor_run_id = resumed
-        .assert_key("currentPartId")
+        .assert_key("runId")
         .as_str()
         .assert_value_with("successor run identity")
         .to_owned();
     assert_local_run_id(&successor_run_id);
-    assert_ne!(successor_run_id, failed_run_id);
-    assert_eq!(
-        resumed.assert_key("resumedFromPartId"),
-        failed_run_id.as_str()
-    );
+    assert_eq!(successor_run_id, failed_run_id);
+    assert!(resumed.get("resumedFromPartId").is_none());
 
     let successor = fixture.wait_succeeded(&successor_run_id, "finish").await;
-    for run_id in [&failed_run_id, &successor_run_id] {
-        fixture.assert_version_log(run_id).await;
-    }
-    assert_eq!(
-        successor
-            .assert_key("workspaceRecovery")
-            .assert_key("resumedFrom"),
-        failed_run_id.as_str()
-    );
+    // Root restart replaces the old graph suffix, including its startup log. The retained
+    // failure and fresh provider turn are checked separately below.
+    fixture.assert_version_logs(&failed_run_id, 1).await;
+    assert!(successor["workspaceRecovery"].get("resumedFrom").is_none());
     assert_eq!(
         fs::read_to_string(fixture.repository.join("resume-sentinel.txt"))
             .assert_value_with("workspace edit made after the failure"),
@@ -476,23 +472,10 @@ async fn failed_local_run_restarts_on_its_retained_workspace_with_fresh_connecti
             .any(|line| line == "arg=resume"),
         "successor reused a predecessor provider session"
     );
-    let predecessor = fixture
-        .json(
-            &["status", &failed_run_id, "--part", &failed_run_id],
-            "finish",
-        )
-        .await;
+    let predecessor = fixture.private_snapshot(&failed_run_id);
     assert_eq!(
-        predecessor
-            .assert_key("workspaceRecovery")
-            .assert_key("successorRunId"),
-        successor_run_id.as_str()
-    );
-    assert_eq!(
-        predecessor
-            .assert_key("workspaceRecovery")
-            .assert_key("recoverable"),
-        false
+        predecessor["status"]["terminalResult"]["reason"],
+        "worker_failed"
     );
 }
 
@@ -554,8 +537,8 @@ async fn suspended_attempt_rewinds_to_a_checkpoint_with_current_files() {
         )
         .await;
     assert_eq!(rewound["runId"], run_id);
-    let successor = rewound["currentPartId"].as_str().assert_value();
-    assert_ne!(successor, run_id);
+    let successor = rewound["runId"].as_str().assert_value();
+    assert_eq!(successor, run_id);
     fixture.wait_succeeded(successor, "finish").await;
     // The first part ran the first step once; the rewind runs it again and then the second.
     assert_eq!(
@@ -630,8 +613,8 @@ async fn suspended_attempt_exits_continues_once_and_preserves_vector_record_and_
     .assert_value();
     let resumed = fixture.json(&["resume", &run_id], "finish").await;
     assert_eq!(resumed["runId"], run_id);
-    let successor = resumed["currentPartId"].as_str().assert_value();
-    assert_eq!(resumed["resumedFromPartId"], run_id);
+    let successor = resumed["runId"].as_str().assert_value();
+    assert!(resumed.get("resumedFromPartId").is_none());
     fixture.wait_succeeded(successor, "finish").await;
     assert_eq!(calls(), 2);
     assert_eq!(
@@ -642,24 +625,13 @@ async fn suspended_attempt_exits_continues_once_and_preserves_vector_record_and_
         fs::read(fixture.repository.join("new-file")).assert_value(),
         b"untracked after suspension"
     );
-    let source = fixture
-        .json(&["status", &run_id, "--part", &run_id], "finish")
-        .await;
+    let source = fixture.private_snapshot(&run_id);
     assert_eq!(source["status"]["phase"], "suspended");
-    assert_eq!(source["workspaceRecovery"]["successorRunId"], successor);
-    assert!(
-        !fixture
-            .output(&["force-stop", &run_id, "--part", &run_id], "finish")
-            .await
-            .status
-            .success()
-    );
-    assert_eq!(
-        fixture
-            .json(&["status", &run_id, "--part", &run_id], "finish")
-            .await,
-        source
-    );
+    let retired = fixture
+        .output(&["status", &run_id, "--part", &run_id], "finish")
+        .await;
+    assert!(!retired.status.success());
+    assert_eq!(fixture.private_snapshot(&run_id), source);
     assert!(
         !fixture
             .output(&["resume", &run_id], "finish")
@@ -673,11 +645,14 @@ async fn suspended_attempt_exits_continues_once_and_preserves_vector_record_and_
     assert_eq!(page["vectors"][0]["kind"], "suspend_request");
     assert_eq!(page["vectors"][1]["kind"], "suspension");
     assert_eq!(page["vectors"][0]["runId"], run_id);
-    let cursor = page["nextAfter"].as_str().assert_value();
-    let rest = fixture
-        .json(&["vectors", successor, "--after", cursor], "finish")
-        .await;
-    assert_eq!(rest["vectors"][0]["kind"], "continuation");
+    assert!(page.get("nextAfter").is_none());
+    assert!(
+        page["vectors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|event| event["kind"] != "continuation")
+    );
     let id = page["vectors"][0]["id"].as_str().assert_value();
     assert_eq!(
         fixture

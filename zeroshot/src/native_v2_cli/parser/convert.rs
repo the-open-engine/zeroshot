@@ -50,6 +50,7 @@ where
 
 impl Cli {
     fn into_command(self) -> Result<NativeV2CliCommand, NativeV2CliError> {
+        let _contract = self.api_contract;
         if self.version {
             return Ok(NativeV2CliCommand::Version);
         }
@@ -230,7 +231,6 @@ impl UtilityCommand {
                 } => Ok(NativeV2CliCommand::InboxList {
                     target: validated_target(route.target)?,
                     params: openengine_cluster_protocol::InboxListParams {
-                        include_request_ids: true,
                         after: after.map(openengine_cluster_protocol::RunId::new),
                         limit,
                     },

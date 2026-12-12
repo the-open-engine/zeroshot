@@ -270,6 +270,8 @@ fn review_bootstrap(fixture: &Fixture, bin: &Path) -> PortableControllerBootstra
             "nodes":{"reviewer":{"kind":"agent", "model":"fixture"}, "deliver":{"kind":"comment_delivery"}}}
     })).unwrap();
     PortableControllerBootstrap {
+        public_run_id: None,
+        original_input: None,
         predecessor: None,
         request_resolution: None,
         delivery_receipt: None,

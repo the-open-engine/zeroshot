@@ -51,7 +51,13 @@ impl ProductionCapsuleAllocator {
         );
         values.insert(
             "ZEROSHOT_RUN_ID".to_owned(),
-            request.run_id.as_str().to_owned(),
+            request
+                .admitted
+                .public_run_id
+                .as_ref()
+                .unwrap_or(request.run_id)
+                .as_str()
+                .to_owned(),
         );
         if matches!(phase, HookPhase::Startup)
             && let Some(files) = &self.config.workspace_files

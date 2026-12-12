@@ -33,6 +33,8 @@ fn node_start(run_id: &RunId, name: &str, identity: u64) -> RunEvent {
     let node = NodeName::new(name).assert_value();
     RunEvent::NodeStarted {
         reference: ExecutionRef {
+            origin_run_id: None,
+            public_run_id: None,
             run_id: run_id.clone(),
             node: node.clone(),
             node_instance: NodeInstanceId::new(identity).assert_value(),

@@ -1,3 +1,4 @@
+use serde_json::json;
 use super::*;
 use std::{collections::HashMap, convert::Infallible, future::ready};
 
@@ -142,14 +143,23 @@ fn provisional_failure_diagnostics_link_to_logical_logs_once() {
     }))
     .unwrap();
     let part = RunId::new("second");
-    scope_diagnostic_cursors(&part, &mut status);
-    scope_diagnostic_cursors(&part, &mut status);
+    scope_diagnostic_cursors(&part, &part, &mut status);
+    scope_diagnostic_cursors(&part, &part, &mut status);
     let value = serde_json::to_value(status).unwrap();
     let context = &value["graphResult"]["context"];
-    assert_eq!(context["primary"]["cursor"], "second@v2:3");
+    assert_eq!(
+        context["primary"]["cursor"],
+        json!(run_position(&part, &part, &Cursor::new("v2:3")))
+    );
     assert!(context["recorded"][0].get("cursor").is_none());
-    assert_eq!(context["recorded"][1]["cursor"], "second@v2:2");
-    assert_eq!(context["verifiers"][0]["cursor"], "second@v2:1");
+    assert_eq!(
+        context["recorded"][1]["cursor"],
+        json!(run_position(&part, &part, &Cursor::new("v2:2")))
+    );
+    assert_eq!(
+        context["verifiers"][0]["cursor"],
+        json!(run_position(&part, &part, &Cursor::new("v2:1")))
+    );
 }
 
 #[tokio::test]
@@ -178,7 +188,7 @@ async fn only_reciprocal_handoffs_join_parts_and_scoped_cursors_stay_with_their_
         let family = RunLineage::resolve(alias, read).await.unwrap();
         assert_eq!(family.parts(), &[root.clone(), middle.clone(), tip.clone()]);
         let raw = Cursor::new("v2:4");
-        let scoped = part_cursor(&middle, &raw);
+        let scoped = run_position(&root, &middle, &raw);
         assert_eq!(
             family
                 .stream_position(alias, StreamSelection::Execution, Some(scoped.clone()))
@@ -203,7 +213,7 @@ async fn only_reciprocal_handoffs_join_parts_and_scoped_cursors_stay_with_their_
 }
 
 #[tokio::test]
-async fn old_bookmarks_resume_the_addressed_part_and_fresh_streams_choose_their_own_start() {
+async fn public_positions_bind_the_run_and_owner_and_reject_storage_cursors() {
     let [root, tip] = ["root", "part@two"].map(RunId::new);
     let read = |id: RunId| {
         ready(Ok::<_, Infallible>(Some(WorkspaceRecovery {
@@ -212,44 +222,33 @@ async fn old_bookmarks_resume_the_addressed_part_and_fresh_streams_choose_their_
             ..Default::default()
         })))
     };
-    let run = RunLineage::resolve(&tip, read).await.unwrap();
-    let cursor = Cursor::new("v2:5");
-    let scoped = part_cursor(&tip, &cursor);
-    assert_eq!(split_cursor(&scoped), Some((tip.clone(), cursor.clone())));
-    for (address, selection, supplied, expected, offset) in [
-        (&tip, StreamSelection::All, None, &root, None),
-        (&root, StreamSelection::Execution, None, &tip, None),
-        (
-            &tip,
-            StreamSelection::All,
-            Some(cursor.clone()),
-            &tip,
-            Some(cursor.clone()),
-        ),
-        (
-            &root,
-            StreamSelection::Part(&tip),
-            Some(cursor.clone()),
-            &tip,
-            Some(cursor.clone()),
-        ),
-        (
-            &root,
-            StreamSelection::All,
-            Some(scoped),
-            &tip,
-            Some(cursor),
-        ),
-    ] {
+    let run = RunLineage::resolve(&root, read).await.unwrap();
+    for selection in [StreamSelection::All, StreamSelection::Execution] {
         assert_eq!(
-            run.stream_position(address, selection, supplied).unwrap(),
-            (expected.clone(), offset)
+            run.stream_position(&root, selection, None).unwrap(),
+            (root.clone(), None)
         );
+        for owner in [&root, &tip] {
+            let cursor = Cursor::new("v2:5");
+            let position = run_position(&root, owner, &cursor);
+            assert!(!position.as_str().contains(owner.as_str()));
+            assert_eq!(
+                run.stream_position(&root, selection, Some(position))
+                    .unwrap(),
+                (owner.clone(), Some(cursor))
+            );
+        }
+        for supplied in [
+            Cursor::new("v2:5"),
+            part_cursor(&tip, &Cursor::new("v2:5")),
+            run_position(&RunId::new("foreign"), &tip, &Cursor::new("v2:5")),
+        ] {
+            assert!(
+                run.stream_position(&root, selection, Some(supplied))
+                    .is_err()
+            );
+        }
     }
-    assert!(
-        run.stream_position(&root, StreamSelection::All, Some(Cursor::new("other@v2:5")))
-            .is_err()
-    );
 }
 
 #[tokio::test]

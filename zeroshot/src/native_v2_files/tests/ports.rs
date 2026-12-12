@@ -240,6 +240,7 @@ fn hosts_without_cleanup_refuse_it_and_preserve_real_publications_and_pins() {
             &access,
             temp.path(),
             &FilePublication {
+                public_run_id: Some(pin().run_id),
                 owner: FilePublicationOwner::Final {
                     run_id: pin().run_id,
                 },

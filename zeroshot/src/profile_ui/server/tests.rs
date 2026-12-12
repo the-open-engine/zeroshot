@@ -213,6 +213,9 @@ struct EmptyRemoteHistory {
 
 #[async_trait::async_trait]
 impl RunHistoryTransport for EmptyRemoteHistory {
+    async fn canonical(&self) -> Result<bool, super::super::RunHistoryTransportError> {
+        Ok(true)
+    }
     async fn get(
         &self,
         request: super::super::RunHistoryRequest,

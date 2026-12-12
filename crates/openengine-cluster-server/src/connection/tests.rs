@@ -8,9 +8,11 @@ use crate::agent_attach::fixtures::{AgentAttachFixtureBackend, AgentAttachFixtur
 use crate::watch::fixtures::{FixtureBackend, FixtureStore};
 use crate::ConnectionContext;
 
-fn fixture_dispatcher() -> Dispatcher<FixtureBackend> {
+async fn fixture_dispatcher() -> Dispatcher<FixtureBackend> {
     let store = Arc::new(FixtureStore::new(RunId::new("run-1"), Vec::new(), 8));
-    Dispatcher::new(FixtureBackend::new(store), ConnectionContext::default())
+    let dispatcher = Dispatcher::new(FixtureBackend::new(store), ConnectionContext::default());
+    crate::test_support::initialize(&dispatcher).await;
+    dispatcher
 }
 
 /// Regression test for a race where `run_watch_subscription` sent the `watch` response before
@@ -21,7 +23,7 @@ fn fixture_dispatcher() -> Dispatcher<FixtureBackend> {
 /// asserts registration has already happened — true only when the insert precedes the send.
 #[tokio::test]
 async fn subscription_is_registered_before_its_response_send_can_complete() {
-    let dispatcher = fixture_dispatcher();
+    let dispatcher = fixture_dispatcher().await;
 
     let (outbound_tx, mut outbound_rx) = mpsc::channel::<String>(1);
     assert!(outbound_tx.send("occupied".to_owned()).await.is_ok());
@@ -78,6 +80,7 @@ async fn subscription_is_registered_before_its_response_send_can_complete() {
 #[tokio::test]
 async fn agent_attach_dispatch_rejects_bad_params_before_backend_effects() {
     let invalid = fixture_dispatcher()
+        .await
         .dispatch_agent_attach(RequestId::Integer(40), json!({}))
         .await;
     assert!(invalid.1.is_none());
@@ -99,6 +102,7 @@ async fn agent_attach_connection_encodes_live_events_and_slow_consumer_close() {
         AgentAttachFixtureBackend::new(Arc::clone(&store)),
         ConnectionContext::default(),
     );
+    crate::test_support::initialize(&dispatcher).await;
     let (outbound_tx, mut outbound_rx) = mpsc::channel::<String>(2);
     let ConnectionSetup { state, .. } = new_connection_setup(&outbound_tx);
     let id = RequestId::Integer(41);
@@ -157,7 +161,7 @@ async fn agent_attach_connection_encodes_live_events_and_slow_consumer_close() {
 
 #[tokio::test]
 async fn native_v2_subscription_refusals_are_typed_and_release_connection_state() {
-    let dispatcher = fixture_dispatcher();
+    let dispatcher = fixture_dispatcher().await;
     let cases = [
         ("run/watch", json!({}), INVALID_PARAMS, SCHEMA_VIOLATION),
         (

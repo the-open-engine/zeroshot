@@ -139,7 +139,15 @@ impl TargetRunHistoryTransport {
         validate_request_id(request)?;
         match request {
             RunHistoryRequest::List { after } => descriptor.list_url(after.as_ref()),
-            RunHistoryRequest::PartDetail { id } => descriptor.physical_detail_url(id),
+            RunHistoryRequest::DefinitionAt { id, position } => {
+                if !valid_run_cursor(position) {
+                    return Err(RunHistoryTransportError::incompatible());
+                }
+                descriptor.detail_url(id).map(|mut url| {
+                    url.query_pairs_mut().append_pair("at", position.as_str());
+                    url
+                })
+            }
             RunHistoryRequest::Detail { id } => descriptor.detail_url(id),
             RunHistoryRequest::TimelinePage { id, after } => {
                 if after
@@ -150,12 +158,7 @@ impl TargetRunHistoryTransport {
                 }
                 descriptor.timeline_page_url(id, after.as_ref())
             }
-            RunHistoryRequest::Page { id, after } => {
-                if !valid_cursor(after) {
-                    return Err(RunHistoryTransportError::incompatible());
-                }
-                descriptor.page_url(id, after)
-            }
+            RunHistoryRequest::Page { .. } => return Err(RunHistoryTransportError::incompatible()),
         }
         .map_err(incompatible)
     }
@@ -164,7 +167,7 @@ impl TargetRunHistoryTransport {
 fn validate_request_id(request: &RunHistoryRequest) -> Result<(), RunHistoryTransportError> {
     let id = match request {
         RunHistoryRequest::List { after } => after.as_ref(),
-        RunHistoryRequest::PartDetail { id }
+        RunHistoryRequest::DefinitionAt { id, .. }
         | RunHistoryRequest::Detail { id }
         | RunHistoryRequest::Page { id, .. }
         | RunHistoryRequest::TimelinePage { id, .. } => Some(id),
@@ -176,17 +179,7 @@ fn validate_request_id(request: &RunHistoryRequest) -> Result<(), RunHistoryTran
 }
 
 fn valid_run_cursor(cursor: &openengine_cluster_protocol::Cursor) -> bool {
-    let native = zeroshot_engine::native_v2_observability::history::parts::split_cursor(cursor)
-        .map(|(_, cursor)| cursor)
-        .unwrap_or_else(|| cursor.clone());
-    valid_cursor(&native)
-}
-
-fn valid_cursor(cursor: &openengine_cluster_protocol::Cursor) -> bool {
-    cursor
-        .as_str()
-        .strip_prefix("v2:")
-        .is_some_and(|sequence| sequence.parse::<u64>().is_ok())
+    zeroshot_engine::native_v2_observability::valid_run_position(cursor.as_str())
 }
 
 #[async_trait]
@@ -211,7 +204,7 @@ impl RunHistoryTransport for TargetRunHistoryTransport {
         if descriptor.routes.run_launch_names
             && matches!(
                 request,
-                RunHistoryRequest::Detail { .. } | RunHistoryRequest::PartDetail { .. }
+                RunHistoryRequest::Detail { .. } | RunHistoryRequest::DefinitionAt { .. }
             )
         {
             builder = builder.header(

@@ -150,7 +150,7 @@ pub async fn generate_artifacts() -> Vec<Artifact> {
     let cases = [
         (
             "initialize.ndjson",
-            r#"{"jsonrpc":"2.0","id":"init-1","method":"initialize","params":{"protocolVersion":"openengine.cluster/v4"}}"#,
+            r#"{"jsonrpc":"2.0","id":"init-1","method":"initialize","params":{"protocolVersion":"openengine.cluster/v5"}}"#,
         ),
         (
             "get-empty.ndjson",

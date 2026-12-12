@@ -53,7 +53,7 @@ def test_documented_answers_use_sdk_request_identity(
             monkeypatch.setenv("FAKE_HEAD_PART", "new-head")
             continued = await namespace["approve"](run, question)
             assert continued.id == run.id
-            assert continued.current_part_id == "successor"
+            assert continued is run
 
     asyncio.run(exercise())
     calls = read_invocations(fake_native)

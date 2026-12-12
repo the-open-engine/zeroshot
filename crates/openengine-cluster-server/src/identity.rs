@@ -87,6 +87,7 @@ pub struct ConnectionIdentity {
     issued_at_ms: Option<u64>,
     expires_at_ms: u64,
     binding_attributes: BindingAttributes,
+    answerer: Option<openengine_cluster_protocol::AnsweredBy>,
 }
 
 impl ConnectionIdentity {
@@ -98,12 +99,25 @@ impl ConnectionIdentity {
             issued_at_ms: config.issued_at_ms,
             expires_at_ms: config.expires_at_ms,
             binding_attributes: config.binding_attributes,
+            answerer: None,
         }
     }
 
     #[must_use]
     pub fn principal(&self) -> &PrincipalId {
         &self.principal
+    }
+
+    /// The authenticating binding may attest an answer-time label. This value has no wire input.
+    #[must_use]
+    pub fn with_answerer(mut self, answerer: openengine_cluster_protocol::AnsweredBy) -> Self {
+        self.answerer = Some(answerer);
+        self
+    }
+
+    #[must_use]
+    pub fn answerer(&self) -> Option<&openengine_cluster_protocol::AnsweredBy> {
+        self.answerer.as_ref()
     }
 
     #[must_use]

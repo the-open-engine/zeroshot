@@ -78,9 +78,15 @@ impl RunHistoryTimeline {
         after: Option<Cursor>,
     ) -> Option<(usize, Cursor)> {
         let (part, cursor) = match after {
-            Some(cursor) => {
-                super::parts::split_cursor(&cursor).unwrap_or_else(|| (addressed.clone(), cursor))
-            }
+            Some(cursor) => super::super::lineage::resolve_position(
+                addressed,
+                &self
+                    .ranges
+                    .iter()
+                    .map(|r| r.part_id.clone())
+                    .collect::<Vec<_>>(),
+                &cursor,
+            )?,
             None => (
                 self.ranges.first()?.part_id.clone(),
                 self.ranges.first()?.after_cursor.clone(),
@@ -89,6 +95,17 @@ impl RunHistoryTimeline {
         let index = self.ranges.iter().position(|range| range.part_id == part)?;
         let range = &self.ranges[index];
         range.contains(&cursor)?;
+        Some((index, cursor))
+    }
+
+    /// Private checkpoint positions retain the persisted owner-qualified storage grammar.
+    pub(crate) fn stored_position(&self, through: &Cursor) -> Option<(usize, Cursor)> {
+        let (owner, cursor) = super::parts::split_cursor(through)?;
+        let index = self
+            .ranges
+            .iter()
+            .position(|range| range.part_id == owner)?;
+        self.ranges[index].contains(&cursor)?;
         Some((index, cursor))
     }
 
@@ -141,7 +158,7 @@ impl RunHistoryTimeline {
             return None;
         }
         value["historyRevision"] = json!(self.revision);
-        value["ledgerRanges"] = json!(self.ranges);
+
         Some(())
     }
 
@@ -169,6 +186,7 @@ impl RunHistoryTimeline {
             &timeline.ranges[0].after_cursor
         ));
         timeline.stamp(&mut value)?;
+        super::public::definition(run_id, current_part, &mut value);
         Some(value)
     }
 
@@ -266,7 +284,8 @@ impl RunHistoryTimeline {
         if parts.last()? != current_part {
             parts.push(current_part.clone());
         }
-        let mut value = RunPartsPage::from_part(&parts, (index, after), page, head)?.value();
+        let mut value =
+            RunPartsPage::from_part(&parts, (index, after.clone()), page, head)?.value();
         value["runId"] = json!(run_id);
         value["currentPartId"] = json!(current_part);
         if let Some(next_range) = self.ranges.get(index + 1).filter(|_| next == upper) {
@@ -290,6 +309,7 @@ impl RunHistoryTimeline {
         let timeline = self.with_current_head(current_part, &head_cursor)?;
         value["headCursor"] = json!(super::parts::part_cursor(current_part, &head_cursor));
         timeline.stamp(&mut value)?;
+        super::public::page(run_id, &range.part_id, &after, &mut value);
         Some(value)
     }
 }

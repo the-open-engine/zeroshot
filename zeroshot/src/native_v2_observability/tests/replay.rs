@@ -278,14 +278,18 @@ async fn surviving_replay(
         .append(
             &child,
             vec![
-                serde_json::from_value(serde_json::json!({
-                    "kind": "vector", "vector": {
-                        "id": "handoff", "runId": child, "createdAt": 1000,
-                        "kind": "continuation", "resumedFrom": root,
-                        "historyThrough": rewind.then(|| lineage::part_cursor(&root, &through)),
-                    }
-                }))
-                .assert_value(),
+                RunEvent::Vector {
+                    vector: openengine_cluster_protocol::RunVector {
+                        id: openengine_cluster_protocol::VectorId::new("handoff").assert_value(),
+                        run_id: child.clone(),
+                        created_at: UnixTimestampMillis::new(1000).assert_value(),
+                        content: openengine_cluster_protocol::RunVectorContent::Continuation {
+                            resumed_from: root.clone(),
+                            checkpoint_id: None,
+                            history_through: rewind.then(|| lineage::part_cursor(&root, &through)),
+                        },
+                    },
+                },
                 RunEvent::RunStarted,
                 replay_log("replay"),
                 terminal(),
@@ -357,7 +361,6 @@ async fn assert_surviving_watch(
     service: &NativeV2Observability,
     links: &ReplayHandoff,
     through: &Cursor,
-    rewind: bool,
 ) {
     let (_, mut watch) = service
         .watch(RunWatchParams {
@@ -397,7 +400,10 @@ async fn assert_surviving_watch(
         }
     }
     assert_eq!(finished, vec![links.child.clone()]);
-    assert_eq!(suspended, !rewind);
+    assert!(
+        !suspended,
+        "a committed predecessor cannot suspend the current run watch"
+    );
 }
 
 #[tokio::test]
@@ -405,12 +411,12 @@ async fn logical_subscriptions_replay_only_surviving_ranges_and_drain_suspended_
     for (rewind, kept) in [(true, 1), (true, MAX_REPLAY_EVENTS + 3), (false, 2)] {
         let (service, links, through) = surviving_replay(rewind, kept).await;
         assert_surviving_logs(&service, links.root.clone(), &through, kept).await;
-        assert_surviving_watch(&service, &links, &through, rewind).await;
+        assert_surviving_watch(&service, &links, &through).await;
         let (_, mut reconnect) = service
             .logs(RunLogsParams {
                 run_id: links.root.clone(),
                 part_id: None,
-                from_cursor: Some(lineage::part_cursor(&links.root, &through)),
+                from_cursor: Some(lineage::run_position(&links.root, &links.root, &through)),
                 execution: None,
             })
             .await
@@ -490,9 +496,9 @@ async fn logical_watch_usage_includes_discarded_suffixes_and_skipped_parts_on_re
         }));
     for after in [
         None,
-        Some(lineage::part_cursor(&root, &cursor_for(1))),
-        Some(lineage::part_cursor(&child, &cursor_for(0))),
-        Some(lineage::part_cursor(&child, &cursor_for(3))),
+        Some(lineage::run_position(&root, &root, &cursor_for(1))),
+        Some(lineage::run_position(&root, &child, &cursor_for(0))),
+        Some(lineage::run_position(&root, &child, &cursor_for(3))),
     ] {
         let (_, mut stream) = service
             .watch(RunWatchParams {

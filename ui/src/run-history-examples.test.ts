@@ -64,17 +64,20 @@ test('eleven explicitly simulated histories retain renderable immutable definiti
   }
 });
 
-test('Security patch approval shows both answers and handoffs in one step history and graph replay', async () => {
+test('Security patch approval shows both answers across definitions in one step history and graph replay', async () => {
   const rows = (await source.list()).runs.filter((row) =>
     row.title.startsWith('Security patch approval')
   );
   assert.equal(rows.length, 1);
   const { detail, events } = examples.find((example) => example.detail.runId === rows[0].runId)!;
-  const parts = detail.parts!;
-  assert.equal(parts.length, 3);
-  assert.equal(rows[0].currentPartId, parts[2]);
-  assert.equal(rows[0].workspaceRecovery?.successorRunId, undefined);
-  assert.equal((await source.detail(parts[1])).runId, detail.runId);
+  assert.equal(detail.parts, undefined);
+  assert.equal(rows[0].currentPartId, undefined);
+  assert.equal(rows[0].workspaceRecovery, undefined);
+  const definitions = [...new Set(events.map((event) => event.definitionPosition))];
+  assert.equal(definitions.length, 3);
+  for (const position of definitions) {
+    assert.equal((await source.forDefinition!(position!).detail(detail.runId)).runId, detail.runId);
+  }
   const document = { name: detail.runId, graph: detail.graph, runtime: detail.runtime };
   const firstPause = events.findIndex((event) => event.event.kind === 'suspended');
   const paused = projectHistory(document, events, firstPause);
@@ -95,28 +98,27 @@ test('Security patch approval shows both answers and handoffs in one step histor
     final.clock.at,
     final.allControls
   );
-  assert.deepEqual(
-    final.handoffs.map((handoff) => handoff.from),
-    parts.slice(0, 2)
+  assert.equal(final.handoffs.length, 0);
+  assert.ok(
+    answers.every(
+      (answer) => answer.kind === 'answer' && answer.answeredBy?.displayName === 'Example reviewer'
+    )
   );
-  assert.equal(story.filter((entry) => entry.kind === 'continued').length, 2);
+  assert.equal(story.filter((entry) => entry.kind === 'continued').length, 0);
 });
 
-test('the approval example can resume at every retained position inside each part', async () => {
-  const { detail } = examples.find(({ detail }) => detail.title === 'Security patch approval')!;
-  for (const part of detail.parts!) {
-    const complete = await source.page(detail.runId, `${part}@v2:0`);
-    const whole = appendHistory([], complete);
-    const head = Number(complete.partHeadCursor!.slice(3));
-    for (let seq = 0; seq <= head; seq++) {
-      const cursor = `${part}@v2:${seq}`;
-      const page = await source.page(detail.runId, cursor);
-      const expected = whole.filter((event) => Number(event.partCursor!.slice(3)) > seq);
-      assert.deepEqual(appendHistory([], page, cursor), expected);
-      assert.equal(page.nextCursor, complete.nextCursor);
-    }
-    await assert.rejects(source.page(detail.runId, `${part}@v2:${head + 1}`));
+test('the approval example reconnects strictly after every retained opaque position', async () => {
+  const { detail, events } = examples.find(
+    ({ detail }) => detail.title === 'Security patch approval'
+  )!;
+  for (let index = 0; index < events.length; index++) {
+    const after = events[index].cursor;
+    const page = await source.page(detail.runId, after);
+    assert.deepEqual(appendHistory([], page, after), events.slice(index + 1));
+    assert.equal(page.nextCursor, detail.cursor);
   }
+  await assert.rejects(source.page(detail.runId, 'v2:0'));
+  await assert.rejects(source.page(detail.runId, `r5.0.${'0'.repeat(64)}`));
 });
 
 test('examples exercise maps, retries through a review loop, long output, and an authored failure', () => {

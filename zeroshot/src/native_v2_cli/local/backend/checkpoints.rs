@@ -195,7 +195,7 @@ impl LocalCliBackend {
                         earlier_version_refusal(family.root(), restore, error, interrupted)
                     })?;
             timeline
-                .position(family.root(), Some(through))
+                .stored_position(&through)
                 .ok_or(crate::v2_run_ledger::RunLedgerError::InvalidCursor)?;
         }
         Ok(())
