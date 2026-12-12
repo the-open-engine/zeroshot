@@ -30,6 +30,10 @@ use input::delivery_input;
 use review::{review_completion, ReviewProgress, ReviewStep};
 use super::validation::DeliveryValidationStage;
 
+pub(crate) fn valid_delivery_input(input: &Value) -> bool {
+    delivery_input(input).is_ok()
+}
+
 #[derive(Clone)]
 pub struct NativeV2DeliveryAdapter {
     config: Arc<NativeV2DeliveryConfig>,

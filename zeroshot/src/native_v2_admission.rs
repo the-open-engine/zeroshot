@@ -32,6 +32,7 @@ pub(crate) const MAX_AGENT_VERIFIER_ATTEMPTS: u64 = 2;
 
 pub mod profile_expansion;
 
+mod delivery_input;
 mod sizes;
 pub use sizes::resolve_runtime_size;
 
@@ -110,6 +111,8 @@ pub enum NativeV2AdmissionError {
     DeclaredEnvironmentTooLarge { found: usize },
     #[error("Git delivery node {node} declares an invalid contract for worker {worker}")]
     InvalidDeliveryContract { node: NodeName, worker: WorkerRef },
+    #[error("Git delivery node {node} has invalid metadata")]
+    InvalidDeliveryInput { node: NodeName },
     #[error(
         "worker {worker} is reused with inconsistent executable declarations ({first}, {second})"
     )]
@@ -529,6 +532,7 @@ fn prepare_submission(
             .map_err(|error| NativeV2AdmissionError::InvalidRuntime(error.to_string()))?,
     );
     validate_delivery_concurrency(&graph.root)?;
+    delivery_input::validate_known_metadata(&graph.root, &initial_input)?;
     comment::validate_comment_profile(&graph)?;
     comment::validate_comment_input_shape(&graph.root, &initial_input, &runtime)?;
 
@@ -761,7 +765,7 @@ impl WorkerRegistry for GraphBoundWorkerRegistry {
 
 #[cfg(test)]
 #[path = "native_v2_admission/tests.rs"]
-mod tests;
+pub(crate) mod tests;
 
 fn runtime_role(binding: &NodeRuntimeBinding) -> RuntimeRole {
     match binding {

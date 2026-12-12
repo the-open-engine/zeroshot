@@ -4,6 +4,25 @@ use serde_json::json;
 use super::*;
 
 #[test]
+fn runtime_delivery_metadata_rejects_the_same_invalid_values_as_admission() {
+    use crate::native_v2_admission::tests::delivery_metadata::*;
+    for (label, patch) in invalid_metadata() {
+        let mut input = manifest();
+        input
+            .as_object_mut()
+            .assert_value()
+            .extend(patch.as_object().assert_value().clone());
+        assert!(delivery_input(&input).is_err(), "{label}");
+    }
+    for (label, responses, valid) in response_bounds() {
+        let mut input = manifest();
+        input["reviewResponses"] = responses;
+        assert_eq!(delivery_input(&input).is_ok(), valid, "{label}");
+    }
+    delivery_input(&manifest()).assert_value();
+}
+
+#[test]
 fn accepts_manifest_with_optional_canonical_issue_number() {
     let without_issue = delivery_input(&json!({
         "title": "fix: repair checkout",

@@ -50,22 +50,32 @@ fn caller_values(node: &GraphNode, input: &Value, values: &mut Vec<String>) {
     }
 }
 
-fn projected(fields: Option<&PayloadType>, input: &Value) -> Value {
-    let (Some(PayloadType::Record { fields }), Some(object)) = (fields, input.as_object()) else {
-        return input.clone();
-    };
-    let kept = object
-        .iter()
-        .filter(|(name, _)| fields.keys().any(|field| field.as_str() == name.as_str()));
-    Value::Object(
-        kept.map(|(name, value)| (name.clone(), value.clone()))
-            .collect(),
-    )
+pub(super) fn projected(schema: Option<&PayloadType>, input: &Value) -> Value {
+    match (schema, input) {
+        (Some(PayloadType::Null), _) => Value::Null,
+        (Some(PayloadType::Record { fields }), Value::Object(object)) => Value::Object(
+            fields
+                .iter()
+                .filter_map(|(name, field)| {
+                    object
+                        .get(name.as_str())
+                        .map(|value| (name.to_string(), projected(Some(&field.value_type), value)))
+                })
+                .collect(),
+        ),
+        (Some(PayloadType::Array { items }), Value::Array(values)) => Value::Array(
+            values
+                .iter()
+                .map(|value| projected(Some(items), value))
+                .collect(),
+        ),
+        _ => input.clone(),
+    }
 }
 
 /// Whether a delivery node receives an issue URL from the caller as `issueNumber`: targets link
-/// those only when they advertise `openengine.issue-references/v1`. Other values are left to
-/// delivery's own check, because a step may replace them before delivery reads them.
+/// those only when they advertise `openengine.issue-references/v1`. This helper negotiates the
+/// capability; admission and delivery separately validate metadata semantics.
 #[must_use]
 pub fn carries_issue_url(graph: &GraphSpec, input: &Value) -> bool {
     let mut values = Vec::new();
