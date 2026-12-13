@@ -40,6 +40,25 @@ pub(super) fn public_address(catalog: &Catalog, tree: &Tree) -> Option<FileAddre
     ))
 }
 
+fn matches_public_address(catalog: &Catalog, tree: &Tree, requested: &FileAddress) -> bool {
+    let Some(public) = public_address(catalog, tree) else {
+        return false;
+    };
+    if public == *requested {
+        return true;
+    }
+    // Earlier reissued receipts ended at the digest. Accept that exact address for the
+    // same retained tree and run, through the same member and owner checks below.
+    public != tree.address
+        && public.scope == requested.scope
+        && public
+            .path
+            .as_str()
+            .rsplit_once('/')
+            .map(|(parent, _)| parent)
+            == Some(requested.path.as_str())
+}
+
 pub(super) fn tree<'a>(
     store: &DiskFileStore,
     catalog: &'a Catalog,
@@ -60,7 +79,7 @@ pub(super) fn tree<'a>(
             .trees
             .values()
             .find(|tree| {
-                public_address(catalog, tree).as_ref() == Some(address)
+                matches_public_address(catalog, tree, address)
                     && store
                         .member_authority(
                             access,

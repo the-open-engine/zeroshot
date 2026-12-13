@@ -1114,18 +1114,37 @@ fn legacy_receipts_reissue_under_verified_root_without_aliasing_or_resurrecting_
         .iter()
         .map(|old| crate::native_v2_files::publication::canonical_address(&root, old))
         .collect();
+    let digest_only: Vec<_> = canonical
+        .iter()
+        .map(|address| FileAddress {
+            scope: address.scope.clone(),
+            path: path(address.path.as_str().strip_suffix("/report").unwrap()),
+        })
+        .collect();
     assert_ne!(canonical[0], canonical[1]);
     for (index, bytes) in [b"first".as_slice(), b"second".as_slice()]
         .iter()
         .enumerate()
     {
         assert!(listed.contains(&canonical[index]));
+        let seed = FileSelection {
+            address: canonical[index].clone(),
+            member: path(""),
+        };
+        assert_eq!(
+            openengine_cluster_protocol::seed_name(&seed).unwrap(),
+            "report"
+        );
         assert_eq!(
             read_member(&disk, &access, canonical[index].clone(), "data"),
             *bytes
         );
         assert_eq!(
             read_member(&disk, &access, receipts[index].clone(), "data"),
+            *bytes
+        );
+        assert_eq!(
+            read_member(&disk, &access, digest_only[index].clone(), "data"),
             *bytes
         );
     }
@@ -1139,31 +1158,35 @@ fn legacy_receipts_reissue_under_verified_root_without_aliasing_or_resurrecting_
         target: "target-one",
         identity: &other,
     };
-    assert!(
-        disk.list_members(
-            &wrong,
-            &FileSelection {
-                address: canonical[0].clone(),
-                member: path("data")
-            }
-        )
-        .is_err()
-    );
+    for address in [&canonical[0], &digest_only[0]] {
+        assert!(
+            disk.list_members(
+                &wrong,
+                &FileSelection {
+                    address: address.clone(),
+                    member: path("data"),
+                }
+            )
+            .is_err()
+        );
+    }
     assert!(
         disk.bind_public_run(&RunId::new("foreign"), &[RunId::new("foreign"), child])
             .is_err()
     );
     disk.release_publication(&access, &receipts[0]).unwrap();
-    assert!(
-        disk.list_members(
-            &access,
-            &FileSelection {
-                address: canonical[0].clone(),
-                member: path("data")
-            }
-        )
-        .is_err()
-    );
+    for address in [&canonical[0], &digest_only[0]] {
+        assert!(
+            disk.list_members(
+                &access,
+                &FileSelection {
+                    address: address.clone(),
+                    member: path("data"),
+                }
+            )
+            .is_err()
+        );
+    }
     assert_eq!(
         read_member(&disk, &access, canonical[1].clone(), "data"),
         b"second"
