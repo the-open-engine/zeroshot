@@ -46,7 +46,7 @@
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/guides/</loc>
-         <lastmod>2026-12-09</lastmod>
+         <lastmod>2026-12-13</lastmod>
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/guides/acp/</loc>
@@ -107,6 +107,10 @@
     <url>
          <loc>https://zeroshot.sh/docs/current/guides/runtime-environments/</loc>
          <lastmod>2026-12-12</lastmod>
+    </url>
+    <url>
+         <loc>https://zeroshot.sh/docs/current/guides/schedulers/</loc>
+         <lastmod>2026-12-13</lastmod>
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/guides/stacks/</loc>
