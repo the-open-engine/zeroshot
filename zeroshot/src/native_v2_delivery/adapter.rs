@@ -295,6 +295,9 @@ impl NativeV2DeliveryAdapter {
                 Err(_) => Err(DeliveryStop::Runner(NodeRunnerError::DriverDetail("Git delivery panicked".to_owned()))),
             },
         };
+        // Settle the retained update before formatting PR/head diagnostics. Handoff below
+        // handles its cached error; it must not replace the original failure diagnostic.
+        let _ = self.settle_pending_head().await;
         // Publish the original failure before cleanup can replace its settlement outcome.
         self.report_delivery_result(
             &result,

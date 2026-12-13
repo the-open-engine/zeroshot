@@ -454,6 +454,15 @@ pub trait SourceDeliveryAuthority: Send + Sync {
         Ok(SourceHeadUpdateOutcome::Pending)
     }
 
+    /// Settles only a previously dispatched head mutation, without starting a new update.
+    /// Only its validated CAS receipt may grant withdrawal authority for a different head.
+    async fn settle_review_head_update(
+        &self,
+        _previous: &SourceReviewReceipt,
+    ) -> Result<Option<SourceReviewReceipt>, SourceDeliveryError> {
+        Ok(None)
+    }
+
     /// Adopts one provider-authorized review-head transition in the local workspace.
     /// Existing authorities that adopt before returning `Updated` may use this no-op default.
     async fn synchronize_review_head(

@@ -1,6 +1,8 @@
 use crate::source_code_provider::TestReviewCheckpoint;
 use super::*;
 
+#[path = "head_transition_tests.rs"]
+mod head_transition_tests;
 #[path = "http_effect_tests.rs"]
 mod http_effect_tests;
 #[path = "pagination_tests.rs"]
