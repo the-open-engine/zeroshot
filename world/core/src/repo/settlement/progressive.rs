@@ -70,7 +70,8 @@ pub(super) fn hydrate(
 ) -> Option<Value> {
     // Recent activity is useful even before reading every blob for LOC maturity.
     let mut scan = local_scan(root, Some(head));
-    let recent = history::page(root, head, &scan, 0, 256)?;
+    let mut recent = history::page(root, head, &scan, 0, 256)?;
+    history::replay_clock(&mut recent);
     let mut preview = state(reference, Some(head), &scan, &recent);
     preview["historyComplete"] = json!(false);
     preview["locComplete"] = json!(false);
@@ -83,6 +84,7 @@ pub(super) fn hydrate(
         let complete = page.len() < count;
         // Git returns each page newest first. The parser reverses that page.
         events.splice(0..0, page);
+        history::replay_clock(&mut events);
         let mut data = state(reference, Some(head), &scan, &events);
         if complete {
             super::children::attach(&mut data, &events, None, &scan);

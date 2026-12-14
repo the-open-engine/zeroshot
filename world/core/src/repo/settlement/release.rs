@@ -73,12 +73,10 @@ pub(super) fn discover(root: &str, raw: &str) -> Option<Value> {
         .iter()
         .map(|e| json!({"sha": e.sha, "at": history::iso(e.epoch)}))
         .collect();
-    // Git topology determines membership and order. Clock skew/equal dates must not hide commits.
-    let mut clock = events.first()?.epoch - 1;
-    for event in &mut events {
-        event.epoch = event.epoch.max(clock + 1);
-        clock = event.epoch;
+    if events.is_empty() {
+        return None;
     }
+    history::replay_clock(&mut events);
     let mut settlement = progressive::state(&range, Some(&latest), &scan, &events);
     let names = settlement["folders"]
         .as_array()?

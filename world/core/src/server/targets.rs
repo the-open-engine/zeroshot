@@ -49,7 +49,7 @@ pub(super) async fn list(State(app): State<App>) -> Response {
                 "targets": app.store.configured_targets(),
                 "hidden": app.store.hidden_targets(),
                 "editable": app.store.editable_targets(),
-                "canBrowse": target_store::can_browse_folder(),
+                "canBrowse": app.store.editable_targets() && target_store::can_browse_folder(),
             }),
         )
     })
@@ -57,6 +57,9 @@ pub(super) async fn list(State(app): State<App>) -> Response {
 }
 
 pub(super) async fn suggest(State(app): State<App>, Query(params): Query<Params>) -> Response {
+    if let Err(err) = require_editable(&app) {
+        return err_reply(&err);
+    }
     let query = params.get("q").cloned().unwrap_or_default();
     blocking(move || {
         let suggestions = app.store.suggest_targets(&query);

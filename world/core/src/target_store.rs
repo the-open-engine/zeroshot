@@ -4,6 +4,7 @@ pub mod suggest;
 use std::{
     collections::BTreeSet,
     fs,
+    io::Write,
     path::{Path, PathBuf},
 };
 
@@ -55,15 +56,12 @@ fn read_lines(path: &Path) -> Vec<String> {
 }
 
 pub fn read_targets_in(dir: &Path) -> Vec<String> {
-    let listed = read_lines(&targets_path(dir));
-    if !listed.is_empty() {
-        return listed;
+    let path = targets_path(dir);
+    // An existing, empty list means the user cleared their last saved repository.
+    if matches!(path.try_exists(), Ok(false)) && dir == default_config_dir() {
+        return read_lines(&host::home_dir().join(".config/zeroshot-factory/factories"));
     }
-    if dir == default_config_dir() {
-        let legacy = host::home_dir().join(".config/zeroshot-factory/factories");
-        return read_lines(&legacy);
-    }
-    listed
+    read_lines(&path)
 }
 
 pub fn read_hidden_in(dir: &Path) -> Vec<String> {
@@ -86,11 +84,27 @@ fn same_target(a: &str, b: &str) -> bool {
     a == b || normalize_key(a) == normalize_key(b)
 }
 
+// Keep a stable lock file separate from the two files replaced by atomic rename.
+// Holding its handle serializes the whole read/modify/write, including promotion.
+fn lock_config(dir: &Path) -> Result<fs::File> {
+    fs::create_dir_all(dir)?;
+    let file = fs::File::options()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(dir.join("targets.lock"))?;
+    file.lock()?;
+    Ok(file)
+}
+
 fn write_entries(path: &Path, default_header: &str, entries: &[String]) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let existing = fs::read_to_string(path).unwrap_or_default();
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let existing = match fs::read_to_string(path) {
+        Ok(existing) => existing,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(err) => return Err(err.into()),
+    };
     let mut lines: Vec<String> = existing
         .lines()
         .take_while(|line| {
@@ -111,9 +125,9 @@ fn write_entries(path: &Path, default_header: &str, entries: &[String]) -> Resul
     }
     let mut content = lines.join("\n");
     content.push('\n');
-    let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
-    fs::write(&tmp, content)?;
-    fs::rename(&tmp, path)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+    tmp.write_all(content.as_bytes())?;
+    tmp.persist(path).map_err(|err| err.error)?;
     Ok(())
 }
 
@@ -188,6 +202,7 @@ pub fn validate_target(raw: &str) -> Result<ValidatedTarget> {
 
 pub fn add_target_in(dir: &Path, raw: &str) -> Result<(ValidatedTarget, Vec<String>)> {
     let validated = validate_target(raw)?;
+    let _lock = lock_config(dir)?;
     let mut targets = read_targets_in(dir);
     if !targets.iter().any(|t| same_target(t, &validated.path)) {
         targets.push(validated.path.clone());
@@ -207,6 +222,7 @@ pub fn remove_target_in(dir: &Path, raw: &str, also_hide: bool) -> Result<(bool,
     if key.is_empty() {
         return Err(WorldError::InvalidInput("Missing target".into()));
     }
+    let _lock = lock_config(dir)?;
     let mut targets = read_targets_in(dir);
     let before = targets.len();
     targets.retain(|t| !same_target(t, &key));
@@ -253,6 +269,7 @@ pub fn set_visibility_in(
     if key.is_empty() {
         return Err(WorldError::InvalidInput("Missing target".into()));
     }
+    let _lock = lock_config(dir)?;
     let mut hidden = read_hidden_in(dir);
     let mut targets_changed = false;
     if visible {
@@ -272,6 +289,7 @@ pub fn set_visibility_in(
 }
 
 pub fn clear_hidden_in(dir: &Path) -> Result<Vec<String>> {
+    let _lock = lock_config(dir)?;
     let hidden = Vec::new();
     if hidden_path(dir).exists() {
         write_entries(&hidden_path(dir), HIDDEN_HEADER, &hidden)?;
@@ -297,6 +315,25 @@ mod tests {
                 .ok()
         );
         dir.canonicalize().unwrap().to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn concurrent_visibility_updates_keep_every_choice() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = tmp.path();
+        let names: Vec<_> = (0..12).map(|i| format!("repo-{i:02}")).collect();
+        let start = std::sync::Barrier::new(names.len());
+        std::thread::scope(|scope| {
+            for name in &names {
+                scope.spawn(|| {
+                    start.wait();
+                    set_visibility_in(cfg, name, false, false).unwrap();
+                });
+            }
+        });
+        let mut hidden = read_hidden_in(cfg);
+        hidden.sort();
+        assert_eq!(hidden, names);
     }
 
     #[test]

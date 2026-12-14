@@ -21,6 +21,19 @@ pub(super) struct Event {
     pub changes: Vec<Change>,
 }
 
+/// Preserve Git order while making every frame reachable, even after rebases.
+/// Call on the combined history, since author dates can regress across page boundaries.
+pub(super) fn replay_clock(events: &mut [Event]) {
+    let Some((first, rest)) = events.split_first_mut() else {
+        return;
+    };
+    let mut clock = first.epoch;
+    for event in rest {
+        event.epoch = event.epoch.max(clock.saturating_add(1));
+        clock = event.epoch;
+    }
+}
+
 pub(super) struct Change {
     pub path: String,
     pub files: i64,
@@ -149,6 +162,7 @@ pub(super) fn page(
             "--raw",
             "--no-abbrev",
             sha,
+            "--topo-order",
             "--no-renames",
             "--format=%x00%at%x09%h%x09%s",
             "--numstat",

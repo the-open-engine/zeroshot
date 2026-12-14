@@ -333,6 +333,10 @@ jobs:
         run: |
           npm --prefix ui ci --ignore-scripts
           npm --prefix ui run build
+
+      - name: Build embedded World when present in the release source
+        if: hashFiles('world/Cargo.toml') != ''
+        run: |
           npm --prefix world/web ci --ignore-scripts
           npm --prefix world/web run build
 
@@ -387,7 +391,12 @@ jobs:
         shell: bash
 
       - name: Build standalone Zeroshot release binary
+        if: hashFiles('world/Cargo.toml') != ''
         run: cargo build --release --locked -p zeroshot --bin zeroshot --features ui,world --target ${{ matrix.target }}
+
+      - name: Recover a release that predates World
+        if: hashFiles('world/Cargo.toml') == ''
+        run: cargo build --release --locked -p zeroshot --bin zeroshot --features ui --target ${{ matrix.target }}
 
       - name: Verify static Linux release binary
         if: runner.os == 'Linux'

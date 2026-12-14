@@ -28,7 +28,8 @@ function checkout(name) {
   mkdirSync(join(cwd, 'src'), { recursive: true });
   const git = (...args) => execFileSync('git', args, { cwd, env, stdio: 'pipe' });
   git('init', '-q', '-b', 'main');
-  for (const version of [1, 2]) {
+  // Later commits can have older or identical author dates after a rebase.
+  for (const version of [1, 2, 3]) {
     writeFileSync(join(cwd, 'src', 'demo.js'), 'export const version = ' + version + ';\n');
     git('add', 'src');
     git(
@@ -37,6 +38,7 @@ function checkout(name) {
       '-c',
       'user.email=fixture@example.invalid',
       'commit',
+      '--date=' + (version === 1 ? '2025-01-03' : '2025-01-01') + 'T12:00:00Z',
       '-qm',
       'Change ' + version
     );
@@ -69,7 +71,27 @@ async function launch(cwd, args, expected, sessions = 0) {
         const snapshot = await response.json();
         if (!snapshot.loading && !snapshot.hydrating && !snapshot.startupPreview) {
           assert.deepEqual(snapshot.factories.map((f) => f.factory).sort(), expected);
-          for (const repo of snapshot.factories) assert.equal(repo.settlement.totalCommits, 2);
+          const targets = await (await fetch(url + '/api/targets')).json();
+          assert.equal(targets.editable, args.includes('--all'));
+          const suggestions = await fetch(url + '/api/targets/suggest');
+          if (targets.editable) {
+            assert.equal(suggestions.status, 200);
+          } else {
+            assert.equal(suggestions.status, 403, 'A scoped replay must not suggest sibling repos');
+            assert.equal(targets.canBrowse, false);
+          }
+          for (const { settlement } of snapshot.factories) {
+            assert.equal(settlement.totalCommits, 3);
+            const frames = settlement.timeline;
+            assert.deepEqual(
+              frames.map((f) => f.total),
+              [1, 2, 3]
+            );
+            assert.ok(
+              frames.every((f, i) => !i || Date.parse(f.at) > Date.parse(frames[i - 1].at)),
+              'Every frame must be reachable even after a rebase'
+            );
+          }
           assert.equal(snapshot.externalAgentTimeline?.length ?? 0, sessions);
           assert.equal((await fetch(url + '/api/chat/capabilities')).status, 404);
           assert.match(await (await fetch(url)).text(), /<canvas/);
@@ -106,6 +128,13 @@ try {
   await launch(join(first, 'src'), [], ['alpha']);
   await launch(first, [second], ['beta']);
   await launch(workspace, ['--all'], ['alpha', 'beta']);
+  const config = join(home, '.config');
+  mkdirSync(join(config, 'zeroshot-factory'), { recursive: true });
+  mkdirSync(join(config, 'zeroshot-world'), { recursive: true });
+  writeFileSync(join(config, 'zeroshot-factory', 'factories'), second + '\n');
+  await launch(first, ['--all'], ['alpha', 'beta']);
+  writeFileSync(join(config, 'zeroshot-world', 'targets'), '# Explicitly cleared\n');
+  await launch(first, ['--all'], ['alpha']);
   await launch(first, ['--include-agents'], ['alpha'], 1);
   await launch(first, [], ['alpha']);
   for (const args of [[], ['--all', first], ['missing']]) {

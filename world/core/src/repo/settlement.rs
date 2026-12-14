@@ -20,8 +20,8 @@ pub use diff::lane_diff;
 
 static SETTLEMENTS: LazyLock<Cache<String, Value>> = LazyLock::new(Cache::new);
 static SETTLEMENTS_DISK: DiskCache = DiskCache::new("settlements.json");
-/// Bump when a saved settlement lacks a field the map needs, so it is measured again (6: subfolder history).
-const SETTLEMENTS_DISK_VERSION: u64 = 6;
+/// Rebuild older settlements whose frames can go backwards after a rebase.
+const SETTLEMENTS_DISK_VERSION: u64 = 7;
 
 pub fn git_head(root: &str, reference: &str) -> Option<String> {
     let out = git_text(root, &["rev-parse", "--verify", "--quiet", reference], 5)?;

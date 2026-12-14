@@ -63,13 +63,7 @@ pub fn registry(override_path: Option<&PathBuf>) -> Vec<String> {
     if let Some(path) = override_path {
         return read_registry(path);
     }
-    let config = config_dir();
-    let listed = read_registry(&config.join("zeroshot-world/targets"));
-    if listed.is_empty() {
-        read_registry(&config.join("zeroshot-factory/factories"))
-    } else {
-        listed
-    }
+    crate::target_store::read_targets_in(&crate::target_store::default_config_dir())
 }
 
 pub fn discover_paths() -> Vec<String> {

@@ -3,7 +3,6 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
-    sync::OnceLock,
     time::{Duration, Instant},
 };
 
@@ -26,31 +25,38 @@ const EMPTIED: [&str; 4] = [
 
 #[derive(Default)]
 pub(super) struct LastMap {
-    file: OnceLock<PathBuf>,
-    /// When the map was last saved, and the layout it had.
-    saved: Mutex<Option<(Instant, u64)>>,
+    selection: Mutex<Option<Selection>>,
+}
+
+struct Selection {
+    file: PathBuf,
+    saved: Option<(Instant, u64)>,
 }
 
 impl LastMap {
-    /// Fix the file for this process from the selection of targets. Later calls change nothing.
+    /// A refresh can change the selected repositories without restarting the server.
     pub(super) fn prime(&self, key: &str) {
-        self.file.get_or_init(|| {
-            traces::cache::directory().join(format!("last-map-{:016x}.json", fnv1a(key.as_bytes())))
-        });
+        let name = format!("last-map-v2-{:016x}.json", fnv1a(key.as_bytes()));
+        self.prime_at(traces::cache::directory().join(name));
     }
 
-    #[cfg(test)]
-    pub(super) fn prime_at(&self, file: PathBuf) {
-        self.file.set(file).unwrap();
+    fn prime_at(&self, file: PathBuf) {
+        let mut selection = self.selection.lock();
+        if selection
+            .as_ref()
+            .is_none_or(|current| current.file != file)
+        {
+            *selection = Some(Selection { file, saved: None });
+        }
     }
 
     /// Save a complete map once per `SAVE_EVERY`, and at once when its layout changed.
     pub(super) fn save(&self, data: &Value) {
-        let Some(file) = self.file.get() else {
+        let mut selection = self.selection.lock();
+        let Some(Selection { file, saved }) = selection.as_mut() else {
             return;
         };
         let shape = layout_shape(data);
-        let mut saved = self.saved.lock();
         if saved.is_some_and(|(at, was)| was == shape && at.elapsed() < SAVE_EVERY) {
             return;
         }
@@ -64,7 +70,8 @@ impl LastMap {
 
     /// Nothing until the refresh worker has primed the file: handlers never run discovery themselves.
     pub(super) fn load(&self) -> Option<String> {
-        let text = std::fs::read_to_string(self.file.get()?).ok()?;
+        let file = self.selection.lock().as_ref()?.file.clone();
+        let text = std::fs::read_to_string(file).ok()?;
         if text.is_empty() {
             return None;
         }
@@ -168,6 +175,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn changing_targets_keeps_each_preview_with_its_selection() {
+        let dir = tempfile::tempdir().unwrap();
+        let map = LastMap::default();
+        let a = dir.path().join("last-map-a.json");
+        let b = dir.path().join("last-map-b.json");
+        map.prime_at(a.clone());
+        map.save(&json!({"at": "first", "factories": [{"factory":"alpha"}]}));
+        map.prime_at(b);
+        assert!(map.load().is_none());
+        // A new selection can have the same layout and still needs its own save.
+        map.save(&json!({"at": "second", "factories": [{"factory":"alpha"}]}));
+        let saved = || serde_json::from_str::<Value>(&map.load().unwrap()).unwrap();
+        assert_eq!(saved()["at"], "second");
+        map.save(&json!({"at": "third", "factories": [{"factory":"beta"}]}));
+        map.prime_at(a);
+        assert_eq!(saved()["at"], "first");
+    }
+
+    #[test]
     fn a_new_town_or_road_is_saved_at_once_and_other_changes_wait() {
         let dir = tempfile::tempdir().unwrap();
         let map = LastMap::default();
@@ -215,9 +241,7 @@ mod tests {
             map.load().is_none(),
             "nothing before the worker primes the file"
         );
-        map.file
-            .set(dir.path().join("last-map-00000000000000ff.json"))
-            .unwrap();
+        map.prime_at(dir.path().join("last-map-00000000000000ff.json"));
         assert!(map.load().is_none());
         for incomplete in [
             json!({"at": "t", "loading": true, "factories": [{"factory": "a"}]}),
