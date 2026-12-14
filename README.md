@@ -43,14 +43,6 @@ run again.
 In a 20-task ProgramBench study with Codex CLI, GPT-5.6 Luna in a two-node review loop reached
 GPT-5.6 Sol's single-session score at a median 58% of its cost. [Benchmark and methodology](https://zeroshot.sh/blog/review-loop/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot)
 
-## Workspace UI
-
-Run `zeroshot ui` to edit graphs, follow a live run or replay a finished one in your browser.
-
-<p align="center">
-  <img src="docs/assets/zeroshot-ui-light.webp" alt="zeroshot ui showing the Steps view of a simulated API compatibility release where Round 1 fails Compatibility review, routes through repair, and passes both reviews in Round 2." width="840" />
-</p>
-
 ## Get started
 
 The npm installer needs Node.js 18 or newer and supports Linux, macOS and Windows. It installs
@@ -148,8 +140,9 @@ Run any built-in graph as is, or copy it in `zeroshot ui` as the start of your o
 
 ### Observe, steer and integrate
 
-- Follow events with `watch` or `logs`, attach to an execution, steer a node or resume from a
-  checkpoint. [CLI and browser controls](docs/guides/observe-and-control.md)
+- Follow events with `watch` or `logs`, attach to an execution, steer a node, resume from a
+  checkpoint, or inspect and replay runs in your browser with `zeroshot ui`.
+  [CLI and browser controls](docs/guides/observe-and-control.md)
 - `zeroshot target serve` exposes the [JSON-RPC WebSocket API](https://zeroshot.sh/docs/current/reference/cluster/api/).
   Experimental [`zeroshot acp`](docs/guides/acp.md) exposes a saved local profile through Agent
   Client Protocol. [Source-code adapter contract](docs/project/source-code-adapters.md)

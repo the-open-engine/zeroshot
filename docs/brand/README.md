@@ -1,9 +1,8 @@
 # Zeroshot README visuals
 
-The [repository README](../../README.md) uses the `zeroshot-lockup.png` masthead, a still of the
-example graph and a [Workspace UI screenshot](../assets/zeroshot-ui-light.webp) from the “Api
-compatibility release” example. All three use the light palette on GitHub. The [docs home](../index.md)
-embeds the graph as animated SVGs. See the [design guide](../../ui/DESIGN.md) for typography and colors.
+The [repository README](../../README.md) uses the `zeroshot-lockup.png` masthead and a still of
+the example graph. Both use the light palette on GitHub. The [docs home](../index.md) embeds the
+graph as animated SVGs. See the [design guide](../../ui/DESIGN.md) for typography and colors.
 
 ## Example graph
 
