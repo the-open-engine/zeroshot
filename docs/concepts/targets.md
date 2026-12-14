@@ -59,10 +59,17 @@ for each harness's behavior.
 
 ### Workspace snapshot disk usage
 
-Snapshots include ignored files such as `node_modules/` and `target/`. Where filesystem cloning is
-unavailable, staging needs another full workspace copy as well as checkpoint storage. Concurrent
-runs increase peak usage. Remove unnecessary build artifacts or keep large generated directories
-outside the workspace when disk space is tight.
+Workspace checkpoints omit subdirectories containing a valid
+[`CACHEDIR.TAG`](https://bford.info/cachedir/), before copying them into staging. The workspace root
+and `.git` trees are always retained. Omitted caches stay in the live workspace during capture;
+restoring a checkpoint removes stale caches, and build tools regenerate them as needed. Older
+checkpoints still restore any cache data they contain.
+
+Untagged ignored files and directories, including `node_modules/` and existing `target/` directories
+without a valid tag, remain included. Where filesystem cloning is unavailable, staging needs another
+copy of the included workspace data as well as checkpoint storage. Concurrent runs increase peak
+usage. Remove unnecessary build artifacts or keep large generated directories outside the workspace
+when disk space is tight.
 
 Restic failures report the operation and failure stage or exit status without exposing private
 child output. A failed backup leaves the previous published checkpoint available.

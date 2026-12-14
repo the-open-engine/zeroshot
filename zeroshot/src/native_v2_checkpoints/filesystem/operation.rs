@@ -10,7 +10,9 @@ use tokio::runtime::Handle;
 use tokio::sync::watch;
 
 use crate::execution::driver::DriverCancellation;
-use crate::native_v2_capsule::provider_process::copy_workspace_entry_with_socket_skip;
+use crate::native_v2_capsule::provider_process::{
+    copy_workspace_entry_with_options, WorkspaceCopyOptions,
+};
 use crate::native_v2_delivery::command::{GitCommandOutput, capture_sensitive_until_stopped};
 
 pub(crate) struct SnapshotOperation {
@@ -56,40 +58,43 @@ impl SnapshotOperation {
     }
 
     pub(crate) fn copy(&self, source: &Path, target: &Path) -> io::Result<()> {
-        self.copy_with_socket_skip(source, target, None)
+        self.copy_with_options(source, target, WorkspaceCopyOptions::default())
     }
 
     pub(super) fn copy_workspace(&self, source: &Path, target: &Path) -> io::Result<()> {
-        self.copy_with_socket_skip(
+        self.copy_with_options(
             source,
             target,
-            Some(&|path| {
-                if let Ok(relative) = path.strip_prefix(target) {
-                    self.skipped_sockets
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .push(relative.to_owned());
-                }
-            }),
+            WorkspaceCopyOptions {
+                skip_cache_directories: true,
+                skip_socket: Some(&|path| {
+                    if let Ok(relative) = path.strip_prefix(target) {
+                        self.skipped_sockets
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .push(relative.to_owned());
+                    }
+                }),
+            },
         )
     }
 
-    fn copy_with_socket_skip(
+    fn copy_with_options(
         &self,
         source: &Path,
         target: &Path,
-        skip_socket: Option<&dyn Fn(&Path)>,
+        options: WorkspaceCopyOptions<'_>,
     ) -> io::Result<()> {
         self.check()?;
         let request = self
             .stopping
             .clone()
             .unwrap_or_else(|| watch::channel(false).1);
-        let result = copy_workspace_entry_with_socket_skip(
+        let result = copy_workspace_entry_with_options(
             source,
             target,
             &DriverCancellation::new(request),
-            skip_socket,
+            options,
         );
         if result.is_err() && self.is_stopping() {
             return Err(super::super::stopped());
