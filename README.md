@@ -4,11 +4,13 @@
   <img src="docs/brand/zeroshot-lockup.png" alt="zeroshot" width="840" />
 </a>
 
-**An open-source workflow engine for coding agents.**
+**Prompts are suggestions. Graphs are enforced.**
+
+An open-source workflow engine for Claude Code, Codex, Copilot CLI, and other coding agents.
 
 [zeroshot.sh](https://zeroshot.sh/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot) · [Docs](https://zeroshot.sh/docs/) · [Research blog](https://zeroshot.sh/blog/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot) · [Platform](https://app.zeroshot.sh/docs) · [Discord](https://theopenengine.com/discord)
 
-[![npm](https://img.shields.io/npm/v/@the-open-engine-company/zeroshot?style=flat&color=c2240c&labelColor=26221c)](https://www.npmjs.com/package/@the-open-engine-company/zeroshot) [![PyPI](https://img.shields.io/pypi/v/the-open-engine-zeroshot?style=flat&color=4a433a&labelColor=26221c)](https://pypi.org/project/the-open-engine-zeroshot/) [![license](https://img.shields.io/badge/license-MIT-4a433a?style=flat&labelColor=26221c)](LICENSE)
+[![GitHub stars](https://img.shields.io/github/stars/the-open-engine/zeroshot?style=flat&color=c2240c&labelColor=26221c)](https://github.com/the-open-engine/zeroshot/stargazers) [![npm](https://img.shields.io/npm/v/@the-open-engine-company/zeroshot?style=flat&color=4a433a&labelColor=26221c)](https://www.npmjs.com/package/@the-open-engine-company/zeroshot) [![PyPI](https://img.shields.io/pypi/v/the-open-engine-zeroshot?style=flat&color=4a433a&labelColor=26221c)](https://pypi.org/project/the-open-engine-zeroshot/) [![license](https://img.shields.io/badge/license-MIT-4a433a?style=flat&labelColor=26221c)](LICENSE)
 
 </div>
 
@@ -16,9 +18,11 @@
 npm install -g @the-open-engine-company/zeroshot
 ```
 
-Define who writes a change, who reviews it, and where rejected work goes for repair. Your graph
-selects the agent and model for each step. Zeroshot enforces the routes and retry limits.
-Local runs use your agent CLI's credentials and need no zeroshot account.
+Ask a single coding agent to check its own work and it stops early. Zeroshot lets you define who
+writes a change, who reviews it with fresh context, and where rejected work loops back for repair
+— mixing Claude Code, Codex, Copilot CLI, Pi, Antigravity, OpenCode and Hermes across steps. The
+engine enforces the routes and retry limits. Local runs use your existing agent CLI logins and
+subscriptions, with no zeroshot account and no telemetry.
 
 ## How it works
 
@@ -40,17 +44,42 @@ run again.
 
 </details>
 
-In a 20-task ProgramBench study with Codex CLI, GPT-5.6 Luna in a two-node review loop reached
-GPT-5.6 Sol's single-session score at a median 58% of its cost. [Benchmark and methodology](https://zeroshot.sh/blog/review-loop/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot)
+### Benchmarks
+
+| Benchmark                                                                                                                             | Graph                                | Result                                                                                                                                                                                 |
+| ------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **[ReviewBench](https://zeroshot.sh/blog/multi-harness-review/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot)** (219 PRs) | Parallel Claude Code + Codex reviews | **70.7% grounded F1** — highest published entry (runners-up are closed source), in **2m 42s** per PR                                                                                   |
+| **[ProgramBench](https://zeroshot.sh/blog/review-loop/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot)** (20 tasks)        | Two-node build-and-check loop        | Matched the larger model's score at a **median 58% of its cost** and beat it on **15 of 20** tasks at equal cost; **100 of 100** self-checking single sessions stopped after one build |
+
+Zeroshot also builds itself: see [recent merged PRs](https://github.com/the-open-engine/zeroshot/pulls?q=is%3Apr+is%3Amerged+author%3Aapp%2Fzeroshot-app) opened and verified by zeroshot runs on this repository.
+
+## Why graphs instead of subagents or prompt loops
+
+- **Enforced routing, not hopeful prompting:** reviewers start with fresh context and return
+  declared verdicts; the engine decides whether work loops back for repair or ships.
+- **Mix agents across vendors on your existing logins:** have Codex write and Claude Code review,
+  or put both on the same PR, without paying a separate API bill for local runs.
+- **Checked upfront and resumable:** `--validate-only` type-checks routes and retry bounds before
+  spending tokens, and failed runs resume from checkpoints without redoing finished steps.
 
 ## Get started
 
 The npm installer needs Node.js 18 or newer and supports Linux, macOS and Windows. It installs
 skills for Claude Code, Codex, Copilot CLI, Pi and Antigravity. [Installation options](docs/getting-started/install.md)
 
-### Run a first task
+### Review a pull request (zero-risk first run)
 
-Sign in to your agent CLI, open it in your repository and ask for a change.
+The built-in [`code-review`](docs/guides/code-review.md) graph is derived from our ReviewBench
+graph. It splits a PR into review units, runs parallel Claude Code and Codex reviewers on each,
+and verifies every finding into one Markdown comment without editing tracked files.
+
+Sign in to your agent CLI, open it in your repository and ask:
+
+```text
+use zeroshot's code-review graph to review PR #42
+```
+
+### Implement a change with review and repair
 
 ```text
 use zeroshot to let users export their data as CSV. Keep the changes local.
@@ -83,33 +112,18 @@ zeroshot it
 For a hand-written graph, the [review loop guide](docs/guides/review-loop.md) includes runnable
 graph, input and runtime files.
 
-### Start from Jira, Linear or GitHub issues
-
-`--task-from` reads an issue before the run and links the delivered PR or MR back to it. Use the
-`runtime.json` from the CLI quick start. See [supported trackers, credentials and URL formats](docs/guides/issue-trackers.md).
-
-```bash
-zeroshot run --title "PAY-412" \
-  --template software-change --pr \
-  --task-from https://acme.atlassian.net/browse/PAY-412 \
-  --uniform-runtime-config runtime.json \
-  --cwd /path/to/checkout
-```
-
-From Python, install `the-open-engine-zeroshot` with pip and use the [async SDK](sdks/python/README.md).
-
 ## Built-in graphs
 
-Run any built-in graph as is, or copy it in `zeroshot ui` as the start of your own.
+Run any built-in graph as is, or export it as the start of your own with `zeroshot template show <name>`.
 
-| Graph             | What it does                                                                                              |
-| ----------------- | --------------------------------------------------------------------------------------------------------- |
-| `software-change` | Implements a task, runs acceptance and code review in parallel, repairs rejections, and delivers a PR     |
-| `single-worker`   | Runs one coding agent with no review loop                                                                 |
-| `pr-review`       | Checks how an existing pull request behaves and posts a concise review comment                            |
-| `issue-review`    | Reviews a GitHub issue proposal and posts the report as a comment by default                              |
-| `code-review`     | Runs specialist reviewers in depth and posts verified findings in one comment                             |
-| `auto-research`   | Runs ten iterative experiment rounds by default, keeping a result only when the progress judge accepts it |
+| Graph                                       | What it does                                                                                              |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `software-change`                           | Implements a task, runs acceptance and code review in parallel, repairs rejections, and delivers a PR     |
+| `single-worker`                             | Runs one coding agent with no review loop                                                                 |
+| [`code-review`](docs/guides/code-review.md) | Runs parallel specialist reviewers across model families and posts verified findings in one comment       |
+| `pr-review`                                 | Checks how an existing pull request behaves and posts a concise review comment                            |
+| `issue-review`                              | Reviews a GitHub issue proposal and posts the report as a comment by default                              |
+| `auto-research`                             | Runs ten iterative experiment rounds by default, keeping a result only when the progress judge accepts it |
 
 ## Capabilities
 
@@ -121,8 +135,8 @@ Run any built-in graph as is, or copy it in `zeroshot ui` as the start of your o
   [import another profile](docs/reference/cluster/graph.md#profile-imports).
 - Assign [an agent and model per node](docs/reference/runtime-plan.md#per-node-lanes). Choose from
   Claude Code, Codex, Copilot CLI, Pi, Antigravity, OpenCode and Hermes. [Supported providers](docs/project/harness-adapters.md)
-- Keep edits in your workspace, push a branch, publish or merge a PR, or create a forge issue.
-  [Delivery support by forge](docs/guides/forge-delivery.md)
+- Start runs from Jira, Linear or GitHub issues with `--task-from` and link delivered PRs or MRs
+  back to them. [Issue trackers](docs/guides/issue-trackers.md) · [Delivery support by forge](docs/guides/forge-delivery.md)
 - Use [plans](docs/guides/planning.md) and Platform [stacked PRs](docs/guides/stacks.md) for
   dependent changes. Share lessons between runs through [Active Memory](docs/guides/active-memory.md).
 - [File workflows](docs/guides/file-workflows.md) use plain directories and typed file artifacts.
@@ -143,6 +157,7 @@ Run any built-in graph as is, or copy it in `zeroshot ui` as the start of your o
 - Follow events with `watch` or `logs`, attach to an execution, steer a node, resume from a
   checkpoint, or inspect and replay runs in your browser with `zeroshot ui`.
   [CLI and browser controls](docs/guides/observe-and-control.md)
+- Drive runs from Python with `pip install the-open-engine-zeroshot` and the [async SDK](sdks/python/README.md).
 - `zeroshot target serve` exposes the [JSON-RPC WebSocket API](https://zeroshot.sh/docs/current/reference/cluster/api/).
   Experimental [`zeroshot acp`](docs/guides/acp.md) exposes a saved local profile through Agent
   Client Protocol. [Source-code adapter contract](docs/project/source-code-adapters.md)
