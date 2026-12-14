@@ -96,7 +96,7 @@ Compose the control flow your codebase actually needs. [Explore all 19 mechanism
 
 <p align="center">
   <a href="https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#mechanisms">
-    <img src="docs/assets/graph-mechanisms.png" alt="Three zeroshot graph mechanisms: map fans out a list across parallel update-and-review steps into a report; import nests Release, Review and Compatibility profiles before opening a PR; ask pauses after a dry run for owner approval before migrating or stopping." width="840" />
+    <img src="docs/assets/graph-mechanisms.png" alt="Six zeroshot graph mechanisms: map fans out a list across parallel update-and-review steps; votes routes on a 2-of-3 quorum; peers lets API and UI agents exchange messages in parallel; import nests Release, Review and Compatibility profiles; ask pauses for human approval; wait pauses until a scheduled time." width="840" />
   </a>
 </p>
 

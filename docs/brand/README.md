@@ -80,7 +80,7 @@ JS
 | --------------------------------- | -------------------------------------- | -------------------------------------------------------------- | ---------- |
 | `zeroshot-lockup.html`            | `#lockup`                              | `zeroshot-lockup.png`                                          | 840 × 104  |
 | `boreal-before-after.html`        | `#boreal`                              | `../assets/boreal-before-after.webp` (via PNG + `cwebp -q 90`) | 840 × 500  |
-| `graph-mechanisms.html`           | `#mechanisms`                          | `../assets/graph-mechanisms.png`                               | 840 × 400  |
+| `graph-mechanisms.html`           | `#mechanisms`                          | `../assets/graph-mechanisms.png`                               | 840 × 600  |
 | `zeroshot-hero-{light,dark}.html` | `.hero`                                | Matching `zeroshot-hero-*.png`                                 | 1280 × 400 |
 | `zeroshot-hero-mobile.html`       | `.hero`                                | `zeroshot-hero-mobile.png`                                     | 561 × 701  |
 | `social/buttons.html`             | `#discord-cta`, `#zeroshot-site`, `#x` | `social/<id>-<theme>.png`                                      | 480 × 160  |
@@ -99,9 +99,10 @@ JS
   subsets: f, j and their ligatures have a plain stem and hook instead of ball terminals. Keep that
   change when updating the font from upstream.
 - The Boreal flight-game stills (`assets/boreal-original.jpg`, `assets/boreal-reviewed.jpg`) and
-  the three mechanism SVGs in `graph-mechanisms.html` come from `zeroshot-landing-page` commit
-  `ead599b` (December 14, 2026): `public/boreal/{original,reviewed}.jpg` and
-  `partials/graph-{map,nested,ask}.html`.
+  the six mechanism SVGs in `graph-mechanisms.html` come from `zeroshot-landing-page` commit
+  `ead599b` (December 14, 2026): `public/boreal/{original,reviewed}.jpg`,
+  `partials/graph-{map,nested,ask}.html`, and `partials/example-graphs.html`
+  (`votes`, `peers`, `wait`).
 - The [starred-by strip](social/starred-by.html) names companies that individual stargazers listed
   on their GitHub profiles. Its marks come from Simple Icons (CC0), including the v11 Amazon and
   Microsoft marks.

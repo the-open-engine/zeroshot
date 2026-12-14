@@ -50,7 +50,6 @@
         border-radius: 8px;
         background: var(--paper);
         border: 1px solid #d9d2c5;
-        padding: 18px 0 18px;
         overflow: hidden;
         font-family: var(--ui);
         color: var(--ink);
@@ -72,18 +71,22 @@
       .panel {
         display: flex;
         flex-direction: column;
-        padding: 0 16px;
+        padding: 16px 16px 14px;
         min-width: 0;
       }
-      .panel + .panel {
+      .panel:nth-child(3n + 2),
+      .panel:nth-child(3n + 3) {
         border-left: 1px solid var(--hairline);
+      }
+      .panel:nth-child(n + 4) {
+        border-top: 1px solid var(--hairline);
       }
       .heading {
         display: flex;
         align-items: baseline;
         justify-content: space-between;
         gap: 8px;
-        margin-bottom: 10px;
+        margin-bottom: 8px;
       }
       .title {
         font-size: 14.5px;
@@ -97,7 +100,7 @@
         color: var(--muted);
       }
       .stage {
-        height: 150px;
+        height: 144px;
         display: flex;
         align-items: center;
         justify-content: center;
@@ -109,25 +112,32 @@
         overflow: visible;
       }
       #example-arrow path,
-      .flow-sketch .flow-edge {
+      .flow-sketch .flow-edge,
+      .flow-sketch .clock-hands {
         fill: none;
         stroke: var(--marker-ink);
         stroke-linecap: round;
         stroke-linejoin: round;
         stroke-width: 1.85;
       }
+      .flow-sketch .return {
+        stroke: var(--rust);
+        stroke-dasharray: 4 3;
+      }
       .flow-sketch text {
         fill: var(--marker-ink);
         text-anchor: middle;
         font: 600 20px var(--hand);
       }
-      .flow-node path {
+      .flow-node path,
+      .flow-node circle {
         fill: var(--paper-lit);
         stroke: var(--marker-ink);
         stroke-width: 1.9;
         stroke-linejoin: round;
       }
       .flow-node.gate path,
+      .flow-node.gate circle,
       .flow-node.stop path {
         stroke: var(--rust);
       }
@@ -219,6 +229,79 @@
         </div>
         <div class="panel">
           <div class="heading">
+            <span class="title">Voting on results</span>
+            <span class="tag">votes</span>
+          </div>
+          <div class="stage">
+            <svg class="flow-sketch" viewBox="0 0 376 158" role="img" aria-label="Voting on results">
+              <path class="flow-edge" d="M95 32 Q114 32 127 78 H146" marker-end="url(#example-arrow)" />
+              <path class="flow-edge" d="M95 78 H146" marker-end="url(#example-arrow)" />
+              <path class="flow-edge" d="M95 124 Q114 124 127 78 H146" marker-end="url(#example-arrow)" />
+              <path class="flow-edge" d="M233 78 Q249 78 260 45 H272" marker-end="url(#example-arrow)" />
+              <path class="flow-edge" d="M233 78 Q249 78 260 116 H272" marker-end="url(#example-arrow)" />
+              <g class="flow-node">
+                <path d="M7 13 l86 -1 -1 40 -85 1z" />
+                <text x="50" y="38">Accept</text>
+              </g>
+              <g class="flow-node">
+                <path d="M7 59 l86 -1 -1 40 -85 1z" />
+                <text x="50" y="84">Reject</text>
+              </g>
+              <g class="flow-node">
+                <path d="M7 105 l86 -1 -1 40 -85 1z" />
+                <text x="50" y="130">Accept</text>
+              </g>
+              <g class="flow-node gate">
+                <path d="M161 58 l60 1 10 19 -10 20 -60 -1 -10 -19z" />
+                <text x="191" y="84">2 of 3?</text>
+              </g>
+              <g class="flow-node done">
+                <path d="M275 26 l96 -1 -1 40 -95 1z" />
+                <text x="323" y="51">Comment</text>
+              </g>
+              <g class="flow-node">
+                <path d="M275 97 l96 -1 -1 40 -95 1z" />
+                <text x="323" y="122">Repair</text>
+              </g>
+              <text class="flow-note" x="254" y="28">yes</text>
+              <text class="flow-note" x="253" y="142">no</text>
+            </svg>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="heading">
+            <span class="title">Peer messages</span>
+            <span class="tag">peers</span>
+          </div>
+          <div class="stage">
+            <svg class="flow-sketch" viewBox="0 0 376 158" role="img" aria-label="Peer messages">
+              <path class="flow-edge" d="M85 78 Q101 78 112 35 H135" marker-end="url(#example-arrow)" />
+              <path class="flow-edge" d="M85 78 Q101 78 112 124 H135" marker-end="url(#example-arrow)" />
+              <path class="flow-edge" d="M232 35 Q249 35 258 78 H272" marker-end="url(#example-arrow)" />
+              <path class="flow-edge" d="M232 124 Q249 124 258 78 H272" marker-end="url(#example-arrow)" />
+              <path class="flow-edge return" d="M160 58v43" marker-end="url(#example-arrow)" />
+              <text class="flow-note" x="206" y="84">message</text>
+              <g class="flow-node">
+                <path d="m4 59 76-1-1 40-75 1z" />
+                <text x="42" y="84">Change</text>
+              </g>
+              <g class="flow-node">
+                <path d="m140 16 90-1-1 40-89 1z" />
+                <text x="185" y="41">API agent</text>
+              </g>
+              <g class="flow-node">
+                <path d="m140 105 90-1-1 40-89 1z" />
+                <text x="185" y="130">UI agent</text>
+              </g>
+              <g class="flow-node done">
+                <path d="m276 59 96-1-1 40-95 1z" />
+                <text x="324" y="84">Integrate</text>
+              </g>
+            </svg>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="heading">
             <span class="title">Nested profiles</span>
             <span class="tag">import</span>
           </div>
@@ -281,6 +364,31 @@
               </g>
               <text class="flow-note" x="248" y="26">approved</text>
               <text class="flow-note" x="218" y="151">declined or expired</text>
+            </svg>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="heading">
+            <span class="title">Timed waits</span>
+            <span class="tag">wait</span>
+          </div>
+          <div class="stage">
+            <svg class="flow-sketch" viewBox="0 0 376 158" role="img" aria-label="Timed waits">
+              <path class="flow-edge" d="M96 78 H143" marker-end="url(#example-arrow)" />
+              <path class="flow-edge" d="M221 78 H269" marker-end="url(#example-arrow)" />
+              <g class="flow-node">
+                <path d="M6 59 l88 -1 -1 40 -87 1z" />
+                <text x="50" y="84">Run test</text>
+              </g>
+              <g class="flow-node done">
+                <path d="M272 59 l94 -1 -1 40 -93 1z" />
+                <text x="319" y="84">Run again</text>
+              </g>
+              <g class="flow-node gate">
+                <circle cx="182" cy="78" r="33" />
+                <path class="clock-hands" d="M182 58v20l13 9" />
+              </g>
+              <text class="flow-note" x="182" y="137">tomorrow at 09:00</text>
             </svg>
           </div>
         </div>
