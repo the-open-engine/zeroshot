@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=840" />
+    <title>zeroshot graph mechanisms</title>
+    <style>
+      @font-face {
+        font-family: "Caveat";
+        src: url("assets/caveat.ttf") format("truetype");
+        font-weight: 400 700;
+      }
+      @font-face {
+        font-family: "Spline Sans";
+        src: url("assets/spline-sans.ttf") format("truetype");
+        font-weight: 400 700;
+      }
+      :root {
+        --paper: #faf7f1;
+        --paper-lit: #fffcf6;
+        --surface-3: rgba(255, 255, 255, 0.65);
+        --ink: #171411;
+        --ink-2: #4a433a;
+        --muted: #6a6053;
+        --hairline: #e4ded3;
+        --marker-ink: #26221c;
+        --rust: #c2240c;
+        --green: #2a7d3f;
+        --hand: "Caveat", cursive;
+        --ui: "Spline Sans", system-ui, sans-serif;
+        --mono: ui-monospace, "SFMono-Regular", Menlo, monospace;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        background: transparent;
+      }
+      .flow-defs {
+        position: absolute;
+        width: 0;
+        height: 0;
+      }
+      .sheet {
+        position: relative;
+        width: 840px;
+        border-radius: 8px;
+        background: var(--paper);
+        border: 1px solid #d9d2c5;
+        padding: 18px 0 18px;
+        overflow: hidden;
+        font-family: var(--ui);
+        color: var(--ink);
+      }
+      .sheet::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        opacity: 0.035;
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+      }
+      .grid {
+        position: relative;
+        z-index: 1;
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+      }
+      .panel {
+        display: flex;
+        flex-direction: column;
+        padding: 0 16px;
+        min-width: 0;
+      }
+      .panel + .panel {
+        border-left: 1px solid var(--hairline);
+      }
+      .heading {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 10px;
+      }
+      .title {
+        font-size: 14.5px;
+        font-weight: 600;
+        line-height: 1.2;
+        color: var(--ink);
+      }
+      .tag {
+        font-family: var(--mono);
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .stage {
+        height: 150px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .flow-sketch {
+        display: block;
+        width: 100%;
+        height: auto;
+        overflow: visible;
+      }
+      #example-arrow path,
+      .flow-sketch .flow-edge {
+        fill: none;
+        stroke: var(--marker-ink);
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        stroke-width: 1.85;
+      }
+      .flow-sketch text {
+        fill: var(--marker-ink);
+        text-anchor: middle;
+        font: 600 20px var(--hand);
+      }
+      .flow-node path {
+        fill: var(--paper-lit);
+        stroke: var(--marker-ink);
+        stroke-width: 1.9;
+        stroke-linejoin: round;
+      }
+      .flow-node.gate path,
+      .flow-node.stop path {
+        stroke: var(--rust);
+      }
+      .flow-node.done path {
+        stroke: var(--green);
+      }
+      .flow-sketch .flow-note {
+        fill: var(--ink-2);
+        font: 400 13px var(--ui);
+      }
+      .profile-scope path {
+        fill: var(--paper-lit);
+        stroke: var(--marker-ink);
+        stroke-width: 1.6;
+        stroke-linejoin: round;
+      }
+      .flow-sketch:has(.profile-scope) .flow-node text {
+        font-size: 16.5px;
+      }
+      .flow-sketch .profile-scope text {
+        text-anchor: start;
+        font-size: 21px;
+      }
+      .profile-scope.child-scope path {
+        fill: var(--surface-3);
+      }
+      .profile-scope.inner-scope path {
+        fill: var(--paper);
+        stroke: var(--rust);
+      }
+      .flow-sketch .inner-scope text {
+        fill: var(--rust);
+      }
+    </style>
+  </head>
+  <body>
+    <svg width="0" height="0" class="flow-defs" aria-hidden="true">
+      <defs>
+        <marker
+          id="example-arrow"
+          markerWidth="8"
+          markerHeight="8"
+          refX="6"
+          refY="4"
+          orient="auto"
+          markerUnits="userSpaceOnUse"
+        >
+          <path d="m1 1.2 5 2.8-5 2.8" />
+        </marker>
+      </defs>
+    </svg>
+    <div class="sheet" id="mechanisms">
+      <div class="grid">
+        <div class="panel">
+          <div class="heading">
+            <span class="title">Map over a list</span>
+            <span class="tag">map</span>
+          </div>
+          <div class="stage">
+            <svg class="flow-sketch" viewBox="0 0 376 158" role="img" aria-label="Map over a list">
+              <path class="flow-edge" d="M65 78 Q76 78 85 40 H107" marker-end="url(#example-arrow)" />
+              <path class="flow-edge" d="M65 78 H107" marker-end="url(#example-arrow)" />
+              <path class="flow-edge" d="M65 78 Q76 78 85 118 H107" marker-end="url(#example-arrow)" />
+              <path class="flow-edge" d="M249 40 Q270 40 279 78 H289" marker-end="url(#example-arrow)" />
+              <path class="flow-edge" d="M249 78 H289" marker-end="url(#example-arrow)" />
+              <path class="flow-edge" d="M249 118 Q270 118 279 78 H289" marker-end="url(#example-arrow)" />
+              <g class="flow-node">
+                <path d="M5 59 l58 -1 -1 40 -57 1z" />
+                <text x="34" y="84">List</text>
+              </g>
+              <g class="flow-node done">
+                <path d="M293 59 l76 -1 -1 40 -75 1z" />
+                <text x="331" y="84">Report</text>
+              </g>
+              <g class="flow-node">
+                <path d="M111 25l132 -1v31l-132 1z" />
+                <text x="177" y="46">Update → review</text>
+              </g>
+              <g class="flow-node">
+                <path d="M111 63l132 -1v31l-132 1z" />
+                <text x="177" y="84">Update → review</text>
+              </g>
+              <g class="flow-node">
+                <path d="M111 103l132 -1v31l-132 1z" />
+                <text x="177" y="124">Update → review</text>
+              </g>
+            </svg>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="heading">
+            <span class="title">Nested profiles</span>
+            <span class="tag">import</span>
+          </div>
+          <div class="stage">
+            <svg class="flow-sketch" viewBox="0 0 376 221" role="img" aria-label="Nested profiles">
+              <g class="profile-scope">
+                <path d="M6 10 368 9 370 212 5 214z" />
+                <text x="20" y="32">Release</text>
+              </g>
+              <g class="profile-scope child-scope">
+                <path d="M20 45 277 44 279 193 19 195z" />
+                <text x="33" y="69">Review</text>
+              </g>
+              <g class="profile-scope inner-scope">
+                <path d="M34 81 263 80 264 178 33 179z" />
+                <text x="47" y="105">Compatibility</text>
+              </g>
+              <g class="flow-node">
+                <path d="m45 123 90-1-1 36-89 1z" />
+                <text x="90" y="147">Diff schemas</text>
+              </g>
+              <path class="flow-edge" d="M138 141h16" marker-end="url(#example-arrow)" />
+              <g class="flow-node">
+                <path d="m158 123 94-1-1 36-93 1z" />
+                <text x="205" y="147">Test clients</text>
+              </g>
+              <path class="flow-edge" d="M280 140h13" marker-end="url(#example-arrow)" />
+              <g class="flow-node done">
+                <path d="m296 123 62-1-1 36-61 1z" />
+                <text x="327" y="147">Open PR</text>
+              </g>
+            </svg>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="heading">
+            <span class="title">Human approval</span>
+            <span class="tag">ask</span>
+          </div>
+          <div class="stage">
+            <svg class="flow-sketch" viewBox="0 0 376 158" role="img" aria-label="Human approval">
+              <path class="flow-edge" d="M82 78 H110" marker-end="url(#example-arrow)" />
+              <path class="flow-edge" d="M225 78 Q243 78 251 45 H273" marker-end="url(#example-arrow)" />
+              <path class="flow-edge" d="M225 78 Q243 78 251 117 H273" marker-end="url(#example-arrow)" />
+              <g class="flow-node">
+                <path d="M3 59 l78 -1 -1 40 -77 1z" />
+                <text x="42" y="84">Dry run</text>
+              </g>
+              <g class="flow-node gate">
+                <path d="M123.5 58 l89 1 10 19 -10 20 -89 -1 -10 -19z" />
+                <text x="168" y="84">Ask owner</text>
+              </g>
+              <g class="flow-node done">
+                <path d="M278 26 l92 -1 -1 40 -91 1z" />
+                <text x="324" y="51">Migrate</text>
+              </g>
+              <g class="flow-node stop">
+                <path d="M278 98 l92 -1 -1 40 -91 1z" />
+                <text x="324" y="123">Stop</text>
+              </g>
+              <text class="flow-note" x="248" y="26">approved</text>
+              <text class="flow-note" x="218" y="151">declined or expired</text>
+            </svg>
+          </div>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>

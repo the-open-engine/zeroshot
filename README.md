@@ -59,6 +59,16 @@ run again.
 
 Zeroshot also builds itself: see [recent merged PRs](https://github.com/the-open-engine/zeroshot/pulls?q=is%3Apr+is%3Amerged+author%3Aapp%2Fzeroshot-app) opened and verified by zeroshot runs on this repository.
 
+### See it work
+
+The same arctic flight game built in one Codex session versus a three-reviewer (`functionality`, `visual`, `integrity`) zeroshot repair loop. [Play both versions and explore more demos](https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#before-after).
+
+<p align="center">
+  <a href="https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#before-after">
+    <img src="docs/assets/boreal-before-after.webp" alt="Side-by-side comparison of the Boreal arctic flight game: without zeroshot (single Codex session, low-poly terrain and simple plane) versus with zeroshot (three-reviewer repair loop, glacial terrain, floatplane and full flight HUD)." width="840" />
+  </a>
+</p>
+
 ## Your factory is a JSON file
 
 A zeroshot factory is a [typed JSON directed cyclic graph](docs/reference/cluster/graph.md)
@@ -83,6 +93,12 @@ in CI, or on managed targets.
 ### Graph mechanisms
 
 Compose the control flow your codebase actually needs. [Explore all 19 mechanisms interactively](https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#mechanisms).
+
+<p align="center">
+  <a href="https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#mechanisms">
+    <img src="docs/assets/graph-mechanisms.png" alt="Three zeroshot graph mechanisms: map fans out a list across parallel update-and-review steps into a report; import nests Release, Review and Compatibility profiles before opening a PR; ask pauses after a dry run for owner approval before migrating or stopping." width="840" />
+  </a>
+</p>
 
 | Mechanism                                                                              | What it gives you                                                                                                                                                                                                                   |
 | -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

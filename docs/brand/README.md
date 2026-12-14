@@ -1,7 +1,9 @@
 # Zeroshot README visuals
 
-The [repository README](../../README.md) uses the `zeroshot-lockup.png` masthead and the animated
-example graph (with reduced-motion stills). Both use the light palette on GitHub. The
+The [repository README](../../README.md) uses the `zeroshot-lockup.png` masthead, the animated
+example graph (with reduced-motion stills), the Boreal before-and-after comparison
+(`../assets/boreal-before-after.webp`), and the graph mechanisms strip
+(`../assets/graph-mechanisms.png`). All use the light palette on GitHub. The
 [docs home](../index.md) embeds the graph as animated SVGs. See the [design guide](../../ui/DESIGN.md)
 for typography and colors.
 
@@ -74,14 +76,16 @@ const [source, selector, output, width, height, theme] = process.argv.slice(2);
 JS
 ```
 
-| Source under `docs/brand/`        | Element                                | PNG under `docs/brand/`         | Viewport   |
-| --------------------------------- | -------------------------------------- | ------------------------------- | ---------- |
-| `zeroshot-lockup.html`            | `#lockup`                              | `zeroshot-lockup.png`           | 840 × 104  |
-| `zeroshot-hero-{light,dark}.html` | `.hero`                                | Matching `zeroshot-hero-*.png`  | 1280 × 400 |
-| `zeroshot-hero-mobile.html`       | `.hero`                                | `zeroshot-hero-mobile.png`      | 561 × 701  |
-| `social/buttons.html`             | `#discord-cta`, `#zeroshot-site`, `#x` | `social/<id>-<theme>.png`       | 480 × 160  |
-| `social/starred-by.html`          | `.strip`                               | `social/starred-by-<theme>.png` | 1100 × 300 |
-| `zeroshot-og.html`                | `.og`                                  | `zeroshot-og.png`               | 1200 × 630 |
+| Source under `docs/brand/`        | Element                                | Output                                                         | Viewport   |
+| --------------------------------- | -------------------------------------- | -------------------------------------------------------------- | ---------- |
+| `zeroshot-lockup.html`            | `#lockup`                              | `zeroshot-lockup.png`                                          | 840 × 104  |
+| `boreal-before-after.html`        | `#boreal`                              | `../assets/boreal-before-after.webp` (via PNG + `cwebp -q 90`) | 840 × 500  |
+| `graph-mechanisms.html`           | `#mechanisms`                          | `../assets/graph-mechanisms.png`                               | 840 × 400  |
+| `zeroshot-hero-{light,dark}.html` | `.hero`                                | Matching `zeroshot-hero-*.png`                                 | 1280 × 400 |
+| `zeroshot-hero-mobile.html`       | `.hero`                                | `zeroshot-hero-mobile.png`                                     | 561 × 701  |
+| `social/buttons.html`             | `#discord-cta`, `#zeroshot-site`, `#x` | `social/<id>-<theme>.png`                                      | 480 × 160  |
+| `social/starred-by.html`          | `.strip`                               | `social/starred-by-<theme>.png`                                | 1100 × 300 |
+| `zeroshot-og.html`                | `.og`                                  | `zeroshot-og.png`                                              | 1200 × 630 |
 
 ## Asset provenance
 
@@ -94,6 +98,10 @@ JS
   `assets/fraunces-italic-latin.woff2` are the same change to the variable roman and italic Latin
   subsets: f, j and their ligatures have a plain stem and hook instead of ball terminals. Keep that
   change when updating the font from upstream.
+- The Boreal flight-game stills (`assets/boreal-original.jpg`, `assets/boreal-reviewed.jpg`) and
+  the three mechanism SVGs in `graph-mechanisms.html` come from `zeroshot-landing-page` commit
+  `ead599b` (December 14, 2026): `public/boreal/{original,reviewed}.jpg` and
+  `partials/graph-{map,nested,ask}.html`.
 - The [starred-by strip](social/starred-by.html) names companies that individual stargazers listed
   on their GitHub profiles. Its marks come from Simple Icons (CC0), including the v11 Amazon and
   Microsoft marks.
