@@ -144,7 +144,7 @@ For a hand-written graph, follow the [review loop guide](docs/guides/review-loop
 
 ## Built-in graphs
 
-Run any built-in graph as is, or export its JSON as the start of your own with `zeroshot template show <name>`.
+Run any built-in graph as is, or export its JSON as the start of your own with `zeroshot template show <name> --json`.
 
 | Graph                                       | What it does                                                                                                                                                                                                                     |
 | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
