@@ -30,7 +30,7 @@ function nameBuilding(ctx: VillageLabelContext, comp: Compound, d: District, sub
   if (!mod?.label || mod.path === d.name) return;
   const [x, baseY] = toScreen(ctx.cam, sub.x, sub.y);
   const y = baseY + (sub.rx + sub.ry) * 16 * ctx.cam.scale + 8;
-  const title = short(mod.label, 17);
+  const title = sub.layoutUnit?.ward?.clusterCaption ?? short(mod.label, 17);
   const margin = title.length * 3.5 + 12;
   if (x < margin || x > ctx.rightBound - margin || y < 20 || y > ctx.cam.h - 20) return;
   if (obscured(ctx, d, sub, { x, y, half: title.length * 2.8 })) return;

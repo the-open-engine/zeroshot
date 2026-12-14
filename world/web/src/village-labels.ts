@@ -85,7 +85,7 @@ function locTagHtml(loc: number | undefined, estimated = false) {
 
 function addWardQuarterLabel(ctx: VillageLabelContext, comp: Compound, node: QuarterNode, title: string) {
   const isBuilding = node.interior?.style === 'building';
-  const fixed = sparseDependencies(ctx.state, comp);
+  const fixed = !!node.ward?.clusterCaption;
   const wardId = node.ward?.id;
   const pinned = ctx.isPinned(o => o.kind === 'ward' && o.townId === comp.townId && (o.wardId === wardId || o.wardPath === node.path));
   const [sx, sy] = toScreen(ctx.cam, node.wx, node.wy, isBuilding ? 24 : (node.interior?.floorZ ?? 0));
@@ -195,10 +195,10 @@ function addDirLabel(
   d: District,
   stat: FolderStat | null | undefined,
   prio: number,
-  caption?: string,
 ) {
   const { townId } = comp;
   if (isDirLabelSuperseded(ctx, townId, d)) return;
+  const caption = d.layout?.group.ward.clusterCaption;
   const [fx, base] = toScreen(ctx.cam, d.x, d.y, caption ? d.layout?.captionHeight ?? 20 : 20);
   const top = caption ? base : d.subs.reduce((y, sub) => Math.min(y,
     toScreen(ctx.cam, sub.x, sub.y, sub.peakZ || sub.tall + sub.roofH)[1]), base);
@@ -239,7 +239,7 @@ export function collectVillageLabels(ctx: VillageLabelContext, comp: Compound, t
   let wards = 0;
   for (const node of visible) {
     if (node.kind !== 'ward') continue;
-    const title = sparse ? node.ward?.clusterCaption : node.label;
+    const title = node.ward?.clusterCaption ?? (sparse ? undefined : node.label);
     if (!title) continue;
     addWardQuarterLabel(ctx, comp, node, title);
     if (++wards >= 14) break;
@@ -387,9 +387,8 @@ export function collectActiveDirLabels(ctx: DirLabelCtx, comp: Compound, townPin
     if (tier < 1) return;
     for (const d of comp.districts) {
       const ward = d.layout?.group.ward;
-      const caption = ward?.clusterCaption;
-      if (!caption) continue;
-      addDirLabel(ctx, comp, d, null, P_.detail + Math.log2(ward.count + 1), caption);
+      if (!ward?.clusterCaption) continue;
+      addDirLabel(ctx, comp, d, null, P_.detail + Math.log2(ward.count + 1));
     }
     return;
   }

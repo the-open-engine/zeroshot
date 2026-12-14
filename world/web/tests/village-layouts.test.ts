@@ -439,7 +439,7 @@ test('dependency replay reuses Today’s coastline and keeps unchanged town stre
   assert.strictEqual(second.trees, first.trees, 'unchanged vegetation reuses settled trees between commits');
 });
 
-test('sparse dependency captions distinguish real groups and stay put while buildings grow', async () => {
+test('all dependency clusters use letters even with a shared directory and stay put during replay', async () => {
   const { resolvePillTooltip } = await import('../src/tooltip-content');
   const { state, id } = setup();
   state.villageLayout = 'dependencies';
@@ -476,7 +476,8 @@ test('sparse dependency captions distinguish real groups and stay put while buil
   assert.equal(latest.get('hub')!.selection?.wardObj?.loc, 1500);
   assert.equal(collect('minimal', 6).get('hub')!.html, late.get('hub')!.html);
   assert.equal(late.size, 4, 'neither root files nor ordinary folders compete with real clusters');
-  for (const [key, caption] of [['hub', 'Cluster A'], ['other', 'Cluster B'], ['domain', 'web'], ['rep', 'Cluster C']]) {
+  const all = collect('all', 6);
+  for (const [key, caption] of [['hub', 'Cluster A'], ['other', 'Cluster B'], ['domain', 'Cluster C'], ['rep', 'Cluster D']]) {
     const a = early.get(key)!, b = late.get(key)!;
     assert.ok(a.html.startsWith(caption + '<span class="loc">'), a.html);
     assert.ok(b.rec?.title.startsWith(caption + ' '));
@@ -485,18 +486,18 @@ test('sparse dependency captions distinguish real groups and stay put while buil
     assert.equal(b.fixed, true);
     assert.equal(b.selection?.wardPath, key);
     assert.equal(resolvePillTooltip(state, b.selection!, caption)?.title, key);
+    assert.equal(all.get(key)?.rec?.title, b.rec?.title);
+    assert.equal(all.get(key)?.html, b.html);
   }
   assert.equal(collect('off', 6).size, 0);
-  const all = collect('all', 6);
-  assert.equal(all.get('hub')?.rec?.title, 'hub');
   assert.ok(all.has('docs'));
 });
 
-test('cluster letters continue past Z without naming bundles or stealing a real directory name', () => {
+test('cluster letters continue past Z without naming bundles or reserving directory names', () => {
   const tree = fixture();
   tree.tiles.get(0)!.wards = Array.from({ length: 28 }, (_, i) => {
     const w = { ...ward(i + 10, 'name-' + i), count: 2, cluster: true };
-    const paths = i === 0 ? ['Cluster A/x', 'Cluster A/y'] : ['a/' + i, 'b/' + i];
+    const paths = i === 0 ? ['Cluster B/x', 'Cluster B/y'] : ['a/' + i, 'b/' + i];
     tree.tiles.set(w.id, { wards: [], lots: paths.map(p => lot(p, 1)), streets: [] });
     return w;
   }).reverse();
@@ -508,6 +509,24 @@ test('cluster letters continue past Z without naming bundles or stealing a real 
   assert.equal(captions.get('name-27'), 'Cluster AB');
   assert.ok(wards.some(w => w.bundleLabel));
   assert.ok(wards.filter(w => w.bundleLabel).every(w => !w.clusterCaption));
+});
+
+test('letters cover the outer clusters before nested groups and skip the repository title', () => {
+  const tree = fixture();
+  const [main, late] = tree.tiles.get(0)!.wards;
+  const nested = tree.tiles.get(1)!.wards[0];
+  for (const w of [main, late, nested]) w.cluster = true;
+  main.count = 4;
+  late.count = 2;
+  nested.count = 2;
+  tree.tiles.get(0)!.wards.reverse();
+  const { root } = clusterTree(tree, 'Cluster B');
+  const outer = root.groups.find(g => g.ward.id === main.id)!;
+  assert.equal(outer.ward.clusterCaption, 'Cluster A');
+  assert.equal(root.groups.find(g => g.ward.id === late.id)?.ward.clusterCaption, 'Cluster C');
+  assert.equal(outer.groups[0].ward.clusterCaption, 'Cluster D');
+  assert.equal(outer.groups[0].ward.path, nested.path);
+  assert.equal(nested.clusterCaption, undefined, 'original graph is unchanged');
 });
 
 test('the last replay frame never reveals a checkout-only file', () => {

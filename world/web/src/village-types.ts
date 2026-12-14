@@ -18,7 +18,7 @@ export type Ward = Omit<OptionalFields<WireWard, 'alive' | 'loc' | 'spans'>, 'la
   landmarks: Lot[];
   /** Caption for a client-side bundle. The full path stays stable for selection and placement. */
   bundleLabel?: string;
-  /** Shared directory or stable letter assigned to an import community. Never used as its identity. */
+  /** Stable letter label for a dependency cluster. Its path remains the selection key. */
   clusterCaption?: string;
   estimatedLoc?: boolean;
 };
