@@ -178,6 +178,220 @@ fn browser_header_fence_accepts_only_one_exact_host_origin_and_site() {
     assert!(!origin.accepts(&non_text));
 }
 
+fn navigation_request(path: &str) -> Request {
+    Request::builder()
+        .uri(path)
+        .header(header::HOST, "target.example")
+        .header("sec-fetch-site", "cross-site")
+        .header("sec-fetch-mode", "navigate")
+        .header("sec-fetch-dest", "document")
+        .body(axum::body::Body::empty())
+        .assert_value()
+}
+
+#[test]
+fn entry_navigation_requires_unambiguous_document_headers() {
+    for path in ["/", "/ui", "/ui/?next=https://other.example/"] {
+        for site in [
+            None,
+            Some("none"),
+            Some("same-origin"),
+            Some("same-site"),
+            Some("cross-site"),
+        ] {
+            let mut request = navigation_request(path);
+            request.headers_mut().remove("sec-fetch-site");
+            if let Some(site) = site {
+                request
+                    .headers_mut()
+                    .insert("sec-fetch-site", site.parse().assert_value());
+            }
+            assert!(is_entry_navigation(&request));
+        }
+    }
+    for (name, value) in [
+        ("host", None),
+        ("host", Some("bad host")),
+        ("host", Some("user@target.example")),
+        ("origin", Some("https://target.example")),
+        ("origin", Some("https://other.example")),
+        ("origin", Some("null")),
+        ("sec-fetch-site", Some("invalid")),
+        ("sec-fetch-mode", None),
+        ("sec-fetch-mode", Some("cors")),
+        ("sec-fetch-dest", None),
+        ("sec-fetch-dest", Some("iframe")),
+    ] {
+        let mut request = navigation_request("/ui/");
+        request.headers_mut().remove(name);
+        if let Some(value) = value {
+            request
+                .headers_mut()
+                .insert(HeaderName::from_static(name), value.parse().assert_value());
+        }
+        assert!(!is_entry_navigation(&request), "accepted {name}: {value:?}");
+    }
+    for name in [
+        "host",
+        "origin",
+        "sec-fetch-site",
+        "sec-fetch-mode",
+        "sec-fetch-dest",
+    ] {
+        let mut request = navigation_request("/ui/");
+        let value = request
+            .headers()
+            .get(name)
+            .cloned()
+            .unwrap_or(HeaderValue::from_static("null"));
+        request
+            .headers_mut()
+            .append(HeaderName::from_static(name), value.clone());
+        request
+            .headers_mut()
+            .append(HeaderName::from_static(name), value);
+        assert!(!is_entry_navigation(&request), "accepted duplicate {name}");
+        request.headers_mut().insert(
+            HeaderName::from_static(name),
+            HeaderValue::from_bytes(b"\xff").assert_value(),
+        );
+        assert!(!is_entry_navigation(&request), "accepted non-text {name}");
+    }
+}
+
+async fn boundary_response(
+    service: &UiService,
+    request: Request,
+) -> (StatusCode, HeaderMap, String) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.assert_value();
+    let address = listener.local_addr().assert_value();
+    let serving = service.clone();
+    let task = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.assert_value();
+        serving.serve_connection(stream).await.assert_value();
+    });
+    let response = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .build()
+        .assert_value()
+        .request(
+            request.method().clone(),
+            format!("http://{address}{}", request.uri()),
+        )
+        .headers(request.headers().clone())
+        .header(header::CONNECTION, "close")
+        .send()
+        .await
+        .assert_value();
+    let status = response.status();
+    let headers = response.headers().clone();
+    let body = response.text().await.assert_value();
+    task.await.assert_value();
+    (status, headers, body)
+}
+
+#[tokio::test]
+async fn entry_navigation_redirects_to_configured_origin_and_loads_at_destination() {
+    let root = openengine_cluster_testkit::TemporaryDirectory::for_test("ui-entry-navigation");
+    let service = target_service(&root);
+    for path in ["/", "/ui", "/ui/"] {
+        for host in ["localhost:4173", "rebound.example:9999", "target.example"] {
+            let mut request = navigation_request(&format!("{path}?next=https://other.example/"));
+            request
+                .headers_mut()
+                .insert(header::HOST, host.parse().assert_value());
+            assert!(!service.accepts_profile_headers(request.headers()));
+            let (status, headers, body) = boundary_response(&service, request).await;
+            assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+            assert!(
+                headers["content-security-policy"]
+                    .to_str()
+                    .assert_value()
+                    .contains("frame-ancestors 'self'")
+            );
+            if host != "target.example" || path != "/ui/" {
+                assert_eq!(status, StatusCode::TEMPORARY_REDIRECT);
+                assert_eq!(
+                    headers[header::LOCATION],
+                    if host == "target.example" {
+                        "/ui/"
+                    } else {
+                        "https://target.example/ui/"
+                    }
+                );
+                // The destination must accept the cross-site metadata retained after a redirect.
+                let (status, _, body) =
+                    boundary_response(&service, navigation_request("/ui/")).await;
+                assert_eq!(status, StatusCode::OK);
+                assert!(body.contains("id=\"root\""));
+            } else {
+                assert_eq!(status, StatusCode::OK);
+                assert!(body.contains("id=\"root\""));
+            }
+        }
+    }
+    let mut bootstrap = navigation_request("/ui/api/bootstrap");
+    bootstrap
+        .headers_mut()
+        .insert("sec-fetch-site", HeaderValue::from_static("same-origin"));
+    let (status, _, body) = boundary_response(&service, bootstrap).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        serde_json::from_str::<serde_json::Value>(&body).assert_value()["workspace"].is_object()
+    );
+}
+
+#[tokio::test]
+async fn entry_navigation_exception_preserves_api_method_and_subresource_rejections() {
+    let root = openengine_cluster_testkit::TemporaryDirectory::for_test("ui-entry-rejections");
+    let service = target_service(&root);
+    for path in [
+        "/ui/api/bootstrap",
+        "/ui/api/profiles",
+        "/native-v2/run-history",
+        "/native-v2/run-timeline",
+        "/ui/index.html",
+    ] {
+        let (status, _, body) = boundary_response(&service, navigation_request(path)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&body).assert_value()["code"],
+            "origin_rejected"
+        );
+    }
+    for path in ["/", "/ui", "/ui/"] {
+        for method in [axum::http::Method::POST, axum::http::Method::HEAD] {
+            let mut request = navigation_request(path);
+            *request.method_mut() = method;
+            assert_eq!(
+                boundary_response(&service, request).await.0,
+                StatusCode::FORBIDDEN
+            );
+        }
+        for (name, value) in [
+            ("origin", "https://other.example"),
+            ("sec-fetch-mode", "cors"),
+            ("sec-fetch-dest", "iframe"),
+            ("sec-fetch-dest", "image"),
+        ] {
+            for host in ["target.example", "rebound.example"] {
+                let mut request = navigation_request(path);
+                request
+                    .headers_mut()
+                    .insert(header::HOST, host.parse().assert_value());
+                request
+                    .headers_mut()
+                    .insert(HeaderName::from_static(name), value.parse().assert_value());
+                assert_eq!(
+                    boundary_response(&service, request).await.0,
+                    StatusCode::FORBIDDEN
+                );
+            }
+        }
+    }
+}
+
 #[tokio::test]
 async fn embedded_assets_have_explicit_types_and_missing_paths_are_not_fallbacks() {
     for (path, expected) in [

@@ -6,9 +6,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use axum::extract::{Path, Request, State};
-use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::Next;
-use axum::response::{IntoResponse, Response};
+use axum::response::{IntoResponse, Redirect, Response};
 use axum::Router;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::service::TowerToHyperService;
@@ -315,13 +315,36 @@ pub(super) fn exact_header<'a>(headers: &'a HeaderMap, name: &str) -> Result<Opt
     Ok(value)
 }
 
+fn is_entry_navigation(request: &Request) -> bool {
+    let headers = request.headers();
+    request.method() == Method::GET
+        && matches!(request.uri().path(), "/" | "/ui" | "/ui/")
+        && exact_header(headers, "origin") == Ok(None)
+        && exact_header(headers, "sec-fetch-mode") == Ok(Some("navigate"))
+        && exact_header(headers, "sec-fetch-dest") == Ok(Some("document"))
+        && exact_header(headers, "sec-fetch-site").is_ok_and(|value| {
+            matches!(
+                value,
+                None | Some("none" | "same-origin" | "same-site" | "cross-site")
+            )
+        })
+        && exact_header(headers, "host").is_ok_and(|value| {
+            value.is_some_and(|value| {
+                value.parse::<axum::http::uri::Authority>().is_ok()
+                    && parse_http_origin(&format!("http://{value}")).is_ok()
+            })
+        })
+}
+
 pub(super) async fn browser_boundary(
     State(state): State<UiState>,
     request: Request,
     next: Next,
 ) -> Response {
     let headers = request.headers();
-    if !state.origin.accepts(headers) {
+    // Only static entry documents may bypass the shared API/profile origin fence.
+    let entry_navigation = is_entry_navigation(&request);
+    if !state.origin.accepts(headers) && !entry_navigation {
         return secured(problem(
             StatusCode::FORBIDDEN,
             "origin_rejected",
@@ -335,7 +358,14 @@ pub(super) async fn browser_boundary(
             "The UI server is stopping.",
         ));
     }
-    if request.method() == axum::http::Method::POST
+    if entry_navigation
+        && exact_header(headers, "host") != Ok(Some(state.origin.authority.as_str()))
+    {
+        return secured(
+            Redirect::temporary(&format!("{}/ui/", state.origin.origin)).into_response(),
+        );
+    }
+    if request.method() == Method::POST
         && exact_header(headers, header::CONTENT_TYPE.as_str())
             .ok()
             .flatten()
