@@ -84,6 +84,7 @@ pub struct GhCliDeliveryAuthority {
     operator_diagnostics: Option<OperatorDiagnosticReporter>,
     transport: Option<crate::native_v2_delivery::transport::GitTransport>,
     merge_effects: queue::MergeEffects,
+    head_updates: head::HeadUpdates,
     resolutions: conversations::PendingResolutions,
     published_replies: super::review_responses::PublishedReplies,
     base_url: openengine_cluster_protocol::SourceForgeBaseUrl,
@@ -106,6 +107,7 @@ impl GhCliDeliveryAuthority {
             operator_diagnostics: None,
             transport: None,
             merge_effects: queue::MergeEffects::default(),
+            head_updates: head::HeadUpdates::default(),
             resolutions: conversations::PendingResolutions::default(),
             published_replies: super::review_responses::PublishedReplies::default(),
             base_url: openengine_cluster_protocol::SourceForgeBaseUrl::new("https://github.com")
@@ -713,6 +715,13 @@ impl SourceDeliveryAuthority for GhCliDeliveryAuthority {
             SourceReviewState::Closed => Err(SourceDeliveryError::Rejected
                 .with_context("GitHub update review head: PR is closed")),
         }
+    }
+
+    async fn settle_review_head_update(
+        &self,
+        previous: &SourceReviewReceipt,
+    ) -> Result<Option<SourceReviewReceipt>, SourceDeliveryError> {
+        head::settle_review_head_update(self, previous).await
     }
 
     async fn synchronize_review_head(

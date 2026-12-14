@@ -93,6 +93,13 @@ RUN export CARGO_BUILD_JOBS=1 CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARG
     && cargo test --locked --package zeroshot --lib --no-default-features --features ui \
         -- delivery_metadata native_v2_delivery::adapter::input::tests \
         native_v2_delivery::tests::metadata_diagnostics native_v2_delivery::tests::conversations \
+        --test-threads=2 \
+    && cargo test --locked --package zeroshot --lib --no-default-features --features ui \
+        -- native_v2_delivery::adapter::head native_v2_delivery::tests::head_update \
+        native_v2_delivery::adapter::review::tests::queued_handoff \
+        native_v2_delivery::tests::diagnostics::repair_push_updates_diagnostics_without_advancing_withdrawal_authority \
+        source_code_provider::adapters::core::github::head::tests \
+        source_code_provider::adapters::core::github::unit::queue_tests \
         --test-threads=2
 
 FROM python:3.12.14-slim-trixie@sha256:78387bc3881b8273120a12ebe6c1ab22b018ccc2c9adf565ae1ac9b536e184ea AS python-runtime

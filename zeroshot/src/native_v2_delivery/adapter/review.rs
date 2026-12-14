@@ -276,6 +276,7 @@ impl NativeV2DeliveryAdapter {
         outcome: Result<WorkerOutcome, NodeRunnerError>,
     ) -> Result<WorkerOutcome, NodeRunnerError> {
         let (mode, response) = contract;
+        self.settle_pending_head().await?;
         let state = self.delivery_state();
         let latest = state
             .pending_head
