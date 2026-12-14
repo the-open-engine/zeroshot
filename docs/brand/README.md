@@ -1,8 +1,9 @@
 # Zeroshot README visuals
 
-The [repository README](../../README.md) uses the `zeroshot-lockup.png` masthead and a still of
-the example graph. Both use the light palette on GitHub. The [docs home](../index.md) embeds the
-graph as animated SVGs. See the [design guide](../../ui/DESIGN.md) for typography and colors.
+The [repository README](../../README.md) uses the `zeroshot-lockup.png` masthead and the animated
+example graph (with reduced-motion stills). Both use the light palette on GitHub. The
+[docs home](../index.md) embeds the graph as animated SVGs. See the [design guide](../../ui/DESIGN.md)
+for typography and colors.
 
 ## Example graph
 

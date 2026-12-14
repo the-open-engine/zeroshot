@@ -6,9 +6,9 @@
 
 **Prompts are suggestions. Graphs are enforced.**
 
-An open-source workflow engine for Claude Code, Codex, Copilot CLI, and other coding agents.
+Your software factory as a typed JSON directed cyclic graph — wrapping Claude Code, Codex, Copilot CLI, and other coding agents in a deterministic engine.
 
-[zeroshot.sh](https://zeroshot.sh/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot) · [Docs](https://zeroshot.sh/docs/) · [Research blog](https://zeroshot.sh/blog/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot) · [Platform](https://app.zeroshot.sh/docs) · [Discord](https://theopenengine.com/discord)
+[zeroshot.sh](https://zeroshot.sh/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot) · [Docs](https://zeroshot.sh/docs/) · [Graph mechanisms](https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#mechanisms) · [Research blog](https://zeroshot.sh/blog/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot) · [Platform](https://app.zeroshot.sh/docs) · [Discord](https://theopenengine.com/discord)
 
 [![GitHub stars](https://img.shields.io/github/stars/the-open-engine/zeroshot?style=flat&color=c2240c&labelColor=26221c)](https://github.com/the-open-engine/zeroshot/stargazers) [![npm](https://img.shields.io/npm/v/@the-open-engine-company/zeroshot?style=flat&color=4a433a&labelColor=26221c)](https://www.npmjs.com/package/@the-open-engine-company/zeroshot) [![PyPI](https://img.shields.io/pypi/v/the-open-engine-zeroshot?style=flat&color=4a433a&labelColor=26221c)](https://pypi.org/project/the-open-engine-zeroshot/) [![license](https://img.shields.io/badge/license-MIT-4a433a?style=flat&labelColor=26221c)](LICENSE)
 
@@ -18,20 +18,26 @@ An open-source workflow engine for Claude Code, Codex, Copilot CLI, and other co
 npm install -g @the-open-engine-company/zeroshot
 ```
 
-Ask a single coding agent to check its own work and it stops early. Zeroshot lets you define who
-writes a change, who reviews it with fresh context, and where rejected work loops back for repair
-— mixing Claude Code, Codex, Copilot CLI, Pi, Antigravity, OpenCode and Hermes across steps. The
-engine enforces the routes and retry limits. Local runs use your existing agent CLI logins and
-subscriptions, with no zeroshot account and no telemetry.
+Ask a single coding agent to check its own work and it stops early. Zeroshot puts a deterministic
+control plane around stochastic agents: you define who writes a change, who reviews it in parallel
+with fresh context, and where rejections loop back for repair — mixing Claude Code, Codex, Copilot
+CLI, Pi, Antigravity, OpenCode and Hermes across steps. Local runs use your existing CLI logins
+and subscriptions, with no zeroshot account and no telemetry.
 
 ## How it works
 
-In this custom graph, two independent reviews and an adversarial test must pass before the graph
-opens a PR. CI must pass before merge.
+Like CI, except it starts at the issue. In this custom graph, parallel independent reviews and an
+adversarial test must pass before a PR opens, and any rejection or CI failure loops back through
+repair.
 
 <p align="center">
-  <a href="https://zeroshot.sh/#one-graph">
-    <img src="docs/assets/example-graph-wide-light.png" alt="Example zeroshot graph: goal feeds a worker, acceptance review and code review run in parallel, both must approve before adversarial test, PR, CI and merge, and any rejection or failure loops back through repair." width="840" />
+  <a href="https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#one-graph">
+    <picture>
+      <source media="(prefers-reduced-motion: reduce) and (max-width: 640px)" srcset="docs/assets/example-graph-tall-light.png" />
+      <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/example-graph-wide-light.png" />
+      <source media="(max-width: 640px)" srcset="docs/assets/example-graph-tall-light.gif" />
+      <img src="docs/assets/example-graph-wide-light.gif" alt="Animated example zeroshot graph: goal feeds a worker, acceptance review and code review run in parallel, rejections loop back through repair, and approved work passes through adversarial test, PR, CI and merge." width="840" />
+    </picture>
   </a>
 </p>
 
@@ -53,14 +59,42 @@ run again.
 
 Zeroshot also builds itself: see [recent merged PRs](https://github.com/the-open-engine/zeroshot/pulls?q=is%3Apr+is%3Amerged+author%3Aapp%2Fzeroshot-app) opened and verified by zeroshot runs on this repository.
 
-## Why graphs instead of subagents or prompt loops
+## Your factory is a JSON file
 
-- **Enforced routing, not hopeful prompting:** reviewers start with fresh context and return
-  declared verdicts; the engine decides whether work loops back for repair or ships.
-- **Mix agents across vendors on your existing logins:** have Codex write and Claude Code review,
-  or put both on the same PR, without paying a separate API bill for local runs.
-- **Checked upfront and resumable:** `--validate-only` type-checks routes and retry bounds before
-  spending tokens, and failed runs resume from checkpoints without redoing finished steps.
+A zeroshot factory is a [typed JSON directed cyclic graph](docs/reference/cluster/graph.md)
+committed alongside your code — separate from the [runtime plan](docs/reference/runtime-plan.md#per-node-lanes)
+that binds each node to an agent and model (for example, Codex writing and Claude Code reviewing:
+[`review-loop.graph.json`](docs/assets/review-loop/review-loop.graph.json) ·
+[`cross-vendor.runtime.json`](docs/assets/review-loop/review-loop.cross-vendor.runtime.json)). Save
+both as a [profile](docs/zeroshot-cli.md#zeroshot-profile-set) to run the exact same process locally,
+in CI, or on managed targets.
+
+### Deterministic control plane
+
+- **Static checks before tokens are spent:** `--validate-only` verifies payload types, bindings,
+  unreachable branches, and loop/concurrency bounds before any agent starts. [Execution rules](docs/concepts/execution.md)
+- **Verdict-driven routing:** reviewers run with fresh context and emit declared enum verdicts; a
+  deterministic state reducer chooses the next node so an agent cannot talk its way past a gate.
+- **Deterministic script steps:** run tests, linters, or builds as shell [`script`](docs/reference/runtime-plan.md#script)
+  steps with zero model calls, plus workspace [setup, startup and teardown](docs/guides/runtime-environments.md).
+- **Durable state and recovery:** local runs persist to SQLite; resume failed runs from checkpoints,
+  steer a live node, stream `watch`/`logs`, or replay in `zeroshot ui`. [Observe and control](docs/guides/observe-and-control.md)
+
+### Graph mechanisms
+
+Compose the control flow your codebase actually needs — [explore all 19 mechanisms interactively](https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#mechanisms).
+
+| Mechanism                                                                              | What it gives you                                                                                                                                                                                                                   |
+| -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`loop`** (directed cycles)                                                           | Bounded review → reject → repair → re-review cycles with explicit retry caps                                                                                                                                                        |
+| **`par`** (parallel fan-out/join)                                                      | Run independent reviewers or tracks simultaneously (e.g. Claude Code + Codex on the same diff) and join on all verdicts                                                                                                             |
+| **`map`** (dynamic fan-out)                                                            | Fan out over a list of review units, packages, or files with bounded concurrency and join the results                                                                                                                               |
+| **`choice` & voting**                                                                  | Deterministic branching on structured verdicts or multi-reviewer quorum                                                                                                                                                             |
+| **`seq` & [profile imports](docs/reference/cluster/graph.md#profile-imports)**         | Ordered pipelines and nested subgraphs composed from saved profiles                                                                                                                                                                 |
+| **[Peer networks](docs/reference/cluster/graph.md#peer-networks)**                     | Direct agent-to-agent messaging within a stage                                                                                                                                                                                      |
+| **[Human approval](docs/guides/ask-a-person.md) & [waits](docs/guides/wait.md)**       | Pause a run for a person's answer or a scheduled time                                                                                                                                                                               |
+| **[Delivery](docs/guides/forge-delivery.md) & [files](docs/guides/file-workflows.md)** | Keep edits local, push a branch, open or merge PRs/MRs (GitHub, GHE, GitLab, Azure DevOps, Forgejo), or emit typed files                                                                                                            |
+| **[Active Memory](docs/guides/active-memory.md) & [stacks](docs/guides/stacks.md)**    | Carry lessons across runs, coordinate [plans](docs/guides/planning.md) and Platform stacked PRs, and keep [secrets](docs/concepts/runtimes-and-connections.md#runtime-configuration-contains-names-not-secret-values) out of graphs |
 
 ## Get started
 
@@ -92,14 +126,11 @@ The [CLI quick start](docs/getting-started/first-run.md) shows the equivalent ta
 
 ### Design your own graph and plan work
 
-Ask your agent to design a graph for your repository.
+Ask your agent to design a graph for your repository, or draft a plan with acceptance criteria first:
 
 ```text
 design a zeroshot graph for this repo
 ```
-
-For a larger feature, draft acceptance criteria first. After reviewing the plan, ask the agent
-to run it.
 
 ```text
 plan this with zeroshot: let users export their data as CSV
@@ -109,60 +140,26 @@ plan this with zeroshot: let users export their data as CSV
 zeroshot it
 ```
 
-For a hand-written graph, the [review loop guide](docs/guides/review-loop.md) includes runnable
-graph, input and runtime files.
+For a hand-written graph, follow the [review loop guide](docs/guides/review-loop.md).
 
 ## Built-in graphs
 
-Run any built-in graph as is, or export it as the start of your own with `zeroshot template show <name>`.
+Run any built-in graph as is, or export its JSON as the start of your own with `zeroshot template show <name>`.
 
-| Graph                                       | What it does                                                                                              |
-| ------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| `software-change`                           | Implements a task, runs acceptance and code review in parallel, repairs rejections, and delivers a PR     |
-| `single-worker`                             | Runs one coding agent with no review loop                                                                 |
-| [`code-review`](docs/guides/code-review.md) | Runs parallel specialist reviewers across model families and posts verified findings in one comment       |
-| `pr-review`                                 | Checks how an existing pull request behaves and posts a concise review comment                            |
-| `issue-review`                              | Reviews a GitHub issue proposal and posts the report as a comment by default                              |
-| `auto-research`                             | Runs ten iterative experiment rounds by default, keeping a result only when the progress judge accepts it |
+| Graph                                       | What it does                                                                                                                                                                                                                     |
+| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `software-change`                           | Implements a task, runs acceptance and code review in parallel, repairs rejections, and delivers a PR                                                                                                                            |
+| [`code-review`](docs/guides/code-review.md) | Runs parallel specialist reviewers across model families and posts verified findings in one comment                                                                                                                              |
+| `pr-review`                                 | Checks how an existing pull request behaves and posts a concise review comment                                                                                                                                                   |
+| `issue-review`                              | Reviews a GitHub issue proposal and posts the report as a comment by default                                                                                                                                                     |
+| `auto-research`                             | Runs ten iterative experiment rounds by default, keeping a result only when the progress judge accepts it ([21.1× CPU demo](https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#before-after)) |
+| `single-worker`                             | Runs one coding agent with no review loop                                                                                                                                                                                        |
 
-## Capabilities
+## Integrate and deploy
 
-### Graphs, agents and workflows
-
-- Write [JSON graphs](docs/reference/cluster/graph.md) with branches, parallel reviews, bounded
-  loops and maps. Agents can [message peers](docs/reference/cluster/graph.md#peer-networks).
-  Save a graph and runtime as a [profile](docs/zeroshot-cli.md#zeroshot-profile-set) or
-  [import another profile](docs/reference/cluster/graph.md#profile-imports).
-- Assign [an agent and model per node](docs/reference/runtime-plan.md#per-node-lanes). Choose from
-  Claude Code, Codex, Copilot CLI, Pi, Antigravity, OpenCode and Hermes. [Supported providers](docs/project/harness-adapters.md)
-- Start runs from Jira, Linear or GitHub issues with `--task-from` and link delivered PRs or MRs
-  back to them. [Issue trackers](docs/guides/issue-trackers.md) · [Delivery support by forge](docs/guides/forge-delivery.md)
-- Use [plans](docs/guides/planning.md) and Platform [stacked PRs](docs/guides/stacks.md) for
-  dependent changes. Share lessons between runs through [Active Memory](docs/guides/active-memory.md).
-- [File workflows](docs/guides/file-workflows.md) use plain directories and typed file artifacts.
-
-### Enforced execution
-
-- Check graph types and routes with `--validate-only`. During a run, the engine routes each
-  reviewer's declared verdict to its next step. [Execution rules](docs/concepts/execution.md)
-- Pause for [a person's answer](docs/guides/ask-a-person.md) or
-  [a scheduled time](docs/guides/wait.md). Use a [script step](docs/reference/runtime-plan.md#script)
-  for checks you can express as a shell command.
-- Configure [workspace setup, startup and teardown](docs/guides/runtime-environments.md).
-  [Named connections](docs/concepts/runtimes-and-connections.md#runtime-configuration-contains-names-not-secret-values)
-  keep credential values out of graph definitions.
-
-### Observe, steer and integrate
-
-- Follow events with `watch` or `logs`, attach to an execution, steer a node, resume from a
-  checkpoint, or inspect and replay runs in your browser with `zeroshot ui`.
-  [CLI and browser controls](docs/guides/observe-and-control.md)
-- Drive runs from Python with `pip install the-open-engine-zeroshot` and the [async SDK](sdks/python/README.md).
-- `zeroshot target serve` exposes the [JSON-RPC WebSocket API](https://zeroshot.sh/docs/current/reference/cluster/api/).
-  Experimental [`zeroshot acp`](docs/guides/acp.md) exposes a saved local profile through Agent
-  Client Protocol. [Source-code adapter contract](docs/project/source-code-adapters.md)
-
-## Where it runs
+- **Issue trackers:** start runs from Jira, Linear or GitHub issues with `--task-from` and link delivered PRs or MRs back to them. [Issue trackers](docs/guides/issue-trackers.md)
+- **Harnesses:** Claude Code, Codex, Copilot CLI, Pi, Antigravity, OpenCode and Hermes. [Supported providers](docs/project/harness-adapters.md) · [Source-code adapter contract](docs/project/source-code-adapters.md)
+- **SDK and APIs:** drive runs from Python (`pip install the-open-engine-zeroshot`, [async SDK](sdks/python/README.md)), connect over WebSocket with `zeroshot target serve` ([JSON-RPC API](https://zeroshot.sh/docs/current/reference/cluster/api/)), or expose a saved profile through experimental [`zeroshot acp`](docs/guides/acp.md).
 
 | Target            | Where work runs                                                                                                                                                                  |
 | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
