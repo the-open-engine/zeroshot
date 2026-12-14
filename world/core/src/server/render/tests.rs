@@ -272,6 +272,19 @@ async fn reqwest_free_post_get(
         Ok(String::from_utf8_lossy(&buf).into_owned())
     }
 
+    let local = send(
+        addr,
+        b"GET /status.json HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    )
+    .await?;
+    assert!(local.starts_with("HTTP/1.1 200"));
+    let rejected = send(
+        addr,
+        b"GET /status.json HTTP/1.1\r\nHost: example.invalid\r\nConnection: close\r\n\r\n",
+    )
+    .await?;
+    assert!(rejected.starts_with("HTTP/1.1 403"));
+
     let unauth = send(
         addr,
         b"GET /api/render/job HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
@@ -296,17 +309,17 @@ async fn reqwest_free_post_get(
     .await?;
     assert!(logo.starts_with("HTTP/1.1 200") && logo.contains("LOGOPNG"));
 
-    let thumb = send(addr, format!("POST /api/render/thumbnail?token={token} HTTP/1.1\r\nHost: localhost\r\nContent-Length: 8\r\nConnection: close\r\n\r\nTHUMBPNG").as_bytes()).await?;
+    let thumb = send(addr, format!("POST /api/render/thumbnail?token={token} HTTP/1.1\r\nHost: localhost\r\nContent-Type: image/png\r\nContent-Length: 8\r\nConnection: close\r\n\r\nTHUMBPNG").as_bytes()).await?;
     assert!(thumb.starts_with("HTTP/1.1 200"));
 
     let plan_body = r#"{"frames":1}"#;
-    let plan = send(addr, format!("POST /api/render/plan?token={token} HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{plan_body}", plan_body.len()).as_bytes()).await?;
+    let plan = send(addr, format!("POST /api/render/plan?token={token} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{plan_body}", plan_body.len()).as_bytes()).await?;
     assert!(plan.starts_with("HTTP/1.1 200"));
 
-    let frame = send(addr, format!("POST /api/render/frame/0?token={token} HTTP/1.1\r\nHost: localhost\r\nContent-Length: 7\r\nConnection: close\r\n\r\nPNGDATA").as_bytes()).await?;
+    let frame = send(addr, format!("POST /api/render/frame/0?token={token} HTTP/1.1\r\nHost: localhost\r\nContent-Type: image/png\r\nContent-Length: 7\r\nConnection: close\r\n\r\nPNGDATA").as_bytes()).await?;
     assert!(frame.starts_with("HTTP/1.1 200"));
 
-    let complete = send(addr, format!("POST /api/render/complete?token={token} HTTP/1.1\r\nHost: localhost\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}").as_bytes()).await?;
+    let complete = send(addr, format!("POST /api/render/complete?token={token} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}").as_bytes()).await?;
     assert!(complete.starts_with("HTTP/1.1 200"));
     Ok(())
 }

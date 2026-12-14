@@ -263,7 +263,7 @@ impl Targets {
                 let factory = factory_map.get(&idx).copied();
                 s.spawn(move || {
                     feeds::run_details::profiles::discover(&mut entry);
-                    if let Some(root) = entry["repoRoot"].as_str().map(str::to_owned) {
+                    if let Some(root) = entries::history_root(&entry).map(str::to_owned) {
                         let state =
                             repo::settlement::repo_settlement_progressive(&root, &mut |state| {
                                 entries::apply_settlement(&mut entry, &state);

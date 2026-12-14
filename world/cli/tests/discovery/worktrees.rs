@@ -90,6 +90,18 @@ fn linked_checkout_deduplicates_and_preserves_recorded_run_identity() {
     assert_eq!(complete["factories"].as_array().unwrap().len(), 1);
     assert_eq!(complete["factories"][0]["repoRoot"], json!(f.cwd));
     assert_eq!(complete["expeditionTimeline"][0]["attachedTo"], "current");
+    // Without a fetched origin branch each checkout has its own fallback HEAD.
+    let settlement = &complete["factories"][0]["settlement"];
+    assert_eq!(settlement["totalCommits"], 2);
+    assert_eq!(
+        settlement["head"],
+        json!(zeroshot_world_core::repo::settlement::git_head(
+            wt.to_str().unwrap(),
+            "HEAD"
+        ))
+    );
+    let primary = f.snapshot(&[f.cwd.to_str().unwrap()]);
+    assert_eq!(primary["factories"][0]["settlement"]["totalCommits"], 1);
 }
 
 #[test]

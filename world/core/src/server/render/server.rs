@@ -2,13 +2,14 @@
 use super::config::{RenderConfig, RenderFormat};
 use crate::{
     error::{Result, WorldError},
-    server::{asset_routes, bind_loopback, body, page, reply, sse, stopping},
+    server::{asset_routes, bind_loopback, body, loopback, page, reply, sse, stopping},
 };
 use axum::{
     Router,
     body::Bytes,
     extract::{DefaultBodyLimit, Path, Query, State},
     http::{HeaderMap, StatusCode},
+    middleware,
     response::{IntoResponse, Response, sse::Event},
     routing::{get, post},
 };
@@ -338,6 +339,7 @@ fn router(state: RenderState) -> Router {
         )
         .route("/api/render/{action}", post(post_control))
         .with_state(state)
+        .layer(middleware::from_fn(loopback::render_guard))
 }
 
 pub(super) struct ServerStart {

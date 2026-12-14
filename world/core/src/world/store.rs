@@ -133,10 +133,9 @@ impl WorldStore {
 
     /// One saved map per selection of targets, so launchers never open on each other's maps.
     fn map_key(&self, paths: &[String]) -> String {
-        let mut paths = paths.to_vec();
-        paths.sort();
+        // When several checkouts share an identity the first one selects the replay HEAD.
         format!(
-            "{paths:?}|{}|{:?}|agents={}",
+            "checkout:{paths:?}|{}|{:?}|agents={}",
             self.unlisted, self.focus, self.include_agents
         )
     }

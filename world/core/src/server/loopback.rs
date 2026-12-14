@@ -33,6 +33,21 @@ fn proxy_context(headers: &HeaderMap) -> bool {
 }
 
 pub(super) async fn guard(req: Request, next: Next) -> Response {
+    guard_with_type(req, next, "application/json").await
+}
+
+/// The renderer also sends PNGs and encoded video, with the same local request policy.
+pub(super) async fn render_guard(req: Request, next: Next) -> Response {
+    let expected = match req.uri().path() {
+        "/api/render/output" => "application/octet-stream",
+        "/api/render/thumbnail" => "image/png",
+        path if path.starts_with("/api/render/frame/") => "image/png",
+        _ => "application/json",
+    };
+    guard_with_type(req, next, expected).await
+}
+
+async fn guard_with_type(req: Request, next: Next, expected: &str) -> Response {
     let headers = req.headers();
     let error = single_headers(headers).or_else(|| {
         if proxy_context(headers) || text(headers, "host").is_some_and(|s| local_port(s).is_none())
@@ -40,7 +55,7 @@ pub(super) async fn guard(req: Request, next: Next) -> Response {
             return Some("only local requests are allowed".into());
         }
         (req.method() == Method::POST)
-            .then(|| post_guard(headers))
+            .then(|| post_guard(headers, expected))
             .flatten()
     });
     if let Some(error) = error {
@@ -49,7 +64,7 @@ pub(super) async fn guard(req: Request, next: Next) -> Response {
     next.run(req).await
 }
 
-// Loopback POST guards: a Host on localhost, a JSON body, and no cross-site or cross-origin caller.
+// Loopback POST guards: a Host on localhost, the expected body type, and no cross-site or cross-origin caller.
 fn local_port(raw: &str) -> Option<Option<u16>> {
     let s = raw.trim().to_ascii_lowercase();
     let (name, port) = if s.starts_with('[') {
@@ -84,6 +99,7 @@ fn validate_post_headers(
     content_type: Option<&str>,
     sec_fetch_site: Option<&str>,
     origin: Option<&str>,
+    expected: &str,
 ) -> Option<String> {
     let Some(port) = host.and_then(local_port) else {
         return Some("forbidden Host header".into());
@@ -93,8 +109,8 @@ fn validate_post_headers(
         .split(';')
         .next()
         .unwrap_or_default();
-    if !mime.trim().eq_ignore_ascii_case("application/json") {
-        return Some("Content-Type must be application/json".into());
+    if !mime.trim().eq_ignore_ascii_case(expected) {
+        return Some(format!("Content-Type must be {expected}"));
     }
     if !matches!(
         sec_fetch_site
@@ -121,12 +137,12 @@ fn unique_headers(headers: &HeaderMap, names: &[&str]) -> Option<String> {
     None
 }
 
-fn post_guard(headers: &HeaderMap) -> Option<String> {
+fn post_guard(headers: &HeaderMap, expected: &str) -> Option<String> {
     let names = ["host", "content-type", "sec-fetch-site", "origin"];
     if let Some(error) = unique_headers(headers, &names) {
         return Some(error);
     }
     let [host, mime, site, origin] =
         names.map(|key| headers.get(key).and_then(|v| v.to_str().ok()));
-    validate_post_headers(host, mime, site, origin)
+    validate_post_headers(host, mime, site, origin, expected)
 }
