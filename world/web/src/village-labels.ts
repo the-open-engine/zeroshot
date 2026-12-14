@@ -6,6 +6,7 @@ import type { Camera } from './camera.js';
 import type { Navigation } from './ui-types.js';
 import type { District, Position } from './layout/types.js';
 import type { AppState, Compound, LabelCaption, Selection } from './world-types.js';
+import type { Ward } from './village-types.js';
 import { districtZoomMinScale, districtZoomRadius, isRealMultiBuildingDistrict, type QuarterNode, type QuarterOverflow } from './village-model.js';
 import { collectBuildingNames } from './village-layouts/overview-labels';
 import { wardZoomArea } from './ward-zoom.js';
@@ -83,9 +84,13 @@ function locTagHtml(loc: number | undefined, estimated = false) {
   return loc && loc > 0 ? `<span class="loc">${estimated ? '≈' : ''}${esc(fmtLoc(loc))}</span>` : '';
 }
 
+function clusterTitle(ward?: Ward) {
+  return ward?.clusterCaption ?? ward?.clusterRange;
+}
+
 function addWardQuarterLabel(ctx: VillageLabelContext, comp: Compound, node: QuarterNode, title: string) {
   const isBuilding = node.interior?.style === 'building';
-  const fixed = !!node.ward?.clusterCaption;
+  const fixed = !!clusterTitle(node.ward);
   const wardId = node.ward?.id;
   const pinned = ctx.isPinned(o => o.kind === 'ward' && o.townId === comp.townId && (o.wardId === wardId || o.wardPath === node.path));
   const [sx, sy] = toScreen(ctx.cam, node.wx, node.wy, isBuilding ? 24 : (node.interior?.floorZ ?? 0));
@@ -198,16 +203,22 @@ function addDirLabel(
 ) {
   const { townId } = comp;
   if (isDirLabelSuperseded(ctx, townId, d)) return;
-  const caption = d.layout?.group.ward.clusterCaption;
+  const ward = d.layout?.group.ward;
+  const caption = clusterTitle(ward);
   const [fx, base] = toScreen(ctx.cam, d.x, d.y, caption ? d.layout?.captionHeight ?? 20 : 20);
   const top = caption ? base : d.subs.reduce((y, sub) => Math.min(y,
     toScreen(ctx.cam, sub.x, sub.y, sub.peakZ || sub.tall + sub.roofH)[1]), base);
-  const title = caption ?? (d.layout ? d.layout.group.ward.bundleLabel ?? d.name : d.name + '/');
-  const estimated = d.layout?.group.ward.estimatedLoc;
+  // At distant zoom keep the letter and line count together, without losing
+  // the full accessible name or changing the anchor as the timeline advances.
+  const compact = caption && ctx.cam.scale < 1 / 3;
+  const prefix = compact ? caption.slice(0, caption.indexOf(' ') + 1) : '';
+  const title = caption?.slice(prefix.length) ?? (ward ? ward.bundleLabel ?? d.name : d.name + '/');
+  const titleHtml = prefix ? `<span class="sr-only">${esc(prefix)}</span>${esc(title)}` : esc(title);
+  const estimated = ward?.estimatedLoc;
   const locHtml = locTagHtml(d.locAtT, estimated);
   const statHtml = isAllLabels(ctx.state) && stat ? `<span class="add">+${stat.added}</span><span class="del">-${stat.deleted}</span>` : '';
   ctx.add({
-    id: `dl-${townId}-${d.name}`, html: `${esc(title)}${locHtml}${statHtml}`, cls: 'wl wl-dir',
+    id: `dl-${townId}-${d.name}`, html: `${titleHtml}${locHtml}${statHtml}`, cls: 'wl wl-dir',
     x: fx, y: top - 12, wx: d.x, wy: d.y, prio, fixed: !!caption,
     selection: districtSelection(townId, d),
     onclick: () => ctx.actions.openInspect(districtSelection(townId, d)),
@@ -239,7 +250,7 @@ export function collectVillageLabels(ctx: VillageLabelContext, comp: Compound, t
   let wards = 0;
   for (const node of visible) {
     if (node.kind !== 'ward') continue;
-    const title = node.ward?.clusterCaption ?? (sparse ? undefined : node.label);
+    const title = clusterTitle(node.ward) ?? (sparse ? undefined : node.label);
     if (!title) continue;
     addWardQuarterLabel(ctx, comp, node, title);
     if (++wards >= 14) break;
@@ -387,7 +398,7 @@ export function collectActiveDirLabels(ctx: DirLabelCtx, comp: Compound, townPin
     if (tier < 1) return;
     for (const d of comp.districts) {
       const ward = d.layout?.group.ward;
-      if (!ward?.clusterCaption) continue;
+      if (!ward || !clusterTitle(ward)) continue;
       addDirLabel(ctx, comp, d, null, P_.detail + Math.log2(ward.count + 1));
     }
     return;

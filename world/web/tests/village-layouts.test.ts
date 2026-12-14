@@ -491,9 +491,49 @@ test('all dependency clusters use letters even with a shared directory and stay 
   }
   assert.equal(collect('off', 6).size, 0);
   assert.ok(all.has('docs'));
+  state.cam.scale = 0.25;
+  const compact = collect('minimal', 8).get('hub')!;
+  assert.equal(compact.html, '<span class="sr-only">Cluster </span>A<span class="loc">1.5k</span>');
+  assert.equal(compact.rec?.title, 'A  1.5k');
+  assert.equal(compact.selection?.wardPath, 'hub');
 });
 
-test('cluster letters continue past Z without naming bundles or reserving directory names', () => {
+test('large fallback folders and loose files cannot crowd clusters out of the dependency overview', () => {
+  const { state, id } = setup();
+  state.villageLayout = 'dependencies';
+  state.labelMode = 'minimal';
+  const tree = state.villageTrees!.get(id)!;
+  const top = tree.tiles.get(0)!;
+  top.wards = Array.from({ length: 51 }, (_, i) => {
+    const cluster = i < 15;
+    const w = { ...ward(10 + i, 'group-' + i), cluster, count: cluster ? 2 : 12 };
+    const lots = Array.from({ length: w.count }, (_, n) => lot(w.path + '/' + n, 1, i === 14 ? at(5) : at(1)));
+    tree.tiles.set(w.id, { wards: [], lots, streets: [] });
+    return w;
+  }).reverse();
+  top.lots = Array.from({ length: 62 }, (_, i) => lot('loose-' + i, 0));
+  const { root } = clusterTree(tree);
+  assert.equal(root.groups.filter(g => g.ward.clusterCaption).length, 15);
+  assert.ok(root.groups.length + root.lots.length <= 20);
+  const files = (g: typeof root): string[] => [...g.lots.map(l => l.path), ...g.groups.flatMap(files)];
+  assert.deepEqual(files(root).sort(), files(treeGroups(tree)).sort());
+  const overview = (day: number) => {
+    const town = buildWorld(state, null, at(8), at(day)).compounds.find(c => c.townId === id)!;
+    const labels = new Map<string, [number, number]>();
+    collectActiveDirLabels({
+      state, cam: state.cam, actions: { openInspect() {}, focusOn() {} },
+      add: label => labels.set(label.html.split('<')[0], [label.x, label.y]),
+    }, town, false, 1);
+    return labels;
+  };
+  const early = overview(2), latest = overview(8);
+  assert.deepEqual([...latest.keys()].sort(), [...'ABCDEFGHIJKLMNO'].map(letter => 'Cluster ' + letter));
+  assert.equal(early.size, 14);
+  assert.ok(!early.has('Cluster O'));
+  for (const [name, anchor] of early) assert.deepEqual(latest.get(name), anchor);
+});
+
+test('cluster overflow shows the assigned letter range past Z and keeps unrelated files separate', () => {
   const tree = fixture();
   tree.tiles.get(0)!.wards = Array.from({ length: 28 }, (_, i) => {
     const w = { ...ward(i + 10, 'name-' + i), count: 2, cluster: true };
@@ -501,13 +541,18 @@ test('cluster letters continue past Z without naming bundles or reserving direct
     tree.tiles.set(w.id, { wards: [], lots: paths.map(p => lot(p, 1)), streets: [] });
     return w;
   }).reverse();
-  const { tree: packed } = clusterTree(tree);
+  const { root, tree: packed } = clusterTree(tree);
   const wards = [...packed.tiles.values()].flatMap(t => t.wards);
   const captions = new Map(wards.map(w => [w.path, w.clusterCaption]));
   assert.equal(captions.get('name-0'), 'Cluster A');
   assert.equal(captions.get('name-1'), 'Cluster B');
   assert.equal(captions.get('name-27'), 'Cluster AB');
-  assert.ok(wards.some(w => w.bundleLabel));
+  const overflow = root.groups.find(g => g.ward.clusterRange)!;
+  assert.equal(overflow.ward.clusterRange, 'Clusters S–AB');
+  assert.deepEqual(overflow.groups.map(g => g.ward.clusterCaption),
+    [...'STUVWXYZ', 'AA', 'AB'].map(letter => 'Cluster ' + letter));
+  assert.deepEqual(root.lots.map(l => l.path), ['README.md']);
+  assert.equal(root.groups.length + root.lots.length, 20);
   assert.ok(wards.filter(w => w.bundleLabel).every(w => !w.clusterCaption));
 });
 
