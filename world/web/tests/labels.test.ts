@@ -265,3 +265,19 @@ test('a keyboard-focused marker keeps room through density updates and yields it
   placeLabelBoxes([...additions, target] as never, bounds);
   assert.equal(target.node.style.display, 'none', 'priority returns to normal after focus leaves');
 });
+
+test('fixed cluster captions stay on their own plot or yield to an obstacle', async () => {
+  const { placeLabelBoxes } = await import('../src/labels');
+  const bounds = { right: 800, bottom: 500, hud: [], icons: [] };
+  const cluster = {
+    x: 300, y: 120, w: 80, h: 16, node: { style: {} },
+    s: { id: 'cluster', prio: 25, fixed: true, rec: { kind: 'dir', title: 'api' } },
+  };
+  const place = () => placeLabelBoxes([cluster] as never, bounds);
+  assert.equal(place()[0]?.y, 120);
+  const blocked = { ...bounds, icons: [{ x: 300, y: 120, w: 20, h: 8 }] };
+  assert.equal(placeLabelBoxes([cluster] as never, blocked).length, 0);
+  assert.equal(place()[0]?.y, 120);
+  cluster.x = 20;
+  assert.equal(place().length, 0, 'no clamping across the map edge');
+});

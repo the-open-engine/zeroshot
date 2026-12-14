@@ -25,6 +25,7 @@ export interface VillageLabelSpec extends Position {
   onclick(): void;
   ondblclick?(): void;
   rec?: LabelCaption | null;
+  fixed?: boolean;
 }
 
 export interface VillageLabelContext {
@@ -74,27 +75,32 @@ function wardSelectionFor(comp: Compound, node: QuarterNode): Selection {
   return topDir ? { kind: 'folder', townId: comp.townId, folder: topDir, quarter: node } : { kind: 'factory', townId: comp.townId };
 }
 
-function locTagHtml(loc: number | undefined) {
-  return loc && loc > 0 ? `<span class="loc">${esc(fmtLoc(loc))}</span>` : '';
+function recordedTitle(title: string, loc: number, estimated = false) {
+  return loc > 0 ? `${title}  ${estimated ? '≈' : ''}${fmtLoc(loc)}` : title;
 }
 
-function addWardQuarterLabel(ctx: VillageLabelContext, comp: Compound, node: QuarterNode) {
+function locTagHtml(loc: number | undefined, estimated = false) {
+  return loc && loc > 0 ? `<span class="loc">${estimated ? '≈' : ''}${esc(fmtLoc(loc))}</span>` : '';
+}
+
+function addWardQuarterLabel(ctx: VillageLabelContext, comp: Compound, node: QuarterNode, title: string) {
   const isBuilding = node.interior?.style === 'building';
+  const fixed = sparseDependencies(ctx.state, comp);
   const wardId = node.ward?.id;
   const pinned = ctx.isPinned(o => o.kind === 'ward' && o.townId === comp.townId && (o.wardId === wardId || o.wardPath === node.path));
   const [sx, sy] = toScreen(ctx.cam, node.wx, node.wy, isBuilding ? 24 : (node.interior?.floorZ ?? 0));
   const { prio: P_ } = LABEL_CONFIG;
   const sel = wardSelectionFor(comp, node);
   ctx.add({
-    id: `vq-${comp.townId}-${node.id}`,
-    html: `${esc(node.label)}${locTagHtml(node.loc)}`,
+    id: `vq-${comp.townId}-${node.id}`, fixed,
+    html: `${esc(title)}${locTagHtml(node.loc, node.ward?.estimatedLoc)}`,
     cls: 'wl wl-dir',
     x: sx, y: isBuilding ? sy - 6 : sy, wx: node.wx, wy: node.wy,
     prio: pinned ? P_.pinned : P_.detail + 2 + node.depth + (isBuilding ? 1 : 0),
     selection: sel,
     onclick: () => ctx.actions.openInspect(sel),
     ondblclick: () => { const area = wardZoomArea(node); ctx.actions.focusWorldArea?.(node.wx, node.wy, area.radius, area.minScale); },
-    rec: { kind: 'dir', title: node.label },
+    rec: { kind: 'dir', title: fixed ? recordedTitle(title, node.loc, node.ward?.estimatedLoc) : title },
   });
   if (node.hot && node.activeFiles[0]) addActiveFileBeacon(ctx, comp, node, node.activeFiles[0]);
 }
@@ -189,22 +195,29 @@ function addDirLabel(
   d: District,
   stat: FolderStat | null | undefined,
   prio: number,
+  caption?: string,
 ) {
   const { townId } = comp;
   if (isDirLabelSuperseded(ctx, townId, d)) return;
-  const [fx, base] = toScreen(ctx.cam, d.x, d.y, 20);
-  const fy = d.subs.reduce((top, sub) => Math.min(top,
-    toScreen(ctx.cam, sub.x, sub.y, sub.peakZ || sub.tall + sub.roofH)[1]), base) - 12;
-  const title = d.layout ? d.layout.group.ward.bundleLabel ?? d.name : d.name + '/';
-  const locHtml = locTagHtml(d.locAtT);
+  const [fx, base] = toScreen(ctx.cam, d.x, d.y, caption ? d.layout?.captionHeight ?? 20 : 20);
+  const top = caption ? base : d.subs.reduce((y, sub) => Math.min(y,
+    toScreen(ctx.cam, sub.x, sub.y, sub.peakZ || sub.tall + sub.roofH)[1]), base);
+  const title = caption ?? (d.layout ? d.layout.group.ward.bundleLabel ?? d.name : d.name + '/');
+  const estimated = d.layout?.group.ward.estimatedLoc;
+  const locHtml = locTagHtml(d.locAtT, estimated);
   const statHtml = isAllLabels(ctx.state) && stat ? `<span class="add">+${stat.added}</span><span class="del">-${stat.deleted}</span>` : '';
   ctx.add({
-    id: `dl-${townId}-${d.name}`, html: `${esc(title)}${locHtml}${statHtml}`, cls: 'wl wl-dir', x: fx, y: fy, wx: d.x, wy: d.y, prio,
+    id: `dl-${townId}-${d.name}`, html: `${esc(title)}${locHtml}${statHtml}`, cls: 'wl wl-dir',
+    x: fx, y: top - 12, wx: d.x, wy: d.y, prio, fixed: !!caption,
     selection: districtSelection(townId, d),
     onclick: () => ctx.actions.openInspect(districtSelection(townId, d)),
     ondblclick: () => ctx.actions.focusWorldArea?.(d.x, d.y, districtZoomRadius(comp, d), districtZoomMinScale(comp, d)),
-    rec: { kind: 'dir', title },
+    rec: { kind: 'dir', title: caption ? recordedTitle(title, d.locAtT, estimated) : title },
   });
+}
+
+function sparseDependencies(state: AppState, comp: Compound) {
+  return comp.f.layoutDefinition?.grouping === 'dependencies' && !isAllLabels(state);
 }
 
 function showBuildingNames(state: AppState, tier: number) {
@@ -215,14 +228,22 @@ export function collectVillageLabels(ctx: VillageLabelContext, comp: Compound, t
   if (!tier || ctx.state.labelMode === 'off') return;
   const frame = ctx.state.villageFrames?.get(comp.townId);
   if (ctx.cam.scale < LABEL_CONFIG.zoom.village || !frame?.nodes.length) {
-    if (showBuildingNames(ctx.state, tier)) collectBuildingNames(ctx, comp);
+    if (!sparseDependencies(ctx.state, comp) && showBuildingNames(ctx.state, tier)) collectBuildingNames(ctx, comp);
     return;
   }
   const maxDepth = frame.maxDepth ?? 0;
   const visible = frame.nodes
     .filter(n => n.alpha >= 0.45 && (n.interior?.style === 'building' || maxDepth - n.depth <= 1) && pointOnScreen(ctx.cam, ctx.rightBound, n.wx, n.wy))
     .sort((a, b) => (b.depth - a.depth) || (Number(b.hot) - Number(a.hot)) || (b.loc - a.loc));
-  for (const node of visible.filter(n => n.kind === 'ward').slice(0, 14)) addWardQuarterLabel(ctx, comp, node);
+  const sparse = sparseDependencies(ctx.state, comp);
+  let wards = 0;
+  for (const node of visible) {
+    if (node.kind !== 'ward') continue;
+    const title = sparse ? node.ward?.clusterCaption : node.label;
+    if (!title) continue;
+    addWardQuarterLabel(ctx, comp, node, title);
+    if (++wards >= 14) break;
+  }
   for (const node of visible.filter(n => n.kind === 'file').slice(0, 16)) addFileQuarterLabel(ctx, comp, node);
   for (const ov of frame.overflows) addOverflowLabel(ctx, comp, ov, maxDepth);
 }
@@ -359,7 +380,19 @@ function collectFallbackDirLabels(ctx: DirLabelCtx, comp: Compound, townPinned: 
 }
 
 export function collectActiveDirLabels(ctx: DirLabelCtx, comp: Compound, townPinned: boolean, tier: number) {
+  if (ctx.state.labelMode === 'off') return;
   const { prio: P_ } = LABEL_CONFIG;
+  if (sparseDependencies(ctx.state, comp)) {
+    // Use canonical membership for priority. Activity and historical sizes change every frame.
+    if (tier < 1) return;
+    for (const d of comp.districts) {
+      const ward = d.layout?.group.ward;
+      const caption = ward?.clusterCaption;
+      if (!caption) continue;
+      addDirLabel(ctx, comp, d, null, P_.detail + Math.log2(ward.count + 1), caption);
+    }
+    return;
+  }
   const boosted = new Set<string>();
   const activeLane = focusedSiteFor(ctx.state, comp);
   if (activeLane) {

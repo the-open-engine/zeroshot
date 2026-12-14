@@ -1,4 +1,5 @@
 /** Bound street routing and floor plans without cutting a community from the import hierarchy. */
+import { clusterCaptions } from './cluster-captions';
 import { baseName } from '../village-grouping';
 import type { Lot, Tiles, Ward } from '../village-types';
 import { treeGroups, treeParents, type LayoutTree, type TreeGroup } from './tree';
@@ -31,7 +32,7 @@ class Clusters {
   /** Every key in the tree and the last segment an inspector row shows for it. */
   private readonly used = new Set<string>();
 
-  constructor(tree: LayoutTree, root: TreeGroup) {
+  constructor(tree: LayoutTree, root: TreeGroup, private readonly captions: Map<TreeGroup, string>) {
     for (const id of tree.tiles.keys()) this.nextId = Math.max(this.nextId, id + 1);
     for (const key of treeParents(root).keys()) this.used.add(key).add(baseName(key));
   }
@@ -99,7 +100,9 @@ class Clusters {
 
   visit(node: TreeGroup, depth = 0): TreeGroup {
     const groups = node.groups.map(child => this.visit(child, depth + 1));
-    const current: TreeGroup = { ward: node.ward, groups, lots: node.lots };
+    const caption = this.captions.get(node);
+    const ward = caption ? { ...node.ward, clusterCaption: caption } : node.ward;
+    const current: TreeGroup = { ward, groups, lots: node.lots };
     const limit = depth === 0 ? DISTRICTS : depth === 1 ? HOUSES : ROOMS;
     const items = depth > 1 ? peers(current).map(item => this.leaf(item)) : peers(current);
     const loose = depth > 1 && items.every(item => !('ward' in item));
@@ -107,9 +110,9 @@ class Clusters {
   }
 }
 
-export function clusterTree(tree: LayoutTree) {
+export function clusterTree(tree: LayoutTree, repo = '') {
   const root = treeGroups(tree);
-  const clusters = new Clusters(tree, root);
+  const clusters = new Clusters(tree, root, clusterCaptions(root, repo));
   const grouped = clusters.visit(root);
   return { root: grouped, tree: { ...tree, tiles: clusters.tiles } };
 }

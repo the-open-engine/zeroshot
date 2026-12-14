@@ -18,6 +18,9 @@ export type Ward = Omit<OptionalFields<WireWard, 'alive' | 'loc' | 'spans'>, 'la
   landmarks: Lot[];
   /** Caption for a client-side bundle. The full path stays stable for selection and placement. */
   bundleLabel?: string;
+  /** Shared directory or stable letter assigned to an import community. Never used as its identity. */
+  clusterCaption?: string;
+  estimatedLoc?: boolean;
 };
 export type VillageTile = Omit<WireTile, 'wards' | 'lots'> & { wards: Ward[]; lots: Lot[] };
 export type VillagePage = Omit<OptionalFields<WirePage, 'grouping'>, 'root' | 'tiles'> & {

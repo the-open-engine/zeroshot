@@ -4,6 +4,10 @@ import type { Lot, Tiles, VillageTile, Ward } from './village-types.js';
 
 const WRAPPER_DIRS = new Set(['src', 'lib', 'pkg', 'app', 'internal', 'crates', 'packages']);
 
+export function isWrapperDirectory(path: string) {
+  return WRAPPER_DIRS.has(path);
+}
+
 export function tierAt(lot: Lot, epoch: number) {
   let lo = 0;
   let hi = lot.states.length;
@@ -112,7 +116,7 @@ export function unwrapDominantContainer(
   const total = wards.reduce((n, w) => n + (w.alive ?? w.count), 0);
   const main = wards.find(w => {
     const base = baseName(w.path) || '';
-    return WRAPPER_DIRS.has(base) && (w.alive ?? w.count) * 10 >= total * 7;
+    return isWrapperDirectory(base) && (w.alive ?? w.count) * 10 >= total * 7;
   });
   if (!main) return { wards, container: parent };
   const tile = tiles.get(main.id);

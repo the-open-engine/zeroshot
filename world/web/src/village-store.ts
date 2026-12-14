@@ -162,7 +162,7 @@ export class VillageStore {
       if (state.villageTrees.get(townId)?.version === stream.version && state.villageTrees.get(townId)?.grouping === layout.grouping) continue;
       const tree = readyAtlas(stream, stream.root, layout.grouping);
       if (!tree) continue;
-      prepareProjection(tree, layout);
+      prepareProjection(tree, layout, f.factory);
       state.villageTrees.set(townId, tree);
       changed = true;
     }

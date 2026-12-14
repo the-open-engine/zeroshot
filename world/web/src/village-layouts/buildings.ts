@@ -1,6 +1,7 @@
 import type { Building } from '../layout/types';
 import { buildDistrictSubBuildings, buildModuleBuilding } from '../archetypes';
 import { GroundSpace } from '../ground-space';
+import { P } from '../iso-primitives';
 import { baseName } from '../village-grouping';
 import { tierAt } from '../village-tree';
 import { descendants, groupPresent, headLocEstimate, lotLocAt, lotStateIndex, wardAt, type LayoutDistrict, type TreeGroup } from './tree';
@@ -30,7 +31,7 @@ interface PlacedUnit {
   look: Building;
   isMain: boolean;
 }
-interface StaticDistrictPlan { units: PlacedUnit[]; radius: number }
+interface StaticDistrictPlan { units: PlacedUnit[]; radius: number; captionHeight: number }
 
 const districtPlans = new WeakMap<LayoutDistrict, StaticDistrictPlan>();
 
@@ -73,7 +74,9 @@ function planDistrict(layout: LayoutDistrict): StaticDistrictPlan {
     radius = Math.max(radius, at.reach);
     placed.push(at.placed);
   }
-  const plan = { units: placed, radius };
+  // Anchor above the complete skyline even before the tallest building exists.
+  const captionHeight = placed.reduce((h, p) => Math.max(h, -P(p.dx, p.dy, p.look.peakZ)[1]), 20);
+  const plan = { units: placed, radius, captionHeight };
   districtPlans.set(layout, plan);
   return plan;
 }
@@ -142,7 +145,7 @@ export function layoutBuildings(layout: LayoutDistrict, px: number, py: number, 
     if (b) subs.push(b);
   }
   const built: BuiltDistrict = {
-    layout: { ...layout, group: { ...layout.group, ward: wardAt(layout.group, epoch) } },
+    layout: { ...layout, captionHeight: plan.captionHeight, group: { ...layout.group, ward: wardAt(layout.group, epoch) } },
     subs, radius: plan.radius, weight: 0.5, masonry: subs[0]?.masonry ?? 0.5, arch: subs[0]?.arch ?? 'foundry',
   };
   if (epoch === Infinity) liveBuilt.set(layout, { px, py, townStyle, built });
