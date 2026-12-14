@@ -413,6 +413,10 @@ jobs:
           if [[ "$RUNNER_OS" == Linux ]]; then
             npm --prefix world/web test
             node world/web/tests/e2e-zeroshot.mjs target/debug/zeroshot
+          elif [[ "$RUNNER_OS" == Windows ]]; then
+            node world/web/tests/e2e-zeroshot.mjs target/debug/zeroshot.exe --smoke
+          else
+            node world/web/tests/e2e-zeroshot.mjs target/debug/zeroshot --smoke
           fi
       - name: Test repository viewer
         if: runner.os == 'Linux'

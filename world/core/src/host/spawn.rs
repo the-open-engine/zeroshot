@@ -1,8 +1,7 @@
 //! The one place a prepared `Command` becomes a child process.
-use std::{
-    process::{Child, Command},
-    time::Duration,
-};
+use std::process::{Child, Command};
+#[cfg(unix)]
+use std::time::Duration;
 
 /// Spawn attempts on ETXTBSY: sleeps of 1, 2, 4, 8 and 16 ms, about 31 ms in all.
 #[cfg(unix)]

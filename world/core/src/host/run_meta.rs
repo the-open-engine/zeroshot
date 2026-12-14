@@ -128,8 +128,12 @@ impl CmdResult {
 }
 
 pub fn home_dir() -> PathBuf {
+    // Windows terminals commonly set USERPROFILE without setting HOME. Keep the
+    // World caches and saved selections out of the checkout in that case.
     std::env::var_os("HOME")
+        .filter(|home| !home.is_empty())
         .map(PathBuf::from)
+        .or_else(std::env::home_dir)
         .unwrap_or_else(|| PathBuf::from("."))
 }
 

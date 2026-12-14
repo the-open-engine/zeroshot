@@ -1,6 +1,7 @@
 //! Language-independent evidence, deliberately separate from cross-repository relations.
 mod changes;
 mod coupling;
+#[cfg_attr(not(unix), path = "imports/unavailable.rs")]
 pub(crate) mod imports;
 mod keys;
 mod reference;

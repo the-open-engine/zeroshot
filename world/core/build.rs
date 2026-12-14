@@ -36,7 +36,9 @@ fn locked_opcore() -> String {
 }
 
 fn main() {
-    println!("cargo:rustc-env=ZW_LINKED_OPCORE={}", locked_opcore());
+    if std::env::var_os("CARGO_CFG_UNIX").is_some() {
+        println!("cargo:rustc-env=ZW_LINKED_OPCORE={}", locked_opcore());
+    }
     watch_tree(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src/agents/harnesses/builtin"));
     let dist = Path::new(env!("CARGO_MANIFEST_DIR")).join("../web/dist");
     watch_tree(&dist);

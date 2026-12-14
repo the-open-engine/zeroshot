@@ -58,7 +58,11 @@ zeroshot world ../another-repo
 zeroshot world --all
 ```
 
-The first two commands show one repository. `--all` discovers local repositories from the
+The first two commands show one repository. Replay uses the last fetched default branch
+from `origin` when available, falling back to local `HEAD`. It excludes uncommitted edits.
+On Windows, replay uses the folder layout. The optional dependency graph requires macOS or Linux.
+
+`--all` discovers local repositories from the
 workspace, configured World targets and recorded zeroshot runs. Add `--include-agents` to read
 external coding agents' session archives on this machine. Check the visible repository and
 session names before sharing a recording.

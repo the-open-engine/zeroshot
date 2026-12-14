@@ -92,6 +92,11 @@ async function launch(cwd, args, expected, sessions = 0) {
               'Every frame must be reachable even after a rebase'
             );
           }
+          if (process.platform === 'win32') {
+            const id = encodeURIComponent(snapshot.factories[0].repoId);
+            const imports = await (await fetch(url + '/api/imports?repoId=' + id)).json();
+            assert.match(imports.unavailable, /folders/i);
+          }
           assert.equal(snapshot.externalAgentTimeline?.length ?? 0, sessions);
           assert.equal((await fetch(url + '/api/chat/capabilities')).status, 404);
           assert.match(await (await fetch(url)).text(), /<canvas/);
@@ -111,9 +116,13 @@ async function launch(cwd, args, expected, sessions = 0) {
   }
 }
 
-try {
-  const first = checkout('alpha'),
-    second = checkout('beta');
+async function verify() {
+  const first = checkout('alpha');
+  if (process.argv[3] === '--smoke') {
+    await launch(join(first, 'src'), [], ['alpha']);
+    return;
+  }
+  const second = checkout('beta');
   const archive = join(home, '.claude', 'projects', first.replace(/[^a-z0-9]/gi, '-'));
   mkdirSync(archive, { recursive: true });
   writeFileSync(
@@ -147,6 +156,10 @@ try {
     assert.equal(result.status, 1, result.stderr);
     assert.match(result.stderr, /Git repository|cannot be used with/);
   }
+}
+
+try {
+  await verify();
 } finally {
   rmSync(root, { recursive: true, force: true });
 }
