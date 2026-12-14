@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+/target
+web/node_modules
+web/dist/
+.claude/worktrees/
+.DS_Store

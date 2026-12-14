@@ -65,6 +65,12 @@ fn dispatch(
         NativeV2CliCommand::Acp { profile } => {
             Box::pin(async move { serve_local_acp(profile).await.map_err(ProcessError::from) })
         }
+        NativeV2CliCommand::World {
+            path,
+            include_agents,
+            no_open,
+            port,
+        } => Box::pin(serve_world(path, include_agents, no_open, port)),
         NativeV2CliCommand::Ui { listen, target } => Box::pin(serve_ui(listen, target)),
         NativeV2CliCommand::TargetServe(config) => Box::pin(async move {
             serve_direct_target(config)
@@ -260,6 +266,34 @@ fn process_error_diagnostic(error: &ProcessError) -> NativeV2CliDiagnostic {
         ProcessError::Cli(error) => error.diagnostic(),
         ProcessError::Target(error) => error.to_cli_error().diagnostic(),
         error => NativeV2CliDiagnostic::target(error.to_string()),
+    }
+}
+
+async fn serve_world(
+    path: Option<PathBuf>,
+    include_agents: bool,
+    no_open: bool,
+    port: Option<u16>,
+) -> Result<(), ProcessError> {
+    #[cfg(feature = "world")]
+    {
+        zeroshot_world_cli::replay(path, include_agents, no_open, port)
+            .await
+            .map_err(|error| NativeV2CliError::Local(error.to_string()))?;
+        Ok(())
+    }
+    #[cfg(not(feature = "world"))]
+    {
+        let _ = (path, include_agents, no_open, port);
+        Err(NativeV2CliError::Local(
+            concat!(
+                "This build omits World. Use a native release or build with ",
+                "npm --prefix world/web ci && npm --prefix world/web run build && ",
+                "cargo build -p zeroshot --features world"
+            )
+            .to_owned(),
+        )
+        .into())
     }
 }
 

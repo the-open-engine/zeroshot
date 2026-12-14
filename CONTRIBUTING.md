@@ -51,6 +51,11 @@ python -m mypy src examples
 python -m pytest
 ```
 
+### World replay
+
+Build the [World player](world/README.md) before compiling the CLI with the `world` feature.
+Native releases include both `ui` and `world`. The default development build requires neither web bundle.
+
 ## Generated files
 
 For a wire change, regenerate the artifacts and Cluster API reference with the [testkit commands](crates/AGENTS.md).

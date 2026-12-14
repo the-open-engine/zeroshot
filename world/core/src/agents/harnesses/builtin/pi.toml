@@ -1,0 +1,17 @@
+# Local tool descriptor. Paths are relative to home unless absolute.
+id = "pi"
+order = 4
+format = "pi"
+name = "pi"
+label = "pi"
+
+[style]
+color = "#c48f1d"
+cloak = "#8e6510"
+glow = "rgba(196,143,29,.26)"
+
+[transcript]
+root = "~/.pi/agent/sessions"
+root_env = "PI_CODING_AGENT_SESSION_DIR"
+pattern = "**/*.jsonl"
+key = "cwd"

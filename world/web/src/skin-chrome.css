@@ -1,0 +1,267 @@
+/* Theme-authentic spatial HUD chrome per theme: World Atlas, Orbital Tactical HUD, Blueprint CAD. */
+
+/* Dark-mode primary CTA, brand crow invert, and urgent button contrast (unlayered so it wins over utilities). */
+[data-skin-mode="dark"] .hud-cta {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--ink);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .1);
+}
+[data-skin-mode="dark"] .hud-cta:hover:not(:disabled) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #061320;
+}
+[data-skin-mode="dark"] .brand-crow {
+  filter: brightness(0) invert(1) opacity(.92);
+}
+
+/* World: Illuminated Atlas — warm frosted parchment glass, specular gleam, bronze-ink hairlines. */
+[data-skin="world"] .hud-island,
+[data-skin="world"] #timeline-bar {
+  background: linear-gradient(180deg, rgba(255, 253, 248, .88), rgba(248, 243, 232, .84));
+  border-color: rgba(136, 108, 72, .30);
+  backdrop-filter: blur(18px) saturate(1.18);
+  -webkit-backdrop-filter: blur(18px) saturate(1.18);
+  box-shadow:
+    0 16px 38px -10px rgba(23, 20, 17, .24),
+    0 2px 6px rgba(23, 20, 17, .08),
+    inset 0 1px 0 rgba(255, 255, 255, .92);
+}
+[data-skin="world"] .hud-surface,
+[data-skin="world"] #command-palette,
+[data-skin="world"] #tip,
+[data-skin="world"] #hud-tip {
+  background: linear-gradient(180deg, #fffdf8 0%, #f8f3e8 100%);
+  border-color: rgba(136, 108, 72, .30);
+  box-shadow:
+    0 24px 56px -14px rgba(23, 20, 17, .24),
+    0 4px 12px -2px rgba(23, 20, 17, .08),
+    inset 0 1px 0 rgba(255, 255, 255, .92);
+}
+[data-skin="world"] #tip { border-radius: 10px; }
+[data-skin="world"] #hud-tip { border-radius: 8px; }
+[data-skin="world"] .wl-town,
+[data-skin="world"] .wl-ext,
+[data-skin="world"] .wl-profile,
+[data-skin="world"] .wl-clash {
+  background: rgba(255, 252, 246, .88);
+  border-color: rgba(120, 96, 66, .28);
+  box-shadow: 0 4px 12px -2px rgba(23, 20, 17, .22), inset 0 1px 0 rgba(255, 255, 255, .86);
+}
+[data-skin="world"] .wl-clash { border-color: var(--warn-border); }
+[data-skin="world"] .wl-profile.working {
+  background: linear-gradient(180deg, rgba(255, 253, 248, .95), rgba(248, 243, 232, .92));
+  border-color: rgba(42, 125, 63, .38);
+}
+[data-skin="world"] .wl-town.is-factory {
+  background: rgba(255, 253, 248, .92);
+  border-color: rgba(145, 108, 56, .42);
+}
+[data-skin="world"] .wl-town.is-quiet {
+  background: rgba(252, 249, 242, .48);
+  border-color: rgba(120, 96, 66, .14);
+  box-shadow: 0 1px 4px rgba(23, 20, 17, .12);
+}
+[data-skin="world"] .wl-town.is-quiet:hover,
+[data-skin="world"] .wl-town.is-quiet.is-hovered {
+  background: rgba(255, 252, 246, .92);
+  border-color: rgba(120, 96, 66, .34);
+}
+[data-skin="world"] #minimap-box {
+  background: linear-gradient(180deg, rgba(255, 253, 248, .90), rgba(246, 240, 229, .86));
+  border-color: rgba(145, 118, 82, .42);
+  box-shadow:
+    0 16px 36px -10px rgba(23, 20, 17, .28),
+    0 2px 6px rgba(23, 20, 17, .08),
+    inset 0 1px 0 rgba(255, 255, 255, .88);
+}
+
+/* Orbital: Tactical HUD — frosted obsidian frames with cyan telemetry edges. */
+[data-skin="orbital"] {
+  --r-sm: 3px;
+  --r-md: 4px;
+  --r-lg: 6px;
+}
+[data-skin="orbital"] .hud-island,
+[data-skin="orbital"] .hud-surface,
+[data-skin="orbital"] #command-palette,
+[data-skin="orbital"] #timeline-bar,
+[data-skin="orbital"] #tip,
+[data-skin="orbital"] #hud-tip {
+  border-radius: 6px;
+  background: linear-gradient(180deg, rgba(14, 23, 37, .88), rgba(8, 14, 24, .91));
+  border-color: rgba(56, 217, 245, .34);
+  backdrop-filter: blur(18px) saturate(1.15);
+  -webkit-backdrop-filter: blur(18px) saturate(1.15);
+  box-shadow:
+    0 20px 48px -12px rgba(0, 0, 0, .78),
+    0 0 0 1px rgba(56, 217, 245, .10),
+    inset 0 1px 0 rgba(56, 217, 245, .36);
+}
+[data-skin="orbital"] #hud-tip { border-radius: 4px; }
+[data-skin="orbital"] .hud-surface,
+[data-skin="orbital"] #command-palette {
+  background: linear-gradient(180deg, rgba(12, 20, 33, .98), rgba(7, 13, 23, .99));
+}
+[data-skin="orbital"] #drawer {
+  border-radius: 7px;
+  background: linear-gradient(180deg, rgba(14, 23, 37, .96), rgba(9, 15, 26, .97));
+}
+[data-skin="orbital"] #tl-play,
+[data-skin="orbital"] #tl-ranges button,
+[data-skin="orbital"] #tl-more-btn,
+[data-skin="orbital"] .flat-row {
+  border-radius: 4px;
+}
+[data-skin="orbital"] .hud-btn {
+  background: linear-gradient(180deg, rgba(24, 38, 56, .94), rgba(15, 24, 38, .94));
+  border-color: rgba(104, 152, 198, .32);
+}
+[data-skin="orbital"] .hud-btn:hover:not(:disabled) {
+  border-color: rgba(56, 217, 245, .64);
+  box-shadow: 0 0 14px -4px rgba(56, 217, 245, .36), inset 0 1px 0 rgba(56, 217, 245, .24);
+}
+[data-skin="orbital"] .wl-town,
+[data-skin="orbital"] .wl-ext,
+[data-skin="orbital"] .wl-profile,
+[data-skin="orbital"] .wl-clash {
+  border-radius: 4px;
+  background: rgba(10, 17, 29, .88);
+  border-color: rgba(56, 217, 245, .44);
+  box-shadow: 0 4px 14px -2px rgba(0, 0, 0, .58), inset 0 1px 0 rgba(56, 217, 245, .28);
+}
+[data-skin="orbital"] .wl-clash { border-color: rgba(245, 182, 56, .62); }
+[data-skin="orbital"] .wl-profile.working {
+  border-radius: 6px;
+  border-color: rgba(56, 224, 137, .54);
+  box-shadow: 0 10px 28px -6px rgba(0, 0, 0, .72), inset 0 1px 0 rgba(56, 224, 137, .34);
+}
+[data-skin="orbital"] .wl-profile.working > span:first-child { font-family: var(--font); }
+[data-skin="orbital"] .wl-town.is-quiet {
+  background: rgba(10, 17, 29, .52);
+  border-color: rgba(56, 217, 245, .18);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, .38);
+}
+[data-skin="orbital"] .wl-town.is-quiet:hover,
+[data-skin="orbital"] .wl-town.is-quiet.is-hovered {
+  background: rgba(10, 17, 29, .90);
+  border-color: rgba(56, 217, 245, .56);
+}
+[data-skin="orbital"] .wl-town .age {
+  border-radius: 3px;
+}
+[data-skin="orbital"] #minimap-box {
+  border-radius: 6px;
+  background: linear-gradient(180deg, rgba(13, 22, 36, .90), rgba(8, 14, 24, .92));
+  border-color: rgba(56, 217, 245, .42);
+  box-shadow: 0 12px 32px -8px rgba(0, 0, 0, .72), inset 0 1px 0 rgba(56, 217, 245, .32);
+}
+[data-skin="orbital"] #minimap {
+  border-radius: 3px;
+}
+
+/* Blueprint (CAD): Swiss Architectural Drafting — razor 2px blocks, technical hairline grid, cobalt depth. */
+[data-skin="blueprint"] {
+  --r-sm: 2px;
+  --r-md: 2px;
+  --r-lg: 2px;
+}
+[data-skin="blueprint"] .hud-island,
+[data-skin="blueprint"] #timeline-bar {
+  border-radius: 2px;
+  background:
+    repeating-linear-gradient(90deg, rgba(98, 196, 255, .045) 0 1px, transparent 1px 20px),
+    rgba(7, 20, 39, .91);
+  border-color: rgba(112, 212, 255, .46);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 16px 38px -10px rgba(0, 8, 20, .74), 0 0 0 1px rgba(86, 204, 255, .12);
+}
+[data-skin="blueprint"] .hud-surface,
+[data-skin="blueprint"] #command-palette,
+[data-skin="blueprint"] #tip,
+[data-skin="blueprint"] #hud-tip {
+  border-radius: 2px;
+  background:
+    linear-gradient(180deg, rgba(16, 37, 70, .34), transparent 48px),
+    rgba(8, 22, 43, .98);
+  border-color: rgba(112, 212, 255, .48);
+  box-shadow: 0 18px 44px -10px rgba(0, 8, 20, .76), 0 0 0 1px rgba(86, 204, 255, .14);
+}
+[data-skin="blueprint"] #hud-tip .hud-tip-kbd { border-radius: 2px; }
+[data-skin="blueprint"] #drawer-head {
+  background:
+    repeating-linear-gradient(90deg, rgba(98, 196, 255, .04) 0 1px, transparent 1px 20px),
+    rgba(13, 33, 62, .52);
+}
+[data-skin="blueprint"] #tl-play,
+[data-skin="blueprint"] #tl-ranges button,
+[data-skin="blueprint"] #tl-status,
+[data-skin="blueprint"] #tl-more-btn,
+[data-skin="blueprint"] .act-chip,
+[data-skin="blueprint"] .flat-row,
+[data-skin="blueprint"] #brand-home,
+[data-skin="blueprint"] #scope-btn,
+[data-skin="blueprint"] #search-btn,
+[data-skin="blueprint"] #skin-btn,
+[data-skin="blueprint"] #filters > div,
+[data-skin="blueprint"] #filters button {
+  border-radius: 2px;
+}
+[data-skin="blueprint"] .d-title:not(.d-title--path) {
+  font-family: var(--font);
+  font-weight: 600;
+  letter-spacing: -.012em;
+}
+[data-skin="blueprint"] .hud-btn {
+  border-color: rgba(112, 212, 255, .36);
+  background: rgba(12, 30, 56, .92);
+}
+[data-skin="blueprint"] .hud-btn:hover:not(:disabled) {
+  border-color: #56ccff;
+  background: rgba(20, 50, 90, .96);
+}
+[data-skin="blueprint"] .wl-town,
+[data-skin="blueprint"] .wl-ext,
+[data-skin="blueprint"] .wl-profile,
+[data-skin="blueprint"] .wl-clash,
+[data-skin="blueprint"] .wl-town .age {
+  border-radius: 2px;
+}
+[data-skin="blueprint"] .wl-town,
+[data-skin="blueprint"] .wl-ext,
+[data-skin="blueprint"] .wl-profile,
+[data-skin="blueprint"] .wl-clash {
+  background: rgba(7, 20, 39, .92);
+  border-color: rgba(112, 212, 255, .56);
+  box-shadow: 0 3px 12px -2px rgba(0, 8, 20, .64);
+}
+[data-skin="blueprint"] .wl-clash { border-color: rgba(255, 196, 74, .68); }
+[data-skin="blueprint"] .wl-profile.working {
+  border-color: rgba(74, 232, 154, .66);
+}
+[data-skin="blueprint"] .wl-profile.working > span:first-child {
+  font-family: var(--mono);
+  font-size: 12px;
+  letter-spacing: .01em;
+}
+[data-skin="blueprint"] .wl-town.is-quiet {
+  background: rgba(7, 20, 39, .56);
+  border-color: rgba(112, 212, 255, .24);
+  box-shadow: 0 2px 6px rgba(0, 8, 20, .42);
+}
+[data-skin="blueprint"] .wl-town.is-quiet:hover,
+[data-skin="blueprint"] .wl-town.is-quiet.is-hovered {
+  background: rgba(7, 20, 39, .94);
+  border-color: rgba(112, 212, 255, .64);
+}
+[data-skin="blueprint"] #minimap-box {
+  border-radius: 2px;
+  background: rgba(7, 20, 39, .92);
+  border-color: rgba(112, 212, 255, .54);
+  box-shadow: 0 12px 30px -8px rgba(0, 8, 20, .72), 0 0 0 1px rgba(86, 204, 255, .14);
+}
+[data-skin="blueprint"] #minimap {
+  border-radius: 1px;
+}

@@ -481,6 +481,13 @@ pub enum NativeV2CliCommand {
         json: bool,
     },
     Delegation(DelegationCommand),
+    World {
+        /// None is reserved for an explicit --all.
+        path: Option<PathBuf>,
+        include_agents: bool,
+        no_open: bool,
+        port: Option<u16>,
+    },
     Ui {
         listen: SocketAddr,
         target: Option<String>,

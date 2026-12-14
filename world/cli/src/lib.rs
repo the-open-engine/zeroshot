@@ -1,0 +1,195 @@
+//! The embedded beta and standalone renderer share the same loopback server lifecycle.
+use std::{
+    io::{self, IsTerminal, Write},
+    path::PathBuf,
+    process::ExitCode,
+    sync::Arc,
+};
+use zeroshot_world_core::{
+    error::{Result, WorldError},
+    host, repo, server,
+    world::{self, WorldStore},
+};
+
+pub enum Output {
+    Standalone,
+    ReadyJson,
+    Beta(Arc<WorldStore>),
+}
+
+pub fn local_terminal() -> bool {
+    io::stdin().is_terminal()
+        && io::stdout().is_terminal()
+        && std::env::var_os("SSH_CONNECTION").is_none_or(|v| v.is_empty())
+}
+
+pub type Paths = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
+
+fn open_browser(url: &str) -> io::Result<()> {
+    let command = if cfg!(target_os = "macos") {
+        vec!["open", url]
+    } else if cfg!(target_os = "windows") {
+        vec!["rundll32", "url.dll,FileProtocolHandler", url]
+    } else {
+        vec!["xdg-open", url]
+    };
+    let mut child = host::spawn_detached(&host::run_strings(&command), None)?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+#[cfg(unix)]
+fn termination() -> io::Result<impl Future<Output = io::Result<()>>> {
+    use tokio::signal::unix::{SignalKind, signal};
+    let mut term = signal(SignalKind::terminate())?;
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    Ok(async move {
+        tokio::select! {
+            _ = interrupt.recv() => Ok(()),
+            _ = term.recv() => Ok(()),
+        }
+    })
+}
+
+#[cfg(not(unix))]
+fn termination() -> io::Result<impl Future<Output = io::Result<()>>> {
+    Ok(tokio::signal::ctrl_c())
+}
+
+/// A missing path means explicit broad discovery. Never fall back to it on a bad path.
+pub async fn replay(
+    path: Option<PathBuf>,
+    include_agents: bool,
+    no_open: bool,
+    port: Option<u16>,
+) -> Result<()> {
+    let all = path.is_none();
+    let sources: Paths = if let Some(path) = path {
+        let root = repo::repo_root(&path).ok_or_else(|| {
+            WorldError::InvalidInput(format!(
+                "No Git repository at {}. Pass a checkout or use --all for discovery.",
+                path.display()
+            ))
+        })?;
+        Arc::new(move || vec![root.clone()])
+    } else {
+        Arc::new(world::discover_paths)
+    };
+    host::use_current_executable()?;
+    let store = WorldStore::replay(sources, all, include_agents);
+    let started = server::start_loopback(Arc::clone(&store), port).await;
+    serve(
+        started,
+        port,
+        !no_open && local_terminal(),
+        Output::Beta(store),
+    )
+    .await?;
+    Ok(())
+}
+
+pub async fn serve<S>(
+    started: Result<server::ServerHandle<S>>,
+    port: Option<u16>,
+    open: bool,
+    output: Output,
+) -> Result<ExitCode> {
+    let terminated = termination()?;
+    let handle = started.map_err(|err| match err {
+        WorldError::Io(ref io) if io.kind() == io::ErrorKind::AddrInUse => {
+            WorldError::Conflict(format!(
+                "Port {} is in use. Omit --port to use a free port.",
+                port.unwrap_or(server::DEFAULT_PORT)
+            ))
+        }
+        other => other,
+    })?;
+    match &output {
+        Output::ReadyJson => {
+            println!(
+                "{}",
+                serde_json::json!({
+                    "type": "zeroshot-world:ready", "schemaVersion": world::SCHEMA_VERSION, "url": handle.url
+                })
+            );
+        }
+        Output::Standalone => println!("zeroshot-world: {}", handle.url),
+        Output::Beta(_) => {
+            println!(
+                "zeroshot world (beta)\n\n{}\n\nPress Ctrl+C to stop.",
+                handle.url
+            );
+        }
+    }
+    io::stdout().flush()?;
+    if open {
+        if matches!(output, Output::Beta(_)) {
+            println!("Opening browser...");
+        }
+        if let Err(err) = open_browser(&handle.url) {
+            eprintln!("Could not open browser: {err}");
+        }
+    }
+    let summary = match output {
+        Output::Beta(store) => Some(tokio::spawn(describe(store))),
+        _ => None,
+    };
+    let signal = terminated.await;
+    if let Some(task) = summary {
+        task.abort();
+    }
+    handle.shutdown().await;
+    signal?;
+    Ok(ExitCode::SUCCESS)
+}
+
+// The browser can start while Git history is still loading. Print the totals once,
+// using the same settlement the player displays.
+async fn describe(store: Arc<WorldStore>) {
+    let mut updates = store.subscribe();
+    let snapshot = loop {
+        if let Some(snapshot) = store.complete_snapshot() {
+            break snapshot;
+        }
+        if updates.changed().await.is_err() {
+            return;
+        }
+    };
+    let Some(repos) = snapshot["factories"].as_array() else {
+        return;
+    };
+    let [repo] = repos.as_slice() else {
+        println!("{} repositories", repos.len());
+        return;
+    };
+    let settlement = &repo["settlement"];
+    let (Some(commits), Some(lines)) = (
+        settlement["totalCommits"].as_u64(),
+        settlement["totalLoc"].as_u64(),
+    ) else {
+        return;
+    };
+    let name: String = repo["factory"]
+        .as_str()
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect();
+    let authors = if let (Some(path), Some(head)) =
+        (repo["repoRoot"].as_str(), settlement["head"].as_str())
+    {
+        let (path, head) = (path.to_owned(), head.to_owned());
+        tokio::task::spawn_blocking(move || repo::git_tools::contributor_count(&path, &head))
+            .await
+            .ok()
+            .flatten()
+    } else {
+        None
+    };
+    let suffix = authors
+        .map(|n| format!("    {n} contributor{}", if n == 1 { "" } else { "s" }))
+        .unwrap_or_default();
+    println!("\n{name}\n{commits} commits    {lines} lines{suffix}");
+}

@@ -1,0 +1,83 @@
+#reference-btn {
+  width: 28px;
+  height: 28px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font: 600 14px var(--font);
+  cursor: pointer;
+}
+#reference-btn:hover, #reference-btn[aria-expanded="true"] { background: var(--inset); color: var(--ink); }
+#reference-btn:focus-visible, #map-reference :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#map-reference {
+  position: fixed;
+  z-index: 34;
+  top: calc(68px + var(--safe-top));
+  right: var(--reference-right, calc(14px + var(--safe-right)));
+  width: min(520px, var(--reference-width, calc(100vw - 28px)));
+  max-height: min(620px, calc(100dvh - 88px - var(--safe-top) - var(--safe-bottom)));
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  color: var(--ink);
+  background: var(--surface-solid);
+  box-shadow: 0 16px 48px var(--shadow);
+  font: 13px/1.45 var(--font);
+}
+#map-reference [role="tab"]:focus-visible { box-shadow: none; }
+.reference-header { display: flex; justify-content: space-between; align-items: center; padding: 15px 18px 12px; }
+.reference-header h2 { font-size: 16px; font-weight: 600; margin: 0; }
+.reference-header p { font-size: 12px; color: var(--muted); margin: 3px 0 0; }
+#reference-close { border: 0; border-radius: 6px; background: transparent; color: var(--muted); padding: 7px; cursor: pointer; }
+#reference-close:hover { color: var(--ink); background: var(--inset); }
+#map-reference > [data-orientation] { display: flex; flex-direction: column; min-height: 0; }
+.reference-scroll { overflow-y: auto; overscroll-behavior: contain; min-height: 0; }
+.reference-content { padding: 16px 18px 20px; }
+.reference-content section + section { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+.reference-content h3 { font-size: 13px; font-weight: 600; margin: 0 0 8px; }
+.reference-content h4 { font-size: 12px; font-weight: 600; margin: 0 0 2px; }
+.reference-content p { color: var(--muted); font-size: 12px; margin: 0 0 8px; }
+.reference-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 16px; }
+.reference-row { display: flex; align-items: center; gap: 10px; }
+.reference-row p { margin: 0; }
+.reference-sample { width: 72px; height: 48px; flex: none; border-radius: 6px; border: 1px solid var(--line-strong); }
+.reference-scale { display: flex; justify-content: space-around; gap: 10px; margin-top: 12px; }
+.reference-scale > div { display: flex; flex-direction: column; align-items: center; gap: 5px; font-size: 11px; color: var(--muted); }
+.reference-scale .reference-sample { width: 96px; height: 64px; }
+.reference-harnesses { display: flex; flex-wrap: wrap; gap: 10px 16px; }
+.reference-harnesses > div { display: flex; align-items: center; gap: 5px; font-size: 12px; }
+.reference-harnesses .reference-sample { width: 48px; height: 32px; }
+.reference-shortcuts { margin: 0; }
+.reference-shortcuts > div { display: grid; grid-template-columns: 175px 1fr; gap: 14px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.reference-shortcuts > div:last-child { border-bottom: 0; }
+.reference-shortcuts dd { margin: 0; color: var(--muted); font-size: 12px; }
+.reference-shortcuts kbd { font: 12px var(--font); color: var(--ink); }
+@container (max-width: 440px) {
+  .reference-grid { grid-template-columns: 1fr; }
+  .reference-scale .reference-sample { width: 64px; height: 43px; }
+  .reference-shortcuts > div { grid-template-columns: 115px 1fr; gap: 10px; }
+  .reference-header span { display: none; }
+}
+
+.reference-shared-worker { margin-bottom: 10px; }
+.reference-harness-names { gap: 6px 12px; }
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
+  #map-reference {
+    top: var(--phone-map-clearance, var(--map-overlay-top));
+    max-height: calc(100dvh - var(--phone-map-clearance, var(--map-overlay-top)) - 12px - var(--safe-bottom));
+  }
+  body:has(#map-reference) { --reference-stack-height: min(36dvh, 300px); }
+  body:has(#drawer.open) #map-reference { height: var(--reference-stack-height); }
+  body:has(#map-reference) #workspace #drawer.open {
+    position: absolute;
+    top: calc(var(--phone-map-clearance, var(--map-overlay-top)) + 12px + var(--reference-stack-height));
+    bottom: calc(10px + var(--safe-bottom));
+    height: auto;
+    max-height: none;
+    flex: none;
+  }
+}

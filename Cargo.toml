@@ -1,5 +1,6 @@
 [workspace]
 resolver = "2"
+exclude = ["world"]
 members = [
   "crates/openengine-cluster-protocol",
   "crates/openengine-cluster-server",

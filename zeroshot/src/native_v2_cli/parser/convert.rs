@@ -98,6 +98,18 @@ impl super::InterfaceCommand {
     fn into_command(self) -> Result<NativeV2CliCommand, NativeV2CliError> {
         match self {
             Self::Acp(args) => args.into_command(),
+            Self::World {
+                path,
+                all,
+                include_agents,
+                no_open,
+                port,
+            } => Ok(NativeV2CliCommand::World {
+                path: (!all).then(|| path.unwrap_or_else(|| PathBuf::from("."))),
+                include_agents,
+                no_open,
+                port,
+            }),
             Self::Ui { listen, target } => ui_command(listen, target),
         }
     }

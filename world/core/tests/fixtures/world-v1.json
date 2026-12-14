@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "at": "2026-12-08T10:00:00Z",
+  "factories": [
+    { "kind": "repo", "factory": "api", "repoId": "forge.example/studio/api" },
+    { "kind": "repo", "factory": "api", "repoId": "forge.example/tools/api" }
+  ],
+  "expeditions": [
+    { "run": "run-42", "title": "Update API", "repoId": "forge.example/tools/api" }
+  ],
+  "expeditionTimeline": [],
+  "externalAgents": [],
+  "externalAgentTimeline": [],
+  "relations": [],
+  "host": { "toolbarLink": { "label": "Connect a machine", "href": "/sync/setup" } }
+}

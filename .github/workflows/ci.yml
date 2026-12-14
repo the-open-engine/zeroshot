@@ -404,6 +404,20 @@ jobs:
         run: |
           python -m pip install --disable-pip-version-check -e './sdks/python[dev]'
           python -m pytest sdks/python/tests/test_process.py sdks/python/tests/test_client.py -k "stream_frame or oversized_request_stream or large_request_suspensions"
+      - name: Check the embedded World beta
+        shell: bash
+        run: |
+          npm --prefix world/web ci --ignore-scripts
+          npm --prefix world/web run build
+          cargo build --locked -p zeroshot --bin zeroshot --features ui,world
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            npm --prefix world/web test
+            node world/web/tests/e2e-zeroshot.mjs target/debug/zeroshot
+          elif [[ "$RUNNER_OS" == Windows ]]; then
+            node world/web/tests/e2e-zeroshot.mjs target/debug/zeroshot.exe --smoke
+          else
+            node world/web/tests/e2e-zeroshot.mjs target/debug/zeroshot --smoke
+          fi
       - name: Test repository viewer
         if: runner.os == 'Linux'
         working-directory: ui

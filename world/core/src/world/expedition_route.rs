@@ -1,0 +1,201 @@
+//! One attachment rule for complete snapshots and lightweight live run discovery.
+use super::entries::{claimed_run_ids, discoverable_root, ensure_repo_entry, text};
+use super::schema::{self, Expedition, Steering};
+use crate::{
+    feeds::{self, FactorySpec},
+    host, repo,
+};
+use serde_json::{Value, json};
+use std::{collections::BTreeSet, path::Path};
+
+/// Factory control, assigned lane, and operation runs have their own presentation.
+pub(super) fn eligible_expedition(
+    run: &Value,
+    configs: &[FactorySpec],
+    claimed_runs: &BTreeSet<String>,
+) -> bool {
+    let id = text(run, "runId");
+    !id.is_empty()
+        && host::is_active(run)
+        && !claimed_runs.contains(id)
+        && !configs.iter().any(|cfg| {
+            !cfg.factory_title.is_empty() && text(run, "title").starts_with(&cfg.factory_title)
+        })
+}
+
+pub(super) struct ExpeditionRoute<'a> {
+    cwd: Option<&'a str>,
+    pub root: Option<String>,
+    attached: Option<String>,
+    /// Routed by `source.repository` alone: the run has no local checkout of its own.
+    remote: bool,
+}
+
+impl<'a> ExpeditionRoute<'a> {
+    pub fn resolve(run: &'a Value, configs: &[FactorySpec], entries: &[Value]) -> Self {
+        let cwd = run["workspace"]["localDirectory"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .or(run["cwd"].as_str());
+        // repo_root reads the checkout's filesystem markers. In particular, a
+        // displayed linked worktree must retain its own root, not the common repo.
+        let local = cwd
+            .map(host::expand_tilde)
+            .filter(|p| !host::is_protected_user_path(p))
+            .and_then(|p| repo::repo_root(&p));
+        let remote = local.is_none();
+        // Runs started from a repository report no local folder; replay uses the same rule.
+        let root = local.or_else(|| repo::checkouts::source_root(run, entries));
+        let remote = remote && root.is_some();
+        let attached = attached_to(
+            configs,
+            run,
+            root.as_deref(),
+            cwd.unwrap_or_default(),
+            entries,
+        );
+        Self {
+            cwd,
+            root,
+            attached,
+            remote,
+        }
+    }
+
+    pub fn target<'e>(&self, entries: &'e [Value]) -> Option<&'e Value> {
+        let name = self.attached.as_deref()?;
+        entries
+            .iter()
+            .find(|item| item.get("error").is_none() && item["factory"] == name)
+    }
+
+    pub fn snapshot(&self, run: &Value) -> Value {
+        let id = text(run, "runId");
+        let title = run["title"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| id.chars().take(12).collect());
+        let repo_name = self
+            .root
+            .as_deref()
+            .and_then(|r| Path::new(r).file_name()?.to_str());
+        let safe_cwd = self
+            .cwd
+            .filter(|s| !host::is_protected_user_path(&host::expand_tilde(s)));
+        repo::checkouts::with_identity(
+            schema::value(Expedition {
+                run: id.into(),
+                title,
+                started: Some(host::fmt_iso_secs(host::run_start(id))),
+                cwd: self.cwd.map(str::to_owned),
+                repo_root: self.root.clone(),
+                repo_id: self
+                    .root
+                    .as_deref()
+                    .and_then(repo::git_tools::repository_id),
+                repo_name: repo_name.map(str::to_owned),
+                pr_url: schema::field(&run["prUrl"]),
+                steering: Some(Steering {
+                    mode: Some("readonly".into()),
+                    can_send: Some(false),
+                    can_stop: Some(false),
+                    reason: Some("Runs started elsewhere are view-only".into()),
+                    ..Default::default()
+                }),
+                attached_to: self.attached.clone(),
+                // The repository's checkout places the run, but its branch and pull
+                // requests belong to another worktree. Explicit null: no usable checkout.
+                checkout_root: self.remote.then_some(None),
+                folders: Some(vec![]),
+                ..Default::default()
+            }),
+            safe_cwd,
+        )
+    }
+}
+
+fn attached_to(
+    configs: &[FactorySpec],
+    run: &Value,
+    root: Option<&str>,
+    cwd: &str,
+    entries: &[Value],
+) -> Option<String> {
+    let title = text(run, "title").to_lowercase();
+    let cwd = cwd.to_lowercase();
+    for cfg in configs {
+        let name = cfg.name.to_lowercase();
+        let matches_lane = cfg.lanes.iter().any(|lane| {
+            cwd.contains(&lane.checkout.to_string_lossy().to_lowercase())
+                || root.is_some_and(|root| repo::repo_root(&lane.checkout).as_deref() == Some(root))
+        });
+        if title.contains(&name) || cwd.contains(&name) || matches_lane {
+            return Some(cfg.name.clone());
+        }
+    }
+    let root = root?;
+    let canonical = repo::checkouts::canonical_root(root);
+    entries
+        .iter()
+        .find(|item| item["repoRoot"] == root || item["repoRoot"] == canonical)
+        .map(|item| text(item, "factory").to_owned())
+}
+
+fn expedition(
+    run: &Value,
+    metadata: &super::metadata::SnapshotMetadata,
+    entries: &[Value],
+    unlisted: bool,
+    target: &feeds::RunTarget,
+) -> Option<Value> {
+    let id = text(run, "runId");
+    let route = ExpeditionRoute::resolve(run, &metadata.configs, entries);
+    if !unlisted && route.target(entries).is_none() {
+        return None;
+    }
+    let seen = feeds::zeroshot_logs::run_activity(id, &target.on(host::default_host()));
+    let mut exp = route.snapshot(run);
+    metadata.project_expedition(&mut exp, &seen);
+    Some(exp)
+}
+
+pub(super) fn expeditions(
+    runs: &[Value],
+    metadata: &super::metadata::SnapshotMetadata,
+    entries: &mut Vec<Value>,
+    unlisted: bool,
+    target: &feeds::RunTarget,
+) -> Vec<Value> {
+    let claimed = claimed_run_ids(entries);
+    let active: Vec<&Value> = runs
+        .iter()
+        .filter(|run| eligible_expedition(run, &metadata.configs, &claimed))
+        .collect();
+    let snapshot_entries = entries.as_slice();
+    let mut found: Vec<Value> = std::thread::scope(|s| {
+        let handles: Vec<_> = active
+            .into_iter()
+            .map(|run| {
+                s.spawn(move || expedition(run, metadata, snapshot_entries, unlisted, target))
+            })
+            .collect();
+        handles
+            .into_iter()
+            .filter_map(|h| h.join().ok().flatten())
+            .collect()
+    });
+    if !unlisted {
+        return found;
+    }
+    for exp in &mut found {
+        if exp["attachedTo"].is_null()
+            && let Some(root) = discoverable_root(exp)
+        {
+            exp["attachedTo"] = json!(ensure_repo_entry(entries, root));
+            exp["folders"] = json!([]);
+            exp["settlement"] = Value::Null;
+        }
+    }
+    found
+}

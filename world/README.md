@@ -1,0 +1,37 @@
+# World replay (beta)
+
+Run `zeroshot world` inside a Git checkout to watch its history on a map. Each town represents
+a repository. Zoom in to see directories, files and line counts. Press Space to play and use
+Export to save a clip. See the [replay guide](../docs/guides/observe-and-control.md#replay-a-repository-on-the-map-beta)
+for scope and privacy options.
+
+## Build from a checkout
+
+Use Node.js 24 and the Rust toolchain pinned in the repository. Run these commands at the
+repository root.
+
+```sh
+npm --prefix world/web ci --ignore-scripts
+npm --prefix world/web run build
+cargo build --locked -p zeroshot --features world
+target/debug/zeroshot world
+```
+
+The `world` feature embeds the built web assets in the executable. Rebuild after changing
+them. To build the profile editor too, build [ui](../ui/README.md) and use
+`--features ui,world`.
+
+## Check the player
+
+```sh
+npm --prefix world/web test
+cargo test --locked --manifest-path world/Cargo.toml
+node world/web/tests/e2e-zeroshot.mjs target/debug/zeroshot
+```
+
+The last command starts the actual CLI on an ephemeral loopback port with a temporary home and
+two local Git repositories. It checks scope, history, and opt-in access to external sessions.
+
+The Rust crates here form a separate Cargo workspace to keep the renderer and its test suite
+independent of normal CLI builds. The parent CLI links the launcher library in `cli/`, which
+uses the replay engine in `core/`. Refresh both lockfiles when changing a shared dependency.

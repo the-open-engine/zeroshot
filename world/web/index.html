@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; form-action 'none'">
+<link rel="stylesheet" href="./src/styles.css">
+<title>zeroshot-world</title>
+</head><body>
+<div id="hud-bar" class="contents"></div>
+<div id="workspace">
+<div id="map">
+  <canvas id="scene" tabindex="0" role="img" aria-label="zeroshot world"></canvas>
+  <div id="labels"></div>
+  <div id="tip"></div>
+  <div id="minimap-box"><canvas id="minimap" aria-label="Minimap. Drag to pan. Circles show active work, paired rings show fresh deliveries, diamonds show alerts."></canvas></div>
+</div>
+</div>
+<div id="hud-root" class="contents"></div>
+<script type="application/json" id="world-bootstrap"></script>
+<script type="module" src="./src/main.ts"></script>
+</body></html>

@@ -19,6 +19,7 @@ Commands:
   file               Manage files and named directory trees on the selected target. Bytes stream outside graph JSON
   memory             Initialize local Active Memory through the canonical skill
   acp                Serve one local Zeroshot profile as an experimental ACP agent over stdio
+  world              Replay your repository's history on a local map (beta)
   ui                 Serve the local profile editor and live or recorded run history
   target             Manage named targets or serve a direct target
   delegation         Manage user or organization machine delegations and API keys
@@ -421,6 +422,36 @@ Usage: zeroshot acp --profile <local:NAME>
 Options:
       --profile <local:NAME>
           Local profile exposed by this agent process, in local:NAME form
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+### `zeroshot world`
+
+```text
+Replay your repository's history on a local map (beta).
+
+Opens a browser in a local terminal. Press Space to play or drag the timeline to scrub. Reads Git history and local zeroshot runs. Press Ctrl+C to stop the player.
+
+Usage: zeroshot world [OPTIONS] [PATH]
+
+Arguments:
+  [PATH]
+          Git checkout to replay. Defaults to the current repository
+
+Options:
+      --all
+          Discover repositories in the workspace, configured targets and local run history
+
+      --include-agents
+          Also read local session archives from external coding agents
+
+      --no-open
+          Print the player URL without opening a browser
+
+      --port <PORT>
+          Bind this loopback port. Use 0 to pick a free port
 
   -h, --help
           Print help (see a summary with '-h')
@@ -2324,6 +2355,7 @@ Commands:
   file               Manage files and named directory trees on the selected target. Bytes stream outside graph JSON
   memory             Initialize local Active Memory through the canonical skill
   acp                Serve one local Zeroshot profile as an experimental ACP agent over stdio
+  world              Replay your repository's history on a local map (beta)
   ui                 Serve the local profile editor and live or recorded run history
   target             Manage named targets or serve a direct target
   delegation         Manage user or organization machine delegations and API keys

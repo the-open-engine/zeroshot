@@ -1,0 +1,261 @@
+//! Batch factory discovery, isolate errors per target, and join local activity and history.
+use serde_json::{Value, json};
+use time::OffsetDateTime;
+
+use super::entries;
+use super::metadata::SnapshotMetadata;
+use super::targets::Targets;
+use crate::{agents, feeds, host, repo, traces};
+
+pub(super) fn empty_snapshot(focus: Option<usize>) -> Value {
+    super::schema::SnapshotData {
+        schema_version: Some(super::SCHEMA_VERSION),
+        at: host::fmt_iso_secs(OffsetDateTime::now_utc()),
+        default_focus: focus,
+        harnesses: Some(
+            crate::agents::harnesses::registry()
+                .public()
+                .into_iter()
+                .filter_map(|v| serde_json::from_value(v).ok())
+                .collect(),
+        ),
+        ..Default::default()
+    }
+    .to_value()
+}
+
+pub(super) struct SnapshotOptions {
+    pub unlisted: bool,
+    pub include_agents: bool,
+    pub focus: Option<usize>,
+    pub runs: Option<Vec<Value>>,
+    pub target: feeds::RunTarget,
+}
+
+pub(super) fn profile<T>(name: &str, f: impl FnOnce() -> T) -> T {
+    let enabled = std::env::var_os("ZEROSHOT_WORLD_PROFILE").is_some();
+    let t0 = enabled.then(std::time::Instant::now);
+    let out = f();
+    if let Some(start) = t0 {
+        eprintln!(
+            "zeroshot-world profile: {name} = {:.1} ms",
+            start.elapsed().as_secs_f64() * 1000.0
+        );
+    }
+    out
+}
+
+/// Publish the known repositories' Git history while the session archives
+/// are being read. Later promotions only append targets, so the caller can
+/// finish the new ones without scanning these checkouts a second time.
+fn initial_history(
+    targets: &mut Targets,
+    options: &SnapshotOptions,
+    publish: &mut dyn FnMut(&[Value]),
+) -> agents::AgentHistory {
+    if !options.include_agents {
+        targets.complete(0, publish);
+        return agents::AgentHistory::default();
+    }
+    let entries = targets.entries.clone();
+    let configs = targets.configs.clone();
+    std::thread::scope(|scope| {
+        let worker =
+            scope.spawn(|| agents::AgentHistory::load(&entries, &configs, options.unlisted));
+        targets.complete(0, publish);
+        // A panicked scan leaves the map without agent history rather than taking the server down.
+        worker.join().unwrap_or_default()
+    })
+}
+
+fn enrich_parallel(
+    targets: &mut Targets,
+    history: agents::AgentHistory,
+    runs: &traces::RunHistory,
+) -> (Vec<Value>, Vec<Value>, Vec<Value>) {
+    let entries_ro = targets.entries.clone();
+    let configs = &targets.configs;
+    std::thread::scope(|s| {
+        let ext_h = s.spawn(|| {
+            {
+                profile("external_agent_timeline", || {
+                    history.finish(&entries_ro, configs)
+                })
+            }
+        });
+        let rel_h = s.spawn(|| {
+            profile("discover_relations", || {
+                repo::discover_relations(&entries_ro)
+            })
+        });
+        let timeline = runs.apply(&mut targets.entries, configs);
+        (
+            timeline,
+            ext_h.join().unwrap_or_default(),
+            rel_h.join().unwrap_or_default(),
+        )
+    })
+}
+
+type LocalReady<'a> = dyn Fn(Value, &SnapshotMetadata) + 'a;
+
+fn publish_progress(
+    data: &mut Value,
+    entries: &[Value],
+    metadata: &SnapshotMetadata,
+    publish: Option<&LocalReady<'_>>,
+) {
+    // District rankings change during hydration. Reuse activity already read,
+    // keeping both progressive and one-shot snapshots aligned with the map.
+    if let Some(expeditions) = data["expeditions"].as_array_mut() {
+        entries::retag_expeditions(expeditions, metadata);
+    }
+    data["factories"] = json!(entries);
+    if let Some(publish) = publish {
+        data["hydrating"] = json!(true);
+        publish(data.clone(), metadata);
+    }
+}
+
+fn discover_history(
+    targets: &mut Targets,
+    history: &agents::AgentHistory,
+    runs: &[Value],
+    options: &SnapshotOptions,
+) -> (traces::RunHistory, Vec<Value>) {
+    {
+        if options.unlisted {
+            history.promote(
+                &mut targets.entries,
+                &targets.configs,
+                &mut entries::ensure_repo_entry,
+            );
+        }
+        history.index_activity(&mut targets.entries, &targets.configs);
+    }
+    let run_history = profile("read_run_timelines", || {
+        traces::RunHistory::load(
+            &targets.entries,
+            &targets.configs,
+            runs,
+            options.unlisted,
+            &options.target,
+        )
+    });
+    let mut timeline = run_history.apply(&mut targets.entries, &targets.configs);
+    if options.unlisted {
+        super::discovery::run_repos(&mut timeline, &mut targets.entries);
+    }
+    (run_history, timeline)
+}
+
+/// Runs for a complete snapshot, and run discovery health when this read listed them itself.
+fn read_runs(options: &mut SnapshotOptions, targets: &mut Targets) -> (Vec<Value>, Option<Value>) {
+    profile("list_runs", || {
+        if let Some(runs) = options.runs.take().or_else(|| {
+            (options.target == feeds::RunTarget::Local)
+                .then(|| targets.daemon_runs.take())
+                .flatten()
+        }) {
+            return (runs, None);
+        }
+        let listing = feeds::discover_runs(host::default_host(), &options.target);
+        let health = feeds::run_discovery::health(listing.outcome, OffsetDateTime::now_utc());
+        (
+            listing.runs.unwrap_or_default(),
+            Some(super::schema::value(health)),
+        )
+    })
+}
+
+pub(super) fn assemble(
+    paths: &[String],
+    mut options: SnapshotOptions,
+    local_ready: Option<&LocalReady<'_>>,
+) -> (Value, SnapshotMetadata) {
+    let mut targets = profile("targets.load", || Targets::load(paths));
+    let mut data = empty_snapshot(options.focus);
+    targets.local();
+    let mut metadata = SnapshotMetadata::from_entries(&targets.configs, &targets.entries);
+    publish_progress(&mut data, &targets.entries, &metadata, local_ready);
+    let (runs, discovery) = read_runs(&mut options, &mut targets);
+    if let Some(discovery) = discovery {
+        data["runDiscovery"] = discovery;
+    }
+    profile("expedition_metadata", || {
+        metadata.discover(&targets.entries, &runs, options.unlisted)
+    });
+    data["expeditions"] = json!(profile("expeditions", || entries::expeditions(
+        &runs,
+        &metadata,
+        &mut targets.entries,
+        options.unlisted,
+        &options.target
+    )));
+    metadata.update_entries(&targets.entries);
+    publish_progress(&mut data, &targets.entries, &metadata, local_ready);
+    let mut publish = |entries: &[Value], data: &mut Value| {
+        metadata.update_entries(entries);
+        publish_progress(data, entries, &metadata, local_ready);
+    };
+    let completed = targets.entries.len();
+    let history = initial_history(&mut targets, &options, &mut |entries| {
+        if local_ready.is_some() {
+            publish(entries, &mut data);
+        }
+    });
+    let (run_history, timeline) = discover_history(&mut targets, &history, &runs, &options);
+    data["expeditionTimeline"] = Value::Array(timeline);
+    publish(&targets.entries, &mut data);
+    targets.complete(completed, &mut |entries| publish(entries, &mut data));
+    let (exp_tl, ext_tl, relations) = enrich_parallel(&mut targets, history, &run_history);
+    data["expeditionTimeline"] = Value::Array(exp_tl);
+    data["externalAgentTimeline"] = Value::Array(ext_tl);
+    data["relations"] = Value::Array(relations);
+    entries::apply_lane_states(&mut targets.entries, &runs);
+    metadata.update_entries(&targets.entries);
+    data["factories"] = Value::Array(targets.entries);
+    if let Some(data) = data.as_object_mut() {
+        data.remove("hydrating");
+    }
+    (data, metadata)
+}
+
+pub fn snapshot_once(
+    paths: &[String],
+    include_unlisted_runs: bool,
+    focus: Option<usize>,
+    all_runs: Option<Vec<Value>>,
+) -> Value {
+    let mut data = assemble(
+        paths,
+        SnapshotOptions {
+            unlisted: include_unlisted_runs,
+            include_agents: true,
+            focus,
+            runs: all_runs,
+            target: feeds::RunTarget::default(),
+        },
+        None,
+    )
+    .0;
+    // An exported replay can be opened without access to the original checkout.
+    if let Some(entries) = data["factories"].as_array_mut() {
+        for entry in entries {
+            if let Some(root) = entry["repoRoot"].as_str() {
+                entry["connections"] = json!(repo::connections::snapshot(root));
+            }
+        }
+    }
+    let mut markers = super::sources::markers::Markers::default();
+    markers.sample(
+        &crate::target_store::default_config_dir().join("markers"),
+        entries::rows(&data["factories"]),
+    );
+    markers.apply(&mut data);
+    data
+}
+
+#[cfg(test)]
+#[path = "progressive_tests.rs"]
+mod tests;

@@ -98,7 +98,9 @@ describe('canonical distribution', () => {
     for (const required of [
       'npm --prefix ui ci --ignore-scripts',
       'npm --prefix ui run build',
-      '--features ui',
+      'npm --prefix world/web ci --ignore-scripts',
+      'npm --prefix world/web run build',
+      '--features ui,world',
     ]) {
       assert.throws(
         () => distribution.checkRepository({ workflow: workflow.replace(required, '') }),

@@ -261,7 +261,22 @@ describe('Embedded UI distribution', () => {
     const assets = commands.indexOf('npm --prefix ui run build');
     const binary = commands.indexOf('cargo build --release --locked');
     assert.ok(install >= 0 && assets > install && binary > assets);
-    assert.match(commands, /cargo build[^\n]+--features ui[^\n]+--target/);
+    const worldInstall = commands.indexOf('npm --prefix world/web ci --ignore-scripts');
+    const worldAssets = commands.indexOf('npm --prefix world/web run build');
+    assert.ok(worldInstall >= 0 && worldAssets > worldInstall && binary > worldAssets);
+    assert.match(commands, /cargo build[^\n]+--features ui,world[^\n]+--target/);
+  });
+
+  it('keeps immutable pre-World releases on the original UI build', () => {
+    const { steps } = yaml.load(read('.github/workflows/release.yml')).jobs.binaries;
+    const world = steps.find((step) => step.run?.includes('npm --prefix world/web run build'));
+    const binaries = steps.filter((step) => step.run?.includes('cargo build --release --locked'));
+    assert.equal(world.if, "hashFiles('world/Cargo.toml') != ''");
+    assert.equal(binaries.length, 2);
+    assert.equal(binaries[0].if, world.if);
+    assert.match(binaries[0].run, /--features ui,world --target/);
+    assert.equal(binaries[1].if, "hashFiles('world/Cargo.toml') == ''");
+    assert.match(binaries[1].run, /--features ui --target/);
   });
 
   it('links the Windows release executable reproducibly before packaging it', () => {

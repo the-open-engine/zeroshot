@@ -1,0 +1,18 @@
+# Local tool descriptor. Paths are relative to home unless absolute.
+id = "claude"
+order = 1
+format = "claude"
+name = "Claude"
+label = "claude"
+models = ["claude", "sonnet", "opus", "haiku", "anthropic"]
+
+[style]
+color = "#c96442"
+cloak = "#9a4428"
+glow = "rgba(201,100,66,.26)"
+
+[transcript]
+root = "~/.claude/projects"
+pattern = "{cwd}/{session}.jsonl"
+key = "pid"
+metadata_root = "~/.claude/sessions"

@@ -1,0 +1,113 @@
+/**
+ * The one place that decides how the World skin draws its terrain and town ground. Frames ask for the current
+ * ground and draw with it. A ground never declines to draw, so no caller keeps a second way to paint.
+ */
+import { drawNativeTerrain, paintAoeTerrain, terrainMaterialKey } from '../aoe-terrain';
+import { drawAoeClearing, drawNativeTowns } from '../ground-patch';
+import { createRenderer, nativeViewport, releaseRenderer, rendererName, type GlRenderer } from '../native-ground';
+import type { SettlementClearing } from '../settlement-clearing';
+import { drawTerrainTiles } from '../terrain-tiles';
+import type { WorldCoast } from '../world-coast';
+import type { RenderEnv, TerrainCache, World } from '../world-types';
+import { chooseGround, readGroundSetting, type GroundChoice, type GroundPurpose, type GroundSetting } from './choose';
+import { CPU_SHADER, type TileShader } from './shader';
+
+export type { GroundChoice, GroundPurpose, GroundSetting } from './choose';
+
+export interface Ground {
+  readonly choice: GroundChoice;
+  /** Shades tiles for skins that paint World terrain into the tile cache. */
+  readonly tileShader: TileShader;
+  drawTerrain(env: RenderEnv, cache: TerrainCache, coast?: WorldCoast | null): void;
+  drawTowns(env: RenderEnv, world: World, clearings: SettlementClearing[]): void;
+  /** True once the GPU has taken one of its surfaces back. The next frame then chooses again. */
+  lost(): boolean;
+  release(): void;
+}
+
+const isLost = (...surfaces: (GlRenderer | null)[]) => surfaces.some(r => r?.gl.isContextLost());
+
+function tiledGround(choice: GroundChoice, shared: GlRenderer | null): Ground {
+  const shader: TileShader = shared ? { kind: 'webgl', renderer: shared } : CPU_SHADER;
+  return {
+    choice,
+    tileShader: shader,
+    drawTerrain: (env, cache, coast) => drawTerrainTiles(env.ctx, env.cam, cache,
+      (ctx, cam, w, h) => paintAoeTerrain(ctx, cam, w, h, { coast, shader }),
+      { material: tile => terrainMaterialKey(tile, coast) }),
+    drawTowns: (env, world, clearings) => {
+      for (const comp of world.compounds) drawAoeClearing(env.ctx, comp, clearings, env.cam, shader);
+    },
+    lost: () => isLost(shared),
+    release: () => releaseRenderer(shared),
+  };
+}
+
+function viewportGround(choice: GroundChoice, shared: GlRenderer, terrain: GlRenderer, towns: GlRenderer): Ground {
+  const terrainView = nativeViewport(terrain, false), townView = nativeViewport(towns, true);
+  return {
+    choice,
+    tileShader: { kind: 'webgl', renderer: shared },
+    drawTerrain: (env, _cache, coast) => drawNativeTerrain(env.ctx, env.cam, coast, terrainView),
+    drawTowns: (env, world, clearings) => drawNativeTowns(env.ctx, env.cam, world, clearings, townView),
+    lost: () => isLost(shared, terrain, towns),
+    release: () => [shared, terrain, towns].forEach(releaseRenderer),
+  };
+}
+
+/** A tiled ground keeps the shared surface only when it shades with WebGL. */
+function tiles(choice: GroundChoice, shared: GlRenderer | null) {
+  if (choice.shader === 'webgl') return tiledGround(choice, shared);
+  releaseRenderer(shared);
+  return tiledGround(choice, null);
+}
+
+/** Probe the browser, choose, and create only the surfaces the choice uses. */
+export function buildGround(setting: GroundSetting, purpose: GroundPurpose = 'screen'): Ground {
+  const shared = createRenderer();
+  const probe = { webgl2: Boolean(shared), renderer: shared ? rendererName(shared.gl) : undefined };
+  const choice = chooseGround(setting, probe, purpose);
+  if (!shared || choice.composer === 'tiles') return tiles(choice, shared);
+  const terrain = createRenderer(true), towns = createRenderer(true);
+  if (terrain && towns) return viewportGround(choice, shared, terrain, towns);
+  releaseRenderer(terrain);
+  releaseRenderer(towns);
+  return tiles(chooseGround(setting, { ...probe, viewportSurfaces: false }, purpose), shared);
+}
+
+let override: GroundSetting | undefined;
+const grounds: Partial<Record<GroundPurpose, Ground>> = {};
+
+function savedSetting() {
+  if (typeof location === 'undefined') return 'auto';
+  let saved: string | null = null;
+  try { saved = localStorage.getItem('zw.ground'); } catch { /* Storage can be disabled. */ }
+  return readGroundSetting(location.search, saved);
+}
+
+/** Pages and their tests read the choice from `<html data-ground="tiles webgl">`. */
+function publish(choice: GroundChoice) {
+  if (typeof document === 'undefined') return;
+  document.documentElement.dataset.ground = `${choice.composer} ${choice.shader}`;
+  document.documentElement.dataset.groundReason = choice.reason;
+}
+
+/** The screen's ground, or the one captures use. A capture shares the screen's ground when that is a viewport. */
+export function currentGround(purpose: GroundPurpose = 'screen'): Ground {
+  if (purpose === 'capture' && currentGround().choice.composer === 'viewport') return currentGround();
+  let ground = grounds[purpose];
+  if (!ground || ground.lost()) {
+    ground?.release();
+    ground = grounds[purpose] = buildGround(override ?? savedSetting(), purpose);
+    if (purpose === 'screen') publish(ground.choice);
+  }
+  return ground;
+}
+
+/** Choose again with `setting` for this page's screen, ahead of `?ground=` and the saved one. */
+export function setGround(setting: GroundSetting) {
+  override = readGroundSetting('', setting);
+  grounds.screen?.release();
+  delete grounds.screen;
+  return currentGround().choice;
+}

@@ -1,0 +1,156 @@
+{
+  "at": "2026-12-12T00:00:00Z",
+  "factories": [
+    {
+      "factory": "repo",
+      "lanes": [
+        {
+          "lane": "main",
+          "state": "running",
+          "health": [
+            {
+              "kind": "quiet-stall",
+              "severity": "warning",
+              "label": "Quiet",
+              "detail": "No output",
+              "futureHealth": {
+                "keep": true
+              }
+            }
+          ],
+          "crew": [
+            {
+              "step": "work",
+              "health": [
+                {
+                  "kind": "quiet-stall",
+                  "severity": "warning",
+                  "label": "Quiet",
+                  "detail": "No output",
+                  "futureHealth": {
+                    "keep": true
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "expeditions": [
+    {
+      "run": "live",
+      "title": "Run",
+      "health": [
+        {
+          "kind": "quiet-stall",
+          "severity": "warning",
+          "label": "Quiet",
+          "detail": "No output",
+          "futureHealth": {
+            "keep": true
+          }
+        }
+      ]
+    }
+  ],
+  "expeditionTimeline": [
+    {
+      "run": "historical",
+      "title": "Run",
+      "health": [
+        {
+          "kind": "quiet-stall",
+          "severity": "warning",
+          "label": "Quiet",
+          "detail": "No output",
+          "futureHealth": {
+            "keep": true
+          }
+        }
+      ]
+    }
+  ],
+  "externalAgentTimeline": [
+    {
+      "id": "history",
+      "title": "History",
+      "health": [
+        {
+          "kind": "quiet-stall",
+          "severity": "warning",
+          "label": "Quiet",
+          "detail": "No output",
+          "futureHistoricalHealth": {
+            "keep": true
+          }
+        }
+      ]
+    }
+  ],
+  "relations": [],
+  "externalAgents": [
+    {
+      "id": "a",
+      "title": "Agent",
+      "health": [
+        {
+          "kind": "quiet-stall",
+          "severity": "warning",
+          "label": "Quiet",
+          "detail": "No output",
+          "futureHealth": {
+            "keep": true
+          }
+        }
+      ],
+      "observations": [
+        {
+          "atMs": 1,
+          "health": [
+            {
+              "kind": "quiet-stall",
+              "severity": "warning",
+              "label": "Quiet",
+              "detail": "No output",
+              "futureHealth": {
+                "keep": true
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "collisions": [
+    {
+      "id": "c",
+      "severity": "file",
+      "settlement": "repo",
+      "repoRoot": "/repo",
+      "checkoutRoot": "/repo",
+      "paths": [
+        "file.rs"
+      ],
+      "futureCollision": {
+        "keep": true
+      },
+      "agents": [
+        {
+          "id": "a",
+          "kind": "external",
+          "label": "Agent",
+          "harness": "custom",
+          "agentId": "a",
+          "run": null,
+          "step": null,
+          "checkoutRoot": "/repo",
+          "futureCollisionAgent": {
+            "keep": true
+          }
+        }
+      ]
+    }
+  ]
+}

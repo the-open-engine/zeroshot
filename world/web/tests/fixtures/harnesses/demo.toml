@@ -1,0 +1,12 @@
+id = "demo-agent"
+name = "Demo Agent"
+label = "demo"
+format = "pi"
+[transcript]
+root = "~/.demo/sessions"
+pattern = "*.jsonl"
+key = "cwd"
+[style]
+color = "#ff00aa"
+cloak = "#440033"
+glow = "rgba(255,0,170,.26)"
