@@ -52,6 +52,22 @@ fn language_agnostic_size_and_sticky_live_tiers() {
     assert_eq!(retreat["a"].1, 90);
     assert_eq!(history::tier(84, 3), 2);
 }
+
+#[test]
+fn live_line_count_changes_are_visible_even_in_the_same_tier() {
+    let committed = history::Parcel {
+        states: vec![(1, 2)],
+        loc: 60,
+        ..Default::default()
+    };
+    let mut paths = BTreeMap::from([("a".into(), committed.clone()), ("b".into(), committed)]);
+    let changes = BTreeMap::from([("a".into(), (2, 61)), ("b".into(), (2, 60))]);
+    history::overlay(&mut paths, &changes);
+    assert_eq!(paths["a"].states, [(1, 2), (history::LIVE, 2)]);
+    assert_eq!(paths["a"].loc, 61);
+    assert_eq!(paths["b"].states, [(1, 2)]);
+}
+
 type Vertex = (i64, i64);
 fn street_map(atlas: &layout::Atlas) -> (BTreeMap<Vertex, Vec<Vertex>>, BTreeMap<String, Vertex>) {
     let mut edges = BTreeMap::<Vertex, Vec<Vertex>>::new();

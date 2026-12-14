@@ -522,3 +522,17 @@ test('the last replay frame never reveals a checkout-only file', () => {
   assert.equal(district(at(8)).filesAtT, 4);
   assert.equal(district(null).filesAtT, 5);
 });
+
+test('same-tier edits contribute measured lines only in Live, never in the final replay frame', () => {
+  const { state, id } = setup();
+  state.villageLayout = 'dependencies';
+  const edited = state.villageTrees!.get(id)!.tiles.get(1)!.lots[0];
+  edited.loc = 501;
+  edited.states.push([8_640_000_000_000_000, 4]);
+  const district = (epoch: number | null) => buildWorld(state, null, at(8), epoch)
+    .compounds.find(c => c.townId === id)!.districtMap.get('src/main.ts')!;
+  const replay = district(at(8));
+  assert.equal(replay.locAtT, 4 * 600);
+  assert.equal(replay.layout?.group.ward.estimatedLoc, true);
+  assert.equal(district(null).locAtT, 3 * 500 + 501);
+});
