@@ -177,11 +177,11 @@ Run any built-in graph as is, or export its JSON as the start of your own with `
 - **Harnesses:** Claude Code, Codex, Copilot CLI, Pi, Antigravity, OpenCode and Hermes. [Supported providers](docs/project/harness-adapters.md) · [Source-code adapter contract](docs/project/source-code-adapters.md)
 - **SDK and APIs:** drive runs from Python (`pip install the-open-engine-zeroshot`, [async SDK](sdks/python/README.md)), connect over WebSocket with `zeroshot target serve` ([JSON-RPC API](https://zeroshot.sh/docs/current/reference/cluster/api/)), or expose a saved profile through experimental [`zeroshot acp`](docs/guides/acp.md).
 
-| Target            | Where work runs                                                                                                                                                                  |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Local             | In your checkout or a plain folder on your machine. [Install guide](docs/getting-started/install.md)                                                                             |
-| Self-hosted       | On your infrastructure using the [Docker target image](docker/zeroshot-target/README.md) or [Kubernetes Helm chart](charts/zeroshot-target/README.md).                           |
-| zeroshot Platform | On managed machines with organization profiles, queues and approvals. [Platform docs](https://app.zeroshot.sh/docs) · [ChatGPT, Codex and Claude plugin](docs/guides/plugins.md) |
+| Target            | Where work runs                                                                                                                                                                                                                                                                |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Local             | In your checkout or a plain folder on your machine. [Install guide](docs/getting-started/install.md)                                                                                                                                                                           |
+| Self-hosted       | On your infrastructure using the [Docker target image](docker/zeroshot-target/README.md) or [Kubernetes Helm chart](charts/zeroshot-target/README.md).                                                                                                                         |
+| zeroshot Platform | On managed machines with organization profiles, queues and approvals. Runs start on a schedule, from new issues and pull requests, or from Slack, Teams or the API. [Platform docs](https://app.zeroshot.sh/docs) · [ChatGPT, Codex and Claude plugin](docs/guides/plugins.md) |
 
 The local CLI keeps run history on your machine and sends no telemetry. Agents and scripts use
 their own tools and network settings. [Network access](docs/reference/installation.md#network-access)
