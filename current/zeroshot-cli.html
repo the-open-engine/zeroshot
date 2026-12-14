@@ -39,6 +39,7 @@ section { margin-block: 2.5rem; }
 <li><a href="#zeroshot-memory-init"><code>zeroshot memory init</code></a></li>
 <li><a href="#zeroshot-memory-help"><code>zeroshot memory help</code></a></li>
 <li><a href="#zeroshot-acp"><code>zeroshot acp</code></a></li>
+<li><a href="#zeroshot-world"><code>zeroshot world</code></a></li>
 <li><a href="#zeroshot-ui"><code>zeroshot ui</code></a></li>
 <li><a href="#zeroshot-target"><code>zeroshot target</code></a></li>
 <li><a href="#zeroshot-target-list"><code>zeroshot target list</code></a></li>
@@ -125,6 +126,7 @@ Commands:
   file               Manage files and named directory trees on the selected target. Bytes stream outside graph JSON
   memory             Initialize local Active Memory through the canonical skill
   acp                Serve one local Zeroshot profile as an experimental ACP agent over stdio
+  world              Replay your repository&#39;s history on a local map (beta)
   ui                 Serve the local profile editor and live or recorded run history
   target             Manage named targets or serve a direct target
   delegation         Manage user or organization machine delegations and API keys
@@ -459,6 +461,32 @@ Usage: zeroshot acp --profile &lt;local:NAME&gt;
 Options:
       --profile &lt;local:NAME&gt;
           Local profile exposed by this agent process, in local:NAME form
+
+  -h, --help
+          Print help (see a summary with &#39;-h&#39;)</code></pre></section>
+<section id="zeroshot-world"><h3><code>zeroshot world</code></h3>
+<pre><code>Replay your repository&#39;s history on a local map (beta).
+
+Opens a browser in a local terminal. Press Space to play or drag the timeline to scrub. Reads Git history and local zeroshot runs. Press Ctrl+C to stop the player.
+
+Usage: zeroshot world [OPTIONS] [PATH]
+
+Arguments:
+  [PATH]
+          Git checkout to replay. Defaults to the current repository
+
+Options:
+      --all
+          Discover repositories in the workspace, configured targets and local run history
+
+      --include-agents
+          Also read local session archives from external coding agents
+
+      --no-open
+          Print the player URL without opening a browser
+
+      --port &lt;PORT&gt;
+          Bind this loopback port. Use 0 to pick a free port
 
   -h, --help
           Print help (see a summary with &#39;-h&#39;)</code></pre></section>
@@ -2074,6 +2102,7 @@ Commands:
   file               Manage files and named directory trees on the selected target. Bytes stream outside graph JSON
   memory             Initialize local Active Memory through the canonical skill
   acp                Serve one local Zeroshot profile as an experimental ACP agent over stdio
+  world              Replay your repository&#39;s history on a local map (beta)
   ui                 Serve the local profile editor and live or recorded run history
   target             Manage named targets or serve a direct target
   delegation         Manage user or organization machine delegations and API keys
