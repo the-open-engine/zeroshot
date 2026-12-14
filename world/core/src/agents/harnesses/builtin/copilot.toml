@@ -1,0 +1,17 @@
+# Local tool descriptor. Paths are relative to home unless absolute.
+id = "copilot"
+order = 5
+format = "copilot"
+name = "Copilot"
+label = "copilot"
+models = ["copilot"]
+
+[style]
+color = "#7854d6"
+cloak = "#5538a0"
+glow = "rgba(120,84,214,.26)"
+
+[transcript]
+root = "~/.copilot/session-state"
+pattern = "{session}/events.jsonl"
+key = "session"

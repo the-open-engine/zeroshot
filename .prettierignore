@@ -3,6 +3,7 @@ charts/zeroshot-target/templates/
 .mypy_cache
 target
 **/target
+world/web/dist/
 sdks/python/.venv
 sdks/python/.mypy_cache
 sdks/python/.pytest_cache

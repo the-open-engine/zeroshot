@@ -1,0 +1,123 @@
+// Verify the public command against real Git checkouts, without a global World installation.
+import assert from 'node:assert/strict';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+
+const binary = resolve(process.argv[2]);
+const root = realpathSync(mkdtempSync(join(tmpdir(), 'world-test-')));
+const home = join(root, 'home');
+const workspace = join(root, 'workspace');
+const env = {
+  ...process.env,
+  HOME: home,
+  USERPROFILE: home,
+  XDG_CONFIG_HOME: join(home, '.config'),
+  XDG_CACHE_HOME: join(home, '.cache'),
+  ZEROSHOT_HOME: join(home, '.zeroshot'),
+  ZEROSHOT_BIN: join(home, 'missing'),
+  GIT_CONFIG_NOSYSTEM: '1',
+  GIT_CONFIG_GLOBAL: join(home, '.gitconfig'),
+};
+
+function checkout(name) {
+  const cwd = join(workspace, name);
+  mkdirSync(join(cwd, 'src'), { recursive: true });
+  const git = (...args) => execFileSync('git', args, { cwd, env, stdio: 'pipe' });
+  git('init', '-q', '-b', 'main');
+  for (const version of [1, 2]) {
+    writeFileSync(join(cwd, 'src', 'demo.js'), 'export const version = ' + version + ';\n');
+    git('add', 'src');
+    git(
+      '-c',
+      'user.name=Fixture',
+      '-c',
+      'user.email=fixture@example.invalid',
+      'commit',
+      '-qm',
+      'Change ' + version
+    );
+  }
+  return cwd;
+}
+
+async function launch(cwd, args, expected, sessions = 0) {
+  const proc = spawn(binary, ['world', '--no-open', '--port', '0', ...args], {
+    cwd,
+    env,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const exited = once(proc, 'close');
+  let output = '',
+    errors = '';
+  proc.stdout.on('data', (chunk) => {
+    output += chunk;
+  });
+  proc.stderr.on('data', (chunk) => {
+    errors += chunk;
+  });
+  try {
+    const deadline = Date.now() + 30000;
+    while (Date.now() < deadline) {
+      assert.equal(proc.exitCode, null, errors);
+      const url = output.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];
+      if (url) {
+        const response = await fetch(url + '/status.json', { signal: AbortSignal.timeout(5000) });
+        const snapshot = await response.json();
+        if (!snapshot.loading && !snapshot.hydrating && !snapshot.startupPreview) {
+          assert.deepEqual(snapshot.factories.map((f) => f.factory).sort(), expected);
+          for (const repo of snapshot.factories) assert.equal(repo.settlement.totalCommits, 2);
+          assert.equal(snapshot.externalAgentTimeline?.length ?? 0, sessions);
+          assert.equal((await fetch(url + '/api/chat/capabilities')).status, 404);
+          assert.match(await (await fetch(url)).text(), /<canvas/);
+          console.log('Replay OK', expected, sessions, 'external sessions');
+          return;
+        }
+      }
+      await delay(50);
+    }
+    assert.fail('Player did not become ready. ' + output + errors);
+  } finally {
+    proc.kill('SIGTERM');
+    const timer = setTimeout(() => proc.kill('SIGKILL'), 5000);
+    const [code] = await exited;
+    clearTimeout(timer);
+    if (process.platform !== 'win32') assert.equal(code, 0, errors);
+  }
+}
+
+try {
+  const first = checkout('alpha'),
+    second = checkout('beta');
+  const archive = join(home, '.claude', 'projects', first.replace(/[^a-z0-9]/gi, '-'));
+  mkdirSync(archive, { recursive: true });
+  writeFileSync(
+    join(archive, 'recording.jsonl'),
+    JSON.stringify({
+      type: 'user',
+      cwd: first,
+      timestamp: new Date().toISOString(),
+      message: { content: 'Change the fixture' },
+    }) + '\n'
+  );
+  await launch(join(first, 'src'), [], ['alpha']);
+  await launch(first, [second], ['beta']);
+  await launch(workspace, ['--all'], ['alpha', 'beta']);
+  await launch(first, ['--include-agents'], ['alpha'], 1);
+  await launch(first, [], ['alpha']);
+  for (const args of [[], ['--all', first], ['missing']]) {
+    const result = spawnSync(binary, ['world', ...args], {
+      cwd: workspace,
+      env,
+      encoding: 'utf8',
+      timeout: 5000,
+    });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /Git repository|cannot be used with/);
+  }
+} finally {
+  rmSync(root, { recursive: true, force: true });
+}

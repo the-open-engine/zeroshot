@@ -261,7 +261,10 @@ describe('Embedded UI distribution', () => {
     const assets = commands.indexOf('npm --prefix ui run build');
     const binary = commands.indexOf('cargo build --release --locked');
     assert.ok(install >= 0 && assets > install && binary > assets);
-    assert.match(commands, /cargo build[^\n]+--features ui[^\n]+--target/);
+    const worldInstall = commands.indexOf('npm --prefix world/web ci --ignore-scripts');
+    const worldAssets = commands.indexOf('npm --prefix world/web run build');
+    assert.ok(worldInstall >= 0 && worldAssets > worldInstall && binary > worldAssets);
+    assert.match(commands, /cargo build[^\n]+--features ui,world[^\n]+--target/);
   });
 
   it('links the Windows release executable reproducibly before packaging it', () => {

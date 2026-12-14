@@ -70,6 +70,10 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 COPY zeroshot ./zeroshot
+# Cargo resolves optional path dependencies even for the headless target.
+COPY world/Cargo.toml world/Cargo.lock ./world/
+COPY world/cli ./world/cli
+COPY world/core ./world/core
 COPY docs/assets/code-review/runtime.json ./docs/assets/code-review/runtime.json
 COPY docs/assets/pr-review/runtime.json ./docs/assets/pr-review/runtime.json
 COPY --from=ui-builder /src/ui/dist ./ui/dist

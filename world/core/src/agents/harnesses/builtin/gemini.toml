@@ -1,0 +1,11 @@
+# Local tool descriptor. Paths are relative to home unless absolute.
+id = "gemini"
+order = 7
+format = "none"
+name = "Gemini"
+label = "gemini"
+
+[style]
+color = "#5f7285"
+cloak = "#425261"
+glow = "rgba(95,114,133,.24)"

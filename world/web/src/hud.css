@@ -1,0 +1,89 @@
+/* Unlayered state overrides so they always beat Tailwind utilities. */
+[hidden]:where(:not([hidden="until-found"])) {
+  display: none !important;
+}
+
+/* Focused HUD component rules for timeline handles, and layout coordination. */
+@layer components {
+  /* Density uses the same x coordinates as trim and playback. */
+  .tl-density { position: absolute; top: calc(50% - 12px); width: 100%; height: 12px; fill: var(--tl-fill); opacity: .48; pointer-events: none; }
+  #tl-track .tl-handle { height: 18px; }
+
+  /* Timeline scrub trim handles. */
+  .tl-handle {
+    position: absolute;
+    top: 50%;
+    width: 12px;
+    height: 24px;
+    cursor: ew-resize;
+    z-index: 4;
+    display: flex;
+    align-items: center;
+    opacity: 0;
+    transition: opacity .15s;
+  }
+  #tl-track:hover .tl-handle,
+  #tl-track.trimmed .tl-handle,
+  .tl-handle.dragging {
+    opacity: 1;
+  }
+  .tl-handle.in { transform: translate(-100%, -50%); justify-content: flex-end; padding-right: 1px; }
+  .tl-handle.out { transform: translate(0%, -50%); justify-content: flex-start; padding-left: 1px; }
+  .tl-handle::after {
+    content: '';
+    width: 3.5px;
+    height: 15px;
+    border-radius: 2px;
+    background: var(--muted);
+    box-shadow: 0 0 0 1.5px var(--surface-solid);
+    transition: background .12s, transform .12s;
+  }
+  #tl-track.trimmed .tl-handle::after { background: var(--ok); }
+  .tl-handle:hover::after,
+  .tl-handle.dragging::after {
+    background: var(--accent);
+    transform: scaleY(1.16);
+  }
+  #tl-track:hover #tl-thumb,
+  #tl-thumb.dragging {
+    background: var(--accent);
+    transform: scale(1.18);
+  }
+
+  /* Road grade swatches. */
+  .road-badge { display: inline-block; width: 14px; height: 4px; border-radius: 2px; flex: none; }
+  .road-badge.g3 { background: var(--road-g3); box-shadow: 0 0 0 1px var(--road-g3-ring); }
+  .road-badge.g2 { background: var(--road-g2); box-shadow: 0 0 0 1px var(--road-g2-ring); }
+  .road-badge.g1 { background: var(--road-g1); }
+  .road-badge.g0 { background: repeating-linear-gradient(90deg, var(--road-g0) 0 4px, transparent 4px 6px); }
+
+  .rec-pulse { animation: recpulse 1s ease-in-out infinite; }
+
+  .harness-tag {
+    color: var(--hc);
+    background: color-mix(in srgb, var(--hc) 12%, transparent);
+  }
+  .harness-tag--quiet {
+    color: var(--hc);
+    background: transparent;
+  }
+  [data-skin-mode="dark"] .harness-tag {
+    color: color-mix(in srgb, var(--hc) 62%, var(--ink));
+    background: color-mix(in srgb, var(--hc) 22%, transparent);
+  }
+  [data-skin-mode="dark"] .harness-tag--quiet {
+    color: color-mix(in srgb, var(--hc) 66%, var(--ink));
+  }
+}
+
+/* Preserve mounted controls and their state while removing chrome from layout and tab order. */
+body.zen-mode :is(#hud-bar, #minimap-box, #depth-breadcrumb, #timeline-bar, #tip, #hud-tip, #empty-filter, #hud-error, #recording-save-status) {
+  display: none !important;
+}
+#zen-exit {
+  position: absolute; top: 12px; right: 12px; z-index: 50;
+  padding: 7px 11px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--surface-solid); color: var(--ink); font: inherit; font-size: 12px;
+  opacity: 0; cursor: pointer;
+}
+#zen-exit:hover, #zen-exit:focus-visible { opacity: .85; }

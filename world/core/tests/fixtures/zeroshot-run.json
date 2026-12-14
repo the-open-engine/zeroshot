@@ -1,0 +1,387 @@
+{
+  "runId": "019aa000-0000-7000-8000-000000000189",
+  "title": "Repair cached run progress",
+  "repairCursor": 8,
+  "definition": {
+    "graph": {
+      "root": {
+        "kind": "seq",
+        "name": "run",
+        "children": [
+          {
+            "kind": "loop",
+            "name": "repair_loop",
+            "body": {
+              "kind": "seq",
+              "name": "iteration",
+              "children": [
+                {
+                  "kind": "step",
+                  "name": "worker"
+                },
+                {
+                  "kind": "par",
+                  "name": "reviews",
+                  "branches": [
+                    {
+                      "kind": "verifier",
+                      "name": "architecture_review"
+                    },
+                    {
+                      "kind": "verifier",
+                      "name": "interaction_review"
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "kind": "verifier",
+            "name": "delivery",
+            "worker": "builtin.git-delivery.pr@2"
+          }
+        ]
+      }
+    },
+    "runtime": {
+      "nodes": {
+        "worker": {
+          "kind": "agent",
+          "model": "gpt-5-codex"
+        },
+        "architecture_review": {
+          "kind": "agent",
+          "model": "gpt-5-codex"
+        },
+        "interaction_review": {
+          "kind": "agent",
+          "model": "gpt-5-codex"
+        }
+      }
+    }
+  },
+  "events": [
+    {
+      "cursor": "019aa000-0000-7000-8000-000000000189@v2:1",
+      "recordedAt": 1796990001000,
+      "event": {
+        "kind": "run_started"
+      }
+    },
+    {
+      "cursor": "019aa000-0000-7000-8000-000000000189@v2:2",
+      "recordedAt": 1796990002000,
+      "event": {
+        "kind": "node_started",
+        "reference": {
+          "runId": "019aa000-0000-7000-8000-000000000189",
+          "node": "worker",
+          "execution": 1,
+          "nodeInstance": 1
+        },
+        "occurrence": {
+          "node": "worker",
+          "mapIndices": []
+        },
+        "attempt": 1,
+        "input": null
+      }
+    },
+    {
+      "cursor": "019aa000-0000-7000-8000-000000000189@v2:3",
+      "recordedAt": 1796990003000,
+      "event": {
+        "kind": "node_completed",
+        "completion": {
+          "reference": {
+            "runId": "019aa000-0000-7000-8000-000000000189",
+            "node": "worker",
+            "execution": 1,
+            "nodeInstance": 1
+          },
+          "outcome": {
+            "output": null,
+            "artifacts": [],
+            "status": "verified"
+          }
+        }
+      }
+    },
+    {
+      "cursor": "019aa000-0000-7000-8000-000000000189@v2:4",
+      "recordedAt": 1796990004000,
+      "event": {
+        "kind": "node_started",
+        "reference": {
+          "runId": "019aa000-0000-7000-8000-000000000189",
+          "node": "architecture_review",
+          "execution": 2,
+          "nodeInstance": 2
+        },
+        "occurrence": {
+          "node": "architecture_review",
+          "mapIndices": []
+        },
+        "attempt": 1,
+        "input": null
+      }
+    },
+    {
+      "cursor": "019aa000-0000-7000-8000-000000000189@v2:5",
+      "recordedAt": 1796990005000,
+      "event": {
+        "kind": "node_started",
+        "reference": {
+          "runId": "019aa000-0000-7000-8000-000000000189",
+          "node": "interaction_review",
+          "execution": 3,
+          "nodeInstance": 3
+        },
+        "occurrence": {
+          "node": "interaction_review",
+          "mapIndices": []
+        },
+        "attempt": 1,
+        "input": null
+      }
+    },
+    {
+      "cursor": "019aa000-0000-7000-8000-000000000189@v2:6",
+      "recordedAt": 1796990006000,
+      "event": {
+        "kind": "node_completed",
+        "completion": {
+          "reference": {
+            "runId": "019aa000-0000-7000-8000-000000000189",
+            "node": "architecture_review",
+            "execution": 2,
+            "nodeInstance": 2
+          },
+          "outcome": {
+            "output": null,
+            "artifacts": [],
+            "status": "verifier",
+            "signals": {
+              "verdict": "rejected"
+            },
+            "diagnostic": {
+              "feedback": "Keep repository scans out of status requests."
+            }
+          }
+        }
+      }
+    },
+    {
+      "cursor": "019aa000-0000-7000-8000-000000000189@v2:7",
+      "recordedAt": 1796990007000,
+      "event": {
+        "kind": "node_completed",
+        "completion": {
+          "reference": {
+            "runId": "019aa000-0000-7000-8000-000000000189",
+            "node": "interaction_review",
+            "execution": 3,
+            "nodeInstance": 3
+          },
+          "outcome": {
+            "output": null,
+            "artifacts": [],
+            "status": "verifier",
+            "signals": {
+              "verdict": "accepted"
+            },
+            "diagnostic": {
+              "feedback": "Map progress is clear."
+            }
+          }
+        }
+      }
+    },
+    {
+      "cursor": "019aa000-0000-7000-8000-000000000189@v2:8",
+      "recordedAt": 1796990008000,
+      "event": {
+        "kind": "node_started",
+        "reference": {
+          "runId": "019aa000-0000-7000-8000-000000000189",
+          "node": "worker",
+          "execution": 4,
+          "nodeInstance": 4
+        },
+        "occurrence": {
+          "node": "worker",
+          "mapIndices": []
+        },
+        "attempt": 1,
+        "input": null
+      }
+    },
+    {
+      "cursor": "019aa000-0000-7000-8000-000000000189@v2:9",
+      "recordedAt": 1796990009000,
+      "event": {
+        "kind": "node_completed",
+        "completion": {
+          "reference": {
+            "runId": "019aa000-0000-7000-8000-000000000189",
+            "node": "worker",
+            "execution": 4,
+            "nodeInstance": 4
+          },
+          "outcome": {
+            "output": null,
+            "artifacts": [],
+            "status": "verified"
+          }
+        }
+      }
+    },
+    {
+      "cursor": "019aa000-0000-7000-8000-000000000189@v2:10",
+      "recordedAt": 1796990010000,
+      "event": {
+        "kind": "node_started",
+        "reference": {
+          "runId": "019aa000-0000-7000-8000-000000000189",
+          "node": "architecture_review",
+          "execution": 5,
+          "nodeInstance": 5
+        },
+        "occurrence": {
+          "node": "architecture_review",
+          "mapIndices": []
+        },
+        "attempt": 1,
+        "input": null
+      }
+    },
+    {
+      "cursor": "019aa000-0000-7000-8000-000000000189@v2:11",
+      "recordedAt": 1796990011000,
+      "event": {
+        "kind": "node_started",
+        "reference": {
+          "runId": "019aa000-0000-7000-8000-000000000189",
+          "node": "interaction_review",
+          "execution": 6,
+          "nodeInstance": 6
+        },
+        "occurrence": {
+          "node": "interaction_review",
+          "mapIndices": []
+        },
+        "attempt": 1,
+        "input": null
+      }
+    },
+    {
+      "cursor": "019aa000-0000-7000-8000-000000000189@v2:12",
+      "recordedAt": 1796990012000,
+      "event": {
+        "kind": "node_completed",
+        "completion": {
+          "reference": {
+            "runId": "019aa000-0000-7000-8000-000000000189",
+            "node": "architecture_review",
+            "execution": 5,
+            "nodeInstance": 5
+          },
+          "outcome": {
+            "output": null,
+            "artifacts": [],
+            "status": "verifier",
+            "signals": {
+              "verdict": "accepted"
+            },
+            "diagnostic": {
+              "feedback": "Status reuses the cached snapshot."
+            }
+          }
+        }
+      }
+    },
+    {
+      "cursor": "019aa000-0000-7000-8000-000000000189@v2:13",
+      "recordedAt": 1796990013000,
+      "event": {
+        "kind": "node_completed",
+        "completion": {
+          "reference": {
+            "runId": "019aa000-0000-7000-8000-000000000189",
+            "node": "interaction_review",
+            "execution": 6,
+            "nodeInstance": 6
+          },
+          "outcome": {
+            "output": null,
+            "artifacts": [],
+            "status": "verifier",
+            "signals": {
+              "verdict": "accepted"
+            },
+            "diagnostic": {
+              "feedback": "Repair and delivery are visible."
+            }
+          }
+        }
+      }
+    },
+    {
+      "cursor": "019aa000-0000-7000-8000-000000000189@v2:14",
+      "recordedAt": 1796990014000,
+      "event": {
+        "kind": "node_started",
+        "reference": {
+          "runId": "019aa000-0000-7000-8000-000000000189",
+          "node": "delivery",
+          "execution": 7,
+          "nodeInstance": 7
+        },
+        "occurrence": {
+          "node": "delivery",
+          "mapIndices": []
+        },
+        "attempt": 1,
+        "input": null
+      }
+    },
+    {
+      "cursor": "019aa000-0000-7000-8000-000000000189@v2:15",
+      "recordedAt": 1796990015000,
+      "event": {
+        "kind": "node_completed",
+        "completion": {
+          "reference": {
+            "runId": "019aa000-0000-7000-8000-000000000189",
+            "node": "delivery",
+            "execution": 7,
+            "nodeInstance": 7
+          },
+          "outcome": {
+            "output": null,
+            "artifacts": [],
+            "status": "verified"
+          }
+        }
+      }
+    },
+    {
+      "cursor": "019aa000-0000-7000-8000-000000000189@v2:16",
+      "recordedAt": 1796990016000,
+      "event": {
+        "kind": "terminal",
+        "result": {
+          "status": "succeeded",
+          "output": null
+        }
+      }
+    }
+  ],
+  "delivery": {
+    "mode": "pr",
+    "links": {
+      "url": "https://github.com/example/offline-fixture/pull/189"
+    }
+  }
+}

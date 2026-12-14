@@ -1,0 +1,17 @@
+# Local tool descriptor. Paths are relative to home unless absolute.
+id = "opencode"
+order = 6
+format = "opencode"
+name = "OpenCode"
+label = "opencode"
+models = ["opencode"]
+
+[style]
+color = "#2b89a6"
+cloak = "#1c6075"
+glow = "rgba(43,137,166,.26)"
+
+[transcript]
+root = "~/.local/share/opencode"
+pattern = "opencode.db"
+key = "cwd"

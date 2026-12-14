@@ -333,6 +333,8 @@ jobs:
         run: |
           npm --prefix ui ci --ignore-scripts
           npm --prefix ui run build
+          npm --prefix world/web ci --ignore-scripts
+          npm --prefix world/web run build
 
       - name: Setup Rust 1.97.0 target
         uses: dtolnay/rust-toolchain@stable
@@ -385,7 +387,7 @@ jobs:
         shell: bash
 
       - name: Build standalone Zeroshot release binary
-        run: cargo build --release --locked -p zeroshot --bin zeroshot --features ui --target ${{ matrix.target }}
+        run: cargo build --release --locked -p zeroshot --bin zeroshot --features ui,world --target ${{ matrix.target }}
 
       - name: Verify static Linux release binary
         if: runner.os == 'Linux'

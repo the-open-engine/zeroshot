@@ -1,0 +1,92 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "anyOf": [
+    {
+      "$ref": "#/definitions/ImportGraph"
+    },
+    {
+      "properties": {
+        "unavailable": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "unavailable"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "loading": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "loading"
+      ],
+      "type": "object"
+    }
+  ],
+  "definitions": {
+    "ImportEdge": {
+      "properties": {
+        "kind": {
+          "$ref": "#/definitions/ImportKind"
+        },
+        "source": {
+          "type": "string"
+        },
+        "target": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "target",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "ImportGraph": {
+      "properties": {
+        "commit": {
+          "type": "string"
+        },
+        "coverage": {
+          "additionalProperties": true,
+          "description": "Preserve opcore's coverage counters and future coverage details verbatim.",
+          "type": "object"
+        },
+        "edges": {
+          "items": {
+            "$ref": "#/definitions/ImportEdge"
+          },
+          "type": "array"
+        },
+        "files": {
+          "description": "opcore's analyzed nodes, including files with no edges.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "commit",
+        "files",
+        "edges",
+        "coverage"
+      ],
+      "type": "object"
+    },
+    "ImportKind": {
+      "enum": [
+        "runtime",
+        "typeOnly",
+        "structural"
+      ],
+      "type": "string"
+    }
+  },
+  "title": "ImportResponse"
+}

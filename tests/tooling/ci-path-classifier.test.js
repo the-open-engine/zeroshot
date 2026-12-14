@@ -56,6 +56,8 @@ it('selects native checks and their established dependent lanes', () => {
   for (const pathname of [
     'zeroshot/src/main.rs',
     'ui/src/App.tsx',
+    'world/core/src/world/store.rs',
+    'world/web/src/app.ts',
     'ui/package-lock.json',
     '.dockerignore',
     'tests/tooling/smoke-ui.js',

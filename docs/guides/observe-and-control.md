@@ -46,6 +46,27 @@ its attempt count; decision values are shown as recorded and never judged.
 For a direct target, open `/ui/` on its configured public origin. Closing either browser view
 leaves the run active.
 
+## Replay a repository on the map (beta)
+
+Run `zeroshot world` from anywhere inside a Git checkout. The local player opens in your browser
+and shows the latest frame. Press **Space** to replay from the beginning, drag the timeline to
+scrub, or trim the range and choose **Export** to save a video. Stop the server with **Ctrl+C**.
+
+```bash
+zeroshot world
+zeroshot world ../another-repo
+zeroshot world --all
+```
+
+The first two commands show one repository. `--all` discovers local repositories from the
+workspace, configured World targets and recorded zeroshot runs. Add `--include-agents` to read
+external coding agents' session archives on this machine. Check the visible repository and
+session names before sharing a recording.
+
+The player listens on loopback and prints its URL. Use `--no-open` to keep the browser closed
+or `--port 0` to request a free port. The default is port 4180 with a fallback to a free port.
+The map reads history locally. It cannot start or steer agents.
+
 ## Foreground and detached submission
 
 `zeroshot run` follows the durable event stream by default and writes NDJSON. Add `--detach` to

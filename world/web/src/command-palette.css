@@ -1,0 +1,33 @@
+#command-palette {
+  box-sizing: border-box;
+  width: min(640px, calc(100vw - 24px));
+  max-height: min(640px, calc(100dvh - min(12vh, 90px) - 24px));
+  margin: min(12vh, 90px) auto auto;
+  padding: 0;
+  color: var(--ink);
+  background: var(--surface-solid);
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  box-shadow: 0 28px 72px -12px var(--shadow), 0 4px 14px -2px var(--shadow-soft);
+  font-family: var(--font);
+}
+#command-palette[open] { display: flex; flex-direction: column; }
+#command-palette::backdrop { background: var(--backdrop-scrim); backdrop-filter: blur(3px); }
+.palette-head { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+#palette-query { flex: 1; min-width: 0; padding: 6px 2px; font: inherit; font-size: 14.5px; color: var(--ink); background: transparent; border: 0; }
+#palette-query:focus { outline: none; }
+#palette-query::placeholder { color: var(--subtle); }
+.palette-close { padding: 4px 7px; font: 500 11px/1 var(--mono); color: var(--subtle); background: transparent; border: 1px solid var(--line); border-radius: var(--r-sm); cursor: pointer; transition: color .14s, border-color .14s, background .14s; }
+.palette-close:hover { color: var(--ink); border-color: var(--line-strong); background: var(--inset); }
+#palette-results { overflow-y: auto; overscroll-behavior: contain; min-height: 0; padding: 6px; }
+.palette-heading { padding: 10px 10px 4px; font-size: 11.5px; font-weight: 500; letter-spacing: 0; color: var(--muted); }
+.palette-option { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 1px solid transparent; border-radius: 9px; cursor: pointer; transition: background .12s, border-color .12s; }
+.palette-option[aria-disabled="true"] { opacity: .55; cursor: not-allowed; }
+.palette-option:hover { background: var(--inset); }
+.palette-option[aria-selected="true"] { background: var(--inset); border-color: var(--line-strong); }
+.palette-label { font-size: 13.5px; font-weight: 500; overflow-wrap: anywhere; }
+.palette-detail { font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; }
+.palette-detail:empty { display: none; }
+.palette-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 14px; border-top: 1px solid var(--line); font-size: 11px; color: var(--subtle); }
+.palette-status, .palette-help { margin: 0; padding: 0; }
+.palette-more { padding: 6px 10px; color: var(--muted); font-size: 11.5px; }

@@ -167,6 +167,32 @@ enum InterfaceCommand {
     /// reload.
     Acp(AcpArgs),
 
+    /// Replay your repository's history on a local map (beta).
+    ///
+    /// Opens a browser in a local terminal. Press Space to play or drag the timeline to scrub.
+    /// Reads Git history and local zeroshot runs. Press Ctrl+C to stop the player.
+    World {
+        /// Git checkout to replay. Defaults to the current repository.
+        #[arg(value_name = "PATH", conflicts_with = "all")]
+        path: Option<PathBuf>,
+
+        /// Discover repositories in the workspace, configured targets and local run history.
+        #[arg(long)]
+        all: bool,
+
+        /// Also read local session archives from external coding agents.
+        #[arg(long)]
+        include_agents: bool,
+
+        /// Print the player URL without opening a browser.
+        #[arg(long)]
+        no_open: bool,
+
+        /// Bind this loopback port. Use 0 to pick a free port.
+        #[arg(long)]
+        port: Option<u16>,
+    },
+
     /// Serve the local profile editor and live or recorded run history.
     ///
     /// Open the printed /ui/ URL. Profiles always use the CLI's local store. Run history uses the

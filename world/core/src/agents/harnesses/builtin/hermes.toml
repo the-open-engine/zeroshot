@@ -1,0 +1,17 @@
+# Local tool descriptor. Paths are relative to home unless absolute.
+id = "hermes"
+order = 8
+format = "hermes"
+name = "Hermes"
+label = "hermes"
+models = ["hermes"]
+
+[style]
+color = "#9e3d6b"
+cloak = "#71284b"
+glow = "rgba(158,61,107,.26)"
+
+[transcript]
+root = "~/.hermes"
+pattern = "state.db"
+key = "cwd"

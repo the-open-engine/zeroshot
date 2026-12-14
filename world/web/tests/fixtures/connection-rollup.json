@@ -1,0 +1,94 @@
+[
+  {
+    "name": "seven tied co-change neighbours retain A through F in live and replay",
+    "edges": [
+      {"source": "src/hub/file", "target": "src/a/file", "channel": "co_change", "score": 0.3779644730092272, "support": 3},
+      {"source": "src/hub/file", "target": "src/F/file", "channel": "co_change", "score": 0.3779644730092272, "support": 3},
+      {"source": "src/hub/file", "target": "src/E/file", "channel": "co_change", "score": 0.3779644730092272, "support": 3},
+      {"source": "src/hub/file", "target": "src/D/file", "channel": "co_change", "score": 0.3779644730092272, "support": 3},
+      {"source": "src/hub/file", "target": "src/C/file", "channel": "co_change", "score": 0.3779644730092272, "support": 3},
+      {"source": "src/hub/file", "target": "src/B/file", "channel": "co_change", "score": 0.3779644730092272, "support": 3},
+      {"source": "src/hub/file", "target": "src/A/file", "channel": "co_change", "score": 0.3779644730092272, "support": 3}
+    ],
+    "expected": [
+      {"source": "src/A", "target": "src/hub", "channel": "co_change", "score": 0.3779644730092272, "support": 3},
+      {"source": "src/B", "target": "src/hub", "channel": "co_change", "score": 0.3779644730092272, "support": 3},
+      {"source": "src/C", "target": "src/hub", "channel": "co_change", "score": 0.3779644730092272, "support": 3},
+      {"source": "src/D", "target": "src/hub", "channel": "co_change", "score": 0.3779644730092272, "support": 3},
+      {"source": "src/E", "target": "src/hub", "channel": "co_change", "score": 0.3779644730092272, "support": 3},
+      {"source": "src/F", "target": "src/hub", "channel": "co_change", "score": 0.3779644730092272, "support": 3}
+    ],
+    "epoch": 30,
+    "commits": [
+      {"at": 30, "files": ["src/hub/file", "src/a/file"]},
+      {"at": 30, "files": ["src/hub/file", "src/a/file"]},
+      {"at": 30, "files": ["src/hub/file", "src/a/file"]},
+      {"at": 30, "files": ["src/hub/file", "src/F/file"]},
+      {"at": 30, "files": ["src/hub/file", "src/F/file"]},
+      {"at": 30, "files": ["src/hub/file", "src/F/file"]},
+      {"at": 30, "files": ["src/hub/file", "src/E/file"]},
+      {"at": 30, "files": ["src/hub/file", "src/E/file"]},
+      {"at": 30, "files": ["src/hub/file", "src/E/file"]},
+      {"at": 30, "files": ["src/hub/file", "src/D/file"]},
+      {"at": 30, "files": ["src/hub/file", "src/D/file"]},
+      {"at": 30, "files": ["src/hub/file", "src/D/file"]},
+      {"at": 30, "files": ["src/hub/file", "src/C/file"]},
+      {"at": 30, "files": ["src/hub/file", "src/C/file"]},
+      {"at": 30, "files": ["src/hub/file", "src/C/file"]},
+      {"at": 30, "files": ["src/hub/file", "src/B/file"]},
+      {"at": 30, "files": ["src/hub/file", "src/B/file"]},
+      {"at": 30, "files": ["src/hub/file", "src/B/file"]},
+      {"at": 30, "files": ["src/hub/file", "src/A/file"]},
+      {"at": 30, "files": ["src/hub/file", "src/A/file"]},
+      {"at": 30, "files": ["src/hub/file", "src/A/file"]}
+    ]
+  },
+  {
+    "name": "directed ties use target scalar order independent of locale or input order",
+    "edges": [
+      {"source": "src/hub/file", "target": "src/𐀀/file", "channel": "reference", "score": 1, "support": 1},
+      {"source": "src/hub/file", "target": "src//file", "channel": "reference", "score": 1, "support": 1},
+      {"source": "src/hub/file", "target": "src/é/file", "channel": "reference", "score": 1, "support": 1},
+      {"source": "src/hub/file", "target": "src/é/file", "channel": "reference", "score": 1, "support": 1},
+      {"source": "src/hub/file", "target": "src/a/file", "channel": "reference", "score": 1, "support": 1},
+      {"source": "src/hub/file", "target": "src/Z/file", "channel": "reference", "score": 1, "support": 1},
+      {"source": "src/hub/file", "target": "src/_/file", "channel": "reference", "score": 1, "support": 1},
+      {"source": "src/hub/file", "target": "src/A/file", "channel": "reference", "score": 1, "support": 1}
+    ],
+    "expected": [
+      {"source": "src/hub", "target": "src/A", "channel": "reference", "score": 1, "support": 1},
+      {"source": "src/hub", "target": "src/Z", "channel": "reference", "score": 1, "support": 1},
+      {"source": "src/hub", "target": "src/_", "channel": "reference", "score": 1, "support": 1},
+      {"source": "src/hub", "target": "src/a", "channel": "reference", "score": 1, "support": 1},
+      {"source": "src/hub", "target": "src/é", "channel": "reference", "score": 1, "support": 1},
+      {"source": "src/hub", "target": "src/é", "channel": "reference", "score": 1, "support": 1}
+    ]
+  },
+  {
+    "name": "supplementary Unicode orientation and channel order match Rust tuples",
+    "edges": [
+      {"source": "x/𐀀/file", "target": "x//file", "channel": "co_change", "score": 1, "support": 1},
+      {"source": "x/𐀀/file", "target": "x//file", "channel": "reference", "score": 1, "support": 1},
+      {"source": "a/file", "target": "b/file", "channel": "reference", "score": 1, "support": 1}
+    ],
+    "expected": [
+      {"source": "x/", "target": "x/𐀀", "channel": "co_change", "score": 1, "support": 1},
+      {"source": "a", "target": "b", "channel": "reference", "score": 1, "support": 1},
+      {"source": "x/𐀀", "target": "x/", "channel": "reference", "score": 1, "support": 1}
+    ]
+  },
+  {
+    "name": "hierarchy levels and signal channels retain independent degrees",
+    "edges": [
+      {"source": "src/hub/a", "target": "src/B/b", "channel": "reference", "score": 1, "support": 1},
+      {"source": "docs/a/file", "target": "docs/b/file", "channel": "co_change", "score": 1, "support": 1},
+      {"source": "src/hub/c", "target": "src/B/d", "channel": "reference", "score": 1, "support": 1},
+      {"source": "src/hub/a", "target": "src/B/b", "channel": "co_change", "score": 1, "support": 1}
+    ],
+    "expected": [
+      {"source": "src/hub", "target": "src/B", "channel": "reference", "score": 2, "support": 2},
+      {"source": "docs/a", "target": "docs/b", "channel": "co_change", "score": 1, "support": 1},
+      {"source": "src/B", "target": "src/hub", "channel": "co_change", "score": 1, "support": 1}
+    ]
+  }
+]
