@@ -445,7 +445,12 @@ impl CopySpecification<'_> {
         self.options.skip_cache_directories
             && destination.strip_prefix(self.root).is_ok_and(|relative| {
                 !relative.as_os_str().is_empty()
-                    && !relative.components().any(|part| part.as_os_str() == ".git")
+                    && !relative.components().any(|part| {
+                        let name = part.as_os_str();
+                        name == ".git"
+                            || (cfg!(any(target_os = "macos", windows))
+                                && name.eq_ignore_ascii_case(".git"))
+                    })
             })
     }
 }

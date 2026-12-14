@@ -128,6 +128,48 @@ fn checkpoint_cache_staging_omits_only_valid_tagged_subdirectories() {
     );
 }
 
+#[test]
+fn checkpoint_cache_retains_git_case_aliases_on_macos_and_windows() {
+    for name in [".GIT", ".GiT"] {
+        let fixture = Fixture::new();
+        let workspace = &fixture.workspace;
+        // Use an intermediate name so case-insensitive filesystems change the stored spelling.
+        fs::rename(workspace.join(".git"), workspace.join("git-move")).unwrap();
+        fs::rename(workspace.join("git-move"), workspace.join(name)).unwrap();
+        tagged(workspace, &format!("{name}/info/cache"));
+        let snapshots = fixture.root.path("snapshots");
+        for tag_root in [false, true] {
+            if tag_root {
+                write(workspace, &format!("{name}/CACHEDIR.TAG"), SIGNATURE);
+            }
+            let id = filesystem::capture(workspace, &snapshots, &()).unwrap();
+            let git = snapshots.join(id.as_str()).join("workspace").join(name);
+            if cfg!(any(target_os = "macos", windows)) {
+                assert_eq!(
+                    fs::read(git.join("info/cache/data")).unwrap(),
+                    b"regenerable bytes"
+                );
+                assert_eq!(
+                    fs::read(git.join("info/cache/CACHEDIR.TAG")).unwrap(),
+                    SIGNATURE
+                );
+                assert!(git.join("HEAD").is_file());
+                if tag_root {
+                    assert_eq!(fs::read(git.join("CACHEDIR.TAG")).unwrap(), SIGNATURE);
+                }
+            } else {
+                // Elsewhere, differently cased names remain ordinary tagged directories.
+                assert!(!git.join("info/cache").exists());
+                assert_eq!(git.join("HEAD").exists(), !tag_root);
+            }
+            assert_eq!(
+                fs::read(workspace.join(name).join("info/cache/data")).unwrap(),
+                b"regenerable bytes"
+            );
+        }
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn checkpoint_cache_symlinks_and_special_markers_keep_existing_copy_semantics() {
