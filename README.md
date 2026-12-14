@@ -6,7 +6,7 @@
 
 **Prompts are suggestions. Graphs are enforced.**
 
-Your software factory as a typed JSON directed cyclic graph — wrapping Claude Code, Codex, Copilot CLI, and other coding agents in a deterministic engine.
+Your software factory as a typed JSON directed cyclic graph. Wrap Claude Code, Codex, Copilot CLI, and other coding agents in a deterministic engine.
 
 [zeroshot.sh](https://zeroshot.sh/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot) · [Docs](https://zeroshot.sh/docs/) · [Graph mechanisms](https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#mechanisms) · [Research blog](https://zeroshot.sh/blog/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot) · [Platform](https://app.zeroshot.sh/docs) · [Discord](https://theopenengine.com/discord)
 
@@ -19,8 +19,8 @@ npm install -g @the-open-engine-company/zeroshot
 ```
 
 Ask a single coding agent to check its own work and it stops early. Zeroshot puts a deterministic
-control plane around stochastic agents: you define who writes a change, who reviews it in parallel
-with fresh context, and where rejections loop back for repair — mixing Claude Code, Codex, Copilot
+control plane around stochastic agents: define who writes a change, who reviews it in parallel
+with fresh context, and where rejections loop back for repair. Mix Claude Code, Codex, Copilot
 CLI, Pi, Antigravity, OpenCode and Hermes across steps. Local runs use your existing CLI logins
 and subscriptions, with no zeroshot account and no telemetry.
 
@@ -54,7 +54,7 @@ run again.
 
 | Benchmark                                                                                                                             | Graph                                | Result                                                                                                                                                                                 |
 | ------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **[ReviewBench](https://zeroshot.sh/blog/multi-harness-review/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot)** (219 PRs) | Parallel Claude Code + Codex reviews | **70.7% grounded F1** — highest published entry (runners-up are closed source), in **2m 42s** per PR                                                                                   |
+| **[ReviewBench](https://zeroshot.sh/blog/multi-harness-review/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot)** (219 PRs) | Parallel Claude Code + Codex reviews | **70.7% grounded F1** (highest published entry; runners-up are closed source) in **2m 42s** per PR                                                                                     |
 | **[ProgramBench](https://zeroshot.sh/blog/review-loop/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot)** (20 tasks)        | Two-node build-and-check loop        | Matched the larger model's score at a **median 58% of its cost** and beat it on **15 of 20** tasks at equal cost; **100 of 100** self-checking single sessions stopped after one build |
 
 Zeroshot also builds itself: see [recent merged PRs](https://github.com/the-open-engine/zeroshot/pulls?q=is%3Apr+is%3Amerged+author%3Aapp%2Fzeroshot-app) opened and verified by zeroshot runs on this repository.
@@ -62,7 +62,7 @@ Zeroshot also builds itself: see [recent merged PRs](https://github.com/the-open
 ## Your factory is a JSON file
 
 A zeroshot factory is a [typed JSON directed cyclic graph](docs/reference/cluster/graph.md)
-committed alongside your code — separate from the [runtime plan](docs/reference/runtime-plan.md#per-node-lanes)
+committed alongside your code, separate from the [runtime plan](docs/reference/runtime-plan.md#per-node-lanes)
 that binds each node to an agent and model (for example, Codex writing and Claude Code reviewing:
 [`review-loop.graph.json`](docs/assets/review-loop/review-loop.graph.json) ·
 [`cross-vendor.runtime.json`](docs/assets/review-loop/review-loop.cross-vendor.runtime.json)). Save
@@ -82,7 +82,7 @@ in CI, or on managed targets.
 
 ### Graph mechanisms
 
-Compose the control flow your codebase actually needs — [explore all 19 mechanisms interactively](https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#mechanisms).
+Compose the control flow your codebase actually needs. [Explore all 19 mechanisms interactively](https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#mechanisms).
 
 | Mechanism                                                                              | What it gives you                                                                                                                                                                                                                   |
 | -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
