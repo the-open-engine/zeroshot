@@ -29,8 +29,8 @@ function regionFor(coast: WorldCoast, cam: ScreenCamera): Region | null {
   return { x, y, width, height, step };
 }
 
-function sampleBlock(coast: WorldCoast, x: number, y: number, step: number) {
-  const slice = sliceCoastForBounds(coast, { minWx: x, minWy: y, maxWx: x + BLOCK * step, maxWy: y + BLOCK * step });
+function sampleBlock(coast: WorldCoast, x: number, y: number, step: number, flatInland: boolean) {
+  const slice = sliceCoastForBounds(coast, { minWx: x, minWy: y, maxWx: x + BLOCK * step, maxWy: y + BLOCK * step }, { flatInland });
   if (typeof slice === 'string') return slice === 'land' ? 12 : -16;
   const key = JSON.stringify([x, y, step, slice.lobes, slice.roadSegs]);
   let samples = blocks.get(key);
@@ -46,11 +46,11 @@ function sampleBlock(coast: WorldCoast, x: number, y: number, step: number) {
   return samples;
 }
 
-function sampleRegion(coast: WorldCoast, region: Region) {
+function sampleRegion(coast: WorldCoast, region: Region, flatInland: boolean) {
   const { x, y, width, height, step } = region;
   const data = new Float32Array(width * height);
   for (let row = 0; row < height; row += BLOCK) for (let col = 0; col < width; col += BLOCK) {
-    const block = sampleBlock(coast, x + col * step, y + row * step, step);
+    const block = sampleBlock(coast, x + col * step, y + row * step, step, flatInland);
     const length = Math.min(BLOCK, width - col);
     for (let j = 0; j < Math.min(BLOCK, height - row); j++) {
       const start = (row + j) * width + col;
@@ -61,13 +61,14 @@ function sampleRegion(coast: WorldCoast, region: Region) {
   return { ...region, data };
 }
 
-export function coastField(coast: WorldCoast, cam: ScreenCamera) {
+/** Pass `flatInland = false` for a shader that draws heights inland, where World only needs grass. */
+export function coastField(coast: WorldCoast, cam: ScreenCamera, flatInland = true) {
   const region = regionFor(coast, cam);
   if (!region) return null;
-  const key = JSON.stringify(region);
+  const key = JSON.stringify([region, flatInland]);
   const previous = fields.get(coast);
   if (previous?.key === key) return previous.grid;
-  const grid = sampleRegion(coast, region);
+  const grid = sampleRegion(coast, region, flatInland);
   fields.set(coast, { key, grid });
   return grid;
 }

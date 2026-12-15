@@ -156,6 +156,12 @@ test('a skin that shades inland elevation keeps it on tiles far from the shore',
   const slice = sliceCoastForBounds(island(20), inland, { flatInland: false });
   assert.ok(typeof slice === 'object');
   assert.equal(landElevationSlice(slice, 1, 1), landElevation(island(20), 1, 1));
+  const heights = (flatInland?: boolean) => {
+    const grid = coastField(island(20), camera(), flatInland)!;
+    return grid.data[(0 - grid.y) / grid.step * grid.width + (0 - grid.x) / grid.step];
+  };
+  assert.equal(heights(), 12, 'World only needs to know that this is land');
+  assert.ok(Math.abs(heights(false) - landElevation(island(20), 0, 0)) < 1e-4);
   const tile = { x: 128, y: 128, w: 256, h: 256, dpr: 1, scale: 4 };
   assert.equal(terrainMaterialKey(tile, island(20)), terrainMaterialKey(tile, island(58)));
   assert.notEqual(terrainMaterialKey(tile, island(20), false), terrainMaterialKey(tile, island(58), false));

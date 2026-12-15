@@ -1,12 +1,13 @@
 /**
- * The one place that decides how the World skin draws its terrain and town ground. Frames ask for the current
+ * The one place that decides how skins draw their terrain and the World skin its town ground. Frames ask for the current
  * ground and draw with it. A ground never declines to draw, so no caller keeps a second way to paint.
  */
-import { drawNativeTerrain, paintAoeTerrain, terrainMaterialKey } from '../aoe-terrain';
+import { drawNativeContours, drawNativeTerrain, paintAoeTerrain, terrainMaterialKey } from '../aoe-terrain';
 import { drawAoeClearing, drawNativeTowns } from '../ground-patch';
 import { createRenderer, nativeViewport, releaseRenderer, rendererName, type GlRenderer } from '../native-ground';
 import type { SettlementClearing } from '../settlement-clearing';
-import { drawTerrainTiles } from '../terrain-tiles';
+import type { NativeTerrain } from '../skin-types';
+import { drawTerrainTiles, type TerrainPainter } from '../terrain-tiles';
 import type { WorldCoast } from '../world-coast';
 import type { RenderEnv, TerrainCache, World } from '../world-types';
 import { chooseGround, readGroundSetting, type GroundChoice, type GroundPurpose, type GroundSetting } from './choose';
@@ -19,11 +20,22 @@ export interface Ground {
   /** Shades tiles for skins that paint World terrain into the tile cache. */
   readonly tileShader: TileShader;
   drawTerrain(env: RenderEnv, cache: TerrainCache, coast?: WorldCoast | null): void;
+  /** A skin's terrain: its shader on a viewport when it names one, its painted tiles otherwise. */
+  drawSkinTerrain(env: RenderEnv, cache: TerrainCache, skin: SkinTerrain): void;
   drawTowns(env: RenderEnv, world: World, clearings: SettlementClearing[]): void;
   /** True once the GPU has taken one of its surfaces back. The next frame then chooses again. */
   lost(): boolean;
   release(): void;
 }
+
+export interface SkinTerrain {
+  coast?: WorldCoast | null;
+  native?: NativeTerrain;
+  paintTile: TerrainPainter;
+}
+
+const drawSkinTiles: Ground['drawSkinTerrain'] = (env, cache, { coast, paintTile }) =>
+  drawTerrainTiles(env.ctx, env.cam, cache, paintTile, { material: tile => terrainMaterialKey(tile, coast, false) });
 
 const isLost = (...surfaces: (GlRenderer | null)[]) => surfaces.some(r => r?.gl.isContextLost());
 
@@ -35,6 +47,7 @@ function tiledGround(choice: GroundChoice, shared: GlRenderer | null): Ground {
     drawTerrain: (env, cache, coast) => drawTerrainTiles(env.ctx, env.cam, cache,
       (ctx, cam, w, h) => paintAoeTerrain(ctx, cam, w, h, { coast, shader }),
       { material: tile => terrainMaterialKey(tile, coast) }),
+    drawSkinTerrain: drawSkinTiles,
     drawTowns: (env, world, clearings) => {
       for (const comp of world.compounds) drawAoeClearing(env.ctx, comp, clearings, env.cam, shader);
     },
@@ -49,6 +62,10 @@ function viewportGround(choice: GroundChoice, shared: GlRenderer, terrain: GlRen
     choice,
     tileShader: { kind: 'webgl', renderer: shared },
     drawTerrain: (env, _cache, coast) => drawNativeTerrain(env.ctx, env.cam, coast, terrainView),
+    drawSkinTerrain: (env, cache, skin) => {
+      if (skin.native) drawNativeContours(env.ctx, env.cam, skin.coast, terrainView);
+      else drawSkinTiles(env, cache, skin);
+    },
     drawTowns: (env, world, clearings) => drawNativeTowns(env.ctx, env.cam, world, clearings, townView),
     lost: () => isLost(shared, terrain, towns),
     release: () => [shared, terrain, towns].forEach(releaseRenderer),
