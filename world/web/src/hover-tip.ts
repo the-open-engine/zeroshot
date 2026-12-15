@@ -45,7 +45,8 @@ function relativeRect(el: Element | null, origin: { left: number; top: number },
   };
 }
 
-function topChromeBottom(origin: { left: number; top: number }) {
+function topChromeBottom(origin: { left: number; top: number }, minimal: boolean) {
+  if (minimal) return 10;
   const barLeft = document.getElementById('bar-left');
   const barRight = document.getElementById('bar-right');
   let bottom = 58;
@@ -61,7 +62,7 @@ export function measureTipViewport(dom: WorldDom, state: AppState): HoverTipView
   const bottomInset = dom.tlBar?.classList.contains('show') ? 62 : 10;
   const bounds: TipRect = {
     left: 10,
-    top: topChromeBottom(mapRect),
+    top: topChromeBottom(mapRect, state.chromeMode === 'minimal'),
     right: Math.max(240, state.cam.w - 12),
     bottom: Math.max(180, state.cam.h - bottomInset - 12),
   };

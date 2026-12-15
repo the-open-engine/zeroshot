@@ -2,7 +2,7 @@
 import type { ScreenCamera } from './skin-types.js';
 import type { Compound, RenderEnv, RepoRoad, TerrainCache, TerrainPass, World } from './world-types.js';
 import { paintAoeTerrain } from './aoe-terrain.js';
-import { currentGround } from './ground/index.js';
+import { currentGround, type SkinTerrain } from './ground/index.js';
 import { P } from './iso-primitives.js';
 import { compoundLocalRoads, forEachGroundRoad } from './road-focus.js';
 import { drawCompoundPads, drawPlazaCracks } from './render-plazas.js';
@@ -24,6 +24,10 @@ const groundFor = (env: RenderEnv) => currentGround(env.capture || env.state.cam
 
 export function drawWorldTerrain(env: RenderEnv, cache: TerrainCache, coast?: WorldCoast | null) {
   groundFor(env).drawTerrain(env, cache, coast);
+}
+
+export function drawSkinTerrain(env: RenderEnv, cache: TerrainCache, skin: SkinTerrain) {
+  groundFor(env).drawSkinTerrain(env, cache, skin);
 }
 
 export function drawAoeTerrainPass(cache: TerrainPass, cam: ScreenCamera, coast?: WorldCoast | null) {

@@ -11,11 +11,11 @@ export function collectDom() {
     workspaceEl: byId('workspace'),
     barHost: byId('hud-bar'),
     hudRoot: byId('hud-root'),
-    get tlBar() {
-      return byId('timeline-bar');
+    get tlBar(): HTMLElement | null {
+      return document.getElementById('timeline-bar');
     },
-    get tlTrack() {
-      return byId('tl-track');
+    get tlTrack(): HTMLElement | null {
+      return document.getElementById('tl-track');
     },
   };
 }

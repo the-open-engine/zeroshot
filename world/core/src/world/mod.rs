@@ -28,7 +28,7 @@ pub use schema::{
     ExpeditionEntry, ExternalAgentEntry, FactoryEntry, HostConfig, HostLink, LaneEntry, Marker,
     Relation, SettlementSummary, SkinEntry, WorkerEntry, WorldSnapshot,
 };
-pub use snapshot::snapshot_once;
+pub use snapshot::{snapshot_once, snapshot_public_once};
 pub use store::WorldStore;
 pub(crate) use store::{VillageSource, village_source_in};
 
@@ -43,6 +43,15 @@ pub fn snapshot_typed(
 ) -> serde_json::Result<(WorldSnapshot, Vec<u8>)> {
     let raw = snapshot_once(paths, include_unlisted_runs, focus, all_runs);
     WorldSnapshot::publish(raw)
+}
+
+pub fn snapshot_public_typed(
+    paths: &[String],
+    include_unlisted_runs: bool,
+    focus: Option<usize>,
+) -> serde_json::Result<(WorldSnapshot, Vec<u8>)> {
+    let raw = snapshot_public_once(paths, include_unlisted_runs, focus);
+    WorldSnapshot::publish_public(raw)
 }
 
 fn config_dir() -> PathBuf {

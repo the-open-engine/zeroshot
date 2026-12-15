@@ -231,17 +231,25 @@ export function drawNativeTerrain(ctx: CanvasRenderingContext2D, cam: ScreenCame
   drawViewportDetails(ctx, cam, coast);
 }
 
+const OPEN_SEA = { x: 0, y: 0, step: 1, width: 1, height: 1, data: new Float32Array([-16]) };
+
+export function drawNativeContours(ctx: CanvasRenderingContext2D, cam: ScreenCamera, coast: WorldCoast | null | undefined, view: ViewportLayer) {
+  view(ctx, cam, `contours ${coast ? coastContentKey(coast) : 'sea'}`, draw => {
+    draw({ kind: 'contours', grid: (coast && coastField(coast, cam, false)) || OPEN_SEA });
+  });
+}
+
 const coastKeys = new WeakMap<WorldCoast, Map<string, string>>();
 
 // Cache by the coast that can affect this tile, so a new town elsewhere leaves its pixels reusable.
-export function terrainMaterialKey(cam: ScreenCamera, coast?: WorldCoast | null) {
+export function terrainMaterialKey(cam: ScreenCamera, coast?: WorldCoast | null, flatInland = true) {
   if (!coast) return 'land';
   let keys = coastKeys.get(coast);
   if (!keys) { keys = new Map(); coastKeys.set(coast, keys); }
-  const location = `${cam.scale}:${cam.x}:${cam.y}`;
+  const location = `${cam.scale}:${cam.x}:${cam.y}:${flatInland}`;
   const hit = keys.get(location);
   if (hit) return hit;
-  const slice = sliceCoastForBounds(coast, buildTileRasterGeom(cam, cam.w, cam.h, 1).bounds);
+  const slice = sliceCoastForBounds(coast, buildTileRasterGeom(cam, cam.w, cam.h, 1).bounds, { flatInland });
   const key = typeof slice === 'string' ? slice : JSON.stringify([slice.lobes, slice.roadSegs]);
   if (keys.size >= 512) keys.delete(keys.keys().next().value!);
   keys.set(location, key);

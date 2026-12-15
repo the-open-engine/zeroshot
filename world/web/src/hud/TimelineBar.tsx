@@ -13,8 +13,8 @@ import { TimelineActivity } from './TimelineActivity';
 import { TimelineOptionsMenu } from './TimelineMenu';
 import { releaseLabel } from '../release-replay';
 
-function statusInfo(state: AppState, span: TimelineSpan) {
-  if (state.tlDragMode === 'in' || state.tlDragMode === 'out') {
+function statusInfo(state: AppState, span: TimelineSpan, minimal = false) {
+  if (!minimal && (state.tlDragMode === 'in' || state.tlDragMode === 'out')) {
     const frac = state.tlDragMode === 'in' ? state.tlIn : state.tlOut;
     const boundEp = span.minT + (span.maxT - span.minT) * frac;
     return {
@@ -27,12 +27,15 @@ function statusInfo(state: AppState, span: TimelineSpan) {
       ),
     };
   }
+  const dateLabel = fmtEpochLabel(replayEpoch(state, span)!, span);
   return {
-    title: 'Reset range and go to the end',
-    content: (
+    title: minimal ? 'Jump to latest' : 'Reset range and go to the end',
+    content: minimal ? (
+      <span className="shrink-0">{dateLabel}</span>
+    ) : (
       <>
         <span className="hidden truncate font-semibold text-[var(--accent)] sm:inline">{state.releaseReplay?.release ? `Release ${state.releaseReplay.release.latestTag}` : 'Replay'}</span>
-        <span className="shrink-0">{fmtEpochLabel(replayEpoch(state, span)!, span)}</span>
+        <span className="shrink-0">{dateLabel}</span>
       </>
     ),
   };
@@ -60,10 +63,10 @@ function TimelineSlider({ span, pos }: { span: TimelineSpan; pos: number }) {
   );
 }
 
-function TimelineScrubTrack({ span }: { span: TimelineSpan }) {
+function TimelineScrubTrack({ span, minimal = false }: { span: TimelineSpan; minimal?: boolean }) {
   const { state, actions } = useHud();
   const pos = state.tlFrac;
-  const trimmed = state.tlIn > 0.004 || state.tlOut < 0.996;
+  const trimmed = !minimal && (state.tlIn > 0.004 || state.tlOut < 0.996);
   const progStart = Math.min(pos, state.tlIn);
   const progWidth = Math.max(pos, state.tlIn) - progStart;
   const progCls = state.tlRecording ? 'h-[4px] bg-[var(--bad)]' : trimmed ? 'h-[4px] bg-[var(--ok)]' : 'h-[3px] bg-[var(--tl-fill)]';
@@ -76,12 +79,13 @@ function TimelineScrubTrack({ span }: { span: TimelineSpan }) {
       aria-label="History timeline"
       onPointerDown={(ev) => {
         const id = (ev.target as HTMLElement).id;
-        actions.timelinePointerDown(ev, id === 'tl-in' ? 'in' : id === 'tl-out' ? 'out' : 'thumb');
+        const mode = !minimal && id === 'tl-in' ? 'in' : !minimal && id === 'tl-out' ? 'out' : 'thumb';
+        actions.timelinePointerDown(ev, mode);
       }}
       onPointerMove={(ev) => actions.timelinePointerMove(ev)}
       onPointerUp={(ev) => actions.timelinePointerUp(ev)}
       onPointerCancel={(ev) => actions.timelinePointerUp(ev)}
-      onDoubleClick={() => actions.timelineDoubleClick()}
+      onDoubleClick={minimal ? undefined : () => actions.timelineDoubleClick()}
       className={cn('relative mx-1 h-7 w-[clamp(196px,32vw,540px)] min-w-12 shrink cursor-pointer touch-none', trimmed && 'trimmed')}
     >
       <TimelineActivity span={span} />
@@ -97,8 +101,8 @@ function TimelineScrubTrack({ span }: { span: TimelineSpan }) {
         className={cn('pointer-events-none absolute top-1/2 -translate-y-1/2 rounded-full', progCls)}
         style={{ left: `${(progStart * 100).toFixed(2)}%`, width: `${(progWidth * 100).toFixed(2)}%` }}
       />
-      <div id="tl-in" data-tip="Trim start" data-tip-kbd="[" className={cn('tl-handle in', state.tlDragMode === 'in' && 'dragging')} style={{ left: `${(state.tlIn * 100).toFixed(2)}%` }} />
-      <div id="tl-out" data-tip="Trim end" data-tip-kbd="]" className={cn('tl-handle out', state.tlDragMode === 'out' && 'dragging')} style={{ left: `${(state.tlOut * 100).toFixed(2)}%` }} />
+      {!minimal && <div id="tl-in" data-tip="Trim start" data-tip-kbd="[" className={cn('tl-handle in', state.tlDragMode === 'in' && 'dragging')} style={{ left: `${(state.tlIn * 100).toFixed(2)}%` }} />}
+      {!minimal && <div id="tl-out" data-tip="Trim end" data-tip-kbd="]" className={cn('tl-handle out', state.tlDragMode === 'out' && 'dragging')} style={{ left: `${(state.tlOut * 100).toFixed(2)}%` }} />}
       <div
         id="tl-thumb"
         className={cn(
@@ -138,9 +142,11 @@ function TimelinePlayButton() {
 function TimelineStatusButton({
   status,
   onClick,
+  minimal = false,
 }: {
   status: ReturnType<typeof statusInfo> | null;
   onClick: () => void;
+  minimal?: boolean;
 }) {
   const { state } = useHud();
   if (!status) {
@@ -160,7 +166,7 @@ function TimelineStatusButton({
       className={cn(
         'inline-flex flex-none cursor-pointer items-center justify-center gap-1.5 rounded-full border',
         'whitespace-nowrap text-[11.5px] font-medium tabular-nums transition-colors',
-        'w-40 flex-initial',
+        minimal ? 'w-auto' : 'w-40 flex-initial',
         cls,
       )}
     >
@@ -182,8 +188,10 @@ function ReleaseReplayBanner() {
 
 export function TimelineBar() {
   const { state, actions } = useHud();
+  const minimal = state.chromeMode === 'minimal';
   const span = timelineSpan(state);
-  const status = span ? statusInfo(state, span) : null;
+  if (minimal && !span) return null;
+  const status = span ? statusInfo(state, span, minimal) : null;
   return (
     <div
       id="timeline-bar"
@@ -199,22 +207,22 @@ export function TimelineBar() {
         state.tlRecording && 'recording border-[var(--bad-border)] ring-2 ring-[var(--bad-soft)]',
       )}
     >
-      <ReleaseReplayBanner />
+      {!minimal && <ReleaseReplayBanner />}
       {span && (
         <>
           <TimelinePlayButton />
-          <TimelineScrubTrack span={span} />
+          <TimelineScrubTrack span={span} minimal={minimal} />
         </>
       )}
 
-      {state.followSuspended && <button id="tl-resume-follow" type="button"
+      {!minimal && state.followSuspended && <button id="tl-resume-follow" type="button"
         onClick={() => actions.timelineResumeFollow()} title="Camera following paused after manual navigation"
         className="px-2 text-[11.5px] text-[var(--muted)] cursor-pointer hover:text-[var(--ink)]">
         Resume follow
       </button>}
-      <TimelineStatusButton status={status} onClick={actions.timelineReset} />
+      <TimelineStatusButton status={status} onClick={actions.timelineReset} minimal={minimal} />
 
-      {span && (
+      {!minimal && span && (
         <>
           <Separator orientation="vertical" className="h-4" />
           <TimelineOptionsMenu span={span} />

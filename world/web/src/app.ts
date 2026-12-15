@@ -1,5 +1,6 @@
 /** Thin composition root for zeroshot-world frontend (Canvas engine + React HUD). */
-import { replayEpoch } from './timeline-state';
+import { replayEpoch, timelineSpan } from './timeline-state';
+import { createEmbedPlaybackController } from './embed-options.js';
 import { needsLightingTick } from './lighting/mood';
 import type { AppControllers, RenderLoop, WorldApp } from './app-types.js';
 import { wireControllers } from './controllers';
@@ -54,7 +55,10 @@ function advanceMarkers(app: WorldApp, nowMs: number) {
 function createRenderLoop(app: WorldApp) {
   const { dom, ctx, state, hits, labels, still } = app;
   const terrainCache = createTerrainCache(() => document.createElement('canvas'));
-  const frames = createFrameScheduler(browserFrameHost, ms => frame(ms));
+  const frames = createFrameScheduler(
+    { ...browserFrameHost, hidden: () => browserFrameHost.hidden() || Boolean(state.hostPaused) },
+    ms => frame(ms),
+  );
   let lastDepthKey = '';
   let lastFrame = { ms: 0, nowMs: 0 };
   let lastCameraMs: number | undefined;
@@ -95,7 +99,7 @@ function createRenderLoop(app: WorldApp) {
   }
 
   function scheduleNext(settling: boolean) {
-    if (document.hidden || state.tlPlaying || state.tlRecording) return;
+    if (document.hidden || state.hostPaused || state.tlPlaying || state.tlRecording) return;
     if (settling) frames.redraw();
     else if (!state.tlScrubbing) scheduleIdle(app, frames);
   }
@@ -151,6 +155,55 @@ function syncCameraOnStatusLoad(app: WorldApp, firstLoad: boolean, hydrated = fa
 function wireSnapshots(app: WorldApp, loop: RenderLoop, signal: AbortSignal) {
   const { hud, state, rebuildWorld } = app;
   let wasSettling = false;
+  const embedPlayback = createEmbedPlaybackController({
+    autoplay: Boolean(state.autoplay),
+    hasTimeline: () => Boolean(timelineSpan(state)),
+    isTimelineReady: () => Boolean(app.dom.tlBar),
+    whenTimelineReady(onReady) {
+      if (app.dom.tlBar) {
+        const raf = requestAnimationFrame(onReady);
+        return () => cancelAnimationFrame(raf);
+      }
+      let done = false;
+      let raf = 0;
+      const finish = () => {
+        if (done || !app.dom.tlBar) return;
+        done = true;
+        observer?.disconnect();
+        if (raf) cancelAnimationFrame(raf);
+        onReady();
+      };
+      const observer = typeof MutationObserver !== 'undefined' && app.dom.hudRoot
+        ? new MutationObserver(finish)
+        : null;
+      observer?.observe(app.dom.hudRoot, { childList: true, subtree: true });
+      const checkFrame = () => {
+        if (done) return;
+        if (app.dom.tlBar) finish();
+        else raf = requestAnimationFrame(checkFrame);
+      };
+      raf = requestAnimationFrame(checkFrame);
+      return () => {
+        done = true;
+        observer?.disconnect();
+        if (raf) cancelAnimationFrame(raf);
+      };
+    },
+    isReducedMotion: () => app.still.matches,
+    isPlaying: () => state.tlPlaying,
+    isScrubbing: () => state.tlScrubbing,
+    isRecording: () => state.tlRecording,
+    setHostPaused(paused) { state.hostPaused = paused; },
+    startFromBeginning() {
+      state.tlFrac = state.tlIn;
+      app.timeline.startReplayLoop(false);
+    },
+    resumePlayback() { app.timeline.startReplayLoop(false); },
+    pausePlayback() { app.timeline.stopReplay(); },
+    suspendRendering() { loop.cancelScheduledFrame(); },
+    resumeRendering() { loop.redraw(); },
+  });
+  signal.addEventListener('abort', () => embedPlayback.dispose(), { once: true });
   return createSnapshotController(app.transport, state, {
     closeInspect: () => app.hud.actions.closeInspect(),
     rebuildWorld,
@@ -167,6 +220,7 @@ function wireSnapshots(app: WorldApp, loop: RenderLoop, signal: AbortSignal) {
       app.palette.refresh();
       hud.notifyLive();
       loop.redraw();
+      embedPlayback.onStatusLoaded(Boolean(data.loading));
     },
     onControls() {
       hud.notifyLive();
@@ -175,6 +229,17 @@ function wireSnapshots(app: WorldApp, loop: RenderLoop, signal: AbortSignal) {
       state.capabilities = caps;
       if (!caps.recording && state.tlRecording) app.recorder.stopRecording();
       app.palette.refresh();
+    },
+    onVisibility(paused) {
+      embedPlayback.onHostVisibility(paused);
+    },
+    onDisplay({ skin, lighting }) {
+      if (skin) void app.skins.selectSkin(skin, false);
+      if (lighting) {
+        state.lightingMode = lighting;
+        hud.notifySync();
+        loop.redraw();
+      }
     },
     onOffline() {
       hud.offline = true;
@@ -218,6 +283,7 @@ function bindAppLifecycle(
     loop.clearTerrainCache();
     app.timeline.dispose();
     app.zen.dispose();
+    document.body.classList.remove('chrome-minimal');
     viewport.dispose();
     app.palette.dispose();
     app.village.dispose();
@@ -234,6 +300,7 @@ export function bootWorldApp(
   const dom = collectDom();
   const prefs = createPrefStore(browserStorage(), window.location.search);
   const state = createStore(prefs, transport.capabilities);
+  document.body.classList.toggle('chrome-minimal', state.chromeMode === 'minimal');
   const hud = new HudStore(state, transport, local);
   const lifecycle = new AbortController();
   let audit: ReturnType<typeof createWorldReplay> | undefined;

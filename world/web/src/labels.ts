@@ -246,7 +246,7 @@ export function createLabelController(dom: Pick<WorldDom, 'labelsEl' | 'tlBar'>)
         if (!entry.w) { entry.w = (entry.node.offsetWidth || 70) + 6; entry.h = (entry.node.offsetHeight || 18) + 4; }
         return { s, node: entry.node, x: s.x, y: s.y, w: entry.w, h: entry.h, focused: entry.node.contains(document.activeElement) };
       });
-      const bottomBound = dom.tlBar.classList.contains('show') ? cam.h - 54 : cam.h - 14;
+      const bottomBound = dom.tlBar?.classList.contains('show') ? cam.h - 54 : cam.h - 14;
       const placed = placeLabelBoxes(boxes, { right: rightBound, bottom: Math.min(bottomBound, cam.h - 14), hud: hudExclusionBoxes(dom.labelsEl), icons: iconBoxes });
       actions.reconcileHover?.();
       return placed;

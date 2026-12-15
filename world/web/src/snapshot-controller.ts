@@ -223,7 +223,13 @@ export function createSnapshotController(transport: WorldTransport, state: AppSt
   function start(initial?: WorldSnapshot) {
     if (initial) onStatus(initial, true);
     if (transport.subscribePush) {
-      const off = transport.subscribePush({ onStatus: onPush, onCapabilities: callbacks.onCapabilities, onError: callbacks.onOffline });
+      const off = transport.subscribePush({
+        onStatus: onPush,
+        onCapabilities: callbacks.onCapabilities,
+        onVisibility: callbacks.onVisibility,
+        onDisplay: callbacks.onDisplay,
+        onError: callbacks.onOffline,
+      });
       return () => { dispose(); off?.(); };
     }
     const off = transport.subscribeStatus?.(status.push, open => {

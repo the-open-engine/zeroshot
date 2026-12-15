@@ -1,6 +1,7 @@
 /** Explicit application state store and injectable preference persistence adapter. */
 import { parseVillageLayout } from './village-layouts/controls';
 import { parseLightingMode } from './lighting/mood';
+import { parseEmbedOptions } from './embed-options.js';
 import type { LabelMode } from './ui-types.js';
 import type { AppState } from './world-types.js';
 import type { WorldCapabilities } from './types.js';
@@ -21,9 +22,11 @@ function parseLabelMode(raw: string | null): LabelMode | null {
 
 export function createPrefStore(storage: Pick<Storage, 'getItem' | 'setItem'> | null, search = '') {
   const params = new URLSearchParams(search);
+  const embed = parseEmbedOptions(search);
   const safeGet = (key: string) => { try { return storage ? storage.getItem(key) : null; } catch { return null; } };
   const safeSet = (key: string, val: string) => { try { if (storage) storage.setItem(key, val); } catch {} };
   return {
+    embed,
     readBool(key: string, paramName: string, fallback = false) {
       if (params.has(paramName)) return parseBoolParam(params.get(paramName), fallback);
       const saved = safeGet(key);
@@ -99,11 +102,15 @@ export function createStore(prefs: PrefStore, capabilities: WorldCapabilities): 
     tlIn: 0.0,
     tlOut: 1.0,
     tlSpeed: 1,
-    tlLoop: false,
+    tlLoop: prefs.embed.loop,
     followAction: prefs.readBool('zf.followAction', 'follow', true),
     followSuspended: false,
     recCounters: prefs.readBool('zf.recCounters', 'counters', false),
     zenMode: false,
+    chromeMode: prefs.embed.chrome,
+    scrollZoom: prefs.embed.scrollZoom,
+    autoplay: prefs.embed.autoplay,
+    hostPaused: false,
     tlWinDays: 0,
     tlWinStart: null,
     tlWinEnd: null,

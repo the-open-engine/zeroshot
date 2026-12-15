@@ -21,6 +21,7 @@ import { drawMainHealthAtmosphere, drawPipelineCourier } from './layers/pipeline
 import {
   drawAoeTerrainPass,
   drawGroundLayers,
+  drawSkinTerrain,
   drawOrganicRoad,
   drawRegionalRoad,
   drawWorldTerrain,
@@ -32,7 +33,6 @@ import { drawStation } from './render-stations.js';
 import { pushTownWalls } from './render-town-walls.js';
 import { drawTownCenter, drawTownSelection } from './render-town.js';
 import { activeRelationFocus } from './road-focus.js';
-import { drawTerrainTiles } from './terrain-tiles.js';
 import { drawTreeSprite } from './tree-sprites.js';
 import { boundsInView, cameraViewRect, COMPOUND_PAD, NODE_PAD, pointInView, TREE_PAD, type ViewRect } from './view-cull.js';
 import { drawVillageGrounds, prepareVillageFrames, pushVillageActors, registerVillageHits } from './village-render.js';
@@ -365,7 +365,9 @@ export function renderScene(
   const macroAlpha = macroVisibility(env.cam.scale, frames.size > 0, hasOpenShell(frames));
   if (skin && skin.id !== 'world' && skin.hooks?.drawTerrain && buildIsoKit) {
     const g = buildIsoKit(env);
-    drawTerrainTiles(env.ctx, env.cam, terrainCache, skinTerrainPainter(env, skin.hooks.drawTerrain, buildIsoKit));
+    drawSkinTerrain(env, terrainCache, {
+      coast: world?.coast, native: skin.nativeTerrain, paintTile: skinTerrainPainter(env, skin.hooks.drawTerrain, buildIsoKit),
+    });
     env.hits.clear();
     drawMacroGround(env, macroAlpha, () => skin.hooks.drawGroundLayers(g, world, activeRelationFocus(env.state), t));
     const moving = renderActors(env, world, skin.hooks, g, { t, skinId: skin.id, shown, view, frames, macroAlpha });
