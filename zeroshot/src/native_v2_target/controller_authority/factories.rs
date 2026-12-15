@@ -3,12 +3,10 @@
 use std::collections::BTreeMap;
 
 use futures_util::future::join_all;
-use openengine_cluster_protocol::{
-    RunListParams, RunProfile, RunProfileName, RunProfileScope, RunProfileSelector,
-};
+use openengine_cluster_protocol::{RunProfile, RunProfileName, RunProfileScope, RunProfileSelector};
+use reqwest::header::{ACCEPT, CACHE_CONTROL};
 use serde::Deserialize;
 use serde_json::Value;
-use zeroshot_engine::native_v2_cli::CliRunStatusResult;
 
 use super::access::AccessToken;
 use super::contract::parse_origin;
@@ -17,6 +15,7 @@ use crate::native_v2_target::{TargetAccess, TargetAuthorityError, TargetRecord};
 
 const MAX_FACTORIES_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 const MAX_EXECUTIONS_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
+const MAX_PROFILE_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -96,7 +95,6 @@ pub struct HostedFactoriesSnapshot {
     pub factories: Vec<HostedFactoryRecord>,
     pub profiles: BTreeMap<(String, String), RunProfile>,
     pub executions: BTreeMap<String, Vec<HostedFactoryExecution>>,
-    pub runs: BTreeMap<String, CliRunStatusResult>,
 }
 
 #[derive(Deserialize)]
@@ -195,6 +193,33 @@ impl TargetHttpControlAuthority {
         envelope.executions
     }
 
+    async fn fetch_profile(
+        &self,
+        show_url: &reqwest::Url,
+        access: &AccessToken,
+        scope: RunProfileScope,
+        name: &str,
+    ) -> Option<RunProfile> {
+        let profile_name = RunProfileName::new(name.to_owned()).ok()?;
+        let selector = RunProfileSelector {
+            scope,
+            name: profile_name,
+        };
+        let request = self
+            .authorized(self.client.post(show_url.clone()), access)
+            .ok()?
+            .header(ACCEPT, "application/json")
+            .header(CACHE_CONTROL, "no-store")
+            .json(&selector);
+        self.hosted_json(
+            (request, access),
+            "hosted profile show",
+            Some(MAX_PROFILE_RESPONSE_BYTES),
+        )
+        .await
+        .ok()
+    }
+
     /// Fetch org + user hosted Platform factories, their referenced profiles, and recent executions.
     pub async fn hosted_factories_snapshot(
         &self,
@@ -245,22 +270,19 @@ impl TargetHttpControlAuthority {
             })
             .collect();
 
-        let profile_futs =
-            unique_profiles
-                .into_iter()
-                .map(|((scope_str, name), scope)| async move {
-                    let loaded = match RunProfileName::new(name.clone()) {
-                        Ok(profile_name) => {
-                            let selector = RunProfileSelector {
-                                scope,
-                                name: profile_name,
-                            };
-                            self.profile_show(target, selector).await.ok()
-                        }
-                        Err(_) => None,
+        let show_url = controller.run_profiles.as_ref().map(|routes| &routes.show);
+        let profile_futs = unique_profiles
+            .into_iter()
+            .map(|((scope_str, name), scope)| {
+                let access = &access;
+                async move {
+                    let loaded = match show_url {
+                        Some(url) => self.fetch_profile(url, access, scope, &name).await,
+                        None => None,
                     };
                     ((scope_str, name), loaded)
-                });
+                }
+            });
 
         let exec_futs = factories.iter().map(|factory| {
             let id = factory.id.clone();
@@ -275,31 +297,19 @@ impl TargetHttpControlAuthority {
             }
         });
 
-        let (profile_results, exec_results, run_list) = tokio::join!(
-            join_all(profile_futs),
-            join_all(exec_futs),
-            self.hosted_run_list(target, RunListParams::default()),
-        );
+        let (profile_results, exec_results) =
+            tokio::join!(join_all(profile_futs), join_all(exec_futs));
 
         let profiles = profile_results
             .into_iter()
             .filter_map(|(key, profile)| Some((key, profile?)))
             .collect();
         let executions = exec_results.into_iter().collect();
-        let runs = run_list
-            .map(|list| {
-                list.runs
-                    .into_iter()
-                    .map(|run| (run.run_id.as_str().to_owned(), run))
-                    .collect()
-            })
-            .unwrap_or_default();
 
         Ok(HostedFactoriesSnapshot {
             factories,
             profiles,
             executions,
-            runs,
         })
     }
 }

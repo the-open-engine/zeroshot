@@ -183,14 +183,7 @@ fn execution_state(phase: &str, terminal_status: Option<&str>) -> String {
     }
 }
 
-fn execution_title(
-    factory: &HostedFactoryRecord,
-    exec: &HostedFactoryExecution,
-    listed_title: Option<&str>,
-) -> String {
-    if let Some(title) = listed_title.filter(|s| !s.trim().is_empty()) {
-        return title.to_owned();
-    }
+fn execution_title(factory: &HostedFactoryRecord, exec: &HostedFactoryExecution) -> String {
     if let Some(trigger) = exec
         .trigger_name
         .as_deref()
@@ -209,13 +202,12 @@ fn project_execution(
     factory: &HostedFactoryRecord,
     profile: Option<&schema::GraphProfile>,
     exec: &HostedFactoryExecution,
-    listed_title: Option<&str>,
 ) -> (schema::Run, Value) {
     let phase = execution_phase(&exec.status);
     let (terminal_status, terminal_reason) = execution_terminal(&exec.status);
     let active = execution_active_items(&exec.status);
     let state = execution_state(phase, terminal_status);
-    let title = execution_title(factory, exec, listed_title);
+    let title = execution_title(factory, exec);
 
     let started_dt = parse_rfc3339(&exec.submitted_at);
     let started_ms = started_dt.map(timestamp_ms);
@@ -322,17 +314,8 @@ pub fn project_hosted_factories(snapshot: &HostedFactoriesSnapshot) -> FactoryFe
 
         if let Some(execs) = snapshot.executions.get(&factory.id) {
             for exec in execs {
-                let listed_title = snapshot
-                    .runs
-                    .get(&exec.run_id)
-                    .map(|run| run.title.as_str());
-                let (run_row, feed_run) = project_execution(
-                    &town.name,
-                    factory,
-                    projected_profile.as_ref(),
-                    exec,
-                    listed_title,
-                );
+                let (run_row, feed_run) =
+                    project_execution(&town.name, factory, projected_profile.as_ref(), exec);
                 entry.run_timeline.push(run_row);
                 runs.push(feed_run);
             }
@@ -500,7 +483,6 @@ mod tests {
             ],
             profiles,
             executions,
-            runs: BTreeMap::new(),
         };
 
         let payload = project_hosted_factories(&snapshot);
