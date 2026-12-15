@@ -70,6 +70,8 @@ export function createScrollZoomGuard(mode: ScrollZoomMode): ScrollZoomGuard {
 export interface EmbedPlaybackDeps {
   autoplay: boolean;
   hasTimeline(): boolean;
+  isTimelineReady?: () => boolean;
+  whenTimelineReady?: (onReady: () => void) => () => void;
   isReducedMotion(): boolean;
   isPlaying(): boolean;
   isScrubbing(): boolean;
@@ -87,24 +89,63 @@ export function createEmbedPlaybackController(deps: EmbedPlaybackDeps) {
   let autoplayHandled = false;
   let hostPaused = false;
   let resumeOnHostVisible = false;
+  let pendingStartFromBeginning = false;
+  let cancelReadyWait: (() => void) | null = null;
+  let disposed = false;
+
+  const isReady = () => (deps.isTimelineReady ? deps.isTimelineReady() : true);
+
+  function stopWaiting() {
+    if (!cancelReadyWait) return;
+    const cancel = cancelReadyWait;
+    cancelReadyWait = null;
+    cancel();
+  }
+
+  function startOrWait(fromBeginning: boolean) {
+    if (disposed || deps.isReducedMotion() || deps.isPlaying() || deps.isScrubbing() || deps.isRecording() || !deps.hasTimeline()) {
+      return;
+    }
+    if (hostPaused) {
+      resumeOnHostVisible = true;
+      if (fromBeginning) pendingStartFromBeginning = true;
+      return;
+    }
+    if (!isReady()) {
+      if (fromBeginning) pendingStartFromBeginning = true;
+      if (!cancelReadyWait && deps.whenTimelineReady) {
+        cancelReadyWait = deps.whenTimelineReady(() => {
+          cancelReadyWait = null;
+          if (disposed || !isReady()) return;
+          const startFresh = pendingStartFromBeginning;
+          pendingStartFromBeginning = false;
+          startOrWait(startFresh);
+        });
+      }
+      return;
+    }
+    pendingStartFromBeginning = false;
+    if (fromBeginning) deps.startFromBeginning();
+    else deps.resumePlayback();
+  }
 
   return {
     isHostPaused: () => hostPaused,
     onStatusLoaded(loading: boolean) {
-      if (autoplayHandled || !deps.autoplay || loading || !deps.hasTimeline()) return;
+      if (disposed || autoplayHandled || !deps.autoplay || loading || !deps.hasTimeline()) return;
       autoplayHandled = true;
       if (deps.isReducedMotion() || deps.isPlaying() || deps.isScrubbing() || deps.isRecording()) return;
-      if (hostPaused) {
-        resumeOnHostVisible = true;
-        return;
-      }
-      deps.startFromBeginning();
+      startOrWait(true);
     },
     onHostVisibility(paused: boolean) {
-      if (paused === hostPaused) return;
+      if (disposed || paused === hostPaused) return;
       hostPaused = paused;
       deps.setHostPaused(paused);
       if (paused) {
+        if (cancelReadyWait) {
+          stopWaiting();
+          resumeOnHostVisible = true;
+        }
         if (deps.isPlaying() && !deps.isRecording()) {
           resumeOnHostVisible = true;
           deps.pausePlayback();
@@ -114,12 +155,17 @@ export function createEmbedPlaybackController(deps: EmbedPlaybackDeps) {
       }
       if (resumeOnHostVisible) {
         resumeOnHostVisible = false;
+        const startFresh = pendingStartFromBeginning;
         if (!deps.isPlaying() && !deps.isRecording() && !deps.isReducedMotion() && deps.hasTimeline()) {
-          deps.resumePlayback();
+          startOrWait(startFresh);
           return;
         }
       }
       deps.resumeRendering();
+    },
+    dispose() {
+      disposed = true;
+      stopWaiting();
     },
   };
 }

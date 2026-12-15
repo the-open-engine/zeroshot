@@ -158,6 +158,37 @@ function wireSnapshots(app: WorldApp, loop: RenderLoop, signal: AbortSignal) {
   const embedPlayback = createEmbedPlaybackController({
     autoplay: Boolean(state.autoplay),
     hasTimeline: () => Boolean(timelineSpan(state)),
+    isTimelineReady: () => Boolean(app.dom.tlBar),
+    whenTimelineReady(onReady) {
+      if (app.dom.tlBar) {
+        const raf = requestAnimationFrame(onReady);
+        return () => cancelAnimationFrame(raf);
+      }
+      let done = false;
+      let raf = 0;
+      const finish = () => {
+        if (done || !app.dom.tlBar) return;
+        done = true;
+        observer?.disconnect();
+        if (raf) cancelAnimationFrame(raf);
+        onReady();
+      };
+      const observer = typeof MutationObserver !== 'undefined' && app.dom.hudRoot
+        ? new MutationObserver(finish)
+        : null;
+      observer?.observe(app.dom.hudRoot, { childList: true, subtree: true });
+      const checkFrame = () => {
+        if (done) return;
+        if (app.dom.tlBar) finish();
+        else raf = requestAnimationFrame(checkFrame);
+      };
+      raf = requestAnimationFrame(checkFrame);
+      return () => {
+        done = true;
+        observer?.disconnect();
+        if (raf) cancelAnimationFrame(raf);
+      };
+    },
     isReducedMotion: () => app.still.matches,
     isPlaying: () => state.tlPlaying,
     isScrubbing: () => state.tlScrubbing,
@@ -172,6 +203,7 @@ function wireSnapshots(app: WorldApp, loop: RenderLoop, signal: AbortSignal) {
     suspendRendering() { loop.cancelScheduledFrame(); },
     resumeRendering() { loop.redraw(); },
   });
+  signal.addEventListener('abort', () => embedPlayback.dispose(), { once: true });
   return createSnapshotController(app.transport, state, {
     closeInspect: () => app.hud.actions.closeInspect(),
     rebuildWorld,

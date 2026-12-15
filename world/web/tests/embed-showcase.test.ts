@@ -9,6 +9,7 @@ import {
 } from '../src/embed-options';
 import { HudContext, HudStore } from '../src/hud/hud-store';
 import { TimelineBar } from '../src/hud/TimelineBar';
+import { createLabelController } from '../src/labels';
 import { createSnapshotController } from '../src/snapshot-controller';
 import { createPrefStore, createStore } from '../src/store';
 import { EmbeddedTransport } from '../src/transport';
@@ -204,7 +205,119 @@ test('host visibility pauses active playback, suspends rendering, and resumes on
   assert.equal(deferredPlaying, false);
   deferred.onHostVisibility(false);
   assert.equal(deferredPlaying, true);
-  assert.deepEqual(deferredCalls, ['suspend', 'resume']);
+  assert.deepEqual(deferredCalls, ['suspend', 'start']);
+});
+
+test('autoplay waits until the timeline bar is mounted and handles pause/dispose while waiting', () => {
+  const calls: string[] = [];
+  let mounted = false;
+  let playing = false;
+  const readyListeners: (() => void)[] = [];
+  let cancelled = 0;
+
+  const ctrl = createEmbedPlaybackController({
+    autoplay: true,
+    hasTimeline: () => true,
+    isTimelineReady: () => mounted,
+    whenTimelineReady: (cb) => {
+      readyListeners.push(cb);
+      return () => {
+        cancelled++;
+        const idx = readyListeners.indexOf(cb);
+        if (idx >= 0) readyListeners.splice(idx, 1);
+      };
+    },
+    isReducedMotion: () => false,
+    isPlaying: () => playing,
+    isScrubbing: () => false,
+    isRecording: () => false,
+    setHostPaused: () => {},
+    startFromBeginning: () => { playing = true; calls.push('start'); },
+    resumePlayback: () => { playing = true; calls.push('resume'); },
+    pausePlayback: () => { playing = false; calls.push('pause'); },
+    suspendRendering: () => { calls.push('suspend'); },
+    resumeRendering: () => { calls.push('redraw'); },
+  });
+
+  ctrl.onStatusLoaded(false);
+  assert.deepEqual(calls, [], 'must not start autoplay before timeline bar mounts');
+  assert.equal(readyListeners.length, 1, 'must register a wait callback for timeline bar mount');
+
+  // Pausing host while still waiting cancels the mount wait and resumes from beginning when visible + mounted.
+  ctrl.onHostVisibility(true);
+  assert.equal(cancelled, 1);
+  assert.equal(readyListeners.length, 0);
+
+  ctrl.onHostVisibility(false);
+  assert.equal(readyListeners.length, 1, 're-arms timeline mount wait when visible again');
+  assert.deepEqual(calls, ['suspend']);
+
+  mounted = true;
+  readyListeners.shift()!();
+  assert.equal(playing, true);
+  assert.deepEqual(calls, ['suspend', 'start']);
+
+  // Disposing while waiting cancels without ever starting playback.
+  let disposedPlaying = false;
+  let disposedCancelled = 0;
+  const disposedListeners: (() => void)[] = [];
+  const ctrl2 = createEmbedPlaybackController({
+    autoplay: true,
+    hasTimeline: () => true,
+    isTimelineReady: () => false,
+    whenTimelineReady: (cb) => {
+      disposedListeners.push(cb);
+      return () => { disposedCancelled++; };
+    },
+    isReducedMotion: () => false,
+    isPlaying: () => disposedPlaying,
+    isScrubbing: () => false,
+    isRecording: () => false,
+    setHostPaused: () => {},
+    startFromBeginning: () => { disposedPlaying = true; },
+    resumePlayback: () => { disposedPlaying = true; },
+    pausePlayback: () => { disposedPlaying = false; },
+    suspendRendering: () => {},
+    resumeRendering: () => {},
+  });
+  ctrl2.onStatusLoaded(false);
+  ctrl2.dispose();
+  assert.equal(disposedCancelled, 1);
+  disposedListeners.shift()?.();
+  assert.equal(disposedPlaying, false);
+});
+
+test('label sync does not crash when tlBar is null before the timeline bar mounts', () => {
+  const originalDocument = (globalThis as { document?: unknown }).document;
+  (globalThis as { document?: unknown }).document = {
+    getElementById: () => null,
+    querySelectorAll: () => [],
+    activeElement: null,
+  };
+  try {
+    const labelsEl = {
+      style: { setProperty() {} },
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 1200, height: 800 }),
+    } as unknown as HTMLElement;
+    const labels = createLabelController({ labelsEl, tlBar: null });
+    const state = {
+      labelMode: 'minimal',
+      hovered: null,
+      world: { compounds: [], metas: [], freeNodes: [] },
+    } as unknown as Parameters<typeof labels.sync>[0];
+    const cam = { x: 0, y: 0, scale: 1, targetX: 0, targetY: 0, targetScale: 1, userMoved: false, w: 1200, h: 800, dpr: 1 };
+    let reconciled = 0;
+    const placed = labels.sync(state, cam, {
+      focusOn() {},
+      openInspect() {},
+      reconcileHover() { reconciled++; },
+    });
+    assert.deepEqual(placed, []);
+    assert.equal(reconciled, 1);
+  } finally {
+    if (originalDocument === undefined) delete (globalThis as { document?: unknown }).document;
+    else (globalThis as { document?: unknown }).document = originalDocument;
+  }
 });
 
 test('EmbeddedTransport forwards verified zeroshot-world:visibility messages and ignores foreign ones', () => {
