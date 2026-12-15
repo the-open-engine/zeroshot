@@ -180,17 +180,23 @@ function drawDetailPaths(tctx: CanvasRenderingContext2D, dScale: number, paths: 
   tctx.restore();
 }
 
-const detailBlocks = new Map<string, DetailPaths>();
+const detailBlocksByCoast = new WeakMap<WorldCoast, Map<string, DetailPaths>>();
+const landDetailBlocks = new Map<string, DetailPaths>();
 
 function detailsFor(coast: WorldCoast | null | undefined, x: number, y: number, grass: boolean) {
-  const slice = coast ? sliceCoastForBounds(coast, { minWx: x, maxWx: x + 16, minWy: y, maxWy: y + 16 }) : 'land';
-  const key = JSON.stringify([x, y, grass, slice]);
-  let paths = detailBlocks.get(key);
+  let cache = coast ? detailBlocksByCoast.get(coast) : landDetailBlocks;
+  if (!cache && coast) {
+    cache = new Map<string, DetailPaths>();
+    detailBlocksByCoast.set(coast, cache);
+  }
+  const key = `${x},${y},${grass ? 1 : 0}`;
+  let paths = cache!.get(key);
   if (paths) return paths;
+  const slice = coast ? sliceCoastForBounds(coast, { minWx: x, maxWx: x + 16, minWy: y, maxWy: y + 16 }) : 'land';
   paths = { dark: new Path2D(), lit: new Path2D(), flowers: new Path2D(), ripples: new Path2D() };
   for (let j = y; j < y + 16; j++) for (let i = x; i < x + 16; i++) sampleDetailCell(i, j, slice, grass, paths);
-  if (detailBlocks.size >= 512) detailBlocks.delete(detailBlocks.keys().next().value!);
-  detailBlocks.set(key, paths);
+  if (cache!.size >= 512) cache!.delete(cache!.keys().next().value!);
+  cache!.set(key, paths);
   return paths;
 }
 
@@ -221,14 +227,23 @@ export function coastContentKey(coast?: WorldCoast | null) {
   return key;
 }
 
-export function drawNativeTerrain(ctx: CanvasRenderingContext2D, cam: ScreenCamera, coast: WorldCoast | null | undefined, view: ViewportLayer) {
-  view(ctx, cam, coastContentKey(coast), draw => {
+export function drawNativeTerrain(
+  ctx: CanvasRenderingContext2D,
+  cam: ScreenCamera,
+  coast: WorldCoast | null | undefined,
+  view: ViewportLayer,
+  interactive = false,
+) {
+  const settled = view(ctx, cam, coastContentKey(coast), draw => {
     const grid = coast && coastField(coast, cam);
     if (grid) draw({ kind: 'geography', grid });
     else draw({ kind: coast ? 'sea' : 'land' });
-  });
-  finishTerrainTile(ctx, cam, Math.round(cam.w * cam.dpr), Math.round(cam.h * cam.dpr), 0.09);
-  drawViewportDetails(ctx, cam, coast);
+  }, interactive);
+  if (!interactive) {
+    finishTerrainTile(ctx, cam, Math.round(cam.w * cam.dpr), Math.round(cam.h * cam.dpr), 0.09);
+    drawViewportDetails(ctx, cam, coast);
+  }
+  return settled;
 }
 
 const coastKeys = new WeakMap<WorldCoast, Map<string, string>>();

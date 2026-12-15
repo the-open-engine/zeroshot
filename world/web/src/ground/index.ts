@@ -18,8 +18,8 @@ export interface Ground {
   readonly choice: GroundChoice;
   /** Shades tiles for skins that paint World terrain into the tile cache. */
   readonly tileShader: TileShader;
-  drawTerrain(env: RenderEnv, cache: TerrainCache, coast?: WorldCoast | null): void;
-  drawTowns(env: RenderEnv, world: World, clearings: SettlementClearing[]): void;
+  drawTerrain(env: RenderEnv, cache: TerrainCache, coast?: WorldCoast | null, interactive?: boolean): boolean;
+  drawTowns(env: RenderEnv, world: World, clearings: SettlementClearing[], interactive?: boolean): boolean;
   /** True once the GPU has taken one of its surfaces back. The next frame then chooses again. */
   lost(): boolean;
   release(): void;
@@ -32,11 +32,15 @@ function tiledGround(choice: GroundChoice, shared: GlRenderer | null): Ground {
   return {
     choice,
     tileShader: shader,
-    drawTerrain: (env, cache, coast) => drawTerrainTiles(env.ctx, env.cam, cache,
-      (ctx, cam, w, h) => paintAoeTerrain(ctx, cam, w, h, { coast, shader }),
-      { material: tile => terrainMaterialKey(tile, coast) }),
+    drawTerrain: (env, cache, coast) => {
+      drawTerrainTiles(env.ctx, env.cam, cache,
+        (ctx, cam, w, h) => paintAoeTerrain(ctx, cam, w, h, { coast, shader }),
+        { material: tile => terrainMaterialKey(tile, coast) });
+      return true;
+    },
     drawTowns: (env, world, clearings) => {
       for (const comp of world.compounds) drawAoeClearing(env.ctx, comp, clearings, env.cam, shader);
+      return true;
     },
     lost: () => isLost(shared),
     release: () => releaseRenderer(shared),
@@ -48,8 +52,8 @@ function viewportGround(choice: GroundChoice, shared: GlRenderer, terrain: GlRen
   return {
     choice,
     tileShader: { kind: 'webgl', renderer: shared },
-    drawTerrain: (env, _cache, coast) => drawNativeTerrain(env.ctx, env.cam, coast, terrainView),
-    drawTowns: (env, world, clearings) => drawNativeTowns(env.ctx, env.cam, world, clearings, townView),
+    drawTerrain: (env, _cache, coast, interactive) => drawNativeTerrain(env.ctx, env.cam, coast, terrainView, interactive),
+    drawTowns: (env, world, clearings, interactive) => drawNativeTowns(env.ctx, env.cam, world, clearings, townView, interactive),
     lost: () => isLost(shared, terrain, towns),
     release: () => [shared, terrain, towns].forEach(releaseRenderer),
   };

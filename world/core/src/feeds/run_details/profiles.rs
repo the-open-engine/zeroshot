@@ -333,6 +333,7 @@ fn flow<'a>(node: &'a Value, edges: &mut Edges<'a>) -> Option<Flow<'a>> {
         Some("seq") => sequence(node, edges),
         Some("par" | "choice") => branches(node, edges),
         Some("loop" | "map") => repeated(node, edges),
+        Some("profile") => flow(&node["body"], edges),
         Some("fail" | "succeed") => Some(Flow::default()),
         _ => None,
     }

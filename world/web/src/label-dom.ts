@@ -89,9 +89,17 @@ export interface ExclusionBox {
 }
 
 const HUD_ISLAND_IDS = ['bar-left', 'bar-right', 'depth-breadcrumb', 'timeline-bar', 'minimap-box'];
+const hudBoxCache = new WeakMap<HTMLElement, { at: number; w: number; h: number; boxes: ExclusionBox[] }>();
 
 /** Measure visible fixed HUD islands relative to the label overlay so map pills never clip behind them. */
 export function hudExclusionBoxes(labelsEl: HTMLElement): ExclusionBox[] {
+  const now = typeof performance !== 'undefined' ? performance.now() : 0;
+  const vw = typeof window !== 'undefined' ? window.innerWidth : 0;
+  const vh = typeof window !== 'undefined' ? window.innerHeight : 0;
+  const cached = hudBoxCache.get(labelsEl);
+  if (cached && now - cached.at < 200 && cached.w === vw && cached.h === vh) {
+    return cached.boxes;
+  }
   const host = labelsEl.getBoundingClientRect();
   const out: ExclusionBox[] = [];
   for (const id of HUD_ISLAND_IDS) {
@@ -101,6 +109,7 @@ export function hudExclusionBoxes(labelsEl: HTMLElement): ExclusionBox[] {
     if (r.width <= 1 || r.height <= 1) continue;
     out.push({ x: r.left - host.left + r.width * 0.5, y: r.top - host.top + r.height * 0.5, w: r.width + 14, h: r.height + 10 });
   }
+  hudBoxCache.set(labelsEl, { at: now, w: vw, h: vh, boxes: out });
   return out;
 }
 

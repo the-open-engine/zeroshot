@@ -1,9 +1,12 @@
 //! Authenticated read-only client for hosted Platform factories and their executions.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use futures_util::future::join_all;
-use openengine_cluster_protocol::{RunProfile, RunProfileName, RunProfileScope, RunProfileSelector};
+use openengine_cluster_protocol::{
+    GraphNode, RunProfile, RunProfileName, RunProfileScope, RunProfileSelector,
+};
+use openengine_cluster_server::graph_verifier::graph_node_children;
 use reqwest::header::{ACCEPT, CACHE_CONTROL};
 use serde::Deserialize;
 use serde_json::Value;
@@ -16,6 +19,7 @@ use crate::native_v2_target::{TargetAccess, TargetAuthorityError, TargetRecord};
 const MAX_FACTORIES_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 const MAX_EXECUTIONS_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_PROFILE_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+const MAX_PROFILE_IMPORT_DEPTH: usize = 8;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -95,6 +99,7 @@ pub struct HostedFactoriesSnapshot {
     pub factories: Vec<HostedFactoryRecord>,
     pub profiles: BTreeMap<(String, String), RunProfile>,
     pub executions: BTreeMap<String, Vec<HostedFactoryExecution>>,
+    pub errors: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -112,6 +117,11 @@ struct FactoryListEntry {
 struct ExecutionListEnvelope {
     #[serde(default)]
     executions: Vec<HostedFactoryExecution>,
+}
+
+struct HostedEndpoint<'a> {
+    origin: &'a reqwest::Url,
+    access: &'a AccessToken,
 }
 
 fn scope_key(scope: RunProfileScope) -> &'static str {
@@ -138,17 +148,28 @@ fn workspace_url(
     Ok(url)
 }
 
+fn collect_imported_profile_names(node: &GraphNode, names: &mut BTreeSet<String>) {
+    if let GraphNode::Profile(imported) = node {
+        names.insert(imported.profile.as_str().to_owned());
+    }
+    for child in graph_node_children(node) {
+        collect_imported_profile_names(child, names);
+    }
+}
+
 impl TargetHttpControlAuthority {
     async fn fetch_scope_factories(
         &self,
-        origin: &reqwest::Url,
-        access: &AccessToken,
+        endpoint: &HostedEndpoint<'_>,
         scope: &'static str,
     ) -> Result<Vec<HostedFactoryRecord>, TargetAuthorityError> {
-        let url = workspace_url(origin, &["native-v2", "workspaces", scope, "factories"])?;
+        let url = workspace_url(
+            endpoint.origin,
+            &["native-v2", "workspaces", scope, "factories"],
+        )?;
         let envelope: FactoryListEnvelope = self
             .hosted_get_json(
-                (url, access),
+                (url, endpoint.access),
                 "hosted factory list",
                 MAX_FACTORIES_RESPONSE_BYTES,
             )
@@ -162,52 +183,44 @@ impl TargetHttpControlAuthority {
 
     async fn fetch_factory_executions(
         &self,
-        origin: &reqwest::Url,
-        access: &AccessToken,
-        scope: &str,
-        factory_id: &str,
-    ) -> Vec<HostedFactoryExecution> {
-        let Ok(url) = workspace_url(
-            origin,
+        endpoint: &HostedEndpoint<'_>,
+        factory: &HostedFactoryRecord,
+    ) -> Result<Vec<HostedFactoryExecution>, TargetAuthorityError> {
+        let url = workspace_url(
+            endpoint.origin,
             &[
                 "native-v2",
                 "workspaces",
-                scope,
+                &factory.scope,
                 "factories",
-                factory_id,
+                &factory.id,
                 "executions",
             ],
-        ) else {
-            return Vec::new();
-        };
-        let Ok(envelope) = self
-            .hosted_get_json::<ExecutionListEnvelope>(
-                (url, access),
+        )?;
+        let envelope: ExecutionListEnvelope = self
+            .hosted_get_json(
+                (url, endpoint.access),
                 "hosted factory executions",
                 MAX_EXECUTIONS_RESPONSE_BYTES,
             )
-            .await
-        else {
-            return Vec::new();
-        };
-        envelope.executions
+            .await?;
+        Ok(envelope.executions)
     }
 
     async fn fetch_profile(
         &self,
         show_url: &reqwest::Url,
         access: &AccessToken,
-        scope: RunProfileScope,
-        name: &str,
-    ) -> Option<RunProfile> {
-        let profile_name = RunProfileName::new(name.to_owned()).ok()?;
+        profile_ref: &HostedFactoryProfileRef,
+    ) -> Result<RunProfile, TargetAuthorityError> {
+        let profile_name = RunProfileName::new(profile_ref.name.clone())
+            .map_err(|_| TargetAuthorityError::new("factory references an invalid profile name"))?;
         let selector = RunProfileSelector {
-            scope,
+            scope: profile_ref.scope,
             name: profile_name,
         };
         let request = self
-            .authorized(self.client.post(show_url.clone()), access)
-            .ok()?
+            .authorized(self.client.post(show_url.clone()), access)?
             .header(ACCEPT, "application/json")
             .header(CACHE_CONTROL, "no-store")
             .json(&selector);
@@ -217,10 +230,34 @@ impl TargetHttpControlAuthority {
             Some(MAX_PROFILE_RESPONSE_BYTES),
         )
         .await
-        .ok()
     }
 
-    /// Fetch org + user hosted Platform factories, their referenced profiles, and recent executions.
+    async fn fetch_profile_batch(
+        &self,
+        show_url: Option<&reqwest::Url>,
+        access: &AccessToken,
+        requested: BTreeMap<(String, String), RunProfileScope>,
+    ) -> BTreeMap<(String, String), Result<RunProfile, TargetAuthorityError>> {
+        let futs = requested.into_iter().map(|((scope_str, name), scope)| {
+            let profile_ref = HostedFactoryProfileRef {
+                scope,
+                name: name.clone(),
+            };
+            async move {
+                let result = match show_url {
+                    Some(url) => self.fetch_profile(url, access, &profile_ref).await,
+                    None => Err(TargetAuthorityError::new(
+                        "target does not advertise run profile inspection",
+                    )),
+                };
+                ((scope_str, name), result)
+            }
+        });
+        join_all(futs).await.into_iter().collect()
+    }
+
+    /// Fetch org + user hosted Platform factories, their referenced profiles (including nested
+    /// saved-profile imports), and recent executions.
     pub async fn hosted_factories_snapshot(
         &self,
         target: &TargetRecord,
@@ -235,10 +272,14 @@ impl TargetHttpControlAuthority {
         let access = self
             .access_token(target, &auth, &controller.audience)
             .await?;
+        let endpoint = HostedEndpoint {
+            origin: &origin,
+            access: &access,
+        };
 
         let (org_result, user_result) = tokio::join!(
-            self.fetch_scope_factories(&origin, &access, "org"),
-            self.fetch_scope_factories(&origin, &access, "user"),
+            self.fetch_scope_factories(&endpoint, "org"),
+            self.fetch_scope_factories(&endpoint, "user"),
         );
 
         let mut factories = Vec::new();
@@ -256,7 +297,7 @@ impl TargetHttpControlAuthority {
             return Err(error);
         }
 
-        let unique_profiles: BTreeMap<(String, String), RunProfileScope> = factories
+        let initial_profiles: BTreeMap<(String, String), RunProfileScope> = factories
             .iter()
             .map(|factory| {
                 let scope = factory.configuration.profile.scope;
@@ -271,45 +312,100 @@ impl TargetHttpControlAuthority {
             .collect();
 
         let show_url = controller.run_profiles.as_ref().map(|routes| &routes.show);
-        let profile_futs = unique_profiles
-            .into_iter()
-            .map(|((scope_str, name), scope)| {
-                let access = &access;
-                async move {
-                    let loaded = match show_url {
-                        Some(url) => self.fetch_profile(url, access, scope, &name).await,
-                        None => None,
-                    };
-                    ((scope_str, name), loaded)
-                }
-            });
-
         let exec_futs = factories.iter().map(|factory| {
-            let id = factory.id.clone();
-            let scope = factory.scope.clone();
-            let origin = &origin;
-            let access = &access;
+            let endpoint = &endpoint;
             async move {
-                let items = self
-                    .fetch_factory_executions(origin, access, &scope, &id)
-                    .await;
-                (id, items)
+                (
+                    factory.id.clone(),
+                    self.fetch_factory_executions(endpoint, factory).await,
+                )
             }
         });
 
-        let (profile_results, exec_results) =
-            tokio::join!(join_all(profile_futs), join_all(exec_futs));
+        let (initial_profile_results, exec_results) = tokio::join!(
+            self.fetch_profile_batch(show_url, &access, initial_profiles),
+            join_all(exec_futs),
+        );
 
-        let profiles = profile_results
-            .into_iter()
-            .filter_map(|(key, profile)| Some((key, profile?)))
-            .collect();
-        let executions = exec_results.into_iter().collect();
+        let mut profiles: BTreeMap<(String, String), RunProfile> = BTreeMap::new();
+        let mut profile_errors: BTreeMap<(String, String), String> = BTreeMap::new();
+        let mut frontier: Vec<(RunProfileScope, RunProfile)> = Vec::new();
+        for (key, result) in initial_profile_results {
+            match result {
+                Ok(profile) => {
+                    frontier.push((profile.scope, profile.clone()));
+                    profiles.insert(key, profile);
+                }
+                Err(error) => {
+                    profile_errors.insert(key, error.to_string());
+                }
+            }
+        }
+
+        for _ in 0..MAX_PROFILE_IMPORT_DEPTH {
+            let mut next_requested: BTreeMap<(String, String), RunProfileScope> = BTreeMap::new();
+            for (scope, profile) in frontier.drain(..) {
+                let mut imports = BTreeSet::new();
+                collect_imported_profile_names(&profile.graph.root, &mut imports);
+                for name in imports {
+                    let key = (scope_key(scope).to_owned(), name);
+                    if !profiles.contains_key(&key) && !profile_errors.contains_key(&key) {
+                        next_requested.insert(key, scope);
+                    }
+                }
+            }
+            if next_requested.is_empty() {
+                break;
+            }
+            let batch = self
+                .fetch_profile_batch(show_url, &access, next_requested)
+                .await;
+            for (key, result) in batch {
+                match result {
+                    Ok(profile) => {
+                        frontier.push((profile.scope, profile.clone()));
+                        profiles.insert(key, profile);
+                    }
+                    Err(error) => {
+                        profile_errors.insert(key, error.to_string());
+                    }
+                }
+            }
+        }
+
+        let mut executions = BTreeMap::new();
+        let mut errors: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for (factory_id, result) in exec_results {
+            match result {
+                Ok(items) => {
+                    executions.insert(factory_id, items);
+                }
+                Err(error) => {
+                    errors
+                        .entry(factory_id)
+                        .or_default()
+                        .push(format!("executions unavailable: {error}"));
+                }
+            }
+        }
+        for factory in &factories {
+            let key = (
+                scope_key(factory.configuration.profile.scope).to_owned(),
+                factory.configuration.profile.name.clone(),
+            );
+            if let Some(error) = profile_errors.get(&key) {
+                errors
+                    .entry(factory.id.clone())
+                    .or_default()
+                    .push(format!("profile '{}' unavailable: {error}", key.1));
+            }
+        }
 
         Ok(HostedFactoriesSnapshot {
             factories,
             profiles,
             executions,
+            errors,
         })
     }
 }

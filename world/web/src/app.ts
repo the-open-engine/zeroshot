@@ -11,7 +11,7 @@ import { HudStore } from './hud/hud-store';
 import { mountWorldHud } from './hud/WorldHud';
 import { createLabelController } from './labels.js';
 import { buildWorld, createWorldReplay } from './layout/world.js';
-import { renderScene } from './render-frame';
+import { INTERACTIVE_GROUND_WINDOW_MS, renderScene } from './render-frame';
 import { buildSkinIsoKit } from './skin-geometry';
 import { createSnapshotController } from './snapshot-controller';
 import { browserStorage, createPrefStore, createStore } from './store.js';
@@ -95,7 +95,14 @@ function createRenderLoop(app: WorldApp) {
     });
     app.viewport.paintMinimap();
     if (state.tlRecording) app.recorder.compositeFrame();
-    scheduleNext(animatingCam || depthChanged || (!groundReady && !state.tlScrubbing));
+    const interactiveWait = (state.lastMapInputMs || 0) > 0
+      ? INTERACTIVE_GROUND_WINDOW_MS + 5 - (nowMs - (state.lastMapInputMs || 0))
+      : 0;
+    if (!animatingCam && !depthChanged && !groundReady && interactiveWait > 0) {
+      frames.wake(Math.max(16, interactiveWait));
+    } else {
+      scheduleNext(animatingCam || depthChanged || (!groundReady && !state.tlScrubbing));
+    }
   }
 
   function scheduleNext(settling: boolean) {

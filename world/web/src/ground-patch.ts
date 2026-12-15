@@ -8,6 +8,7 @@ import type { SettlementClearing } from './settlement-clearing.js';
 import type { Compound, TerrainCache, World } from './world-types.js';
 import type { ScreenCamera } from './skin-types.js';
 import { createTerrainCache, drawTerrainTiles } from './terrain-tiles.js';
+import { cameraViewRect } from './view-cull.js';
 
 interface Material { id: string; look: PatchLook; grid: ReturnType<typeof outlineGrid>; clearing: SettlementClearing; near: SettlementClearing[] }
 const materials: Material[] = [];
@@ -112,16 +113,26 @@ export function nativeTownLayer(world: World, clearings: SettlementClearing[]) {
   return layer;
 }
 
-export function drawNativeTowns(ctx: CanvasRenderingContext2D, cam: ScreenCamera, world: World, clearings: SettlementClearing[], view: ViewportLayer) {
+export function drawNativeTowns(
+  ctx: CanvasRenderingContext2D,
+  cam: ScreenCamera,
+  world: World,
+  clearings: SettlementClearing[],
+  view: ViewportLayer,
+  interactive = false,
+) {
   const { content, towns } = nativeTownLayer(world, clearings);
-  view(ctx, cam, content, draw => {
+  if (!towns.length) return true;
+  const rect = cameraViewRect(cam);
+  if (!towns.some(({ bounds: b }) => b.x1 >= rect.x0 && b.x0 <= rect.x1 && b.y1 >= rect.y0 && b.y0 <= rect.y1)) return true;
+  return view(ctx, cam, content, draw => {
     for (const { material, bounds } of towns) {
       draw({
         kind: 'town', grid: material.grid, maturity: material.look.maturity + (material.look.kind === 'factory' ? 0.12 : 0),
         ruin: material.look.ruin
       }, bounds);
     }
-  });
+  }, interactive);
 }
 
 export function drawAoeClearing(ctx: CanvasRenderingContext2D, comp: Compound, allClearings: SettlementClearing[] = [], cam?: ScreenCamera, shader: TileShader = CPU_SHADER) {

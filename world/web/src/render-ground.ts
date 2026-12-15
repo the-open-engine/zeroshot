@@ -22,8 +22,8 @@ export { drawPlazaCracks };
 /** PNG snapshots set `capture`, and a video owns the camera while it records. Both render each frame once. */
 const groundFor = (env: RenderEnv) => currentGround(env.capture || env.state.cam.poseOwnedByExport ? 'capture' : 'screen');
 
-export function drawWorldTerrain(env: RenderEnv, cache: TerrainCache, coast?: WorldCoast | null) {
-  groundFor(env).drawTerrain(env, cache, coast);
+export function drawWorldTerrain(env: RenderEnv, cache: TerrainCache, coast?: WorldCoast | null, interactive = false) {
+  return groundFor(env).drawTerrain(env, cache, coast, interactive);
 }
 
 export function drawAoeTerrainPass(cache: TerrainPass, cam: ScreenCamera, coast?: WorldCoast | null) {
@@ -64,16 +64,16 @@ function drawCompoundRoadFills(ctx: CanvasRenderingContext2D, comp: Compound) {
   }
 }
 
-function drawTownGround(env: RenderEnv, world: World) {
+function drawTownGround(env: RenderEnv, world: World, interactive = false) {
   const clearings = world.compounds.map(c => c.clearing).filter((c): c is NonNullable<Compound['clearing']> => Boolean(c));
-  groundFor(env).drawTowns(env, world, clearings);
+  return groundFor(env).drawTowns(env, world, clearings, interactive);
 }
 
-export function drawGroundLayers(env: RenderEnv, world: World | null = env.state.world) {
+export function drawGroundLayers(env: RenderEnv, world: World | null = env.state.world, interactive = false) {
   const { ctx, state } = env;
-  if (!world) return;
+  if (!world) return true;
   const focus = activeRelationFocus(state);
-  drawTownGround(env, world);
+  const settled = drawTownGround(env, world, interactive);
   // Pass 1: paint verges and earth borders first so every T-junction fuses seamlessly.
   for (const comp of world.compounds) if (comp.snap.founded) drawCompoundRoadEdges(ctx, comp);
   for (const n of world.freeNodes) n.districts.forEach(d => drawAoeOrganicRoadEdge(ctx, d.road, 0, 0));
@@ -85,4 +85,5 @@ export function drawGroundLayers(env: RenderEnv, world: World | null = env.state
   const branchesFirst = [...world.repoRoads.filter(r => r.joins), ...world.repoRoads.filter(r => !r.joins)];
   forEachGroundRoad(branchesFirst, focus, (road, style) => drawAoeRegionalRoad(ctx, road, style.highlight, style.dimmed, true));
   for (const comp of world.compounds) drawCompoundPads(ctx, comp);
+  return settled;
 }

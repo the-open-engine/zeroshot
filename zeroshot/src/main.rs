@@ -77,7 +77,7 @@ fn dispatch(
             port,
             factory_feeds,
             target,
-        } => Box::pin(serve_world(
+        } => Box::pin(serve_world(WorldCommandOptions {
             path,
             all,
             include_agents,
@@ -85,7 +85,7 @@ fn dispatch(
             port,
             factory_feeds,
             target,
-        )),
+        })),
         NativeV2CliCommand::Ui { listen, target } => Box::pin(serve_ui(listen, target)),
         NativeV2CliCommand::TargetServe(config) => Box::pin(async move {
             serve_direct_target(config)
@@ -284,7 +284,7 @@ fn process_error_diagnostic(error: &ProcessError) -> NativeV2CliDiagnostic {
     }
 }
 
-async fn serve_world(
+struct WorldCommandOptions {
     path: Option<PathBuf>,
     all: bool,
     include_agents: bool,
@@ -292,15 +292,17 @@ async fn serve_world(
     port: Option<u16>,
     factory_feeds: Vec<String>,
     target: Option<String>,
-) -> Result<(), ProcessError> {
+}
+
+async fn serve_world(options: WorldCommandOptions) -> Result<(), ProcessError> {
     #[cfg(feature = "world")]
     {
         use std::sync::Arc;
         use zeroshot_world_cli::zeroshot_world_core::feeds::FactoryFeedSet;
 
-        let mut feeds = FactoryFeedSet::from_cli(&factory_feeds)
+        let mut feeds = FactoryFeedSet::from_cli(&options.factory_feeds)
             .map_err(|error| NativeV2CliError::Local(error.to_string()))?;
-        if let Some(target_name) = target {
+        if let Some(target_name) = options.target {
             let registry = FileTargetRegistry::new(default_target_registry_path()?);
             let record: TargetRecord = registry.get(&target_name)?;
             let authority = TargetHttpControlAuthority::production()
@@ -313,22 +315,21 @@ async fn serve_world(
             );
             feeds.push(Arc::new(hosted_feed));
         }
-        zeroshot_world_cli::replay_with_feeds(path, all, include_agents, no_open, port, feeds)
-            .await
-            .map_err(|error| NativeV2CliError::Local(error.to_string()))?;
+        zeroshot_world_cli::replay_with_feeds(
+            options.path,
+            options.all,
+            options.include_agents,
+            options.no_open,
+            options.port,
+            feeds,
+        )
+        .await
+        .map_err(|error| NativeV2CliError::Local(error.to_string()))?;
         Ok(())
     }
     #[cfg(not(feature = "world"))]
     {
-        let _ = (
-            path,
-            all,
-            include_agents,
-            no_open,
-            port,
-            factory_feeds,
-            target,
-        );
+        let _ = options;
         Err(NativeV2CliError::Local(
             concat!(
                 "This build omits World. Use a native release or build with ",

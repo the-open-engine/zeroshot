@@ -197,32 +197,74 @@ function renderLayer(r: GlRenderer, cam: ScreenCamera, size: { width: number; he
   paintViewport(r, shaded, transparent, paint);
 }
 
-export type ViewportLayer = (ctx: CanvasRenderingContext2D, cam: ScreenCamera, content: string, paint: PaintLayer) => void;
+export type ViewportLayer = (
+  ctx: CanvasRenderingContext2D,
+  cam: ScreenCamera,
+  content: string,
+  paint: PaintLayer,
+  interactive?: boolean,
+) => boolean;
+
+interface CachedViewport {
+  x: number;
+  y: number;
+  scale: number;
+  dpr: number;
+  width: number;
+  height: number;
+  full: boolean;
+}
 
 /**
  * Shade at the display density and transfer the completed layer only when its camera or content changes.
- * `content` names what the layer shows, not the object it came from: every snapshot rebuilds the world,
- * and shading a full viewport again costs about a second per frame where WebGL runs on the CPU.
+ * During active zoom/pan (`interactive`), reproject the cached bitmap directly on the 2D canvas (or shade
+ * at half density when panning past its bounds) and return `false` so the caller schedules one crisp settle pass.
  */
 export function nativeViewport(view: GlRenderer, transparent: boolean): ViewportLayer {
   let lastPose = '';
   let lastContent: string | undefined;
+  let cached: CachedViewport | undefined;
   let bitmap: ImageBitmap | undefined;
-  return (ctx, cam, content, paint) => {
+  return (ctx, cam, content, paint, interactive = false) => {
     const width = Math.round(cam.w * cam.dpr), height = Math.round(cam.h * cam.dpr);
     const pose = [cam.x, cam.y, cam.scale, cam.dpr, width, height].join(',');
-    if (pose !== lastPose || content !== lastContent) {
-      renderLayer(view, cam, { width, height }, transparent, paint);
+    const source = bitmap ?? view.canvas;
+
+    if (interactive && cached && content === lastContent && (bitmap || view.canvas.width > 1)) {
+      const ratio = (cam.scale * cam.dpr) / (cached.scale * cached.dpr);
+      const dx = cam.x * cam.dpr - cached.x * cached.dpr * ratio;
+      const dy = cam.y * cam.dpr - cached.y * cached.dpr * ratio;
+      const dw = cached.width * ratio;
+      const dh = cached.height * ratio;
+      const covers = dx <= 1 && dy <= 1 && dx + dw >= width - 1 && dy + dh >= height - 1;
+      if (covers && ratio >= 0.45 && ratio <= 2.2) {
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.drawImage(source, dx, dy, dw, dh);
+        const scale = cam.scale * cam.dpr;
+        ctx.setTransform(scale, 0, 0, scale, cam.x * cam.dpr, cam.y * cam.dpr);
+        return false;
+      }
+    }
+
+    const needFull = !interactive;
+    if (pose !== lastPose || content !== lastContent || (needFull && !cached?.full)) {
+      const factor = interactive ? 0.5 : 1;
+      const rw = Math.max(1, Math.round(width * factor));
+      const rh = Math.max(1, Math.round(height * factor));
+      const renderCam = factor === 1 ? cam : { ...cam, dpr: cam.dpr * factor };
+      renderLayer(view, renderCam, { width: rw, height: rh }, transparent, paint);
       if ('transferToImageBitmap' in view.canvas) {
         bitmap?.close();
         bitmap = view.canvas.transferToImageBitmap();
       }
       lastPose = pose;
       lastContent = content;
+      cached = { x: cam.x, y: cam.y, scale: cam.scale, dpr: cam.dpr, width, height, full: needFull };
     }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.drawImage(bitmap ?? view.canvas, 0, 0, width, height);
     const scale = cam.scale * cam.dpr;
     ctx.setTransform(scale, 0, 0, scale, cam.x * cam.dpr, cam.y * cam.dpr);
+    return Boolean(cached?.full);
   };
 }
