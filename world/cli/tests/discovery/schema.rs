@@ -129,3 +129,253 @@ fn nested_extensions_survive_the_snapshot_contract() {
     );
     validate(&round);
 }
+
+#[test]
+fn public_json_export_strips_local_state_and_requires_json_flag() {
+    use super::*;
+    let f = Fixture::new();
+    let repo_a = f.recent("alpha", 0);
+    let repo_b = repo(&f.root, "beta");
+
+    // Add two tagged commits and a cross-repo reference so normal --json populates diff,
+    // connections, recentCommits, releaseReplay, and relation files.
+    fs::create_dir_all(repo_a.join("src")).unwrap();
+    fs::write(repo_a.join("src/init.txt"), "initial alpha\n").unwrap();
+    for args in [
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/example/alpha.git",
+        ][..],
+        &["add", "src/init.txt"][..],
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-m",
+            "Initial alpha",
+        ][..],
+        &["tag", "v0.1.0"][..],
+    ] {
+        assert!(
+            host::run_subprocess_env(
+                &std::iter::once("git".to_owned())
+                    .chain(args.iter().map(|s| (*s).to_owned()))
+                    .collect::<Vec<_>>(),
+                Some(&repo_a),
+                None,
+                10,
+                None,
+            )
+            .ok()
+        );
+    }
+    fs::write(
+        repo_a.join("src/link.txt"),
+        "depends on beta\nhttps://github.com/example/beta\n",
+    )
+    .unwrap();
+    for args in [
+        &["add", "src/link.txt"][..],
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-m",
+            "Reference beta",
+        ][..],
+        &["tag", "v0.2.0"][..],
+    ] {
+        assert!(
+            host::run_subprocess_env(
+                &std::iter::once("git".to_owned())
+                    .chain(args.iter().map(|s| (*s).to_owned()))
+                    .collect::<Vec<_>>(),
+                Some(&repo_a),
+                None,
+                10,
+                None,
+            )
+            .ok()
+        );
+    }
+    fs::create_dir_all(repo_b.join("src")).unwrap();
+    fs::write(repo_b.join("src/lib.rs"), "pub fn answer() -> u32 { 42 }\n").unwrap();
+    for args in [
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/example/beta.git",
+        ][..],
+        &["add", "src/lib.rs"][..],
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-m",
+            "Initial beta",
+        ][..],
+    ] {
+        assert!(
+            host::run_subprocess_env(
+                &std::iter::once("git".to_owned())
+                    .chain(args.iter().map(|s| (*s).to_owned()))
+                    .collect::<Vec<_>>(),
+                Some(&repo_b),
+                None,
+                10,
+                None,
+            )
+            .ok()
+        );
+    }
+    fs::write(repo_a.join("src/dirty.txt"), "uncommitted local edit\n").unwrap();
+
+    let git_rev = |dir: &std::path::Path, rev: &str| {
+        let out = host::run_subprocess_env(
+            &["git".into(), "rev-parse".into(), rev.into()],
+            Some(dir),
+            None,
+            10,
+            None,
+        );
+        assert!(out.ok(), "git rev-parse {rev} failed: {}", out.text());
+        out.out.trim().to_owned()
+    };
+    let head_a = git_rev(&repo_a, "HEAD");
+    let prev_a = git_rev(&repo_a, "HEAD~1");
+    let head_b = git_rev(&repo_b, "HEAD");
+    assert_eq!(head_a.len(), 40);
+    assert_eq!(prev_a.len(), 40);
+    assert_eq!(head_b.len(), 40);
+
+    // --public without --json must fail cleanly.
+    let rejected = host::run_subprocess_env(
+        &[
+            env!("CARGO_BIN_EXE_zeroshot-world").into(),
+            "--public".into(),
+            repo_a.to_str().unwrap().into(),
+        ],
+        Some(&f.cwd),
+        Some(&f.env),
+        30,
+        None,
+    );
+    assert!(!rejected.ok(), "--public without --json must fail");
+    assert!(
+        rejected.err.contains("--json"),
+        "expected --json requirement error, got: {}",
+        rejected.err
+    );
+
+    // --json --public produces a valid, sanitized snapshot.
+    let result = host::run_subprocess_env(
+        &[
+            env!("CARGO_BIN_EXE_zeroshot-world").into(),
+            "--json".into(),
+            "--public".into(),
+            repo_a.to_str().unwrap().into(),
+            repo_b.to_str().unwrap().into(),
+        ],
+        Some(&f.cwd),
+        Some(&f.env),
+        30,
+        None,
+    );
+    assert!(result.ok(), "{}", result.text());
+    let data: Value = serde_json::from_str(&result.out).unwrap();
+    validate(&data);
+
+    assert!(
+        !result.out.contains(f.root.to_str().unwrap()),
+        "public JSON must not leak temp/local root paths"
+    );
+    for secret in [
+        head_a.as_str(),
+        &head_a[..7],
+        prev_a.as_str(),
+        &prev_a[..7],
+        head_b.as_str(),
+        &head_b[..7],
+        "Initial alpha",
+        "Reference beta",
+        "Initial beta",
+    ] {
+        assert!(
+            !result.out.contains(secret),
+            "public JSON must not leak commit hash or message {secret:?}"
+        );
+    }
+    assert_eq!(
+        data["host"],
+        json!({ "localActions": false, "village": false })
+    );
+    for key in [
+        "expeditions",
+        "expeditionTimeline",
+        "externalAgents",
+        "externalAgentTimeline",
+    ] {
+        assert_eq!(data[key], json!([]));
+    }
+    assert!(data.get("harnesses").is_none());
+    assert!(data.get("runDiscovery").is_none());
+    assert!(data.get("markerDiagnostics").is_none());
+
+    let factories = data["factories"].as_array().unwrap();
+    assert_eq!(factories.len(), 2);
+    for factory in factories {
+        assert_eq!(factory["targets"], json!([]));
+        assert!(factory.get("repoRoot").is_none());
+        assert!(factory.get("checkoutRoot").is_none());
+        assert!(factory.get("branch").is_none());
+        assert!(factory.get("worktree").is_none());
+        assert!(factory.get("diff").is_none());
+        assert!(factory.get("connections").is_none());
+        assert_eq!(
+            factory["settlement"]["head"],
+            json!("public"),
+            "settlement.head must be replaced with non-empty 'public' placeholder"
+        );
+        assert!(
+            factory["settlement"].get("releaseReplay").is_none(),
+            "settlement.releaseReplay must be stripped"
+        );
+        assert!(
+            factory["settlement"]["totalCommits"].as_i64().unwrap_or(0) >= 1,
+            "settlement history must be preserved"
+        );
+        let folders = factory["folders"]
+            .as_array()
+            .expect("folders must be preserved as an array");
+        assert!(!folders.is_empty(), "folders must be populated");
+        for folder in folders {
+            assert!(
+                folder.get("recentCommits").is_none(),
+                "folder.recentCommits must be stripped"
+            );
+        }
+    }
+
+    let relations = data["relations"].as_array().unwrap();
+    assert!(
+        !relations.is_empty(),
+        "cross-repo relation edge should be preserved"
+    );
+    for rel in relations {
+        if let Some(forward) = rel.get("forward") {
+            assert_eq!(forward["files"], json!([]));
+        }
+        if let Some(reverse) = rel.get("reverse") {
+            assert_eq!(reverse["files"], json!([]));
+        }
+    }
+}

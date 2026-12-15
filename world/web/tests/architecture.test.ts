@@ -7,7 +7,7 @@ import test from 'node:test';
 import ts from 'typescript';
 
 const pure = [
-  'snapshot-state', 'world-positions', 'world-audit', 'village-grouping',
+  'embed-options', 'snapshot-state', 'world-positions', 'world-audit', 'village-grouping',
   'capture-labels', 'snapshot-composite', 'repository-bindings', 'snapshot-contract', 'host-link', 'recent-work', 'agent-path', 'walk-track', 'agent-motion', 'crew-motion', 'drone-motion', 'village-agents', 'zeroshot-stages',
   'branch-status', 'branch-labels', 'layers/collisions/model', 'layers/pipeline/types', 'layers/pipeline/model', 'layers/pipeline/events', 'layers/pipeline/couriers', 'min-heap', 'village-tree', 'village-interior', 'village-model', 'constants', 'math', 'time', 'format', 'projection-index', 'projection', 'selectors', 'timeline-state',
   'archetypes', 'hit-testing', 'tooltip-content', 'tooltip-position', 'iso-primitives', 'iso-facades', 'ground-route', 'street-network', 'street-branches', 'regional-trunks', 'layout/roads', 'road-relations', 'town-placement', 'layout/compound', 'layout/static', 'layout/compound-build', 'layout/world', 'settlement-clearing', 'terrain-noise', 'world-coast', 'camera', 'canvas-gestures', 'export-plan', 'activity-model', 'director', 'film-dissolve', 'cameraman', 'clip-feedback', 'ward-zoom',

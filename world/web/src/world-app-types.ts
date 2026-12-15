@@ -8,6 +8,7 @@ import type { ReleaseView } from './factory-types.js';
 import type { CompoundVillageFrame, LayoutTree } from './village-types.js';
 import type { VillageLayoutId } from './village-layouts/index.js';
 import type { LightingMode } from './lighting/mood.js';
+import type { ChromeMode, ScrollZoomMode } from './embed-options.js';
 import type { World } from './world-scene-types';
 import type { LayoutCache } from './world-static-layout-types';
 import type { HitRegistry, PlacedLabel, Selection } from './world-selection-types';
@@ -62,6 +63,10 @@ interface DisplayState {
   villageLayout?: VillageLayoutId;
   lightingMode?: LightingMode;
   zenMode: boolean;
+  chromeMode?: ChromeMode;
+  scrollZoom?: ScrollZoomMode;
+  autoplay?: boolean;
+  hostPaused?: boolean;
   labelMode?: LabelMode;
   showAllLabels?: boolean;
   showTooltips?: boolean;

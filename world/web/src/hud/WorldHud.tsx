@@ -16,9 +16,10 @@ interface HudMountTargets {
 }
 
 function WorldHud({ store, targets }: { store: HudStore; targets: HudMountTargets }) {
+  const minimal = store.state.chromeMode === 'minimal';
   return (
     <HudContext.Provider value={store}>
-      {createPortal(<Topbar />, targets.barHost)}
+      {!minimal && createPortal(<Topbar />, targets.barHost)}
       {createPortal(
         <>
           <MapOverlays />
@@ -26,7 +27,7 @@ function WorldHud({ store, targets }: { store: HudStore; targets: HudMountTarget
         </>,
         targets.mapEl,
       )}
-      {createPortal(<ReferencePanel />, document.body)}
+      {!minimal && createPortal(<ReferencePanel />, document.body)}
     </HudContext.Provider>
   );
 }

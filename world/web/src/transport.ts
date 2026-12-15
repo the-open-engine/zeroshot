@@ -266,6 +266,15 @@ export class EmbeddedTransport implements WorldTransport {
           this.updateCapabilities(payload);
           handlers.onCapabilities?.(this.capabilities);
           break;
+        case 'zeroshot-world:visibility':
+          if (typeof payload.paused === 'boolean') handlers.onVisibility?.(payload.paused);
+          break;
+        case 'zeroshot-world:display': {
+          const skin = typeof payload.skin === 'string' ? payload.skin : undefined;
+          const lighting = payload.lighting === 'day' || payload.lighting === 'night' ? payload.lighting : undefined;
+          if (skin !== undefined || lighting !== undefined) handlers.onDisplay?.({ skin, lighting });
+          break;
+        }
       }
     };
     this.host.addEventListener('message', receive);

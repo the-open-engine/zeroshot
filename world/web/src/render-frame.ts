@@ -18,6 +18,7 @@ import { collectExternalTargets, drawWorktreeSoftOverlaps } from './render-agent
 import { pushLiveCrew, pushLiveDrones, pushLiveExternalAgents } from './render-live-actors';
 import { pipelineCouriersFor } from './layers/pipeline/couriers';
 import { drawMainHealthAtmosphere, drawPipelineCourier } from './layers/pipeline/render';
+import { terrainMaterialKey } from './aoe-terrain.js';
 import {
   drawAoeTerrainPass,
   drawGroundLayers,
@@ -365,7 +366,9 @@ export function renderScene(
   const macroAlpha = macroVisibility(env.cam.scale, frames.size > 0, hasOpenShell(frames));
   if (skin && skin.id !== 'world' && skin.hooks?.drawTerrain && buildIsoKit) {
     const g = buildIsoKit(env);
-    drawTerrainTiles(env.ctx, env.cam, terrainCache, skinTerrainPainter(env, skin.hooks.drawTerrain, buildIsoKit));
+    drawTerrainTiles(env.ctx, env.cam, terrainCache, skinTerrainPainter(env, skin.hooks.drawTerrain, buildIsoKit), {
+      material: tile => terrainMaterialKey(tile, world?.coast, false),
+    });
     env.hits.clear();
     drawMacroGround(env, macroAlpha, () => skin.hooks.drawGroundLayers(g, world, activeRelationFocus(env.state), t));
     const moving = renderActors(env, world, skin.hooks, g, { t, skinId: skin.id, shown, view, frames, macroAlpha });

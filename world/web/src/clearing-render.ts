@@ -295,12 +295,12 @@ export function drawStarcraftClearing(ctx: CanvasRenderingContext2D, comp: Compo
 
 function blueprintClearingStyle(comp: Compound) {
   const { isFactory, civ, t, ruined } = civicProfile(comp);
-  const rgb = ruined ? '132,162,190' : isFactory ? '255,196,74' : '86,204,255';
+  const rgb = ruined ? '148,180,210' : isFactory ? '255,204,92' : '116,214,255';
   return {
     civ, t,
-    fill: `rgba(${rgb},${(0.02 + t * 0.06).toFixed(3)})`,
-    border: `rgba(${rgb},${(0.20 + t * 0.30).toFixed(2)})`,
-    setback: `rgba(${rgb},${(0.14 + t * 0.18).toFixed(2)})`,
+    fill: `rgba(${rgb},${(0.06 + t * 0.09).toFixed(3)})`,
+    border: `rgba(${rgb},${(0.36 + t * 0.34).toFixed(2)})`,
+    setback: `rgba(${rgb},${(0.22 + t * 0.22).toFixed(2)})`,
   };
 }
 
@@ -311,7 +311,7 @@ export function drawBlueprintClearing(ctx: CanvasRenderingContext2D, comp: Compo
   const st = blueprintClearingStyle(comp);
   ctx.save();
   fillClearing(ctx, clearing, 1.0, st.fill);
-  if (st.civ >= 0.55) strokeClearing(ctx, clearing, 0.6, { color: st.setback, width: 1.2, dash: [8, 8] });
-  strokeClearing(ctx, clearing, 1.0, { color: st.border, width: 1.3 + st.t * 1.0, dash: [20, 8, 4, 8] });
+  if (st.civ >= 0.55) strokeClearing(ctx, clearing, 0.6, { color: st.setback, width: 1.4, dash: [8, 8] });
+  strokeClearing(ctx, clearing, 1.0, { color: st.border, width: 1.6 + st.t * 1.2, dash: [20, 8, 4, 8] });
   ctx.restore();
 }

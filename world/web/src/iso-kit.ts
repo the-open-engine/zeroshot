@@ -155,26 +155,58 @@ function strokeSeg(ctx: CanvasRenderingContext2D, a: number[], b: number[]) {
   ctx.stroke();
 }
 
-type WireBoxSpec = Omit<IsoBox, 'color'> & { stroke: string; fill?: string | null; lw?: number };
+type WireBoxSpec = Omit<IsoBox, 'color'> & {
+  stroke: string;
+  fill?: string | null;
+  topFill?: string | null;
+  leftFill?: string | null;
+  rightFill?: string | null;
+  solid?: boolean;
+  lw?: number;
+};
 
 function wireBoxImpl(ctx: CanvasRenderingContext2D, P: ProjectPoint, spec: WireBoxSpec) {
-  const {x, y, z = 0, rx, ry, h, stroke, fill = null, lw = 1.1} = spec;
+  const {
+    x, y, z = 0, rx, ry, h, stroke,
+    fill = null, topFill = null, leftFill = null, rightFill = null,
+    solid = false, lw = 1.1,
+  } = spec;
   primitiveShadow(ctx, spec, h);
   const b = [P(x - rx, y - ry, z), P(x + rx, y - ry, z), P(x + rx, y + ry, z), P(x - rx, y + ry, z)];
   const t = [P(x - rx, y - ry, z + h), P(x + rx, y - ry, z + h), P(x + rx, y + ry, z + h), P(x - rx, y + ry, z + h)];
-  if (fill) {
-    polyImpl(ctx, [t[3], t[2], b[2], b[3]], fill);
-    polyImpl(ctx, [t[2], t[1], b[1], b[2]], fill);
-    polyImpl(ctx, [t[0], t[1], t[2], t[3]], fill);
-  }
+  const lf = leftFill ?? fill;
+  const rf = rightFill ?? fill;
+  const tf = topFill ?? fill;
+  if (lf) polyImpl(ctx, [t[3], t[2], b[2], b[3]], lf);
+  if (rf) polyImpl(ctx, [t[2], t[1], b[1], b[2]], rf);
+  if (tf) polyImpl(ctx, [t[0], t[1], t[2], t[3]], tf);
   ctx.save();
   ctx.strokeStyle = stroke;
   ctx.lineWidth = lw;
-  for (let i = 0; i < 4; i++) {
-    const nxt = (i + 1) % 4;
-    strokeSeg(ctx, b[i], b[nxt]);
-    strokeSeg(ctx, t[i], t[nxt]);
-    strokeSeg(ctx, b[i], t[i]);
+  ctx.lineJoin = 'round';
+  if (solid) {
+    // Crisp architectural front & roof edges only (no cluttered back-face wireframe).
+    ctx.beginPath();
+    ctx.moveTo(t[0][0], t[0][1]);
+    ctx.lineTo(t[1][0], t[1][1]);
+    ctx.lineTo(t[2][0], t[2][1]);
+    ctx.lineTo(t[3][0], t[3][1]);
+    ctx.closePath();
+    ctx.moveTo(b[3][0], b[3][1]);
+    ctx.lineTo(b[2][0], b[2][1]);
+    ctx.lineTo(b[1][0], b[1][1]);
+    for (const idx of [1, 2, 3]) {
+      ctx.moveTo(b[idx][0], b[idx][1]);
+      ctx.lineTo(t[idx][0], t[idx][1]);
+    }
+    ctx.stroke();
+  } else {
+    for (let i = 0; i < 4; i++) {
+      const nxt = (i + 1) % 4;
+      strokeSeg(ctx, b[i], b[nxt]);
+      strokeSeg(ctx, t[i], t[nxt]);
+      strokeSeg(ctx, b[i], t[i]);
+    }
   }
   ctx.restore();
 }

@@ -10,6 +10,9 @@ import { strokeCachedPath, strokeMapBand, walkRoadSamples, withFlattenedRoad, wi
 import { siteBuilders } from '../site-builders';
 import { fieldWagonStatus } from '../layers/profiles/units';
 import { blueprintFieldUnit } from '../layers/profiles/skins-blueprint';
+import { fillTileFromCoarse, paintPaddedTerrain, sampleCoarseField } from '../terrain-surface.js';
+import { clampByte, lerp, smoothstep } from '../terrain-noise.js';
+import { landElevationSlice, sliceCoastForBounds } from '../world-coast.js';
 import type { DistrictItem, RoadFocus, RoadHighlight, RoadLayer, SkinHooks, SkinnedAgent, SkinnedCrewWorker } from '../skin-types.js';
 import type { Position } from '../layout/types.js';
 import type { Compound, DrawItem, RepoRoad, TerrainPass, World } from '../world-types.js';
@@ -24,8 +27,8 @@ import type { SkinGeometry } from '../skin-geometry.js';
 import {hqRoleFromStyle} from '../skin-contract.js';
 
 function strokeGridLine(tctx: CanvasRenderingContext2D, a: number[], b: number[], major: boolean, invScale: number) {
-  tctx.strokeStyle = major ? 'rgba(92,196,255,.22)' : 'rgba(92,196,255,.08)';
-  tctx.lineWidth = (major ? 1 : 0.65) * invScale;
+  tctx.strokeStyle = major ? 'rgba(124,214,255,.24)' : 'rgba(116,204,255,.085)';
+  tctx.lineWidth = (major ? 1.0 : 0.65) * invScale;
   tctx.beginPath();
   tctx.moveTo(a[0], a[1]);
   tctx.lineTo(b[0], b[1]);
@@ -35,9 +38,9 @@ function strokeGridLine(tctx: CanvasRenderingContext2D, a: number[], b: number[]
 function drawMajorCrosshairs(tctx: CanvasRenderingContext2D, b: { x0: number; x1: number; y0: number; y1: number }, inv: number) {
   const startX = Math.ceil(b.x0 / 4) * 4;
   const startY = Math.ceil(b.y0 / 4) * 4;
-  const arm = 3.2 * inv;
-  tctx.strokeStyle = 'rgba(130,214,255,.32)';
-  tctx.lineWidth = 0.85 * inv;
+  const arm = 3.4 * inv;
+  tctx.strokeStyle = 'rgba(154,226,255,.36)';
+  tctx.lineWidth = 0.9 * inv;
   tctx.beginPath();
   for (let x = startX; x <= b.x1; x += 4) {
     for (let y = startY; y <= b.y1; y += 4) {
@@ -49,9 +52,79 @@ function drawMajorCrosshairs(tctx: CanvasRenderingContext2D, b: { x0: number; x1
   tctx.stroke();
 }
 
+function contourBand(elev: number, target: number, halfWidth: number) {
+  return 1 - smoothstep(halfWidth * 0.35, halfWidth, Math.abs(elev - target));
+}
+
+function writeBlueprintCoastRgb(elev: number, out: [number, number, number]) {
+  // Prussian navy sea vs. elevated cyanotype continent with crisp shoreline & subtle topo contours.
+  const landT = smoothstep(-0.22, 0.22, elev);
+  let r = lerp(9, 22, landT);
+  let g = lerp(24, 58, landT);
+  let b = lerp(45, 102, landT);
+
+  if (elev > 0.25) {
+    const highland = smoothstep(2.0, 12.0, elev);
+    r += highland * 7;
+    g += highland * 16;
+    b += highland * 22;
+    const topo = Math.max(
+      contourBand(elev, 4.2, 0.32),
+      contourBand(elev, 8.8, 0.32),
+      contourBand(elev, 13.5, 0.34),
+    );
+    if (topo > 0.01) {
+      r = lerp(r, 78, topo * 0.36);
+      g = lerp(g, 168, topo * 0.36);
+      b = lerp(b, 226, topo * 0.36);
+    }
+  } else {
+    const shelf = Math.max(
+      contourBand(elev, -2.6, 0.32) * 0.42,
+      contourBand(elev, -5.8, 0.36) * 0.22,
+    );
+    if (shelf > 0.01) {
+      r = lerp(r, 74, shelf);
+      g = lerp(g, 164, shelf);
+      b = lerp(b, 224, shelf);
+    }
+  }
+
+  const shore = contourBand(elev, 0.08, 0.44);
+  if (shore > 0.01) {
+    r = lerp(r, 152, shore * 0.86);
+    g = lerp(g, 228, shore * 0.86);
+    b = lerp(b, 255, shore * 0.86);
+  }
+
+  out[0] = clampByte(r);
+  out[1] = clampByte(g);
+  out[2] = clampByte(b);
+}
+
 function drawTerrain(g: SkinGeometry, cache: TerrainPass) {
-  const {tctx, bounds: b} = g.beginTerrainPass(cache, '#0a192e');
-  const inv = 1 / Math.max(1, g.cam.scale);
+  const coast = g._env.state.world?.coast;
+  const { tc, tctx } = cache;
+  let b;
+  if (coast) {
+    paintPaddedTerrain(tctx, g.cam, { width: tc.width, height: tc.height, fallback: '#09182d' }, (data, geom) => {
+      const slice = sliceCoastForBounds(coast, geom.bounds, { flatInland: false });
+      if (slice === 'sea') {
+        for (let o = 0; o < data.length; o += 4) {
+          data[o] = 9; data[o + 1] = 24; data[o + 2] = 45; data[o + 3] = 255;
+        }
+        return;
+      }
+      const field = sampleCoarseField(geom, 4, (wx, wy) => landElevationSlice(slice, wx, wy));
+      fillTileFromCoarse(data, geom, field, (_wx, _wy, elev, _grad, rgb) => {
+        writeBlueprintCoastRgb(elev, rgb);
+      });
+    });
+    b = g.visibleTileBounds();
+  } else {
+    ({ bounds: b } = g.beginTerrainPass(cache, '#09182d'));
+  }
+  const inv = 1 / Math.max(0.35, g.cam.scale);
   for (let x = b.x0; x <= b.x1; x++) {
     strokeGridLine(tctx, [(x - b.y0) * 32, (x + b.y0) * 16], [(x - b.y1) * 32, (x + b.y1) * 16], x % 4 === 0, inv);
   }
@@ -61,26 +134,41 @@ function drawTerrain(g: SkinGeometry, cache: TerrainPass) {
   drawMajorCrosshairs(tctx, b, inv);
 }
 
+/** Keep road linework crisp at overview zoom (never collapse below screen-pixel floor). */
+function roadMinW(g: SkinGeometry, minScreenPx: number, worldW: number) {
+  const pxPerWorld = 34 * Math.max(0.14, g.cam.scale);
+  return Math.max(worldW, minScreenPx / pxPerWorld);
+}
+
 function drawOrganicRoad(g: SkinGeometry, item: RoadLayer) {
   const grade = item.grade ?? 0;
   const ruined = (item.ruin ?? 0) >= 0.5;
   withFlattenedRoad(g.ctx, item.pts, pts => {
-    const col = ruined ? 'rgba(128,158,186,.35)' : grade >= 2 ? 'rgba(86,204,255,.72)' : 'rgba(86,204,255,.42)';
+    const col = ruined ? 'rgba(148,180,210,.45)' : grade >= 2 ? 'rgba(138,224,255,.88)' : 'rgba(116,210,255,.64)';
     if (grade >= 2 && !ruined) {
-      strokeMapBand(g.ctx, pts, { width: 0.42, color: 'rgba(86,204,255,.06)' });
-      strokeMapBand(g.ctx, pts, { width: 0.024, color: 'rgba(86,204,255,.32)', offsets: [-0.21, 0.21] });
+      strokeMapBand(g.ctx, pts, { width: Math.max(0.42, roadMinW(g, 4.5, 0.42)), color: 'rgba(110,210,255,.12)' });
+      strokeMapBand(g.ctx, pts, { width: roadMinW(g, 0.85, 0.026), color: 'rgba(130,220,255,.46)', offsets: [-0.21, 0.21] });
     }
-    strokeMapBand(g.ctx, pts, { width: grade >= 2 ? 0.052 : 0.036, color: col, cap: 'butt', dash: ruined ? [0.28, 0.28] : undefined });
+    strokeMapBand(g.ctx, pts, {
+      width: roadMinW(g, grade >= 2 ? 1.5 : 1.05, grade >= 2 ? 0.058 : 0.04),
+      color: col,
+      cap: 'butt',
+      dash: ruined ? [0.28, 0.28] : undefined,
+    });
   });
 }
 
-function drawBlueprintCorridor(ctx: CanvasRenderingContext2D, raw: number[][], spec: { halfW: number; edge: string; center: string; fill: string; centerW: number; dash?: number[]; ticks: boolean }) {
+function drawBlueprintCorridor(
+  ctx: CanvasRenderingContext2D,
+  raw: number[][],
+  spec: { halfW: number; edge: string; edgeW: number; center: string; fill: string; centerW: number; dash?: number[]; ticks: boolean },
+) {
   withFlattenedRoad(ctx, raw, pts => {
     strokeMapBand(ctx, pts, { width: spec.halfW * 2, color: spec.fill, cap: 'butt' });
-    strokeMapBand(ctx, pts, { width: 0.032, color: spec.edge, offsets: [-spec.halfW, spec.halfW], cap: 'butt', dash: spec.dash });
+    strokeMapBand(ctx, pts, { width: spec.edgeW, color: spec.edge, offsets: [-spec.halfW, spec.halfW], cap: 'butt', dash: spec.dash });
     strokeMapBand(ctx, pts, { width: spec.centerW, color: spec.center, cap: 'butt', dash: spec.dash });
     if (!spec.ticks) return;
-    strokeCachedPath(ctx, pts, `bp-ticks:${spec.halfW}`, { width: 0.026, color: spec.edge, cap: 'butt' }, path => {
+    strokeCachedPath(ctx, pts, `bp-ticks:${spec.halfW}`, { width: spec.edgeW * 0.85, color: spec.edge, cap: 'butt' }, path => {
       walkRoadSamples(pts, 1.35, s => {
         for (const side of [-1, 1]) {
           const a = spec.halfW * side, b = (spec.halfW + 0.11) * side;
@@ -94,12 +182,12 @@ function drawBlueprintCorridor(ctx: CanvasRenderingContext2D, raw: number[][], s
 
 function blueprintRoadPalette(road: RepoRoad) {
   if (road.kind === 'submodule') {
-    return { center: '#56ccff', edge: 'rgba(86,204,255,.46)', fill: 'rgba(86,204,255,.08)', ticks: true };
+    return { center: '#7ee0ff', edge: 'rgba(126,224,255,.64)', fill: 'rgba(104,210,255,.14)', ticks: true };
   }
   if (road.grade >= 2) {
-    return { center: '#ffc44a', edge: 'rgba(255,196,74,.44)', fill: 'rgba(255,196,74,.06)', ticks: true };
+    return { center: '#ffd166', edge: 'rgba(255,209,102,.62)', fill: 'rgba(255,209,102,.12)', ticks: true };
   }
-  return { center: 'rgba(130,206,255,.72)', edge: 'rgba(110,188,240,.34)', fill: 'rgba(86,204,255,.05)', ticks: false };
+  return { center: '#a8e4ff', edge: 'rgba(146,220,255,.52)', fill: 'rgba(104,210,255,.10)', ticks: false };
 }
 
 function drawRegionalRoad(g: SkinGeometry, road: RepoRoad, state: RoadHighlight) {
@@ -108,9 +196,12 @@ function drawRegionalRoad(g: SkinGeometry, road: RepoRoad, state: RoadHighlight)
   g.ctx.save();
   if (state.dimmed) g.ctx.globalAlpha = 0.25;
   const pal = blueprintRoadPalette(road);
+  const centerPx = state.highlight ? 3.2 : road.grade >= 2 ? 2.2 : 1.55;
   drawBlueprintCorridor(g.ctx, pts, {
-    halfW: 0.48, ...pal,
-    centerW: state.highlight ? 0.085 : 0.048,
+    halfW: 0.48,
+    ...pal,
+    edgeW: roadMinW(g, 0.9, 0.036),
+    centerW: roadMinW(g, centerPx, state.highlight ? 0.095 : 0.06),
     dash: (road.ruin || 0) >= 0.5 ? [0.35, 0.32] : undefined,
   });
   g.ctx.restore();
@@ -123,8 +214,9 @@ function drawWorkPaths(g: SkinGeometry, comp: Compound) {
   for (const site of comp.sites) {
     for (const pts of site.renderRoads ?? site.allRoads) {
       drawBlueprintCorridor(g.ctx, pts, {
-        halfW: 0.17, edge: 'rgba(255,196,74,.34)', center: 'rgba(255,196,74,.48)', fill: 'rgba(255,196,74,.05)',
-        centerW: 0.032, dash: [0.24, 0.24], ticks: false,
+        halfW: 0.17, edge: 'rgba(255,209,102,.52)', edgeW: roadMinW(g, 0.8, 0.03),
+        center: 'rgba(255,209,102,.76)', fill: 'rgba(255,209,102,.1)',
+        centerW: roadMinW(g, 1.2, 0.038), dash: [0.24, 0.24], ticks: false,
       });
     }
     if (site.camp?.road) drawOrganicRoad(g, {pts: site.camp.renderRoad ?? site.camp.road, grade: 0, ruin});
@@ -152,15 +244,16 @@ function drawCompoundDrafting(g: SkinGeometry, comp: Compound) {
   const {cx, cy, maturity, snap} = comp;
   const ruin = comp.ruin || 0;
   const padR = 54 * (g.townRx(maturity) + 0.65);
-  const stroke = ruin >= 0.5 ? 'rgba(132,162,190,.35)' : !g.isRepo(comp.f) ? 'rgba(255,196,74,.65)' : 'rgba(86,204,255,.52)';
-  g.glowEllipse({x: cx, y: cy, rx: padR, ry: padR * 0.5, color: '#0a192e', alpha: 0.92});
-  g.energyRing({x: cx, y: cy, rx: padR, ry: padR * 0.5, color: stroke, lw: 1.3, dash: snap.founded ? null : [4, 4]});
+  const stroke = ruin >= 0.5 ? 'rgba(154,186,216,.55)' : !g.isRepo(comp.f) ? 'rgba(255,209,102,.85)' : 'rgba(154,228,255,.82)';
+  const ringLw = Math.max(1.5, 1.35 / Math.max(0.28, g.cam.scale));
+  g.glowEllipse({x: cx, y: cy, rx: padR, ry: padR * 0.5, color: '#2463a0', alpha: 0.34});
+  g.energyRing({x: cx, y: cy, rx: padR, ry: padR * 0.5, color: stroke, lw: ringLw, dash: snap.founded ? null : [4, 4]});
   if (snap.founded && maturity >= 0.55) {
-    g.energyRing({x: cx, y: cy, rx: padR * 0.78, ry: padR * 0.39, color: 'rgba(86,204,255,.28)', lw: 0.9, dash: [3, 4]});
+    g.energyRing({x: cx, y: cy, rx: padR * 0.78, ry: padR * 0.39, color: 'rgba(138,220,255,.45)', lw: ringLw * 0.7, dash: [3, 4]});
   }
   for (const s of comp.sites) {
-    g.glowEllipse({x: s.x, y: s.y, rx: 28, ry: 14, color: '#0a192e', alpha: 0.88});
-    g.energyRing({x: s.x, y: s.y, rx: 28, ry: 14, color: '#ffc44a', lw: 1.3, dash: [4, 3]});
+    g.glowEllipse({x: s.x, y: s.y, rx: 28, ry: 14, color: '#2463a0', alpha: 0.36});
+    g.energyRing({x: s.x, y: s.y, rx: 28, ry: 14, color: '#ffd166', lw: ringLw, dash: [4, 3]});
   }
 }
 
@@ -201,36 +294,81 @@ function pushTownWalls(g: SkinGeometry, comp: Compound, things: DrawItem[]) {
 }
 
 function hqColors(role: string, ruin: number) {
-  if (ruin >= 0.5) return {stroke: '#6d8aa6', fill: 'rgba(109,138,166,.1)'};
-  if (role === 'autonomous') return {stroke: '#ffc44a', fill: 'rgba(255,196,74,.14)'};
-  if (role === 'docs') return {stroke: '#4ae89a', fill: 'rgba(74,232,154,.12)'};
-  return {stroke: '#56ccff', fill: 'rgba(86,204,255,.14)'};
+  if (ruin >= 0.5) {
+    return {
+      stroke: '#a8c2da',
+      topFill: 'rgba(128,158,186,.62)',
+      leftFill: 'rgba(66,94,122,.78)',
+      rightFill: 'rgba(42,64,88,.86)',
+    };
+  }
+  if (role === 'autonomous') {
+    return {
+      stroke: '#fff0c2',
+      topFill: 'rgba(255,209,102,.88)',
+      leftFill: 'rgba(196,138,44,.90)',
+      rightFill: 'rgba(128,86,24,.94)',
+    };
+  }
+  if (role === 'docs') {
+    return {
+      stroke: '#d8ffec',
+      topFill: 'rgba(84,235,166,.84)',
+      leftFill: 'rgba(34,132,94,.90)',
+      rightFill: 'rgba(20,86,62,.94)',
+    };
+  }
+  return {
+    stroke: '#e4f6ff',
+    topFill: 'rgba(92,190,246,.88)',
+    leftFill: 'rgba(38,104,166,.92)',
+    rightFill: 'rgba(22,66,112,.95)',
+  };
 }
 
 function drawTownCenter(g: SkinGeometry, comp: Compound) {
   const {cx, cy, maturity, snap} = comp;
+  const edgeLw = Math.max(1.35, 1.3 / Math.max(0.32, g.cam.scale));
   if (!snap.founded) {
-    g.wireBox({x: cx, y: cy, rx: 0.5, ry: 0.5, h: 12, stroke: 'rgba(86,204,255,.45)', lw: 1});
+    g.wireBox({x: cx, y: cy, rx: 0.5, ry: 0.5, h: 12, stroke: 'rgba(138,220,255,.7)', lw: edgeLw});
     comp.peakZ = 16;
     return;
   }
   const rx = g.townRx(maturity), ry = g.townRy(maturity);
   const tall = Math.round(18 + maturity * 28);
   const role = hqRoleFromStyle(comp.archStyle);
-  const {stroke, fill} = hqColors(role, comp.ruin || 0);
-  g.wireBox({x: cx, y: cy, rx, ry, h: tall, shadow: tall * (maturity >= 0.42 ? 1.48 : 1), stroke, fill, lw: 1.35});
+  const pal = hqColors(role, comp.ruin || 0);
+  g.wireBox({x: cx, y: cy, rx, ry, h: tall, shadow: tall * (maturity >= 0.42 ? 1.48 : 1), solid: true, ...pal, lw: edgeLw});
   const crown = maturity >= 0.42 ? Math.round(tall * 0.48) : 0;
-  if (crown) g.wireBox({x: cx, y: cy, z: tall, rx: rx * 0.58, ry: ry * 0.58, h: crown, stroke, fill, lw: 1.1});
-  if (role === 'docs') g.energyRing({x: cx, y: cy, z: tall + 8, rx: rx * 24, ry: ry * 12, color: '#4ae89a', lw: 1.3});
+  if (crown) g.wireBox({x: cx, y: cy, z: tall, rx: rx * 0.58, ry: ry * 0.58, h: crown, solid: true, ...pal, lw: edgeLw * 0.85});
+  if (role === 'docs') g.energyRing({x: cx, y: cy, z: tall + 8, rx: rx * 24, ry: ry * 12, color: '#54eba6', lw: 1.5});
   comp.peakZ = tall + crown + 10;
 }
 
 function drawDistrictStructure(g: SkinGeometry, item: DistrictItem) {
   const {sub, isHot, ruin = 0} = item;
-  const stroke = isHot ? '#ffc44a' : ruin >= 0.5 ? '#5b7a99' : '#56ccff';
-  const fill = isHot ? 'rgba(255,196,74,.18)' : 'rgba(86,204,255,.11)';
-  const lw = 1.15 / Math.max(1, g.cam.scale * 0.72);
-  g.wireBox({x: sub.x, y: sub.y, rx: sub.rx, ry: sub.ry, h: Math.max(8, sub.tall), stroke, fill, lw});
+  const pal = isHot
+    ? {
+        stroke: '#ffefc2',
+        topFill: 'rgba(255,204,92,.86)',
+        leftFill: 'rgba(182,124,38,.88)',
+        rightFill: 'rgba(118,78,22,.92)',
+      }
+    : ruin >= 0.5
+      ? {
+          stroke: '#94b2cc',
+          topFill: 'rgba(104,134,164,.55)',
+          leftFill: 'rgba(54,78,104,.74)',
+          rightFill: 'rgba(34,52,74,.84)',
+        }
+      : {
+          stroke: '#c8eeff',
+          topFill: 'rgba(72,168,228,.80)',
+          leftFill: 'rgba(31,88,144,.88)',
+          rightFill: 'rgba(18,54,96,.92)',
+        };
+  const lw = Math.max(1.0, 1.05 / Math.max(0.35, g.cam.scale));
+  g.wireBox({x: sub.x, y: sub.y, rx: sub.rx, ry: sub.ry, h: Math.max(8, sub.tall), solid: true, ...pal, lw});
 }
 
 function drawNodeDot(g: SkinGeometry, x: number, y: number, color: string, opts: { r?: number; diamond?: boolean } = {}) {

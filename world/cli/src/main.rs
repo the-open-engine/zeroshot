@@ -37,6 +37,9 @@ struct Cli {
     /// Print one status snapshot and exit
     #[arg(long)]
     json: bool,
+    /// Strip local paths, agent sessions, and operational data for public embedding (requires --json)
+    #[arg(long, requires = "json")]
+    public: bool,
     /// Serve a saved snapshot as a read-only map without discovery
     #[arg(long, value_name = "PATH", conflicts_with_all = ["json", "paths"])]
     snapshot: Option<std::path::PathBuf>,
@@ -76,8 +79,18 @@ fn sources(paths: &[String]) -> io::Result<Paths> {
     Ok(Arc::new(move || resolved.clone()))
 }
 
-fn print_snapshot(paths: &[String], unlisted: bool, focus: Option<usize>) -> ExitCode {
-    let (snap, bytes) = match world::snapshot_typed(paths, unlisted, focus, None) {
+fn print_snapshot(
+    paths: &[String],
+    unlisted: bool,
+    focus: Option<usize>,
+    public: bool,
+) -> ExitCode {
+    let published = if public {
+        world::snapshot_public_typed(paths, unlisted, focus)
+    } else {
+        world::snapshot_typed(paths, unlisted, focus, None)
+    };
+    let (snap, bytes) = match published {
         Ok(published) => published,
         Err(err) => {
             eprintln!("snapshot does not match the wire contract: {err}");
@@ -110,7 +123,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
     let unlisted = cli.paths.is_empty();
     let focus = (cli.paths.len() == 1).then_some(0);
     if cli.json {
-        return Ok(print_snapshot(&paths(), unlisted, focus));
+        return Ok(print_snapshot(&paths(), unlisted, focus, cli.public));
     }
     let store = WorldStore::new(paths, unlisted, focus);
     let started = server::start_loopback(store, cli.port).await;
@@ -223,5 +236,17 @@ mod tests {
         assert!(args.no_tags);
         assert_eq!(args.subdir.as_deref(), Some("packages/core"));
         assert_eq!(args.max_repos, 6);
+    }
+
+    #[test]
+    fn public_flag_requires_json() {
+        assert!(
+            Cli::try_parse_from(["zeroshot-world", "--public", "."]).is_err(),
+            "--public without --json must be rejected"
+        );
+        let parsed = Cli::try_parse_from(["zeroshot-world", "--json", "--public", "."]).unwrap();
+        assert!(parsed.json);
+        assert!(parsed.public);
+        assert_eq!(parsed.paths, vec!["."]);
     }
 }
