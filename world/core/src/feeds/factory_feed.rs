@@ -14,12 +14,20 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::{
     collections::BTreeSet,
-    env, fs,
+    env, fmt, fs,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 pub const FACTORY_FEED_VERSION: u32 = 1;
 pub const FACTORY_FEED_ENV: &str = "ZEROSHOT_WORLD_FACTORY_FEED";
+
+fn version_one(schema: &mut schemars::Schema) {
+    if let Some(object) = schema.as_object_mut() {
+        object.insert("const".into(), Value::from(FACTORY_FEED_VERSION));
+        object.remove("minimum");
+    }
+}
 
 /// Provider-agnostic interface for loading factory state into World.
 ///
@@ -27,12 +35,23 @@ pub const FACTORY_FEED_ENV: &str = "ZEROSHOT_WORLD_FACTORY_FEED";
 /// or return in-memory data in tests.
 pub trait FactoryFeed: Send + Sync {
     fn snapshot(&self) -> Result<FactoryFeedPayload>;
+
+    /// Human-readable name used in error isolation entries.
+    fn label(&self) -> String {
+        "factory-feed".into()
+    }
+
+    /// Stable identifier used in startup preview cache keys.
+    fn cache_key(&self) -> String {
+        format!("custom:{}", self.label())
+    }
 }
 
 /// Self-contained `factory-feed-v1` envelope produced by any factory backend.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FactoryFeedPayload {
+    #[schemars(transform = version_one)]
     pub version: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(transform = schema::non_null)]
@@ -241,10 +260,13 @@ impl FactoryFeedSource {
     }
 
     /// Stable identifier used in error reporting and startup preview cache keys.
+    ///
+    /// Relative paths are resolved against the current working directory so launches
+    /// from different directories do not share saved startup maps.
     pub fn cache_key(&self) -> String {
         match self {
-            Self::File(path) => format!("file:{}", path.display()),
-            Self::Command(path) => format!("cmd:{}", path.display()),
+            Self::File(path) => format!("file:{}", resolve_cache_path(path).display()),
+            Self::Command(path) => format!("cmd:{}", resolve_cache_path(path).display()),
         }
     }
 
@@ -269,9 +291,28 @@ impl FactoryFeedSource {
     }
 }
 
+fn resolve_cache_path(path: &Path) -> PathBuf {
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        env::current_dir()
+            .map(|cwd| cwd.join(path))
+            .unwrap_or_else(|_| path.to_path_buf())
+    };
+    fs::canonicalize(&absolute).unwrap_or(absolute)
+}
+
 impl FactoryFeed for FactoryFeedSource {
     fn snapshot(&self) -> Result<FactoryFeedPayload> {
         self.snapshot_with(default_host())
+    }
+
+    fn label(&self) -> String {
+        FactoryFeedSource::label(self)
+    }
+
+    fn cache_key(&self) -> String {
+        FactoryFeedSource::cache_key(self)
     }
 }
 
@@ -319,13 +360,22 @@ fn invoke_feed_command(binary: &Path, host: &dyn Host) -> Result<FactoryFeedPayl
     parse_payload(&done.out)
 }
 
-/// Already-resolved set of factory feed sources.
+/// Already-resolved set of factory feeds.
 ///
 /// Resolved once at the CLI or library entry point so downstream snapshot
 /// assembly, startup preview caching, and `--public` exports never re-read
-/// environment variables or disagree on active feeds.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct FactoryFeedSet(Vec<FactoryFeedSource>);
+/// environment variables or disagree on active feeds. Callers may combine
+/// built-in CLI/env sources with custom [`FactoryFeed`] implementations.
+#[derive(Clone, Default)]
+pub struct FactoryFeedSet(Vec<Arc<dyn FactoryFeed>>);
+
+impl fmt::Debug for FactoryFeedSet {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("FactoryFeedSet")
+            .field(&self.cache_keys())
+            .finish()
+    }
+}
 
 impl FactoryFeedSet {
     pub fn none() -> Self {
@@ -333,12 +383,21 @@ impl FactoryFeedSet {
     }
 
     pub fn from_sources(sources: Vec<FactoryFeedSource>) -> Self {
-        Self(sources)
+        Self(
+            sources
+                .into_iter()
+                .map(|source| Arc::new(source) as Arc<dyn FactoryFeed>)
+                .collect(),
+        )
+    }
+
+    pub fn from_feeds(feeds: Vec<Arc<dyn FactoryFeed>>) -> Self {
+        Self(feeds)
     }
 
     pub fn from_env() -> Result<Self> {
         match FactoryFeedSource::from_env() {
-            Some(Ok(source)) => Ok(Self(vec![source])),
+            Some(Ok(source)) => Ok(Self::from_sources(vec![source])),
             Some(Err(err)) => Err(err),
             None => Ok(Self::none()),
         }
@@ -354,19 +413,28 @@ impl FactoryFeedSet {
             .iter()
             .map(|item| FactoryFeedSource::parse(item))
             .collect::<Result<Vec<_>>>()?;
-        Ok(Self(sources))
+        Ok(Self::from_sources(sources))
+    }
+
+    pub fn push(&mut self, feed: Arc<dyn FactoryFeed>) {
+        self.0.push(feed);
+    }
+
+    pub fn with_feed(mut self, feed: Arc<dyn FactoryFeed>) -> Self {
+        self.push(feed);
+        self
     }
 
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 
-    pub fn sources(&self) -> &[FactoryFeedSource] {
+    pub fn feeds(&self) -> &[Arc<dyn FactoryFeed>] {
         &self.0
     }
 
     pub fn cache_keys(&self) -> Vec<String> {
-        self.0.iter().map(FactoryFeedSource::cache_key).collect()
+        self.0.iter().map(|feed| feed.cache_key()).collect()
     }
 }
 
@@ -557,5 +625,46 @@ mod tests {
         );
         assert!(FactoryFeedSet::none().is_empty());
         assert!(FactoryFeedSet::from_cli(&["   ".into()]).is_err());
+    }
+
+    #[test]
+    fn relative_feed_paths_resolve_against_cwd_in_cache_keys() {
+        let rel = FactoryFeedSource::File(PathBuf::from("./feed.json"));
+        let key = rel.cache_key();
+        let cwd = env::current_dir().unwrap();
+        let expected_prefix = format!("file:{}", cwd.display());
+        assert!(
+            key.starts_with(&expected_prefix),
+            "expected absolute cache key starting with {expected_prefix}, got {key}"
+        );
+    }
+
+    #[test]
+    fn custom_factory_feed_trait_plugs_into_feed_set() {
+        struct InMemoryFeed;
+        impl FactoryFeed for InMemoryFeed {
+            fn snapshot(&self) -> Result<FactoryFeedPayload> {
+                Ok(FactoryFeedPayload {
+                    version: FACTORY_FEED_VERSION,
+                    factories: vec![FactoryFeedEntry {
+                        name: "in-memory-platform".into(),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                })
+            }
+            fn label(&self) -> String {
+                "platform-target".into()
+            }
+            fn cache_key(&self) -> String {
+                "target:platform".into()
+            }
+        }
+        let set = FactoryFeedSet::none().with_feed(Arc::new(InMemoryFeed));
+        assert_eq!(set.cache_keys(), vec!["target:platform"]);
+        assert_eq!(set.feeds().len(), 1);
+        assert_eq!(set.feeds()[0].label(), "platform-target");
+        let payload = set.feeds()[0].snapshot().unwrap();
+        assert_eq!(payload.factories[0].name, "in-memory-platform");
     }
 }

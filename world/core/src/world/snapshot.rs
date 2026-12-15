@@ -166,20 +166,49 @@ fn merge_runs(mut local: Vec<Value>, feed: Vec<Value>) -> Vec<Value> {
     local
 }
 
+struct LoadedRuns {
+    all: Vec<Value>,
+    traceable: Vec<Value>,
+    traceable_ids: std::collections::BTreeSet<String>,
+    discovery: Option<Value>,
+}
+
+fn run_ids(runs: &[Value]) -> std::collections::BTreeSet<String> {
+    runs.iter()
+        .filter_map(|r| r["runId"].as_str())
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
 /// Runs for a complete snapshot, and run discovery health when this read listed them itself.
-fn read_runs(options: &mut SnapshotOptions, targets: &mut Targets) -> (Vec<Value>, Option<Value>) {
+///
+/// Feed-only runs stay in `all` (for live expedition and lane display) while `traceable`
+/// holds only locally discovered runs so feed-only runs never spawn local `zeroshot watch`
+/// or overwrite feed-supplied `runTimeline` records.
+fn read_runs(options: &mut SnapshotOptions, targets: &mut Targets) -> LoadedRuns {
     profile("list_runs", || {
-        if let Some(runs) = options.runs.take() {
-            return (runs, None);
-        }
-        let listing = feeds::discover_runs(host::default_host(), &options.target);
-        let health = feeds::run_discovery::health(listing.outcome, OffsetDateTime::now_utc());
-        let local = listing.runs.unwrap_or_default();
-        let merged = match targets.feed_runs.take() {
-            Some(feed_runs) => merge_runs(local, feed_runs),
-            None => local,
+        let (local, discovery) = if let Some(runs) = options.runs.take() {
+            (runs, None)
+        } else {
+            let listing = feeds::discover_runs(host::default_host(), &options.target);
+            let health = feeds::run_discovery::health(listing.outcome, OffsetDateTime::now_utc());
+            (
+                listing.runs.unwrap_or_default(),
+                Some(super::schema::value(health)),
+            )
         };
-        (merged, Some(super::schema::value(health)))
+        let traceable_ids = run_ids(&local);
+        let all = match targets.feed_runs.take() {
+            Some(feed_runs) => merge_runs(local.clone(), feed_runs),
+            None => local.clone(),
+        };
+        LoadedRuns {
+            all,
+            traceable: local,
+            traceable_ids,
+            discovery,
+        }
     })
 }
 
@@ -195,15 +224,16 @@ pub(super) fn assemble(
     targets.local();
     let mut metadata = SnapshotMetadata::from_entries(&targets.configs, &targets.entries);
     publish_progress(&mut data, &targets.entries, &metadata, local_ready);
-    let (runs, discovery) = read_runs(&mut options, &mut targets);
-    if let Some(discovery) = discovery {
+    let runs = read_runs(&mut options, &mut targets);
+    if let Some(discovery) = runs.discovery {
         data["runDiscovery"] = discovery;
     }
     profile("expedition_metadata", || {
-        metadata.discover(&targets.entries, &runs, options.unlisted)
+        metadata.discover(&targets.entries, &runs.all, options.unlisted)
     });
     data["expeditions"] = json!(profile("expeditions", || entries::expeditions(
-        &runs,
+        &runs.all,
+        &runs.traceable_ids,
         &metadata,
         &mut targets.entries,
         options.unlisted,
@@ -221,7 +251,8 @@ pub(super) fn assemble(
             publish(entries, &mut data);
         }
     });
-    let (run_history, timeline) = discover_history(&mut targets, &history, &runs, &options);
+    let (run_history, timeline) =
+        discover_history(&mut targets, &history, &runs.traceable, &options);
     data["expeditionTimeline"] = Value::Array(timeline);
     publish(&targets.entries, &mut data);
     targets.complete(completed, &mut |entries| publish(entries, &mut data));
@@ -229,7 +260,7 @@ pub(super) fn assemble(
     data["expeditionTimeline"] = Value::Array(exp_tl);
     data["externalAgentTimeline"] = Value::Array(ext_tl);
     data["relations"] = Value::Array(relations);
-    entries::apply_lane_states(&mut targets.entries, &runs);
+    entries::apply_lane_states(&mut targets.entries, &runs.all);
     metadata.update_entries(&targets.entries);
     data["factories"] = Value::Array(targets.entries);
     if let Some(data) = data.as_object_mut() {

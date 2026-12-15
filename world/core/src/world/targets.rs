@@ -92,13 +92,11 @@ impl Targets {
         let (feed_results, heads) = std::thread::scope(|s| {
             let feed_handle = s.spawn(|| {
                 feeds
-                    .sources()
+                    .feeds()
                     .iter()
-                    .map(|source| {
-                        let out = profile("factory_feed_snapshot", || {
-                            source.snapshot_with(host::default_host())
-                        });
-                        (source.label(), out)
+                    .map(|feed| {
+                        let out = profile("factory_feed_snapshot", || feed.snapshot());
+                        (feed.label(), out)
                     })
                     .collect::<Vec<_>>()
             });

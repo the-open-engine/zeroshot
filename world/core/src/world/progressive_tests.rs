@@ -118,3 +118,94 @@ fn merge_runs_keeps_local_and_feed_runs_without_duplicating_run_ids() {
     assert_eq!(ids, vec!["local-1", "shared-1", "hosted-1"]);
     assert_eq!(merged[1]["title"], "Local view of shared run");
 }
+
+#[test]
+fn custom_hosted_feed_preserves_run_timeline_and_active_run_details() {
+    use crate::feeds::{
+        FACTORY_FEED_VERSION, FactoryFeed, FactoryFeedEntry, FactoryFeedPayload, FactoryFeedSet,
+    };
+    use crate::world::schema;
+    use std::sync::Arc;
+
+    struct HostedFeed;
+    impl FactoryFeed for HostedFeed {
+        fn snapshot(&self) -> crate::error::Result<FactoryFeedPayload> {
+            Ok(FactoryFeedPayload {
+                version: FACTORY_FEED_VERSION,
+                runs: vec![
+                    json!({
+                        "runId": "hosted-done-1",
+                        "title": "Platform: nightly check",
+                        "status": { "phase": "terminal" }
+                    }),
+                    json!({
+                        "runId": "hosted-live-1",
+                        "title": "Live review run",
+                        "status": { "phase": "running" },
+                        "attachedTo": "acme/payments",
+                        "started": "2026-12-15T10:00:00Z",
+                        "runDetails": {
+                            "factoryId": "fac-1",
+                            "graphId": "g-1"
+                        }
+                    }),
+                ],
+                factories: vec![FactoryFeedEntry {
+                    name: "acme/payments".into(),
+                    title_prefix: Some("Platform:".into()),
+                    github_url: Some("https://github.com/acme/payments".into()),
+                    run_timeline: vec![schema::Run {
+                        id: "hosted-done-1".into(),
+                        title: Some("Platform: nightly check".into()),
+                        started: Some(Some("2026-12-15T09:00:00Z".into())),
+                        ended: Some(Some("2026-12-15T09:05:00Z".into())),
+                        state: Some("succeeded".into()),
+                        outcome: Some("succeeded".into()),
+                        steps: Some(schema::RunSteps::V1(vec![(
+                            "review".into(),
+                            Some(1000),
+                            Some(2000),
+                        )])),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            })
+        }
+        fn label(&self) -> String {
+            "platform".into()
+        }
+        fn cache_key(&self) -> String {
+            "target:platform".into()
+        }
+    }
+
+    let feeds = FactoryFeedSet::none().with_feed(Arc::new(HostedFeed));
+    let (snapshot, _) = assemble(
+        &[],
+        SnapshotOptions {
+            unlisted: false,
+            include_agents: false,
+            focus: None,
+            runs: Some(vec![]),
+            target: crate::feeds::RunTarget::default(),
+            factory_feeds: feeds,
+        },
+        None,
+    );
+    let factory = &snapshot["factories"][0];
+    assert_eq!(factory["factory"], "acme/payments");
+    assert_eq!(factory["runTimeline"].as_array().unwrap().len(), 1);
+    assert_eq!(factory["runTimeline"][0]["id"], "hosted-done-1");
+    assert_eq!(factory["runTimeline"][0]["started"], "2026-12-15T09:00:00Z");
+    assert_eq!(
+        factory["runTimeline"][0]["steps"],
+        json!([["review", 1000, 2000]])
+    );
+    let expeditions = snapshot["expeditions"].as_array().unwrap();
+    assert_eq!(expeditions.len(), 1);
+    assert_eq!(expeditions[0]["run"], "hosted-live-1");
+    assert_eq!(expeditions[0]["attachedTo"], "acme/payments");
+    assert_eq!(expeditions[0]["runDetails"]["factoryId"], "fac-1");
+}
