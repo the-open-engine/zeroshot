@@ -8,7 +8,7 @@ use std::{
     sync::LazyLock,
 };
 
-pub(super) use super::expedition_route::expeditions;
+pub(super) use super::expedition_route::{expeditions, feed_expedition_timeline};
 
 use crate::{
     feeds::{self, FactoryBinding},
@@ -301,7 +301,7 @@ pub(super) fn crew(members: &[Value], lane: &Value, seen: &Value, names: &[Strin
         .collect()
 }
 
-fn lane_telemetry(config: &FactoryBinding, lane: &mut Value, names: &[String]) -> Value {
+fn local_lane_telemetry(config: &FactoryBinding, lane: &mut Value, names: &[String]) -> Value {
     let Some(id) = lane["run"]
         .as_str()
         .filter(|id| !id.is_empty())
@@ -374,24 +374,48 @@ pub(super) fn claimed_run_ids(entries: &[Value]) -> std::collections::BTreeSet<S
 pub(super) fn apply_lane_states(entries: &mut [Value], runs: &[Value]) {
     for entry in entries {
         for lane in entry["lanes"].as_array_mut().into_iter().flatten() {
-            if let Some(run) = runs.iter().find(|r| lane_owns_run(lane, r)) {
-                lane["state"] = json!(lane_run_state(run));
+            if let Some(run) = runs.iter().find(|r| lane_owns_run(lane, r))
+                && let Some(state) = lane_run_state(run)
+            {
+                lane["state"] = json!(state);
             }
         }
     }
 }
 
-pub(super) fn enrich_lane(
+fn has_local_activity(seen: &Value) -> bool {
+    seen["active"]
+        .as_object()
+        .is_some_and(|map| !map.is_empty())
+        || !rows(&seen["recent"]).is_empty()
+        || !rows(&seen["executions"]).is_empty()
+}
+
+/// Hydrate a lane from its factory feed.
+///
+/// Hosted/remote lanes (with no existing local checkout directory) are authoritative
+/// from the feed: World never spawns local `zeroshot` or `git` subprocesses for them.
+/// Local lanes augment checkout identity, diffs, and live run telemetry when available.
+pub(super) fn hydrate_lane(
     config: &FactoryBinding,
     members: &[Value],
     mut lane: Value,
     names: &[String],
 ) -> Value {
-    let seen = lane_telemetry(config, &mut lane, names);
-    if let Some(info) = lane["checkout"]
+    let has_supplied_crew = lane["crew"].as_array().is_some_and(|rows| !rows.is_empty());
+    let local_checkout = lane["checkout"]
         .as_str()
-        .and_then(|p| repo::git_tools::git_info(Path::new(p)))
-    {
+        .filter(|p| !p.is_empty())
+        .map(host::expand_tilde)
+        .filter(|p| p.is_dir());
+    let Some(checkout) = local_checkout else {
+        if !has_supplied_crew && !members.is_empty() {
+            lane["crew"] = json!(crew(members, &lane, &Value::Null, names));
+        }
+        return lane;
+    };
+    let seen = local_lane_telemetry(config, &mut lane, names);
+    if let Some(info) = repo::git_tools::git_info(&checkout) {
         if let (Some(row), Value::Object(fields)) =
             (lane.as_object_mut(), repo::checkouts::identity(&info))
         {
@@ -399,13 +423,7 @@ pub(super) fn enrich_lane(
         }
         lane["repoRoot"] = json!(info.canonical_root);
     }
-    let has_supplied_crew = lane["crew"].as_array().is_some_and(|rows| !rows.is_empty());
-    let has_local_activity = seen["active"]
-        .as_object()
-        .is_some_and(|map| !map.is_empty())
-        || !rows(&seen["recent"]).is_empty()
-        || !rows(&seen["executions"]).is_empty();
-    if has_local_activity || !has_supplied_crew {
+    if has_local_activity(&seen) || !has_supplied_crew {
         lane["crew"] = json!(crew(members, &lane, &seen, names));
     }
     lane
@@ -421,4 +439,37 @@ pub(super) fn discoverable_root(item: &Value) -> Option<&str> {
         .as_str()
         .filter(|root| !crate::agents::is_internal_data_path(root))
         .or(Some(identity))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hosted_lane_without_local_checkout_preserves_feed_crew_and_checkpoints() {
+        let cfg = FactoryBinding {
+            name: "platform-api".into(),
+            base_branch: "main".into(),
+            ..Default::default()
+        };
+        let roster = vec![json!({"step": "worker", "model": "claude-sonnet"})];
+        let supplied = json!({
+            "lane": "main",
+            "state": "running",
+            "run": "hosted-run-99",
+            "step": "review",
+            "crew": [{"step": "worker", "model": "claude-sonnet", "active": true}],
+            "checkpoints": {"count": 3, "loopIteration": 1, "loopIterations": [1], "visited": ["worker", "review"]}
+        });
+        let hydrated = hydrate_lane(&cfg, &roster, supplied.clone(), &[]);
+        assert_eq!(hydrated, supplied);
+
+        let without_crew = json!({
+            "lane": "idle",
+            "state": "idle",
+        });
+        let filled = hydrate_lane(&cfg, &roster, without_crew, &[]);
+        assert_eq!(filled["crew"][0]["step"], "worker");
+        assert_eq!(filled["crew"][0]["active"], false);
+    }
 }

@@ -43,6 +43,7 @@ export type CoarseRgbSampler = (
 
 let scratchImg: ImageData | undefined;
 let grainCanvas: HTMLCanvasElement | null = null;
+const grainPatterns = new WeakMap<CanvasRenderingContext2D, CanvasPattern>();
 let coarseBuf = new Float32Array(0);
 
 /** Pre-baked 128x128 seamless organic micro-grain tile (divides 512 evenly so tile borders are zero-seam). */
@@ -226,7 +227,11 @@ export function finishTerrainTile(tctx: CanvasRenderingContext2D, cam: ScreenCam
   tctx.save();
   tctx.setTransform(1, 0, 0, 1, 0, 0);
   if (grainAlpha > 0) {
-    const pat = tctx.createPattern?.(acquireGrainTile(), 'repeat');
+    let pat = grainPatterns.get(tctx);
+    if (!pat) {
+      pat = tctx.createPattern?.(acquireGrainTile(), 'repeat') ?? undefined;
+      if (pat) grainPatterns.set(tctx, pat);
+    }
     if (pat) {
       tctx.globalAlpha = grainAlpha;
       tctx.fillStyle = pat;

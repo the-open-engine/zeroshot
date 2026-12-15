@@ -10,7 +10,7 @@ use std::{
 use zeroshot_world_cli::{Output, Paths, local_terminal, serve};
 use zeroshot_world_core::{
     error::Result,
-    feeds::FactoryFeedSource,
+    feeds::FactoryFeedSet,
     host, server,
     world::{self, WorldStore},
 };
@@ -91,7 +91,7 @@ fn print_snapshot(
     unlisted: bool,
     focus: Option<usize>,
     public: bool,
-    factory_feeds: Vec<FactoryFeedSource>,
+    factory_feeds: FactoryFeedSet,
 ) -> ExitCode {
     let published = if public {
         world::snapshot_public_typed(paths, unlisted, focus)
@@ -127,15 +127,10 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         let started = server::start_snapshot_loopback(path, cli.port).await;
         return serve(started, cli.port, open, output).await;
     }
-    let explicit_feeds: Vec<_> = cli
-        .factory_feeds
-        .iter()
-        .map(|raw| FactoryFeedSource::parse(raw))
-        .collect::<Result<_>>()?;
     let factory_feeds = if cli.public {
-        Vec::new()
+        FactoryFeedSet::none()
     } else {
-        zeroshot_world_core::feeds::resolve_feeds(&explicit_feeds)?
+        FactoryFeedSet::from_cli(&cli.factory_feeds)?
     };
     let has_feeds = !factory_feeds.is_empty();
     let paths = sources(&cli.paths, has_feeds)?;

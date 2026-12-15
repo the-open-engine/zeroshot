@@ -41,7 +41,8 @@ pub fn snapshot_typed(
     focus: Option<usize>,
     all_runs: Option<Vec<Value>>,
 ) -> serde_json::Result<(WorldSnapshot, Vec<u8>)> {
-    snapshot_typed_with_feeds(paths, include_unlisted_runs, focus, all_runs, Vec::new())
+    let feeds = crate::feeds::FactoryFeedSet::from_env().unwrap_or_default();
+    snapshot_typed_with_feeds(paths, include_unlisted_runs, focus, all_runs, feeds)
 }
 
 pub fn snapshot_typed_with_feeds(
@@ -49,7 +50,7 @@ pub fn snapshot_typed_with_feeds(
     include_unlisted_runs: bool,
     focus: Option<usize>,
     all_runs: Option<Vec<Value>>,
-    factory_feeds: Vec<crate::feeds::FactoryFeedSource>,
+    factory_feeds: crate::feeds::FactoryFeedSet,
 ) -> serde_json::Result<(WorldSnapshot, Vec<u8>)> {
     let raw =
         snapshot_once_with_feeds(paths, include_unlisted_runs, focus, all_runs, factory_feeds);

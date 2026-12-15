@@ -352,7 +352,15 @@ function resolveVillageFrames(env: RenderEnv, shown: Compound[], view: ViewRect,
   return prepareVillageFrames(env, shown, view, village);
 }
 
-/** Paint one frame. Returns false while villages unfold or actors are moving. */
+export const INTERACTIVE_GROUND_WINDOW_MS = 95;
+
+function isInteractiveGround(env: RenderEnv) {
+  if (env.capture || env.cam.poseOwnedByExport || env.state.tlPlaying) return false;
+  const lastInput = env.state.lastMapInputMs || 0;
+  return lastInput > 0 && env.nowMs - lastInput < INTERACTIVE_GROUND_WINDOW_MS;
+}
+
+/** Paint one frame. Returns false while villages unfold, actors move, or interactive ground awaits a crisp settle pass. */
 export function renderScene(
   env: RenderEnv,
   opts: { terrainCache: TerrainCache; t: number; skin?: ResolvedSkin; buildIsoKit?: IsoKitBuilder; village?: VillageStore },
@@ -374,10 +382,12 @@ export function renderScene(
     const moving = renderActors(env, world, skin.hooks, g, { t, skinId: skin.id, shown, view, frames, macroAlpha });
     return atRest(env, { loaded: !transitioning, pending }, moving);
   }
+  const interactive = isInteractiveGround(env);
   const g = { _env: env, ctx: env.ctx, cam: env.cam, tokens: skin?.tokens ?? env.state.activeSkin?.tokens };
-  drawWorldTerrain(env, terrainCache, world?.coast);
+  const terrainSettled = drawWorldTerrain(env, terrainCache, world?.coast, interactive);
   env.hits.clear();
-  drawMacroGround(env, macroAlpha, () => drawGroundLayers(env, world));
+  let townsSettled = true;
+  drawMacroGround(env, macroAlpha, () => { townsSettled = drawGroundLayers(env, world, interactive); });
   const moving = renderActors(env, world, AOE_BASE_HOOKS, g, { t, skinId: 'world', shown, view, frames, macroAlpha });
-  return atRest(env, { loaded: !transitioning, pending }, moving);
+  return atRest(env, { loaded: !transitioning && terrainSettled && townsSettled, pending }, moving);
 }

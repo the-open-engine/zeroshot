@@ -30,7 +30,7 @@ pub(super) struct SnapshotOptions {
     pub focus: Option<usize>,
     pub runs: Option<Vec<Value>>,
     pub target: feeds::RunTarget,
-    pub factory_feeds: Vec<feeds::FactoryFeedSource>,
+    pub factory_feeds: feeds::FactoryFeedSet,
 }
 
 pub(super) fn profile<T>(name: &str, f: impl FnOnce() -> T) -> T {
@@ -150,31 +150,88 @@ fn discover_history(
     (run_history, timeline)
 }
 
+fn merge_runs(mut local: Vec<Value>, feed: Vec<Value>) -> Vec<Value> {
+    let mut seen: std::collections::BTreeSet<String> = local
+        .iter()
+        .filter_map(|r| r["runId"].as_str())
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+        .collect();
+    for run in feed {
+        let id = run["runId"].as_str().unwrap_or_default();
+        if id.is_empty() || seen.insert(id.to_owned()) {
+            local.push(run);
+        }
+    }
+    local
+}
+
+struct LoadedRuns {
+    all: Vec<Value>,
+    traceable: Vec<Value>,
+    traceable_ids: std::collections::BTreeSet<String>,
+    discovery: Option<Value>,
+}
+
+fn run_ids(runs: &[Value]) -> std::collections::BTreeSet<String> {
+    runs.iter()
+        .filter_map(|r| r["runId"].as_str())
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
 /// Runs for a complete snapshot, and run discovery health when this read listed them itself.
-fn read_runs(options: &mut SnapshotOptions, targets: &mut Targets) -> (Vec<Value>, Option<Value>) {
+///
+/// Feed-only runs stay in `all` (for live expedition and lane display) while `traceable`
+/// holds only locally discovered runs so feed-only runs never spawn local `zeroshot watch`
+/// or overwrite feed-supplied `runTimeline` records.
+fn read_runs(options: &mut SnapshotOptions, targets: &mut Targets) -> LoadedRuns {
     profile("list_runs", || {
-        if let Some(runs) = options.runs.take() {
-            return (runs, None);
+        let (local, discovery) = if let Some(runs) = options.runs.take() {
+            (runs, None)
+        } else {
+            let listing = feeds::discover_runs(host::default_host(), &options.target);
+            let health = feeds::run_discovery::health(listing.outcome, OffsetDateTime::now_utc());
+            (
+                listing.runs.unwrap_or_default(),
+                Some(super::schema::value(health)),
+            )
+        };
+        let traceable_ids = run_ids(&local);
+        let all = match targets.feed_runs.take() {
+            Some(feed_runs) => merge_runs(local.clone(), feed_runs),
+            None => local.clone(),
+        };
+        LoadedRuns {
+            all,
+            traceable: local,
+            traceable_ids,
+            discovery,
         }
-        let listing = feeds::discover_runs(host::default_host(), &options.target);
-        let health = feeds::run_discovery::health(listing.outcome, OffsetDateTime::now_utc());
-        let mut merged = listing.runs.unwrap_or_default();
-        if let Some(feed_runs) = targets.feed_runs.take() {
-            let mut seen: std::collections::BTreeSet<String> = merged
-                .iter()
-                .filter_map(|r| r["runId"].as_str())
-                .filter(|id| !id.is_empty())
-                .map(str::to_owned)
-                .collect();
-            for run in feed_runs {
-                let id = run["runId"].as_str().unwrap_or_default();
-                if id.is_empty() || seen.insert(id.to_owned()) {
-                    merged.push(run);
-                }
-            }
-        }
-        (merged, Some(super::schema::value(health)))
     })
+}
+
+fn merge_expedition_timeline(mut local: Vec<Value>, feed: Vec<Value>) -> Vec<Value> {
+    let mut seen: std::collections::BTreeSet<String> = local
+        .iter()
+        .filter_map(|r| r["run"].as_str())
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+        .collect();
+    for item in feed {
+        let id = item["run"].as_str().unwrap_or_default();
+        if id.is_empty() || seen.insert(id.to_owned()) {
+            local.push(item);
+        }
+    }
+    local.sort_by_cached_key(|r| {
+        r["startedMs"]
+            .as_i64()
+            .or_else(|| crate::traces::timestamps::parse_ms(&r["started"]))
+            .unwrap_or_default()
+    });
+    local
 }
 
 pub(super) fn assemble(
@@ -189,21 +246,28 @@ pub(super) fn assemble(
     targets.local();
     let mut metadata = SnapshotMetadata::from_entries(&targets.configs, &targets.entries);
     publish_progress(&mut data, &targets.entries, &metadata, local_ready);
-    let (runs, discovery) = read_runs(&mut options, &mut targets);
-    if let Some(discovery) = discovery {
+    let runs = read_runs(&mut options, &mut targets);
+    if let Some(discovery) = runs.discovery {
         data["runDiscovery"] = discovery;
     }
     profile("expedition_metadata", || {
-        metadata.discover(&targets.entries, &runs, options.unlisted)
+        metadata.discover(&targets.entries, &runs.all, options.unlisted)
     });
     data["expeditions"] = json!(profile("expeditions", || entries::expeditions(
-        &runs,
+        &runs.all,
+        &runs.traceable_ids,
         &metadata,
         &mut targets.entries,
         options.unlisted,
         &options.target
     )));
     metadata.update_entries(&targets.entries);
+    let feed_timeline = entries::feed_expedition_timeline(
+        &runs.all,
+        &runs.traceable_ids,
+        &metadata,
+        &targets.entries,
+    );
     publish_progress(&mut data, &targets.entries, &metadata, local_ready);
     let mut publish = |entries: &[Value], data: &mut Value| {
         metadata.update_entries(entries);
@@ -215,15 +279,17 @@ pub(super) fn assemble(
             publish(entries, &mut data);
         }
     });
-    let (run_history, timeline) = discover_history(&mut targets, &history, &runs, &options);
-    data["expeditionTimeline"] = Value::Array(timeline);
+    let (run_history, timeline) =
+        discover_history(&mut targets, &history, &runs.traceable, &options);
+    data["expeditionTimeline"] =
+        Value::Array(merge_expedition_timeline(timeline, feed_timeline.clone()));
     publish(&targets.entries, &mut data);
     targets.complete(completed, &mut |entries| publish(entries, &mut data));
     let (exp_tl, ext_tl, relations) = enrich_parallel(&mut targets, history, &run_history);
-    data["expeditionTimeline"] = Value::Array(exp_tl);
+    data["expeditionTimeline"] = Value::Array(merge_expedition_timeline(exp_tl, feed_timeline));
     data["externalAgentTimeline"] = Value::Array(ext_tl);
     data["relations"] = Value::Array(relations);
-    entries::apply_lane_states(&mut targets.entries, &runs);
+    entries::apply_lane_states(&mut targets.entries, &runs.all);
     metadata.update_entries(&targets.entries);
     data["factories"] = Value::Array(targets.entries);
     if let Some(data) = data.as_object_mut() {
@@ -238,7 +304,8 @@ pub fn snapshot_once(
     focus: Option<usize>,
     all_runs: Option<Vec<Value>>,
 ) -> Value {
-    snapshot_once_with_feeds(paths, include_unlisted_runs, focus, all_runs, Vec::new())
+    let feeds = feeds::FactoryFeedSet::from_env().unwrap_or_default();
+    snapshot_once_with_feeds(paths, include_unlisted_runs, focus, all_runs, feeds)
 }
 
 pub fn snapshot_once_with_feeds(
@@ -246,9 +313,8 @@ pub fn snapshot_once_with_feeds(
     include_unlisted_runs: bool,
     focus: Option<usize>,
     all_runs: Option<Vec<Value>>,
-    factory_feeds: Vec<feeds::FactoryFeedSource>,
+    factory_feeds: feeds::FactoryFeedSet,
 ) -> Value {
-    let factory_feeds = feeds::resolve_feeds(&factory_feeds).unwrap_or(factory_feeds);
     let mut data = assemble(
         paths,
         SnapshotOptions {
@@ -294,7 +360,7 @@ pub fn snapshot_public_once(
             focus,
             runs: Some(Vec::new()),
             target: feeds::RunTarget::default(),
-            factory_feeds: Vec::new(),
+            factory_feeds: feeds::FactoryFeedSet::none(),
         },
         None,
     )

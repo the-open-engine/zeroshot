@@ -195,6 +195,10 @@ enum InterfaceCommand {
         /// Factory feed source (repeatable): a factory-feed-v1 JSON file or executable command.
         #[arg(long = "factory-feed", value_name = "SOURCE")]
         factory_feeds: Vec<String>,
+
+        /// Visualize hosted Platform factories from this configured target (e.g. platform).
+        #[arg(long, value_name = "NAME")]
+        target: Option<String>,
     },
 
     /// Serve the local profile editor and live or recorded run history.

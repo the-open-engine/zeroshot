@@ -1,6 +1,6 @@
-use super::{SnapshotOptions, assemble, snapshot_once};
+use super::{SnapshotOptions, assemble, merge_runs, snapshot_once};
 use crate::host::{Host, default_host, run_strings};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{cell::RefCell, path::Path};
 
 fn git(root: &Path, args: &[&str], input: Option<&str>) {
@@ -38,7 +38,7 @@ fn publishes_local_then_recent_then_older_history_and_keeps_json_complete() {
             focus: Some(0),
             runs: Some(vec![]),
             target: crate::feeds::RunTarget::default(),
-            factory_feeds: Vec::new(),
+            factory_feeds: crate::feeds::FactoryFeedSet::none(),
         },
         Some(&|value, _| stages.borrow_mut().push(value)),
     );
@@ -101,4 +101,111 @@ fn unborn_repo_is_a_founding_site_with_local_districts() {
     assert_eq!(entry["folders"].as_array().unwrap().len(), 1);
     assert_eq!(entry["folders"][0]["name"], "src");
     assert_eq!(entry["settlement"]["timeline"], serde_json::json!([]));
+}
+
+#[test]
+fn merge_runs_keeps_local_and_feed_runs_without_duplicating_run_ids() {
+    let local = vec![
+        json!({"runId": "local-1", "title": "Local run"}),
+        json!({"runId": "shared-1", "title": "Local view of shared run"}),
+    ];
+    let feed = vec![
+        json!({"runId": "shared-1", "title": "Feed view of shared run"}),
+        json!({"runId": "hosted-1", "title": "Hosted platform run"}),
+    ];
+    let merged = merge_runs(local, feed);
+    let ids: Vec<_> = merged.iter().filter_map(|r| r["runId"].as_str()).collect();
+    assert_eq!(ids, vec!["local-1", "shared-1", "hosted-1"]);
+    assert_eq!(merged[1]["title"], "Local view of shared run");
+}
+
+#[test]
+fn custom_hosted_feed_preserves_run_timeline_and_active_run_details() {
+    use crate::feeds::{
+        FACTORY_FEED_VERSION, FactoryFeed, FactoryFeedEntry, FactoryFeedPayload, FactoryFeedSet,
+    };
+    use crate::world::schema;
+    use std::sync::Arc;
+
+    struct HostedFeed;
+    impl FactoryFeed for HostedFeed {
+        fn snapshot(&self) -> crate::error::Result<FactoryFeedPayload> {
+            Ok(FactoryFeedPayload {
+                version: FACTORY_FEED_VERSION,
+                runs: vec![
+                    json!({
+                        "runId": "hosted-done-1",
+                        "title": "Platform: nightly check",
+                        "status": { "phase": "terminal" }
+                    }),
+                    json!({
+                        "runId": "hosted-live-1",
+                        "title": "Live review run",
+                        "status": { "phase": "running" },
+                        "attachedTo": "acme/payments",
+                        "started": "2026-12-15T10:00:00Z",
+                        "runDetails": {
+                            "factoryId": "fac-1",
+                            "graphId": "g-1"
+                        }
+                    }),
+                ],
+                factories: vec![FactoryFeedEntry {
+                    name: "acme/payments".into(),
+                    title_prefix: Some("Platform:".into()),
+                    github_url: Some("https://github.com/acme/payments".into()),
+                    run_timeline: vec![schema::Run {
+                        id: "hosted-done-1".into(),
+                        title: Some("Platform: nightly check".into()),
+                        started: Some(Some("2026-12-15T09:00:00Z".into())),
+                        ended: Some(Some("2026-12-15T09:05:00Z".into())),
+                        state: Some("succeeded".into()),
+                        outcome: Some("succeeded".into()),
+                        steps: Some(schema::RunSteps::V1(vec![(
+                            "review".into(),
+                            Some(1000),
+                            Some(2000),
+                        )])),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            })
+        }
+        fn label(&self) -> String {
+            "platform".into()
+        }
+        fn cache_key(&self) -> String {
+            "target:platform".into()
+        }
+    }
+
+    let feeds = FactoryFeedSet::none().with_feed(Arc::new(HostedFeed));
+    let (snapshot, _) = assemble(
+        &[],
+        SnapshotOptions {
+            unlisted: false,
+            include_agents: false,
+            focus: None,
+            runs: Some(vec![]),
+            target: crate::feeds::RunTarget::default(),
+            factory_feeds: feeds,
+        },
+        None,
+    );
+    let factory = &snapshot["factories"][0];
+    assert_eq!(factory["factory"], "acme/payments");
+    assert_eq!(factory["runTimeline"].as_array().unwrap().len(), 1);
+    assert_eq!(factory["runTimeline"][0]["id"], "hosted-done-1");
+    assert_eq!(factory["runTimeline"][0]["started"], "2026-12-15T09:00:00Z");
+    assert_eq!(
+        factory["runTimeline"][0]["steps"],
+        json!([["review", 1000, 2000]])
+    );
+    let expeditions = snapshot["expeditions"].as_array().unwrap();
+    assert_eq!(expeditions.len(), 1);
+    assert_eq!(expeditions[0]["run"], "hosted-live-1");
+    assert_eq!(expeditions[0]["attachedTo"], "acme/payments");
+    assert_eq!(expeditions[0]["runDetails"]["factoryId"], "fac-1");
 }
