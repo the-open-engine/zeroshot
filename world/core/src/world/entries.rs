@@ -399,10 +399,14 @@ pub(super) fn enrich_lane(
         }
         lane["repoRoot"] = json!(info.canonical_root);
     }
-    let derived = crew(members, &lane, &seen, names);
     let has_supplied_crew = lane["crew"].as_array().is_some_and(|rows| !rows.is_empty());
-    if !derived.is_empty() || !has_supplied_crew {
-        lane["crew"] = json!(derived);
+    let has_local_activity = seen["active"]
+        .as_object()
+        .is_some_and(|map| !map.is_empty())
+        || !rows(&seen["recent"]).is_empty()
+        || !rows(&seen["executions"]).is_empty();
+    if has_local_activity || !has_supplied_crew {
+        lane["crew"] = json!(crew(members, &lane, &seen, names));
     }
     lane
 }

@@ -124,6 +124,7 @@ fn factory_feed_json_file_renders_hosted_factories_without_local_paths() {
                 "name": "platform-payments",
                 "workSource": "schedule",
                 "githubUrl": "https://github.com/acme/payments",
+                "roster": [{"step": "worker", "model": "claude-sonnet"}],
                 "lanes": [{
                     "lane": "main",
                     "state": "running",
@@ -166,6 +167,7 @@ fn factory_feed_json_file_renders_hosted_factories_without_local_paths() {
     assert_eq!(entry["graphProfiles"][0]["name"], "PR Review Factory");
     assert_eq!(entry["runTimeline"][0]["id"], "hosted-run-1");
     assert_eq!(entry["lanes"][0]["crew"][0]["step"], "worker");
+    assert_eq!(entry["lanes"][0]["crew"][0]["active"], true);
     assert_eq!(entry["lanes"][0]["checkpoints"]["count"], 2);
 
     // Environment-only feed launch behaves identically without positional paths.
