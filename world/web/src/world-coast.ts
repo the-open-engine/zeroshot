@@ -194,12 +194,16 @@ function collectNearRoadSegs(roadSegs: number[][], b: TileWorldBounds) {
  * - `'sea'` when completely out in deep ocean
  * - `'land'` when completely deep inland (above coastal transition everywhere)
  * - `CoastSlice` containing only lobes/roads near this tile
+ *
+ * Pass `flatInland: false` when the painter shades elevation inland; `'land'` is never returned then.
  */
-export function sliceCoastForBounds(coast: WorldCoast, b: TileWorldBounds): 'sea' | 'land' | CoastSlice {
+export function sliceCoastForBounds(coast: WorldCoast, b: TileWorldBounds, options: { flatInland: false }): 'sea' | CoastSlice;
+export function sliceCoastForBounds(coast: WorldCoast, b: TileWorldBounds, options?: { flatInland?: boolean }): 'sea' | 'land' | CoastSlice;
+export function sliceCoastForBounds(coast: WorldCoast, b: TileWorldBounds, { flatInland = true }: { flatInland?: boolean } = {}) {
   if (boundsOutsideCoast(coast, b)) return 'sea';
   const lobes: CoastLobe[] = [];
   for (const l of coast.lobes) {
-    if (farthestCornerDist(l.x, l.y, b) < l.r - NOISE_BOUND - 2.6) return 'land';
+    if (flatInland && farthestCornerDist(l.x, l.y, b) < l.r - NOISE_BOUND - 2.6) return 'land';
     if (nearestBoxDist(l.x, l.y, b) <= l.r + FAR_SEA_PAD) lobes.push(l);
   }
   const roadSegs = collectNearRoadSegs(coast.roadSegs, b);

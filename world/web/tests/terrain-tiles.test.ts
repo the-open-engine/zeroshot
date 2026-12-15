@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { coastField } from '../src/coast-field';
-import { paintAoeTerrain, sampleAoeTerrainRgb } from '../src/aoe-terrain';
+import { paintAoeTerrain, sampleAoeTerrainRgb, terrainMaterialKey } from '../src/aoe-terrain';
 import { sampleCanyonRgb } from '../src/skins/orbital-terrain';
 import { fbm2, fbm3, fbm3Grad, qnoise, type NoiseGrad } from '../src/terrain-noise';
 import { buildTileRasterGeom, sampleCoarseField } from '../src/terrain-surface';
@@ -144,6 +144,21 @@ test('coastline tile slicing classifies deep sea, deep inland, and exact shoreli
   const full = landElevation(coast, coast.maxX, 0);
   const sliced = landElevationSlice(slice, coast.maxX, 0);
   assert.ok(Math.abs(full - sliced) < 1e-4, `shore elevation mismatch: ${full} vs ${sliced}`);
+});
+
+test('a skin that shades inland elevation keeps it on tiles far from the shore', () => {
+  const island = (hill: number) => ({
+    lobes: [{ x: 0, y: 0, r: 60 }, { x: 8, y: 0, r: hill }], roadSegs: [],
+    minX: -70, maxX: 70, minY: -70, maxY: 70, key: `island ${hill}`,
+  });
+  const inland = { minWx: -2, maxWx: 2, minWy: -2, maxWy: 2 };
+  assert.equal(sliceCoastForBounds(island(20), inland), 'land');
+  const slice = sliceCoastForBounds(island(20), inland, { flatInland: false });
+  assert.ok(typeof slice === 'object');
+  assert.equal(landElevationSlice(slice, 1, 1), landElevation(island(20), 1, 1));
+  const tile = { x: 128, y: 128, w: 256, h: 256, dpr: 1, scale: 4 };
+  assert.equal(terrainMaterialKey(tile, island(20)), terrainMaterialKey(tile, island(58)));
+  assert.notEqual(terrainMaterialKey(tile, island(20), false), terrainMaterialKey(tile, island(58), false));
 });
 
 test('open water varies across the map and lightens in the shallows', () => {

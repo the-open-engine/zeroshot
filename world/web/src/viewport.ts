@@ -261,6 +261,7 @@ function paintMinimapView(
   paintMinimap: ReturnType<typeof createMinimapPainter>,
   reducedMotion: boolean,
 ) {
+  if (!dom.miniBox || !dom.mini) return null;
   const visible = state.chromeMode !== 'minimal' && shouldShowMinimap(state.world, state.cam);
   const wasVisible = dom.miniBox.classList.contains('show');
   if (visible !== wasVisible) dom.miniBox.classList.toggle('show', visible);
