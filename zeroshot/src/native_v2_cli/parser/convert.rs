@@ -104,11 +104,13 @@ impl super::InterfaceCommand {
                 include_agents,
                 no_open,
                 port,
+                factory_feeds,
             } => Ok(NativeV2CliCommand::World {
                 path: (!all).then(|| path.unwrap_or_else(|| PathBuf::from("."))),
                 include_agents,
                 no_open,
                 port,
+                factory_feeds,
             }),
             Self::Ui { listen, target } => ui_command(listen, target),
         }

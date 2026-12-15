@@ -7,6 +7,7 @@ use std::{
 };
 use zeroshot_world_core::{
     error::{Result, WorldError},
+    feeds::FactoryFeedSource,
     host, repo, server,
     world::{self, WorldStore},
 };
@@ -64,21 +65,30 @@ pub async fn replay(
     include_agents: bool,
     no_open: bool,
     port: Option<u16>,
+    factory_feeds: Vec<String>,
 ) -> Result<()> {
+    let feeds: Vec<_> = factory_feeds
+        .iter()
+        .map(|raw| FactoryFeedSource::parse(raw))
+        .collect::<Result<_>>()?;
+    let has_feeds = !feeds.is_empty();
     let all = path.is_none();
     let sources: Paths = if let Some(path) = path {
-        let root = repo::repo_root(&path).ok_or_else(|| {
-            WorldError::InvalidInput(format!(
+        if let Some(root) = repo::repo_root(&path) {
+            Arc::new(move || vec![root.clone()])
+        } else if has_feeds && path == std::path::Path::new(".") {
+            Arc::new(Vec::new)
+        } else {
+            return Err(WorldError::InvalidInput(format!(
                 "No Git repository at {}. Pass a checkout or use --all for discovery.",
                 path.display()
-            ))
-        })?;
-        Arc::new(move || vec![root.clone()])
+            )));
+        }
     } else {
         Arc::new(world::discover_paths)
     };
     host::use_current_executable()?;
-    let store = WorldStore::replay(sources, all, include_agents);
+    let store = WorldStore::replay_with_feeds(sources, all, include_agents, feeds);
     let started = server::start_loopback(Arc::clone(&store), port).await;
     serve(
         started,

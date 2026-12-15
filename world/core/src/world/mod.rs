@@ -28,7 +28,7 @@ pub use schema::{
     ExpeditionEntry, ExternalAgentEntry, FactoryEntry, HostConfig, HostLink, LaneEntry, Marker,
     Relation, SettlementSummary, SkinEntry, WorkerEntry, WorldSnapshot,
 };
-pub use snapshot::{snapshot_once, snapshot_public_once};
+pub use snapshot::{snapshot_once, snapshot_once_with_feeds, snapshot_public_once};
 pub use store::WorldStore;
 pub(crate) use store::{VillageSource, village_source_in};
 
@@ -41,7 +41,18 @@ pub fn snapshot_typed(
     focus: Option<usize>,
     all_runs: Option<Vec<Value>>,
 ) -> serde_json::Result<(WorldSnapshot, Vec<u8>)> {
-    let raw = snapshot_once(paths, include_unlisted_runs, focus, all_runs);
+    snapshot_typed_with_feeds(paths, include_unlisted_runs, focus, all_runs, Vec::new())
+}
+
+pub fn snapshot_typed_with_feeds(
+    paths: &[String],
+    include_unlisted_runs: bool,
+    focus: Option<usize>,
+    all_runs: Option<Vec<Value>>,
+    factory_feeds: Vec<crate::feeds::FactoryFeedSource>,
+) -> serde_json::Result<(WorldSnapshot, Vec<u8>)> {
+    let raw =
+        snapshot_once_with_feeds(paths, include_unlisted_runs, focus, all_runs, factory_feeds);
     WorldSnapshot::publish(raw)
 }
 
@@ -96,11 +107,7 @@ fn skin_dirs(directory: Option<&Path>) -> Vec<PathBuf> {
     if let Some(path) = directory {
         return vec![path.to_owned()];
     }
-    let config = config_dir();
-    vec![
-        config.join("zeroshot-world/skins"),
-        config.join("zeroshot-factory/skins"),
-    ]
+    vec![config_dir().join("zeroshot-world/skins")]
 }
 
 fn skin_path(base: &Path, filename: &str) -> Option<PathBuf> {

@@ -8,8 +8,7 @@ use std::{
 
 use crate::{
     error::{Result, WorldError},
-    feeds::dark_factory::which,
-    host::{self, Host},
+    host::{self, Host, which},
     repo::checkouts::canonical_root,
 };
 
@@ -38,19 +37,16 @@ fn is_primary_repo(path: &Path) -> bool {
 }
 
 fn entry_kind(path: &Path) -> Option<&'static str> {
-    if path.is_dir() {
-        if is_primary_repo(path) {
-            return Some("repo");
-        }
-        if path.join(".git").is_file() {
-            return None;
-        }
-        if path.join("factory.toml").is_file() {
-            return Some("factory");
-        }
-        return Some("dir");
+    if !path.is_dir() {
+        return None;
     }
-    (path.is_file() && path.extension().is_some_and(|e| e == "toml")).then_some("factory")
+    if is_primary_repo(path) {
+        return Some("repo");
+    }
+    if path.join(".git").is_file() {
+        return None;
+    }
+    Some("dir")
 }
 
 fn is_path_query(query: &str) -> bool {
@@ -62,18 +58,8 @@ fn to_suggestion(
     kind: &'static str,
     known: &BTreeSet<String>,
 ) -> Option<RepoSuggestion> {
-    let resolved = if kind == "factory" && path.is_dir() {
-        path.join("factory.toml")
-    } else {
-        path.to_path_buf()
-    };
-    let canonical = canonical_root(&resolved.to_string_lossy());
-    let name_source = if kind == "factory" {
-        path
-    } else {
-        Path::new(&canonical)
-    };
-    let name = name_source
+    let canonical = canonical_root(&path.to_string_lossy());
+    let name = Path::new(&canonical)
         .file_name()
         .and_then(|s| s.to_str())
         .filter(|s| !s.is_empty())

@@ -71,16 +71,14 @@ fn contract_checks_nested_records_and_accepts_additive_fields() {
 }
 
 #[test]
-fn factory_cli_and_server_preserve_numeric_config_and_graph_extensions() {
+fn factory_feed_command_and_server_preserve_numeric_config_and_graph_extensions() {
     use super::*;
     let mut f = Fixture::new();
-    let config = f.root.join("factory.toml");
-    fs::write(&config, "# offline factory descriptor").unwrap();
-    let bin = f.home.join("bin/dark-factory");
+    let bin = f.home.join("bin/factory-feed");
     fs::write(&bin, "#!/bin/sh\n/bin/cat \"$HOME/factory-response\"\n").unwrap();
     fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
     f.env.insert(
-        "ZEROSHOT_DARK_FACTORY_BIN".into(),
+        "ZEROSHOT_WORLD_FACTORY_FEED".into(),
         bin.to_str().unwrap().into(),
     );
     let graph = json!({"kind":"seq", "future":1, "items":[
@@ -92,25 +90,66 @@ fn factory_cli_and_server_preserve_numeric_config_and_graph_extensions() {
         ]}
     ]});
     let mut raw = json!({"version":1, "runs":[], "factories":[{
-        "config":{"name":"fixture", "source":config, "stateDir":f.root,
-            "ledger":f.root.join("ledger"), "claimsFile":f.root.join("claims"),
-            "appliedFile":f.root.join("applied"), "lanes":[{"name":"main","checkout":f.cwd}]},
-        "status":{"factory":"fixture","lanes":[]}, "graph":graph
+        "name": "fixture",
+        "baseBranch": "main",
+        "lanes": [{"lane": "main", "checkout": f.cwd}],
+        "stallConfig": {"hours": 4.0, "minJobs": 5},
+        "graph": graph
     }]});
     for hours in [4.0, 0.5] {
-        if hours != 4.0 {
-            raw["factories"][0]["config"]["stallHours"] = json!(hours);
-        }
+        raw["factories"][0]["stallConfig"]["hours"] = json!(hours);
         write(&f.home.join("factory-response"), raw.clone());
-        let data = f.snapshot(&[config.to_str().unwrap()]);
+        let data = f.snapshot(&["--factory-feed", bin.to_str().unwrap()]);
         assert_eq!(data["factories"][0]["stallConfig"]["hours"], hours);
         assert_eq!(data["factories"][0]["graph"], graph);
     }
-    let server = f.server(&[config.to_str().unwrap()]);
+    let server = f.server(&["--factory-feed", bin.to_str().unwrap()]);
     let data = server.until(|s| s.get("loading").is_none() && s.get("hydrating").is_none());
     validate(&data);
     assert_eq!(data["factories"][0]["stallConfig"]["hours"], 0.5);
     assert_eq!(data["factories"][0]["graph"], graph);
+}
+
+#[test]
+fn factory_feed_json_file_renders_hosted_factories_without_local_paths() {
+    use super::*;
+    let f = Fixture::new();
+    let feed = f.root.join("platform-factories.json");
+    write(
+        &feed,
+        json!({
+            "version": 1,
+            "runs": [],
+            "factories": [{
+                "name": "platform-payments",
+                "workSource": "schedule",
+                "githubUrl": "https://github.com/acme/payments",
+                "graphProfiles": [{
+                    "name": "PR Review Factory",
+                    "graphId": "sha256:abc123",
+                    "factoryId": "fac_01test",
+                    "canStart": true,
+                    "nodes": [
+                        {"name": "worker", "kind": "agent", "stage": 0},
+                        {"name": "review", "kind": "agent", "stage": 1}
+                    ],
+                    "edges": [
+                        {"from": "worker", "to": "review"},
+                        {"from": "review", "to": "worker", "loop": true}
+                    ]
+                }]
+            }]
+        }),
+    );
+    let data = f.snapshot(&["--factory-feed", feed.to_str().unwrap()]);
+    validate(&data);
+    assert_eq!(data["factories"].as_array().unwrap().len(), 1);
+    let entry = &data["factories"][0];
+    assert_eq!(entry["factory"], "platform-payments");
+    assert_eq!(entry["kind"], "factory");
+    assert_eq!(entry["githubUrl"], "https://github.com/acme/payments");
+    assert_eq!(entry["graphProfiles"][0]["factoryId"], "fac_01test");
+    assert_eq!(entry["graphProfiles"][0]["name"], "PR Review Factory");
 }
 
 #[test]

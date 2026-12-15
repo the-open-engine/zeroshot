@@ -1,4 +1,4 @@
-//! Persisted repository/factory target list and visibility preferences under `~/.config/zeroshot-world/`.
+//! Persisted repository target list and visibility preferences under `~/.config/zeroshot-world/`.
 pub mod suggest;
 
 use std::{
@@ -17,7 +17,7 @@ use crate::{
 pub use suggest::{RepoSuggestion, browse_folder, can_browse_folder, suggest_repos};
 
 const TARGETS_HEADER: &str =
-    "# One factory.toml or git repo directory per line; `zeroshot-world` shows them all.";
+    "# One Git repository directory per line; `zeroshot-world` shows them all.";
 const HIDDEN_HEADER: &str =
     "# One repository path or settlement name per line hidden from the zeroshot-world map.";
 
@@ -56,12 +56,7 @@ fn read_lines(path: &Path) -> Vec<String> {
 }
 
 pub fn read_targets_in(dir: &Path) -> Vec<String> {
-    let path = targets_path(dir);
-    // An existing, empty list means the user cleared their last saved repository.
-    if matches!(path.try_exists(), Ok(false)) && dir == default_config_dir() {
-        return read_lines(&host::home_dir().join(".config/zeroshot-factory/factories"));
-    }
-    read_lines(&path)
+    read_lines(&targets_path(dir))
 }
 
 pub fn read_hidden_in(dir: &Path) -> Vec<String> {
@@ -131,13 +126,8 @@ fn write_entries(path: &Path, default_header: &str, entries: &[String]) -> Resul
     Ok(())
 }
 
-fn label_for(path: &Path, kind: &str) -> String {
-    let picked = if kind == "factory" {
-        path.parent().and_then(Path::file_name)
-    } else {
-        path.file_name()
-    };
-    picked
+fn label_for(path: &Path) -> String {
+    path.file_name()
         .and_then(|s| s.to_str())
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
@@ -156,43 +146,24 @@ pub fn validate_target(raw: &str) -> Result<ValidatedTarget> {
         )));
     }
     if expanded.is_file() {
-        if expanded.extension().is_some_and(|ext| ext == "toml") {
-            let canon = expanded.canonicalize().unwrap_or(expanded);
-            let name = label_for(&canon, "factory");
-            return Ok(ValidatedTarget {
-                path: canon.to_string_lossy().into_owned(),
-                name,
-                kind: "factory",
-            });
-        }
         if let Some(root) = expanded.parent().and_then(repo::repo_root) {
             let canon = canonical_root(&root);
             return Ok(ValidatedTarget {
-                name: label_for(Path::new(&canon), "repo"),
+                name: label_for(Path::new(&canon)),
                 path: canon,
                 kind: "repo",
             });
         }
         return Err(WorldError::InvalidInput(
-            "File must be a factory.toml or inside a Git repository".into(),
+            "File must be inside a Git repository".into(),
         ));
     }
     if let Some(root) = repo::repo_root(&expanded) {
         let canon = canonical_root(&root);
         return Ok(ValidatedTarget {
-            name: label_for(Path::new(&canon), "repo"),
+            name: label_for(Path::new(&canon)),
             path: canon,
             kind: "repo",
-        });
-    }
-    let factory_toml = expanded.join("factory.toml");
-    if factory_toml.is_file() {
-        let canon = factory_toml.canonicalize().unwrap_or(factory_toml);
-        let name = label_for(&canon, "factory");
-        return Ok(ValidatedTarget {
-            path: canon.to_string_lossy().into_owned(),
-            name,
-            kind: "factory",
         });
     }
     Err(WorldError::InvalidInput(

@@ -38,6 +38,7 @@ fn publishes_local_then_recent_then_older_history_and_keeps_json_complete() {
             focus: Some(0),
             runs: Some(vec![]),
             target: crate::feeds::RunTarget::default(),
+            factory_feeds: Vec::new(),
         },
         Some(&|value, _| stages.borrow_mut().push(value)),
     );

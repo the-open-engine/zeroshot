@@ -487,6 +487,7 @@ pub enum NativeV2CliCommand {
         include_agents: bool,
         no_open: bool,
         port: Option<u16>,
+        factory_feeds: Vec<String>,
     },
     Ui {
         listen: SocketAddr,

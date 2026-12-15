@@ -80,7 +80,9 @@ async function launch(cwd, args, expected, sessions = 0) {
             assert.equal(suggestions.status, 403, 'A scoped replay must not suggest sibling repos');
             assert.equal(targets.canBrowse, false);
           }
-          for (const { settlement } of snapshot.factories) {
+          for (const entry of snapshot.factories) {
+            if (entry.kind === 'factory' && !entry.settlement) continue;
+            const { settlement } = entry;
             assert.equal(settlement.totalCommits, 3);
             const frames = settlement.timeline;
             assert.deepEqual(
@@ -138,12 +140,27 @@ async function verify() {
   await launch(first, [second], ['beta']);
   await launch(workspace, ['--all'], ['alpha', 'beta']);
   const config = join(home, '.config');
-  mkdirSync(join(config, 'zeroshot-factory'), { recursive: true });
   mkdirSync(join(config, 'zeroshot-world'), { recursive: true });
-  writeFileSync(join(config, 'zeroshot-factory', 'factories'), second + '\n');
+  writeFileSync(join(config, 'zeroshot-world', 'targets'), second + '\n');
   await launch(first, ['--all'], ['alpha', 'beta']);
   writeFileSync(join(config, 'zeroshot-world', 'targets'), '# Explicitly cleared\n');
   await launch(first, ['--all'], ['alpha']);
+  const feedPath = join(root, 'platform-factories.json');
+  writeFileSync(
+    feedPath,
+    JSON.stringify({
+      version: 1,
+      runs: [],
+      factories: [
+        {
+          name: 'hosted-demo',
+          workSource: 'schedule',
+          githubUrl: 'https://github.com/acme/hosted-demo',
+        },
+      ],
+    })
+  );
+  await launch(workspace, ['--factory-feed', feedPath], ['hosted-demo']);
   await launch(first, ['--include-agents'], ['alpha'], 1);
   await launch(first, [], ['alpha']);
   for (const args of [[], ['--all', first], ['missing']]) {

@@ -30,6 +30,7 @@ pub(super) struct SnapshotOptions {
     pub focus: Option<usize>,
     pub runs: Option<Vec<Value>>,
     pub target: feeds::RunTarget,
+    pub factory_feeds: Vec<feeds::FactoryFeedSource>,
 }
 
 pub(super) fn profile<T>(name: &str, f: impl FnOnce() -> T) -> T {
@@ -154,7 +155,7 @@ fn read_runs(options: &mut SnapshotOptions, targets: &mut Targets) -> (Vec<Value
     profile("list_runs", || {
         if let Some(runs) = options.runs.take().or_else(|| {
             (options.target == feeds::RunTarget::Local)
-                .then(|| targets.daemon_runs.take())
+                .then(|| targets.feed_runs.take())
                 .flatten()
         }) {
             return (runs, None);
@@ -173,7 +174,9 @@ pub(super) fn assemble(
     mut options: SnapshotOptions,
     local_ready: Option<&LocalReady<'_>>,
 ) -> (Value, SnapshotMetadata) {
-    let mut targets = profile("targets.load", || Targets::load(paths));
+    let mut targets = profile("targets.load", || {
+        Targets::load(paths, &options.factory_feeds)
+    });
     let mut data = empty_snapshot(options.focus);
     targets.local();
     let mut metadata = SnapshotMetadata::from_entries(&targets.configs, &targets.entries);
@@ -227,6 +230,16 @@ pub fn snapshot_once(
     focus: Option<usize>,
     all_runs: Option<Vec<Value>>,
 ) -> Value {
+    snapshot_once_with_feeds(paths, include_unlisted_runs, focus, all_runs, Vec::new())
+}
+
+pub fn snapshot_once_with_feeds(
+    paths: &[String],
+    include_unlisted_runs: bool,
+    focus: Option<usize>,
+    all_runs: Option<Vec<Value>>,
+    factory_feeds: Vec<feeds::FactoryFeedSource>,
+) -> Value {
     let mut data = assemble(
         paths,
         SnapshotOptions {
@@ -235,6 +248,7 @@ pub fn snapshot_once(
             focus,
             runs: all_runs,
             target: feeds::RunTarget::default(),
+            factory_feeds,
         },
         None,
     )
@@ -271,6 +285,7 @@ pub fn snapshot_public_once(
             focus,
             runs: Some(Vec::new()),
             target: feeds::RunTarget::default(),
+            factory_feeds: Vec::new(),
         },
         None,
     )

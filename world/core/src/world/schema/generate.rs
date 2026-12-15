@@ -233,6 +233,14 @@ pub fn artifacts() -> io::Result<BTreeMap<String, String>> {
     let mut files = typescript(&schema);
     files.extend(super::village::artifacts()?);
     files.extend(super::imports::artifacts()?);
+    let feed_schema = schemars::generate::SchemaSettings::draft07()
+        .for_serialize()
+        .into_generator()
+        .into_root_schema_for::<crate::feeds::FactoryFeedPayload>();
+    files.insert(
+        "docs/factory-feed-v1.schema.json".into(),
+        format!("{}\n", serde_json::to_string_pretty(&feed_schema)?),
+    );
     files.insert(
         "docs/snapshot-v1.schema.json".into(),
         format!("{}\n", serde_json::to_string_pretty(&schema)?),

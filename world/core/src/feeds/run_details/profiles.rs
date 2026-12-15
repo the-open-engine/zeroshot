@@ -146,7 +146,21 @@ pub(crate) fn discover(entry: &mut Value) {
         .take(MAX_PROFILES)
         .collect();
     if !profiles.is_empty() {
-        entry["graphProfiles"] = schema::value(profiles);
+        let discovered = schema::value(profiles);
+        if let (Some(existing), Some(added)) =
+            (entry["graphProfiles"].as_array_mut(), discovered.as_array())
+        {
+            for item in added {
+                let duplicate = existing
+                    .iter()
+                    .any(|cur| cur["name"] == item["name"] && cur["graphId"] == item["graphId"]);
+                if !duplicate && existing.len() < MAX_PROFILES {
+                    existing.push(item.clone());
+                }
+            }
+        } else {
+            entry["graphProfiles"] = discovered;
+        }
     }
 }
 

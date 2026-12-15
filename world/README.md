@@ -46,6 +46,16 @@ cargo run --manifest-path world/Cargo.toml --bin zeroshot-world -- --json --publ
 `embed.html` showcase parameters (`autoplay=1`, `loop=1`, `chrome=minimal`, `scrollZoom=focus`)
 and the `zeroshot-world:visibility` host message.
 
+## Visualizing external factories
+
+World visualizes hosted Platform factories, local daemons, or custom factory loops through the
+provider-agnostic [Factory Feed v1](docs/factory-feed.md) interface:
+
+```sh
+zeroshot world --factory-feed ./factories.json
+zeroshot world --factory-feed /path/to/factory-adapter
+```
+
 The Rust crates here form a separate Cargo workspace to keep the renderer and its test suite
 independent of normal CLI builds. The parent CLI links the launcher library in `cli/`, which
 uses the replay engine in `core/`. Refresh both lockfiles when changing a shared dependency.

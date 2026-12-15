@@ -1,5 +1,5 @@
 use crate::common as fixtures;
-use fixtures::{NOW, agent, command, folder, repo, write};
+use fixtures::{NOW, agent, folder, repo, write};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
@@ -9,7 +9,7 @@ use time::OffsetDateTime;
 use zeroshot_world_core::{
     agents::{HistoryOptions, history_with, project_dir},
     cache_io::iso_ms,
-    feeds::FactorySpec,
+    feeds::FactoryBinding,
     host::{CmdResult, Host},
     traces::*,
 };
@@ -22,11 +22,14 @@ fn run(ms: i64, num: u32, title: &str, outcome: &str) -> Value {
     let rid = id(ms, num);
     json!({"runId":rid,"partId":rid,"atCursor":format!("c{num}"),"title":title,"status":{"phase":"finished","terminalResult":{"status":outcome}}})
 }
-fn config(dir: &Path, name: &str, prefix: &str, lanes: Value) -> FactorySpec {
-    serde_json::from_value(json!({"name":name,"source":dir,"stateDir":dir,"ledger":dir.join("ledger.jsonl"),"claimsFile":dir.join("claims.jsonl"),
-        "appliedFile":dir.join("applied.jsonl"),"factoryProfile":"","factoryTitle":prefix,"workSource":"","issuesRepo":"","issuesLabel":"","priorityLabels":[],
-        "epicLabel":"","ownerLabel":"","baseBranch":"main","delivered":["shipped"],"bad":["failed","blocked"],"ignoreKey":"","categoryKeys":["category","kind","roundKind"],
-        "stallHours":0.0,"stallMinJobs":0,"targets":[],"targetNames":[],"lanes":lanes,"operationsCommand":[]})).unwrap()
+fn config(_dir: &Path, name: &str, prefix: &str, lanes: Value) -> FactoryBinding {
+    serde_json::from_value(json!({
+        "name": name,
+        "titlePrefix": prefix,
+        "baseBranch": "main",
+        "lanes": lanes,
+    }))
+    .unwrap()
 }
 #[derive(Default)]
 struct Watch {
@@ -121,78 +124,6 @@ fn active_runs_keep_open_steps_and_are_refreshed() {
     }
     assert_eq!(w.calls.load(Ordering::Relaxed), 2);
     assert!(!tmp.path().join("run-traces.json").exists());
-}
-fn fixture_rows(path: &Path) -> Vec<Value> {
-    fs::read_to_string(path)
-        .unwrap()
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect()
-}
-
-#[test]
-fn ledger_and_change_timelines_preserve_full_history() {
-    let tmp = tempdir().unwrap();
-    let dir = tmp.path();
-    let mut cfg = config(dir, "demo", "Demo", json!([]));
-    assert!(ledger_timeline(&cfg, None, &[]).is_empty());
-    assert!(change_timeline(&cfg).is_empty());
-    let mut rows:Vec<_>=(0..30).rev().map(|i|json!({"timestamp":format!("2026-12-07T10:{i:02}:00Z"),"title":format!("Job {i}"),
-        "status":if i%2==0{"shipped"}else{"failed"},"roundKind":"fix","committedPaths":["src/app.py","tests/test_app.py"]})).collect();
-    let claims = [json!({"at":"2026-12-07T09:55:00Z","title":"Job 0","lane":"/repo"})];
-    let changes = [
-        json!({"proposal":"p-kept","status":"pending","appliedAt":"2026-12-07T08:00:00Z"}),
-        json!({"proposal":"p-kept","status":"kept","at":"2026-12-07T09:00:00Z","reason":"clean"}),
-        json!({"proposal":"p-open","status":"pending","appliedAt":"2026-12-07T11:00:00Z"}),
-    ];
-    cfg.ignore_key = String::from("skip");
-    rows.push(json!({"timestamp":"2026-12-07T10:00:00Z","skip":false}));
-    assert!(!is_valid_ledger_row(&cfg, rows.last().unwrap()));
-    assert!(!is_valid_ledger_row(
-        &cfg,
-        &json!({"timestamp":"yesterday"})
-    ));
-    assert!(is_valid_ledger_row(
-        &cfg,
-        &json!({"timestamp":"2026-12-07"})
-    ));
-    write(&cfg.ledger, &rows, NOW);
-    write(&cfg.claims_file, &claims, NOW);
-    write(&cfg.applied_file, &changes, NOW);
-    let result = ledger_with(
-        &cfg,
-        LedgerSource {
-            root: None,
-            folder_names: &["src".into(), "tests".into()],
-            cache_dir: dir,
-        },
-        &fixture_rows,
-    );
-    assert_eq!(result.len(), 30);
-    assert_eq!(result[0]["started"], "2026-12-07T09:55:00Z");
-    assert_eq!(result[0]["folders"], json!(["src", "tests"]));
-    assert_eq!(result[0]["delivered"], true);
-    assert_eq!(result[1]["bad"], true);
-    let row = json!({"summary":"å😀ø","cause":"fallback","timestamp":"2026-12-07T10:00:00Z","issueUrl":"issue","prUrl":"pr"});
-    assert_eq!(format_ledger_row(&cfg, &row, 2)["summary"], "å😀");
-    assert_eq!(format_ledger_row(&cfg, &row, 2)["link"], "pr");
-    assert_eq!(
-        format_ledger_row(
-            &cfg,
-            &json!({"cause":{"failed":true,"steps":["build",null]}}),
-            80
-        )["summary"],
-        "{'failed': True, 'steps': ['build', None]}"
-    );
-    let result = change_with(&cfg, &fixture_rows);
-    assert_eq!(result.len(), 2);
-    assert_eq!(
-        result[0],
-        json!({"proposal":"p-kept","appliedAt":"2026-12-07T08:00:00Z","resolvedAt":"2026-12-07T09:00:00Z","status":"kept","reason":"clean"})
-    );
-    assert_eq!(result[1]["proposal"], "p-open");
-    assert_eq!(result[1]["resolvedAt"], Value::Null);
 }
 #[test]
 fn attaches_operations_factory_meta_and_expeditions() {
@@ -554,60 +485,6 @@ fn a_live_agent_and_the_transcript_of_its_session_are_one_record() {
     );
     assert_eq!(agent["workTrail"][0][1], "src");
     assert_eq!(agent["live"], true);
-}
-
-#[test]
-fn commit_folders_cache_preserves_directories_outside_the_current_filter() {
-    let tmp = tempdir().unwrap();
-    let root = repo(tmp.path(), "repo", None);
-    for name in ["src", "docs"] {
-        fs::create_dir(root.join(name)).unwrap();
-        fs::write(root.join(name).join("item"), name).unwrap();
-    }
-    command(&["git", "add", "src", "docs"], &root, None);
-    command(
-        &[
-            "git",
-            "-c",
-            "user.name=fixture",
-            "-c",
-            "user.email=t@t",
-            "-c",
-            "commit.gpgsign=false",
-            "commit",
-            "-qm",
-            "add folders",
-        ],
-        &root,
-        None,
-    );
-    let cfg = config(tmp.path(), "demo", "Demo", json!([]));
-    use zeroshot_world_core::host::{default_host, run_strings};
-    let head = default_host().run(
-        &run_strings(&["git", "rev-parse", "HEAD"]),
-        Some(&root),
-        5,
-        None,
-    );
-    assert!(head.ok());
-    let rows =
-        [json!({"timestamp":"2026-12-07T00:00:00Z","commit":head.out.trim(),"status":"shipped"})];
-    write(&cfg.ledger, &rows, NOW);
-    write(&cfg.claims_file, &[], NOW);
-    let select = |folder: &str| {
-        ledger_with(
-            &cfg,
-            LedgerSource {
-                root: root.to_str(),
-                folder_names: &[folder.into()],
-                cache_dir: tmp.path(),
-            },
-            &fixture_rows,
-        )
-    };
-    assert_eq!(select("src")[0]["folders"], json!(["src"]));
-    fs::rename(&root, tmp.path().join("moved")).unwrap();
-    assert_eq!(select("docs")[0]["folders"], json!(["docs"]));
 }
 
 #[test]

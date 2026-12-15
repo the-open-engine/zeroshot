@@ -190,7 +190,7 @@ function factoryCrewWorld(laneState: 'idle' | 'running', activeStep: 'implement'
   return { world: buildWorld(state, createLayoutCache(), Date.parse(when)), nowMs: Date.parse(when) };
 }
 
-test('dark-factory lane crews walk out from campfire, swap on step handoff, and walk back when done', () => {
+test('factory lane crews walk out from campfire, swap on step handoff, and walk back when done', () => {
   const crew = createCrewMotion();
   const implKey = crewMotionKey('foundry', '1', 'implement');
   const verKey = crewMotionKey('foundry', '1', 'verify');

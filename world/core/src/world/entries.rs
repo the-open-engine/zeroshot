@@ -11,7 +11,7 @@ use std::{
 pub(super) use super::expedition_route::expeditions;
 
 use crate::{
-    feeds::{self, FactorySpec},
+    feeds::{self, FactoryBinding},
     host, repo,
 };
 
@@ -23,18 +23,9 @@ pub(super) fn text<'a>(item: &'a Value, key: &str) -> &'a str {
     item[key].as_str().unwrap_or_default()
 }
 
-pub(super) fn is_repo_path(path: &str) -> bool {
-    let path = host::expand_tilde(path);
-    path.is_dir() || (!path.is_file() && path.extension().is_none_or(|ext| ext != "toml"))
-}
-
 pub(super) fn error_entry(path: &str, error: impl ToString) -> Value {
     let target = Path::new(path);
-    let label = if target.extension().is_some_and(|ext| ext == "toml") {
-        target.parent().and_then(Path::file_name)
-    } else {
-        target.file_name()
-    };
+    let label = target.file_name();
     schema::value(Factory {
         factory: label.and_then(|s| s.to_str()).unwrap_or(path).into(),
         error: Some(error.to_string()),
@@ -311,21 +302,7 @@ pub(super) fn crew(members: &[Value], lane: &Value, seen: &Value, names: &[Strin
         .collect()
 }
 
-fn job(config: &FactorySpec, lane: &Value) -> Value {
-    let claim = feeds::read_jsonl(&config.claims_file)
-        .into_iter()
-        .rev()
-        .find(|claim| {
-            claim.get("lane") == lane.get("checkout")
-                && claim.get("at").and_then(Value::as_str).unwrap_or_default()
-                    >= text(lane, "started")
-        });
-    let Some(row) = claim else { return Value::Null };
-    let category = feeds::category(&row, Some(config));
-    json!({"title": row.get("title"), "kind": category, "category": category, "at": row.get("at")})
-}
-
-fn lane_telemetry(config: &FactorySpec, lane: &mut Value, names: &[String]) -> Value {
+fn lane_telemetry(config: &FactoryBinding, lane: &mut Value, names: &[String]) -> Value {
     let Some(id) = lane["run"]
         .as_str()
         .filter(|id| !id.is_empty())
@@ -341,9 +318,6 @@ fn lane_telemetry(config: &FactorySpec, lane: &mut Value, names: &[String]) -> V
         if let Some(value) = seen.get(key) {
             lane[key] = value.clone();
         }
-    }
-    if lane["job"].is_null() {
-        lane["job"] = job(config, lane);
     }
     let workspace = config
         .lanes
@@ -400,7 +374,7 @@ pub(super) fn apply_lane_states(entries: &mut [Value], runs: &[Value]) {
 }
 
 pub(super) fn enrich_lane(
-    config: &FactorySpec,
+    config: &FactoryBinding,
     members: &[Value],
     mut lane: Value,
     names: &[String],

@@ -8,7 +8,7 @@ use super::{
 };
 use crate::world::schema::{self, Expedition};
 use crate::{
-    feeds::FactorySpec,
+    feeds::FactoryBinding,
     host::{Host, default_host},
     repo::repo_root,
     traces::timestamps::parse_ms,
@@ -25,7 +25,7 @@ pub struct RunContext<'a> {
 }
 
 fn matches_config(
-    cfg: &FactorySpec,
+    cfg: &FactoryBinding,
     title: &str,
     cwd: &str,
     root: Option<&str>,
@@ -43,7 +43,7 @@ fn matches_config(
 
 struct Expeditions<'a> {
     entries: &'a [Value],
-    configs: &'a [FactorySpec],
+    configs: &'a [FactoryBinding],
     ctx: &'a RunContext<'a>,
 }
 
@@ -188,7 +188,7 @@ pub(crate) struct RunHistory {
 
 fn prepare(
     entries: &[Value],
-    configs: &[FactorySpec],
+    configs: &[FactoryBinding],
     runs: &[Value],
     ctx: &RunContext<'_>,
     include_unlisted: bool,
@@ -198,7 +198,7 @@ fn prepare(
     }
     let prefixes: Vec<_> = configs
         .iter()
-        .map(|c| c.factory_title.as_str())
+        .map(|c| c.title_prefix.as_str())
         .filter(|s| !s.is_empty())
         .collect();
     let workflows = workflow_names(entries);
@@ -238,7 +238,7 @@ fn prepare(
 impl RunHistory {
     pub(crate) fn load(
         entries: &[Value],
-        configs: &[FactorySpec],
+        configs: &[FactoryBinding],
         runs: &[Value],
         unlisted: bool,
         target: &crate::feeds::RunTarget,
@@ -256,7 +256,7 @@ impl RunHistory {
         )
     }
 
-    pub(crate) fn apply(&self, entries: &mut [Value], configs: &[FactorySpec]) -> Vec<Value> {
+    pub(crate) fn apply(&self, entries: &mut [Value], configs: &[FactoryBinding]) -> Vec<Value> {
         self.attach(
             entries,
             configs,
@@ -271,7 +271,7 @@ impl RunHistory {
     fn attach(
         &self,
         entries: &mut [Value],
-        configs: &[FactorySpec],
+        configs: &[FactoryBinding],
         ctx: &RunContext<'_>,
     ) -> Vec<Value> {
         let active_runs = &self.runs;
@@ -301,7 +301,7 @@ impl RunHistory {
 
 pub fn attach_with_scope(
     entries: &mut [Value],
-    configs: &[FactorySpec],
+    configs: &[FactoryBinding],
     runs: &[Value],
     ctx: RunContext<'_>,
     include_unlisted: bool,
@@ -311,7 +311,7 @@ pub fn attach_with_scope(
 
 pub fn attach_with(
     entries: &mut [Value],
-    configs: &[FactorySpec],
+    configs: &[FactoryBinding],
     runs: &[Value],
     ctx: RunContext<'_>,
 ) -> Vec<Value> {
@@ -320,7 +320,7 @@ pub fn attach_with(
 
 pub fn attach_run_timelines_scoped(
     entries: &mut [Value],
-    configs: &[FactorySpec],
+    configs: &[FactoryBinding],
     runs: &[Value],
     include_unlisted: bool,
 ) -> Vec<Value> {
@@ -339,7 +339,7 @@ pub fn attach_run_timelines_scoped(
 
 pub fn attach_run_timelines(
     entries: &mut [Value],
-    configs: &[FactorySpec],
+    configs: &[FactoryBinding],
     runs: &[Value],
 ) -> Vec<Value> {
     attach_run_timelines_scoped(entries, configs, runs, true)
@@ -351,11 +351,11 @@ mod tests {
 
     #[test]
     fn retained_run_history_reapplies_hydrated_factory_metadata() {
-        let dir = tempfile::tempdir().unwrap();
-        let cfg = crate::feeds::spec_from_json(&json!({
-            "name":"demo", "factoryTitle":"Factory", "source":dir.path(), "stateDir":dir.path(),
-            "ledger":dir.path().join("ledger"), "claimsFile":dir.path().join("claims"), "appliedFile":dir.path().join("applied")
-        })).unwrap();
+        let cfg = FactoryBinding {
+            name: "demo".into(),
+            title_prefix: "Factory".into(),
+            ..Default::default()
+        };
         let history = RunHistory {
             runs: vec![json!({"runId":"one", "title":"Factory task"})],
             traces: serde_json::Map::from_iter([(

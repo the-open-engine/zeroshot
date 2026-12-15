@@ -1,10 +1,6 @@
 use super::records::{array, cut, first, string, truth};
-use super::{ledger::read, run_traces::start_ms};
 use crate::world::schema::{self, Run};
-use crate::{
-    feeds::{self, FactorySpec},
-    traces::timestamps::parse_ms,
-};
+use crate::{feeds::FactoryBinding, traces::timestamps::parse_ms};
 use regex::Regex;
 use serde_json::{Map, Value, json};
 use std::sync::LazyLock;
@@ -59,11 +55,9 @@ fn ledger_match<'a>(run: &Value, tr: &Value, ledger: &'a [Value]) -> Option<&'a 
 }
 
 struct Factory<'a> {
-    cfg: &'a FactorySpec,
+    cfg: &'a FactoryBinding,
     entry: &'a Value,
-    claims: Vec<Value>,
     folders: Vec<&'a str>,
-    now: i64,
 }
 
 impl Factory<'_> {
@@ -83,46 +77,20 @@ impl Factory<'_> {
         if let Some(lane) = from_title {
             return Some(&lane.name);
         }
-        let t = start_ms(run);
-        self.claims
-            .iter()
-            .rev()
-            .filter(|c| parse_ms(&c["at"]).is_some_and(|v| v.abs_diff(t) <= 900_000))
-            .find_map(|c| {
-                lanes
-                    .iter()
-                    .find(|l| l.checkout.to_str() == c["lane"].as_str())
-            })
-            .or_else(|| lanes.first())
-            .map(|l| l.name.as_str())
+        lanes.first().map(|l| l.name.as_str())
     }
-    fn claim_meta(&self, tr: &Value, title: &str) -> (Value, Value, Value) {
-        let start = tr["startedMs"]
-            .as_i64()
-            .unwrap_or_default()
-            .saturating_sub(300_000);
-        let end = tr["endedMs"].as_i64().unwrap_or(self.now);
-        let claim = self
-            .claims
+
+    fn folder_hints(&self, title: &str) -> Vec<&str> {
+        self.folders
             .iter()
-            .rev()
-            .find(|c| parse_ms(&c["at"]).is_some_and(|t| (start..=end).contains(&t)))
-            .unwrap_or(&Value::Null);
-        let title = claim["title"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .unwrap_or(title);
-        let cat = claim.as_object().and_then(|r| feeds::category(r, None));
-        let folders: Vec<_> = self
-            .folders
-            .iter()
+            .copied()
             .filter(|f| {
                 Regex::new(&format!(r"\b{}\b", regex::escape(f))).is_ok_and(|re| re.is_match(title))
             })
             .take(3)
-            .collect();
-        (json!(title), json!(cat), json!(folders))
+            .collect()
     }
+
     fn meta(&self, run: &Value, tr: &Value, live: Option<&Value>) -> (Value, Value, Value) {
         let title = run_title(run);
         let fallback = json!(title);
@@ -141,8 +109,9 @@ impl Factory<'_> {
                 json!(array(&row["folders"])),
             );
         }
-        self.claim_meta(tr, &title)
+        (fallback, Value::Null, json!(self.folder_hints(&title)))
     }
+
     fn item(&self, run: &Value, tr: &Value) -> Value {
         let live = array(&self.entry["lanes"])
             .iter()
@@ -168,19 +137,17 @@ impl Factory<'_> {
 
 pub(super) fn runs(
     entry: &Value,
-    cfg: &FactorySpec,
+    cfg: &FactoryBinding,
     all: &[Value],
     traces: &Map<String, Value>,
-    now: i64,
+    _now: i64,
 ) -> Vec<Value> {
-    if cfg.factory_title.is_empty() {
+    if cfg.title_prefix.is_empty() {
         return vec![];
     }
     let ctx = Factory {
         cfg,
         entry,
-        claims: read(&cfg.claims_file),
-        now,
         folders: array(&entry["folders"])
             .iter()
             .filter(|f| truth(&f["name"]))
@@ -189,7 +156,7 @@ pub(super) fn runs(
     };
     let mut out: Vec<_> = all
         .iter()
-        .filter(|r| string(&r["title"]).starts_with(&cfg.factory_title))
+        .filter(|r| string(&r["title"]).starts_with(&cfg.title_prefix))
         .filter_map(|r| Some(ctx.item(r, traces.get(string(&r["runId"]))?)))
         .collect();
     out.sort_by_cached_key(|r| parse_ms(&r["started"]).unwrap_or_default());

@@ -5,7 +5,7 @@ use super::{
 use crate::{
     cache_io::iso_ms,
     feeds,
-    host::{Host, default_host, is_active, phase, run_start, run_strings, terminal},
+    host::{Host, is_active, phase, run_start, run_strings, terminal},
 };
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
@@ -270,53 +270,6 @@ pub fn trace_runs_shared(
         .collect();
     traces.retain(|id, _| retained.contains(id));
     traces
-}
-
-pub(super) fn commit_folders(
-    root: Option<&str>,
-    sha: &Value,
-    names: &[String],
-    cache: &Path,
-) -> Vec<String> {
-    let Some((root, sha)) = root
-        .zip(sha.as_str())
-        .filter(|(r, s)| !r.is_empty() && !s.is_empty() && !names.is_empty())
-    else {
-        return vec![];
-    };
-    let key = format!("{root}:{sha}");
-    let path = cache.join("commit-folders.json");
-    let cached = cache::read(&path);
-    let tops = if let Some(tops) = cached.get(&key) {
-        tops.clone()
-    } else {
-        let cmd = run_strings(&[
-            "git",
-            "-C",
-            root,
-            "diff-tree",
-            "--no-commit-id",
-            "--name-only",
-            "-r",
-            sha,
-        ]);
-        let result = default_host().run(&cmd, None, 5, None);
-        let tops: BTreeSet<_> = result
-            .out
-            .lines()
-            .filter(|_| result.ok())
-            .filter_map(|s| s.split_once('/').map(|(top, _)| top))
-            .collect();
-        let value = json!(tops);
-        cache::merge(&path, Map::from_iter([(key, value.clone())]));
-        value
-    };
-    array(&tops)
-        .iter()
-        .filter_map(Value::as_str)
-        .filter(|s| names.iter().any(|n| n == s))
-        .map(str::to_owned)
-        .collect()
 }
 
 /// Tool actions for replay clients that explicitly request a run's log at a cursor.

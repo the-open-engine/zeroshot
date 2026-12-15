@@ -36,6 +36,7 @@ impl WorldStore {
                 focus: self.focus,
                 runs: None,
                 target: crate::feeds::RunTarget::default(),
+                factory_feeds: self.factory_feeds.clone(),
             };
             let local = |data, _: &crate::world::metadata::SnapshotMetadata| self.replace(data);
             let (data, _) = snapshot::assemble(&paths, options, first.then_some(&local));

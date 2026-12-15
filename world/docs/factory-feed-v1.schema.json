@@ -1,0 +1,1379 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "FactoryFeedPayload",
+  "description": "Self-contained `factory-feed-v1` envelope produced by any factory backend.",
+  "type": "object",
+  "properties": {
+    "at": {
+      "type": "string"
+    },
+    "factories": {
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/definitions/FactoryFeedEntry"
+      }
+    },
+    "runs": {
+      "type": "array",
+      "items": true
+    },
+    "version": {
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    }
+  },
+  "additionalProperties": true,
+  "required": [
+    "version",
+    "factories"
+  ],
+  "definitions": {
+    "Activity": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "string",
+          "default": ""
+        },
+        "editPaths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "folder": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "default": ""
+        },
+        "step": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string",
+          "default": ""
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "at",
+        "kind",
+        "text"
+      ]
+    },
+    "Category": {
+      "type": "object",
+      "properties": {
+        "bad": {
+          "type": "integer",
+          "format": "int64",
+          "default": 0
+        },
+        "delivered": {
+          "type": "integer",
+          "format": "int64",
+          "default": 0
+        },
+        "name": {
+          "type": "string",
+          "default": ""
+        },
+        "total": {
+          "type": "integer",
+          "format": "int64",
+          "default": 0
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "name",
+        "total",
+        "delivered",
+        "bad"
+      ]
+    },
+    "Change": {
+      "type": "object",
+      "properties": {
+        "appliedAt": {
+          "type": "string"
+        },
+        "appliedMs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "at": {
+          "type": "string"
+        },
+        "proposal": {
+          "type": "string",
+          "default": ""
+        },
+        "reason": {
+          "type": "string"
+        },
+        "resolvedAt": {
+          "type": "string"
+        },
+        "resolvedMs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "proposal"
+      ]
+    },
+    "CrewMember": {
+      "type": "object",
+      "properties": {
+        "active": {
+          "type": "boolean"
+        },
+        "executionId": {
+          "type": "string"
+        },
+        "folder": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "graphKind": {
+          "type": "string"
+        },
+        "health": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HealthSignal"
+          }
+        },
+        "kind": {
+          "type": "string"
+        },
+        "lastSeen": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "type": "string"
+        },
+        "parallel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "recent": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Activity"
+          }
+        },
+        "stage": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "started": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "step": {
+          "type": "string",
+          "default": ""
+        },
+        "workerId": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "step"
+      ]
+    },
+    "Diff": {
+      "type": "object",
+      "properties": {
+        "added": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "deleted": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "files": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "folderStats": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/FolderStat"
+          }
+        },
+        "folders": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "topFiles": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/DiffTopFilesItem"
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "DiffTopFilesItem": {
+      "type": "object",
+      "properties": {
+        "added": {
+          "type": "integer",
+          "format": "int64",
+          "default": 0
+        },
+        "deleted": {
+          "type": "integer",
+          "format": "int64",
+          "default": 0
+        },
+        "path": {
+          "type": "string",
+          "default": ""
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "path",
+        "added",
+        "deleted"
+      ]
+    },
+    "FactoryFeedEntry": {
+      "description": "One factory in a `factory-feed-v1` payload.\n\nOnly `name` is required. Hosted factories (such as Zeroshot Platform factories)\nneed no local checkout or filesystem paths; local lane-based factories can\nattach `repoRoot`, `lanes`, `graph`, `operations`, and timeline records.",
+      "type": "object",
+      "properties": {
+        "alertTimeline": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/WorkItem"
+          }
+        },
+        "baseBranch": {
+          "type": "string"
+        },
+        "categories": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Category"
+          }
+        },
+        "changeTimeline": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Change"
+          }
+        },
+        "changes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Change"
+          }
+        },
+        "deliveredTotal": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "epicTimeline": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/WorkItem"
+          }
+        },
+        "epics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/WorkItem"
+          }
+        },
+        "error": {
+          "type": "string"
+        },
+        "githubUrl": {
+          "type": "string"
+        },
+        "graph": {
+          "$ref": "#/definitions/FlowNode"
+        },
+        "graphProfiles": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/GraphProfile"
+          }
+        },
+        "history": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/WorkItem"
+          }
+        },
+        "historyTotal": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "keptChanges": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "lanes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Lane"
+          }
+        },
+        "lastRunFailed": {
+          "type": "boolean"
+        },
+        "ledgerTimeline": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/WorkItem"
+          }
+        },
+        "name": {
+          "type": "string"
+        },
+        "operations": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Operations"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ownerAlerts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/WorkItem"
+          }
+        },
+        "paused": {
+          "type": "boolean"
+        },
+        "queueTimeline": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/WorkItem"
+          }
+        },
+        "repoRoot": {
+          "type": "string"
+        },
+        "roster": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/CrewMember"
+          }
+        },
+        "runTimeline": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Run"
+          }
+        },
+        "stallConfig": {
+          "$ref": "#/definitions/FactoryStallConfig"
+        },
+        "stalled": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "titlePrefix": {
+          "type": "string"
+        },
+        "triggers": {
+          "$ref": "#/definitions/FactoryTriggers"
+        },
+        "waiting": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/definitions/WorkItem"
+          }
+        },
+        "workSource": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "name"
+      ]
+    },
+    "FactoryStallConfig": {
+      "type": "object",
+      "properties": {
+        "hours": {
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        },
+        "minJobs": {
+          "type": "integer",
+          "format": "int64",
+          "default": 0
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "hours",
+        "minJobs"
+      ]
+    },
+    "FactoryTriggers": {
+      "type": "object",
+      "properties": {
+        "lastTriggeredAt": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "FlowNode": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "node"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": true,
+          "required": [
+            "kind",
+            "name"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "items": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/FlowNode"
+              }
+            },
+            "kind": {
+              "type": "string",
+              "const": "seq"
+            }
+          },
+          "additionalProperties": true,
+          "required": [
+            "kind",
+            "items"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "branches": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/FlowNode"
+              }
+            },
+            "kind": {
+              "type": "string",
+              "const": "par"
+            }
+          },
+          "additionalProperties": true,
+          "required": [
+            "kind",
+            "branches"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "body": {
+              "$ref": "#/definitions/FlowNode"
+            },
+            "kind": {
+              "type": "string",
+              "const": "loop"
+            },
+            "max": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": true,
+          "required": [
+            "kind",
+            "body"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "alts": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/FlowNode"
+              }
+            },
+            "kind": {
+              "type": "string",
+              "const": "branch"
+            },
+            "main": {
+              "$ref": "#/definitions/FlowNode"
+            }
+          },
+          "additionalProperties": true,
+          "required": [
+            "kind"
+          ]
+        }
+      ]
+    },
+    "FolderStat": {
+      "type": "object",
+      "properties": {
+        "added": {
+          "type": "integer",
+          "format": "int64",
+          "default": 0
+        },
+        "deleted": {
+          "type": "integer",
+          "format": "int64",
+          "default": 0
+        },
+        "files": {
+          "type": "integer",
+          "format": "int64",
+          "default": 0
+        },
+        "name": {
+          "type": "string",
+          "default": ""
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "name",
+        "files",
+        "added",
+        "deleted"
+      ]
+    },
+    "GraphEdge": {
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "string",
+          "default": ""
+        },
+        "loop": {
+          "type": "boolean"
+        },
+        "to": {
+          "type": "string",
+          "default": ""
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "from",
+        "to"
+      ]
+    },
+    "GraphProfile": {
+      "type": "object",
+      "properties": {
+        "canStart": {
+          "type": "boolean"
+        },
+        "edges": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/GraphEdge"
+          }
+        },
+        "factoryId": {
+          "type": "string"
+        },
+        "graphId": {
+          "type": "string",
+          "default": ""
+        },
+        "name": {
+          "type": "string",
+          "default": ""
+        },
+        "nodes": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/RunDetailsNodesItem"
+          }
+        },
+        "topologyId": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "name",
+        "graphId",
+        "nodes",
+        "edges"
+      ]
+    },
+    "HealthKind": {
+      "type": "string",
+      "enum": [
+        "rate-limited",
+        "retry-looping",
+        "context-pressure",
+        "quiet-stall"
+      ]
+    },
+    "HealthSignal": {
+      "type": "object",
+      "properties": {
+        "detail": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/definitions/HealthKind"
+        },
+        "label": {
+          "type": "string"
+        },
+        "severity": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "kind",
+        "severity",
+        "label",
+        "detail"
+      ]
+    },
+    "Job": {
+      "type": "object",
+      "properties": {
+        "finished": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "finishedMs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "id": {
+          "type": "string",
+          "default": ""
+        },
+        "runs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Run"
+          }
+        },
+        "scheduled": {
+          "type": "string"
+        },
+        "scheduledMs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "started": {
+          "type": "string"
+        },
+        "startedMs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "id"
+      ]
+    },
+    "Lane": {
+      "type": "object",
+      "properties": {
+        "ahead": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "checkout": {
+          "type": "string"
+        },
+        "checkoutRoot": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "checkpoints": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/LaneCheckpoints"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "crew": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/CrewMember"
+          }
+        },
+        "diff": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Diff"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dirty": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "ended": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "health": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HealthSignal"
+          }
+        },
+        "job": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/LaneJob"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lane": {
+          "type": "string",
+          "default": ""
+        },
+        "prStatus": {
+          "type": "string"
+        },
+        "prUrl": {
+          "type": "string"
+        },
+        "pullRequests": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/PullRequest"
+          }
+        },
+        "recent": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Activity"
+          }
+        },
+        "repoRoot": {
+          "type": "string"
+        },
+        "run": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "started": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "step": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "unpushed": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "upstreamKnown": {
+          "type": "boolean"
+        },
+        "worktree": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "lane",
+        "state"
+      ]
+    },
+    "LaneCheckpoints": {
+      "type": "object",
+      "properties": {
+        "loopIteration": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "loopIterations": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "visited": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "LaneJob": {
+      "type": "object",
+      "properties": {
+        "category": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "Operations": {
+      "type": "object",
+      "properties": {
+        "error": {
+          "type": "string"
+        },
+        "workflows": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/Workflow"
+          }
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "workflows"
+      ]
+    },
+    "PullRequest": {
+      "type": "object",
+      "properties": {
+        "branch": {
+          "type": "string",
+          "default": ""
+        },
+        "ci": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/PullRequestCi"
+            }
+          ],
+          "default": "running"
+        },
+        "head": {
+          "type": "string"
+        },
+        "number": {
+          "type": "integer",
+          "format": "int64",
+          "default": 0
+        },
+        "revision": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string",
+          "default": ""
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "number",
+        "url",
+        "branch",
+        "ci"
+      ]
+    },
+    "PullRequestCi": {
+      "type": "string",
+      "enum": [
+        "running",
+        "passing",
+        "failing",
+        "unknown"
+      ]
+    },
+    "Run": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "$ref": "#/definitions/RunAction"
+        },
+        "category": {
+          "type": "string"
+        },
+        "ended": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "endedMs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "finished": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "folders": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "id": {
+          "type": "string",
+          "default": ""
+        },
+        "jobTitle": {
+          "type": "string"
+        },
+        "lane": {
+          "type": "string"
+        },
+        "outcome": {
+          "type": "string"
+        },
+        "started": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "startedMs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "state": {
+          "type": "string"
+        },
+        "stepSpans": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": [
+              {
+                "type": "string"
+              },
+              {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64"
+              },
+              {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64"
+              }
+            ],
+            "maxItems": 3,
+            "minItems": 3
+          }
+        },
+        "steps": {
+          "$ref": "#/definitions/RunSteps"
+        },
+        "title": {
+          "type": "string"
+        },
+        "trail": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/RunTrailItem"
+          }
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "id"
+      ]
+    },
+    "RunAction": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "string",
+          "default": ""
+        },
+        "step": {
+          "type": "string",
+          "default": ""
+        },
+        "text": {
+          "type": "string",
+          "default": ""
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "at",
+        "step",
+        "text"
+      ]
+    },
+    "RunDetailsNodesItem": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "default": ""
+        },
+        "model": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string",
+          "default": ""
+        },
+        "stage": {
+          "type": "integer",
+          "format": "int64",
+          "default": 0
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "name",
+        "kind",
+        "stage"
+      ]
+    },
+    "RunSteps": {
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": [
+              {
+                "type": "string"
+              },
+              {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64"
+              },
+              {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64"
+              }
+            ],
+            "maxItems": 3,
+            "minItems": 3
+          }
+        }
+      ]
+    },
+    "RunTrailItem": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/RunTrailItemAt"
+            }
+          ],
+          "default": ""
+        },
+        "step": {
+          "type": "string",
+          "default": ""
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "step",
+        "at"
+      ]
+    },
+    "RunTrailItemAt": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "integer",
+          "format": "int64"
+        }
+      ]
+    },
+    "WorkItem": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "atMs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "bad": {
+          "type": "boolean"
+        },
+        "category": {
+          "type": "string"
+        },
+        "closed": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "closedAt": {
+          "type": "string"
+        },
+        "closedMs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "createdMs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "delivered": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "link": {
+          "type": "string"
+        },
+        "milestone": {
+          "type": "string"
+        },
+        "number": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "open": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "priority": {
+          "type": "string"
+        },
+        "priorityRank": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "started": {
+          "type": "string"
+        },
+        "startedMs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "status": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "Workflow": {
+      "type": "object",
+      "properties": {
+        "active": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "jobs": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/Job"
+          }
+        },
+        "name": {
+          "type": "string",
+          "default": ""
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "name",
+        "jobs"
+      ]
+    }
+  }
+}

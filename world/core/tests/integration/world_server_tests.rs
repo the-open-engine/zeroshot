@@ -25,10 +25,10 @@ fn registry_preserves_order_and_ignores_comments() {
     assert!(registry(Some(&path)).is_empty());
     fs::write(
         &path,
-        "   # configured targets\n /a/factory.toml \n\n/b folder/repo\n",
+        "   # configured targets\n /a/repo \n\n/b folder/repo\n",
     )
     .unwrap();
-    assert_eq!(registry(Some(&path)), ["/a/factory.toml", "/b folder/repo"]);
+    assert_eq!(registry(Some(&path)), ["/a/repo", "/b folder/repo"]);
 }
 
 #[test]

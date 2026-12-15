@@ -7,7 +7,14 @@ mod spawn;
 pub(crate) mod spawn_check;
 mod subprocess;
 
-use std::{collections::BTreeMap, path::Path, sync::OnceLock, time::Duration};
+use std::{
+    collections::BTreeMap,
+    env,
+    ffi::OsStr,
+    path::{Path, PathBuf},
+    sync::OnceLock,
+    time::Duration,
+};
 
 pub use browser::{find_chrome, spawn_headless_browser};
 pub use process::{
@@ -103,4 +110,23 @@ static DEFAULT_HOST: OnceLock<SystemHost> = OnceLock::new();
 
 pub fn default_host() -> &'static SystemHost {
     DEFAULT_HOST.get_or_init(SystemHost::default)
+}
+
+fn is_executable(path: &Path) -> bool {
+    let Ok(meta) = path.metadata() else {
+        return false;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.is_file() && meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    meta.is_file()
+}
+
+pub(crate) fn which(name: &str, path: &OsStr) -> Option<PathBuf> {
+    env::split_paths(path)
+        .map(|dir| dir.join(name))
+        .find(|p| is_executable(p))
 }

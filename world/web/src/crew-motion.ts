@@ -1,4 +1,4 @@
-/** Stateful real-motion engine for dark-factory lane crews (campfire <-> construction site <-> step handoffs). */
+/** Stateful real-motion engine for factory lane crews (campfire <-> construction site <-> step handoffs). */
 import { type TownId } from './repository-bindings.js';
 import type { CrewMember } from './activity-types.js';
 import type { Seat, Site } from './layout/types.js';
