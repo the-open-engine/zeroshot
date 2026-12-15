@@ -101,7 +101,10 @@ test('live recorder fallback keeps wheel and focus camera updates enabled', t =>
   });
   let stopped = 0;
   const stream = { getTracks: () => [{ stop: () => stopped++ }] };
-  const canvas = { width: 800, height: 600, getContext: () => ({}), captureStream: () => stream } as unknown as HTMLCanvasElement;
+  let maps = 0;
+  // No text, shapes or overlays are supported on this map-only capture context.
+  const ctx = { setTransform() {}, drawImage() { maps++; } };
+  const canvas = { width: 800, height: 600, getContext: () => ctx, captureStream: () => stream } as unknown as HTMLCanvasElement;
   class Recorder {
     static isTypeSupported() { return true; }
     state = 'inactive';
@@ -122,6 +125,10 @@ test('live recorder fallback keeps wheel and focus camera updates enabled', t =>
   recorder.startRecording();
   assert.equal(state.tlRecording, true);
   assert.equal(replayStarted, true);
+  state.labelMode = 'off';
+  state.lastPlacedLabels = [{ x: 1, y: 2, w: 10, h: 5, rec: { kind: 'dir', title: 'stale' } }];
+  recorder.compositeFrame();
+  assert.equal(maps, 1, 'Labels Off records only the map, even on the first frame after switching');
   assert.ok(!state.cam.poseOwnedByExport);
   const scale = state.cam.scale;
   easeWheelZoom(state.cam, { ax: 100, ay: 100, tx: 100, ty: 100 }, 1.2);

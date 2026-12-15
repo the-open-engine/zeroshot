@@ -5,10 +5,20 @@ import { baseName } from '../village-grouping';
 import { tierAt } from '../village-tree';
 
 export interface TreeGroup { ward: Ward; groups: TreeGroup[]; lots: Lot[] }
-export interface LayoutDistrict { definition: import('./index').VillageLayout; measure: 'loc' | 'importers'; group: TreeGroup; parents: Map<string, string>; lots: Lot[] }
+export interface LayoutDistrict { captionHeight?: number; definition: import('./index').VillageLayout; measure: 'loc' | 'importers'; group: TreeGroup; parents: Map<string, string>; lots: Lot[] }
 
 // The server's Live marker for working-tree states, the largest Date.
 const LIVE_MS = 8_640_000_000_000_000;
+const overlays = new WeakMap<Tiles, boolean>();
+export function hasLiveOverlay(tiles: Tiles) {
+  let known = overlays.get(tiles);
+  if (known === undefined) {
+    known = [...tiles.values()].some(tile => tile.lots.some(lot => lot.states.at(-1)?.[0] === LIVE_MS));
+    overlays.set(tiles, known);
+  }
+  return known;
+}
+
 const histories = new WeakMap<Tiles, boolean>();
 /**
  * Whether an atlas carries file history. The server first publishes a head-only atlas that dates every file at 0
@@ -72,8 +82,9 @@ export function treeParents(root: TreeGroup) {
   return parents;
 }
 
-// The village wire records size tiers over time, rather than exact historical LOC.
-const TIER_LOC = [20, 80, 240, 700, 2000, 6000, 18000];
+// History stores size tiers. Use midpoints of the bands in core's village/history.rs
+// (12, 40, 100, 300, 900, 2400), and the lower bound of the open-ended top band.
+const TIER_LOC = [6, 26, 70, 200, 600, 1650, 2400];
 
 /** Binary search for the number of state entries `<= epoch` (gives both commit count and active tier). */
 export function lotStateIndex(lot: Lot, epoch: number) {
@@ -89,7 +100,7 @@ export function lotStateIndex(lot: Lot, epoch: number) {
 
 export function lotLocFromTier(lot: Lot, tier: number, epoch: number) {
   if (tier < 0) return 0;
-  return epoch === Infinity ? lot.loc ?? TIER_LOC[tier] : TIER_LOC[tier] ?? 18000;
+  return epoch === Infinity ? lot.loc ?? TIER_LOC[tier] : TIER_LOC[tier] ?? TIER_LOC[TIER_LOC.length - 1];
 }
 
 export function lotLocAt(lot: Lot, epoch: number) {
@@ -172,7 +183,7 @@ function bundleLabelAt(group: TreeGroup, epoch: number) {
 function cacheWard(group: TreeGroup, epoch: number, stats: { alive: number; loc: number; from: number; until: number }) {
   const own = ownLotOf(group);
   const present = own ? tierAt(own, epoch) >= 0 : stats.alive > 0;
-  const ward: Ward = { ...group.ward, landmarks: group.lots, alive: stats.alive, loc: stats.loc, spans: present ? [[0, -1]] : [] };
+  const ward: Ward = { ...group.ward, estimatedLoc: epoch !== Infinity, landmarks: group.lots, alive: stats.alive, loc: stats.loc, spans: present ? [[0, -1]] : [] };
   if (ward.bundleLabel && epoch !== Infinity && stats.alive < ward.count) {
     ward.bundleLabel = bundleLabelAt(group, epoch);
   }

@@ -183,9 +183,13 @@ export function placeLabelBoxes(boxes: LabelBox[], bounds: { right: number; bott
     const allowIconOverlap = b.s.allowIconOverlap;
     const clear = (x: number, y: number) => boxesClear(x, y, b.w, b.h, placed) && boxesClear(x, y, b.w, b.h, bounds.hud) && (allowIconOverlap || boxesClear(x, y, b.w, b.h, bounds.icons));
     let chosen: [number, number] | null = null;
-    const nudges = labelNudges(prio, b.s.rec?.kind);
+    // A label anchored to a dependency cluster can disappear behind another label,
+    // but should never slide over a different cluster as the replay progresses.
+    const fixed = b.s.fixed && !b.focused;
+    const nudges = fixed ? [[0, 0]] : labelNudges(prio, b.s.rec?.kind);
     for (const [dx, dy] of nudges) {
       const cx = clampX(b.x + dx), cy = clampY(b.y + dy);
+      if (fixed && (cx !== b.x || cy !== b.y)) continue;
       if (clear(cx, cy)) { chosen = [cx, cy]; break; }
     }
     if (!chosen && prio >= LABEL_CONFIG.prio.pinned) {

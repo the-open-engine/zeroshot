@@ -1,4 +1,6 @@
 /** Lasting district ground, shared by grouped towns and detached run sites. */
+import { hasLiveOverlay } from '../village-layouts/tree';
+import { parseTsMs } from '../time';
 import { factoryById, type TownId } from '../repository-bindings';
 import type { AppState, FreeRepo, StaticLayout, StaticSlot } from '../world-types';
 import type { Factory } from '../factory-types';
@@ -58,11 +60,17 @@ export function townFrameAt(f: Factory, epochMs: number | null): FactoryFrame {
 
 export function compoundTerrain(townId: TownId, env: TerrainEnv) {
   const raw = factoryById(env.state.factories, townId);
-  const f = layoutFactoryAt(raw, env.epochMs);
+  // Replay opens at the snapshot time. Use the measured checkout there,
+  // without promoting earlier frames or changing the activity clock to Live.
+  const snapshotAt = parseTsMs(env.state.lastAt);
+  const atSnapshot = env.epochMs !== null && snapshotAt !== null && env.epochMs >= snapshotAt;
+  const layoutEpoch = atSnapshot && raw.layoutTree && !raw.diff && !hasLiveOverlay(raw.layoutTree.tiles)
+    ? null : env.epochMs;
+  const f = layoutFactoryAt(raw, layoutEpoch);
   const pf = layoutWork(projectFactoryAt(raw, env.epochMs));
   const base = env.stLayout.slotsByTown.get(townId)!;
   const { cx, cy } = base;
-  const snap = townFrameAt(f, env.epochMs);
+  const snap = layoutFrame(f, factoryStateAt(f, env.epochMs), layoutEpoch);
   const maturity = townMaturity(snap.totalLoc);
   const coreR = townCoreR(maturity);
   const archStyle = settlementStyle(f);
@@ -70,7 +78,7 @@ export function compoundTerrain(townId: TownId, env: TerrainEnv) {
   const vitality = vitalityFromDays(ageDays);
   const dormancy = 1 - vitality;
   const ruin = ruinFromDormancy(dormancy);
-  const { districts, districtMap } = buildDistrictsForCompound(base, snap, archStyle, env.ground, { access: districtSetback(maturity, base.allSlots.length), epoch: env.epochMs ?? Infinity });
+  const { districts, districtMap } = buildDistrictsForCompound(base, snap, archStyle, env.ground, { access: districtSetback(maturity, base.allSlots.length), epoch: layoutEpoch ?? Infinity });
   const liveOuterR = reach(cx, cy, coreR, base.allSlots.map(sl => ({ x: sl.x, y: sl.y, r: sl.maxR })));
   return { f, pf, base, cx, cy, snap, maturity, coreR, archStyle, ageDays, vitality, dormancy, ruin, districts, districtMap, liveOuterR };
 }

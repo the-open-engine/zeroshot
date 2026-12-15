@@ -11,10 +11,10 @@ import { descendants, groupPresent, lotLocAt, summarizeLots, treeGroups, treePar
 
 // Snapshot refreshes replace factory objects. Only a new atlas or measure
 // changes dependency geometry, so cache the projection by immutable tree.
-const projections = new WeakMap<LayoutTree, ReturnType<typeof projectTree>>();
-function projectTree(source: LayoutTree, definition: VillageLayout) {
+const projections = new WeakMap<LayoutTree, { repo: string; value: ReturnType<typeof projectTree> }>();
+function projectTree(source: LayoutTree, definition: VillageLayout, repo: string) {
   const { root, tree } = definition.grouping === 'dependencies'
-    ? clusterTree(source) : { root: treeGroups(source), tree: source };
+    ? clusterTree(source, repo) : { root: treeGroups(source), tree: source };
   const parents = treeParents(root);
   // Root leaves are singleton districts, including uncovered root files.
   const groups: TreeGroup[] = [...root.groups, ...root.lots.map((lot, i) => ({
@@ -28,14 +28,13 @@ function projectTree(source: LayoutTree, definition: VillageLayout) {
   return { folders: districts, layoutTree: tree, layoutDefinition: definition, layoutParents: parents };
 }
 
-export function prepareProjection(tree: LayoutTree, definition: VillageLayout) {
-  let projection = projections.get(tree);
-  if (!projection || projection.layoutDefinition !== definition) {
-    projection = projectTree(tree, definition);
-    projections.set(tree, projection);
-    treeAt(projection.layoutTree, Infinity);
-  }
-  return projection;
+export function prepareProjection(tree: LayoutTree, definition: VillageLayout, repo: string) {
+  const cached = projections.get(tree);
+  if (cached?.repo === repo && cached.value.layoutDefinition === definition) return cached.value;
+  const value = projectTree(tree, definition, repo);
+  projections.set(tree, { repo, value });
+  treeAt(value.layoutTree, Infinity);
+  return value;
 }
 
 interface LayoutStateCache { definition: VillageLayout; trees: (LayoutTree | undefined)[]; factories: Factory[] }
@@ -54,7 +53,7 @@ export function layoutState(state: AppState): AppState {
     && cached.trees.every((t, i) => t === resolved[i])) {
     return { ...state, factories: cached.factories };
   }
-  const factories = raw.map((f, i) => resolved[i] ? { ...f, ...prepareProjection(resolved[i]!, definition) } : f);
+  const factories = raw.map((f, i) => resolved[i] ? { ...f, ...prepareProjection(resolved[i]!, definition, f.factory) } : f);
   layoutStates.set(raw, { definition, trees: resolved, factories });
   return { ...state, factories };
 }

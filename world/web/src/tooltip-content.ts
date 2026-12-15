@@ -49,7 +49,7 @@ function findQuarter(state: AppState, townId: TownId | undefined, kind: 'file' |
 
 function quarterDirSub(q: QuarterNode) {
   const activeHint = q.activeFiles.length ? `editing ${baseName(q.activeFiles[0])}` : null;
-  return [fileCountText(q.files), q.loc ? `${fmtLoc(q.loc)} lines` : null, activeHint].filter(Boolean).join(' · ');
+  return [fileCountText(q.files), q.loc ? `${q.ward?.estimatedLoc ? '≈' : ''}${fmtLoc(q.loc)} lines` : null, activeHint].filter(Boolean).join(' · ');
 }
 
 function quarterFileSub(q: QuarterNode) {
@@ -66,7 +66,7 @@ function folderMetricsSub(folder: unknown) {
 
 function wardObjSub(w: Ward) {
   const files = w.alive ?? w.count;
-  return [fileCountText(files), w.loc ? `${fmtLoc(w.loc)} lines` : null].filter(Boolean).join(' · ');
+  return [fileCountText(files), w.loc ? `${w.estimatedLoc ? '≈' : ''}${fmtLoc(w.loc)} lines` : null].filter(Boolean).join(' · ');
 }
 
 function healthNote(health?: { label: string; detail?: string }[]) {
@@ -225,7 +225,9 @@ function resolveFolderTooltip(_state: AppState, hit: Selection): TooltipContent 
 
 function resolveWardTooltip(state: AppState, hit: Selection): TooltipContent | null {
   const q = hit.quarter || findQuarter(state, hit.townId, 'ward', hit.wardPath, hit.wardId);
-  const title = withSlash(q?.path || hit.wardPath || hit.wardObj?.path || hit.label || '');
+  const ward = q?.ward ?? hit.wardObj;
+  const path = q?.path || hit.wardPath || ward?.path || hit.label || '';
+  const title = ward?.cluster ? ward.bundleLabel ?? path : withSlash(path);
   if (!title) return null;
   const sub = (q ? quarterDirSub(q) : hit.wardObj ? wardObjSub(hit.wardObj) : hit.sub) || undefined;
   return { title, sub, mono: true };
@@ -363,7 +365,7 @@ function resolveWardPillTooltip(state: AppState, hit: Selection, pillText: strin
   const q = hit.quarter || findQuarter(state, hit.townId, 'ward', hit.wardPath, hit.wardId);
   const path = q?.path || hit.wardPath || hit.wardObj?.path || '';
   const isOverflow = Boolean(pillText && /^\+\d+\b/.test(pillText.trim()));
-  const useful = isOverflow || Boolean(q?.activeFiles.length) || (path.includes('/') && !pillShowsPath(pillText, path));
+  const useful = isOverflow || (q?.ward ?? hit.wardObj)?.cluster || Boolean(q?.activeFiles.length) || (path.includes('/') && !pillShowsPath(pillText, path));
   return useful ? resolveTooltip(state, hit, opts) : null;
 }
 
