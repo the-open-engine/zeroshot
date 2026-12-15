@@ -13,7 +13,7 @@ export type LabelActions = Pick<Navigation, 'focusOn' | 'openInspect'> & {
   clearHover?(): void;
   reconcileHover?(): void;
 };
-export interface LabelSpec extends Position { allowIconOverlap?: boolean; wx?: number; wy?: number; selection?: Selection; id: string; html: string; prio: number; cls: string; onclick(): void; ondblclick?(): void; rec?: LabelCaption | null }
+export interface LabelSpec extends Position { fixed?: boolean; allowIconOverlap?: boolean; wx?: number; wy?: number; selection?: Selection; id: string; html: string; prio: number; cls: string; onclick(): void; ondblclick?(): void; rec?: LabelCaption | null }
 export interface LabelContext { state: AppState; cam: Camera; rightBound: number; spotlightTownId: TownId; actions: LabelActions; add(spec: LabelSpec): void }
 
 export function isPinnedMatch(state: AppState, pred: (hit: Selection) => boolean) { return Boolean(state.inspect && pred(state.inspect)); }

@@ -303,7 +303,9 @@ pub fn live_tiers(
 pub fn overlay(paths: &mut Parcels, changes: &LiveMap) {
     for (path, &(tier, loc)) in changes {
         let parcel = paths.entry(path.clone()).or_default();
-        if parcel.states.last().map_or(-1, |s| s.1) != tier {
+        // Replay uses this marker to exclude checkout counts from the last
+        // committed frame, even when an edit leaves the building the same size.
+        if parcel.states.last().map_or(-1, |s| s.1) != tier || parcel.loc != loc {
             parcel.states.push((LIVE, tier));
         }
         parcel.loc = loc;

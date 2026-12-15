@@ -11,7 +11,7 @@ import { useHud } from './hud-store';
 
 const LABEL_OPTIONS: readonly { value: LabelMode; label: string }[] = [
   { value: 'off', label: 'Off' },
-  { value: 'minimal', label: 'Min' },
+  { value: 'minimal', label: 'Sparse' },
   { value: 'all', label: 'All' },
 ];
 

@@ -324,7 +324,7 @@ test('parent ward lookup and map selection expose identical live and replay metr
     assert.equal(selected.kind, 'ward');
     assert.deepEqual(found.ward, selected.wardObj);
     assert.equal(found.tile, store.viewTile(state, comp.f, found.ward.id));
-    assert.equal(found.ward.loc, epoch === null ? 2000 : epoch === at(2) ? 960 : 8000);
+    assert.equal(found.ward.loc, epoch === null ? 2000 : epoch === at(2) ? 280 : 2400);
   }
   store.dispose();
 });
@@ -437,4 +437,166 @@ test('dependency replay reuses Today’s coastline and keeps unchanged town stre
   const compB = second.compounds.find(c => c.townId === id)!;
   assert.strictEqual(compB.districts[0].renderRoad, compA.districts[0].renderRoad, 'unchanged town streets reuse rendered polylines between commits');
   assert.strictEqual(second.trees, first.trees, 'unchanged vegetation reuses settled trees between commits');
+});
+
+test('all dependency clusters use letters even with a shared directory and stay put during replay', async () => {
+  const { resolvePillTooltip } = await import('../src/tooltip-content');
+  const { state, id } = setup();
+  state.villageLayout = 'dependencies';
+  const tree = state.villageTrees!.get(id)!;
+  const top = tree.tiles.get(0)!;
+  const groups = [
+    ['hub', ['engine/a.ts', 'engine/b.ts', 'engine/c.ts']],
+    ['other', ['engine/d.ts', 'engine/e.ts']],
+    ['domain', ['web/src/a.ts', 'web/src/b.ts']],
+    ['rep', ['mill/x.ts', 'mill/y.ts']],
+    ['docs', ['docs/a.md', 'docs/b.md']],
+  ] as const;
+  top.wards = groups.map(([name, files], index) => {
+    const w = { ...ward(index + 20, name), count: files.length, cluster: name !== 'docs' };
+    tree.tiles.set(w.id, { wards: [], lots: files.map((path, i) => lot(path, 1, at(i + 1))), streets: [] });
+    return w;
+  });
+  const collect = (mode: 'all' | 'minimal' | 'off', day: number) => {
+    state.labelMode = mode;
+    state.world = buildWorld(state, null, at(7), at(day));
+    const comp = state.world.compounds.find(c => c.townId === id)!;
+    const labels = new Map<string, import('../src/village-labels').VillageLabelSpec>();
+    collectActiveDirLabels({
+      state, cam: state.cam, actions: { openInspect() {}, focusOn() {} },
+      add: s => labels.set(s.id.slice(('dl-' + id + '-').length), s),
+    }, comp, false, 1);
+    return labels;
+  };
+  const early = collect('minimal', 2);
+  const late = collect('minimal', 6);
+  const latest = collect('minimal', 8);
+  assert.match(late.get('hub')!.html, /≈1.8k/);
+  assert.match(latest.get('hub')!.html, /class="loc">1.5k</);
+  assert.equal(latest.get('hub')!.selection?.wardObj?.loc, 1500);
+  assert.equal(collect('minimal', 6).get('hub')!.html, late.get('hub')!.html);
+  assert.equal(late.size, 4, 'neither root files nor ordinary folders compete with real clusters');
+  const all = collect('all', 6);
+  for (const [key, caption] of [['hub', 'Cluster A'], ['other', 'Cluster B'], ['domain', 'Cluster C'], ['rep', 'Cluster D']]) {
+    const a = early.get(key)!, b = late.get(key)!;
+    assert.ok(a.html.startsWith(caption + '<span class="loc">'), a.html);
+    assert.ok(b.rec?.title.startsWith(caption + ' '));
+    assert.notEqual(a.html, b.html, 'line counts update');
+    assert.deepEqual([a.x, a.y, a.prio], [b.x, b.y, b.prio], 'neither growth nor replay metrics move labels');
+    assert.equal(b.fixed, true);
+    assert.equal(b.selection?.wardPath, key);
+    assert.equal(resolvePillTooltip(state, b.selection!, caption)?.title, key);
+    assert.equal(all.get(key)?.rec?.title, b.rec?.title);
+    assert.equal(all.get(key)?.html, b.html);
+  }
+  assert.equal(collect('off', 6).size, 0);
+  assert.ok(all.has('docs'));
+  state.cam.scale = 0.25;
+  const compact = collect('minimal', 8).get('hub')!;
+  assert.equal(compact.html, '<span class="sr-only">Cluster </span>A<span class="loc">1.5k</span>');
+  assert.equal(compact.rec?.title, 'A  1.5k');
+  assert.equal(compact.selection?.wardPath, 'hub');
+});
+
+test('large fallback folders and loose files cannot crowd clusters out of the dependency overview', () => {
+  const { state, id } = setup();
+  state.villageLayout = 'dependencies';
+  state.labelMode = 'minimal';
+  const tree = state.villageTrees!.get(id)!;
+  const top = tree.tiles.get(0)!;
+  top.wards = Array.from({ length: 51 }, (_, i) => {
+    const cluster = i < 15;
+    const w = { ...ward(10 + i, 'group-' + i), cluster, count: cluster ? 2 : 12 };
+    const lots = Array.from({ length: w.count }, (_, n) => lot(w.path + '/' + n, 1, i === 14 ? at(5) : at(1)));
+    tree.tiles.set(w.id, { wards: [], lots, streets: [] });
+    return w;
+  }).reverse();
+  top.lots = Array.from({ length: 62 }, (_, i) => lot('loose-' + i, 0));
+  const { root } = clusterTree(tree);
+  assert.equal(root.groups.filter(g => g.ward.clusterCaption).length, 15);
+  assert.ok(root.groups.length + root.lots.length <= 20);
+  const files = (g: typeof root): string[] => [...g.lots.map(l => l.path), ...g.groups.flatMap(files)];
+  assert.deepEqual(files(root).sort(), files(treeGroups(tree)).sort());
+  const overview = (day: number) => {
+    const town = buildWorld(state, null, at(8), at(day)).compounds.find(c => c.townId === id)!;
+    const labels = new Map<string, [number, number]>();
+    collectActiveDirLabels({
+      state, cam: state.cam, actions: { openInspect() {}, focusOn() {} },
+      add: label => labels.set(label.html.split('<')[0], [label.x, label.y]),
+    }, town, false, 1);
+    return labels;
+  };
+  const early = overview(2), latest = overview(8);
+  assert.deepEqual([...latest.keys()].sort(), [...'ABCDEFGHIJKLMNO'].map(letter => 'Cluster ' + letter));
+  assert.equal(early.size, 14);
+  assert.ok(!early.has('Cluster O'));
+  for (const [name, anchor] of early) assert.deepEqual(latest.get(name), anchor);
+});
+
+test('cluster overflow shows the assigned letter range past Z and keeps unrelated files separate', () => {
+  const tree = fixture();
+  tree.tiles.get(0)!.wards = Array.from({ length: 28 }, (_, i) => {
+    const w = { ...ward(i + 10, 'name-' + i), count: 2, cluster: true };
+    const paths = i === 0 ? ['Cluster B/x', 'Cluster B/y'] : ['a/' + i, 'b/' + i];
+    tree.tiles.set(w.id, { wards: [], lots: paths.map(p => lot(p, 1)), streets: [] });
+    return w;
+  }).reverse();
+  const { root, tree: packed } = clusterTree(tree);
+  const wards = [...packed.tiles.values()].flatMap(t => t.wards);
+  const captions = new Map(wards.map(w => [w.path, w.clusterCaption]));
+  assert.equal(captions.get('name-0'), 'Cluster A');
+  assert.equal(captions.get('name-1'), 'Cluster B');
+  assert.equal(captions.get('name-27'), 'Cluster AB');
+  const overflow = root.groups.find(g => g.ward.clusterRange)!;
+  assert.equal(overflow.ward.clusterRange, 'Clusters S–AB');
+  assert.deepEqual(overflow.groups.map(g => g.ward.clusterCaption),
+    [...'STUVWXYZ', 'AA', 'AB'].map(letter => 'Cluster ' + letter));
+  assert.deepEqual(root.lots.map(l => l.path), ['README.md']);
+  assert.equal(root.groups.length + root.lots.length, 20);
+  assert.ok(wards.filter(w => w.bundleLabel).every(w => !w.clusterCaption));
+});
+
+test('letters cover the outer clusters before nested groups and skip the repository title', () => {
+  const tree = fixture();
+  const [main, late] = tree.tiles.get(0)!.wards;
+  const nested = tree.tiles.get(1)!.wards[0];
+  for (const w of [main, late, nested]) w.cluster = true;
+  main.count = 4;
+  late.count = 2;
+  nested.count = 2;
+  tree.tiles.get(0)!.wards.reverse();
+  const { root } = clusterTree(tree, 'Cluster B');
+  const outer = root.groups.find(g => g.ward.id === main.id)!;
+  assert.equal(outer.ward.clusterCaption, 'Cluster A');
+  assert.equal(root.groups.find(g => g.ward.id === late.id)?.ward.clusterCaption, 'Cluster C');
+  assert.equal(outer.groups[0].ward.clusterCaption, 'Cluster D');
+  assert.equal(outer.groups[0].ward.path, nested.path);
+  assert.equal(nested.clusterCaption, undefined, 'original graph is unchanged');
+});
+
+test('the last replay frame never reveals a checkout-only file', () => {
+  const { state, id } = setup();
+  state.villageLayout = 'dependencies';
+  const tree = state.villageTrees!.get(id)!;
+  const local = lot('src/local.ts', 0, 8_640_000_000_000_000);
+  local.states = [local.states[0]];
+  tree.tiles.get(1)!.lots.push(local);
+  const district = (epoch: number | null) => buildWorld(state, null, at(8), epoch)
+    .compounds.find(c => c.townId === id)!.districtMap.get('src/main.ts')!;
+  assert.equal(district(at(8)).filesAtT, 4);
+  assert.equal(district(null).filesAtT, 5);
+});
+
+test('same-tier edits contribute measured lines only in Live, never in the final replay frame', () => {
+  const { state, id } = setup();
+  state.villageLayout = 'dependencies';
+  const edited = state.villageTrees!.get(id)!.tiles.get(1)!.lots[0];
+  edited.loc = 501;
+  edited.states.push([8_640_000_000_000_000, 4]);
+  const district = (epoch: number | null) => buildWorld(state, null, at(8), epoch)
+    .compounds.find(c => c.townId === id)!.districtMap.get('src/main.ts')!;
+  const replay = district(at(8));
+  assert.equal(replay.locAtT, 4 * 600);
+  assert.equal(replay.layout?.group.ward.estimatedLoc, true);
+  assert.equal(district(null).locAtT, 3 * 500 + 501);
 });
