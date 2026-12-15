@@ -248,6 +248,22 @@ test('a wide town label over a collision icon moves clear instead of vanishing, 
   assert.equal(place(LABEL_CONFIG.prio.detail).label.node.style.display, 'none', 'a detail label in the same spot is still culled');
 });
 
+test('a folder fits in the gap between two signs even when every preset offset misses', async () => {
+  const { placeLabelBoxes } = await import('../src/labels');
+  const sign = (id: string, y: number, prio: number) => ({
+    s: { id, prio, rec: { kind: 'dir', title: id } },
+    node: { style: {} }, x: 150, y, w: 90, h: 20,
+  });
+  const upper = sign('upper', 100, 32);
+  const lower = sign('lower', 142, 31);
+  const folder = sign('folder', 113, 30);
+  const place = () => placeLabelBoxes([upper, lower, folder] as never, { right: 300, bottom: 300, hud: [], icons: [] });
+  const gap = place()[2];
+  assert.ok(gap && gap.x === folder.x && gap.y >= 120 && gap.y <= 122, 'keep the sign centered in the available gap');
+  lower.y = 138;
+  assert.equal(place().length, 2, 'a gap narrower than the sign stays empty');
+});
+
 test('a keyboard-focused marker keeps room through density updates and yields it after blur', async () => {
   const { placeLabelBoxes } = await import('../src/labels');
   const { LABEL_CONFIG } = await import('../src/constants');

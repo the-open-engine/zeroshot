@@ -172,6 +172,24 @@ function labelBoxPriority(box: LabelBox) {
   return box.focused ? LABEL_CONFIG.prio.pinned + 1 : box.s.prio;
 }
 
+const folderReach = Math.max(...LABEL_CONFIG.nudges.map(([, dy]) => Math.abs(dy)));
+
+// A gap between two signs can be narrower than the distance between preset
+// offsets. Its nearest usable center touches one of the two padded boxes.
+function folderGap(box: LabelBox, x: number, placed: PlacedLabel[], fits: (y: number) => boolean) {
+  let best: number | undefined;
+  let distance = folderReach;
+  for (const other of placed) {
+    if (Math.abs(x - other.x) >= (box.w + other.w) / 2) continue;
+    const spacing = (box.h + other.h) / 2;
+    for (const y of [other.y - spacing, other.y + spacing]) {
+      const offset = Math.abs(y - box.y);
+      if (offset < distance && fits(y)) { best = y; distance = offset; }
+    }
+  }
+  return best;
+}
+
 export function placeLabelBoxes(boxes: LabelBox[], bounds: { right: number; bottom: number; hud: ExclusionBox[]; icons: ExclusionBox[] }) {
   // Reserve room for the keyboard target before unrelated live additions can crowd it out.
   boxes.sort((a, b) => (labelBoxPriority(b) - labelBoxPriority(a)) || a.s.id.localeCompare(b.s.id));
@@ -191,6 +209,11 @@ export function placeLabelBoxes(boxes: LabelBox[], bounds: { right: number; bott
       const cx = clampX(b.x + dx), cy = clampY(b.y + dy);
       if (fixed && (cx !== b.x || cy !== b.y)) continue;
       if (clear(cx, cy)) { chosen = [cx, cy]; break; }
+    }
+    if (!chosen && !fixed && b.s.rec?.kind === 'dir') {
+      const x = clampX(b.x);
+      const y = folderGap(b, x, placed, cy => cy === clampY(cy) && clear(x, cy));
+      if (y !== undefined) chosen = [x, y];
     }
     if (!chosen && prio >= LABEL_CONFIG.prio.pinned) {
       const cx = clampX(b.x), cy = clampY(b.y);
