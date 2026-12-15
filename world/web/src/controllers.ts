@@ -175,7 +175,12 @@ function wirePlaybackAndViewport(
       app.topbar.syncEmptyState();
     },
     captureSnapshot: () => { void app.snapshot.capture(); },
-    yieldCamera: () => app.replay.yieldCamera(),
+    yieldCamera() {
+      app.replay.yieldCamera();
+      if (state.ambientAutoplay && state.tlPlaying && !state.tlRecording) {
+        app.timeline.stopReplay();
+      }
+    },
     toggleZen: () => app.zen.toggle(),
     cycleSkin: () => app.skins.cycleSkin(),
     toggleLabels: () => app.topbar.filters.toggleLabels(),

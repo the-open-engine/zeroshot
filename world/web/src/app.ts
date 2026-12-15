@@ -155,6 +155,7 @@ function syncCameraOnStatusLoad(app: WorldApp, firstLoad: boolean, hydrated = fa
 function wireSnapshots(app: WorldApp, loop: RenderLoop, signal: AbortSignal) {
   const { hud, state, rebuildWorld } = app;
   let wasSettling = false;
+  let resumeAmbient = false;
   const embedPlayback = createEmbedPlaybackController({
     autoplay: Boolean(state.autoplay),
     hasTimeline: () => Boolean(timelineSpan(state)),
@@ -197,9 +198,18 @@ function wireSnapshots(app: WorldApp, loop: RenderLoop, signal: AbortSignal) {
     startFromBeginning() {
       state.tlFrac = state.tlIn;
       app.timeline.startReplayLoop(false);
+      state.ambientAutoplay = true;
     },
-    resumePlayback() { app.timeline.startReplayLoop(false); },
-    pausePlayback() { app.timeline.stopReplay(); },
+    resumePlayback() {
+      const keepAmbient = resumeAmbient;
+      resumeAmbient = false;
+      app.timeline.startReplayLoop(false);
+      if (keepAmbient) state.ambientAutoplay = true;
+    },
+    pausePlayback() {
+      resumeAmbient = Boolean(state.ambientAutoplay);
+      app.timeline.stopReplay();
+    },
     suspendRendering() { loop.cancelScheduledFrame(); },
     resumeRendering() { loop.redraw(); },
   });

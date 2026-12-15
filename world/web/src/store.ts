@@ -110,6 +110,7 @@ export function createStore(prefs: PrefStore, capabilities: WorldCapabilities): 
     chromeMode: prefs.embed.chrome,
     scrollZoom: prefs.embed.scrollZoom,
     autoplay: prefs.embed.autoplay,
+    ambientAutoplay: false,
     hostPaused: false,
     tlWinDays: 0,
     tlWinStart: null,
