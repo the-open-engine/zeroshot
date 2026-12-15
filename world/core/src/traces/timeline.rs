@@ -16,7 +16,7 @@ use crate::{
 use serde_json::Value;
 #[cfg(test)]
 use serde_json::json;
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path};
 
 pub struct RunContext<'a> {
     pub host: &'a dyn Host,
@@ -235,6 +235,50 @@ fn prepare(
     }
 }
 
+fn merge_run_timeline(mut existing: Vec<Value>, local_rows: Vec<Value>) -> Vec<Value> {
+    for row in local_rows {
+        let id = string(&row["id"]);
+        if !id.is_empty()
+            && let Some(slot) = existing.iter_mut().find(|cur| string(&cur["id"]) == id)
+        {
+            *slot = row;
+        } else {
+            existing.push(row);
+        }
+    }
+    existing
+}
+
+fn attach_factory_timelines(
+    entries: &mut [Value],
+    configs: &[FactoryBinding],
+    active_runs: &[Value],
+    traces: &serde_json::Map<String, Value>,
+    now: i64,
+    claimed: &mut BTreeSet<String>,
+) {
+    for entry in entries {
+        let Some(cfg) = configs.iter().find(|c| entry["factory"] == c.name) else {
+            continue;
+        };
+        let existing = entry["runTimeline"].as_array().cloned().unwrap_or_default();
+        let merged = if cfg.title_prefix.is_empty() {
+            existing
+        } else {
+            let local_rows = factory::runs(entry, cfg, active_runs, traces, now);
+            merge_run_timeline(existing, local_rows)
+        };
+        claimed.extend(
+            merged
+                .iter()
+                .map(|r| string(&r["id"]))
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned),
+        );
+        entry["runTimeline"] = Value::Array(merged);
+    }
+}
+
 impl RunHistory {
     pub(crate) fn load(
         entries: &[Value],
@@ -277,31 +321,14 @@ impl RunHistory {
         let active_runs = &self.runs;
         let traces = &self.traces;
         let mut claimed = operations::backfill(entries, active_runs, traces);
-        for entry in &mut *entries {
-            if let Some(cfg) = configs.iter().find(|c| entry["factory"] == c.name) {
-                let local_rows = factory::runs(entry, cfg, active_runs, traces, self.now);
-                let mut merged = entry["runTimeline"].as_array().cloned().unwrap_or_default();
-                for row in local_rows {
-                    let id = string(&row["id"]);
-                    if !id.is_empty()
-                        && let Some(existing) =
-                            merged.iter_mut().find(|cur| string(&cur["id"]) == id)
-                    {
-                        *existing = row;
-                    } else {
-                        merged.push(row);
-                    }
-                }
-                claimed.extend(
-                    merged
-                        .iter()
-                        .map(|r| string(&r["id"]))
-                        .filter(|id| !id.is_empty())
-                        .map(str::to_owned),
-                );
-                entry["runTimeline"] = Value::Array(merged);
-            }
-        }
+        attach_factory_timelines(
+            entries,
+            configs,
+            active_runs,
+            traces,
+            self.now,
+            &mut claimed,
+        );
         let exp = Expeditions {
             entries,
             configs,
@@ -395,6 +422,23 @@ mod tests {
         assert_eq!(run["category"], "repair");
         assert_eq!(run["folders"], json!(["z_active"]));
         assert_eq!(run["outcome"], "succeeded");
+    }
+
+    #[test]
+    fn merge_run_timeline_preserves_hosted_runs_and_updates_matching_local_ids() {
+        let existing = vec![
+            json!({"id": "hosted-1", "title": "Platform nightly", "state": "running"}),
+            json!({"id": "local-1", "title": "Stale local", "state": "running"}),
+        ];
+        let local_rows = vec![
+            json!({"id": "local-1", "title": "Traced local", "state": "succeeded"}),
+            json!({"id": "local-2", "title": "Second local", "state": "succeeded"}),
+        ];
+        let merged = merge_run_timeline(existing, local_rows);
+        assert_eq!(merged.len(), 3);
+        assert_eq!(merged[0]["id"], "hosted-1");
+        assert_eq!(merged[1]["title"], "Traced local");
+        assert_eq!(merged[2]["id"], "local-2");
     }
 
     #[test]

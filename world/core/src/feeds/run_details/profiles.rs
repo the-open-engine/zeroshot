@@ -172,12 +172,32 @@ fn label(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.'))
 }
 
+fn display_name(name: &str) -> bool {
+    let trimmed = name.trim();
+    !trimmed.is_empty() && trimmed.len() <= 128 && !trimmed.chars().any(char::is_control)
+}
+
 pub(super) fn profile(name: &str, graph: &Value) -> Option<GraphProfile> {
+    if !label(name) {
+        return None;
+    }
+    project_graph_profile(name, graph, None)
+}
+
+/// Project any Zeroshot `GraphSpec` JSON into a World `GraphProfile` foundry blueprint.
+///
+/// Accepts human display names (such as hosted Platform factory names) and optionally
+/// annotates each station node with its configured runtime model from `runtime.nodes`.
+pub fn project_graph_profile(
+    name: &str,
+    graph: &Value,
+    runtime_nodes: Option<&Value>,
+) -> Option<GraphProfile> {
     let root = graph.get("root")?;
     let mut nodes = vec![];
     let mut truncated = false;
     graph_nodes(root, 0, &mut nodes, &mut truncated);
-    if truncated || nodes.is_empty() || !label(name) {
+    if truncated || nodes.is_empty() || !display_name(name) {
         return None;
     }
     let mut names = BTreeSet::new();
@@ -187,6 +207,19 @@ pub(super) fn profile(name: &str, graph: &Value) -> Option<GraphProfile> {
             .is_some_and(|n| label(n) && names.insert(n))
     }) {
         return None;
+    }
+    if let Some(bindings) = runtime_nodes.and_then(Value::as_object) {
+        for node in &mut nodes {
+            if let Some(node_name) = node["name"].as_str()
+                && let Some(model) = bindings
+                    .get(node_name)
+                    .and_then(|binding| binding.get("model"))
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+            {
+                node["model"] = Value::String(model.to_owned());
+            }
+        }
     }
     let mut edges = Edges::new();
     flow(root, &mut edges)?;
@@ -201,7 +234,7 @@ pub(super) fn profile(name: &str, graph: &Value) -> Option<GraphProfile> {
         })
         .collect();
     Some(GraphProfile {
-        name: name.into(),
+        name: name.trim().into(),
         graph_id: graph_id(graph),
         topology_id: Some(topology_id),
         nodes: serde_json::from_value(Value::Array(nodes)).ok()?,

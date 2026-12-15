@@ -42,7 +42,7 @@ pub struct WorldStore {
     include_agents: bool,
     focus: Option<usize>,
     config_dir: PathBuf,
-    factory_feeds: Vec<crate::feeds::FactoryFeedSource>,
+    factory_feeds: crate::feeds::FactoryFeedSet,
     cache: RwLock<Cached>,
     /// The last contract error logged, so a broken record is reported once, not every refresh.
     rejected: Mutex<String>,
@@ -75,14 +75,15 @@ impl WorldStore {
         focus: Option<usize>,
         config_dir: PathBuf,
     ) -> Arc<Self> {
-        Self::build(paths, unlisted, focus, config_dir, true, Vec::new())
+        let feeds = crate::feeds::FactoryFeedSet::from_env().unwrap_or_default();
+        Self::build(paths, unlisted, focus, config_dir, true, feeds)
     }
 
     pub fn with_factory_feeds(
         paths: Arc<dyn Fn() -> Vec<String> + Send + Sync>,
         unlisted: bool,
         focus: Option<usize>,
-        factory_feeds: Vec<crate::feeds::FactoryFeedSource>,
+        factory_feeds: crate::feeds::FactoryFeedSet,
     ) -> Arc<Self> {
         Self::build(
             paths,
@@ -100,17 +101,17 @@ impl WorldStore {
         all: bool,
         include_agents: bool,
     ) -> Arc<Self> {
-        Self::replay_with_feeds(paths, all, include_agents, Vec::new())
+        let feeds = crate::feeds::FactoryFeedSet::from_env().unwrap_or_default();
+        Self::replay_with_feeds(paths, all, include_agents, feeds)
     }
 
-    /// Browser replay with provider-agnostic `factory-feed-v1` sources.
+    /// Browser replay with an already-resolved `FactoryFeedSet`.
     pub fn replay_with_feeds(
         paths: Arc<dyn Fn() -> Vec<String> + Send + Sync>,
         all: bool,
         include_agents: bool,
-        factory_feeds: Vec<crate::feeds::FactoryFeedSource>,
+        factory_feeds: crate::feeds::FactoryFeedSet,
     ) -> Arc<Self> {
-        let factory_feeds = crate::feeds::resolve_feeds(&factory_feeds).unwrap_or(factory_feeds);
         let has_feeds = !factory_feeds.is_empty();
         Self::build(
             paths,
@@ -128,9 +129,8 @@ impl WorldStore {
         focus: Option<usize>,
         config_dir: PathBuf,
         include_agents: bool,
-        factory_feeds: Vec<crate::feeds::FactoryFeedSource>,
+        factory_feeds: crate::feeds::FactoryFeedSet,
     ) -> Arc<Self> {
-        let factory_feeds = crate::feeds::resolve_feeds(&factory_feeds).unwrap_or(factory_feeds);
         let mut initial = snapshot::empty_snapshot(focus);
         initial["loading"] = json!(true);
         Arc::new(Self {
@@ -167,11 +167,7 @@ impl WorldStore {
     /// One saved map per selection of targets, so launchers never open on each other's maps.
     fn map_key(&self, paths: &[String]) -> String {
         // When several checkouts share an identity the first one selects the replay HEAD.
-        let feeds: Vec<_> = self
-            .factory_feeds
-            .iter()
-            .map(crate::feeds::FactoryFeedSource::cache_key)
-            .collect();
+        let feeds = self.factory_feeds.cache_keys();
         format!(
             "checkout:{paths:?}|{}|{:?}|agents={}|feeds={feeds:?}",
             self.unlisted, self.focus, self.include_agents

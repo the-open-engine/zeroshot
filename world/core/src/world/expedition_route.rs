@@ -87,7 +87,11 @@ impl<'a> ExpeditionRoute<'a> {
             schema::value(Expedition {
                 run: id.into(),
                 title,
-                started: Some(host::fmt_iso_secs(host::run_start(id))),
+                started: run["started"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+                    .or_else(|| Some(host::fmt_iso_secs(host::run_start(id)))),
                 cwd: self.cwd.map(str::to_owned),
                 repo_root: self.root.clone(),
                 repo_id: self
@@ -120,6 +124,11 @@ fn attached_to(
     cwd: &str,
     entries: &[Value],
 ) -> Option<String> {
+    if let Some(explicit) = run["attachedTo"].as_str().filter(|s| !s.is_empty())
+        && entries.iter().any(|item| item["factory"] == explicit)
+    {
+        return Some(explicit.to_owned());
+    }
     let title = text(run, "title").to_lowercase();
     let cwd = cwd.to_lowercase();
     for cfg in configs {
@@ -132,6 +141,24 @@ fn attached_to(
             return Some(cfg.name.clone());
         }
     }
+    if let Some(repo_slug) = run
+        .pointer("/source/repository")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    {
+        let needle = repo_slug.to_ascii_lowercase();
+        if let Some(found) = entries.iter().find(|item| {
+            item["factory"]
+                .as_str()
+                .is_some_and(|f| f.eq_ignore_ascii_case(&needle))
+                || item["githubUrl"]
+                    .as_str()
+                    .and_then(|u| u.strip_prefix("https://github.com/"))
+                    .is_some_and(|slug| slug.trim_end_matches('/').eq_ignore_ascii_case(&needle))
+        }) {
+            return Some(text(found, "factory").to_owned());
+        }
+    }
     let root = root?;
     let canonical = repo::checkouts::canonical_root(root);
     entries
@@ -142,6 +169,7 @@ fn attached_to(
 
 fn expedition(
     run: &Value,
+    traceable_ids: &BTreeSet<String>,
     metadata: &super::metadata::SnapshotMetadata,
     entries: &[Value],
     unlisted: bool,
@@ -152,14 +180,19 @@ fn expedition(
     if !unlisted && route.target(entries).is_none() {
         return None;
     }
-    let seen = feeds::zeroshot_logs::run_activity(id, &target.on(host::default_host()));
     let mut exp = route.snapshot(run);
-    metadata.project_expedition(&mut exp, &seen);
+    if traceable_ids.contains(id) {
+        let seen = feeds::zeroshot_logs::run_activity(id, &target.on(host::default_host()));
+        metadata.project_expedition(&mut exp, &seen);
+    } else {
+        metadata.project_expedition(&mut exp, run);
+    }
     Some(exp)
 }
 
 pub(super) fn expeditions(
     runs: &[Value],
+    traceable_ids: &BTreeSet<String>,
     metadata: &super::metadata::SnapshotMetadata,
     entries: &mut Vec<Value>,
     unlisted: bool,
@@ -175,7 +208,16 @@ pub(super) fn expeditions(
         let handles: Vec<_> = active
             .into_iter()
             .map(|run| {
-                s.spawn(move || expedition(run, metadata, snapshot_entries, unlisted, target))
+                s.spawn(move || {
+                    expedition(
+                        run,
+                        traceable_ids,
+                        metadata,
+                        snapshot_entries,
+                        unlisted,
+                        target,
+                    )
+                })
             })
             .collect();
         handles
@@ -196,4 +238,44 @@ pub(super) fn expeditions(
         }
     }
     found
+}
+
+/// Project feed-only runs (active and completed) into `expeditionTimeline` records so
+/// hosted factory executions appear in both live and replay Foundry views without local tracing.
+pub(super) fn feed_expedition_timeline(
+    runs: &[Value],
+    traceable_ids: &BTreeSet<String>,
+    metadata: &super::metadata::SnapshotMetadata,
+    entries: &[Value],
+) -> Vec<Value> {
+    let mut out = Vec::new();
+    for run in runs {
+        let id = text(run, "runId");
+        if id.is_empty() || traceable_ids.contains(id) {
+            continue;
+        }
+        let route = ExpeditionRoute::resolve(run, &metadata.configs, entries);
+        if route.target(entries).is_none() {
+            continue;
+        }
+        let mut exp = route.snapshot(run);
+        metadata.project_expedition(&mut exp, run);
+        for field in [
+            "startedMs",
+            "ended",
+            "endedAt",
+            "endedMs",
+            "state",
+            "outcome",
+            "steps",
+        ] {
+            if let Some(value) = run.get(field)
+                && !value.is_null()
+            {
+                exp[field] = value.clone();
+            }
+        }
+        out.push(exp);
+    }
+    out
 }

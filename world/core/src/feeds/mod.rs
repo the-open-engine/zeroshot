@@ -10,8 +10,9 @@ pub mod zeroshot_logs;
 
 pub use factory_feed::{
     FACTORY_FEED_ENV, FACTORY_FEED_VERSION, FactoryBinding, FactoryFeed, FactoryFeedEntry,
-    FactoryFeedPayload, FactoryFeedSource, LaneBinding, claimed_operation_ids, resolve_feeds,
+    FactoryFeedPayload, FactoryFeedSet, FactoryFeedSource, LaneBinding, claimed_operation_ids,
 };
+pub use run_details::profiles::project_graph_profile;
 pub use run_discovery::{Listing, Outcome as DiscoveryOutcome};
 pub use zeroshot_logs::{action_from_record, activity, stream_logs};
 

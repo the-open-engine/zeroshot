@@ -49,6 +49,16 @@ pub use registry::{
     default_target_registry_path,
 };
 pub use controller_authority::TargetHttpControlAuthority;
+#[cfg(feature = "world")]
+pub use controller_authority::{
+    HostedFactoriesSnapshot, HostedFactoryExecution, HostedFactoryRecord, HostedFactoryWorkspace,
+    HostedRepositoryWorkspace,
+};
+#[cfg(all(feature = "world", test))]
+pub use controller_authority::{
+    HostedFactoryConfiguration, HostedFactoryProfileRef, HostedRepositoryRef,
+    HostedRepositorySelection,
+};
 #[cfg(feature = "ui")]
 pub use controller_authority::TargetRunHistoryTransport;
 pub use serve::{TargetServeError, serve_direct_target};

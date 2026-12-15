@@ -5,9 +5,10 @@ use std::{
     process::ExitCode,
     sync::Arc,
 };
+pub use zeroshot_world_core;
 use zeroshot_world_core::{
     error::{Result, WorldError},
-    feeds::FactoryFeedSource,
+    feeds::FactoryFeedSet,
     host, repo, server,
     world::{self, WorldStore},
 };
@@ -67,14 +68,27 @@ pub async fn replay(
     port: Option<u16>,
     factory_feeds: Vec<String>,
 ) -> Result<()> {
-    let explicit_feeds: Vec<_> = factory_feeds
-        .iter()
-        .map(|raw| FactoryFeedSource::parse(raw))
-        .collect::<Result<_>>()?;
-    let feeds = zeroshot_world_core::feeds::resolve_feeds(&explicit_feeds)?;
-    let has_feeds = !feeds.is_empty();
+    let feeds = FactoryFeedSet::from_cli(&factory_feeds)?;
     let all = path.is_none();
-    let sources: Paths = if let Some(path) = path {
+    replay_with_feeds(path, all, include_agents, no_open, port, feeds).await
+}
+
+/// Replay with an already-resolved `FactoryFeedSet`.
+///
+/// When `all` is `false` and `path` is `None`, the map renders only the supplied factory
+/// feeds (for example `zeroshot world --target platform`) without requiring a local Git repo.
+pub async fn replay_with_feeds(
+    path: Option<PathBuf>,
+    all: bool,
+    include_agents: bool,
+    no_open: bool,
+    port: Option<u16>,
+    feeds: FactoryFeedSet,
+) -> Result<()> {
+    let has_feeds = !feeds.is_empty();
+    let sources: Paths = if all {
+        Arc::new(world::discover_paths)
+    } else if let Some(path) = path {
         if let Some(root) = repo::repo_root(&path) {
             Arc::new(move || vec![root.clone()])
         } else if has_feeds && path == std::path::Path::new(".") {
@@ -85,8 +99,12 @@ pub async fn replay(
                 path.display()
             )));
         }
+    } else if has_feeds {
+        Arc::new(Vec::new)
     } else {
-        Arc::new(world::discover_paths)
+        return Err(WorldError::InvalidInput(
+            "Pass a Git checkout, --all, --target, or --factory-feed.".into(),
+        ));
     };
     host::use_current_executable()?;
     let store = WorldStore::replay_with_feeds(sources, all, include_agents, feeds);
