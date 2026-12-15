@@ -459,4 +459,11 @@ fn retains_earlier_observations_across_refreshes_at_snapshot_time() {
     assert_eq!(obs4[2]["phase"], "finished");
     assert_eq!(obs4[2]["at"], t_submit + 150_000);
     assert!(obs4[2]["active"].as_array().unwrap().is_empty());
+
+    // After a factory disappears for MAX_ABSENT_FACTORY_POLLS consecutive polls, its bucket is evicted.
+    let empty_snap = HostedFactoriesSnapshot::default();
+    for _ in 0..8 {
+        let _ = project_hosted_factories_at(&empty_snap, t4, &mut history);
+    }
+    assert!(history.by_factory.is_empty());
 }

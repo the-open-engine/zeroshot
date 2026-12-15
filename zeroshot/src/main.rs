@@ -284,6 +284,7 @@ fn process_error_diagnostic(error: &ProcessError) -> NativeV2CliDiagnostic {
     }
 }
 
+#[cfg_attr(not(feature = "world"), allow(dead_code))]
 struct WorldCommandOptions {
     path: Option<PathBuf>,
     all: bool,

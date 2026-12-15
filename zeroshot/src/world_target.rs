@@ -24,12 +24,21 @@ use crate::native_v2_target::{
 
 const MANAGED_TOWN_NAME: &str = "Managed workspaces";
 const MAX_OBSERVATIONS_PER_RUN: usize = 256;
+const MAX_ABSENT_FACTORY_POLLS: u64 = 8;
+const MAX_TRACKED_FACTORIES: usize = 256;
+
+#[derive(Default)]
+struct FactoryObservationBucket {
+    last_seen_poll: u64,
+    runs: BTreeMap<String, Vec<schema::RunObservation>>,
+}
 
 /// Retains timestamped hosted-run observations across poll ticks so replay never rewrites
 /// earlier active steps when a run advances to a later node.
 #[derive(Default)]
 pub(crate) struct ObservationLog {
-    by_factory: BTreeMap<String, BTreeMap<String, Vec<schema::RunObservation>>>,
+    poll: u64,
+    by_factory: BTreeMap<String, FactoryObservationBucket>,
 }
 
 struct ObservationSample<'a> {
@@ -42,18 +51,25 @@ struct ObservationSample<'a> {
 }
 
 impl ObservationLog {
+    fn begin_poll(&mut self) {
+        self.poll = self.poll.saturating_add(1);
+    }
+
+    fn touch_factory(&mut self, factory_id: &str) {
+        if let Some(bucket) = self.by_factory.get_mut(factory_id) {
+            bucket.last_seen_poll = self.poll;
+        }
+    }
+
     fn record(
         &mut self,
         factory_id: &str,
         run_id: &str,
         sample: &ObservationSample<'_>,
     ) -> Vec<schema::RunObservation> {
-        let entry = self
-            .by_factory
-            .entry(factory_id.to_owned())
-            .or_default()
-            .entry(run_id.to_owned())
-            .or_default();
+        let bucket = self.by_factory.entry(factory_id.to_owned()).or_default();
+        bucket.last_seen_poll = self.poll;
+        let entry = bucket.runs.entry(run_id.to_owned()).or_default();
         if sample.phase == "finished" {
             let end_at = sample.ended_ms.unwrap_or(sample.observed_at_ms);
             if entry.is_empty()
@@ -98,11 +114,31 @@ impl ObservationLog {
 
     /// Prune runs only for a factory whose execution read succeeded and confirmed they are gone.
     fn retain_factory_runs(&mut self, factory_id: &str, seen_runs: &BTreeSet<String>) {
-        if let Some(runs) = self.by_factory.get_mut(factory_id) {
-            runs.retain(|run_id, _| seen_runs.contains(run_id));
-            if runs.is_empty() {
+        if let Some(bucket) = self.by_factory.get_mut(factory_id) {
+            bucket.runs.retain(|run_id, _| seen_runs.contains(run_id));
+            if bucket.runs.is_empty() {
                 self.by_factory.remove(factory_id);
             }
+        }
+    }
+
+    /// Evict factories absent from the fetched factory list across multiple consecutive polls,
+    /// while preserving history through single-poll listing glitches and per-factory read errors.
+    fn prune_stale_factories(&mut self) {
+        let poll = self.poll;
+        self.by_factory.retain(|_, bucket| {
+            poll.saturating_sub(bucket.last_seen_poll) < MAX_ABSENT_FACTORY_POLLS
+        });
+        while self.by_factory.len() > MAX_TRACKED_FACTORIES {
+            let Some(oldest) = self
+                .by_factory
+                .iter()
+                .min_by_key(|(_, bucket)| bucket.last_seen_poll)
+                .map(|(id, _)| id.clone())
+            else {
+                break;
+            };
+            self.by_factory.remove(&oldest);
         }
     }
 }
@@ -460,12 +496,14 @@ pub(crate) fn project_hosted_factories_at(
     observed_at: OffsetDateTime,
     history: &mut ObservationLog,
 ) -> FactoryFeedPayload {
+    history.begin_poll();
     let observed_at_ms = timestamp_ms(observed_at);
     let mut towns: BTreeMap<String, FactoryFeedEntry> = BTreeMap::new();
     let mut town_warnings: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut runs = Vec::new();
 
     for factory in &snapshot.factories {
+        history.touch_factory(&factory.id);
         let town = town_for_workspace(&factory.configuration.workspace);
         let entry = towns
             .entry(town.name.clone())
@@ -512,6 +550,8 @@ pub(crate) fn project_hosted_factories_at(
             history.retain_factory_runs(&factory.id, &seen_in_factory);
         }
     }
+
+    history.prune_stale_factories();
 
     for (town_name, warnings) in town_warnings {
         if let Some(entry) = towns.get_mut(&town_name) {
