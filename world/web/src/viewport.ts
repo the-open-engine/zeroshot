@@ -57,11 +57,12 @@ function handleTimelineHotkey(ev: KeyboardEvent, state: AppState, actions: Viewp
     if (!state.tlRecording) actions.togglePlay();
     return true;
   }
-  if (handleTrimHotkey(ev, state, actions)) return true;
+  const minimal = state.chromeMode === 'minimal';
+  if (!minimal && handleTrimHotkey(ev, state, actions)) return true;
   if (ev.metaKey || ev.ctrlKey) return false;
   const low = ev.key.toLowerCase();
   if (low === 'l' && !state.tlLive) { state.tlLoop = !state.tlLoop; actions.syncTimelineUI(); return true; }
-  if (low === 'r') { toggleReplayRecord(state, actions); return true; }
+  if (!minimal && low === 'r') { toggleReplayRecord(state, actions); return true; }
   return false;
 }
 
@@ -191,10 +192,11 @@ function handleZenHotkey(ev: KeyboardEvent, actions: ViewportActions) {
 
 function handleMapHotkey(ev: KeyboardEvent, ctx: ViewportContext) {
   const { state, actions, focusOn } = ctx;
-  if (handleZenHotkey(ev, actions)) return;
-  if (isSkinCycleHotkey(ev)) { actions.cycleSkin?.(); return; }
+  const minimal = state.chromeMode === 'minimal';
+  if (!minimal && handleZenHotkey(ev, actions)) return;
+  if (!minimal && isSkinCycleHotkey(ev)) { actions.cycleSkin?.(); return; }
   if (handleTimelineHotkey(ev, state, actions)) return;
-  if (isLabelToggleHotkey(ev)) { actions.toggleLabels?.(); return; }
+  if (!minimal && isLabelToggleHotkey(ev)) { actions.toggleLabels?.(); return; }
   handleArrowNavigation(ev, state, { focusOn, openInspect: actions.openInspect });
 }
 
@@ -206,6 +208,7 @@ function ownsSpaceKey(ev: KeyboardEvent) {
 function bindKeyboardEvents(ctx: ViewportContext, signal?: AbortSignal) {
   const { state, actions, fitAll } = ctx;
   window.addEventListener('keydown', ev => {
+    if (state.chromeMode === 'minimal') return;
     if (isSnapshotShortcut(ev, isTyping(ev))) {
       ev.preventDefault(); ev.stopImmediatePropagation();
       if (!ev.repeat) actions.captureSnapshot?.();
@@ -258,7 +261,7 @@ function paintMinimapView(
   paintMinimap: ReturnType<typeof createMinimapPainter>,
   reducedMotion: boolean,
 ) {
-  const visible = shouldShowMinimap(state.world, state.cam);
+  const visible = state.chromeMode !== 'minimal' && shouldShowMinimap(state.world, state.cam);
   const wasVisible = dom.miniBox.classList.contains('show');
   if (visible !== wasVisible) dom.miniBox.classList.toggle('show', visible);
   if (visible && (!wasVisible || !dom.mini.width || !dom.mini.height)) resizeMinimapView(dom, state);

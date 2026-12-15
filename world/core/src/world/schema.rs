@@ -60,6 +60,7 @@ mod factory;
 pub mod generate;
 mod imports;
 mod pipeline;
+mod public;
 mod snapshot;
 mod support;
 pub use activity::*;

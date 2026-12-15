@@ -31,6 +31,7 @@ export interface PushHandlers {
   onError?: (message: string) => void;
   onStatus?: (data: WorldSnapshot, controlsOnly?: boolean) => void;
   onCapabilities?: (caps: WorldCapabilities) => void;
+  onVisibility?: (paused: boolean) => void;
 }
 
 interface HostNavigation {

@@ -256,6 +256,27 @@ pub fn snapshot_once(
     data
 }
 
+/// Assemble a repository-only snapshot without local agent scans, run discovery,
+/// heavy connection graphs, or local markers. Callers publish via `publish_public`.
+pub fn snapshot_public_once(
+    paths: &[String],
+    include_unlisted_runs: bool,
+    focus: Option<usize>,
+) -> Value {
+    assemble(
+        paths,
+        SnapshotOptions {
+            unlisted: include_unlisted_runs,
+            include_agents: false,
+            focus,
+            runs: Some(Vec::new()),
+            target: feeds::RunTarget::default(),
+        },
+        None,
+    )
+    .0
+}
+
 #[cfg(test)]
 #[path = "progressive_tests.rs"]
 mod tests;

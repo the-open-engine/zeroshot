@@ -98,6 +98,7 @@ export interface SnapshotCallbacks {
   onStatusLoaded(data: WorldSnapshot, first: boolean): void;
   onControls?(): void;
   onCapabilities(caps: WorldCapabilities): void;
+  onVisibility?(paused: boolean): void;
   onOffline(): void;
 }
 

@@ -266,6 +266,9 @@ export class EmbeddedTransport implements WorldTransport {
           this.updateCapabilities(payload);
           handlers.onCapabilities?.(this.capabilities);
           break;
+        case 'zeroshot-world:visibility':
+          if (typeof payload.paused === 'boolean') handlers.onVisibility?.(payload.paused);
+          break;
       }
     };
     this.host.addEventListener('message', receive);

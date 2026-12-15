@@ -2,6 +2,7 @@
 import { bindTrackpadPinch } from './trackpad-gestures';
 import { cancelCameraMotion } from './camera.js';
 import { clampCameraScale, createCanvasGestureSession, easeWheelZoom, zoomCameraAt, type PointerSample } from './canvas-gestures.js';
+import { createScrollZoomGuard, type ScrollZoomGuard } from './embed-options.js';
 import type { WorldDom } from './dom.js';
 import { hitAt } from './hit-testing.js';
 import { HUD_HOVER_GUARD } from './hover-tip.js';
@@ -84,7 +85,13 @@ function handleWheelZoom(ev: WheelEvent, ctx: StageInputContext) {
   actions.redraw();
 }
 
-function bindStageZoom(stage: HTMLElement, ctx: StageInputContext, usingPointers: () => boolean, signal?: AbortSignal) {
+function bindStageZoom(
+  stage: HTMLElement,
+  ctx: StageInputContext,
+  usingPointers: () => boolean,
+  scrollZoom: ScrollZoomGuard,
+  signal?: AbortSignal,
+) {
   const { state, actions, dom } = ctx;
   const nativePinch = bindTrackpadPinch(stage, {
     camera: state.cam, canvas: dom.canvas, usingPointers,
@@ -96,6 +103,7 @@ function bindStageZoom(stage: HTMLElement, ctx: StageInputContext, usingPointers
     },
   }, signal);
   stage.addEventListener('wheel', ev => {
+    if (!scrollZoom.allowsWheel(ev)) return;
     if (nativePinch() && ev.ctrlKey) ev.preventDefault();
     else handleWheelZoom(ev, ctx);
   }, { passive: false, signal });
@@ -105,6 +113,7 @@ export function bindStageInput(ctx: StageInputContext, signal?: AbortSignal) {
   const { dom, state, actions } = ctx;
   const stage = dom.canvas.parentElement || dom.canvas;
   const gestures = createCanvasGestureSession();
+  const scrollZoom = createScrollZoomGuard(state.scrollZoom ?? 'always');
   let suppressClick = false;
   let suppressTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -139,12 +148,14 @@ export function bindStageInput(ctx: StageInputContext, signal?: AbortSignal) {
 
   // Any new interaction interrupts glide, including controls outside the canvas.
   window.addEventListener('pointerdown', () => cancelCameraMotion(state.cam, true), { capture: true, signal });
-  window.addEventListener('keydown', ev => { if (ev.key === 'Escape') reset(); }, { capture: true, signal });
-  window.addEventListener('blur', () => reset(true), { signal });
+  window.addEventListener('keydown', ev => { if (ev.key === 'Escape') { scrollZoom.lock(); reset(); } }, { capture: true, signal });
+  window.addEventListener('blur', () => { scrollZoom.lock(); reset(true); }, { signal });
+  dom.canvas.addEventListener('focus', () => scrollZoom.unlock(), { signal });
 
   stage.addEventListener('pointerdown', ev => {
-    if (ev.button !== 0 || ev.ctrlKey) return;
     const onLabel = ev.target instanceof Element && Boolean(ev.target.closest('.wl'));
+    if (ev.target === dom.canvas || onLabel) scrollZoom.unlock();
+    if (ev.button !== 0 || ev.ctrlKey) return;
     if (ev.target !== dom.canvas && !onLabel) return;
     state.lastMapInputMs = Date.now();
     actions.yieldCamera?.();
@@ -169,8 +180,11 @@ export function bindStageInput(ctx: StageInputContext, signal?: AbortSignal) {
 
   window.addEventListener('pointerup', ev => finishPointer(ev, false), { signal });
   window.addEventListener('pointercancel', ev => finishPointer(ev, true), { signal });
-  window.addEventListener('wheel', () => { state.cam.panVelocity = undefined; gestures.reset(); dom.canvas.classList.remove('dragging'); }, { capture: true, signal });
-  bindStageZoom(stage, ctx, gestures.isActive, signal);
+  window.addEventListener('wheel', ev => {
+    if (!scrollZoom.allowsWheel(ev)) return;
+    state.cam.panVelocity = undefined; gestures.reset(); dom.canvas.classList.remove('dragging');
+  }, { capture: true, signal });
+  bindStageZoom(stage, ctx, gestures.isActive, scrollZoom, signal);
   signal?.addEventListener('abort', () => reset(), { once: true });
 
   return () => reset();

@@ -32,6 +32,20 @@ node world/web/tests/e2e-zeroshot.mjs target/debug/zeroshot
 The last command starts the actual CLI on an ephemeral loopback port with a temporary home and
 two local Git repositories. It checks scope, history, and opt-in access to external sessions.
 
+## Public snapshot export and embeds
+
+To export a privacy-safe snapshot for static hosting or website embeds (stripping local paths,
+commit hashes/messages including `recentCommits` and `releaseReplay` with `settlement.head` set to `"public"`,
+agent sessions, operational timelines, heavy `connections`, and relation file lists):
+
+```sh
+cargo run --manifest-path world/Cargo.toml --bin zeroshot-world -- --json --public PATH... > world.json
+```
+
+`--public` requires `--json`. See [host integration](docs/host-integration.md) for opt-in
+`embed.html` showcase parameters (`autoplay=1`, `loop=1`, `chrome=minimal`, `scrollZoom=focus`)
+and the `zeroshot-world:visibility` host message.
+
 The Rust crates here form a separate Cargo workspace to keep the renderer and its test suite
 independent of normal CLI builds. The parent CLI links the launcher library in `cli/`, which
 uses the replay engine in `core/`. Refresh both lockfiles when changing a shared dependency.
