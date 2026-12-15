@@ -12,6 +12,7 @@ import { releaseLabel } from './release-replay';
 export const RECORDING_HUD_DEFAULTS = {
   hudBg: 'rgba(250,247,241,.94)', hudBorder: 'rgba(23,20,17,.17)',
   hudInk: '#171411', hudMuted: '#6f675a', hudTrack: 'rgba(23,20,17,.12)', hudAccent: '#c2240c',
+  hudAdded: '#2d6e44',
   hudFont: '"Spline Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
 };
 

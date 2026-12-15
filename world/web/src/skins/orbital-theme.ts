@@ -83,6 +83,7 @@ export const SC_TOKENS = Object.freeze({
     hudMuted: '#8ea5bc',
     hudTrack: 'rgba(78,186,232,.24)',
     hudAccent: '#38d9f5',
+    hudAdded: '#69c998',
     hudFont: '"Spline Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
     townBg: 'rgba(11,19,30,.92)',
     townFacBg: 'rgba(24,21,14,.94)',

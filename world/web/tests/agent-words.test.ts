@@ -93,18 +93,27 @@ test('replay floats an edit as playback crosses it, and stays still while paused
   assert.deepEqual(placeEditFloaters(state, towns, { at: editAt + 60_000, nowMs: NOW, liveMode: false, seen: new Map() }), []);
 });
 
-test('reduced motion shows a still floater that neither rises nor fades', () => {
+test('reduced motion shows a still floater chip that neither rises, fades, nor strokes text', () => {
   const ys: number[] = [];
   const alphas: number[] = [];
+  let strokedText = 0;
+  let fills = 0;
+  let strokes = 0;
   const ctx = makeStubCtx();
   const g = testGeometry(ctx);
   g.cam.scale = 1.48;
   g._env.reducedMotion = true;
   ctx.fillText = ((_: string, __: number, y: number) => { ys.push(y); alphas.push(ctx.globalAlpha); }) as CanvasRenderingContext2D['fillText'];
+  ctx.strokeText = (() => { strokedText++; }) as CanvasRenderingContext2D['strokeText'];
+  ctx.fill = (() => { fills++; }) as CanvasRenderingContext2D['fill'];
+  ctx.stroke = (() => { strokes++; }) as CanvasRenderingContext2D['stroke'];
   for (const age of [0.2, FLOAT_S * 0.9]) paintFloater(g, { x: 0, y: 0, townId: '0', agentId: 'x', added: 3, removed: 0, startMs: null, ageS: age }, WORLD_FLOATER);
   assert.equal(ys.length, 2);
   assert.equal(ys[0], ys[1]);
   assert.deepEqual(alphas, [1, 1]);
+  assert.equal(strokedText, 0, 'chip text is filled cleanly inside a frosted panel rather than outlined');
+  assert.equal(fills, 2);
+  assert.equal(strokes, 2);
 });
 
 // Catches a floater drawn into a neighbouring pill at focus zoom, or as a fixed-size speck at overview zoom.

@@ -90,6 +90,7 @@ export const AOE_TOKENS = Object.freeze({
     hudMuted: '#6f675a',
     hudTrack: 'rgba(23,20,17,.13)',
     hudAccent: '#c2240c',
+    hudAdded: '#2d6e44',
     hudFont: '"Spline Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
     townBg: 'rgba(250,247,241,.94)',
     townFacBg: 'rgba(255,252,246,.97)',

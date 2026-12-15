@@ -216,7 +216,10 @@ function addDirLabel(
   const titleHtml = prefix ? `<span class="sr-only">${esc(prefix)}</span>${esc(title)}` : esc(title);
   const estimated = ward?.estimatedLoc;
   const locHtml = locTagHtml(d.locAtT, estimated);
-  const statHtml = isAllLabels(ctx.state) && stat ? `<span class="add">+${stat.added}</span><span class="del">-${stat.deleted}</span>` : '';
+  const diffParts = isAllLabels(ctx.state) && stat
+    ? `${stat.added ? `<span class="add">+${stat.added}</span>` : ''}${stat.deleted ? `<span class="del">-${stat.deleted}</span>` : ''}`
+    : '';
+  const statHtml = diffParts ? `<span class="diff">${diffParts}</span>` : '';
   ctx.add({
     id: `dl-${townId}-${d.name}`, html: `${titleHtml}${locHtml}${statHtml}`, cls: 'wl wl-dir',
     x: fx, y: top - 12, wx: d.x, wy: d.y, prio, fixed: !!caption,

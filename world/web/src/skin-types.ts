@@ -106,7 +106,7 @@ export interface LightingTokens {
 }
 export interface SkinTokens {
   css: Readonly<Record<string, string>>;
-  /** Optional hudBg, hudBorder, hudInk, hudMuted, hudTrack, hudAccent and hudFont style the video date/counters. */
+  /** Optional hudBg, hudBorder, hudInk, hudMuted, hudTrack, hudAccent, hudAdded and hudFont style the video date/counters. */
   recording: Readonly<Record<string, string>>;
   /** Optional radar colors fall back to the base theme for older custom skins. */
   minimap: Readonly<Record<string, string>> & Readonly<Partial<Record<'radarActive' | 'radarDelivery' | 'radarAlert' | 'radarFrame', string>>>;
