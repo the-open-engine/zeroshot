@@ -1,6 +1,6 @@
-use super::{SnapshotOptions, assemble, snapshot_once};
+use super::{SnapshotOptions, assemble, merge_runs, snapshot_once};
 use crate::host::{Host, default_host, run_strings};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{cell::RefCell, path::Path};
 
 fn git(root: &Path, args: &[&str], input: Option<&str>) {
@@ -38,7 +38,7 @@ fn publishes_local_then_recent_then_older_history_and_keeps_json_complete() {
             focus: Some(0),
             runs: Some(vec![]),
             target: crate::feeds::RunTarget::default(),
-            factory_feeds: Vec::new(),
+            factory_feeds: crate::feeds::FactoryFeedSet::none(),
         },
         Some(&|value, _| stages.borrow_mut().push(value)),
     );
@@ -101,4 +101,20 @@ fn unborn_repo_is_a_founding_site_with_local_districts() {
     assert_eq!(entry["folders"].as_array().unwrap().len(), 1);
     assert_eq!(entry["folders"][0]["name"], "src");
     assert_eq!(entry["settlement"]["timeline"], serde_json::json!([]));
+}
+
+#[test]
+fn merge_runs_keeps_local_and_feed_runs_without_duplicating_run_ids() {
+    let local = vec![
+        json!({"runId": "local-1", "title": "Local run"}),
+        json!({"runId": "shared-1", "title": "Local view of shared run"}),
+    ];
+    let feed = vec![
+        json!({"runId": "shared-1", "title": "Feed view of shared run"}),
+        json!({"runId": "hosted-1", "title": "Hosted platform run"}),
+    ];
+    let merged = merge_runs(local, feed);
+    let ids: Vec<_> = merged.iter().filter_map(|r| r["runId"].as_str()).collect();
+    assert_eq!(ids, vec!["local-1", "shared-1", "hosted-1"]);
+    assert_eq!(merged[1]["title"], "Local view of shared run");
 }

@@ -7,7 +7,7 @@ use super::schema::{self, Factory};
 use super::snapshot::profile;
 use crate::{
     error::WorldError,
-    feeds::{self, FactoryBinding, FactoryFeedEntry, FactoryFeedPayload, FactoryFeedSource},
+    feeds::{self, FactoryBinding, FactoryFeedEntry, FactoryFeedPayload, FactoryFeedSet},
     host, repo,
 };
 
@@ -75,7 +75,7 @@ fn complete_factory(report: &mut Value, binding: &FactoryBinding) {
         .iter()
         .filter(|lane| lane.is_object())
         .cloned()
-        .map(|lane| entries::enrich_lane(binding, &members, lane, &names))
+        .map(|lane| entries::hydrate_lane(binding, &members, lane, &names))
         .collect();
 }
 
@@ -88,10 +88,11 @@ pub(super) struct Targets {
 }
 
 impl Targets {
-    pub(super) fn load(paths: &[String], feeds: &[FactoryFeedSource]) -> Self {
+    pub(super) fn load(paths: &[String], feeds: &FactoryFeedSet) -> Self {
         let (feed_results, heads) = std::thread::scope(|s| {
             let feed_handle = s.spawn(|| {
                 feeds
+                    .sources()
                     .iter()
                     .map(|source| {
                         let out = profile("factory_feed_snapshot", || {
@@ -278,7 +279,7 @@ mod tests {
         let repo = git_repo(&repo_dir);
         let missing = dir.path().join("missing-repo");
         let paths = [missing.to_string_lossy().into_owned(), repo.clone()];
-        let targets = Targets::load(&paths, &[]);
+        let targets = Targets::load(&paths, &FactoryFeedSet::none());
         assert_eq!(targets.entries.len(), 2);
         assert_eq!(targets.entries[0]["factory"], "missing-repo");
         assert!(targets.entries[0]["error"].is_string());
@@ -320,8 +321,9 @@ mod tests {
             .to_string(),
         )
         .unwrap();
-        let feed = FactoryFeedSource::File(feed_path);
-        let targets = Targets::load(&[repo], &[feed]);
+        let feeds =
+            FactoryFeedSet::from_sources(vec![crate::feeds::FactoryFeedSource::File(feed_path)]);
+        let targets = Targets::load(&[repo], &feeds);
         assert_eq!(targets.entries.len(), 2);
         assert_eq!(targets.entries[0]["factory"], "platform-payments");
         assert_eq!(targets.entries[0]["kind"], "factory");

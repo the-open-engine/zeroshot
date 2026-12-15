@@ -7,7 +7,7 @@ use std::{
 };
 use zeroshot_world_core::{
     error::{Result, WorldError},
-    feeds::FactoryFeedSource,
+    feeds::FactoryFeedSet,
     host, repo, server,
     world::{self, WorldStore},
 };
@@ -67,11 +67,7 @@ pub async fn replay(
     port: Option<u16>,
     factory_feeds: Vec<String>,
 ) -> Result<()> {
-    let explicit_feeds: Vec<_> = factory_feeds
-        .iter()
-        .map(|raw| FactoryFeedSource::parse(raw))
-        .collect::<Result<_>>()?;
-    let feeds = zeroshot_world_core::feeds::resolve_feeds(&explicit_feeds)?;
+    let feeds = FactoryFeedSet::from_cli(&factory_feeds)?;
     let has_feeds = !feeds.is_empty();
     let all = path.is_none();
     let sources: Paths = if let Some(path) = path {

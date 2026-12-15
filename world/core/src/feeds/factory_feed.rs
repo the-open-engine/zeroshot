@@ -319,16 +319,54 @@ fn invoke_feed_command(binary: &Path, host: &dyn Host) -> Result<FactoryFeedPayl
     parse_payload(&done.out)
 }
 
-/// Resolve active feeds from explicit CLI flags, falling back to
-/// `ZEROSHOT_WORLD_FACTORY_FEED` when no explicit feeds were supplied.
-pub fn resolve_feeds(explicit: &[FactoryFeedSource]) -> Result<Vec<FactoryFeedSource>> {
-    if !explicit.is_empty() {
-        return Ok(explicit.to_vec());
+/// Already-resolved set of factory feed sources.
+///
+/// Resolved once at the CLI or library entry point so downstream snapshot
+/// assembly, startup preview caching, and `--public` exports never re-read
+/// environment variables or disagree on active feeds.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FactoryFeedSet(Vec<FactoryFeedSource>);
+
+impl FactoryFeedSet {
+    pub fn none() -> Self {
+        Self(Vec::new())
     }
-    match FactoryFeedSource::from_env() {
-        Some(Ok(source)) => Ok(vec![source]),
-        Some(Err(err)) => Err(err),
-        None => Ok(Vec::new()),
+
+    pub fn from_sources(sources: Vec<FactoryFeedSource>) -> Self {
+        Self(sources)
+    }
+
+    pub fn from_env() -> Result<Self> {
+        match FactoryFeedSource::from_env() {
+            Some(Ok(source)) => Ok(Self(vec![source])),
+            Some(Err(err)) => Err(err),
+            None => Ok(Self::none()),
+        }
+    }
+
+    /// Parse explicit `--factory-feed` values, falling back to
+    /// `ZEROSHOT_WORLD_FACTORY_FEED` only when no explicit flags were passed.
+    pub fn from_cli(raw: &[String]) -> Result<Self> {
+        if raw.is_empty() {
+            return Self::from_env();
+        }
+        let sources = raw
+            .iter()
+            .map(|item| FactoryFeedSource::parse(item))
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Self(sources))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn sources(&self) -> &[FactoryFeedSource] {
+        &self.0
+    }
+
+    pub fn cache_keys(&self) -> Vec<String> {
+        self.0.iter().map(FactoryFeedSource::cache_key).collect()
     }
 }
 
@@ -503,5 +541,21 @@ mod tests {
         let failing = MockHost::fail(2, "boom");
         let err = source.snapshot_with(&failing).unwrap_err().to_string();
         assert!(err.contains("factory feed '/bin/my-feed' failed"), "{err}");
+    }
+
+    #[test]
+    fn factory_feed_set_builds_stable_cache_keys_and_rejects_empty_entries() {
+        let set = FactoryFeedSet::from_cli(&[
+            "/tmp/platform.json".into(),
+            "/usr/local/bin/adapter".into(),
+        ])
+        .unwrap();
+        assert!(!set.is_empty());
+        assert_eq!(
+            set.cache_keys(),
+            vec!["file:/tmp/platform.json", "cmd:/usr/local/bin/adapter"]
+        );
+        assert!(FactoryFeedSet::none().is_empty());
+        assert!(FactoryFeedSet::from_cli(&["   ".into()]).is_err());
     }
 }
