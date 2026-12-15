@@ -171,22 +171,12 @@ record! { Steering {
 
    }
    optional {
-       turn_active: bool,
-       can_interrupt: bool,
-       modes: Vec<String>,
-       mode: String,
        can_send: bool,
        can_stop: bool,
-       can_delete_worktree: bool,
-       reason: String,
-       resume_cmd: String,
        permission_mode: String,
-       queued_count: i64,
-       pane: String,
    }
    nullable {
-       transport: Option<SteeringTransport>,
-       fallback_reason: Option<String>,
+
    }
 }}
 
@@ -202,11 +192,6 @@ record! { AgentOutcome {
    nullable {
 
    }
-}}
-
-string_enum! { SteeringTransport {
-    Acp => "acp",
-    Cli => "cli",
 }}
 
 string_enum! { AgentOutcomeKind {

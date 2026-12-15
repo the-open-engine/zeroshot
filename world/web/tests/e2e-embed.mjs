@@ -62,7 +62,7 @@ export async function checkCrossOriginEmbed(cdp, mapOrigin, snapshot, canvasMetr
     await waitFor(() => inFrame(`document.querySelector('#scope-btn').textContent.includes(${JSON.stringify(repo.factory)})`), 'focus selected repository');
     assert.equal(await inFrame("document.querySelector('#drawer, [data-world-action]') === null"), true);
     assert.equal(await cdp.eval('viewer.destroy(); disposed && !frames.length'), true);
-    const polls = cdp.requests.filter(r => r.url.includes('/status.json') || r.url.includes('/operations.json'));
+    const polls = cdp.requests.filter(r => r.url.includes('/status.json'));
     assert.deepEqual(polls, [], 'embedded map uses host data');
   } finally {
     parent.closeAllConnections();

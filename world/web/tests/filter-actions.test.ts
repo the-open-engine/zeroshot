@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createFilterActions } from '../src/filter-actions';
 import { createPrefStore, createStore } from '../src/store';
 
-const caps = { localActions: false, chat: false, recording: false };
+const caps = { localActions: false, recording: false };
 
 test('legacy dashboard filters cannot hide recorded history when the player opens', () => {
   const prefs = createPrefStore({ getItem: () => 'true', setItem() {} });

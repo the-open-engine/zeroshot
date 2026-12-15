@@ -63,10 +63,10 @@ function verifySettlements(factories) {
   }
 }
 
-async function launch(cwd, args, expected, sessions = 0) {
+async function launch(cwd, args, expected, sessions = 0, extraEnv = {}) {
   const proc = spawn(binary, ['world', '--no-open', '--port', '0', ...args], {
     cwd,
-    env,
+    env: { ...env, ...extraEnv },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   const exited = once(proc, 'close');
@@ -165,6 +165,7 @@ async function verify() {
     })
   );
   await launch(workspace, ['--factory-feed', feedPath], ['hosted-demo']);
+  await launch(workspace, [], ['hosted-demo'], 0, { ZEROSHOT_WORLD_FACTORY_FEED: feedPath });
   await launch(first, ['--include-agents'], ['alpha'], 1);
   await launch(first, [], ['alpha']);
   for (const args of [[], ['--all', first], ['missing']]) {

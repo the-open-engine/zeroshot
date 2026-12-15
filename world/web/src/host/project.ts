@@ -36,7 +36,7 @@ function projectProfile(profile: WorldProfile): GraphProfile {
 export function projectRepository(repo: WorldRepository): Factory {
   const profiles = unique(repo.profiles ?? [], p => p.factoryId);
   return {
-    repoId: repo.id, factory: repo.name, kind: 'repo', checkoutRoot: null, canChat: false,
+    repoId: repo.id, factory: repo.name, kind: 'repo', checkoutRoot: null,
     canStart: false, graphProfiles: Array.from(profiles.values(), projectProfile),
   };
 }
@@ -98,7 +98,7 @@ export function toWorldSnapshot(data: WorldData): HostSnapshot {
     schemaVersion: 1, hostRevision: data.revision, at: data.at, factories: [...repositories.values()],
     expeditions: expeditionTimeline.filter(e => e.endedMs == null), expeditionTimeline,
     externalAgents: [], externalAgentTimeline: [], relations: [],
-    host: { localActions: false, chat: false, village: false },
+    host: { localActions: false, village: false },
   };
 }
 

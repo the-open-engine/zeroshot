@@ -88,11 +88,10 @@ pub(super) struct Targets {
 }
 
 impl Targets {
-    pub(super) fn load(paths: &[String], explicit_feeds: &[FactoryFeedSource]) -> Self {
-        let resolved_feeds = feeds::resolve_feeds(explicit_feeds);
+    pub(super) fn load(paths: &[String], feeds: &[FactoryFeedSource]) -> Self {
         let (feed_results, heads) = std::thread::scope(|s| {
-            let feed_handle = s.spawn(|| match &resolved_feeds {
-                Ok(sources) => sources
+            let feed_handle = s.spawn(|| {
+                feeds
                     .iter()
                     .map(|source| {
                         let out = profile("factory_feed_snapshot", || {
@@ -100,11 +99,7 @@ impl Targets {
                         });
                         (source.label(), out)
                     })
-                    .collect::<Vec<_>>(),
-                Err(err) => vec![(
-                    "factory-feed".into(),
-                    Err(WorldError::External(err.to_string())),
-                )],
+                    .collect::<Vec<_>>()
             });
             let heads = profile("repo_heads", || repo_heads(s, paths));
             let feed_results = feed_handle.join().unwrap_or_else(|_| {

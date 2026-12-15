@@ -110,6 +110,7 @@ impl WorldStore {
         include_agents: bool,
         factory_feeds: Vec<crate::feeds::FactoryFeedSource>,
     ) -> Arc<Self> {
+        let factory_feeds = crate::feeds::resolve_feeds(&factory_feeds).unwrap_or(factory_feeds);
         let has_feeds = !factory_feeds.is_empty();
         Self::build(
             paths,
@@ -129,6 +130,7 @@ impl WorldStore {
         include_agents: bool,
         factory_feeds: Vec<crate::feeds::FactoryFeedSource>,
     ) -> Arc<Self> {
+        let factory_feeds = crate::feeds::resolve_feeds(&factory_feeds).unwrap_or(factory_feeds);
         let mut initial = snapshot::empty_snapshot(focus);
         initial["loading"] = json!(true);
         Arc::new(Self {

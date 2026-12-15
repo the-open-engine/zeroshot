@@ -40,23 +40,10 @@ export type SnapshotDataMarkerDiagnostics = {
 };
 
 export type Steering = {
-  canDeleteWorktree?: boolean;
-  canInterrupt?: boolean;
   canSend?: boolean;
   canStop?: boolean;
-  fallbackReason?: (string | null);
-  mode?: string;
-  modes?: Array<string>;
-  pane?: string;
   permissionMode?: string;
-  queuedCount?: number;
-  reason?: string;
-  resumeCmd?: string;
-  transport?: (SteeringTransport | null);
-  turnActive?: boolean;
 };
-
-export type SteeringTransport = "acp" | "cli";
 
 export type WorkItem = {
   at?: string;

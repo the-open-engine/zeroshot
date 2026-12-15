@@ -1,4 +1,4 @@
-//! Cache files are shared with the Python launcher. Reuse parsed records until the file changes.
+//! Reuse parsed trace cache files until modified on disk.
 use crate::{cache_io, host::home_dir};
 use parking_lot::Mutex;
 use serde_json::{Map, Value};

@@ -125,7 +125,6 @@ pub(super) fn head_report(head: &RepoHead, entries: &[Value], auto: bool) -> Val
         kind: Some("repo".into()),
         auto: Some(auto),
         paused: Some(false),
-        restart_requested: Some(false),
         stalled: Some(None),
         lanes: Some(vec![]),
         roster: Some(vec![]),
@@ -328,12 +327,21 @@ fn lane_telemetry(config: &FactoryBinding, lane: &mut Value, names: &[String]) -
     {
         lane["diff"] = diff;
     }
-    lane["checkpoints"] = repo::run_checkpoints(&id, host::default_host())
+    if let Some(checkpoints) = repo::run_checkpoints(&id, host::default_host())
         .into_iter()
         .next()
-        .unwrap_or_else(
-            || json!({"count": 0, "loopIteration": 0, "loopIterations": [], "visited": []}),
-        );
+    {
+        let has_local = checkpoints["count"].as_u64().unwrap_or(0) > 0
+            || checkpoints["visited"]
+                .as_array()
+                .is_some_and(|v| !v.is_empty());
+        if has_local || lane["checkpoints"].is_null() {
+            lane["checkpoints"] = checkpoints;
+        }
+    } else if lane["checkpoints"].is_null() {
+        lane["checkpoints"] =
+            json!({"count": 0, "loopIteration": 0, "loopIterations": [], "visited": []});
+    }
     seen
 }
 
@@ -391,7 +399,11 @@ pub(super) fn enrich_lane(
         }
         lane["repoRoot"] = json!(info.canonical_root);
     }
-    lane["crew"] = json!(crew(members, &lane, &seen, names));
+    let derived = crew(members, &lane, &seen, names);
+    let has_supplied_crew = lane["crew"].as_array().is_some_and(|rows| !rows.is_empty());
+    if !derived.is_empty() || !has_supplied_crew {
+        lane["crew"] = json!(derived);
+    }
     lane
 }
 

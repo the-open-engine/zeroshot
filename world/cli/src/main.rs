@@ -39,7 +39,7 @@ struct Cli {
     #[arg(long)]
     json: bool,
     /// Strip local paths, agent sessions, and operational data for public embedding (requires --json)
-    #[arg(long, requires = "json")]
+    #[arg(long, requires = "json", conflicts_with = "factory_feeds")]
     public: bool,
     /// Serve a saved snapshot as a read-only map without discovery
     #[arg(long, value_name = "PATH", conflicts_with_all = ["json", "paths"])]
@@ -127,11 +127,16 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         let started = server::start_snapshot_loopback(path, cli.port).await;
         return serve(started, cli.port, open, output).await;
     }
-    let factory_feeds: Vec<_> = cli
+    let explicit_feeds: Vec<_> = cli
         .factory_feeds
         .iter()
         .map(|raw| FactoryFeedSource::parse(raw))
         .collect::<Result<_>>()?;
+    let factory_feeds = if cli.public {
+        Vec::new()
+    } else {
+        zeroshot_world_core::feeds::resolve_feeds(&explicit_feeds)?
+    };
     let has_feeds = !factory_feeds.is_empty();
     let paths = sources(&cli.paths, has_feeds)?;
     let unlisted = cli.paths.is_empty() && !has_feeds;
@@ -185,7 +190,7 @@ mod tests {
         let (args, cfg) = parse_render(&[
             "zeroshot-world",
             "render",
-            "the-open-engine/zeroshot-world",
+            "the-open-engine/zeroshot",
             "--size",
             "vertical",
             "--fps",
@@ -223,7 +228,7 @@ mod tests {
         assert_eq!(cfg.hud.title.as_deref(), Some("Release"));
         assert_eq!(args.branch.as_deref(), Some("main"));
         assert_eq!(args.clone_depth, Some(50));
-        assert_eq!(args.paths, vec!["the-open-engine/zeroshot-world"]);
+        assert_eq!(args.paths, vec!["the-open-engine/zeroshot"]);
     }
 
     #[test]
@@ -263,6 +268,17 @@ mod tests {
         assert!(
             Cli::try_parse_from(["zeroshot-world", "--public", "."]).is_err(),
             "--public without --json must be rejected"
+        );
+        assert!(
+            Cli::try_parse_from([
+                "zeroshot-world",
+                "--json",
+                "--public",
+                "--factory-feed",
+                "./feed.json"
+            ])
+            .is_err(),
+            "--public with --factory-feed must be rejected"
         );
         let parsed = Cli::try_parse_from(["zeroshot-world", "--json", "--public", "."]).unwrap();
         assert!(parsed.json);

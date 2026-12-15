@@ -37,7 +37,7 @@ test('empty search surfaces deduplicated recent jumps and active agents first, t
 
 function fixture() {
   const prefs = createPrefStore(null, '');
-  const state = createStore(prefs, { localActions: false, chat: false, recording: false });
+  const state = createStore(prefs, { localActions: false, recording: false });
   state.factories = [{ factory: 'project', kind: 'repo', repoRoot: '/project', folders: [{ name: 'src/parser' }], waiting: [{ number: 22, title: 'Global fuzzy palette' }],
     lanes: [{ lane: 'one', state: 'running', run: 'shared', title: 'Factory build' }] }];
   state.externalAgents = [{ id: 'live', title: 'Codex task', harness: 'codex', state: 'working', attachedTo: 'project' },

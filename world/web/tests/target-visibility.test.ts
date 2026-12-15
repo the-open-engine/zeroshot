@@ -23,7 +23,7 @@ function makeRepo(name: string, extra: Partial<Factory> = {}): Factory {
 
 function liveState(factories: Factory[], liveAgents: { attachedTo: string }[] = []) {
   const prefs = createPrefStore(null, '');
-  const state = createStore(prefs, { localActions: true, chat: true, recording: true });
+  const state = createStore(prefs, { localActions: true, recording: true });
   state.factories = factories;
   state.externalAgents = liveAgents.map((a, i) => ({
     id: `ext-${i}`,
@@ -71,7 +71,7 @@ test('first-run auto-only users without explicit targets or live agents keep dis
 
 test('embed mode keeps auto repos visible unless explicitly hidden', () => {
   const prefs = createPrefStore(null, '');
-  const state = createStore(prefs, { localActions: false, chat: false, recording: true });
+  const state = createStore(prefs, { localActions: false, recording: true });
   state.factories = [
     makeRepo('explicit', { auto: false }),
     makeRepo('auto-idle', { auto: true }),
@@ -107,7 +107,7 @@ test('createTargetActions toggles visibility, promotes discovered repos, adds ta
   ]);
   let changed = 0;
   const transport: WorldTransport = {
-    capabilities: { localActions: true, chat: true, recording: true },
+    capabilities: { localActions: true, recording: true },
     fetchStatus: async () => ({ loading: true }),
     fetchSkins: async () => ({ skins: [] }),
     fetchTargets: async () => ({

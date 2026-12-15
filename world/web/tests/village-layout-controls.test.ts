@@ -13,7 +13,7 @@ import { VillageStore } from '../src/village-store';
 import type { WorldTransport } from '../src/types';
 import type { VillagePage, Ward } from '../src/village-types';
 
-const caps = { localActions: false, chat: false, recording: false, village: true };
+const caps = { localActions: false, recording: false, village: true };
 function setup() {
   const saved = new Map<string, string>();
   const storage = { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => { saved.set(k, v); } };

@@ -64,7 +64,7 @@ fn event(t: i64, active: &[(&str, &str, i64)]) -> Value {
 fn parallel_and_loop_steps_survive_disk_cache_reload() {
     let tmp = tempdir().unwrap();
     let t = NOW * 1000 - 600_000;
-    let r = run(t, 101, "Autogtm inner #394", "succeeded");
+    let r = run(t, 101, "Demo inner #394", "succeeded");
     let w = Watch {
         rows: vec![
             event(t + 1000, &[("e1", "worker", t + 1000)]),
@@ -131,7 +131,7 @@ fn attaches_operations_factory_meta_and_expeditions() {
     let dir = tmp.path();
     let t = NOW * 1000;
     let runs = [
-        run(t - 300_000, 201, "buyers-group-email / job 99", "succeeded"),
+        run(t - 300_000, 201, "daily-digest-email / job 99", "succeeded"),
         run(t - 240_000, 202, "Demo factory batch 4 lane B", "succeeded"),
         run(t - 180_000, 203, "Demo meta (stall)", "failed"),
         run(t - 120_000, 204, "Demo experiment conclude", "succeeded"),
@@ -152,7 +152,7 @@ fn attaches_operations_factory_meta_and_expeditions() {
     ];
     let mut entries = [
         json!({"factory":"demo","kind":"factory","lanes":[],"folders":[{"name":"src"}],"ledgerTimeline":[],
-        "operations":{"workflows":[{"name":"buyers","jobs":[]},{"name":"buyers-group-email","jobs":[]}]}}),
+        "operations":{"workflows":[{"name":"daily","jobs":[]},{"name":"daily-digest-email","jobs":[]}]}}),
         json!({"factory":"demo-meta","kind":"factory","lanes":[],"folders":[],"ledgerTimeline":[]}),
     ];
     assert!(attach_run_timelines(&mut entries, &configs, &[]).is_empty());
@@ -192,7 +192,7 @@ fn scoped_attach_skips_unlisted_runs_before_tracing() {
     attached["cwd"] = json!("/repos/demo");
     let mut unrelated = run(t + 1000, 2, "Unrelated experiment", "completed");
     unrelated["cwd"] = json!("/repos/elsewhere");
-    let workflow = run(t + 2000, 3, "buyers-group-email: send", "completed");
+    let workflow = run(t + 2000, 3, "daily-digest-email: send", "completed");
     let runs = [attached, unrelated, workflow];
     let configs = [config(dir, "demo", "Demo factory", json!([]))];
     let mut entries = [json!({
@@ -202,7 +202,7 @@ fn scoped_attach_skips_unlisted_runs_before_tracing() {
         "lanes": [],
         "folders": [],
         "ledgerTimeline": [],
-        "operations": {"workflows": [{"name": "buyers-group-email", "jobs": []}]}
+        "operations": {"workflows": [{"name": "daily-digest-email", "jobs": []}]}
     })];
     let host = Watch {
         rows: vec![event(t - 60_000, &[])],

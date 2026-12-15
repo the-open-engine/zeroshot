@@ -41,14 +41,13 @@ test('embed rejects foreign data and cannot be turned into a local control surfa
   const { transport, push } = parentFrame();
   const statuses: WorldSnapshot[] = [];
   const off = transport.subscribePush({onStatus: s => statuses.push(s)});
-  push('capabilities', { localActions: true, chat: true, recording: false });
+  push('capabilities', { localActions: true, recording: false });
   push('status', initial, null);
   assert.equal(statuses.length, 0);
   push('status', initial);
   assert.deepEqual(statuses, [initial]);
   assert.equal(transport.capabilities.recording, false);
   assert.equal(transport.capabilities.localActions, false);
-  assert.equal(transport.capabilities.chat, false);
   off();
   push('status', initial);
   assert.equal(statuses.length, 1);
@@ -162,7 +161,7 @@ test('embedded transport bridges village tiles when host enables them', async ()
   const { transport, push, sent } = parentFrame();
   const off = transport.subscribePush({});
   await assert.rejects(transport.fetchVillage('demo'), /Village is disabled/);
-  push('capabilities', { village: true, chat: true });
+  push('capabilities', { village: true });
   const pending = transport.fetchVillage('demo', 'v1', [0], ['src'], { repoId: 'forge.example/team/demo', grouping: 'folders' });
   const req = sent.at(-1);
   assert.equal(req?.type, 'zeroshot-world:village-request');

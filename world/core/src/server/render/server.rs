@@ -193,10 +193,6 @@ async fn status_json(State(state): State<RenderState>) -> Response {
     body(state.snapshot.clone(), "application/json")
 }
 
-async fn empty_operations() -> Response {
-    reply(200, json!({"at": null, "projects": {}}))
-}
-
 fn handle_plan(state: &RenderState, bytes: &Bytes) -> Response {
     match serde_json::from_slice::<Value>(bytes) {
         Ok(value) => {
@@ -319,7 +315,6 @@ fn router(state: RenderState) -> Router {
         .route("/", get(index))
         .route("/index.html", get(index))
         .route("/status.json", get(status_json))
-        .route("/operations.json", get(empty_operations))
         .route("/api/events", get(events))
         .route("/api/village", get(village))
         .route("/api/render/job", get(job_config))

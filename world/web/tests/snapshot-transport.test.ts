@@ -26,7 +26,7 @@ test('a static snapshot starts no polling and preserves live, scrubbed and expor
   const transport = new SnapshotTransport('/tests/fixtures/agent-collisions.json', async (url, init) => {
     requests.push(String(url));
     assert.equal(init?.redirect, 'error');
-    return Response.json({ ...fixture, host: { localActions: true, chat: true, village: true } });
+    return Response.json({ ...fixture, host: { localActions: true, village: true } });
   }, base);
   const state = testState(transport.capabilities);
   const loaded = deferred<void>();
@@ -37,7 +37,7 @@ test('a static snapshot starts no polling and preserves live, scrubbed and expor
   await loaded.promise;
   t.mock.timers.tick(120_000);
   const saved = await transport.fetchStatus();
-  assert.deepEqual(saved.host, { localActions: false, chat: false, village: false });
+  assert.deepEqual(saved.host, { localActions: false, village: false });
   assert.equal(state.capabilities.recording, true);
   assert.deepEqual(await transport.fetchSkins(), { skins: [] });
   assert.deepEqual(requests, [base + 'tests/fixtures/agent-collisions.json']);

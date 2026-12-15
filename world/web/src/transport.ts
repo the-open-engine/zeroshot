@@ -11,7 +11,7 @@ import type {
 } from './types';
 
 export class LoopbackTransport implements WorldTransport {
-  readonly capabilities: WorldCapabilities = { localActions: true, chat: false, recording: true, village: true };
+  readonly capabilities: WorldCapabilities = { localActions: true, recording: true, village: true };
 
   private readonly events = new WorldEvents();
 
@@ -20,8 +20,7 @@ export class LoopbackTransport implements WorldTransport {
   applyHost(snapshot: WorldSnapshot) {
     const host = snapshot.host;
     this.capabilities.localActions = host?.localActions !== false;
-    // Shared viewers declare host.village explicitly; syncMachines remains a fallback for older producers.
-    this.capabilities.village = host?.village ?? !('syncMachines' in snapshot);
+    this.capabilities.village = host?.village !== false;
   }
 
   private async json<T>(path: string): Promise<T> {
@@ -127,7 +126,7 @@ function emptySnapshot(): WorldSnapshot {
 }
 
 export class EmbeddedTransport implements WorldTransport {
-  readonly capabilities: WorldCapabilities = { localActions: false, chat: false, recording: true };
+  readonly capabilities: WorldCapabilities = { localActions: false, recording: true };
   private nextRequestId = 0;
   private status = emptySnapshot();
   private nextPaint?: number;

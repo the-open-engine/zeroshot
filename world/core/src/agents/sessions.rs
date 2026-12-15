@@ -255,14 +255,9 @@ pub(super) fn message_files(
 fn codex_allowed(row: &Value) -> bool {
     let cwd = string(&row["cwd"]).to_lowercase();
     let temp = cwd.contains("-graph-")
-        && [
-            "/tmp/",
-            "/var/folders/",
-            "zeroshot-graph-",
-            "autogtm-graph-",
-        ]
-        .iter()
-        .any(|s| cwd.contains(s));
+        && ["/tmp/", "/var/folders/", "zeroshot-graph-"]
+            .iter()
+            .any(|s| cwd.contains(s));
     let title = string(&row["title"]);
     !temp
         && !string(&row["id"]).is_empty()

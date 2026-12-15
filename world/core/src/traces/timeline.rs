@@ -279,9 +279,27 @@ impl RunHistory {
         let mut claimed = operations::backfill(entries, active_runs, traces);
         for entry in &mut *entries {
             if let Some(cfg) = configs.iter().find(|c| entry["factory"] == c.name) {
-                let rows = factory::runs(entry, cfg, active_runs, traces, self.now);
-                claimed.extend(rows.iter().map(|r| string(&r["id"]).to_owned()));
-                entry["runTimeline"] = Value::Array(rows)
+                let local_rows = factory::runs(entry, cfg, active_runs, traces, self.now);
+                let mut merged = entry["runTimeline"].as_array().cloned().unwrap_or_default();
+                for row in local_rows {
+                    let id = string(&row["id"]);
+                    if !id.is_empty()
+                        && let Some(existing) =
+                            merged.iter_mut().find(|cur| string(&cur["id"]) == id)
+                    {
+                        *existing = row;
+                    } else {
+                        merged.push(row);
+                    }
+                }
+                claimed.extend(
+                    merged
+                        .iter()
+                        .map(|r| string(&r["id"]))
+                        .filter(|id| !id.is_empty())
+                        .map(str::to_owned),
+                );
+                entry["runTimeline"] = Value::Array(merged);
             }
         }
         let exp = Expeditions {

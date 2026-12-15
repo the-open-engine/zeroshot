@@ -113,7 +113,7 @@ fn factory_feed_command_and_server_preserve_numeric_config_and_graph_extensions(
 #[test]
 fn factory_feed_json_file_renders_hosted_factories_without_local_paths() {
     use super::*;
-    let f = Fixture::new();
+    let mut f = Fixture::new();
     let feed = f.root.join("platform-factories.json");
     write(
         &feed,
@@ -124,6 +124,20 @@ fn factory_feed_json_file_renders_hosted_factories_without_local_paths() {
                 "name": "platform-payments",
                 "workSource": "schedule",
                 "githubUrl": "https://github.com/acme/payments",
+                "lanes": [{
+                    "lane": "main",
+                    "state": "running",
+                    "run": "hosted-run-1",
+                    "crew": [{"step": "worker", "model": "claude-sonnet", "active": true}],
+                    "checkpoints": {"count": 2, "loopIteration": 1, "loopIterations": [1], "visited": ["worker", "review"]}
+                }],
+                "runTimeline": [{
+                    "id": "hosted-run-1",
+                    "lane": "main",
+                    "title": "Hosted nightly batch",
+                    "started": "2026-12-15T10:00:00Z",
+                    "state": "running"
+                }],
                 "graphProfiles": [{
                     "name": "PR Review Factory",
                     "graphId": "sha256:abc123",
@@ -150,6 +164,23 @@ fn factory_feed_json_file_renders_hosted_factories_without_local_paths() {
     assert_eq!(entry["githubUrl"], "https://github.com/acme/payments");
     assert_eq!(entry["graphProfiles"][0]["factoryId"], "fac_01test");
     assert_eq!(entry["graphProfiles"][0]["name"], "PR Review Factory");
+    assert_eq!(entry["runTimeline"][0]["id"], "hosted-run-1");
+    assert_eq!(entry["lanes"][0]["crew"][0]["step"], "worker");
+    assert_eq!(entry["lanes"][0]["checkpoints"]["count"], 2);
+
+    // Environment-only feed launch behaves identically without positional paths.
+    f.env.insert(
+        "ZEROSHOT_WORLD_FACTORY_FEED".into(),
+        feed.to_str().unwrap().into(),
+    );
+    let env_data = f.snapshot(&[]);
+    validate(&env_data);
+    assert_eq!(env_data["factories"].as_array().unwrap().len(), 1);
+    assert_eq!(env_data["factories"][0]["factory"], "platform-payments");
+    assert_eq!(
+        env_data["factories"][0]["runTimeline"][0]["id"],
+        "hosted-run-1"
+    );
 }
 
 #[test]

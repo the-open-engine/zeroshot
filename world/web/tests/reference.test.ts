@@ -41,11 +41,11 @@ test('settlement maturity and road swatches agree with live geometry and inspect
 });
 
 test('help lists only shortcuts the host grants, so a hosted viewer never advertises agents or recording', () => {
-  const keys = (caps: { chat: boolean; recording: boolean }) => shortcutGroups(caps).flatMap(group => group.rows.map(([key]) => key));
-  const hosted = keys({ chat: false, recording: false });
+  const keys = (caps: { recording: boolean }) => shortcutGroups(caps).flatMap(group => group.rows.map(([key]) => key));
+  const hosted = keys({ recording: false });
   assert.ok(!hosted.includes('N') && !hosted.includes('R'));
   assert.ok(hosted.includes('Space') && hosted.includes('?'));
-  assert.deepEqual(keys({ chat: true, recording: true }), SHORTCUT_GROUPS.flatMap(group => group.rows.map(([key]) => key)));
+  assert.deepEqual(keys({ recording: true }), SHORTCUT_GROUPS.flatMap(group => group.rows.map(([key]) => key)));
 });
 
 test('help and legend copy name no existing game', () => {

@@ -97,10 +97,8 @@ impl<'a> ExpeditionRoute<'a> {
                 repo_name: repo_name.map(str::to_owned),
                 pr_url: schema::field(&run["prUrl"]),
                 steering: Some(Steering {
-                    mode: Some("readonly".into()),
                     can_send: Some(false),
                     can_stop: Some(false),
-                    reason: Some("Runs started elsewhere are view-only".into()),
                     ..Default::default()
                 }),
                 attached_to: self.attached.clone(),

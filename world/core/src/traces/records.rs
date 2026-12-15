@@ -38,7 +38,7 @@ pub(crate) fn extend(record: &mut Value, patch: Value) {
     }
 }
 
-/// The Python launcher accepts structured tool arguments and ledger notes as display text.
+/// Format structured tool arguments and notes as display text.
 pub(crate) fn display(value: &Value) -> String {
     match value {
         Value::String(s) => s.clone(),

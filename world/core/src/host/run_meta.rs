@@ -328,7 +328,7 @@ mod tests {
             "/Users/alice/Movies/clip.mp4",
             "/Users/alice/Music/track.mp3",
             "/Users/alice/Public/share",
-            "/Users/alice/Library/Application Support/The Open Engine/autogtm",
+            "/Users/alice/Library/Application Support/The Open Engine/acme-app",
             "/Users/alice/.Trash/old",
             "/Users/alice/repos/../Documents/escape",
             "~/Desktop/notes.md",

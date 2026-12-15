@@ -39,13 +39,11 @@ record! { Factory {
         kept_changes: i64,
         stall_config: FactoryStallConfig,
         paused: bool,
-        restart_requested: bool,
         last_run_failed: bool,
         epics: Vec<WorkItem>,
         owner_alerts: Vec<WorkItem>,
         triggers: FactoryTriggers,
         branches: Vec<BranchStatus>,
-        can_chat: bool,
         can_start: bool,
         connections: Connections,
     }

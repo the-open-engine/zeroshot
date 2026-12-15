@@ -43,7 +43,7 @@ export class HostSession {
     this.send('capabilities', {
       openRun: enabled && !!this.options.onOpenRun, openRepository: enabled && !!this.options.onOpenRepository,
       runHistory: enabled && !!this.options.loadRun,
-      localActions: false, chat: false, village: false, recording: false, runActions: false,
+      localActions: false, village: false, recording: false, runActions: false,
     });
   }
 

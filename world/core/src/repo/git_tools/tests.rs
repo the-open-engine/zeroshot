@@ -49,7 +49,7 @@ fn a_checkout_whose_files_never_open_is_given_up_on_and_not_read_again_until_the
 
 #[test]
 fn match_folder_ignores_foreign_repos_and_repo_root_name_collisions() {
-    let names = ["ops", "crates", "web", "docs", "babylon"].map(str::to_owned);
+    let names = ["ops", "crates", "web", "docs", "billing"].map(str::to_owned);
     assert_eq!(
         match_folder(
             Some("/Users/alice/repos/company/docs/repository-routing.md"),
@@ -61,8 +61,8 @@ fn match_folder_ignores_foreign_repos_and_repo_root_name_collisions() {
     );
     assert_eq!(
         match_folder(
-            Some("/Users/alice/repos/babylon/output/pdf"),
-            Some("/Users/alice/repos/babylon"),
+            Some("/Users/alice/repos/billing/output/pdf"),
+            Some("/Users/alice/repos/billing"),
             &names,
         ),
         None,
