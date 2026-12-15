@@ -21,6 +21,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       native: ${{ steps.paths.outputs.native }}
+      world: ${{ steps.paths.outputs.world }}
+      world_rust: ${{ steps.paths.outputs.world_rust }}
       python: ${{ steps.paths.outputs.python }}
       tooling: ${{ steps.paths.outputs.tooling }}
       npm: ${{ steps.paths.outputs.npm }}
@@ -80,7 +82,7 @@ jobs:
         run: opcore check --repo . --committed --comparison all --providers fast
 
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
-        if: needs.classify.outputs.native == 'true'
+        if: needs.classify.outputs.native == 'true' || needs.classify.outputs.world_rust == 'true'
         with:
           toolchain: 1.97.0
           components: rustfmt
@@ -91,6 +93,10 @@ jobs:
       - name: Check Rust formatting
         if: needs.classify.outputs.native == 'true'
         run: cargo fmt --all -- --check
+
+      - name: Check World Rust formatting
+        if: needs.classify.outputs.world_rust == 'true'
+        run: cargo fmt --manifest-path world/Cargo.toml --all -- --check
 
       - name: Check repository tooling and workflow formatting
         run: |
@@ -356,7 +362,7 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     env:
-      CARGO_BUILD_JOBS: 1
+      CARGO_BUILD_JOBS: 2
       CARGO_INCREMENTAL: 0
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_PROFILE_TEST_DEBUG: 0
@@ -404,14 +410,26 @@ jobs:
         run: |
           python -m pip install --disable-pip-version-check -e './sdks/python[dev]'
           python -m pytest sdks/python/tests/test_process.py sdks/python/tests/test_client.py -k "stream_frame or oversized_request_stream or large_request_suspensions"
-      - name: Check the embedded World beta
+      - &world-build
+        name: Build and test the World player
         shell: bash
         run: |
-          npm --prefix world/web ci --ignore-scripts
+          npm --prefix world/web ci --ignore-scripts --no-audit --no-fund
           npm --prefix world/web run build
-          cargo build --locked -p zeroshot --bin zeroshot --features ui,world
           if [[ "$RUNNER_OS" == Linux ]]; then
             npm --prefix world/web test
+          fi
+      - &world-rust
+        name: Test the World Rust workspace
+        if: runner.os == 'Linux' && needs.classify.outputs.world_rust == 'true'
+        run: cargo test --locked --manifest-path world/Cargo.toml --target-dir target
+      - name: Build the combined CLI
+        run: cargo build --locked -p zeroshot --bin zeroshot --features ui,world
+      - &world-replay
+        name: Exercise the embedded World player
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
             node world/web/tests/e2e-zeroshot.mjs target/debug/zeroshot
           elif [[ "$RUNNER_OS" == Windows ]]; then
             node world/web/tests/e2e-zeroshot.mjs target/debug/zeroshot.exe --smoke
@@ -426,6 +444,38 @@ jobs:
         if: runner.os != 'Linux'
         working-directory: ui
         run: node --import tsx --test src/history-v5-lifecycle.test.ts
+
+  # Native changes already exercise the player with the combined CLI above.
+  world-check:
+    name: World replay (${{ matrix.os }})
+    needs: classify
+    if: github.event_name != 'pull_request' && needs.classify.outputs.world == 'true' && needs.classify.outputs.native == 'false'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.classify.outputs.world_rust == 'false' && '["ubuntu-latest"]' || '["ubuntu-latest","macos-latest","windows-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: world/web/package-lock.json
+      - *world-build
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        with:
+          toolchain: 1.97.0
+      - *world-rust
+      - name: Build the CLI with World
+        run: cargo build --locked -p zeroshot --bin zeroshot --features world
+      - *world-replay
 
   target-image:
     name: Target image
@@ -526,6 +576,7 @@ jobs:
         docs-check,
         target-image,
         hosted-runs-conformance,
+        world-check,
       ]
     runs-on: ubuntu-latest
     permissions:
@@ -539,6 +590,9 @@ jobs:
           OPCORE_RESULT: ${{ needs.opcore-check.result }}
           CLASSIFY_RESULT: ${{ needs.classify.result }}
           NATIVE_SELECTED: ${{ needs.classify.outputs.native }}
+          WORLD_SELECTED: ${{ needs.classify.outputs.world }}
+          WORLD_RUST_SELECTED: ${{ needs.classify.outputs.world_rust }}
+          WORLD_RESULT: ${{ needs.world-check.result }}
           PYTHON_SELECTED: ${{ needs.classify.outputs.python }}
           TOOLING_SELECTED: ${{ needs.classify.outputs.tooling }}
           NPM_SELECTED: ${{ needs.classify.outputs.npm }}
@@ -591,6 +645,13 @@ jobs:
           require_result "$DOCS_SELECTED" "$DOCS_RESULT" docs-check true
           require_result "$NATIVE_SELECTED" "$IMAGE_RESULT" target-image true
           require_result "$NATIVE_SELECTED" "$HOSTED_CONFORMANCE_RESULT" hosted-runs-conformance true
+          case "$WORLD_SELECTED/$WORLD_RUST_SELECTED" in
+            true/true|true/false|false/false) ;;
+            *) echo "::error::Invalid World selection"; exit 1 ;;
+          esac
+          # Hosted Runs includes the same World steps on native and mixed changes.
+          if [[ "$NATIVE_SELECTED" == true ]]; then WORLD_SELECTED=false; fi
+          require_result "$WORLD_SELECTED" "$WORLD_RESULT" world-check true
           require_result "$PYTHON_SELECTED" "$PYTHON_RESULT" python-check true
 
       - name: Wait for Greptile review

@@ -345,6 +345,8 @@ describe('CI efficiency contract', () => {
     assert.match(read('.github/select-ci-lanes.sh'), /git diff --no-renames --name-only -z/);
     assert.deepEqual(Object.keys(workflow.jobs.classify.outputs), [
       'native',
+      'world',
+      'world_rust',
       'python',
       'tooling',
       'npm',

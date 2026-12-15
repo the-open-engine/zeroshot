@@ -23,6 +23,12 @@ The Hosted Runs matrix runs the shared v5 contract and portable CLI recovery sui
 three native OSes, plus local Unix integration. Build its Restic sidecar through the repository's
 pinned builder before testing; do not let missing checkpoint tools turn conformance into a skip.
 
+World web changes build and test the player and run CLI replay on Linux. World Rust, shared
+fixtures, generated types and the CLI replay script also select the World workspace tests and
+macOS and Windows smoke checks. Native changes use the combined CLI in Hosted Runs for replay.
+Keep the World steps shared between both jobs so mixed changes run them once. Only the fast
+Opcore check applies to World-only changes because the root Cargo workspace excludes World.
+
 ## Release
 
 Follow [Publishing](../PUBLISHING.md) when releasing or recovering an artifact. Canonical tags

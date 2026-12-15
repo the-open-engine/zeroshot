@@ -22,6 +22,7 @@ const fullJobs = [
   'docs-check',
   'target-image',
   'hosted-runs-conformance',
+  'world-check',
   'opcore-check',
 ];
 
@@ -162,6 +163,7 @@ function environment(event) {
     Object.keys(gate.env).map((key) => [key, key.endsWith('_SELECTED') ? 'true' : 'success'])
   );
   env.EVENT_NAME = event;
+  env.WORLD_RESULT = 'skipped'; // The native matrix covers World on full runs.
   env.QUICK_RESULT = event === 'pull_request' ? 'success' : 'skipped';
   if (event === 'pull_request') {
     for (const key of Object.keys(env)) {
@@ -211,7 +213,7 @@ it(
       const env = environment(event);
       assert.equal(accepted(env), true, event);
       for (const key of Object.keys(env).filter(
-        (name) => name.endsWith('_RESULT') && name !== 'QUICK_RESULT'
+        (name) => name.endsWith('_RESULT') && !['QUICK_RESULT', 'WORLD_RESULT'].includes(name)
       )) {
         for (const result of ['failure', 'cancelled', 'skipped', '']) {
           assert.equal(accepted({ ...env, [key]: result }), false, `${event}: ${key}: ${result}`);
@@ -221,6 +223,55 @@ it(
       assert.equal(accepted({ ...env, NATIVE_SELECTED: 'unknown' }), false);
       assert.equal(accepted({ ...env, NATIVE_SELECTED: 'false' }), false);
       assert.equal(accepted({ ...env, EVENT_NAME: 'push' }), false);
+    }
+  }
+);
+
+it(
+  'requires World replay exactly once on web, Rust and mixed queue candidates',
+  { skip: process.platform === 'win32' },
+  () => {
+    const gate = ci.jobs.required.steps[0];
+    for (const [paths, standalone] of [
+      [['world/web/src/labels.ts'], true],
+      [['world/core/src/lib.rs', 'README.md'], true],
+      [['world/cli/src/lib.rs', 'Cargo.lock'], false],
+      [['world/web/src/labels.ts', 'zeroshot/src/main.rs'], false],
+      [['docs/index.md'], false],
+    ]) {
+      const selected = classifyPaths(paths);
+      const env = environment('merge_group');
+      for (const [name, value] of Object.entries(gate.env)) {
+        const output = value.match(/needs\.classify\.outputs\.(\w+)/)?.[1];
+        if (output) env[name] = String(selected[output === 'world_rust' ? 'worldRust' : output]);
+      }
+      for (const lane of [
+        'IMAGE',
+        'HOSTED_CONFORMANCE',
+        'TOOLING',
+        'NPM',
+        'DOCS',
+        'PYTHON',
+        'README',
+      ]) {
+        const owner = ['IMAGE', 'HOSTED_CONFORMANCE'].includes(lane) ? 'NATIVE' : lane;
+        env[lane + '_RESULT'] = env[owner + '_SELECTED'] === 'true' ? 'success' : 'skipped';
+      }
+      for (const status of ['success', 'failure', 'cancelled', 'skipped', '']) {
+        assert.equal(
+          accepted({ ...env, WORLD_RESULT: status }),
+          status === (standalone ? 'success' : 'skipped'),
+          paths.join(', ') + ' ' + status
+        );
+      }
+      assert.equal(
+        accepted({
+          ...env,
+          WORLD_RUST_SELECTED: '',
+          WORLD_RESULT: standalone ? 'success' : 'skipped',
+        }),
+        false
+      );
     }
   }
 );

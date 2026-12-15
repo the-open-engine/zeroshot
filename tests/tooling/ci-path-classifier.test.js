@@ -56,8 +56,6 @@ it('selects native checks and their established dependent lanes', () => {
   for (const pathname of [
     'zeroshot/src/main.rs',
     'ui/src/App.tsx',
-    'world/core/src/world/store.rs',
-    'world/web/src/app.ts',
     'ui/package-lock.json',
     '.dockerignore',
     'tests/tooling/smoke-ui.js',
@@ -72,6 +70,53 @@ it('selects native checks and their established dependent lanes', () => {
     npm: false,
     docs: false,
   });
+});
+
+it('isolates World web changes and checks shared Rust inputs on every platform', () => {
+  const metadata = classifyPaths(['world/README.md']);
+  assert.equal(metadata.worldOnly, true);
+  assert.equal(metadata.world, false);
+  assert.equal(metadata.native, false);
+  const web = ['world/web/src/app.ts', './world/web/src/map.css', 'world/web/tests/labels.test.ts'];
+  for (const [paths, rust] of [
+    [web, false],
+    [['world/cli/src/main.rs'], true],
+    [[...web, 'world/core/src/world/store.rs'], true],
+    [['world/Cargo.lock'], true],
+    [['world/docs/snapshot-v1.schema.json'], true],
+    [['world/web/tests/fixtures/connection-rollup.json'], true],
+    [['world/web/src/generated/snapshot.ts'], true],
+    [['world/web/tests/e2e-zeroshot.mjs'], true],
+  ]) {
+    const result = classifyPaths(paths);
+    assert.equal(result.world, true);
+    assert.equal(result.worldRust, rust);
+    assert.equal(result.worldOnly, true);
+    assert.deepEqual(selections(result), {
+      native: false,
+      python: false,
+      tooling: false,
+      npm: false,
+      docs: false,
+    });
+  }
+});
+
+it('keeps every other owner when the queue combines World with unrelated paths', () => {
+  for (const other of [
+    'Cargo.lock',
+    'zeroshot/src/main.rs',
+    'docs/index.md',
+    'README.md',
+    'sdks/python/README.md',
+    'unknown.file',
+  ]) {
+    const mixed = classifyPaths(['world/web/src/map.css', other]);
+    assert.equal(mixed.worldOnly, false, other);
+    assert.equal(mixed.world, true, other);
+    assert.equal(mixed.readmeOnly, false, other);
+    assert.deepEqual(selections(mixed), selections(classifyPaths([other])), other);
+  }
 });
 
 it('runs the stack manifest tooling test when the stack validator changes', () => {
@@ -232,7 +277,7 @@ it('emits every GitHub output from null-delimited paths', () => {
   assert.equal(result.status, 0, result.stderr);
   assert.equal(
     result.stdout,
-    'native=false\npython=false\ntooling=false\nnpm=true\ndocs=true\nreadme=false\nreadme_only=false\n'
+    'native=false\npython=false\ntooling=false\nworld=false\nworld_rust=false\nworld_only=false\nnpm=true\ndocs=true\nreadme=false\nreadme_only=false\n'
   );
 });
 
@@ -297,11 +342,28 @@ it(
     ]) {
       const result = select(overrides);
       assert.equal(result.readme_only, 'false');
-      for (const lane of ['native', 'python', 'tooling', 'npm', 'docs', 'readme']) {
+      assert.equal(result.world_only, 'false');
+      for (const lane of [
+        'native',
+        'world',
+        'world_rust',
+        'python',
+        'tooling',
+        'npm',
+        'docs',
+        'readme',
+      ]) {
         assert.equal(result[lane], 'true', JSON.stringify(overrides));
       }
     }
-    git('mv', 'README.md', 'unknown.file');
+    fs.mkdirSync(path.join(repo, 'world/web'), { recursive: true });
+    git('mv', 'README.md', 'world/web/index.html');
+    git('commit', '-m', 'move into World');
+    const moved = select({ BASE_SHA: head, HEAD_SHA: git('rev-parse', 'HEAD') });
+    assert.equal(moved.world, 'true');
+    assert.equal(moved.readme, 'true');
+    assert.equal(moved.world_only, 'false');
+    git('mv', 'world/web/index.html', 'unknown.file');
     git('commit', '-m', 'rename');
     const renamed = select({ BASE_SHA: head, HEAD_SHA: git('rev-parse', 'HEAD') });
     assert.equal(renamed.readme_only, 'false');
@@ -328,7 +390,11 @@ it('makes README checks mandatory and gates heavy Opcore steps with the shared c
     (step) => step.uses?.startsWith('dtolnay/') || /opcore|cargo/.test(step.run ?? '')
   );
   assert.equal(heavy.length, 5);
-  for (const step of heavy) assert.equal(step.if, "steps.paths.outputs.readme_only != 'true'");
+  for (const step of heavy) {
+    const rust = step.uses?.startsWith('dtolnay/') || step.run?.startsWith('cargo ');
+    const guard = "steps.paths.outputs.readme_only != 'true'";
+    assert.equal(step.if, rust ? guard + " && steps.paths.outputs.world_only != 'true'" : guard);
+  }
 
   const prSteps = ci.jobs['quick-check'].steps;
   const fullInstall = opcore.jobs.check.steps.find((step) => step.name === 'Install Opcore');
