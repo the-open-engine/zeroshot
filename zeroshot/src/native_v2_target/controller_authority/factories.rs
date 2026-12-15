@@ -97,6 +97,8 @@ pub struct HostedFactoryExecution {
 #[derive(Debug, Clone, Default)]
 pub struct HostedFactoriesSnapshot {
     pub factories: Vec<HostedFactoryRecord>,
+    /// Scopes whose factory listing succeeded, including successful empty listings.
+    pub succeeded_scopes: BTreeSet<String>,
     pub profiles: BTreeMap<(String, String), RunProfile>,
     pub executions: BTreeMap<String, Vec<HostedFactoryExecution>>,
     pub errors: BTreeMap<String, Vec<String>>,
@@ -283,15 +285,19 @@ impl TargetHttpControlAuthority {
         );
 
         let mut factories = Vec::new();
+        let mut succeeded_scopes = BTreeSet::new();
         let mut first_error = None;
-        for result in [org_result, user_result] {
+        for (scope, result) in [("org", org_result), ("user", user_result)] {
             match result {
-                Ok(items) => factories.extend(items),
+                Ok(items) => {
+                    succeeded_scopes.insert(scope.to_owned());
+                    factories.extend(items);
+                }
                 Err(error) if first_error.is_none() => first_error = Some(error),
                 Err(_) => {}
             }
         }
-        if factories.is_empty()
+        if succeeded_scopes.is_empty()
             && let Some(error) = first_error
         {
             return Err(error);
@@ -403,6 +409,7 @@ impl TargetHttpControlAuthority {
 
         Ok(HostedFactoriesSnapshot {
             factories,
+            succeeded_scopes,
             profiles,
             executions,
             errors,

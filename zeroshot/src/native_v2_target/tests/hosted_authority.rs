@@ -21,6 +21,9 @@ mod direct;
 pub(super) use direct::{spawn_direct_target_authority, spawn_rejecting_direct_target_authority};
 #[path = "hosted_authority/export.rs"]
 mod export;
+#[cfg(feature = "world")]
+#[path = "hosted_authority/factories.rs"]
+mod factories;
 #[path = "hosted_authority/files.rs"]
 mod files;
 #[cfg(feature = "ui")]

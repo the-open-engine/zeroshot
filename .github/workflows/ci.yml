@@ -429,6 +429,7 @@ jobs:
         name: Exercise the embedded World player
         shell: bash
         run: |
+          cargo test --locked -p zeroshot --bin zeroshot --features world -- world_
           if [[ "$RUNNER_OS" == Linux ]]; then
             node world/web/tests/e2e-zeroshot.mjs target/debug/zeroshot
           elif [[ "$RUNNER_OS" == Windows ]]; then
