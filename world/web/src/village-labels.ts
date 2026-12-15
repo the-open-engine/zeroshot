@@ -234,12 +234,23 @@ function sparseDependencies(state: AppState, comp: Compound) {
   return comp.f.layoutDefinition?.grouping === 'dependencies' && !isAllLabels(state);
 }
 
+// On a wide shot the director can still be tracking a subset of the towns.
+// Drop their folder signs and commit counts together with their neighbors.
+export function isOverviewShot(state: AppState, cam: Camera) {
+  return !!state.shot && !isAllLabels(state) && cam.scale < LABEL_CONFIG.zoom.spotlight
+    && (state.world?.compounds.length ?? 0) > 1;
+}
+
+function showDistricts({ state, cam }: Pick<VillageLabelContext, 'state' | 'cam'>, tier: number) {
+  return cam.scale >= LABEL_CONFIG.zoom.spotlight || (tier >= 1 && !isOverviewShot(state, cam));
+}
+
 function showBuildingNames(state: AppState, tier: number) {
   return tier >= 2 || isAllLabels(state) || !!state.shot;
 }
 
 export function collectVillageLabels(ctx: VillageLabelContext, comp: Compound, tier = 2) {
-  if (!tier || ctx.state.labelMode === 'off') return;
+  if (ctx.state.labelMode === 'off' || !showDistricts(ctx, tier)) return;
   const frame = ctx.state.villageFrames?.get(comp.townId);
   if (ctx.cam.scale < LABEL_CONFIG.zoom.village || !frame?.nodes.length) {
     if (!sparseDependencies(ctx.state, comp) && showBuildingNames(ctx.state, tier)) collectBuildingNames(ctx, comp);
@@ -261,8 +272,6 @@ export function collectVillageLabels(ctx: VillageLabelContext, comp: Compound, t
   for (const node of visible.filter(n => n.kind === 'file').slice(0, 16)) addFileQuarterLabel(ctx, comp, node);
   for (const ov of frame.overflows) addOverflowLabel(ctx, comp, ov, maxDepth);
 }
-
-const MIN_MODE_MAX_QUIET_DIRS = 3;
 
 export function isAllLabels(state: Pick<AppState, 'labelMode' | 'showAllLabels'>) {
   return state.labelMode === 'all' || (!state.labelMode && Boolean(state.showAllLabels));
@@ -353,52 +362,48 @@ function settlementStatsMap(comp: Compound) {
   return comp.liveMode ? new Map((comp.f.diff?.folderStats || []).map(s => [s.name, s])) : new Map<string, FolderStat>();
 }
 
-function addSettlementDirLabels(ctx: DirLabelCtx, comp: Compound, townPinned: boolean, boosted?: Set<string>) {
+function addSettlementDirLabels(ctx: DirLabelCtx, comp: Compound, townPinned: boolean, boosted: Set<string>) {
   const stats = settlementStatsMap(comp);
   const selectedName = folderNameOf(ctx.state.inspect, comp.townId);
   const hoveredName = folderNameOf(ctx.state.hovered, comp.townId);
   const ranked = comp.districts
-    .filter(d => !boosted?.has(d.name))
+    .filter(d => !boosted.has(d.name))
     .map(d => {
       const stat = stats.get(d.name);
       const flags = { selected: d.name === selectedName, hovered: d.name === hoveredName, hasStat: Boolean(stat), hot: comp.hotDistricts.has(d.name), townPinned };
-      return { d, stat, prio: dirLabelPrio(d, flags), signal: flags.selected || flags.hovered || flags.hasStat || flags.hot };
+      return { d, stat, prio: dirLabelPrio(d, flags) };
     })
     .sort((a, b) => (b.prio - a.prio) || a.d.name.localeCompare(b.d.name));
-  const limit = isAllLabels(ctx.state) ? ranked.length : MIN_MODE_MAX_QUIET_DIRS;
-  let quietShown = 0;
-  for (const item of ranked) {
-    if (!item.signal && ++quietShown > limit) continue;
-    addDirLabel(ctx, comp, item.d, item.stat, item.prio);
-  }
+  // Let screen-space collisions decide which signs fit, after filtering off-screen plots.
+  for (const { d, stat, prio } of ranked) addDirLabel(ctx, comp, d, stat, prio);
 }
 
-function addRepoDiffLabels(ctx: DirLabelCtx, comp: Compound, boosted?: Set<string>) {
+function addRepoDiffLabels(ctx: DirLabelCtx, comp: Compound) {
   const prio = LABEL_CONFIG.prio.pinned - 5;
   comp.f.diff?.folderStats?.forEach(st => {
     const d = comp.districtMap.get(st.name);
-    if (d && !boosted?.has(d.name)) addDirLabel(ctx, comp, d, st, prio);
+    if (d) addDirLabel(ctx, comp, d, st, prio);
   });
 }
 
-function collectFallbackDirLabels(ctx: DirLabelCtx, comp: Compound, townPinned: boolean, tier: number, boosted?: Set<string>) {
-  if (tier >= 1) { addSettlementDirLabels(ctx, comp, townPinned, boosted); return; }
+function collectOverviewDirLabels(ctx: DirLabelCtx, comp: Compound, townPinned: boolean) {
   if (townPinned && comp.liveMode && isRepo(comp.f) && comp.f.diff?.folderStats?.length) {
-    addRepoDiffLabels(ctx, comp, boosted);
+    addRepoDiffLabels(ctx, comp);
     return;
   }
   const folderName = focusedFolderName(ctx.state, comp.townId);
   if (!folderName) return;
   const d = comp.districtMap.get(folderName);
-  if (d && !boosted?.has(d.name)) addDirLabel(ctx, comp, d, null, LABEL_CONFIG.prio.pinned);
+  if (d) addDirLabel(ctx, comp, d, null, LABEL_CONFIG.prio.pinned);
 }
 
 export function collectActiveDirLabels(ctx: DirLabelCtx, comp: Compound, townPinned: boolean, tier: number) {
   if (ctx.state.labelMode === 'off') return;
+  const visible = showDistricts(ctx, tier);
   const { prio: P_ } = LABEL_CONFIG;
   if (sparseDependencies(ctx.state, comp)) {
     // Use canonical membership for priority. Activity and historical sizes change every frame.
-    if (tier < 1) return;
+    if (!visible) return;
     for (const d of comp.districts) {
       const ward = d.layout?.group.ward;
       if (!ward || !clusterTitle(ward)) continue;
@@ -415,5 +420,6 @@ export function collectActiveDirLabels(ctx: DirLabelCtx, comp: Compound, townPin
     const activeExt = focusedExternalFor(ctx.state, comp);
     if (activeExt?.district) { boosted.add(activeExt.district.name); addDirLabel(ctx, comp, activeExt.district, null, P_.pinned - 5); }
   }
-  if (!boosted.size || tier >= 1) collectFallbackDirLabels(ctx, comp, townPinned, tier, boosted.size ? boosted : undefined);
+  if (visible) addSettlementDirLabels(ctx, comp, townPinned, boosted);
+  else if (!boosted.size) collectOverviewDirLabels(ctx, comp, townPinned);
 }

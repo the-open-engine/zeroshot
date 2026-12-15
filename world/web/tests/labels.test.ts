@@ -109,7 +109,7 @@ test('unified spatial spotlight and label tiers keep one focal city active in mi
   assert.equal(labelTier(allState, { ...centerCam, scale: 1.2 }, '1', '0'), 2, 'all-labels detail zoom unlocks tier 2');
 });
 
-test('directory labels rank by signal and LOC, stay calm on main-building hover, and respect spotlight tier', () => {
+test('quiet directories stay eligible for placement even after three larger folders', () => {
   const districts = Array.from({ length: 16 }, (_, idx) => ({
     name: idx === 15 ? 'zz-hot' : `dir-${String(idx).padStart(2, '0')}`,
     x: idx, y: 0, locAtT: idx === 15 ? 50 : (idx + 1) * 500, filesAtT: 5,
@@ -125,7 +125,7 @@ test('directory labels rank by signal and LOC, stay calm on main-building hover,
   const collectDirs = (state: Partial<AppState>, tier: number) => {
     const out: { id: string; prio: number }[] = [];
     collectActiveDirLabels({
-      state: state as AppState, cam, actions: { focusOn: () => {}, openInspect: () => {} },
+      state: state as AppState, cam: { ...cam, scale: tier ? 0.7 : 0.3 }, actions: { focusOn: () => {}, openInspect: () => {} },
       add: spec => out.push({ id: spec.id, prio: spec.prio }),
     }, comp, false, tier);
     return out;
@@ -138,14 +138,11 @@ test('directory labels rank by signal and LOC, stay calm on main-building hover,
     ['dl-0-dir-03'],
   );
 
-  // Tier 1 in minimal mode keeps the hot signal dir first plus three largest quiet directories.
   const minDirs = collectDirs({ labelMode: 'minimal', hovered: null, inspect: null }, 1);
   assert.equal(minDirs[0].id, 'dl-0-zz-hot', 'hot active directory outranks quiet directories regardless of alphabet');
-  assert.equal(minDirs.length, 4, 'one active folder and three quiet landmarks');
-  assert.equal(minDirs.some(x => x.id === 'dl-0-dir-00'), false, 'smallest quiet dir is trimmed past minimal cap');
-  assert.equal(collectDirs({ labelMode: 'all', hovered: null, inspect: null }, 1).length, 16, 'all-labels mode emits every dir');
+  assert.equal(minDirs.length, districts.length, 'the collision pass can use every available plot');
+  assert.equal(collectDirs({ labelMode: 'all' }, 1).length, districts.length);
 
-  // Village sub-module labels also gate on tier >= 2 so peripheral compounds stay calm.
   const villageIds: string[] = [];
   const vState = {
     villageFrames: new Map([['0', {
@@ -160,9 +157,7 @@ test('directory labels rank by signal and LOC, stay calm on main-building hover,
     isPinned: () => false,
   };
   collectVillageLabels(vCtx, comp, 0);
-  assert.deepEqual(villageIds, [], 'off-spotlight city emits no village module labels');
-  collectVillageLabels(vCtx, comp, 2);
-  assert.deepEqual(villageIds, ['vq-0-w1'], 'spotlighted city at tier 2 emits village module labels');
+  assert.deepEqual(villageIds, ['vq-0-w1'], 'zoomed-in neighbors also get the module that replaces the folder sign');
 });
 
 test('top-level directory labels include compact LoC and hand off cleanly to sub-modules', () => {
@@ -172,6 +167,14 @@ test('top-level directory labels include compact LoC and hand off cleanly to sub
     [],
     'multi-repo overview stays free of directory pills by default',
   );
+
+  const shot = { subjects: new Set(['other']), gliding: false };
+  const neighbor = collectDirSpecs({ world: multiWorld, shot }, 0.85, sampleCompound(), 'other');
+  assert.deepEqual(neighbor.map(s => s.id), ['dl-0-web', 'dl-0-docs'], 'a visible neighboring town keeps its folder signs');
+  assert.equal(collectDirSpecs({ labelMode: 'off', shot }, 0.85).length, 0);
+  shot.subjects.add('0');
+  assert.equal(collectDirSpecs({ world: multiWorld, shot }, 0.35).length, 0,
+    'the last camera subject drops its signs with its neighbors during the final pullback');
 
   const townSpecs = collectDirSpecs({ world: multiWorld }, 0.85, sampleCompound(), '0');
   assert.deepEqual(townSpecs.map(s => s.id), ['dl-0-web', 'dl-0-docs'], 'spotlighted city shows top-level dirs ranked by LOC');
