@@ -15,6 +15,12 @@ export function recTokens(state: AppState) {
   return { ...DEFAULT_REC_TOKENS, ...state?.activeSkin?.tokens?.recording };
 }
 
+const SYSTEM = '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+const TOWN = `600 11.5px ${SYSTEM}`;
+const SMALL = `500 10px ${SYSTEM}`;
+const DIR = `600 10.5px ${SYSTEM}`;
+const BADGE = `600 10px ${SYSTEM}`;
+
 function drawTownGearGlyph(c: CanvasRenderingContext2D, curX: number, y: number, cogInk: string) {
   const gx = curX + 4.5;
   c.strokeStyle = cogInk; c.lineWidth = 1.4;
@@ -35,14 +41,28 @@ function drawTownAgeChip(c: CanvasRenderingContext2D, curX: number, y: number, a
 }
 
 function measureTownPill(c: CanvasRenderingContext2D, r: LabelCaption) {
-  c.font = '600 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+  c.font = TOWN;
   const titleW = c.measureText(r.title).width;
-  c.font = '500 10px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+  c.font = SMALL;
   const subW = r.sub ? c.measureText(r.sub).width : 0;
   c.font = '600 9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
   const ageW = r.age ? c.measureText(r.age).width + 8 : 0;
   const pw = 16 + (r.isFac ? 13 : 0) + titleW + (subW ? 5 + subW : 0) + (ageW ? 5 + ageW : 0);
   return { titleW, subW, ageW, pw };
+}
+
+/** Measure the canvas content, which can differ from the interactive pill
+ * (for example a folder sign omits the line count). Use logical pixels so
+ * a high-DPI recording does not apply its pixel ratio twice. */
+export function videoLabelBox(c: CanvasRenderingContext2D, caption: LabelCaption, view: { w: number; h: number }) {
+  const town = caption.kind === 'town';
+  const building = caption.kind === 'building';
+  c.font = caption.kind === 'dir' ? DIR : building ? SMALL : BADGE;
+  const width = town ? measureTownPill(c, caption).pw : c.measureText(caption.title).width + (building ? 4 : 12);
+  const height = town ? 20 : building ? 14 : 17;
+  // Keep the native size unless even a single name would exceed the frame.
+  const scale = Math.min(1, Math.max(1, view.w - 34) / width);
+  return { w: width * scale + 6, h: height * scale + 4, rec: { ...caption, videoScale: scale } };
 }
 
 function drawTownPillShell(c: CanvasRenderingContext2D, rect: Position & { w: number; h?: number }, r: LabelCaption, tok: Readonly<Record<string, string>>) {
@@ -59,12 +79,12 @@ function drawRecordedTownPill(c: CanvasRenderingContext2D, p: PlacedLabel, r: La
   drawTownPillShell(c, { x: px, y: p.y, w: pw }, r, tok);
   let curX = px + 8;
   if (r.isFac) curX = drawTownGearGlyph(c, curX, p.y, tok.cogInk);
-  c.font = '600 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+  c.font = TOWN;
   c.fillStyle = r.isRuin ? tok.townRuinInk : tok.townInk;
   c.fillText(r.title, curX, p.y + 0.5);
   curX += titleW;
   if (r.sub) {
-    curX += 5; c.font = '500 10px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'; c.fillStyle = tok.subInk;
+    curX += 5; c.font = SMALL; c.fillStyle = tok.subInk;
     c.fillText(r.sub, curX, p.y + 0.5); curX += subW;
   }
   if (r.age) drawTownAgeChip(c, curX + 5, p.y, r.age, { ageW, tok });
@@ -74,7 +94,7 @@ const RECORDED_LABEL_PAINTERS: Record<string, typeof drawRecordedTownPill> = {
   town: drawRecordedTownPill,
   building(c, p, r, tok) {
     c.save();
-    c.font = '500 10px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    c.font = SMALL;
     c.textAlign = 'center';
     c.lineJoin = 'round';
     c.strokeStyle = tok.dirBg;
@@ -86,7 +106,7 @@ const RECORDED_LABEL_PAINTERS: Record<string, typeof drawRecordedTownPill> = {
     c.restore();
   },
   dir(c, p: PlacedLabel, r: LabelCaption, tok: Readonly<Record<string, string>>) {
-    c.font = '600 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    c.font = DIR;
     const tw = c.measureText(r.title).width + 12;
     drawCanvasRoundedRect(c, { x: p.x - tw * 0.5, y: p.y - 8.5, w: tw, h: 17, r: 3.5 });
     c.fillStyle = tok.dirBg; c.fill();
@@ -94,7 +114,7 @@ const RECORDED_LABEL_PAINTERS: Record<string, typeof drawRecordedTownPill> = {
     c.fillStyle = tok.dirInk; c.fillText(r.title, p.x - tw * 0.5 + 6, p.y + 0.5);
   },
   badge(c, p: PlacedLabel, r: LabelCaption, tok: Readonly<Record<string, string>>) {
-    c.font = '600 10px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    c.font = BADGE;
     const tw = c.measureText(r.title).width + 12;
     const bx0 = p.x - tw * 0.5;
     drawCanvasRoundedRect(c, { x: bx0, y: p.y - 8.5, w: tw, h: 17, r: 4 });
@@ -112,7 +132,14 @@ export function drawCaptureLabels(ctx: CanvasRenderingContext2D, labels: readonl
   for (const p of labels) {
     if (!p.rec) continue;
     const painter = RECORDED_LABEL_PAINTERS[p.rec.kind];
-    if (painter) painter(ctx, p, p.rec, tokens);
+    if (!painter) continue;
+    const scale = p.rec.videoScale;
+    if (!scale || scale === 1) { painter(ctx, p, p.rec, tokens); continue; }
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.scale(scale, scale);
+    painter(ctx, { ...p, x: 0, y: 0 }, p.rec, tokens);
+    ctx.restore();
   }
   ctx.restore();
 }

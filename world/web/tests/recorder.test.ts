@@ -1,12 +1,12 @@
 import { exportSize } from '../src/export-plan';
 import { applyCameraGoal, stepCamera } from '../src/camera';
 import { easeWheelZoom } from '../src/canvas-gestures';
-import { enterExportView } from '../src/timelapse-export';
+import { enterExportView, exportTimelapse } from '../src/timelapse-export';
 import { testState } from './state-fixture';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { saveRecording } from '../src/desktop-host';
-import { createRecorder, pickRecorderMime } from '../src/recorder';
+import { compositeRecorderFrame, createRecorder, pickRecorderMime } from '../src/recorder';
 
 function probe(supported: (mime: string) => boolean) {
   const probed: string[] = [];
@@ -140,6 +140,39 @@ test('live recorder fallback keeps wheel and focus camera updates enabled', t =>
   recorder.stopRecording();
   assert.equal(state.tlRecording, false);
   assert.equal(stopped, 1);
+});
+
+test('a fresh terrain fade recomposes the map before painting sharp labels and the date', async () => {
+  const state = testState();
+  state.factories.push({ factory: 'demo', settlement: { timeline: [{ at: '2026-01-01', total: 0 }, { at: '2026-01-05', total: 1 }] } });
+  state.lastPlacedLabels = [{ x: 100, y: 80, w: 50, h: 20, rec: { kind: 'dir', title: 'src/' } }];
+  const calls: string[] = [];
+  const canvas = { width: 800, height: 600, classList: { add() {}, remove() {} } } as unknown as HTMLCanvasElement;
+  const capture = { width: 1920, height: 1080, toBlob(done: BlobCallback) { done(new Blob()); } } as HTMLCanvasElement;
+  const ctx = new Proxy({
+    measureText: (value: string) => ({ width: value.length * 6 }),
+    drawImage() { calls.push('map'); },
+    fillText(value: string) { calls.push(value === 'src/' ? 'label' : 'date'); },
+  }, { get: (target, key) => Reflect.get(target, key) ?? (() => {}) }) as unknown as CanvasRenderingContext2D;
+  const dissolve = {
+    blend() { calls.push('blend'); },
+    settle(i: number) { calls.push('settle'); return i === 1; },
+    next() {},
+  };
+  const compose = () => compositeRecorderFrame({ canvas: capture, ctx, dissolve }, canvas, state);
+  const frames: string[][] = [];
+  await exportTimelapse({
+    canvas, state, capture: () => capture, cancelled: () => false, dissolve, compose,
+    actions: { renderPlaybackFrame: compose, onUnsupported: assert.fail, closeMenus() {}, stopReplay() {},
+      startReplayLoop() {}, redraw() {}, syncTimelineUI() {} },
+  }, {
+    format: 'frames', fps: 2, durationS: 1, endHoldS: 0,
+    hud: { date: true, counters: false, openingCard: false, closingCard: false, locator: false, place: false, floaters: false, watermark: '' },
+    async onFrame() { frames.push(calls.splice(0)); },
+  });
+  const pass = ['map', 'blend', 'label', 'date'];
+  assert.equal(frames.length, 2);
+  assert.deepEqual(frames[1], [...pass, 'settle', ...pass]);
 });
 
 test('frame-export view freezes interactive stepping until its view is restored', () => {

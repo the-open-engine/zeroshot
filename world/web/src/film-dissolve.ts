@@ -1,7 +1,6 @@
 /**
- * Softens what changes all at once between two frames of an exported video: a town laid out again around a new site, a
- * site or a name that appears, trees that change detail in the middle of a zoom. The picture from before the change
- * fades out over the new one, moved with the camera, so nothing pops. A cut between towns stays a cut.
+ * Fade changes to the map, such as a new site or a change in tree detail, while
+ * tracking camera movement. Keep lettering crisp and cuts between towns instant.
  */
 import type { CameraPose } from './camera.js';
 

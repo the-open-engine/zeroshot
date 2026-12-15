@@ -11,8 +11,11 @@ import { isPinnedMatch, type LabelActions, type LabelContext, type LabelSpec } f
 import { collectCompoundSitesAndExps } from './labels/stages';
 import { collectExternalLabels } from './labels/activity';
 import type { World, AppState, Compound, MetaTower, PlacedLabel, Selection } from './world-types.js';
-import { labelNudges, boxesClear, hudExclusionBoxes, reconcileLabelDom, type ExclusionBox, type LabelDomNode } from './label-dom.js';
+import { labelNudges, boxesClear, hudExclusionBoxes, reconcileLabelDom, type LabelDomNode } from './label-dom.js';
 import { collectActiveDirLabels, collectVillageLabels, isAllLabels, labelTier, lockedFocusTownId, resolveSpotlightTownId } from './village-labels.js';
+import { videoExclusionBoxes } from './timelapse-hud';
+import { placeVideoFolder, type LabelBounds } from './video-label-placement';
+import { videoLabelBox } from './capture-labels';
 import { LABEL_CONFIG } from './constants.js';
 import { esc, fmtLoc, workflowName } from './format.js';
 import { hitId } from './hit-testing.js';
@@ -24,7 +27,7 @@ import { fmtAgeDays } from './time.js';
 const COG_SVG = '<svg class="cog" viewBox="0 0 16 16" fill="currentColor"><path fill-rule="evenodd" d="M6.8 1.5h2.4l.4 1.7c.4.1.8.3 1.1.5l1.5-.9 1.7 1.7-.9 1.5c.2.3.4.7.5 1.1l1.7.4v2.4l-1.7.4c-.1.4-.3.8-.5 1.1l.9 1.5-1.7 1.7-1.5-.9c-.3.2-.7.4-1.1.5l-.4 1.7H6.8l-.4-1.7c-.4-.1-.8-.3-1.1-.5l-1.5.9-1.7-1.7.9-1.5c-.2-.3-.4-.7-.5-1.1l-1.7-.4V6.8l1.7-.4c.1-.4.3-.8.5-1.1l-.9-1.5 1.7-1.7 1.5.9c.3-.2.7-.4 1.1-.5l.4-1.7ZM8 5.6a2.4 2.4 0 1 0 0 4.8 2.4 2.4 0 0 0 0-4.8Z"/></svg>';
 
 type LabelNode = LabelDomNode;
-interface LabelBox extends Position { s: LabelSpec; node: HTMLElement; w: number; h: number; focused?: boolean }
+interface LabelBox extends Position { s: LabelSpec; node?: HTMLElement; w: number; h: number; focused?: boolean }
 export { labelTier };
 
 function stationLabelPrio(pinned: boolean, failed: boolean, idle: boolean) {
@@ -190,7 +193,7 @@ function folderGap(box: LabelBox, x: number, placed: PlacedLabel[], fits: (y: nu
   return best;
 }
 
-export function placeLabelBoxes(boxes: LabelBox[], bounds: { right: number; bottom: number; hud: ExclusionBox[]; icons: ExclusionBox[] }) {
+export function placeLabelBoxes(boxes: LabelBox[], bounds: LabelBounds) {
   // Reserve room for the keyboard target before unrelated live additions can crowd it out.
   boxes.sort((a, b) => (labelBoxPriority(b) - labelBoxPriority(a)) || a.s.id.localeCompare(b.s.id));
   const placed: PlacedLabel[] = [];
@@ -204,25 +207,31 @@ export function placeLabelBoxes(boxes: LabelBox[], bounds: { right: number; bott
     // A label anchored to a dependency cluster can disappear behind another label,
     // but should never slide over a different cluster as the replay progresses.
     const fixed = b.s.fixed && !b.focused;
-    const nudges = fixed ? [[0, 0]] : labelNudges(prio, b.s.rec?.kind);
-    for (const [dx, dy] of nudges) {
-      const cx = clampX(b.x + dx), cy = clampY(b.y + dy);
-      if (fixed && (cx !== b.x || cy !== b.y)) continue;
-      if (clear(cx, cy)) { chosen = [cx, cy]; break; }
-    }
-    if (!chosen && !fixed && b.s.rec?.kind === 'dir') {
-      const x = clampX(b.x);
-      const y = folderGap(b, x, placed, cy => cy === clampY(cy) && clear(x, cy));
-      if (y !== undefined) chosen = [x, y];
+    if (!fixed && b.s.rec?.kind === 'dir' && b.s.rec.videoScale) {
+      chosen = placeVideoFolder(b, bounds, placed, folderReach);
+    } else {
+      const nudges = fixed ? [[0, 0]] : labelNudges(prio, b.s.rec?.kind);
+      for (const [dx, dy] of nudges) {
+        const cx = clampX(b.x + dx), cy = clampY(b.y + dy);
+        if (fixed && (cx !== b.x || cy !== b.y)) continue;
+        if (clear(cx, cy)) { chosen = [cx, cy]; break; }
+      }
+      if (!chosen && !fixed && b.s.rec?.kind === 'dir') {
+        const x = clampX(b.x);
+        const y = folderGap(b, x, placed, cy => cy === clampY(cy) && clear(x, cy));
+        if (y !== undefined) chosen = [x, y];
+      }
     }
     if (!chosen && prio >= LABEL_CONFIG.prio.pinned) {
       const cx = clampX(b.x), cy = clampY(b.y);
       if (boxesClear(cx, cy, b.w, b.h, bounds.hud)) chosen = [cx, cy];
     }
     if (chosen) {
-      b.node.style.display = ''; b.node.style.left = chosen[0].toFixed(1) + 'px'; b.node.style.top = chosen[1].toFixed(1) + 'px';
+      if (b.node) {
+        b.node.style.display = ''; b.node.style.left = chosen[0].toFixed(1) + 'px'; b.node.style.top = chosen[1].toFixed(1) + 'px';
+      }
       placed.push({ x: chosen[0], y: chosen[1], w: b.w, h: b.h, rec: b.s.rec || null });
-    } else b.node.style.display = 'none';
+    } else if (b.node) b.node.style.display = 'none';
   }
   return placed;
 }
@@ -240,6 +249,7 @@ function isLabelHovered(hovered: Selection | null, sel: Selection | undefined, h
 export function createLabelController(dom: Pick<WorldDom, 'labelsEl' | 'tlBar'>) {
   const labelNodes = new Map<string, LabelNode>();
   let labelWidth = 0;
+  let measure: CanvasRenderingContext2D | null = null;
   return {
     sync(state: AppState, cam: Camera, actions: LabelActions) {
       if (!state.world) return [];
@@ -260,6 +270,21 @@ export function createLabelController(dom: Pick<WorldDom, 'labelsEl' | 'tlBar'>)
       for (const comp of state.world.compounds) collectCompoundLabels(ctx, comp);
       const iconBoxes = collectLayerLabels(ctx);
       collectMetaLabels(ctx, state.world);
+      // The movie uses canvas text, even when the interactive labels are hidden.
+      // Do not reserve space for controls or labels absent from the encoded frame.
+      let recorded: PlacedLabel[] | undefined;
+      if (state.tlRecording) {
+        const c = measure ??= document.createElement('canvas').getContext('2d');
+        if (c) {
+          const captions = specs.flatMap(s => {
+            if (!s.rec) return [];
+            const { w, h, rec } = videoLabelBox(c, s.rec, cam);
+            return [{ x: s.x, y: s.y, w, h, s: { ...s, rec } }];
+          });
+          recorded = placeLabelBoxes(captions, { right: rightBound, bottom: cam.h - 14, hud: videoExclusionBoxes(c, state, cam), icons: iconBoxes });
+          if (cam.poseOwnedByExport) return recorded;
+        }
+      }
       reconcileLabelDom(labelNodes, dom.labelsEl, specs, actions);
       const hoverKey = hitId(state.hovered);
       const boxes = specs.map(s => {
@@ -272,7 +297,7 @@ export function createLabelController(dom: Pick<WorldDom, 'labelsEl' | 'tlBar'>)
       const bottomBound = dom.tlBar?.classList.contains('show') ? cam.h - 54 : cam.h - 14;
       const placed = placeLabelBoxes(boxes, { right: rightBound, bottom: Math.min(bottomBound, cam.h - 14), hud: hudExclusionBoxes(dom.labelsEl), icons: iconBoxes });
       actions.reconcileHover?.();
-      return placed;
+      return recorded ?? placed;
     },
   };
 }
