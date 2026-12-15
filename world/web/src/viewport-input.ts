@@ -57,8 +57,8 @@ function wheelZoomAnchor(ev: WheelEvent, state: AppState, mx: number, my: number
 
 function wheelFactor(ev: WheelEvent, pageHeight: number) {
   const unit = ev.deltaMode === 1 ? 16 : ev.deltaMode === 2 ? pageHeight : 1;
-  const sensitivity = ev.ctrlKey ? 0.0075 : 0.0016;
-  return Math.exp(Math.max(-0.20, Math.min(0.20, -ev.deltaY * unit * sensitivity)));
+  const sensitivity = ev.ctrlKey ? 0.014 : 0.0042;
+  return Math.exp(Math.max(-0.42, Math.min(0.42, -ev.deltaY * unit * sensitivity)));
 }
 
 function handleWheelZoom(ev: WheelEvent, ctx: StageInputContext) {
