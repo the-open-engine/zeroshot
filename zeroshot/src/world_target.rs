@@ -29,7 +29,7 @@ const MAX_OBSERVATIONS_PER_RUN: usize = 256;
 /// earlier active steps when a run advances to a later node.
 #[derive(Default)]
 pub(crate) struct ObservationLog {
-    by_run: BTreeMap<String, Vec<schema::RunObservation>>,
+    by_factory: BTreeMap<String, BTreeMap<String, Vec<schema::RunObservation>>>,
 }
 
 struct ObservationSample<'a> {
@@ -44,10 +44,16 @@ struct ObservationSample<'a> {
 impl ObservationLog {
     fn record(
         &mut self,
+        factory_id: &str,
         run_id: &str,
         sample: &ObservationSample<'_>,
     ) -> Vec<schema::RunObservation> {
-        let entry = self.by_run.entry(run_id.to_owned()).or_default();
+        let entry = self
+            .by_factory
+            .entry(factory_id.to_owned())
+            .or_default()
+            .entry(run_id.to_owned())
+            .or_default();
         if sample.phase == "finished" {
             let end_at = sample.ended_ms.unwrap_or(sample.observed_at_ms);
             if entry.is_empty()
@@ -90,8 +96,14 @@ impl ObservationLog {
         entry.clone()
     }
 
-    fn retain_runs(&mut self, seen_runs: &BTreeSet<String>) {
-        self.by_run.retain(|run_id, _| seen_runs.contains(run_id));
+    /// Prune runs only for a factory whose execution read succeeded and confirmed they are gone.
+    fn retain_factory_runs(&mut self, factory_id: &str, seen_runs: &BTreeSet<String>) {
+        if let Some(runs) = self.by_factory.get_mut(factory_id) {
+            runs.retain(|run_id, _| seen_runs.contains(run_id));
+            if runs.is_empty() {
+                self.by_factory.remove(factory_id);
+            }
+        }
     }
 }
 
@@ -377,7 +389,7 @@ fn project_execution(
         active: &active,
         suspension_reason,
     };
-    let observations = history.record(&exec.run_id, &sample);
+    let observations = history.record(&ctx.factory.id, &exec.run_id, &sample);
 
     let run_row = schema::Run {
         id: exec.run_id.clone(),
@@ -452,7 +464,6 @@ pub(crate) fn project_hosted_factories_at(
     let mut towns: BTreeMap<String, FactoryFeedEntry> = BTreeMap::new();
     let mut town_warnings: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut runs = Vec::new();
-    let mut seen_runs = BTreeSet::new();
 
     for factory in &snapshot.factories {
         let town = town_for_workspace(&factory.configuration.workspace);
@@ -491,16 +502,16 @@ pub(crate) fn project_hosted_factories_at(
                 profile: projected_profile.as_ref(),
                 observed_at_ms,
             };
+            let mut seen_in_factory = BTreeSet::new();
             for exec in execs {
-                seen_runs.insert(exec.run_id.clone());
+                seen_in_factory.insert(exec.run_id.clone());
                 let (run_row, feed_run) = project_execution(&ctx, exec, history);
                 entry.run_timeline.push(run_row);
                 runs.push(feed_run);
             }
+            history.retain_factory_runs(&factory.id, &seen_in_factory);
         }
     }
-
-    history.retain_runs(&seen_runs);
 
     for (town_name, warnings) in town_warnings {
         if let Some(entry) = towns.get_mut(&town_name) {

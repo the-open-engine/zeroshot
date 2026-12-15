@@ -406,6 +406,17 @@ fn retains_earlier_observations_across_refreshes_at_snapshot_time() {
     assert_ne!(obs1[0]["at"], t_submit);
     assert_eq!(obs1[0]["active"][0]["node"], "worker");
 
+    // A transient execution read failure must NOT erase previously observed steps.
+    let mut failed_errors = BTreeMap::new();
+    failed_errors.insert("fac-1".into(), vec!["executions unavailable: 503".into()]);
+    let failed_snap = HostedFactoriesSnapshot {
+        factories: snap1.factories.clone(),
+        profiles: profiles.clone(),
+        executions: BTreeMap::new(),
+        errors: failed_errors,
+    };
+    let _ = project_hosted_factories_at(&failed_snap, parse("2026-12-15T18:01:00Z"), &mut history);
+
     let snap2 = make_snapshot(
         json!({
             "phase": "running",
