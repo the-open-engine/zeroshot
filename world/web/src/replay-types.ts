@@ -15,7 +15,7 @@ export interface Floater { townId: TownId; folder: string; amount: number; age: 
 
 /** What the video shot being filmed is about, set for each frame. */
 export interface ClipShot {
-  /** The repositories the shot is about: they show their folder names at any zoom, like a focused one. */
+  /** Repositories the director follows, including while pulling back to the overview. */
   subjects: Set<TownId>;
   /** Whether the planned camera is mid-zoom. */
   gliding: boolean;

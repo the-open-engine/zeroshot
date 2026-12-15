@@ -9,6 +9,7 @@ import { recordingHudTokens } from './recording-hud.js';
 import { fmtDate, fmtEpochLabel } from './time.js';
 import { timelineSpan } from './timeline-state.js';
 import type { AppState } from './world-types.js';
+import { isOverviewShot } from './village-labels.js';
 import { releaseLabel } from './release-replay.js';
 
 type Ctx = CanvasRenderingContext2D;
@@ -76,7 +77,7 @@ function folderTop(state: AppState, cam: Camera, floater: Floater) {
 /** Commits landing: a quiet "+N" chip drifts gently above each folder's name and fades, never over a map label. */
 function drawFloaters(c: Ctx, state: AppState, cam: Camera, tok: Tokens) {
   const shot = state.shot;
-  if (!shot?.floaters?.length) return;
+  if (!shot?.floaters?.length || isOverviewShot(state, cam)) return;
   c.save();
   c.font = `500 10.5px ${MONO_FONT}`;
   c.textAlign = 'center';
