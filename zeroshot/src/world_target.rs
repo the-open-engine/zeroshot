@@ -1,7 +1,8 @@
 //! Adapter bridging a configured hosted Zeroshot target into World's provider-agnostic
 //! `FactoryFeed` interface.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Mutex;
 
 use openengine_cluster_protocol::{RunProfile, RunProfileScope};
 use serde_json::{Value, json};
@@ -22,6 +23,121 @@ use crate::native_v2_target::{
 };
 
 const MANAGED_TOWN_NAME: &str = "Managed workspaces";
+const MAX_OBSERVATIONS_PER_RUN: usize = 256;
+
+/// Retains timestamped hosted-run observations across poll ticks so replay never rewrites
+/// earlier active steps when a run advances to a later node.
+#[derive(Default)]
+pub(crate) struct ObservationLog {
+    by_run: BTreeMap<String, Vec<schema::RunObservation>>,
+}
+
+struct ObservationSample<'a> {
+    phase: &'a str,
+    started_ms: Option<i64>,
+    ended_ms: Option<i64>,
+    observed_at_ms: i64,
+    active: &'a [schema::RunDetailsActiveItem],
+    suspension_reason: Option<&'a str>,
+}
+
+impl ObservationLog {
+    fn record(
+        &mut self,
+        run_id: &str,
+        sample: &ObservationSample<'_>,
+    ) -> Vec<schema::RunObservation> {
+        let entry = self.by_run.entry(run_id.to_owned()).or_default();
+        if sample.phase == "finished" {
+            let end_at = sample.ended_ms.unwrap_or(sample.observed_at_ms);
+            if entry.is_empty()
+                && let Some(start) = sample.started_ms
+                && start < end_at
+            {
+                append_observation(
+                    entry,
+                    schema::RunObservation {
+                        at: start,
+                        phase: "running".into(),
+                        ..Default::default()
+                    },
+                );
+            }
+            append_observation(
+                entry,
+                schema::RunObservation {
+                    at: end_at,
+                    phase: "finished".into(),
+                    active: Some(Vec::new()),
+                    ..Default::default()
+                },
+            );
+        } else {
+            let at = sample.started_ms.map_or(sample.observed_at_ms, |start| {
+                sample.observed_at_ms.max(start)
+            });
+            append_observation(
+                entry,
+                schema::RunObservation {
+                    at,
+                    phase: sample.phase.to_owned(),
+                    active: Some(sample.active.to_vec()),
+                    suspension_reason: sample.suspension_reason.map(str::to_owned),
+                    ..Default::default()
+                },
+            );
+        }
+        entry.clone()
+    }
+
+    fn retain_runs(&mut self, seen_runs: &BTreeSet<String>) {
+        self.by_run.retain(|run_id, _| seen_runs.contains(run_id));
+    }
+}
+
+fn same_active_items(
+    a: Option<&[schema::RunDetailsActiveItem]>,
+    b: Option<&[schema::RunDetailsActiveItem]>,
+) -> bool {
+    let a = a.unwrap_or(&[]);
+    let b = b.unwrap_or(&[]);
+    a.len() == b.len()
+        && a.iter().zip(b.iter()).all(|(left, right)| {
+            left.node == right.node
+                && left.model == right.model
+                && left.execution_id == right.execution_id
+                && left.worker_id == right.worker_id
+        })
+}
+
+fn same_observation_state(a: &schema::RunObservation, b: &schema::RunObservation) -> bool {
+    a.phase == b.phase
+        && a.has_request == b.has_request
+        && a.waiting_reason == b.waiting_reason
+        && a.suspension_reason == b.suspension_reason
+        && same_active_items(a.active.as_deref(), b.active.as_deref())
+}
+
+fn append_observation(
+    history: &mut Vec<schema::RunObservation>,
+    mut current: schema::RunObservation,
+) {
+    if let Some(prev) = history.last() {
+        if same_observation_state(prev, &current) {
+            return;
+        }
+        if prev.at == current.at {
+            history.pop();
+        } else if prev.at > current.at {
+            current.at = prev.at.saturating_add(1);
+        }
+    }
+    history.push(current);
+    if history.len() > MAX_OBSERVATIONS_PER_RUN {
+        let drop_count = history.len() - MAX_OBSERVATIONS_PER_RUN;
+        history.drain(..drop_count);
+    }
+}
 
 /// Live `FactoryFeed` backed by an authenticated hosted Zeroshot target (e.g. `platform`).
 pub struct HostedTargetFactoryFeed {
@@ -29,6 +145,7 @@ pub struct HostedTargetFactoryFeed {
     target: TargetRecord,
     authority: TargetHttpControlAuthority,
     runtime: tokio::runtime::Handle,
+    observations: Mutex<ObservationLog>,
 }
 
 impl HostedTargetFactoryFeed {
@@ -43,6 +160,7 @@ impl HostedTargetFactoryFeed {
             target,
             authority,
             runtime,
+            observations: Mutex::new(ObservationLog::default()),
         }
     }
 }
@@ -58,7 +176,12 @@ impl FactoryFeed for HostedTargetFactoryFeed {
                     self.target_name
                 ))
             })?;
-        Ok(project_hosted_factories(&fetched))
+        let now = OffsetDateTime::now_utc();
+        let mut log = self
+            .observations
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        Ok(project_hosted_factories_at(&fetched, now, &mut log))
     }
 
     fn label(&self) -> String {
@@ -80,6 +203,7 @@ struct ExecutionContext<'a> {
     town_name: &'a str,
     factory: &'a HostedFactoryRecord,
     profile: Option<&'a schema::GraphProfile>,
+    observed_at_ms: i64,
 }
 
 fn town_for_workspace(workspace: &HostedFactoryWorkspace) -> TownSpec {
@@ -221,40 +345,10 @@ fn execution_title(factory: &HostedFactoryRecord, exec: &HostedFactoryExecution)
     factory.name.clone()
 }
 
-fn build_observations(
-    phase: &str,
-    started_ms: Option<i64>,
-    ended_ms: Option<i64>,
-    active: &[schema::RunDetailsActiveItem],
-) -> Vec<schema::RunObservation> {
-    let mut observations = Vec::new();
-    let is_finished = phase == "finished";
-    if let Some(at) = started_ms {
-        let initial_phase = if is_finished { "running" } else { phase };
-        observations.push(schema::RunObservation {
-            at,
-            phase: initial_phase.to_owned(),
-            active: (!active.is_empty()).then(|| active.to_vec()),
-            ..Default::default()
-        });
-    }
-    if is_finished
-        && let Some(end) = ended_ms
-        && observations.last().is_none_or(|prev| end > prev.at)
-    {
-        observations.push(schema::RunObservation {
-            at: end,
-            phase: "finished".into(),
-            active: Some(Vec::new()),
-            ..Default::default()
-        });
-    }
-    observations
-}
-
 fn project_execution(
     ctx: &ExecutionContext<'_>,
     exec: &HostedFactoryExecution,
+    history: &mut ObservationLog,
 ) -> (schema::Run, Value) {
     let phase = execution_phase(&exec.status);
     let (terminal_status, terminal_reason) = execution_terminal(&exec.status);
@@ -272,7 +366,18 @@ fn project_execution(
     };
     let ended_str = ended_dt.and_then(|dt| dt.format(&Rfc3339).ok());
     let ended_ms = ended_dt.map(timestamp_ms);
-    let observations = build_observations(phase, started_ms, ended_ms, &active);
+    let suspension_reason = (phase == "suspended")
+        .then(|| exec.status.get("reason").and_then(Value::as_str))
+        .flatten();
+    let sample = ObservationSample {
+        phase,
+        started_ms,
+        ended_ms,
+        observed_at_ms: ctx.observed_at_ms,
+        active: &active,
+        suspension_reason,
+    };
+    let observations = history.record(&exec.run_id, &sample);
 
     let run_row = schema::Run {
         id: exec.run_id.clone(),
@@ -285,7 +390,7 @@ fn project_execution(
         ..Default::default()
     };
 
-    let mut details = schema::RunDetails {
+    let details = schema::RunDetails {
         nodes: ctx.profile.map(|p| p.nodes.clone()).unwrap_or_default(),
         executions: Vec::new(),
         complete: is_finished,
@@ -297,6 +402,7 @@ fn project_execution(
         phase: Some(phase.to_owned()),
         active: (!active.is_empty()).then_some(active),
         ended_at: ended_ms,
+        suspension_reason: suspension_reason.map(str::to_owned),
         result: terminal_status.map(|status| schema::RunDetailsResult {
             status: Some(status.to_owned()),
             reason: terminal_reason.map(str::to_owned),
@@ -311,11 +417,6 @@ fn project_execution(
             }),
         ..Default::default()
     };
-    if let Some(reason) = exec.status.get("reason").and_then(Value::as_str)
-        && phase == "suspended"
-    {
-        details.suspension_reason = Some(reason.to_owned());
-    }
 
     let feed_run = json!({
         "runId": exec.run_id,
@@ -336,10 +437,22 @@ fn project_execution(
 }
 
 /// Pure projection from fetched hosted Platform factories into a `factory-feed-v1` payload.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn project_hosted_factories(snapshot: &HostedFactoriesSnapshot) -> FactoryFeedPayload {
+    let mut history = ObservationLog::default();
+    project_hosted_factories_at(snapshot, OffsetDateTime::now_utc(), &mut history)
+}
+
+pub(crate) fn project_hosted_factories_at(
+    snapshot: &HostedFactoriesSnapshot,
+    observed_at: OffsetDateTime,
+    history: &mut ObservationLog,
+) -> FactoryFeedPayload {
+    let observed_at_ms = timestamp_ms(observed_at);
     let mut towns: BTreeMap<String, FactoryFeedEntry> = BTreeMap::new();
     let mut town_warnings: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut runs = Vec::new();
+    let mut seen_runs = BTreeSet::new();
 
     for factory in &snapshot.factories {
         let town = town_for_workspace(&factory.configuration.workspace);
@@ -376,14 +489,18 @@ pub fn project_hosted_factories(snapshot: &HostedFactoriesSnapshot) -> FactoryFe
                 town_name: &town.name,
                 factory,
                 profile: projected_profile.as_ref(),
+                observed_at_ms,
             };
             for exec in execs {
-                let (run_row, feed_run) = project_execution(&ctx, exec);
+                seen_runs.insert(exec.run_id.clone());
+                let (run_row, feed_run) = project_execution(&ctx, exec, history);
                 entry.run_timeline.push(run_row);
                 runs.push(feed_run);
             }
         }
     }
+
+    history.retain_runs(&seen_runs);
 
     for (town_name, warnings) in town_warnings {
         if let Some(entry) = towns.get_mut(&town_name) {
@@ -397,7 +514,7 @@ pub fn project_hosted_factories(snapshot: &HostedFactoriesSnapshot) -> FactoryFe
 
     FactoryFeedPayload {
         version: FACTORY_FEED_VERSION,
-        at: OffsetDateTime::now_utc().format(&Rfc3339).ok(),
+        at: observed_at.format(&Rfc3339).ok(),
         runs,
         factories: towns.into_values().collect(),
         ..Default::default()

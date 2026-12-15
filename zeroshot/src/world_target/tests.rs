@@ -2,9 +2,13 @@ use std::collections::BTreeMap;
 
 use openengine_cluster_protocol::{RunProfile, RunProfileScope};
 use serde_json::json;
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use zeroshot_world_cli::zeroshot_world_core::feeds::FACTORY_FEED_VERSION;
 
-use super::{MANAGED_TOWN_NAME, project_hosted_factories};
+use super::{
+    MANAGED_TOWN_NAME, ObservationLog, project_hosted_factories, project_hosted_factories_at,
+    timestamp_ms,
+};
 use crate::native_v2_target::{
     HostedFactoriesSnapshot, HostedFactoryConfiguration, HostedFactoryExecution,
     HostedFactoryProfileRef, HostedFactoryRecord, HostedFactoryWorkspace, HostedRepositoryRef,
@@ -337,4 +341,111 @@ fn expands_reused_saved_profile_imports_and_surfaces_read_errors() {
         "expected read failure surfaced as error, got {:?}",
         broken.error
     );
+}
+
+#[test]
+fn retains_earlier_observations_across_refreshes_at_snapshot_time() {
+    let mut profiles = BTreeMap::new();
+    profiles.insert(("org".into(), "demo-fix".into()), leaf_profile("demo-fix"));
+
+    let make_snapshot = |status: serde_json::Value, duration_ms: Option<i64>| {
+        let mut executions = BTreeMap::new();
+        executions.insert(
+            "fac-1".into(),
+            vec![HostedFactoryExecution {
+                run_id: "run-step".into(),
+                start_kind: Some("manual".into()),
+                trigger_name: None,
+                resource_url: None,
+                submitted_at: "2026-12-15T18:00:00Z".into(),
+                duration_ms,
+                status,
+            }],
+        );
+        HostedFactoriesSnapshot {
+            factories: vec![HostedFactoryRecord {
+                id: "fac-1".into(),
+                scope: "org".into(),
+                name: "Auto Fix Factory".into(),
+                configuration: HostedFactoryConfiguration {
+                    profile: HostedFactoryProfileRef {
+                        scope: RunProfileScope::Org,
+                        name: "demo-fix".into(),
+                    },
+                    workspace: HostedFactoryWorkspace::Managed,
+                },
+            }],
+            profiles: profiles.clone(),
+            executions,
+            errors: BTreeMap::new(),
+        }
+    };
+
+    let parse = |raw: &str| OffsetDateTime::parse(raw, &Rfc3339).unwrap();
+    let t_submit = timestamp_ms(parse("2026-12-15T18:00:00Z"));
+    let t1 = parse("2026-12-15T18:00:30Z");
+    let t2 = parse("2026-12-15T18:01:30Z");
+    let t3 = parse("2026-12-15T18:02:00Z");
+    let t4 = parse("2026-12-15T18:03:00Z");
+
+    let mut history = ObservationLog::default();
+
+    let snap1 = make_snapshot(
+        json!({
+            "phase": "running",
+            "activeExecutions": [{ "node": "worker", "execution": { "id": "exec-1" } }]
+        }),
+        None,
+    );
+    let payload1 = project_hosted_factories_at(&snap1, t1, &mut history);
+    let obs1 = payload1.runs[0]["runDetails"]["observations"]
+        .as_array()
+        .unwrap();
+    assert_eq!(obs1.len(), 1);
+    assert_eq!(obs1[0]["at"], timestamp_ms(t1));
+    assert_ne!(obs1[0]["at"], t_submit);
+    assert_eq!(obs1[0]["active"][0]["node"], "worker");
+
+    let snap2 = make_snapshot(
+        json!({
+            "phase": "running",
+            "activeExecutions": [{ "node": "review", "execution": { "id": "exec-2" } }]
+        }),
+        None,
+    );
+    let payload2 = project_hosted_factories_at(&snap2, t2, &mut history);
+    let obs2 = payload2.runs[0]["runDetails"]["observations"]
+        .as_array()
+        .unwrap();
+    assert_eq!(obs2.len(), 2);
+    assert_eq!(obs2[0]["at"], timestamp_ms(t1));
+    assert_eq!(obs2[0]["active"][0]["node"], "worker");
+    assert_eq!(obs2[1]["at"], timestamp_ms(t2));
+    assert_eq!(obs2[1]["active"][0]["node"], "review");
+
+    // Unchanged state on a later poll must not duplicate the review observation.
+    let payload3 = project_hosted_factories_at(&snap2, t3, &mut history);
+    let obs3 = payload3.runs[0]["runDetails"]["observations"]
+        .as_array()
+        .unwrap();
+    assert_eq!(obs3.len(), 2);
+
+    // Finishing retains worker + review and appends finished at ended_ms.
+    let snap4 = make_snapshot(
+        json!({
+            "phase": "finished",
+            "terminalResult": { "status": "succeeded", "reason": "done" }
+        }),
+        Some(150_000),
+    );
+    let payload4 = project_hosted_factories_at(&snap4, t4, &mut history);
+    let obs4 = payload4.runs[0]["runDetails"]["observations"]
+        .as_array()
+        .unwrap();
+    assert_eq!(obs4.len(), 3);
+    assert_eq!(obs4[0]["active"][0]["node"], "worker");
+    assert_eq!(obs4[1]["active"][0]["node"], "review");
+    assert_eq!(obs4[2]["phase"], "finished");
+    assert_eq!(obs4[2]["at"], t_submit + 150_000);
+    assert!(obs4[2]["active"].as_array().unwrap().is_empty());
 }
