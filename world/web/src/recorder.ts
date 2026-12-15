@@ -42,8 +42,9 @@ function compositeRecorderFrame(rec: Capture, canvas: HTMLCanvasElement, state: 
   rec.ctx.setTransform(1, 0, 0, 1, 0, 0);
   rec.ctx.drawImage(canvas, 0, 0, rw, rh);
   rec.ctx.setTransform(rw / Math.max(1, state.cam.w), 0, 0, rh / Math.max(1, state.cam.h), 0, 0);
-  if (state.labelMode !== 'off') drawCaptureLabels(rec.ctx, state.lastPlacedLabels, recTokens(state));
+  // Blend terrain and roofs only. Previous-frame lettering would ghost through moving signs.
   rec.dissolve?.blend(rec.ctx, state.cam, { w: state.cam.w, h: state.cam.h });
+  if (state.labelMode !== 'off') drawCaptureLabels(rec.ctx, state.lastPlacedLabels, recTokens(state));
   // Interactive Labels Off also removes the date, cards, locator and floating
   // counts. Scripted renders have their own explicit HUD controls.
   if (state.labelMode === 'off' && !state.shot?.hud) return;

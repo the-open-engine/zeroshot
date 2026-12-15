@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { drawTimelapseHud, recordingCounters, recordingHudTokens, RECORDING_HUD_DEFAULTS } from '../src/recording-hud';
+import { videoExclusionBoxes } from '../src/timelapse-hud';
 import { SC_TOKENS } from '../src/skins/orbital-theme';
 import { buildWorld } from '../src/layout/world';
 import { testState } from './state-fixture';
@@ -30,7 +31,18 @@ test('the HUD records the theme surface, ink, border, accent and font with optio
   assert.equal(texts[0].ink, tokens.css['--ink']);
   assert.ok(texts[0].font.includes(tokens.recording.hudFont));
   assert.equal(texts.length, 1, 'counters are off by default');
+  const overlay = () => videoExclusionBoxes(ctx as unknown as CanvasRenderingContext2D, state, cam);
+  const [date] = overlay();
+  assert.ok(date.x + date.w / 2 < cam.w && date.y + date.h / 2 < cam.h);
   state.recCounters = true; drawTimelapseHud(ctx as unknown as CanvasRenderingContext2D, state, cam);
+  assert.ok(overlay()[0].h > date.h, 'the label layout leaves room for counters');
+  state.shot = { subjects: new Set(), gliding: false, placeLabel: 'Demo', hud: {
+    date: false, counters: false, floaters: false, locator: false, place: true, openingCard: false, closingCard: false, watermark: '',
+  } };
+  const [place] = overlay();
+  assert.ok(place.x < cam.w / 2 && place.y < cam.h / 2);
+  state.shot.hud!.place = false;
+  assert.deepEqual(overlay(), [], 'hidden video controls reserve no space');
   // Halfway between the commits the repo still has the first one's code.
   assert.match(texts.at(-1)!.text, /1 repo · 1 agent · 1,000 LOC/);
   assert.equal(texts.at(-1)!.ink, tokens.css['--muted']);

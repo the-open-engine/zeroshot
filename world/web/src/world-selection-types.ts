@@ -62,6 +62,8 @@ export interface PlacedLabel extends Position {
 }
 
 export interface LabelCaption {
+  /** Canvas scale reserved by the video layout. Interactive snapshots use native size. */
+  videoScale?: number;
   kind: string;
   title: string;
   sub?: string;

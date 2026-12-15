@@ -5,7 +5,8 @@ import type { Floater, RangeTotals } from './replay-types.js';
 import { fmtLoc, fmtNum } from './format.js';
 import { drawCanvasRoundedRect, toScreen } from './iso-primitives.js';
 import { drawMinimap } from './minimap.js';
-import { recordingHudTokens } from './recording-hud.js';
+import type { ExclusionBox } from './label-dom';
+import { datePanel, recordingHudTokens } from './recording-hud.js';
 import { fmtDate, fmtEpochLabel } from './time.js';
 import { timelineSpan } from './timeline-state.js';
 import type { AppState } from './world-types.js';
@@ -30,9 +31,13 @@ function panel(c: Ctx, box: { x: number; y: number; w: number; h: number }, tok:
 }
 
 /** Which town a close shot is on: its name, top left. */
-function drawPlace(c: Ctx, name: string, tok: Tokens) {
+function placeBox(c: Ctx, name: string, tok: Tokens) {
   c.font = `600 18px ${tok.hudFont}`;
-  const box = { x: MARGIN, y: MARGIN, w: c.measureText(name).width + 36, h: 40 };
+  return { x: MARGIN, y: MARGIN, w: c.measureText(name).width + 36, h: 40 };
+}
+
+function drawPlace(c: Ctx, name: string, tok: Tokens) {
+  const box = placeBox(c, name, tok);
   panel(c, box, tok);
   c.fillStyle = tok.hudInk;
   c.fillText(name, box.x + 18, box.y + box.h / 2 + 0.5);
@@ -196,16 +201,46 @@ function openingLength(state: AppState, span: { minT: number; maxT: number }) {
   return rangeLength((span.maxT - span.minT) * (state.tlOut - state.tlIn));
 }
 
-function drawCloseFraming(c: Ctx, state: AppState, cam: Camera, picture: Picture, tok: Tokens) {
+function closeFraming(state: AppState) {
   const shot = state.shot;
   const hud = shot?.hud;
   const place = shot?.place && state.world?.compounds.find(comp => comp.townId === shot.place!.townId);
   const label = shot?.placeLabel || place?.f.factory;
   const shown = shot?.place?.shown ?? (shot?.placeLabel ? 1 : 0);
   if (!label || shown <= 0) return;
-  c.globalAlpha = shown;
-  if (hud?.place !== false) drawPlace(c, label, tok);
-  if (place && hud?.locator !== false) drawLocator(c, state, cam, picture);
+  return { label: hud?.place !== false ? label : undefined, locator: !!place && hud?.locator !== false, shown };
+}
+
+function clipScale(cam: Camera) {
+  return Math.max(0.5, Math.min(cam.w / LAYOUT.w, cam.h / LAYOUT.h));
+}
+
+/** The exported frame has its own overlays. Browser controls may be in a
+ * completely different viewport and are never part of the encoded picture. */
+export function videoExclusionBoxes(c: Ctx, state: AppState, cam: Camera) {
+  const boxes: ExclusionBox[] = [];
+  const date = datePanel(c, state, cam);
+  if (date) {
+    const { hx, hy, hw, height } = date;
+    boxes.push({ x: hx + hw / 2, y: hy + height / 2, w: hw, h: height });
+  }
+  const close = closeFraming(state);
+  if (!close) return boxes;
+  const k = clipScale(cam);
+  if (close.label) {
+    const box = placeBox(c, close.label, recordingHudTokens(state.activeSkin?.tokens?.recording));
+    boxes.push({ x: (box.x + box.w / 2) * k, y: (box.y + box.h / 2) * k, w: box.w * k, h: box.h * k });
+  }
+  if (close.locator) boxes.push({ x: (MARGIN + MINIMAP.w / 2) * k, y: cam.h - (MARGIN + MINIMAP.h / 2) * k, w: MINIMAP.w * k, h: MINIMAP.h * k });
+  return boxes;
+}
+
+function drawCloseFraming(c: Ctx, state: AppState, cam: Camera, picture: Picture, tok: Tokens) {
+  const close = closeFraming(state);
+  if (!close) return;
+  c.globalAlpha = close.shown;
+  if (close.label) drawPlace(c, close.label, tok);
+  if (close.locator) drawLocator(c, state, cam, picture);
   c.globalAlpha = 1;
 }
 
@@ -239,7 +274,7 @@ export function drawClipOverlay(c: Ctx, state: AppState, cam: Camera) {
   if (!shot || !span) return;
   const tok = recordingHudTokens(state.activeSkin?.tokens?.recording);
   if (shot.hud?.floaters !== false) drawFloaters(c, state, cam, tok);
-  const k = Math.max(0.5, Math.min(cam.w / LAYOUT.w, cam.h / LAYOUT.h));
+  const k = clipScale(cam);
   const picture = { w: cam.w / k, h: cam.h / k };
   c.save();
   c.scale(k, k);

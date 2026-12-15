@@ -49,7 +49,8 @@ function hudCaption(state: AppState) {
   return { scopeName, dateStr };
 }
 
-export function drawTimelapseHud(c: CanvasRenderingContext2D, state: AppState, cam: Camera) {
+/** Use the same geometry for video layout and painting, independent of the browser window. */
+export function datePanel(c: CanvasRenderingContext2D, state: AppState, cam: Camera) {
   if (state.shot?.hud?.date === false) return;
   const tok = recordingHudTokens(state.activeSkin?.tokens?.recording);
   if (state.shot?.hud?.accent) tok.hudAccent = state.shot.hud.accent;
@@ -66,6 +67,13 @@ export function drawTimelapseHud(c: CanvasRenderingContext2D, state: AppState, c
   const hx = cam.w - hw - 18;
   const height = counters ? 53 : 34;
   const hy = cam.h - height - 18;
+  return { hx, hy, hw, height, tok, scopeName, dateStr, sW, counters, prog };
+}
+
+export function drawTimelapseHud(c: CanvasRenderingContext2D, state: AppState, cam: Camera) {
+  const date = datePanel(c, state, cam);
+  if (!date) return;
+  const { hx, hy, hw, height, tok, scopeName, dateStr, sW, counters, prog } = date;
   drawCanvasRoundedRect(c, { x: hx, y: hy, w: hw, h: height, r: 7 });
   c.fillStyle = tok.hudBg; c.fill();
   c.strokeStyle = tok.hudBorder; c.lineWidth = 1; c.stroke();
