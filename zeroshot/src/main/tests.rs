@@ -511,3 +511,59 @@ async fn service_dispatch_preserves_public_listener_and_origin_refusals() {
     ));
     assert!(!root.path("storage").exists());
 }
+
+#[test]
+fn world_command_parses_target_flag_and_hosted_only_default_scope() {
+    let parse = |args: &[&str]| {
+        parse_native_v2_args(args.iter().copied().map(OsString::from)).assert_value()
+    };
+
+    match parse(&["world", "--target", "platform"]) {
+        NativeV2CliCommand::World {
+            path,
+            all,
+            target,
+            factory_feeds,
+            ..
+        } => {
+            assert_eq!(path, None);
+            assert!(!all);
+            assert_eq!(target.as_deref(), Some("platform"));
+            assert!(factory_feeds.is_empty());
+        }
+        other => panic!("expected World command, got {other:?}"),
+    }
+
+    match parse(&["world", ".", "--target", "platform"]) {
+        NativeV2CliCommand::World {
+            path, all, target, ..
+        } => {
+            assert_eq!(path, Some(PathBuf::from(".")));
+            assert!(!all);
+            assert_eq!(target.as_deref(), Some("platform"));
+        }
+        other => panic!("expected World command, got {other:?}"),
+    }
+
+    match parse(&["world", "--all", "--target", "platform"]) {
+        NativeV2CliCommand::World {
+            path, all, target, ..
+        } => {
+            assert_eq!(path, None);
+            assert!(all);
+            assert_eq!(target.as_deref(), Some("platform"));
+        }
+        other => panic!("expected World command, got {other:?}"),
+    }
+
+    match parse(&["world"]) {
+        NativeV2CliCommand::World {
+            path, all, target, ..
+        } => {
+            assert_eq!(path, Some(PathBuf::from(".")));
+            assert!(!all);
+            assert_eq!(target, None);
+        }
+        other => panic!("expected World command, got {other:?}"),
+    }
+}

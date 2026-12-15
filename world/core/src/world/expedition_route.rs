@@ -239,3 +239,35 @@ pub(super) fn expeditions(
     }
     found
 }
+
+/// Project feed-only runs (active and completed) into `expeditionTimeline` records so
+/// hosted factory executions appear in both live and replay Foundry views without local tracing.
+pub(super) fn feed_expedition_timeline(
+    runs: &[Value],
+    traceable_ids: &BTreeSet<String>,
+    metadata: &super::metadata::SnapshotMetadata,
+    entries: &[Value],
+) -> Vec<Value> {
+    let mut out = Vec::new();
+    for run in runs {
+        let id = text(run, "runId");
+        if id.is_empty() || traceable_ids.contains(id) {
+            continue;
+        }
+        let route = ExpeditionRoute::resolve(run, &metadata.configs, entries);
+        if route.target(entries).is_none() {
+            continue;
+        }
+        let mut exp = route.snapshot(run);
+        metadata.project_expedition(&mut exp, run);
+        for field in ["startedMs", "ended", "endedAt", "endedMs", "state", "outcome", "steps"] {
+            if let Some(value) = run.get(field)
+                && !value.is_null()
+            {
+                exp[field] = value.clone();
+            }
+        }
+        out.push(exp);
+    }
+    out
+}
