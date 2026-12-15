@@ -46,6 +46,23 @@ function checkout(name) {
   return cwd;
 }
 
+function verifySettlements(factories) {
+  for (const entry of factories) {
+    if (entry.kind === 'factory' && !entry.settlement) continue;
+    const { settlement } = entry;
+    assert.equal(settlement.totalCommits, 3);
+    const frames = settlement.timeline;
+    assert.deepEqual(
+      frames.map((f) => f.total),
+      [1, 2, 3]
+    );
+    assert.ok(
+      frames.every((f, i) => !i || Date.parse(f.at) > Date.parse(frames[i - 1].at)),
+      'Every frame must be reachable even after a rebase'
+    );
+  }
+}
+
 async function launch(cwd, args, expected, sessions = 0) {
   const proc = spawn(binary, ['world', '--no-open', '--port', '0', ...args], {
     cwd,
@@ -80,20 +97,7 @@ async function launch(cwd, args, expected, sessions = 0) {
             assert.equal(suggestions.status, 403, 'A scoped replay must not suggest sibling repos');
             assert.equal(targets.canBrowse, false);
           }
-          for (const entry of snapshot.factories) {
-            if (entry.kind === 'factory' && !entry.settlement) continue;
-            const { settlement } = entry;
-            assert.equal(settlement.totalCommits, 3);
-            const frames = settlement.timeline;
-            assert.deepEqual(
-              frames.map((f) => f.total),
-              [1, 2, 3]
-            );
-            assert.ok(
-              frames.every((f, i) => !i || Date.parse(f.at) > Date.parse(frames[i - 1].at)),
-              'Every frame must be reachable even after a rebase'
-            );
-          }
+          verifySettlements(snapshot.factories);
           if (process.platform === 'win32') {
             const id = encodeURIComponent(snapshot.factories[0].repoId);
             const imports = await (await fetch(url + '/api/imports?repoId=' + id)).json();
