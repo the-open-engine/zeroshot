@@ -28,8 +28,11 @@ const pose = (state: ReturnType<typeof replay>['state']) => [state.cam.x, state.
 
 test('interactive camera plans without laying out worlds, follows new towns, then yields without changing saved camera consent', () => {
   const { state, controls, prefs, builds, stage } = replay();
+  state.tlLive = true;
   controls.yieldCamera();
   assert.equal(state.followAction, true, 'navigation outside replay does not alter the preference');
+  assert.equal(state.followSuspended, false, 'navigation in live mode does not suspend follow');
+  state.tlLive = false;
   state.tlPlaying = true;
   const laid = builds();
   controls.frame();
@@ -62,8 +65,19 @@ test('interactive camera plans without laying out worlds, follows new towns, the
   controls.yieldCamera();
   state.tlFrac = 0; controls.frame();
   assert.equal(state.followSuspended, true, 'automatic loop restart must not take the camera back');
+  controls.clearPlan(); controls.frame();
+  assert.equal(state.followSuspended, true, 'clearing a shot plan on pause or resume keeps manual camera takeover');
   controls.reset(); controls.frame();
-  assert.equal(state.followSuspended, false, 'an explicit new playback clears the temporary takeover');
+  assert.equal(state.followSuspended, false, 'explicit reset clears the temporary takeover');
+  // Navigating while paused in replay also suspends follow so pressing Play does not reset the view.
+  state.tlPlaying = false;
+  controls.yieldCamera();
+  assert.equal(state.followSuspended, true, 'navigation while paused in replay suspends follow');
+  state.cam.x += 90; const pausedPose = pose(state);
+  state.tlPlaying = true; controls.clearPlan(); controls.frame();
+  assert.deepEqual(pose(state), pausedPose, 'resuming playback after paused navigation keeps the manual view');
+  controls.resume(); controls.frame();
+  assert.notDeepEqual(pose(state), pausedPose, 'explicit resume hands the camera back to follow action');
   controls.toggleFollow();
   assert.equal(createStore(prefs, state.capabilities).followAction, false, 'only an explicit preference change persists');
   controls.toggleCounters();

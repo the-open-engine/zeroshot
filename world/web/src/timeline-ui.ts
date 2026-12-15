@@ -267,7 +267,7 @@ export function createTimelineUI(
   };
 
   function stopReplay() {
-    actions.resetCamera?.();
+    actions.clearCameraPlan?.();
     state.tlPlaying = false;
     state.tlClock = undefined;
     loops.recHoldUntil = 0;
@@ -291,7 +291,12 @@ export function createTimelineUI(
       state.tlFrac = state.tlIn;
     }
     state.tlEpochMs = undefined;
-    actions.resetCamera?.();
+    if (forRecording) {
+      actions.resetCamera?.();
+    } else {
+      actions.clearCameraPlan?.();
+      if (state.cam.userMoved && state.followAction) state.followSuspended = true;
+    }
     state.tlLive = false;
     state.tlPlaying = !forRecording;
     loops.playLastMs = performance.now();

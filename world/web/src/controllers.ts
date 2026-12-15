@@ -125,6 +125,7 @@ function wirePlaybackAndViewport(
   app.timeline = createTimelineUI(dom, state, hud, {
     showRelease: (townId) => app.snapshots.showRelease(townId),
     endRelease: () => app.snapshots.endRelease(),
+    clearCameraPlan: () => app.replay.clearPlan(),
     resetCamera: () => app.replay.reset(),
     closeMenus: () => app.topbar.closeMenus(),
     toggleMenu: (w) => app.topbar.toggleMenu(w),

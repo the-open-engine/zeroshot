@@ -91,3 +91,22 @@ test('recording still advances at most 80 ms per slow frame', t => {
   frame(300);
   assert.ok(Math.abs(state.tlFrac - 0.008) < 1e-9);
 });
+
+// Bug: stopping replay and pressing Play cleared followSuspended and snapped the view back.
+test('stopReplay and interactive startReplayLoop preserve manual camera takeover', t => {
+  const { state, timeline } = replayFixture(t);
+  state.followAction = true;
+  state.followSuspended = true;
+  timeline.startReplayLoop(false);
+  assert.equal(state.followSuspended, true, 'pressing Play after manual navigation keeps follow suspended');
+  timeline.stopReplay();
+  assert.equal(state.followSuspended, true, 'pausing replay does not clear manual camera takeover');
+  timeline.startReplayLoop(false);
+  assert.equal(state.followSuspended, true, 're-starting replay after pause still keeps follow suspended');
+
+  // Even if the user moved the camera before followSuspended was set (e.g. from live mode), Play respects it.
+  state.followSuspended = false;
+  state.cam.userMoved = true;
+  timeline.startReplayLoop(false);
+  assert.equal(state.followSuspended, true, 'pressing Play after manual pan/zoom suspends follow');
+});
