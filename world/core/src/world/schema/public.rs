@@ -52,6 +52,9 @@ impl Factory {
         // Local machine paths and working-tree checkout metadata.
         self.repo_root = None;
         self.checkout_root = None;
+        if self.error.is_some() {
+            self.error = Some("repository unavailable".to_owned());
+        }
         self.branch = None;
         self.worktree = None;
         self.upstream_known = None;
@@ -488,5 +491,37 @@ mod tests {
         assert!(factory["folders"][0].get("recentCommits").is_none());
         assert!(factory["folders"][0].get("firstAt").is_none());
         assert!(factory["folders"][0].get("tier").is_none());
+    }
+
+    #[test]
+    fn public_snapshot_redacts_factory_error_local_paths() {
+        let raw = json!({
+            "schemaVersion": 1,
+            "at": "2026-12-15T12:00:00Z",
+            "expeditions": [],
+            "expeditionTimeline": [],
+            "externalAgents": [],
+            "externalAgentTimeline": [],
+            "relations": [],
+            "factories": [{
+                "factory": "missing-repo",
+                "kind": "repo",
+                "error": "not a git repository: /Users/alice/private/missing-repo"
+            }]
+        });
+
+        let (_snap, bytes) = SnapshotData::publish_public(raw).unwrap();
+        let value: Value = serde_json::from_slice(&bytes).unwrap();
+        let text = String::from_utf8(bytes).unwrap();
+
+        assert!(
+            !text.contains("/Users/alice"),
+            "error must not leak local paths"
+        );
+        assert!(
+            !text.contains("not a git repository"),
+            "error must replace private error details"
+        );
+        assert_eq!(value["factories"][0]["error"], "repository unavailable");
     }
 }
