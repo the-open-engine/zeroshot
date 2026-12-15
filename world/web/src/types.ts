@@ -11,7 +11,6 @@ export interface WorldCapabilities {
   runHistory?: boolean;
   village?: boolean;
   localActions: boolean;
-  chat: boolean;
   recording: boolean;
 }
 

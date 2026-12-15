@@ -295,7 +295,6 @@ export function projectFactoryAt(f: Factory, epochMs: number | null): Factory {
     ownerAlerts: intervalsActiveAt(f.alertTimeline, epochMs),
     lastRunFailed: !anyRunning && lanes.some(l => l.state === 'failed'),
     paused: false,
-    restartRequested: false,
     diff: null,
     _projectedEpochMs: epochMs,
   };

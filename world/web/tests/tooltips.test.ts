@@ -34,7 +34,7 @@ const collisionFixture = JSON.parse(
 ) as SnapshotData;
 
 function buildFixtureState() {
-  const state = Object.assign(testState({ chat: true, localActions: false, recording: false }), structuredClone(collisionFixture));
+  const state = Object.assign(testState({ localActions: false, recording: false }), structuredClone(collisionFixture));
   state.factories[0].folders = [{ name: 'src', files: 12, loc: 2400 }];
   state.factories[0].operations = { workflows: [{ name: 'review-map', state: 'running', jobs: [] }] };
   state.relations = [{ from: state.factories[0].factory, to: 'other-repo', grade: 2, forward: { count: 3, files: ['src/world.ts'] } }];

@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     cache_io::iso_ms,
-    feeds::FactorySpec,
+    feeds::FactoryBinding,
     host::{Host, default_host, home_dir},
     repo::match_folder,
     traces::cache,
@@ -102,7 +102,7 @@ pub struct HistoryOptions<'a> {
 
 fn collect(
     entries: &[Value],
-    configs: &[FactorySpec],
+    configs: &[FactoryBinding],
     opts: &HistoryOptions<'_>,
     all_projects: bool,
 ) -> Vec<Value> {
@@ -221,7 +221,7 @@ fn live(rows: &mut Map<String, Value>, agent: &Value, now: i64) {
 
 pub fn history_with(
     entries: &[Value],
-    configs: &[FactorySpec],
+    configs: &[FactoryBinding],
     live_agents: &[Value],
     opts: HistoryOptions<'_>,
 ) -> Vec<Value> {
@@ -235,7 +235,7 @@ pub fn history_with(
 fn finish_history(
     raw: Vec<Value>,
     entries: &[Value],
-    configs: &[FactorySpec],
+    configs: &[FactoryBinding],
     live_agents: &[Value],
     opts: HistoryOptions<'_>,
 ) -> Vec<Value> {
@@ -277,7 +277,7 @@ fn finish_history(
 
 pub fn external_agent_timeline(
     entries: &[Value],
-    configs: &[FactorySpec],
+    configs: &[FactoryBinding],
     live_agents: &[Value],
 ) -> Vec<Value> {
     history_with(
@@ -300,7 +300,7 @@ pub(crate) struct AgentHistory(Vec<Value>);
 
 impl AgentHistory {
     /// Keep per-target recency independent of the bounded replay timeline.
-    pub(crate) fn index_activity(&self, entries: &mut [Value], configs: &[FactorySpec]) {
+    pub(crate) fn index_activity(&self, entries: &mut [Value], configs: &[FactoryBinding]) {
         let index = Index::build(entries, configs);
         let mut latest = std::collections::HashMap::<String, i64>::new();
         for session in &self.0 {
@@ -320,7 +320,7 @@ impl AgentHistory {
         }
     }
 
-    pub(crate) fn load(entries: &[Value], configs: &[FactorySpec], unlisted: bool) -> Self {
+    pub(crate) fn load(entries: &[Value], configs: &[FactoryBinding], unlisted: bool) -> Self {
         Self(collect(
             entries,
             configs,
@@ -338,13 +338,13 @@ impl AgentHistory {
     pub(crate) fn promote(
         &self,
         entries: &mut Vec<Value>,
-        configs: &[FactorySpec],
+        configs: &[FactoryBinding],
         ensure: super::EnsureRepoFn<'_>,
     ) {
         super::routing::promote_history(&self.0, entries, configs, ensure);
     }
 
-    pub(crate) fn finish(self, entries: &[Value], configs: &[FactorySpec]) -> Vec<Value> {
+    pub(crate) fn finish(self, entries: &[Value], configs: &[FactoryBinding]) -> Vec<Value> {
         finish_history(
             self.0,
             entries,

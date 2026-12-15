@@ -54,12 +54,9 @@ fn remote_spec_detects_urls_and_github_shorthand_without_shadowing_local_dirs() 
     assert!(parse_remote_spec("./owner/repo", dir.path()).is_none());
     assert!(parse_remote_spec("/abs/path", dir.path()).is_none());
 
-    let gh = parse_remote_spec("the-open-engine/zeroshot-world", dir.path()).unwrap();
-    assert_eq!(
-        gh.url,
-        "https://github.com/the-open-engine/zeroshot-world.git"
-    );
-    assert_eq!(gh.repo_name, "zeroshot-world");
+    let gh = parse_remote_spec("the-open-engine/zeroshot", dir.path()).unwrap();
+    assert_eq!(gh.url, "https://github.com/the-open-engine/zeroshot.git");
+    assert_eq!(gh.repo_name, "zeroshot");
     assert_eq!(gh.branch, None);
 
     let tree = parse_remote_spec(

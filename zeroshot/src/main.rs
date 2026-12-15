@@ -70,7 +70,14 @@ fn dispatch(
             include_agents,
             no_open,
             port,
-        } => Box::pin(serve_world(path, include_agents, no_open, port)),
+            factory_feeds,
+        } => Box::pin(serve_world(
+            path,
+            include_agents,
+            no_open,
+            port,
+            factory_feeds,
+        )),
         NativeV2CliCommand::Ui { listen, target } => Box::pin(serve_ui(listen, target)),
         NativeV2CliCommand::TargetServe(config) => Box::pin(async move {
             serve_direct_target(config)
@@ -274,17 +281,18 @@ async fn serve_world(
     include_agents: bool,
     no_open: bool,
     port: Option<u16>,
+    factory_feeds: Vec<String>,
 ) -> Result<(), ProcessError> {
     #[cfg(feature = "world")]
     {
-        zeroshot_world_cli::replay(path, include_agents, no_open, port)
+        zeroshot_world_cli::replay(path, include_agents, no_open, port, factory_feeds)
             .await
             .map_err(|error| NativeV2CliError::Local(error.to_string()))?;
         Ok(())
     }
     #[cfg(not(feature = "world"))]
     {
-        let _ = (path, include_agents, no_open, port);
+        let _ = (path, include_agents, no_open, port, factory_feeds);
         Err(NativeV2CliError::Local(
             concat!(
                 "This build omits World. Use a native release or build with ",

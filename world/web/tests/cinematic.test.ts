@@ -12,7 +12,7 @@ import type { Lot, Ward } from '../src/village-types';
 function replay() {
   const saved = new Map<string, string>();
   const prefs = createPrefStore({ getItem: key => saved.get(key) ?? null, setItem: (key, val) => { saved.set(key, val); } });
-  const state = createStore(prefs, { recording: true, chat: false, localActions: false });
+  const state = createStore(prefs, { recording: true, localActions: false });
   state.cam.w = 1200; state.cam.h = 800;
   state.factories = [0, 1].map(i => ({ factory: `repo-${i}`, kind: 'repo', folders: [{ name: 'src', loc: 3000, files: 20 }],
     settlement: { totalLoc: 3000, timeline: [

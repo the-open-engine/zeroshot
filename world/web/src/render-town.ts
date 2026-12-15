@@ -358,7 +358,7 @@ function townRenderSpec(env: RenderEnv, comp: Compound, t: number) {
 }
 
 function drawTownFlags(ctx: CanvasRenderingContext2D, eff: Factory, apex: number[], t: number, reducedMotion: boolean) {
-  const flags = [eff.stalled && TONE.bad, eff.paused && TONE.warn, eff.restartRequested && '#3d92e0', (eff.ownerAlerts || []).length && '#e05246', eff.lastRunFailed && TONE.bad].filter((color): color is string => Boolean(color));
+  const flags = [eff.stalled && TONE.bad, eff.paused && TONE.warn, (eff.ownerAlerts || []).length && '#e05246', eff.lastRunFailed && TONE.bad].filter((color): color is string => Boolean(color));
   flags.forEach((colour, k) => {
     const fx = apex[0] + (k - (flags.length - 1) / 2) * 13;
     const fy = apex[1] + 2;

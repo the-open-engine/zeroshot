@@ -28,7 +28,7 @@ function context() {
   return { ctx, strokes };
 }
 function activeWorld() {
-  const state = createStore(createPrefStore(null), { chat: false, recording: false, localActions: false });
+  const state = createStore(createPrefStore(null), { recording: false, localActions: false });
   const at = '2026-12-09T12:00:00Z', firstAt = '2025-01-01T12:00:00Z';
   const folders = ['src', 'tests', 'docs', 'web', 'crates', 'infra'].map(name => ({ name, loc: 8000, files: 30 }));
   state.lastAt = at;

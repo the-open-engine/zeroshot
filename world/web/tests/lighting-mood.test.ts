@@ -6,7 +6,7 @@ import { createPrefStore, createStore } from '../src/store';
 import { createFilterActions } from '../src/filter-actions';
 import type { RenderEnv } from '../src/world-types';
 
-const caps = { localActions: false, chat: false, recording: false };
+const caps = { localActions: false, recording: false };
 const at = (hour: number) => new Date(2026, 5, 12, hour).getTime();
 const clock = { live: true, nowMs: at(12), fraction: 1, endMs: at(12) };
 

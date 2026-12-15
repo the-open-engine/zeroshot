@@ -105,7 +105,7 @@ function validateWindow(from: number, to: number, steps: number) {
 
 /** Standalone snapshot player. Index a private copy once, then sample without any host, DOM or clock. */
 export function replaySnapshot(snapshot: WorldSnapshot, options: AuditOptions = {}) {
-  const state = createStore(createPrefStore(null), { localActions: false, recording: false, chat: false });
+  const state = createStore(createPrefStore(null), { localActions: false, recording: false });
   applyStatusPayload(state, structuredClone(snapshot));
   state.villageLayout = options.layout ?? 'folders';
   state.villageTrees = options.villages;

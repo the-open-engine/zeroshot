@@ -1248,9 +1248,6 @@
           },
           "type": "array"
         },
-        "canChat": {
-          "type": "boolean"
-        },
         "canStart": {
           "type": "boolean"
         },
@@ -1442,9 +1439,6 @@
         },
         "repoRoot": {
           "type": "string"
-        },
-        "restartRequested": {
-          "type": "boolean"
         },
         "roster": {
           "items": {
@@ -2071,9 +2065,6 @@
     "HostConfig": {
       "additionalProperties": true,
       "properties": {
-        "chat": {
-          "type": "boolean"
-        },
         "localActions": {
           "type": "boolean"
         },
@@ -3863,71 +3854,17 @@
     "Steering": {
       "additionalProperties": true,
       "properties": {
-        "canDeleteWorktree": {
-          "type": "boolean"
-        },
-        "canInterrupt": {
-          "type": "boolean"
-        },
         "canSend": {
           "type": "boolean"
         },
         "canStop": {
           "type": "boolean"
         },
-        "fallbackReason": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "mode": {
-          "type": "string"
-        },
-        "modes": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "pane": {
-          "type": "string"
-        },
         "permissionMode": {
           "type": "string"
-        },
-        "queuedCount": {
-          "format": "int64",
-          "type": "integer"
-        },
-        "reason": {
-          "type": "string"
-        },
-        "resumeCmd": {
-          "type": "string"
-        },
-        "transport": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/SteeringTransport"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "turnActive": {
-          "type": "boolean"
         }
       },
       "type": "object"
-    },
-    "SteeringTransport": {
-      "enum": [
-        "acp",
-        "cli"
-      ],
-      "type": "string"
     },
     "WorkItem": {
       "additionalProperties": true,

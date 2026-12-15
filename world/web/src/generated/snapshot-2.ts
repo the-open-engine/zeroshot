@@ -28,7 +28,6 @@ export type Factory = {
   baseBranch?: string;
   branch?: string;
   branches?: Array<BranchStatus>;
-  canChat?: boolean;
   canStart?: boolean;
   categories?: Array<Category>;
   changeTimeline?: Array<Change>;
@@ -67,7 +66,6 @@ export type Factory = {
   queueTimeline?: Array<WorkItem>;
   repoId?: string;
   repoRoot?: string;
-  restartRequested?: boolean;
   roster?: Array<CrewMember>;
   runTimeline?: Array<Run>;
   settlement?: Settlement;
@@ -212,7 +210,6 @@ export type HealthSignal = {
 };
 
 export type HostConfig = {
-  chat?: boolean;
   localActions?: boolean;
   toolbarLink?: HostLink;
   village?: boolean;

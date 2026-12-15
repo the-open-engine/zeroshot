@@ -54,7 +54,7 @@ test('embed showcase URL params are opt-in and preserve existing defaults when a
     { getItem: k => storage.get(k) ?? null, setItem: (k, v) => { storage.set(k, v); } },
     '',
   );
-  const stateDefault = createStore(prefsDefault, { localActions: false, chat: false, recording: false });
+  const stateDefault = createStore(prefsDefault, { localActions: false, recording: false });
   assert.equal(stateDefault.autoplay, false);
   assert.equal(stateDefault.tlLoop, false);
   assert.equal(stateDefault.chromeMode, 'full');
@@ -62,7 +62,7 @@ test('embed showcase URL params are opt-in and preserve existing defaults when a
   assert.equal(stateDefault.hostPaused, false);
 
   const prefsShowcase = createPrefStore(null, '?autoplay=1&loop=1&chrome=minimal&scrollZoom=focus');
-  const stateShowcase = createStore(prefsShowcase, { localActions: false, chat: false, recording: false });
+  const stateShowcase = createStore(prefsShowcase, { localActions: false, recording: false });
   assert.equal(stateShowcase.autoplay, true);
   assert.equal(stateShowcase.tlLoop, true);
   assert.equal(stateShowcase.chromeMode, 'minimal');
@@ -403,7 +403,7 @@ test('chrome=minimal renders a lightweight bottom playback bar without trim hand
     relations: [],
   };
   const transport = {
-    capabilities: { localActions: false, chat: false, recording: false },
+    capabilities: { localActions: false, recording: false },
     fetchStatus: async () => snapshot,
     fetchSkins: async () => ({ skins: [] }),
   } satisfies WorldTransport;

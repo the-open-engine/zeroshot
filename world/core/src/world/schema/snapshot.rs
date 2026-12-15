@@ -82,12 +82,11 @@ record! { HostConfig {
    required {
 
    }
-   optional {
-       toolbar_link: HostLink,
-       local_actions: bool,
-       chat: bool,
-       village: bool,
-   }
+    optional {
+        toolbar_link: HostLink,
+        local_actions: bool,
+        village: bool,
+    }
    nullable {
 
    }

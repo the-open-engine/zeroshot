@@ -15,7 +15,7 @@ const ARCHETYPE_PATTERNS = [
   { arch: 'granary', re: /^(data|datasets|backtesting|analytics|models|ml|pipelines|etl|migrations|db|database|storage|warehouse|ledger)$/ },
   { arch: 'powerhouse', re: /^(infra|infrastructure|deploy|deployment|ops|scripts|ci|docker|k8s|terraform|iac|tools|tooling|build|bin|cmd|cli|launchd)$|[-_]cli$/ },
   { arch: 'belfry', re: /^(protocol|proto|schemas?|contracts?|configs?|examples|templates|sdks?|plugins|skills|rules|agents|workflows)$|[-_]rules$/ },
-  { arch: 'foundry', re: /^(src|crates|backend|server|api|core|lib|engine|kernel|packages|pkg|services|workers|runtime|babylon|autogtm|zeroshot|opcore)$/ },
+  { arch: 'foundry', re: /^(src|crates|backend|server|api|core|lib|engine|kernel|packages|pkg|services|workers|runtime|zeroshot|opcore)$/ },
 ];
 
 interface BuildingSize { r: number; h: number; tier: number; v: number }

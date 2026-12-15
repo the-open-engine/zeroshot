@@ -3,7 +3,7 @@ import type { PushHandlers, WorldSnapshot, WorldTransport } from './types.js';
 
 /** A single local JSON request, with no live endpoints, streams or pollers. Reload to reread. */
 export class SnapshotTransport implements WorldTransport {
-  readonly capabilities = { localActions: false, chat: false, village: false, recording: true };
+  readonly capabilities = { localActions: false, village: false, recording: true };
   private pending?: Promise<WorldSnapshot>;
 
   constructor(
@@ -20,7 +20,7 @@ export class SnapshotTransport implements WorldTransport {
     const response = await this.request(url.href, { cache: 'no-store', redirect: 'error' });
     if (!response.ok) throw new Error(`Snapshot returned ${response.status}`);
     const snapshot = readSnapshot(await response.json());
-    return { ...snapshot, host: { localActions: false, chat: false, village: false } };
+    return { ...snapshot, host: { localActions: false, village: false } };
   }
 
   fetchStatus() { return this.pending ??= this.load(); }

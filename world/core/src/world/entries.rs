@@ -11,7 +11,7 @@ use std::{
 pub(super) use super::expedition_route::expeditions;
 
 use crate::{
-    feeds::{self, FactorySpec},
+    feeds::{self, FactoryBinding},
     host, repo,
 };
 
@@ -23,18 +23,9 @@ pub(super) fn text<'a>(item: &'a Value, key: &str) -> &'a str {
     item[key].as_str().unwrap_or_default()
 }
 
-pub(super) fn is_repo_path(path: &str) -> bool {
-    let path = host::expand_tilde(path);
-    path.is_dir() || (!path.is_file() && path.extension().is_none_or(|ext| ext != "toml"))
-}
-
 pub(super) fn error_entry(path: &str, error: impl ToString) -> Value {
     let target = Path::new(path);
-    let label = if target.extension().is_some_and(|ext| ext == "toml") {
-        target.parent().and_then(Path::file_name)
-    } else {
-        target.file_name()
-    };
+    let label = target.file_name();
     schema::value(Factory {
         factory: label.and_then(|s| s.to_str()).unwrap_or(path).into(),
         error: Some(error.to_string()),
@@ -134,7 +125,6 @@ pub(super) fn head_report(head: &RepoHead, entries: &[Value], auto: bool) -> Val
         kind: Some("repo".into()),
         auto: Some(auto),
         paused: Some(false),
-        restart_requested: Some(false),
         stalled: Some(None),
         lanes: Some(vec![]),
         roster: Some(vec![]),
@@ -311,21 +301,7 @@ pub(super) fn crew(members: &[Value], lane: &Value, seen: &Value, names: &[Strin
         .collect()
 }
 
-fn job(config: &FactorySpec, lane: &Value) -> Value {
-    let claim = feeds::read_jsonl(&config.claims_file)
-        .into_iter()
-        .rev()
-        .find(|claim| {
-            claim.get("lane") == lane.get("checkout")
-                && claim.get("at").and_then(Value::as_str).unwrap_or_default()
-                    >= text(lane, "started")
-        });
-    let Some(row) = claim else { return Value::Null };
-    let category = feeds::category(&row, Some(config));
-    json!({"title": row.get("title"), "kind": category, "category": category, "at": row.get("at")})
-}
-
-fn lane_telemetry(config: &FactorySpec, lane: &mut Value, names: &[String]) -> Value {
+fn lane_telemetry(config: &FactoryBinding, lane: &mut Value, names: &[String]) -> Value {
     let Some(id) = lane["run"]
         .as_str()
         .filter(|id| !id.is_empty())
@@ -342,9 +318,6 @@ fn lane_telemetry(config: &FactorySpec, lane: &mut Value, names: &[String]) -> V
             lane[key] = value.clone();
         }
     }
-    if lane["job"].is_null() {
-        lane["job"] = job(config, lane);
-    }
     let workspace = config
         .lanes
         .iter()
@@ -354,12 +327,21 @@ fn lane_telemetry(config: &FactorySpec, lane: &mut Value, names: &[String]) -> V
     {
         lane["diff"] = diff;
     }
-    lane["checkpoints"] = repo::run_checkpoints(&id, host::default_host())
+    if let Some(checkpoints) = repo::run_checkpoints(&id, host::default_host())
         .into_iter()
         .next()
-        .unwrap_or_else(
-            || json!({"count": 0, "loopIteration": 0, "loopIterations": [], "visited": []}),
-        );
+    {
+        let has_local = checkpoints["count"].as_u64().unwrap_or(0) > 0
+            || checkpoints["visited"]
+                .as_array()
+                .is_some_and(|v| !v.is_empty());
+        if has_local || lane["checkpoints"].is_null() {
+            lane["checkpoints"] = checkpoints;
+        }
+    } else if lane["checkpoints"].is_null() {
+        lane["checkpoints"] =
+            json!({"count": 0, "loopIteration": 0, "loopIterations": [], "visited": []});
+    }
     seen
 }
 
@@ -400,7 +382,7 @@ pub(super) fn apply_lane_states(entries: &mut [Value], runs: &[Value]) {
 }
 
 pub(super) fn enrich_lane(
-    config: &FactorySpec,
+    config: &FactoryBinding,
     members: &[Value],
     mut lane: Value,
     names: &[String],
@@ -417,7 +399,15 @@ pub(super) fn enrich_lane(
         }
         lane["repoRoot"] = json!(info.canonical_root);
     }
-    lane["crew"] = json!(crew(members, &lane, &seen, names));
+    let has_supplied_crew = lane["crew"].as_array().is_some_and(|rows| !rows.is_empty());
+    let has_local_activity = seen["active"]
+        .as_object()
+        .is_some_and(|map| !map.is_empty())
+        || !rows(&seen["recent"]).is_empty()
+        || !rows(&seen["executions"]).is_empty();
+    if has_local_activity || !has_supplied_crew {
+        lane["crew"] = json!(crew(members, &lane, &seen, names));
+    }
     lane
 }
 

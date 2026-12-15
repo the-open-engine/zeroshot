@@ -1,16 +1,16 @@
-//! Dark-factory v1 JSON CLI client, zeroshot log parser, and run archives.
+//! Provider-agnostic Factory Feed v1 interface, zeroshot log parser, and run archives.
 use serde_json::Value;
 
-pub mod dark_factory;
+pub mod factory_feed;
 pub(crate) mod run_details;
 pub mod run_discovery;
 mod run_target;
 pub use run_target::RunTarget;
 pub mod zeroshot_logs;
 
-pub use dark_factory::{
-    DEFAULT_CATEGORY_KEYS, FactorySpec, LaneSpec, category, claimed_operation_ids, find_binary,
-    read_jsonl, snapshot_factories, spec_from_json,
+pub use factory_feed::{
+    FACTORY_FEED_ENV, FACTORY_FEED_VERSION, FactoryBinding, FactoryFeed, FactoryFeedEntry,
+    FactoryFeedPayload, FactoryFeedSource, LaneBinding, claimed_operation_ids, resolve_feeds,
 };
 pub use run_discovery::{Listing, Outcome as DiscoveryOutcome};
 pub use zeroshot_logs::{action_from_record, activity, stream_logs};

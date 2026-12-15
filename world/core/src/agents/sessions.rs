@@ -7,7 +7,7 @@ use super::{
     values::{array, cut, first, string, tail},
 };
 use crate::agents::harnesses::{Descriptor, Format, LocatedTranscript};
-use crate::{feeds::FactorySpec, traces::timestamps::parse_ms};
+use crate::{feeds::FactoryBinding, traces::timestamps::parse_ms};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -200,7 +200,7 @@ fn beside_roots(home: &Path, roots: &BTreeSet<PathBuf>) -> BTreeSet<String> {
 pub(super) fn message_files(
     location: (&Path, &Descriptor),
     entries: &[Value],
-    configs: &[FactorySpec],
+    configs: &[FactoryBinding],
     cutoff: f64,
     all_projects: bool,
 ) -> Vec<LocatedTranscript> {
@@ -255,14 +255,9 @@ pub(super) fn message_files(
 fn codex_allowed(row: &Value) -> bool {
     let cwd = string(&row["cwd"]).to_lowercase();
     let temp = cwd.contains("-graph-")
-        && [
-            "/tmp/",
-            "/var/folders/",
-            "zeroshot-graph-",
-            "autogtm-graph-",
-        ]
-        .iter()
-        .any(|s| cwd.contains(s));
+        && ["/tmp/", "/var/folders/", "zeroshot-graph-"]
+            .iter()
+            .any(|s| cwd.contains(s));
     let title = string(&row["title"]);
     !temp
         && !string(&row["id"]).is_empty()
@@ -319,7 +314,7 @@ pub(super) fn collect(
     home: &Path,
     cutoff: f64,
     cache: &mut SessionCache,
-    scope: (&[Value], &[FactorySpec], bool),
+    scope: (&[Value], &[FactoryBinding], bool),
 ) -> Vec<Value> {
     match d.format {
         Format::Threads => codex(home, d, cutoff, cache),

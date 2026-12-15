@@ -30,6 +30,7 @@ pub(super) struct SnapshotOptions {
     pub focus: Option<usize>,
     pub runs: Option<Vec<Value>>,
     pub target: feeds::RunTarget,
+    pub factory_feeds: Vec<feeds::FactoryFeedSource>,
 }
 
 pub(super) fn profile<T>(name: &str, f: impl FnOnce() -> T) -> T {
@@ -152,19 +153,27 @@ fn discover_history(
 /// Runs for a complete snapshot, and run discovery health when this read listed them itself.
 fn read_runs(options: &mut SnapshotOptions, targets: &mut Targets) -> (Vec<Value>, Option<Value>) {
     profile("list_runs", || {
-        if let Some(runs) = options.runs.take().or_else(|| {
-            (options.target == feeds::RunTarget::Local)
-                .then(|| targets.daemon_runs.take())
-                .flatten()
-        }) {
+        if let Some(runs) = options.runs.take() {
             return (runs, None);
         }
         let listing = feeds::discover_runs(host::default_host(), &options.target);
         let health = feeds::run_discovery::health(listing.outcome, OffsetDateTime::now_utc());
-        (
-            listing.runs.unwrap_or_default(),
-            Some(super::schema::value(health)),
-        )
+        let mut merged = listing.runs.unwrap_or_default();
+        if let Some(feed_runs) = targets.feed_runs.take() {
+            let mut seen: std::collections::BTreeSet<String> = merged
+                .iter()
+                .filter_map(|r| r["runId"].as_str())
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned)
+                .collect();
+            for run in feed_runs {
+                let id = run["runId"].as_str().unwrap_or_default();
+                if id.is_empty() || seen.insert(id.to_owned()) {
+                    merged.push(run);
+                }
+            }
+        }
+        (merged, Some(super::schema::value(health)))
     })
 }
 
@@ -173,7 +182,9 @@ pub(super) fn assemble(
     mut options: SnapshotOptions,
     local_ready: Option<&LocalReady<'_>>,
 ) -> (Value, SnapshotMetadata) {
-    let mut targets = profile("targets.load", || Targets::load(paths));
+    let mut targets = profile("targets.load", || {
+        Targets::load(paths, &options.factory_feeds)
+    });
     let mut data = empty_snapshot(options.focus);
     targets.local();
     let mut metadata = SnapshotMetadata::from_entries(&targets.configs, &targets.entries);
@@ -227,6 +238,17 @@ pub fn snapshot_once(
     focus: Option<usize>,
     all_runs: Option<Vec<Value>>,
 ) -> Value {
+    snapshot_once_with_feeds(paths, include_unlisted_runs, focus, all_runs, Vec::new())
+}
+
+pub fn snapshot_once_with_feeds(
+    paths: &[String],
+    include_unlisted_runs: bool,
+    focus: Option<usize>,
+    all_runs: Option<Vec<Value>>,
+    factory_feeds: Vec<feeds::FactoryFeedSource>,
+) -> Value {
+    let factory_feeds = feeds::resolve_feeds(&factory_feeds).unwrap_or(factory_feeds);
     let mut data = assemble(
         paths,
         SnapshotOptions {
@@ -235,6 +257,7 @@ pub fn snapshot_once(
             focus,
             runs: all_runs,
             target: feeds::RunTarget::default(),
+            factory_feeds,
         },
         None,
     )
@@ -271,6 +294,7 @@ pub fn snapshot_public_once(
             focus,
             runs: Some(Vec::new()),
             target: feeds::RunTarget::default(),
+            factory_feeds: Vec::new(),
         },
         None,
     )

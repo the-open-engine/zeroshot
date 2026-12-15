@@ -10,6 +10,7 @@ use std::{
 use zeroshot_world_cli::{Output, Paths, local_terminal, serve};
 use zeroshot_world_core::{
     error::Result,
+    feeds::FactoryFeedSource,
     host, server,
     world::{self, WorldStore},
 };
@@ -38,7 +39,7 @@ struct Cli {
     #[arg(long)]
     json: bool,
     /// Strip local paths, agent sessions, and operational data for public embedding (requires --json)
-    #[arg(long, requires = "json")]
+    #[arg(long, requires = "json", conflicts_with = "factory_feeds")]
     public: bool,
     /// Serve a saved snapshot as a read-only map without discovery
     #[arg(long, value_name = "PATH", conflicts_with_all = ["json", "paths"])]
@@ -55,13 +56,19 @@ struct Cli {
     /// Serve on this port (default: 4180 if free, 0 for any free port)
     #[arg(long)]
     port: Option<u16>,
-    /// Git repository or factory.toml (default: current workspace, configured targets and agent repos)
+    /// Factory feed source (repeatable): a factory-feed-v1 JSON file or executable command (env: ZEROSHOT_WORLD_FACTORY_FEED)
+    #[arg(long = "factory-feed", value_name = "SOURCE")]
+    factory_feeds: Vec<String>,
+    /// Git repositories to explore (default: current workspace, configured targets and agent repos)
     #[arg(value_name = "PATH")]
     paths: Vec<String>,
 }
 
-fn sources(paths: &[String]) -> io::Result<Paths> {
+fn sources(paths: &[String], has_factory_feed: bool) -> io::Result<Paths> {
     if paths.is_empty() {
+        if has_factory_feed {
+            return Ok(Arc::new(Vec::new));
+        }
         return Ok(Arc::new(world::discover_paths));
     }
     let cwd = std::env::current_dir()?;
@@ -84,11 +91,12 @@ fn print_snapshot(
     unlisted: bool,
     focus: Option<usize>,
     public: bool,
+    factory_feeds: Vec<FactoryFeedSource>,
 ) -> ExitCode {
     let published = if public {
         world::snapshot_public_typed(paths, unlisted, focus)
     } else {
-        world::snapshot_typed(paths, unlisted, focus, None)
+        world::snapshot_typed_with_feeds(paths, unlisted, focus, None, factory_feeds)
     };
     let (snap, bytes) = match published {
         Ok(published) => published,
@@ -119,13 +127,30 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         let started = server::start_snapshot_loopback(path, cli.port).await;
         return serve(started, cli.port, open, output).await;
     }
-    let paths = sources(&cli.paths)?;
-    let unlisted = cli.paths.is_empty();
-    let focus = (cli.paths.len() == 1).then_some(0);
+    let explicit_feeds: Vec<_> = cli
+        .factory_feeds
+        .iter()
+        .map(|raw| FactoryFeedSource::parse(raw))
+        .collect::<Result<_>>()?;
+    let factory_feeds = if cli.public {
+        Vec::new()
+    } else {
+        zeroshot_world_core::feeds::resolve_feeds(&explicit_feeds)?
+    };
+    let has_feeds = !factory_feeds.is_empty();
+    let paths = sources(&cli.paths, has_feeds)?;
+    let unlisted = cli.paths.is_empty() && !has_feeds;
+    let focus = (cli.paths.len() == 1 && !has_feeds).then_some(0);
     if cli.json {
-        return Ok(print_snapshot(&paths(), unlisted, focus, cli.public));
+        return Ok(print_snapshot(
+            &paths(),
+            unlisted,
+            focus,
+            cli.public,
+            factory_feeds,
+        ));
     }
-    let store = WorldStore::new(paths, unlisted, focus);
+    let store = WorldStore::with_factory_feeds(paths, unlisted, focus, factory_feeds);
     let started = server::start_loopback(store, cli.port).await;
     serve(started, cli.port, open, output).await
 }
@@ -165,7 +190,7 @@ mod tests {
         let (args, cfg) = parse_render(&[
             "zeroshot-world",
             "render",
-            "the-open-engine/zeroshot-world",
+            "the-open-engine/zeroshot",
             "--size",
             "vertical",
             "--fps",
@@ -203,7 +228,7 @@ mod tests {
         assert_eq!(cfg.hud.title.as_deref(), Some("Release"));
         assert_eq!(args.branch.as_deref(), Some("main"));
         assert_eq!(args.clone_depth, Some(50));
-        assert_eq!(args.paths, vec!["the-open-engine/zeroshot-world"]);
+        assert_eq!(args.paths, vec!["the-open-engine/zeroshot"]);
     }
 
     #[test]
@@ -244,9 +269,39 @@ mod tests {
             Cli::try_parse_from(["zeroshot-world", "--public", "."]).is_err(),
             "--public without --json must be rejected"
         );
+        assert!(
+            Cli::try_parse_from([
+                "zeroshot-world",
+                "--json",
+                "--public",
+                "--factory-feed",
+                "./feed.json"
+            ])
+            .is_err(),
+            "--public with --factory-feed must be rejected"
+        );
         let parsed = Cli::try_parse_from(["zeroshot-world", "--json", "--public", "."]).unwrap();
         assert!(parsed.json);
         assert!(parsed.public);
         assert_eq!(parsed.paths, vec!["."]);
+    }
+
+    #[test]
+    fn factory_feed_flag_parses_repeatable_sources() {
+        let parsed = Cli::try_parse_from([
+            "zeroshot-world",
+            "--json",
+            "--factory-feed",
+            "./platform-factories.json",
+            "--factory-feed",
+            "./custom-adapter",
+        ])
+        .unwrap();
+        assert!(parsed.json);
+        assert_eq!(
+            parsed.factory_feeds,
+            vec!["./platform-factories.json", "./custom-adapter"]
+        );
+        assert!(parsed.paths.is_empty());
     }
 }

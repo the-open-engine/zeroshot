@@ -1,4 +1,4 @@
-/** Depth-sorted painting for live-moving external agents, dark-factory lane crews, and subagent drones. */
+/** Depth-sorted painting for live-moving external agents, factory lane crews, and subagent drones. */
 import type { AgentMotionFrame, LiveExternalAgent } from './agent-motion.js';
 import type { CrewMotionFrame } from './crew-motion.js';
 import type { DroneMotionFrame } from './drone-motion.js';

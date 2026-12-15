@@ -156,23 +156,23 @@
   animation: none !important;
 }
 
-/* Crisp custom scrollbars for drawer, popovers, and code blocks. */
-#drawer-body, .hud-scroll, .chat-bubble pre {
+/* Crisp custom scrollbars for HUD popovers. */
+.hud-scroll {
   scrollbar-width: thin;
   scrollbar-color: var(--line-strong) transparent;
 }
-#drawer-body::-webkit-scrollbar, .hud-scroll::-webkit-scrollbar, .chat-bubble pre::-webkit-scrollbar {
+.hud-scroll::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
-#drawer-body::-webkit-scrollbar-track, .hud-scroll::-webkit-scrollbar-track, .chat-bubble pre::-webkit-scrollbar-track {
+.hud-scroll::-webkit-scrollbar-track {
   background: transparent;
 }
-#drawer-body::-webkit-scrollbar-thumb, .hud-scroll::-webkit-scrollbar-thumb, .chat-bubble pre::-webkit-scrollbar-thumb {
+.hud-scroll::-webkit-scrollbar-thumb {
   background: var(--line-strong);
   border-radius: 999px;
 }
-#drawer-body::-webkit-scrollbar-thumb:hover, .hud-scroll::-webkit-scrollbar-thumb:hover {
+.hud-scroll::-webkit-scrollbar-thumb:hover {
   background: var(--subtle);
 }
 

@@ -2,7 +2,7 @@
 use super::entries::{claimed_run_ids, discoverable_root, ensure_repo_entry, text};
 use super::schema::{self, Expedition, Steering};
 use crate::{
-    feeds::{self, FactorySpec},
+    feeds::{self, FactoryBinding},
     host, repo,
 };
 use serde_json::{Value, json};
@@ -11,7 +11,7 @@ use std::{collections::BTreeSet, path::Path};
 /// Factory control, assigned lane, and operation runs have their own presentation.
 pub(super) fn eligible_expedition(
     run: &Value,
-    configs: &[FactorySpec],
+    configs: &[FactoryBinding],
     claimed_runs: &BTreeSet<String>,
 ) -> bool {
     let id = text(run, "runId");
@@ -19,7 +19,7 @@ pub(super) fn eligible_expedition(
         && host::is_active(run)
         && !claimed_runs.contains(id)
         && !configs.iter().any(|cfg| {
-            !cfg.factory_title.is_empty() && text(run, "title").starts_with(&cfg.factory_title)
+            !cfg.title_prefix.is_empty() && text(run, "title").starts_with(&cfg.title_prefix)
         })
 }
 
@@ -32,7 +32,7 @@ pub(super) struct ExpeditionRoute<'a> {
 }
 
 impl<'a> ExpeditionRoute<'a> {
-    pub fn resolve(run: &'a Value, configs: &[FactorySpec], entries: &[Value]) -> Self {
+    pub fn resolve(run: &'a Value, configs: &[FactoryBinding], entries: &[Value]) -> Self {
         let cwd = run["workspace"]["localDirectory"]
             .as_str()
             .filter(|s| !s.is_empty())
@@ -97,10 +97,8 @@ impl<'a> ExpeditionRoute<'a> {
                 repo_name: repo_name.map(str::to_owned),
                 pr_url: schema::field(&run["prUrl"]),
                 steering: Some(Steering {
-                    mode: Some("readonly".into()),
                     can_send: Some(false),
                     can_stop: Some(false),
-                    reason: Some("Runs started elsewhere are view-only".into()),
                     ..Default::default()
                 }),
                 attached_to: self.attached.clone(),
@@ -116,7 +114,7 @@ impl<'a> ExpeditionRoute<'a> {
 }
 
 fn attached_to(
-    configs: &[FactorySpec],
+    configs: &[FactoryBinding],
     run: &Value,
     root: Option<&str>,
     cwd: &str,

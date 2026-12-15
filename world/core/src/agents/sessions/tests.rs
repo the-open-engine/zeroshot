@@ -3,7 +3,7 @@ use super::*;
 fn claude_files(
     home: &Path,
     entries: &[Value],
-    configs: &[FactorySpec],
+    configs: &[FactoryBinding],
     cutoff: f64,
     all: bool,
 ) -> Vec<PathBuf> {

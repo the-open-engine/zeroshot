@@ -7,7 +7,7 @@ use super::{
     values::{array, clean, cut, extend, string, truth},
 };
 use crate::{
-    feeds::FactorySpec,
+    feeds::FactoryBinding,
     host,
     repo::{
         git_tools::{GitInfo as Info, git_info},
@@ -50,7 +50,7 @@ impl Index {
             .or_else(|| self.roots.get(&i.checkout_root))
             .or_else(|| self.repositories.get(&i.repo_id))
     }
-    pub fn build(entries: &[Value], configs: &[FactorySpec]) -> Self {
+    pub fn build(entries: &[Value], configs: &[FactoryBinding]) -> Self {
         let mut index = Self::default();
         let mut ordered: Vec<_> = entries
             .iter()
@@ -315,7 +315,7 @@ fn discoverable(agent: &Value) -> bool {
 pub(super) fn promote_history(
     raw: &[Value],
     entries: &mut Vec<Value>,
-    configs: &[FactorySpec],
+    configs: &[FactoryBinding],
     ensure: EnsureRepoFn<'_>,
 ) {
     let index = Index::build(entries, configs);
@@ -335,7 +335,7 @@ pub(super) fn promote_history(
 pub fn attach_with(
     raw: &[Value],
     entries: &mut Vec<Value>,
-    configs: &[FactorySpec],
+    configs: &[FactoryBinding],
     include_unlisted: bool,
     callbacks: Attachment<'_>,
 ) -> Vec<Value> {
@@ -378,7 +378,7 @@ fn sort_key(a: &Value) -> (bool, std::cmp::Reverse<i128>, &str, &str) {
 pub fn attach_agents(
     raw_agents: &[Value],
     entries: &mut Vec<Value>,
-    configs: &[FactorySpec],
+    configs: &[FactoryBinding],
     include_unlisted: bool,
     ensure_repo: EnsureRepoFn<'_>,
 ) -> Vec<Value> {

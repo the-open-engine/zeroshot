@@ -191,6 +191,10 @@ enum InterfaceCommand {
         /// Bind this loopback port. Use 0 to pick a free port.
         #[arg(long)]
         port: Option<u16>,
+
+        /// Factory feed source (repeatable): a factory-feed-v1 JSON file or executable command.
+        #[arg(long = "factory-feed", value_name = "SOURCE")]
+        factory_feeds: Vec<String>,
     },
 
     /// Serve the local profile editor and live or recorded run history.

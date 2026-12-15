@@ -3,19 +3,19 @@ use super::{
     entries,
     expedition_route::{ExpeditionRoute, eligible_expedition},
 };
-use crate::{feeds::FactorySpec, repo};
+use crate::{feeds::FactoryBinding, repo};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Default)]
 pub(super) struct SnapshotMetadata {
-    pub configs: Vec<FactorySpec>,
+    pub configs: Vec<FactoryBinding>,
     pub folders: BTreeMap<String, Vec<String>>,
 }
 
 impl SnapshotMetadata {
     /// Reuse already loaded settlement catalogs without doing any I/O.
-    pub fn from_entries(configs: &[FactorySpec], entries: &[Value]) -> Self {
+    pub fn from_entries(configs: &[FactoryBinding], entries: &[Value]) -> Self {
         let mut metadata = Self {
             configs: configs.to_vec(),
             ..Self::default()

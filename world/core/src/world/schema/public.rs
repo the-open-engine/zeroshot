@@ -94,12 +94,10 @@ impl Factory {
         self.kept_changes = None;
         self.stall_config = None;
         self.paused = None;
-        self.restart_requested = None;
         self.last_run_failed = None;
         self.epics = None;
         self.owner_alerts = None;
         self.triggers = None;
-        self.can_chat = None;
         self.can_start = None;
         self.operations = None;
         self.last_delivery = None;
