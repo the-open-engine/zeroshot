@@ -35,7 +35,7 @@ interface Capture { canvas: HTMLCanvasElement | null; ctx: CanvasRenderingContex
   chunks: Blob[]; mime: ReturnType<typeof pickRecorderMime>; fileMeta: { scopeSlug: string; startSlug: string; endSlug: string } | null;
   /** While a video is exported frame by frame, what fades sudden changes out. */
   dissolve?: Dissolve | null }
-function compositeRecorderFrame(rec: Capture, canvas: HTMLCanvasElement, state: AppState) {
+export function compositeRecorderFrame(rec: Pick<Capture, 'canvas' | 'ctx' | 'dissolve'>, canvas: HTMLCanvasElement, state: AppState) {
   if (!state.tlRecording || !rec.canvas || !rec.ctx) return;
   const rw = rec.canvas.width;
   const rh = rec.canvas.height;
