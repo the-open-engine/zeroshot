@@ -233,6 +233,14 @@ function wireSnapshots(app: WorldApp, loop: RenderLoop, signal: AbortSignal) {
     onVisibility(paused) {
       embedPlayback.onHostVisibility(paused);
     },
+    onDisplay({ skin, lighting }) {
+      if (skin) void app.skins.selectSkin(skin, false);
+      if (lighting) {
+        state.lightingMode = lighting;
+        hud.notifySync();
+        loop.redraw();
+      }
+    },
     onOffline() {
       hud.offline = true;
       hud.notifySync();

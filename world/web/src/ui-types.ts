@@ -99,6 +99,7 @@ export interface SnapshotCallbacks {
   onControls?(): void;
   onCapabilities(caps: WorldCapabilities): void;
   onVisibility?(paused: boolean): void;
+  onDisplay?(display: import('./types.js').HostDisplayPatch): void;
   onOffline(): void;
 }
 

@@ -27,6 +27,7 @@ All host-to-iframe messages must come from the verified parent origin (`event.so
 - `zeroshot-world:patch` — incremental `WorldDelta` patch payload.
 - `zeroshot-world:capabilities` — updates allowed host capabilities (`recording`, `village`, `openRepository`, `openRun`).
 - `zeroshot-world:visibility` — `{ paused: boolean }`. When `paused: true`, pauses active replay playback and suspends rendering work (e.g. when the iframe scrolls off-screen via `IntersectionObserver`). When `paused: false`, resumes rendering and restarts replay playback only if it was paused by host visibility.
+- `zeroshot-world:display` — `{ skin?: string, lighting?: 'day' | 'night' }`. Switches the active display skin (`world`, `blueprint`, `orbital`) or lighting mode live without reloading the iframe or resetting replay state.
 
 ## Public sanitized snapshot export
 

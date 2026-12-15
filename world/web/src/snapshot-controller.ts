@@ -227,6 +227,7 @@ export function createSnapshotController(transport: WorldTransport, state: AppSt
         onStatus: onPush,
         onCapabilities: callbacks.onCapabilities,
         onVisibility: callbacks.onVisibility,
+        onDisplay: callbacks.onDisplay,
         onError: callbacks.onOffline,
       });
       return () => { dispose(); off?.(); };

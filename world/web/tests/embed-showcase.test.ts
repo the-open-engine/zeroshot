@@ -348,6 +348,37 @@ test('EmbeddedTransport forwards verified zeroshot-world:visibility messages and
   assert.deepEqual(seen, [true, false]);
 });
 
+test('EmbeddedTransport forwards verified zeroshot-world:display messages and ignores invalid or foreign ones', () => {
+  const { transport, push } = parentFrame();
+  const seen: { skin?: string; lighting?: string }[] = [];
+  const state = createStore(createPrefStore(null), transport.capabilities);
+  const controller = createSnapshotController(transport, state, {
+    closeInspect() {},
+    rebuildWorld() {},
+    onStatusLoaded() {},
+    onCapabilities() {},
+    onDisplay(display) { seen.push(display); },
+    onOffline() {},
+  });
+  const stop = controller.start();
+
+  push('display', { skin: 'world' }, null);
+  push('display', { skin: 'world' }, {} as Window, 'https://evil.example');
+  push('display', { skin: 123, lighting: 'twilight' });
+  assert.deepEqual(seen, []);
+
+  push('display', { skin: 'orbital' });
+  push('display', { skin: 'world', lighting: 'night' });
+  assert.deepEqual(seen, [
+    { skin: 'orbital', lighting: undefined },
+    { skin: 'world', lighting: 'night' },
+  ]);
+
+  stop();
+  push('display', { skin: 'blueprint' });
+  assert.equal(seen.length, 2);
+});
+
 test('chrome=minimal renders a lightweight bottom playback bar without trim handles or desktop options menu', () => {
   const snapshot: WorldSnapshot = {
     at: '2026-06-15T12:00:00Z',
