@@ -83,6 +83,7 @@ const BP_TOKENS = Object.freeze({
     hudMuted: '#8ab2d4',
     hudTrack: 'rgba(98,196,255,.26)',
     hudAccent: '#56ccff',
+    hudAdded: '#78d4a6',
     hudFont: '"Spline Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
     townBg: 'rgba(9,24,44,.94)',
     townFacBg: 'rgba(14,32,54,.96)',

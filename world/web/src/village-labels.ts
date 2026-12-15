@@ -197,7 +197,10 @@ function addDirLabel(
     toScreen(ctx.cam, sub.x, sub.y, sub.peakZ || sub.tall + sub.roofH)[1]), base) - 12;
   const title = d.layout ? d.layout.group.ward.bundleLabel ?? d.name : d.name + '/';
   const locHtml = locTagHtml(d.locAtT);
-  const statHtml = isAllLabels(ctx.state) && stat ? `<span class="add">+${stat.added}</span><span class="del">-${stat.deleted}</span>` : '';
+  const diffParts = isAllLabels(ctx.state) && stat
+    ? `${stat.added ? `<span class="add">+${stat.added}</span>` : ''}${stat.deleted ? `<span class="del">-${stat.deleted}</span>` : ''}`
+    : '';
+  const statHtml = diffParts ? `<span class="diff">${diffParts}</span>` : '';
   ctx.add({
     id: `dl-${townId}-${d.name}`, html: `${esc(title)}${locHtml}${statHtml}`, cls: 'wl wl-dir', x: fx, y: fy, wx: d.x, wy: d.y, prio,
     selection: districtSelection(townId, d),

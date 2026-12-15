@@ -18,8 +18,9 @@ interface Picture { w: number; h: number }
 const LAYOUT = { w: 1920, h: 1080 };
 const MARGIN = 24;
 const MINIMAP = { w: 240, h: 150 };
-/** A "+N" rises this far above its folder's name before it is gone. */
-const FLOAT_RISE = 26;
+/** A "+N" drifts this far above its folder's name before it fades out. */
+const FLOAT_RISE = 6;
+const MONO_FONT = 'ui-monospace, "SFMono-Regular", Menlo, monospace';
 
 function panel(c: Ctx, box: { x: number; y: number; w: number; h: number }, tok: Tokens, r = 8) {
   drawCanvasRoundedRect(c, { ...box, r });
@@ -72,30 +73,32 @@ function folderTop(state: AppState, cam: Camera, floater: Floater) {
   return toScreen(cam, d.x, d.y, (first ? first.peakZ || first.tall + first.roofH : 20) + 12);
 }
 
-/** Commits landing: a "+N" rises from above each folder's name and fades, never over a map label. */
+/** Commits landing: a quiet "+N" chip drifts gently above each folder's name and fades, never over a map label. */
 function drawFloaters(c: Ctx, state: AppState, cam: Camera, tok: Tokens) {
   const shot = state.shot;
   if (!shot?.floaters?.length) return;
   c.save();
-  c.font = `700 15px ${tok.hudFont}`;
+  c.font = `500 10.5px ${MONO_FONT}`;
   c.textAlign = 'center';
-  c.lineJoin = 'round';
+  c.textBaseline = 'middle';
   // The largest landings claim room first.
   const rising = shot.floaters.flatMap(floater => {
     const at = shot.subjects.has(floater.townId) ? folderTop(state, cam, floater) : null;
     if (!at) return [];
     const text = `+${floater.amount}`;
-    return [{ floater, text, box: { x: at[0], y: at[1] - 18 - FLOAT_RISE * floater.age, w: c.measureText(text).width + 6, h: 18 } }];
+    const w = Math.round(c.measureText(text).width + 10);
+    const h = 18;
+    const ease = 1 - (1 - floater.age) ** 2;
+    return [{ floater, text, box: { x: at[0], y: at[1] - 18 - FLOAT_RISE * ease, w, h } }];
   }).sort((a, b) => b.floater.amount - a.floater.amount);
   const spots = settleFloaters(rising.map(r => r.box), state.lastPlacedLabels ?? []);
-  rising.forEach(({ floater, text }, i) => {
+  rising.forEach(({ floater, text, box }, i) => {
     const spot = spots[i];
     if (!spot) return;
-    c.globalAlpha = 1 - floater.age * floater.age;
-    c.strokeStyle = tok.hudBg; c.lineWidth = 3.5;
-    c.strokeText(text, spot.x, spot.y);
-    c.fillStyle = '#1f8a52';
-    c.fillText(text, spot.x, spot.y);
+    c.globalAlpha = Math.min(1, floater.age / 0.14) * (1 - floater.age * floater.age);
+    panel(c, { x: Math.round(spot.x - box.w / 2) + 0.5, y: Math.round(spot.y - box.h / 2) + 0.5, w: box.w, h: box.h }, tok, 3.5);
+    c.fillStyle = tok.hudAdded;
+    c.fillText(text, Math.round(spot.x), Math.round(spot.y) + 0.5);
   });
   c.restore();
 }

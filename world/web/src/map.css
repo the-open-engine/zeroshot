@@ -171,13 +171,14 @@
   gap: 5px;
   opacity: .88;
 }
-.wl-dir:has(.add, .del) { background: var(--pill-bg); color: var(--ink); font-weight: 600; border-color: var(--beam); opacity: 1; }
+.wl-dir:has(.add, .del) { background: var(--pill-bg); color: var(--ink); border-color: var(--pill-border); opacity: .96; }
 .wl-dir:hover,
 .wl-dir.is-hovered { background: var(--pill-bg); color: var(--ink); opacity: 1; border-color: var(--ink-2); }
 .wl-dir .loc,
 .wl-file .loc { color: var(--muted); font-weight: 400; font-size: 9.5px; font-variant-numeric: tabular-nums; opacity: .88; }
-.wl-dir .add { color: var(--ok); }
-.wl-dir .del { color: var(--bad); }
+.wl-dir .diff { display: inline-flex; align-items: center; gap: 3px; font-size: 9.5px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.wl-dir .add { color: color-mix(in srgb, var(--ok) 78%, var(--ink-2)); }
+.wl-dir .del { color: color-mix(in srgb, var(--bad) 74%, var(--ink-2)); }
 
 .wl-operation {
   display: inline-flex;

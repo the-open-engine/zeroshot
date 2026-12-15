@@ -1,29 +1,38 @@
 /**
- * Paints a `+N -M` floater beside its agent, below its pill, rising and fading. Skins only restyle the colors. It shows
- * only at the detail tier and never over a placed label: it moves clear or is not drawn.
+ * Paints a quiet `+N -M` tabular chip beside its agent, below its pill, easing gently in place and fading.
+ * Skins only restyle the colors. It shows only at the detail tier and never over a placed label: it moves
+ * clear or is not drawn.
  */
 import { liveAgentPose } from '../../agent-motion';
 import { settleFloaters } from '../../clip-feedback';
 import { LABEL_CONFIG } from '../../constants';
 import type { ExclusionBox } from '../../label-dom';
-import { toScreen } from '../../iso-primitives';
+import { drawCanvasRoundedRect, toScreen } from '../../iso-primitives';
 import type { LayerGeometry } from '../types';
 import { floaterProgress, type EditFloater } from './model';
 
-export interface FloaterStyle { added: string; removed: string; outline: string; font: string }
+export interface FloaterStyle { added: string; removed: string; bg: string; border: string; font: string }
 
-export const WORLD_FLOATER: FloaterStyle = { added: '#23843e', removed: '#c4504a', outline: 'rgba(255,252,246,.92)', font: '"Spline Sans", system-ui, sans-serif' };
+const MONO_FONT = 'ui-monospace, "SFMono-Regular", Menlo, monospace';
 
-/** Height above the agent's feet where a floater starts, and how far it rises: it ends below the agent's pill. */
+export const WORLD_FLOATER: FloaterStyle = {
+  added: '#2d6e44',
+  removed: '#a8443c',
+  bg: 'rgba(250,247,241,.9)',
+  border: 'rgba(23,20,17,.14)',
+  font: MONO_FONT,
+};
+
+/** Height above the agent's feet where a chip starts, and its gentle upward drift below the agent's pill. */
 const START_Z = 6;
-const RISE_PX = 14;
+const RISE_PX = 4;
 
 /** Font sizes snap to half pixels: text is set at its real size, never scaled afterwards. */
 const px = (size: number) => Math.max(8, Math.round(size * 2) / 2);
 
-/** Opacity over a floater's life: a quick fade in, a hold, then a gentle fade out. */
+/** Opacity over a chip's life: a gentle fade in, a calm hold, then a smooth fade out. */
 export function floaterAlpha(progress: number) {
-  return Math.min(1, progress / 0.08, (1 - progress) / 0.35);
+  return Math.min(1, progress / 0.12, (1 - progress) / 0.38);
 }
 
 /** Floaters belong to the detail tier, where pills name files; at overview they would be specks over the town. */
@@ -65,20 +74,22 @@ export function paintFloater(g: LayerGeometry, item: EditFloater, style: Floater
   const ctx = g.ctx;
   ctx.save();
   ctx.setTransform(g.cam.dpr, 0, 0, g.cam.dpr, 0, 0);
-  const size = px(10.5 * s), gap = 4 * s;
-  ctx.font = `700 ${size}px ${style.font}`;
+  const size = px(9.5 * s), gap = 4 * s, padX = 5 * s;
+  const h = Math.round(size + 5 * s);
+  ctx.font = `500 ${size}px ${style.font}`;
   const widths = parts.map(part => ctx.measureText(part.text).width);
-  const w = widths.reduce((sum, width) => sum + width, 0) + gap * (parts.length - 1) + 6;
-  const spot = floaterSpot({ x: sx + 9 * s - 3, y: sy }, { w, h: size + 4 }, fullRise, env.state.lastPlacedLabels ?? []);
+  const w = Math.round(widths.reduce((sum, width) => sum + width, 0) + gap * (parts.length - 1) + padX * 2);
+  const spot = floaterSpot({ x: sx + 9 * s - padX, y: sy }, { w, h }, fullRise, env.state.lastPlacedLabels ?? []);
   if (spot) {
     ctx.globalAlpha *= still ? 1 : floaterAlpha(progress);
-    ctx.textBaseline = 'middle'; ctx.textAlign = 'left'; ctx.lineJoin = 'round';
-    ctx.lineWidth = 3; ctx.strokeStyle = style.outline;
-    let x = Math.round(spot.x + 3);
+    ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
     const y = Math.round(spot.y - fullRise * (1 - (1 - progress) ** 2));
+    drawCanvasRoundedRect(ctx, { x: Math.round(spot.x) + 0.5, y: Math.round(y - h / 2) + 0.5, w, h, r: 3.5 * s });
+    ctx.fillStyle = style.bg; ctx.fill();
+    ctx.strokeStyle = style.border; ctx.lineWidth = 1; ctx.stroke();
+    let x = Math.round(spot.x + padX);
     parts.forEach((part, i) => {
-      ctx.strokeText(part.text, x, y);
-      ctx.fillStyle = part.color; ctx.fillText(part.text, x, y);
+      ctx.fillStyle = part.color; ctx.fillText(part.text, x, y + 0.5);
       x = Math.round(x + widths[i] + gap);
     });
   }
