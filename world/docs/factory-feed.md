@@ -4,14 +4,21 @@ Zeroshot World visualizes factories from any backend — hosted Platform factori
 
 World has no dependency on any factory runtime and never reads another tool's internal files from disk.
 
-There are two ways a factory system feeds World:
+There are three ways a factory system feeds World:
 
 1. **Embedded host push (`embed.html`)** — Host UIs (such as Zeroshot Platform) embed `embed.html` and send `snapshot-v1` payloads over `postMessage`. See [host integration](host-integration.md).
-2. **CLI Factory Feed (`--factory-feed` / `ZEROSHOT_WORLD_FACTORY_FEED`)** — Point `zeroshot world` or `zeroshot-world` at one or more `factory-feed-v1` JSON files or executable commands.
+2. **Hosted target (`zeroshot world --target <NAME>`)** — Connect `zeroshot world` directly to a configured hosted Zeroshot target (such as `platform`) using the CLI's authenticated target client; it adapts hosted Platform factories and executions into `factory-feed-v1`.
+3. **CLI Factory Feed (`--factory-feed` / `ZEROSHOT_WORLD_FACTORY_FEED`)** — Point `zeroshot world` or `zeroshot-world` at one or more `factory-feed-v1` JSON files or executable commands.
 
 ## Usage
 
 ```sh
+# Visualize hosted Platform factories from your configured `platform` target
+zeroshot world --target platform
+
+# Combine hosted Platform factories with your current local repository
+zeroshot world . --target platform
+
 # Visualize hosted or pre-generated factories from a JSON feed file
 zeroshot world --factory-feed ./factories.json
 
@@ -101,11 +108,13 @@ Unknown fields on both the envelope and factory entries are preserved for additi
 
 ## Rust trait (`zeroshot-world-core`)
 
-Library embedders can implement `zeroshot_world_core::feeds::FactoryFeed` directly:
+Library embedders can implement `zeroshot_world_core::feeds::FactoryFeed` directly and attach it to a `FactoryFeedSet` via `FactoryFeedSet::with_feed` or `FactoryFeedSet::from_feeds`:
 
 ```rust
 pub trait FactoryFeed: Send + Sync {
     fn snapshot(&self) -> Result<FactoryFeedPayload>;
+    fn label(&self) -> String { "factory-feed".into() }
+    fn cache_key(&self) -> String { format!("custom:{}", self.label()) }
 }
 ```
 

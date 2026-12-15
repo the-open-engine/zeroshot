@@ -8,7 +8,7 @@ use std::{
     sync::LazyLock,
 };
 
-pub(super) use super::expedition_route::expeditions;
+pub(super) use super::expedition_route::{expeditions, feed_expedition_timeline};
 
 use crate::{
     feeds::{self, FactoryBinding},

@@ -482,12 +482,15 @@ pub enum NativeV2CliCommand {
     },
     Delegation(DelegationCommand),
     World {
-        /// None is reserved for an explicit --all.
+        /// None with `all == true` means explicit broad discovery; None with `all == false`
+        /// means hosted/feed-only mode (e.g. `zeroshot world --target platform`).
         path: Option<PathBuf>,
+        all: bool,
         include_agents: bool,
         no_open: bool,
         port: Option<u16>,
         factory_feeds: Vec<String>,
+        target: Option<String>,
     },
     Ui {
         listen: SocketAddr,

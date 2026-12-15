@@ -3,6 +3,8 @@ mod connections;
 mod contract;
 mod control;
 pub(super) mod credentials;
+#[cfg(feature = "world")]
+mod factories;
 pub(super) mod files;
 #[cfg(feature = "ui")]
 mod history;
@@ -11,6 +13,16 @@ mod machine;
 mod profiles;
 mod review;
 
+#[cfg(feature = "world")]
+pub use factories::{
+    HostedFactoriesSnapshot, HostedFactoryExecution, HostedFactoryRecord, HostedFactoryWorkspace,
+    HostedRepositoryWorkspace,
+};
+#[cfg(all(feature = "world", test))]
+pub use factories::{
+    HostedFactoryConfiguration, HostedFactoryProfileRef, HostedRepositoryRef,
+    HostedRepositorySelection,
+};
 #[cfg(feature = "ui")]
 pub use history::TargetRunHistoryTransport;
 

@@ -212,6 +212,28 @@ fn read_runs(options: &mut SnapshotOptions, targets: &mut Targets) -> LoadedRuns
     })
 }
 
+fn merge_expedition_timeline(mut local: Vec<Value>, feed: Vec<Value>) -> Vec<Value> {
+    let mut seen: std::collections::BTreeSet<String> = local
+        .iter()
+        .filter_map(|r| r["run"].as_str())
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+        .collect();
+    for item in feed {
+        let id = item["run"].as_str().unwrap_or_default();
+        if id.is_empty() || seen.insert(id.to_owned()) {
+            local.push(item);
+        }
+    }
+    local.sort_by_cached_key(|r| {
+        r["startedMs"]
+            .as_i64()
+            .or_else(|| crate::traces::timestamps::parse_ms(&r["started"]))
+            .unwrap_or_default()
+    });
+    local
+}
+
 pub(super) fn assemble(
     paths: &[String],
     mut options: SnapshotOptions,
@@ -240,6 +262,12 @@ pub(super) fn assemble(
         &options.target
     )));
     metadata.update_entries(&targets.entries);
+    let feed_timeline = entries::feed_expedition_timeline(
+        &runs.all,
+        &runs.traceable_ids,
+        &metadata,
+        &targets.entries,
+    );
     publish_progress(&mut data, &targets.entries, &metadata, local_ready);
     let mut publish = |entries: &[Value], data: &mut Value| {
         metadata.update_entries(entries);
@@ -253,11 +281,12 @@ pub(super) fn assemble(
     });
     let (run_history, timeline) =
         discover_history(&mut targets, &history, &runs.traceable, &options);
-    data["expeditionTimeline"] = Value::Array(timeline);
+    data["expeditionTimeline"] =
+        Value::Array(merge_expedition_timeline(timeline, feed_timeline.clone()));
     publish(&targets.entries, &mut data);
     targets.complete(completed, &mut |entries| publish(entries, &mut data));
     let (exp_tl, ext_tl, relations) = enrich_parallel(&mut targets, history, &run_history);
-    data["expeditionTimeline"] = Value::Array(exp_tl);
+    data["expeditionTimeline"] = Value::Array(merge_expedition_timeline(exp_tl, feed_timeline));
     data["externalAgentTimeline"] = Value::Array(ext_tl);
     data["relations"] = Value::Array(relations);
     entries::apply_lane_states(&mut targets.entries, &runs.all);

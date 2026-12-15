@@ -105,13 +105,28 @@ impl super::InterfaceCommand {
                 no_open,
                 port,
                 factory_feeds,
-            } => Ok(NativeV2CliCommand::World {
-                path: (!all).then(|| path.unwrap_or_else(|| PathBuf::from("."))),
-                include_agents,
-                no_open,
-                port,
-                factory_feeds,
-            }),
+                target,
+            } => {
+                let target = validated_target(target)?;
+                let resolved_path = if all {
+                    None
+                } else if path.is_some() {
+                    path
+                } else if target.is_some() {
+                    None
+                } else {
+                    Some(PathBuf::from("."))
+                };
+                Ok(NativeV2CliCommand::World {
+                    path: resolved_path,
+                    all,
+                    include_agents,
+                    no_open,
+                    port,
+                    factory_feeds,
+                    target,
+                })
+            }
             Self::Ui { listen, target } => ui_command(listen, target),
         }
     }
