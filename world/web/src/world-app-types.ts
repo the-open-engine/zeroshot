@@ -66,6 +66,7 @@ interface DisplayState {
   chromeMode?: ChromeMode;
   scrollZoom?: ScrollZoomMode;
   autoplay?: boolean;
+  ambientAutoplay?: boolean;
   hostPaused?: boolean;
   labelMode?: LabelMode;
   showAllLabels?: boolean;

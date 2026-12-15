@@ -269,6 +269,7 @@ export function createTimelineUI(
   function stopReplay() {
     actions.resetCamera?.();
     state.tlPlaying = false;
+    state.ambientAutoplay = false;
     state.tlClock = undefined;
     loops.recHoldUntil = 0;
     if (loops.playRaf != null) { cancelAnimationFrame(loops.playRaf); loops.playRaf = null; }
@@ -294,6 +295,7 @@ export function createTimelineUI(
     actions.resetCamera?.();
     state.tlLive = false;
     state.tlPlaying = !forRecording;
+    state.ambientAutoplay = false;
     loops.playLastMs = performance.now();
     loops.recHoldUntil = 0;
     actions.renderPlaybackFrame(loops.playLastMs, false);

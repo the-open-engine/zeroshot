@@ -379,6 +379,58 @@ test('EmbeddedTransport forwards verified zeroshot-world:display messages and ig
   assert.equal(seen.length, 2);
 });
 
+test('ambientAutoplay defaults to false and preserves ambient flag across host visibility pause/resume', () => {
+  const state = createStore(createPrefStore(null, '?autoplay=1'), { localActions: false, chat: false, recording: false });
+  assert.equal(state.ambientAutoplay, false);
+
+  let resumeAmbient = false;
+  let playing = false;
+  const ctrl = createEmbedPlaybackController({
+    autoplay: true,
+    hasTimeline: () => true,
+    isReducedMotion: () => false,
+    isPlaying: () => playing,
+    isScrubbing: () => false,
+    isRecording: () => false,
+    setHostPaused: () => {},
+    startFromBeginning() {
+      playing = true;
+      state.ambientAutoplay = true;
+    },
+    resumePlayback() {
+      playing = true;
+      state.ambientAutoplay = resumeAmbient;
+      resumeAmbient = false;
+    },
+    pausePlayback() {
+      resumeAmbient = Boolean(state.ambientAutoplay);
+      playing = false;
+      state.ambientAutoplay = false;
+    },
+    suspendRendering() {},
+    resumeRendering() {},
+  });
+
+  ctrl.onStatusLoaded(false);
+  assert.equal(playing, true);
+  assert.equal(state.ambientAutoplay, true);
+
+  ctrl.onHostVisibility(true);
+  assert.equal(playing, false);
+  assert.equal(state.ambientAutoplay, false);
+
+  ctrl.onHostVisibility(false);
+  assert.equal(playing, true);
+  assert.equal(state.ambientAutoplay, true);
+
+  // User drag pauses ambient autoplay; later host visibility toggles do not restart it.
+  playing = false;
+  state.ambientAutoplay = false;
+  ctrl.onHostVisibility(true);
+  ctrl.onHostVisibility(false);
+  assert.equal(playing, false);
+});
+
 test('chrome=minimal renders a lightweight bottom playback bar without trim handles or desktop options menu', () => {
   const snapshot: WorldSnapshot = {
     at: '2026-06-15T12:00:00Z',
