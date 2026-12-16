@@ -1,4 +1,4 @@
-//! The same six visible subfolders for a checkout and for a replay sample.
+//! The same visible subfolders (up to ten) for a checkout and for a replay sample.
 use std::collections::BTreeMap;
 
 pub(super) type Counts = BTreeMap<String, i64>;
@@ -44,7 +44,10 @@ impl SubAccum {
 }
 
 fn is_wrapper_dir(name: &str) -> bool {
-    matches!(name, "src" | "lib" | "pkg" | "app" | "internal")
+    matches!(
+        name,
+        "src" | "lib" | "pkg" | "app" | "internal" | "crates" | "packages"
+    )
 }
 
 #[derive(Clone, Debug, Default)]
@@ -136,7 +139,7 @@ impl SubInventory {
         }
         list.retain(|d| d.files > 0);
         list.sort_by(|a, b| (b.loc, b.files, &a.name).cmp(&(a.loc, a.files, &b.name)));
-        list.truncate(6);
+        list.truncate(10);
         list
     }
 

@@ -417,3 +417,36 @@ fn sampled_trees_do_not_mix_parallel_branches_or_let_future_folders_take_old_plo
     assert_eq!(frames[4]["folderFiles"].as_object().unwrap().len(), 12);
     assert!(frames[4]["folderFiles"]["original"].is_null());
 }
+
+#[test]
+fn large_districts_keep_up_to_ten_subfolders_and_export_public_village_atlas() {
+    let r = Repo::new();
+    for i in 0..10 {
+        r.stage(
+            &format!("platform/packages/mod{i}/index.ts"),
+            "export const x = 1;\n".repeat(i + 2),
+        );
+    }
+    r.commit(DEC, "add ten nested modules");
+    let data = r.data();
+    let children = folder(&data, "platform")["children"].as_array().unwrap();
+    assert_eq!(children.len(), 10);
+    assert!(children.iter().all(|c| {
+        c["path"]
+            .as_str()
+            .unwrap()
+            .starts_with("platform/packages/mod")
+    }));
+
+    let head = data["head"].as_str().unwrap();
+    let atlas = zeroshot_world_core::repo::village::public_folder_atlas(r.root(), head).unwrap();
+    assert_eq!(atlas["grouping"], "folders");
+    assert_eq!(atlas["version"], "public");
+    assert!(atlas["root"]["id"].is_u64());
+    assert!(!atlas["tiles"].as_object().unwrap().is_empty());
+    let serialized = atlas.to_string();
+    assert!(
+        !serialized.contains(head),
+        "public village atlas must not leak commit SHAs"
+    );
+}

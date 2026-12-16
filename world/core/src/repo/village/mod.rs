@@ -418,6 +418,13 @@ impl Villages {
     }
 }
 
+/// Build a compact, SHA-free static folder village atlas from committed Git history.
+pub fn public_folder_atlas(root: &str, head: &str) -> Option<Value> {
+    let parcels = history::committed(root, head)?;
+    let atlas = assemble_atlas(&grouping::Folders, parcels);
+    Some(wire::public_folder_page(&atlas))
+}
+
 #[cfg(test)]
 mod tests;
 

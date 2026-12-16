@@ -3,7 +3,15 @@ import { forEachScopedActivity } from './activity-model.js';
 import type { RenderLoop, WorldApp } from './app-types.js';
 import { FIT_ALL_MAX_SCALE, FOCUS_MAX_SCALE, boundsToCamera, type Bounds, type CameraPose } from './camera.js';
 import { everythingOn } from './director.js';
+import {
+  candidateDrillPaths,
+  DRILL_MIN_MOVING_S,
+  selectDrillDownTarget,
+  type DrillDownTarget,
+} from './drill-down.js';
+import { movingFrames } from './export-plan.js';
 import { buildScriptedShots, normalizeRenderJob } from './render-spec.js';
+import { findWardByPath, tileNamedWards, unwrapDominantContainer } from './village-tree.js';
 import type { PlannedShotKey, RenderJobConfig, ResolvedShotTarget } from './render-types.js';
 import type { ClipPlan } from './replay-plan.js';
 import { townIdOf, type TownId } from './repository-bindings.js';
@@ -353,13 +361,89 @@ async function preloadLogo(url: string | undefined): Promise<HTMLImageElement | 
   }
 }
 
+function primaryDrillCompound(state: AppState): Compound | undefined {
+  const comps = (state.world?.compounds || []).filter(c => c.snap.founded && !c.f.error && c.f.settlement?.head);
+  if (!comps.length) return undefined;
+  if (state.focusTownId) {
+    const focused = comps.find(c => c.townId === state.focusTownId);
+    if (focused) return focused;
+  }
+  return comps.reduce((best, comp) => ((comp.snap.totalLoc || 0) > (best.snap.totalLoc || 0) ? comp : best), comps[0]);
+}
+
+function collectDrillMissingTiles(comp: Compound, snap: NonNullable<ReturnType<WorldApp['village']['snapshot']>>) {
+  const missing: number[] = [];
+  const paths = candidateDrillPaths(comp, 10);
+  for (const path of paths) {
+    const ward = findWardByPath(snap.root, snap.tiles, path, missing, { epoch: Infinity, exact: false });
+    if (!ward) continue;
+    const tile = snap.tiles.get(ward.id);
+    if (!tile) { missing.push(ward.id); continue; }
+    // Prefetch first-level interior rooms and one level deeper so multi-level dives never stall.
+    const raw = tileNamedWards(tile, ward.path, id => snap.tiles.get(id), Infinity, missing);
+    const { wards } = unwrapDominantContainer(raw, ward, snap.tiles, Infinity, missing);
+    const topRooms = [...wards]
+      .sort((a, b) => ((b.loc ?? 0) - (a.loc ?? 0)) || ((b.alive ?? b.count) - (a.alive ?? a.count)))
+      .slice(0, 6);
+    for (const room of topRooms) {
+      const roomTile = snap.tiles.get(room.id);
+      if (!roomTile) { missing.push(room.id); continue; }
+      const nested = tileNamedWards(roomTile, room.path, id => snap.tiles.get(id), Infinity, missing);
+      for (const child of nested.slice(0, 4)) {
+        if (!snap.tiles.has(child.id)) missing.push(child.id);
+      }
+    }
+  }
+  return [...new Set(missing)];
+}
+
+async function prepareRevealDrillDown(
+  app: WorldApp,
+  job: RenderJobConfig,
+  viewport: { w: number; h: number },
+  timeoutMs = 20_000,
+): Promise<DrillDownTarget | undefined> {
+  if (job.camera !== 'reveal' || job.reducedMotion || job.format === 'png') return undefined;
+  if (job.villageLayout === 'dependencies' || !app.village.available()) return undefined;
+  const totalFrames = Math.max(2, Math.round(job.durationS * job.fps));
+  const move = movingFrames(totalFrames, job.fps, job.endHoldS);
+  if (move / job.fps < DRILL_MIN_MOVING_S) return undefined;
+  const prevFrac = app.state.tlFrac;
+  app.state.tlFrac = app.state.tlOut;
+  app.rebuildWorld();
+  const comp = primaryDrillCompound(app.state);
+  if (!comp) {
+    app.state.tlFrac = prevFrac;
+    app.rebuildWorld();
+    return undefined;
+  }
+  const deadline = performance.now() + timeoutMs;
+  app.village.ensure(comp.f);
+  while (performance.now() < deadline) {
+    const snap = app.village.snapshot(comp.f, performance.now(), true);
+    if (snap?.root) {
+      const missing = collectDrillMissingTiles(comp, snap);
+      if (!missing.length) break;
+      app.village.requestTiles(comp.f, missing);
+    }
+    await sleep(60);
+  }
+  const snap = app.village.snapshot(comp.f, performance.now(), true);
+  const target = selectDrillDownTarget(comp, snap, viewport) ?? undefined;
+  app.state.tlFrac = prevFrac;
+  app.rebuildWorld();
+  return target;
+}
+
 async function executeRenderJob(app: WorldApp, _loop: RenderLoop, token: string) {
   const jobRes = await fetch(apiUrl('/api/render/job', token));
   if (!jobRes.ok) throw new Error(`Could not fetch render job: ${jobRes.status}`);
   const job = normalizeRenderJob(await jobRes.json());
   await prepareStage(app, job);
   const logoImage = await preloadLogo(job.hud.logoUrl);
-  const cam = buildCameraOverride(app.state, job, { w: job.width, h: job.height });
+  const viewport = { w: job.width, h: job.height };
+  const drillDown = await prepareRevealDrillDown(app, job, viewport);
+  const cam = buildCameraOverride(app.state, job, viewport);
   let lastProgressAt = 0;
   let planReport: unknown = null;
   const result = await app.recorder.exportCustom({
@@ -376,6 +460,7 @@ async function executeRenderJob(app: WorldApp, _loop: RenderLoop, token: string)
     stillAt: job.at,
     reducedMotion: job.reducedMotion,
     reveal: job.camera === 'reveal',
+    drillDown,
     customShots: cam.customShots,
     placeLabelAt: cam.placeLabelAt,
     planOnly: job.planOnly,

@@ -423,6 +423,7 @@ pub async fn run(args: RenderArgs) -> Result<ExitCode> {
         RenderRequest {
             skin_dir: Some(zeroshot_world_cli::default_config_dir().join("skins")),
             snapshot,
+            village_snapshot: None,
             config: cfg.clone(),
             out_path,
             thumbnail_path: args.thumbnail.clone(),

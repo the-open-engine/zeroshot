@@ -44,6 +44,9 @@ struct Cli {
     /// Strip local paths, agent sessions, and operational data for public embedding (requires --json)
     #[arg(long, requires = "json", conflicts_with = "factory_feeds")]
     public: bool,
+    /// Embed compact SHA-free village atlases for interactive building drill-down (requires --public)
+    #[arg(long, requires = "public")]
+    include_village: bool,
     /// Serve a saved snapshot as a read-only map without discovery
     #[arg(long, value_name = "PATH", conflicts_with_all = ["json", "paths"])]
     snapshot: Option<std::path::PathBuf>,
@@ -89,9 +92,48 @@ fn sources(paths: &[String], has_factory_feed: bool) -> io::Result<Paths> {
     Ok(Arc::new(move || resolved.clone()))
 }
 
-fn print_snapshot(config: &WorldConfig, public: bool) -> ExitCode {
+fn attach_public_villages(raw: &serde_json::Value, snap: &mut world::WorldSnapshot) {
+    let mut atlases = serde_json::Map::new();
+    for entry in raw["factories"].as_array().into_iter().flatten() {
+        let Some(root) = entry["repoRoot"].as_str().filter(|r| !r.is_empty()) else {
+            continue;
+        };
+        let Some(head) = entry["settlement"]["head"]
+            .as_str()
+            .filter(|h| !h.is_empty() && *h != "public")
+        else {
+            continue;
+        };
+        let Some(key) = entry["repoId"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .or_else(|| entry["factory"].as_str())
+        else {
+            continue;
+        };
+        if let Some(atlas) = zeroshot_world_core::repo::village::public_folder_atlas(root, head) {
+            atlases.insert(key.to_owned(), atlas);
+        }
+    }
+    if !atlases.is_empty() {
+        snap.extra
+            .insert("villages".to_owned(), serde_json::Value::Object(atlases));
+        if let Some(host) = snap.host.as_mut() {
+            host.village = Some(true);
+        }
+    }
+}
+
+fn print_snapshot(config: &WorldConfig, public: bool, include_village: bool) -> ExitCode {
     let published = if public {
-        world::snapshot_public_typed(config)
+        let raw = world::snapshot_public_once(config);
+        world::WorldSnapshot::publish_public(raw.clone()).and_then(|(mut snap, bytes)| {
+            if !include_village {
+                return Ok((snap, bytes));
+            }
+            attach_public_villages(&raw, &mut snap);
+            serde_json::to_vec(&snap).map(|with_villages| (snap, with_villages))
+        })
     } else {
         world::snapshot_typed(config, None)
     };
@@ -145,7 +187,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         .focus(focus)
         .factory_feeds(factory_feeds);
     if cli.json {
-        return Ok(print_snapshot(&config, cli.public));
+        return Ok(print_snapshot(&config, cli.public, cli.include_village));
     }
     let store = WorldStore::new(config);
     let started = server::start_loopback(store, cli.port).await;

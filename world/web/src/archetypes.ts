@@ -385,7 +385,7 @@ function buildDistrictSubsList(
     const ratio = totalLoc && totalLoc > 0 ? Math.max(0.25, Math.min(1, spec.n / totalLoc)) : 1;
     const firstLoc = Math.max(80, Math.round(moduleLoc(children[0].loc, children[0].files) * ratio));
     const firstR = childBuildingScale(firstLoc, true).r;
-    return children.slice(0, 6).map((child, idx) =>
+    return children.slice(0, 10).map((child, idx) =>
       buildRealChildSub(child, idx, { px: spec.px, py: spec.py, mainR: firstR, ratio, ringAngle0, fresh: spec.fresh, folderStack, townStyle: spec.townStyle }),
     );
   }

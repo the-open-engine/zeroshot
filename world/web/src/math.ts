@@ -47,7 +47,11 @@ export function locWeight(loc: number) {
 
 export function townMaturity(loc: number) {
   const n = Math.max(0, Number(loc || 0));
-  const raw = Math.pow(n / 1500000, 0.48);
+  const base = Math.pow(n / 1500000, 0.48);
+  // Keep small and medium repos (<60k LOC) compact while letting >100k LOC codebases
+  // reach towers, keeps, and walled-city stature without needing a million lines.
+  const boost = n > 60000 ? Math.pow((n - 60000) / 340000, 0.55) * 0.52 : 0;
+  const raw = base + boost;
   return raw <= 1.15 ? raw : 1.15 + Math.log1p((raw - 1.15) * 1.4) * 0.58;
 }
 
