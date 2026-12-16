@@ -49,6 +49,8 @@ function serve(run) {
           result = { thread: { id: threadId } };
           break;
         case 'turn/start':
+          if (process.env.FIXTURE_WORKSPACE_RECEIPTS)
+            fs.appendFileSync(process.env.FIXTURE_WORKSPACE_RECEIPTS, process.cwd() + '\n');
           emit({ id: request.id, result: { turn: { id: 'fixture-turn' } } });
           event('turn/started', { turn: { id: 'fixture-turn', status: 'inProgress' } });
           run({

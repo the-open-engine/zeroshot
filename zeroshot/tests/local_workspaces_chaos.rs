@@ -47,7 +47,7 @@ impl WorkspaceFixture {
         openengine_cluster_testkit::fixture::write_executable(
             &bin.join("codex"),
             format!(
-                "#!/bin/sh\ncase \"$*\" in *app-server*|--version) ;; *) /bin/pwd >> {} ;; esac\nexec {} {} \"$@\"\n",
+                "#!/bin/sh\nexport FIXTURE_WORKSPACE_RECEIPTS={}\nexec {} {} \"$@\"\n",
                 quote(&root.path("provider-starts.txt").to_string_lossy()),
                 quote(node.trim()),
                 quote(&harness.to_string_lossy())
@@ -382,6 +382,10 @@ fn plain_folder_without_git_uses_launcher_files_and_reports_absent_source() {
     );
     assert!(!fixture.launch.join("mutation.txt").exists());
     assert!(!fixture.workspace.join(".git").exists());
+    assert_eq!(
+        fixture.provider_starts().trim(),
+        fixture.workspace.to_string_lossy()
+    );
     assert!(
         fixture.json(&["list"])["runs"]
             .as_array()
