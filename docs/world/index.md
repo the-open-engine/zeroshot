@@ -1,4 +1,5 @@
 ---
+title: World (beta)
 description: 'Replay Git repository history, local coding activity and autonomous factories on an interactive map with zeroshot world.'
 ---
 

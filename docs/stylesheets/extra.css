@@ -285,6 +285,56 @@ input {
   }
 }
 
+/* Navigation tabs: one hairline strip under the masthead, active tab underlined in ink. */
+.md-tabs {
+  background-color: var(--oe-paper);
+  border-bottom: 1px solid var(--oe-hairline);
+  color: var(--oe-muted);
+}
+
+.md-tabs__list {
+  gap: 1.4rem;
+  margin-inline: 0;
+}
+
+.md-tabs__item {
+  height: auto;
+  padding-inline: 0;
+}
+
+.md-tabs__link {
+  color: var(--oe-muted);
+  font-size: 0.7rem;
+  font-weight: 400;
+  margin-top: 0;
+  opacity: 1;
+  padding: 0.65rem 0 0.6rem;
+}
+
+.md-tabs__link:is(:hover, :focus-visible) {
+  color: var(--oe-ink);
+  opacity: 1;
+}
+
+.md-tabs__link:focus-visible {
+  outline: 2px solid var(--oe-muted);
+  outline-offset: -2px;
+}
+
+.md-tabs__item--active .md-tabs__link,
+.md-tabs__link--active {
+  box-shadow: inset 0 -2px 0 var(--oe-ink);
+  color: var(--oe-ink);
+  font-weight: 500;
+  opacity: 1;
+}
+
+.md-tabs__link[href^='https://']::after {
+  content: ' \2197';
+  font-size: 0.85em;
+  opacity: 0.65;
+}
+
 /* Navigation and "On this page": 14px text, quiet section names, a grey pill for where you are. */
 .md-nav {
   font-size: 0.7rem;
