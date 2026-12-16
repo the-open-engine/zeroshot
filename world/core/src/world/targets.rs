@@ -2,8 +2,9 @@
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-use super::entries::{self, rows};
-use super::schema::{self, Factory};
+use super::entries;
+use super::schema::Factory;
+use super::domain::{self, Town, Target};
 use super::snapshot::profile;
 use crate::{
     error::WorldError,
@@ -11,7 +12,13 @@ use crate::{
     host, repo,
 };
 
-fn factory_report(binding: &FactoryBinding, entry: &FactoryFeedEntry) -> Value {
+fn factory_report(
+    binding: &FactoryBinding,
+    entry: &FactoryFeedEntry,
+) -> crate::error::Result<(Factory, Option<Town>)> {
+    // Factory-feed extensions can already be known snapshot fields (repoId,
+    // folders, checkoutRoot, ...). Import them once at the provider boundary.
+    let extensions: Factory = serde_json::from_value(Value::Object(entry.extra.clone()))?;
     let root = binding
         .lanes
         .first()
@@ -26,13 +33,20 @@ fn factory_report(binding: &FactoryBinding, entry: &FactoryFeedEntry) -> Value {
         });
     let mut record = Factory {
         factory: entry.name.clone(),
-        kind: Some("factory".into()),
-        repo_root: root.clone(),
-        repo_id: root.as_deref().and_then(repo::git_tools::repository_id),
+        kind: extensions.kind.clone().or_else(|| Some("factory".into())),
+        repo_root: root.clone().or_else(|| entry.repo_root.clone()),
+        checkout_root: extensions
+            .checkout_root
+            .clone()
+            .or_else(|| (root.is_none() && entry.repo_root.is_some()).then_some(None)),
+        repo_id: root
+            .as_deref()
+            .and_then(repo::git_tools::repository_id)
+            .or_else(|| extensions.repo_id.clone()),
         base_branch: Some(binding.base_branch.clone()),
         web_url: entry.web_url.clone(),
         targets: Some(entry.targets.clone()),
-        folders: Some(Vec::new()),
+        folders: Some(extensions.folders.clone().unwrap_or_default()),
         roster: Some(entry.roster.clone()),
         lanes: Some(entry.lanes.clone()),
         graph: entry.graph.clone(),
@@ -59,31 +73,30 @@ fn factory_report(binding: &FactoryBinding, entry: &FactoryFeedEntry) -> Value {
         operations: entry.operations.clone().map(Some),
         stalled: entry.stalled.clone().map(Some),
         waiting: Some(entry.waiting.clone()),
-        extra: entry.extra.clone(),
-        ..Default::default()
+        ..extensions
     };
     if let Some(error) = &entry.error {
         record.error = Some(error.clone());
     }
-    schema::value(record)
+    Ok((record, root.map(Town::at)))
 }
 
-fn complete_factory(report: &mut Value, binding: &FactoryBinding) {
+fn complete_factory(report: &mut Factory, binding: &FactoryBinding, feed: &dyn feeds::RunFeed) {
     let names = entries::folder_names(report);
-    let members = rows(&report["roster"]).to_vec();
-    report["lanes"] = rows(&report["lanes"])
-        .iter()
-        .filter(|lane| lane.is_object())
-        .cloned()
-        .map(|lane| entries::hydrate_lane(binding, &members, lane, &names))
-        .collect();
+    let members = report.roster.as_deref().unwrap_or_default();
+    report.lanes = report.lanes.take().map(|lanes| {
+        lanes
+            .into_iter()
+            .map(|lane| entries::hydrate_lane(binding, members, lane, &names, feed))
+            .collect()
+    });
 }
 
 #[derive(Default)]
 pub(super) struct Targets {
-    pub(super) entries: Vec<Value>,
+    pub(super) entries: Vec<Factory>,
     pub(super) configs: Vec<FactoryBinding>,
-    factory_indices: Vec<usize>,
+    domains: BTreeMap<usize, Target>,
     pub(super) feed_runs: Option<Vec<Value>>,
 }
 
@@ -140,8 +153,21 @@ impl Targets {
                         continue;
                     }
                     let binding = entry.binding();
-                    self.factory_indices.push(self.entries.len());
-                    self.entries.push(factory_report(&binding, &entry));
+                    let (report, town) = match factory_report(&binding, &entry) {
+                        Ok(report) => report,
+                        Err(error) => {
+                            self.entries.push(entries::error_entry(&entry.name, error));
+                            continue;
+                        }
+                    };
+                    self.domains.insert(
+                        self.entries.len(),
+                        Target::Factory(domain::Factory {
+                            binding: binding.clone(),
+                            town,
+                        }),
+                    );
+                    self.entries.push(report);
                     self.configs.push(binding);
                 }
             }
@@ -160,42 +186,66 @@ impl Targets {
             ));
             return;
         };
-        if !self.entries.iter().any(|e| e["repoRoot"] == head.root()) {
+        if !self
+            .entries
+            .iter()
+            .any(|e| e.repo_root.as_deref() == Some(head.root()))
+        {
+            self.domains
+                .insert(self.entries.len(), Target::Town(head.clone()));
             self.entries
                 .push(entries::head_report(head, &self.entries, false));
         }
     }
 
+    /// Explicitly register towns promoted from local transcript/run history.
+    pub(super) fn register_towns(&mut self, start: usize) {
+        for (idx, entry) in self.entries.iter().enumerate().skip(start) {
+            if let std::collections::btree_map::Entry::Vacant(slot) = self.domains.entry(idx)
+                && let Some(root) = entries::history_root(entry)
+            {
+                slot.insert(Target::Town(Town::at(root.to_owned())));
+            }
+        }
+    }
+
     pub(super) fn local(&mut self) {
         std::thread::scope(|s| {
-            for entry in &mut self.entries {
-                s.spawn(move || entries::load_local_settlement(entry));
+            for (idx, entry) in self.entries.iter_mut().enumerate() {
+                if self.domains.get(&idx).and_then(Target::town).is_some() {
+                    s.spawn(move || entries::load_local_settlement(entry));
+                }
             }
         });
     }
 
-    pub(super) fn complete(&mut self, start: usize, publish: &mut dyn FnMut(&[Value])) {
+    pub(super) fn complete(
+        &mut self,
+        start: usize,
+        publish: &mut dyn FnMut(&[Factory]),
+        feed: &dyn feeds::RunFeed,
+    ) {
         if start == self.entries.len() {
             return;
         }
-        let factory_map: BTreeMap<usize, &FactoryBinding> = self
-            .factory_indices
-            .iter()
-            .copied()
-            .zip(&self.configs)
-            .collect();
         std::thread::scope(|s| {
             // Bound queued snapshots if the UI consumer is slower than hydration.
             let (send, recv) = std::sync::mpsc::sync_channel(1);
             for (idx, original) in self.entries.iter().enumerate().skip(start) {
                 let mut entry = original.clone();
                 let send = send.clone();
-                let binding = factory_map.get(&idx).copied();
+                let binding = self
+                    .domains
+                    .get(&idx)
+                    .and_then(Target::factory)
+                    .map(|f| &f.binding);
+                let town = self.domains.get(&idx).and_then(Target::town);
                 s.spawn(move || {
-                    feeds::run_details::profiles::discover(&mut entry);
-                    if let Some(root) = entries::history_root(&entry).map(str::to_owned) {
+                    if let Some(town) = town {
+                        feeds::run_details::profiles::discover_typed(&mut entry);
+                        let root = town.checkout.as_deref().unwrap_or(&town.root);
                         let state =
-                            repo::settlement::repo_settlement_progressive(&root, &mut |state| {
+                            repo::settlement::repo_settlement_progressive(root, &mut |state| {
                                 entries::apply_settlement(&mut entry, &state);
                                 let _ = send.send((idx, entry.clone()));
                             });
@@ -204,7 +254,7 @@ impl Targets {
                         }
                     }
                     if let Some(cfg) = binding {
-                        complete_factory(&mut entry, cfg);
+                        complete_factory(&mut entry, cfg, feed);
                     }
                     let _ = send.send((idx, entry));
                 });
@@ -278,12 +328,13 @@ mod tests {
         let missing = dir.path().join("missing-repo");
         let paths = [missing.to_string_lossy().into_owned(), repo.clone()];
         let targets = Targets::load(&paths, &FactoryFeedSet::none());
+        let entries = serde_json::to_value(&targets.entries).unwrap();
         assert_eq!(targets.entries.len(), 2);
-        assert_eq!(targets.entries[0]["factory"], "missing-repo");
-        assert!(targets.entries[0]["error"].is_string());
+        assert_eq!(entries[0]["factory"], "missing-repo");
+        assert!(entries[0]["error"].is_string());
         let canonical = std::fs::canonicalize(&repo).unwrap();
-        assert_eq!(targets.entries[1]["repoRoot"], json!(canonical));
-        assert_eq!(targets.entries[1]["branch"], "main");
+        assert_eq!(entries[1]["repoRoot"], json!(canonical));
+        assert_eq!(entries[1]["branch"], "main");
     }
 
     #[test]
@@ -322,14 +373,12 @@ mod tests {
         let feeds =
             FactoryFeedSet::from_sources(vec![crate::feeds::FactoryFeedSource::File(feed_path)]);
         let targets = Targets::load(&[repo], &feeds);
+        let entries = serde_json::to_value(&targets.entries).unwrap();
         assert_eq!(targets.entries.len(), 2);
-        assert_eq!(targets.entries[0]["factory"], "platform-payments");
-        assert_eq!(targets.entries[0]["kind"], "factory");
-        assert_eq!(
-            targets.entries[0]["webUrl"],
-            "https://github.com/acme/payments"
-        );
-        assert_eq!(targets.entries[0]["graphProfiles"][0]["factoryId"], "fac-1");
-        assert_eq!(targets.entries[1]["kind"], "repo");
+        assert_eq!(entries[0]["factory"], "platform-payments");
+        assert_eq!(entries[0]["kind"], "factory");
+        assert_eq!(entries[0]["webUrl"], "https://github.com/acme/payments");
+        assert_eq!(entries[0]["graphProfiles"][0]["factoryId"], "fac-1");
+        assert_eq!(entries[1]["kind"], "repo");
     }
 }

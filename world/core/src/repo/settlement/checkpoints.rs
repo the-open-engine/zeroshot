@@ -14,7 +14,7 @@ fn iterations(item: &Value) -> impl Iterator<Item = i64> + '_ {
         .filter_map(Value::as_i64)
 }
 
-fn summary(items: &[Value]) -> Value {
+pub fn summarize_checkpoints(items: &[Value]) -> Value {
     let max = items.iter().flat_map(iterations).max().unwrap_or(0).max(0);
     let latest: Vec<_> = items.last().into_iter().flat_map(iterations).collect();
     let mut seen = HashSet::new();
@@ -28,7 +28,7 @@ fn summary(items: &[Value]) -> Value {
 
 pub fn checkpoint_summary(run_id: &str, host: &dyn Host) -> Value {
     if run_id.is_empty() {
-        return summary(&[]);
+        return summarize_checkpoints(&[]);
     }
     let key = run_id.to_owned();
     let now = host.time();
@@ -48,7 +48,7 @@ pub fn checkpoint_summary(run_id: &str, host: &dyn Host) -> Value {
         .as_array()
         .filter(|rows| !rows.is_empty())
         .or_else(|| payload["items"].as_array());
-    let value = summary(items.map(Vec::as_slice).unwrap_or_default());
+    let value = summarize_checkpoints(items.map(Vec::as_slice).unwrap_or_default());
     SUMMARIES.put(key, (now, value.clone()));
     value
 }

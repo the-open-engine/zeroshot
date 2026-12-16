@@ -1,5 +1,5 @@
 //! Settlement entries, lane telemetry and standalone runs.
-use super::schema::{self, Factory, Settlement};
+use super::schema::{self, Activity, CrewMember, Expedition, Factory, Lane, Settlement};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 use std::{
@@ -23,50 +23,36 @@ pub(super) fn text<'a>(item: &'a Value, key: &str) -> &'a str {
     item[key].as_str().unwrap_or_default()
 }
 
-pub(super) fn error_entry(path: &str, error: impl ToString) -> Value {
+pub(super) fn error_entry(path: &str, error: impl ToString) -> Factory {
     let target = Path::new(path);
     let label = target.file_name();
-    schema::value(Factory {
+    Factory {
         factory: label.and_then(|s| s.to_str()).unwrap_or(path).into(),
         error: Some(error.to_string()),
         ..Default::default()
-    })
-}
-
-pub(super) fn public_settlement(state: &Value) -> Value {
-    if !state.is_object() {
-        return Value::Null;
     }
-    schema::value(Settlement {
-        head: schema::field(&state["head"]),
-        r#ref: schema::field(&state["ref"]),
-        total_commits: state["totalCommits"].as_i64(),
-        total_loc: Some(state["totalLoc"].as_i64().unwrap_or(0)),
-        stack: schema::field(&state["stack"]),
-        stacks: schema::field(&state["stacks"]),
-        first_at: schema::field(&state["firstAt"]),
-        last_at: schema::field(&state["lastAt"]),
-        timeline: schema::field(&state["timeline"]),
-        historical_folders: schema::field(&state["historicalFolders"]),
-        commit_days: schema::field(&state["commitDays"]),
-        history_complete: state["historyComplete"].as_bool(),
-        loc_complete: state["locComplete"].as_bool(),
-        release_replay: schema::field(&state["releaseReplay"]),
-        ..Default::default()
-    })
 }
 
-pub(super) fn folder_names(state: &Value) -> Vec<String> {
-    rows(&state["folders"])
+pub(super) fn public_settlement(state: &Value) -> Option<Box<Settlement>> {
+    let mut settlement: Settlement = schema::field(state)?;
+    settlement.extra.remove("folders");
+    settlement.total_loc.get_or_insert(0);
+    Some(Box::new(settlement))
+}
+
+pub(super) fn folder_names(state: &Factory) -> Vec<String> {
+    state
+        .folders
         .iter()
-        .filter_map(|f| f["name"].as_str().map(str::to_owned))
+        .flatten()
+        .map(|f| f.name.clone())
         .collect()
 }
 
-fn unique_name(root: &str, entries: &[Value]) -> String {
+fn unique_name(root: &str, entries: &[Factory]) -> String {
     let path = Path::new(root);
     let base = path.file_name().and_then(|p| p.to_str()).unwrap_or(root);
-    let taken: BTreeSet<_> = entries.iter().map(|entry| text(entry, "factory")).collect();
+    let taken: BTreeSet<_> = entries.iter().map(|entry| entry.factory.as_str()).collect();
     if !taken.contains(base) {
         return base.to_owned();
     }
@@ -82,46 +68,23 @@ fn unique_name(root: &str, entries: &[Value]) -> String {
         .unwrap_or_default()
 }
 
-/// Branch facts for one repo. Each costs git subprocesses, so `Targets::load` gathers them in parallel.
-pub(super) struct RepoHead {
-    root: String,
-    checkout: Option<String>,
-    base: String,
-    branch: Option<String>,
-}
-
+pub(super) use super::domain::Town as RepoHead;
 pub(super) fn repo_head(root: String) -> RepoHead {
-    let checkout = repo::checkouts::selected_checkout(&root);
-    let branch = checkout
-        .as_deref()
-        .and_then(|path| repo::git_tools::git_info(Path::new(path)))
-        .and_then(|i| i.branch);
-    RepoHead {
-        checkout,
-        base: repo::default_branch(&root),
-        branch,
-        root: repo::checkouts::canonical_root(&root),
-    }
+    RepoHead::at(root)
 }
 
-impl RepoHead {
-    pub(super) fn root(&self) -> &str {
-        &self.root
-    }
-}
-
-pub(super) fn repo_report(root: &str, entries: &[Value], auto: bool) -> Value {
+pub(super) fn repo_report(root: &str, entries: &[Factory], auto: bool) -> Factory {
     head_report(&repo_head(root.to_owned()), entries, auto)
 }
 
-pub(super) fn head_report(head: &RepoHead, entries: &[Value], auto: bool) -> Value {
+pub(super) fn head_report(head: &RepoHead, entries: &[Factory], auto: bool) -> Factory {
     let RepoHead {
         root,
         checkout,
         base,
         branch,
     } = head;
-    schema::value(Factory {
+    Factory {
         factory: unique_name(root, entries),
         kind: Some("repo".into()),
         auto: Some(auto),
@@ -158,112 +121,140 @@ pub(super) fn head_report(head: &RepoHead, entries: &[Value], auto: bool) -> Val
         alert_timeline: Some(vec![]),
         run_timeline: Some(vec![]),
         ..Default::default()
-    })
+    }
 }
 
 /// Resolve HEAD in the selected worktree. A bare repository can have only a
 /// shared Git directory, which remains the identity for every checkout.
-pub(super) fn history_root(entry: &Value) -> Option<&str> {
-    repo::checkouts::working_root(entry).or_else(|| entry["repoRoot"].as_str())
+pub(crate) fn history_root(entry: &Factory) -> Option<&str> {
+    entry
+        .checkout_root
+        .as_ref()
+        .and_then(|v| v.as_deref())
+        .or(entry.repo_root.as_deref())
 }
 
-pub(super) fn load_local_settlement(entry: &mut Value) {
+pub(super) fn load_local_settlement(entry: &mut Factory) {
     if let Some(root) = history_root(entry) {
         let web_url = repo::git_tools::web_url(root);
         let state = repo::settlement::local_settlement(root);
-        entry["webUrl"] = json!(web_url);
+        entry.web_url = web_url;
         apply_settlement(entry, &state);
     }
 }
 
-pub(super) fn apply_settlement(entry: &mut Value, state: &Value) {
-    entry["settlement"] = public_settlement(state);
-    entry["folders"] = json!(rows(&state["folders"]));
+pub(super) fn apply_settlement(entry: &mut Factory, state: &Value) {
+    entry.settlement = public_settlement(state);
+    entry.folders = schema::field(&state["folders"]);
 }
 
-pub(super) fn ensure_repo_entry(entries: &mut Vec<Value>, root: &str) -> String {
+pub(crate) fn ensure_repo_entry(entries: &mut Vec<Factory>, root: &str) -> String {
     let canonical = repo::checkouts::canonical_root(root);
-    if let Some(entry) = entries.iter().find(|entry| entry["repoRoot"] == canonical) {
-        return text(entry, "factory").to_owned();
+    if let Some(entry) = entries
+        .iter()
+        .find(|entry| entry.repo_root.as_deref() == Some(&canonical))
+    {
+        return entry.factory.clone();
     }
     let mut entry = repo_report(root, entries, true);
     load_local_settlement(&mut entry);
-    let name = text(&entry, "factory").to_owned();
+    let name = entry.factory.clone();
     entries.push(entry);
     name
 }
 
 pub(super) fn tag_actions(
-    mut recent: Vec<Value>,
+    mut recent: Vec<Activity>,
     checkout: Option<&str>,
     names: &[String],
-) -> (Vec<Value>, Option<String>) {
+) -> (Vec<Activity>, Option<String>) {
     let mut folder = None;
     for action in &mut recent {
-        if let Some(fields) = action.as_object_mut() {
-            fields.remove("folder");
-        }
-        if let Some(hit) = repo::match_folder(action["text"].as_str(), checkout, names) {
-            action["folder"] = json!(hit);
-            folder = Some(hit);
+        action.folder = repo::match_folder(Some(&action.text), checkout, names);
+        if action.folder.is_some() {
+            folder.clone_from(&action.folder);
         }
     }
     (recent, folder)
 }
 
 pub(super) fn retag_expeditions(
-    expeditions: &mut [Value],
+    expeditions: &mut [Expedition],
     metadata: &super::metadata::SnapshotMetadata,
 ) {
     for expedition in expeditions {
-        let Some(root) = expedition["repoRoot"].as_str() else {
+        let Some(root) = expedition.repo_root.as_deref() else {
             continue;
         };
         let Some(names) = metadata.folders.get(root).or_else(|| {
-            expedition["canonicalRepoRoot"]
-                .as_str()
+            expedition
+                .canonical_repo_root
+                .as_ref()
                 .and_then(|r| metadata.folders.get(r))
         }) else {
             continue;
         };
-        let (recent, folder) = tag_actions(rows(&expedition["recent"]).to_vec(), Some(root), names);
-        expedition["recent"] = json!(recent);
-        expedition["folder"] = json!(folder);
+        let (recent, folder) = tag_actions(
+            expedition.recent.take().unwrap_or_default(),
+            Some(root),
+            names,
+        );
+        expedition.recent = Some(recent);
+        expedition.folder = folder;
     }
 }
 
-fn roster(members: &[Value], active: &Value) -> Vec<Value> {
-    let mut out: Vec<_> = members.iter().filter(|m| m.is_object()).cloned().collect();
-    let names: BTreeSet<_> = members.iter().map(|m| text(m, "step")).collect();
+fn roster(members: &[CrewMember], active: &Value) -> Vec<CrewMember> {
+    let mut out = members.to_vec();
+    let names: BTreeSet<_> = members.iter().map(|m| m.step.as_str()).collect();
     let stage = members
         .iter()
         .enumerate()
-        .map(|(i, m)| m["stage"].as_i64().unwrap_or(i as i64))
+        .map(|(i, m)| m.stage.unwrap_or(i as i64))
         .max()
         .unwrap_or(-1)
         + 1;
-    let extra = active
-        .as_object()
-        .into_iter()
-        .flat_map(|map| map.keys())
-        .filter(|name| !names.contains(name.as_str()));
-    out.extend(extra.enumerate().map(|(i, name)| {
-        json!({"step": name, "kind": "agent", "model": "", "parallel": null, "stage": stage + i as i64})
-    }));
+    out.extend(
+        active
+            .as_object()
+            .into_iter()
+            .flat_map(|map| map.keys())
+            .filter(|n| !names.contains(n.as_str()))
+            .enumerate()
+            .map(|(i, name)| CrewMember {
+                step: name.clone(),
+                kind: Some("agent".into()),
+                model: Some(String::new()),
+                parallel: Some(None),
+                stage: Some(stage + i as i64),
+                ..Default::default()
+            }),
+    );
     out
 }
 
 type LastSeen = BTreeMap<(String, String), String>;
 static LAST_SEEN: LazyLock<Mutex<LastSeen>> = LazyLock::new(Mutex::default);
 
-pub(super) fn crew(members: &[Value], lane: &Value, seen: &Value, names: &[String]) -> Vec<Value> {
+pub(super) fn crew(
+    members: &[CrewMember],
+    lane: &Lane,
+    seen: &Value,
+    names: &[String],
+) -> Vec<CrewMember> {
     let active = &seen["active"];
     let now = host::fmt_iso_secs(time::OffsetDateTime::now_utc());
     roster(members, active)
         .into_iter()
         .map(|mut member| {
-            let step = text(&member, "step");
-            let key = (text(lane, "run").to_owned(), step.to_owned());
+            let step = &member.step;
+            let key = (
+                lane.run
+                    .as_ref()
+                    .and_then(|r| r.clone())
+                    .unwrap_or_default(),
+                step.clone(),
+            );
             let start = active.get(step);
             let last_seen = {
                 let mut cache = LAST_SEEN.lock();
@@ -272,81 +263,88 @@ pub(super) fn crew(members: &[Value], lane: &Value, seen: &Value, names: &[Strin
                 }
                 cache.get(&key).cloned()
             };
-            let recent: Vec<_> = rows(&seen["recent"])
+            let recent: Vec<Activity> = rows(&seen["recent"])
                 .iter()
                 .rev()
-                .filter(|item| item["step"] == step)
+                .filter(|a| a["step"] == *step)
                 .take(6)
-                .cloned()
+                .filter_map(schema::field)
                 .collect();
             let (actions, folder) = tag_actions(
                 recent.into_iter().rev().collect(),
-                lane["checkout"].as_str(),
+                lane.checkout.as_deref(),
                 names,
             );
-            let executions: Vec<_> = rows(&seen["executions"])
-                .iter()
-                .filter(|e| e["step"] == step)
-                .cloned()
-                .collect();
-            member["executions"] = json!(executions);
-            member["started"] = json!(start);
-            member["active"] = json!(start.is_some());
-            member["lastSeen"] = json!(last_seen);
-            member["recent"] = json!(actions);
-            if let Some(folder) = folder {
-                member["folder"] = json!(folder);
+            member.extra.insert(
+                "executions".into(),
+                json!(
+                    rows(&seen["executions"])
+                        .iter()
+                        .filter(|e| e["step"] == *step)
+                        .collect::<Vec<_>>()
+                ),
+            );
+            member.started = Some(start.and_then(Value::as_str).map(str::to_owned));
+            member.active = Some(start.is_some());
+            member.last_seen = Some(last_seen);
+            member.recent = Some(actions);
+            if folder.is_some() {
+                member.folder = Some(folder);
             }
             member
         })
         .collect()
 }
 
-fn local_lane_telemetry(config: &FactoryBinding, lane: &mut Value, names: &[String]) -> Value {
-    let Some(id) = lane["run"]
-        .as_str()
+fn local_lane_telemetry(
+    config: &FactoryBinding,
+    lane: &mut Lane,
+    names: &[String],
+    feed: &dyn feeds::RunFeed,
+) -> Value {
+    let Some(id) = lane
+        .run
+        .as_ref()
+        .and_then(|r| r.as_deref())
         .filter(|id| !id.is_empty())
-        .map(str::to_owned)
     else {
         return Value::Null;
     };
-    if lane["state"] != "running" {
+    if lane.state.as_deref() != Some("running") {
         return Value::Null;
     }
-    let seen = feeds::activity(&id, Some(host::default_host()));
-    for key in ["step", "stepStarted"] {
-        if let Some(value) = seen.get(key) {
-            lane[key] = value.clone();
-        }
+    let seen = feeds::zeroshot_logs::activity_with_feed(id, false, feed);
+    if let Some(step) = seen.get("step") {
+        lane.step = Some(schema::field(step));
+    }
+    if let Some(value) = seen.get("stepStarted") {
+        lane.extra.insert("stepStarted".into(), value.clone());
     }
     let workspace = config
         .lanes
         .iter()
-        .any(|spec| spec.workspace && lane["lane"] == spec.name);
-    if let Some(path) = lane["checkout"].as_str().filter(|_| !workspace)
+        .any(|spec| spec.workspace && lane.lane == spec.name);
+    if let Some(path) = lane.checkout.as_deref().filter(|_| !workspace)
         && let Some(diff) = repo::lane_diff(path, &config.base_branch, names)
     {
-        lane["diff"] = diff;
+        lane.diff = Some(schema::field(&diff));
     }
-    if let Some(checkpoints) = repo::run_checkpoints(&id, host::default_host())
-        .into_iter()
-        .next()
-    {
+    if let Some(checkpoints) = feed.checkpoints(id) {
         let has_local = checkpoints["count"].as_u64().unwrap_or(0) > 0
             || checkpoints["visited"]
                 .as_array()
                 .is_some_and(|v| !v.is_empty());
-        if has_local || lane["checkpoints"].is_null() {
-            lane["checkpoints"] = checkpoints;
+        if has_local || lane.checkpoints.as_ref().is_none_or(Option::is_none) {
+            lane.checkpoints = Some(schema::field(&checkpoints));
         }
-    } else if lane["checkpoints"].is_null() {
-        lane["checkpoints"] =
-            json!({"count": 0, "loopIteration": 0, "loopIterations": [], "visited": []});
+    } else if lane.checkpoints.as_ref().is_none_or(Option::is_none) {
+        lane.checkpoints = Some(schema::field(
+            &json!({"count":0,"loopIteration":0,"loopIterations":[],"visited":[]}),
+        ));
     }
     seen
 }
 
-/// Match the factory status contract for a selected run, including its terminal result.
 pub(super) fn lane_run_state(run: &Value) -> Option<&str> {
     if host::is_active(run) {
         Some("running")
@@ -355,31 +353,45 @@ pub(super) fn lane_run_state(run: &Value) -> Option<&str> {
     }
 }
 
-/// Factory metadata owns lane assignment. A shared checkout is not an assignment.
-pub(super) fn lane_owns_run(lane: &Value, run: &Value) -> bool {
+pub(super) fn lane_owns_run(lane: &Lane, run: &Value) -> bool {
     let id = text(run, "runId");
-    !id.is_empty() && lane["run"] == id
+    !id.is_empty() && lane.run.as_ref().and_then(|r| r.as_deref()) == Some(id)
 }
 
-pub(super) fn claimed_run_ids(entries: &[Value]) -> std::collections::BTreeSet<String> {
-    let mut claimed = feeds::claimed_operation_ids(entries);
-    for lane in entries.iter().flat_map(|entry| rows(&entry["lanes"])) {
-        let id = text(lane, "run");
-        if !id.is_empty() {
-            claimed.insert(id.to_owned());
+pub(crate) fn claimed_run_ids(entries: &[Factory]) -> BTreeSet<String> {
+    let mut claimed = BTreeSet::new();
+    for entry in entries {
+        for workflow in entry.operations.iter().flatten().flat_map(|o| &o.workflows) {
+            claimed.extend(
+                workflow
+                    .jobs
+                    .iter()
+                    .flat_map(|j| j.runs.iter().flatten())
+                    .map(|r| r.id.clone())
+                    .filter(|id| !id.is_empty()),
+            );
         }
+        claimed.extend(
+            entry
+                .lanes
+                .iter()
+                .flatten()
+                .filter_map(|l| l.run.as_ref()?.clone())
+                .filter(|id| !id.is_empty()),
+        );
     }
     claimed
 }
 
-pub(super) fn apply_lane_states(entries: &mut [Value], runs: &[Value]) {
-    for entry in entries {
-        for lane in entry["lanes"].as_array_mut().into_iter().flatten() {
-            if let Some(run) = runs.iter().find(|r| lane_owns_run(lane, r))
-                && let Some(state) = lane_run_state(run)
-            {
-                lane["state"] = json!(state);
-            }
+pub(super) fn apply_lane_states(entries: &mut [Factory], runs: &[Value]) {
+    for lane in entries
+        .iter_mut()
+        .flat_map(|e| e.lanes.iter_mut().flatten())
+    {
+        if let Some(run) = runs.iter().find(|r| lane_owns_run(lane, r))
+            && let Some(state) = lane_run_state(run)
+        {
+            lane.state = Some(state.into());
         }
     }
 }
@@ -392,59 +404,139 @@ fn has_local_activity(seen: &Value) -> bool {
         || !rows(&seen["executions"]).is_empty()
 }
 
-/// Hydrate a lane from its factory feed.
-///
-/// Hosted/remote lanes (with no existing local checkout directory) are authoritative
-/// from the feed: World never spawns local `zeroshot` or `git` subprocesses for them.
-/// Local lanes augment checkout identity, diffs, and live run telemetry when available.
+/// Remote feed telemetry remains authoritative. Only existing checkouts are hydrated.
 pub(super) fn hydrate_lane(
     config: &FactoryBinding,
-    members: &[Value],
-    mut lane: Value,
+    members: &[CrewMember],
+    mut lane: Lane,
     names: &[String],
-) -> Value {
-    let has_supplied_crew = lane["crew"].as_array().is_some_and(|rows| !rows.is_empty());
-    let local_checkout = lane["checkout"]
-        .as_str()
+    feed: &dyn feeds::RunFeed,
+) -> Lane {
+    let has_supplied_crew = lane.crew.as_ref().is_some_and(|rows| !rows.is_empty());
+    let local_checkout = lane
+        .checkout
+        .as_deref()
         .filter(|p| !p.is_empty())
         .map(host::expand_tilde)
         .filter(|p| p.is_dir());
     let Some(checkout) = local_checkout else {
         if !has_supplied_crew && !members.is_empty() {
-            lane["crew"] = json!(crew(members, &lane, &Value::Null, names));
+            lane.crew = Some(crew(members, &lane, &Value::Null, names));
         }
         return lane;
     };
-    let seen = local_lane_telemetry(config, &mut lane, names);
+    let seen = local_lane_telemetry(config, &mut lane, names, feed);
     if let Some(info) = repo::git_tools::git_info(&checkout) {
-        if let (Some(row), Value::Object(fields)) =
-            (lane.as_object_mut(), repo::checkouts::identity(&info))
-        {
-            row.extend(fields);
-        }
-        lane["repoRoot"] = json!(info.canonical_root);
+        lane.checkout_root = Some(Some(info.checkout_root.clone()));
+        lane.branch = info.branch.clone();
+        lane.worktree = Some(info.is_worktree());
+        lane.extra
+            .insert("canonicalRepoRoot".into(), json!(info.canonical_root));
+        lane.repo_root = Some(info.canonical_root);
     }
     if has_local_activity(&seen) || !has_supplied_crew {
-        lane["crew"] = json!(crew(members, &lane, &seen, names));
+        lane.crew = Some(crew(members, &lane, &seen, names));
     }
     lane
-}
-
-pub(super) fn discoverable_root(item: &Value) -> Option<&str> {
-    let identity = item["canonicalRepoRoot"]
-        .as_str()
-        .or(item["repoRoot"].as_str())
-        .filter(|root| !crate::agents::is_internal_data_path(root))?;
-    // Eligibility and deduplication use identity; promotion must retain the checkout.
-    item["checkoutRoot"]
-        .as_str()
-        .filter(|root| !crate::agents::is_internal_data_path(root))
-        .or(Some(identity))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct LaneFeed {
+        status: Option<Value>,
+        calls: Mutex<Vec<&'static str>>,
+    }
+
+    impl feeds::RunFeed for LaneFeed {
+        fn list(&self) -> feeds::Listing {
+            unreachable!("lane hydration does not list runs")
+        }
+        fn status(&self, _: &str) -> Option<Value> {
+            self.calls.lock().push("status");
+            self.status.clone()
+        }
+        fn definition(&self, _: &str) -> Option<Value> {
+            self.calls.lock().push("definition");
+            Some(
+                json!({"graph":{"root":{"kind":"step","name":"review","worker":"agent.review@1"}}}),
+            )
+        }
+        fn history(&self, _: &str, _: Option<&str>) -> Option<Value> {
+            self.calls.lock().push("history");
+            Some(json!({"events":[],"nextCursor":"opaque-end","complete":true}))
+        }
+        fn watch(&self, _: &Value) -> Vec<Value> {
+            unreachable!("activity does not trace runs")
+        }
+        fn logs(&self, _: &str) -> Vec<Value> {
+            self.calls.lock().push("logs");
+            vec![]
+        }
+    }
+
+    fn running_lane(checkout: &Path) -> Lane {
+        serde_json::from_value(json!({
+            "lane":"main", "checkout":checkout, "state":"running", "run":"local-run",
+            "step":"review", "crew":[{"step":"review","active":true}]
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn unavailable_lane_status_preserves_supplied_step_and_crew() {
+        let checkout = tempfile::tempdir().unwrap();
+        let feed = LaneFeed {
+            status: None,
+            calls: Mutex::new(vec![]),
+        };
+        let lane = running_lane(checkout.path());
+        let hydrated = hydrate_lane(&FactoryBinding::default(), &[], lane.clone(), &[], &feed);
+        assert_eq!(hydrated.step, lane.step);
+        assert_eq!(hydrated.crew, lane.crew);
+        assert_eq!(*feed.calls.lock(), ["status"]);
+    }
+
+    #[test]
+    fn lanes_read_activity_only_while_expeditions_retain_run_details() {
+        let checkout = tempfile::tempdir().unwrap();
+        let report = json!({"runId":"local-run","atCursor":"opaque-status", "status":{
+            "phase":"running","activeExecutions":[{"node":"review","startedAt":1000}]
+        }});
+        let feed = LaneFeed {
+            status: Some(report.clone()),
+            calls: Mutex::new(vec![]),
+        };
+        let hydrated = hydrate_lane(
+            &FactoryBinding::default(),
+            &[],
+            running_lane(checkout.path()),
+            &[],
+            &feed,
+        );
+        assert_eq!(
+            hydrated.step.as_ref().and_then(|s| s.as_deref()),
+            Some("review")
+        );
+        assert_eq!(*feed.calls.lock(), ["status", "logs"]);
+        feed.calls.lock().clear();
+        let rows = expeditions(
+            &[report],
+            &BTreeSet::from(["local-run".into()]),
+            &super::super::metadata::SnapshotMetadata::default(),
+            &mut vec![],
+            true,
+            &feed,
+        );
+        let rows = schema::value(rows);
+        assert_eq!(rows[0]["runDetails"]["nodes"][0]["name"], "review");
+        assert_eq!(rows[0]["runDetails"]["complete"], true);
+        assert_eq!(
+            *feed.calls.lock(),
+            ["status", "definition", "history", "logs"]
+        );
+    }
 
     #[test]
     fn hosted_lane_without_local_checkout_preserves_feed_crew_and_checkpoints() {
@@ -453,7 +545,9 @@ mod tests {
             base_branch: "main".into(),
             ..Default::default()
         };
-        let roster = vec![json!({"step": "worker", "model": "claude-sonnet"})];
+        let roster = vec![
+            serde_json::from_value(json!({"step": "worker", "model": "claude-sonnet"})).unwrap(),
+        ];
         let supplied = json!({
             "lane": "main",
             "state": "running",
@@ -462,14 +556,26 @@ mod tests {
             "crew": [{"step": "worker", "model": "claude-sonnet", "active": true}],
             "checkpoints": {"count": 3, "loopIteration": 1, "loopIterations": [1], "visited": ["worker", "review"]}
         });
-        let hydrated = hydrate_lane(&cfg, &roster, supplied.clone(), &[]);
+        let hydrated = schema::value(hydrate_lane(
+            &cfg,
+            &roster,
+            serde_json::from_value(supplied.clone()).unwrap(),
+            &[],
+            &feeds::CliRunFeed::default(),
+        ));
         assert_eq!(hydrated, supplied);
 
         let without_crew = json!({
             "lane": "idle",
             "state": "idle",
         });
-        let filled = hydrate_lane(&cfg, &roster, without_crew, &[]);
+        let filled = schema::value(hydrate_lane(
+            &cfg,
+            &roster,
+            serde_json::from_value(without_crew).unwrap(),
+            &[],
+            &feeds::CliRunFeed::default(),
+        ));
         assert_eq!(filled["crew"][0]["step"], "worker");
         assert_eq!(filled["crew"][0]["active"], false);
     }

@@ -85,3 +85,16 @@ zeroshot world --factory-feed /path/to/factory-adapter
 The Rust crates here form a separate Cargo workspace to keep the renderer and its test suite
 independent of normal CLI builds. The parent CLI links the launcher library in `cli/`, which
 uses the replay engine in `core/`. Refresh both lockfiles when changing a shared dependency.
+
+## External agents and run providers
+
+Use [Agent Feed v1](docs/agent-feed.md) to supply live and historical agents from
+any provider with `--agent-feed`. Local session archives remain opt-in through
+`--include-agents` in `zeroshot world`.
+
+Library hosts can inject `Arc<dyn RunFeed>` with `WorldConfig::run_feed` for listing,
+status, definitions, history, watch events, and logs. The embedded `zeroshot world`
+uses the engine's local read services in process; standalone `zeroshot-world`
+defaults to `CliRunFeed`. Towns own repository settlement and checkout metadata;
+attached factories own lane and pipeline state. Both retain their snapshot-v1
+projection in `factories[]`.

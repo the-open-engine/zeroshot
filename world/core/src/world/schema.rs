@@ -102,13 +102,21 @@ impl SnapshotData {
     pub fn to_value(&self) -> Value {
         value(self)
     }
+    pub fn publish_typed(self) -> serde_json::Result<(Self, Vec<u8>)> {
+        if self.schema_version != super::SCHEMA_VERSION {
+            return Err(serde::ser::Error::custom(
+                "Unsupported world snapshot version",
+            ));
+        }
+        serde_json::to_vec(&self).map(|bytes| (self, bytes))
+    }
     /// The one gate to the wire for the CLI and server: bytes exist only for a conforming snapshot.
     pub fn publish(value: Value) -> serde_json::Result<(Self, Vec<u8>)> {
         let typed = Self::from_value(value)?;
-        serde_json::to_vec(&typed).map(|bytes| (typed, bytes))
+        typed.publish_typed()
     }
 }
-/// Convert typed producer records to the collector's mutable enrichment representation.
+/// Serialize records at a JSON API or a legacy provider adapter boundary.
 pub(crate) fn value(record: impl Serialize) -> Value {
     serde_json::to_value(record).unwrap_or_default()
 }

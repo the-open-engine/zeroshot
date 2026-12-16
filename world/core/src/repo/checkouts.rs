@@ -15,21 +15,51 @@ pub fn canonical_root(root: &str) -> String {
 /// checkout on the map. `owner/name` must match the end of an entry's `repoId`; a bare name
 /// could be anyone's repository. Live and replay routing share this rule.
 pub fn source_root(run: &Value, entries: &[Value]) -> Option<String> {
+    source_root_in(
+        run,
+        entries
+            .iter()
+            .filter_map(|e| Some((e["repoId"].as_str()?, e["repoRoot"].as_str()?))),
+    )
+}
+
+pub(crate) fn source_root_typed(
+    run: &Value,
+    entries: &[crate::world::schema::Factory],
+) -> Option<String> {
+    source_root_in(
+        run,
+        entries
+            .iter()
+            .filter_map(|e| Some((e.repo_id.as_deref()?, e.repo_root.as_deref()?))),
+    )
+}
+
+fn source_root_in<'a>(
+    run: &Value,
+    mut entries: impl Iterator<Item = (&'a str, &'a str)>,
+) -> Option<String> {
     let source = run["source"]["repository"].as_str()?.to_lowercase();
     if !source.contains('/') {
         return None;
     }
     let suffix = format!("/{source}");
     entries
-        .iter()
-        .find(|e| {
-            e["repoId"]
-                .as_str()
-                .is_some_and(|id| id.to_lowercase().ends_with(&suffix))
-        })?
-        .get("repoRoot")?
-        .as_str()
-        .map(str::to_owned)
+        .find(|(id, _)| id.to_lowercase().ends_with(&suffix))
+        .map(|(_, root)| root.to_owned())
+}
+
+pub(crate) fn expedition_identity(
+    mut item: crate::world::schema::Expedition,
+    path: Option<&str>,
+) -> crate::world::schema::Expedition {
+    if let Some(info) = path.and_then(|p| git_info(Path::new(p))) {
+        item.checkout_root = Some(Some(info.checkout_root.clone()));
+        item.canonical_repo_root = Some(info.canonical_root.clone());
+        item.branch = info.branch.clone();
+        item.worktree = Some(info.is_worktree());
+    }
+    item
 }
 
 /// Snapshot-only contract: identity may be Git storage; local actions need a checkout.

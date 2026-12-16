@@ -1,6 +1,6 @@
 //! Bounded, cursor-aware projections of the admitted graph and retained node results.
 //! Called by background observers and complete assembly, never by HTTP handlers.
-use super::{items, zeroshot_logs::query};
+use super::{items, RunFeed};
 use crate::host::Host;
 use serde_json::{Value, json};
 
@@ -69,8 +69,8 @@ fn issue_number(source: &Value) -> Option<String> {
         .then(|| number.to_string())
 }
 
-fn definition(id: &str, host: &dyn Host) -> Option<Value> {
-    let source = query(host, &["zeroshot", "history", id, "--definition"], 1)?;
+fn definition(id: &str, feed: &dyn RunFeed) -> Option<Value> {
+    let source = feed.definition(id)?;
     let root = source["graph"].get("root")?;
     let mut nodes = Vec::new();
     let mut graph_truncated = false;
@@ -209,13 +209,9 @@ fn apply_event(details: &mut Value, envelope: &Value) {
     }
 }
 
-fn page(id: &str, details: &mut Value, host: &dyn Host) -> Option<bool> {
-    let mut args = vec!["zeroshot", "history", id];
+fn page(id: &str, details: &mut Value, feed: &dyn RunFeed) -> Option<bool> {
     let after = details["cursor"].as_str();
-    if let Some(after) = after {
-        args.extend(["--after", after]);
-    }
-    let page = query(host, &args, 1)?;
+    let page = feed.history(id, after)?;
     let events = page["events"].as_array()?;
     let cursor = page["nextCursor"].as_str()?;
     if after == Some(cursor) && page["complete"] != true {
@@ -231,8 +227,14 @@ fn page(id: &str, details: &mut Value, host: &dyn Host) -> Option<bool> {
 }
 
 /// Live reads consume one page per tick; one-shot assembly drains a bounded history.
-pub(crate) fn read(report: &Value, prior: Option<&Value>, host: &dyn Host, pages: usize) -> Value {
-    let mut details = history(report, prior, host, pages);
+pub(crate) fn read_with_feed(
+    report: &Value,
+    prior: Option<&Value>,
+    host: &dyn Host,
+    pages: usize,
+    feed: &dyn RunFeed,
+) -> Value {
+    let mut details = history(report, prior, host, pages, feed);
     // A delayed replacement can retain old feedback, never its association to live work.
     if changed_part(report, &details)
         && let Some(object) = details.as_object_mut()
@@ -293,7 +295,13 @@ fn retain_until_ready(prior: Option<&Value>, details: Value, host: &dyn Host) ->
     details
 }
 
-fn history(report: &Value, prior: Option<&Value>, host: &dyn Host, pages: usize) -> Value {
+fn history(
+    report: &Value,
+    prior: Option<&Value>,
+    host: &dyn Host,
+    pages: usize,
+    feed: &dyn RunFeed,
+) -> Value {
     let id = report["runId"].as_str().unwrap_or_default();
     let prior = prior.filter(|p| p.is_object());
     if let Some(prior) = prior.filter(|p| delayed(report, p, host)) {
@@ -304,13 +312,13 @@ fn history(report: &Value, prior: Option<&Value>, host: &dyn Host, pages: usize)
         .filter(|p| p.is_object() && !changed_part(report, p))
         .or_else(|| prior.filter(|p| p["reload"] != true && !changed_part(report, p)))
         .cloned()
-        .or_else(|| definition(id, host))
+        .or_else(|| definition(id, feed))
         .unwrap_or_else(|| json!({"nodes":[], "executions":[], "complete":false}));
     let available = details["nodes"].as_array().is_some_and(|a| !a.is_empty());
     let unchanged = details["statusCursor"] == report["atCursor"] && details["complete"] == true;
     if available && !unchanged {
         for _ in 0..pages {
-            match page(id, &mut details, host) {
+            match page(id, &mut details, feed) {
                 Some(false) => continue,
                 Some(true) => break,
                 None => {
@@ -328,3 +336,8 @@ fn history(report: &Value, prior: Option<&Value>, host: &dyn Host, pages: usize)
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+pub(crate) fn read(report: &Value, prior: Option<&Value>, host: &dyn Host, pages: usize) -> Value {
+    read_with_feed(report, prior, host, pages, &super::HostRunFeed(host))
+}

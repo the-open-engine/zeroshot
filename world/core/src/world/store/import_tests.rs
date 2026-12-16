@@ -105,7 +105,7 @@ fn fixture_store(f: &mut Fixture) -> (Arc<WorldStore>, String) {
         WorldConfig::new(f.dir.path().join("config"))
             .paths(Arc::new(|| panic!("request scanned repositories"))),
     );
-    let mut initial = snapshot::empty_snapshot(None, store.config_dir());
+    let mut initial = snapshot::empty_snapshot(None, store.config_dir()).to_value();
     initial["loading"] = json!(true);
     initial["factories"] = json!([{"factory":"fixture", "repoId":"fixture", "repoRoot":f.root,
         "checkoutRoot":linked, "settlement":crate::repo::settlement::local_settlement(&f.root)}]);

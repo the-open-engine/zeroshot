@@ -461,6 +461,9 @@ Options:
       --factory-feed <SOURCE>
           Factory feed source (repeatable): a factory-feed-v1 JSON file or executable command
 
+      --agent-feed <SOURCE>
+          Agent feed source (repeatable): an agent-feed-v1 JSON file or executable command (env: ZEROSHOT_WORLD_AGENT_FEED)
+
       --target <NAME>
           Visualize hosted Platform factories from this configured target (e.g. platform)
 

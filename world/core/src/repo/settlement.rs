@@ -17,7 +17,7 @@ use super::{
     cache::{Cache, DiskCache},
     git_tools::git_text,
 };
-pub use checkpoints::{checkpoint_summary, run_checkpoints};
+pub use checkpoints::{checkpoint_summary, run_checkpoints, summarize_checkpoints};
 pub use diff::lane_diff;
 
 static SETTLEMENTS: LazyLock<Cache<String, Value>> = LazyLock::new(Cache::new);

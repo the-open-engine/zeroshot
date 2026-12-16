@@ -2,6 +2,9 @@
 use serde_json::Value;
 
 pub mod factory_feed;
+mod run_feed;
+pub use run_feed::{CliRunFeed, RunFeed};
+pub(crate) use run_feed::HostRunFeed;
 pub(crate) mod run_details;
 pub mod run_discovery;
 mod run_target;

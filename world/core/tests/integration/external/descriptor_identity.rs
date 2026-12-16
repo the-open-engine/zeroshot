@@ -4,14 +4,12 @@ fn descriptor(id: &str, format: &str, pattern: &str) -> String {
     format!(
         r##"id = "{id}"
 name = "Fixture agent"
-process_names = ["{id}"]
 format = "{format}"
 [transcript]
 root = "~/.sessions"
 pattern = "{pattern}"
 key = "session"
 metadata_root = "~/.status"
-open_pattern = 'presence/([^/]+)\.lock$'
 [style]
 color = "#ff00aa"
 cloak = "#440033"

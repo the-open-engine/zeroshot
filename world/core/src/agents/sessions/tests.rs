@@ -137,3 +137,23 @@ fn codex_history_names_threads_and_leaves_out_automation() {
         .collect();
     assert_eq!(kept, ["Fix building zoom", "Plain title"]);
 }
+
+#[test]
+fn fallback_identity_and_title_follow_the_descriptor() {
+    let dir = tempfile::tempdir().unwrap();
+    let registry = crate::agents::harnesses::registry(dir.path());
+    let mut descriptor = registry.get("claude").unwrap().clone();
+    descriptor.id = "custom".into();
+    descriptor.name = "Custom Tool".into();
+    descriptor.label = "custom label".into();
+    let path = dir.path().join("session.jsonl");
+    std::fs::write(
+        &path,
+        "{\"type\":\"assistant\",\"timestamp\":\"2026-12-16T00:00:00Z\"}\n",
+    )
+    .unwrap();
+    let row = claude(&path, &descriptor).unwrap();
+    assert_eq!(row["harness"], "custom");
+    assert_eq!(row["label"], "custom label");
+    assert_eq!(row["title"], "Custom Tool session");
+}

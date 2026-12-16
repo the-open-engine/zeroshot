@@ -18,10 +18,10 @@ use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
 /// Sessions kept for replay, newest first: enough for the 30 days the scan reaches back on a busy machine.
-pub(super) const TIMELINE_SESSIONS: usize = 1200;
+pub(crate) const TIMELINE_SESSIONS: usize = 1200;
 
 /// What the parsers keep from a transcript. A cached parse from an older version is read again.
-const PARSED: u32 = 4;
+const PARSED: u32 = 5;
 
 pub(super) struct SessionCache {
     path: PathBuf,
@@ -236,6 +236,7 @@ pub fn history_with(
         configs,
         live_agents,
         (opts.now, opts.match_folder),
+        TIMELINE_SESSIONS,
     )
 }
 
@@ -245,6 +246,7 @@ fn finish_history(
     configs: &[FactoryBinding],
     live_agents: &[Value],
     (now, match_folder): (f64, MatchFolderFn<'_>),
+    limit: usize,
 ) -> Vec<Value> {
     let index = Index::build(entries, configs);
     let mut rows = Map::new();
@@ -278,7 +280,7 @@ fn finish_history(
                 .unwrap_or(now),
         )
     });
-    out.truncate(TIMELINE_SESSIONS);
+    out.truncate(limit);
     out
 }
 
@@ -308,27 +310,6 @@ pub fn external_agent_timeline(
 pub(crate) struct AgentHistory(Vec<Value>);
 
 impl AgentHistory {
-    /// Keep per-target recency independent of the bounded replay timeline.
-    pub(crate) fn index_activity(&self, entries: &mut [Value], configs: &[FactoryBinding]) {
-        let index = Index::build(entries, configs);
-        let mut latest = std::collections::HashMap::<String, i64>::new();
-        for session in &self.0 {
-            if let Some(target) = index.resolve(session).target
-                && let Some(ended) = session["endedMs"].as_i64()
-            {
-                latest
-                    .entry(target)
-                    .and_modify(|at| *at = (*at).max(ended))
-                    .or_insert(ended);
-            }
-        }
-        for entry in entries {
-            if let Some(at) = latest.get(string(&entry["factory"])) {
-                entry["lastAgentActivityAt"] = json!(iso_ms(Some(*at)));
-            }
-        }
-    }
-
     pub(crate) fn load(
         entries: &[Value],
         configs: &[FactoryBinding],
@@ -366,6 +347,11 @@ impl AgentHistory {
             configs,
             &[],
             (default_host().time(), &match_folder),
+            usize::MAX,
         )
     }
 }
+
+#[cfg(test)]
+#[path = "history_tests.rs"]
+mod tests;

@@ -1,11 +1,11 @@
 use super::{
     cache,
-    records::{array, first, string, truth},
+    records::{array, string, truth},
 };
 use crate::{
     cache_io::iso_ms,
     feeds,
-    host::{Host, is_active, phase, run_start, run_strings, terminal},
+    host::{Host, is_active, phase, run_start, terminal},
 };
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
@@ -89,24 +89,10 @@ fn cursor(run: &Value) -> &str {
     string(&run["atCursor"])
 }
 
-fn trace(run: &Value, host: &dyn Host) -> Value {
+fn trace(run: &Value, feed: &dyn crate::feeds::RunFeed) -> Value {
     let finished = phase(run) == Some("finished");
-    let rid = string(&run["runId"]);
-    let part = first(&[&run["partId"], &run["runId"]]);
-    let cmd = run_strings(&[
-        "zeroshot",
-        "watch",
-        rid,
-        "--after",
-        &format!("{}@v2:0", string(part)),
-    ]);
     let mut watch = Watch::default();
-    for event in host
-        .stream_lines(&cmd, if finished { 4000 } else { 750 }, false)
-        .iter()
-        .filter_map(|s| serde_json::from_str(s).ok())
-        .filter(Value::is_object)
-    {
+    for event in feed.watch(run) {
         watch.apply(&event)
     }
     watch.finish(finished);
@@ -191,7 +177,7 @@ fn selected<'a>(
     out
 }
 
-fn fetch(jobs: Vec<&Value>, host: &dyn Host) -> Vec<(String, Value)> {
+fn fetch(jobs: Vec<&Value>, feed: &dyn crate::feeds::RunFeed) -> Vec<(String, Value)> {
     let workers = jobs.len().min(8);
     let queue = Mutex::new(jobs.into_iter());
     std::thread::scope(|s| {
@@ -203,7 +189,7 @@ fn fetch(jobs: Vec<&Value>, host: &dyn Host) -> Vec<(String, Value)> {
                         let Some(run) = queue.lock().next() else {
                             break;
                         };
-                        rows.push((string(&run["runId"]).into(), trace(run, host)));
+                        rows.push((string(&run["runId"]).into(), trace(run, feed)));
                     }
                     rows
                 })
@@ -236,6 +222,22 @@ pub fn trace_runs_shared(
     cache_dir: &Path,
     host: &dyn Host,
 ) -> Map<String, Value> {
+    trace_with_feed(
+        runs,
+        keep,
+        cache_dir,
+        host,
+        &crate::feeds::HostRunFeed(host),
+    )
+}
+
+pub(crate) fn trace_with_feed(
+    runs: &[Value],
+    keep: &Retention<'_>,
+    cache_dir: &Path,
+    host: &dyn Host,
+    feed: &dyn crate::feeds::RunFeed,
+) -> Map<String, Value> {
     let mut traces = Map::new();
     if runs.is_empty() {
         return traces;
@@ -256,7 +258,7 @@ pub fn trace_runs_shared(
             jobs.push(r)
         }
     }
-    let fetched = fetch(jobs, host);
+    let fetched = fetch(jobs, feed);
     let finished = fetched
         .iter()
         .filter(|(_, v)| v["phase"] == "finished")

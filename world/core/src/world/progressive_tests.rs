@@ -38,11 +38,13 @@ fn publishes_local_then_recent_then_older_history_and_keeps_json_complete() {
             include_agents: true,
             focus: Some(0),
             runs: Some(vec![]),
-            target: crate::feeds::RunTarget::default(),
+            run_feed: std::sync::Arc::new(crate::feeds::CliRunFeed::default()),
+            agent_feeds: crate::agents::AgentFeedSet::none(),
             factory_feeds: crate::feeds::FactoryFeedSet::none(),
         },
-        Some(&|value, _| stages.borrow_mut().push(value)),
+        Some(&|value, _| stages.borrow_mut().push(value.to_value())),
     );
+    let snapshot = snapshot.to_value();
     let stages = stages.into_inner();
     let first = &stages[0];
     assert_ne!(first["loading"], true);
@@ -203,11 +205,13 @@ fn custom_hosted_feed_preserves_run_timeline_and_active_run_details() {
             include_agents: false,
             focus: None,
             runs: Some(vec![]),
-            target: crate::feeds::RunTarget::default(),
+            run_feed: std::sync::Arc::new(crate::feeds::CliRunFeed::default()),
+            agent_feeds: crate::agents::AgentFeedSet::none(),
             factory_feeds: feeds,
         },
         None,
     );
+    let snapshot = snapshot.to_value();
     let factory = &snapshot["factories"][0];
     assert_eq!(factory["factory"], "acme/payments");
     assert_eq!(factory["runTimeline"].as_array().unwrap().len(), 1);

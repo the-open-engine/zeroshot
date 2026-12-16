@@ -1,11 +1,11 @@
 //! One attachment rule for complete snapshots and lightweight live run discovery.
-use super::entries::{claimed_run_ids, discoverable_root, ensure_repo_entry, text};
-use super::schema::{self, Expedition, Steering};
+use super::entries::{claimed_run_ids, ensure_repo_entry, text};
+use super::schema::{self, Expedition, Factory, Steering};
 use crate::{
     feeds::{self, FactoryBinding},
     host, repo,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{collections::BTreeSet, path::Path};
 
 /// Factory control, assigned lane, and operation runs have their own presentation.
@@ -32,7 +32,7 @@ pub(super) struct ExpeditionRoute<'a> {
 }
 
 impl<'a> ExpeditionRoute<'a> {
-    pub fn resolve(run: &'a Value, configs: &[FactoryBinding], entries: &[Value]) -> Self {
+    pub fn resolve(run: &'a Value, configs: &[FactoryBinding], entries: &[Factory]) -> Self {
         let cwd = run["workspace"]["localDirectory"]
             .as_str()
             .filter(|s| !s.is_empty())
@@ -45,7 +45,7 @@ impl<'a> ExpeditionRoute<'a> {
             .and_then(|p| repo::repo_root(&p));
         let remote = local.is_none();
         // Runs started from a repository report no local folder; replay uses the same rule.
-        let root = local.or_else(|| repo::checkouts::source_root(run, entries));
+        let root = local.or_else(|| repo::checkouts::source_root_typed(run, entries));
         let remote = remote && root.is_some();
         let attached = attached_to(
             configs,
@@ -62,14 +62,14 @@ impl<'a> ExpeditionRoute<'a> {
         }
     }
 
-    pub fn target<'e>(&self, entries: &'e [Value]) -> Option<&'e Value> {
+    pub fn target<'e>(&self, entries: &'e [Factory]) -> Option<&'e Factory> {
         let name = self.attached.as_deref()?;
         entries
             .iter()
-            .find(|item| item.get("error").is_none() && item["factory"] == name)
+            .find(|item| item.error.is_none() && item.factory == name)
     }
 
-    pub fn snapshot(&self, run: &Value) -> Value {
+    pub fn snapshot(&self, run: &Value) -> Expedition {
         let id = text(run, "runId");
         let title = run["title"]
             .as_str()
@@ -83,8 +83,8 @@ impl<'a> ExpeditionRoute<'a> {
         let safe_cwd = self
             .cwd
             .filter(|s| !host::is_protected_user_path(&host::expand_tilde(s)));
-        repo::checkouts::with_identity(
-            schema::value(Expedition {
+        repo::checkouts::expedition_identity(
+            Expedition {
                 run: id.into(),
                 title,
                 started: run["started"]
@@ -111,7 +111,7 @@ impl<'a> ExpeditionRoute<'a> {
                 checkout_root: self.remote.then_some(None),
                 folders: Some(vec![]),
                 ..Default::default()
-            }),
+            },
             safe_cwd,
         )
     }
@@ -122,10 +122,10 @@ fn attached_to(
     run: &Value,
     root: Option<&str>,
     cwd: &str,
-    entries: &[Value],
+    entries: &[Factory],
 ) -> Option<String> {
     if let Some(explicit) = run["attachedTo"].as_str().filter(|s| !s.is_empty())
-        && entries.iter().any(|item| item["factory"] == explicit)
+        && entries.iter().any(|item| item.factory == explicit)
     {
         return Some(explicit.to_owned());
     }
@@ -148,33 +148,36 @@ fn attached_to(
     {
         let needle = repo_slug.to_ascii_lowercase();
         if let Some(found) = entries.iter().find(|item| {
-            item["factory"]
-                .as_str()
-                .is_some_and(|f| f.eq_ignore_ascii_case(&needle))
-                || item["webUrl"]
-                    .as_str()
+            item.factory.eq_ignore_ascii_case(&needle)
+                || item
+                    .web_url
+                    .as_deref()
                     .and_then(|u| repo::git_tools::normalize_slug(u, None))
                     .is_some_and(|slug| slug.trim_end_matches('/').eq_ignore_ascii_case(&needle))
         }) {
-            return Some(text(found, "factory").to_owned());
+            return Some(found.factory.clone());
         }
     }
     let root = root?;
     let canonical = repo::checkouts::canonical_root(root);
     entries
         .iter()
-        .find(|item| item["repoRoot"] == root || item["repoRoot"] == canonical)
-        .map(|item| text(item, "factory").to_owned())
+        .find(|item| {
+            item.repo_root
+                .as_deref()
+                .is_some_and(|r| r == root || r == canonical)
+        })
+        .map(|item| item.factory.clone())
 }
 
 fn expedition(
     run: &Value,
     traceable_ids: &BTreeSet<String>,
     metadata: &super::metadata::SnapshotMetadata,
-    entries: &[Value],
+    entries: &[Factory],
     unlisted: bool,
-    target: &feeds::RunTarget,
-) -> Option<Value> {
+    feed: &dyn feeds::RunFeed,
+) -> Option<Expedition> {
     let id = text(run, "runId");
     let route = ExpeditionRoute::resolve(run, &metadata.configs, entries);
     if !unlisted && route.target(entries).is_none() {
@@ -182,7 +185,7 @@ fn expedition(
     }
     let mut exp = route.snapshot(run);
     if traceable_ids.contains(id) {
-        let seen = feeds::zeroshot_logs::run_activity(id, &target.on(host::default_host()));
+        let seen = feeds::zeroshot_logs::activity_with_feed(id, true, feed);
         metadata.project_expedition(&mut exp, &seen);
     } else {
         metadata.project_expedition(&mut exp, run);
@@ -194,17 +197,17 @@ pub(super) fn expeditions(
     runs: &[Value],
     traceable_ids: &BTreeSet<String>,
     metadata: &super::metadata::SnapshotMetadata,
-    entries: &mut Vec<Value>,
+    entries: &mut Vec<Factory>,
     unlisted: bool,
-    target: &feeds::RunTarget,
-) -> Vec<Value> {
+    feed: &dyn feeds::RunFeed,
+) -> Vec<Expedition> {
     let claimed = claimed_run_ids(entries);
     let active: Vec<&Value> = runs
         .iter()
         .filter(|run| eligible_expedition(run, &metadata.configs, &claimed))
         .collect();
     let snapshot_entries = entries.as_slice();
-    let mut found: Vec<Value> = std::thread::scope(|s| {
+    let mut found: Vec<Expedition> = std::thread::scope(|s| {
         let handles: Vec<_> = active
             .into_iter()
             .map(|run| {
@@ -215,7 +218,7 @@ pub(super) fn expeditions(
                         metadata,
                         snapshot_entries,
                         unlisted,
-                        target,
+                        feed,
                     )
                 })
             })
@@ -229,12 +232,22 @@ pub(super) fn expeditions(
         return found;
     }
     for exp in &mut found {
-        if exp["attachedTo"].is_null()
-            && let Some(root) = discoverable_root(exp)
+        if exp.attached_to.is_none()
+            && let Some(root) = exp
+                .canonical_repo_root
+                .as_deref()
+                .or(exp.repo_root.as_deref())
+                .filter(|r| !crate::agents::is_internal_data_path(r))
         {
-            exp["attachedTo"] = json!(ensure_repo_entry(entries, root));
-            exp["folders"] = json!([]);
-            exp["settlement"] = Value::Null;
+            let root = exp
+                .checkout_root
+                .as_ref()
+                .and_then(|r| r.as_deref())
+                .filter(|r| !crate::agents::is_internal_data_path(r))
+                .unwrap_or(root);
+            exp.attached_to = Some(ensure_repo_entry(entries, root));
+            exp.folders = Some(vec![]);
+            exp.settlement = None;
         }
     }
     found
@@ -246,8 +259,8 @@ pub(super) fn feed_expedition_timeline(
     runs: &[Value],
     traceable_ids: &BTreeSet<String>,
     metadata: &super::metadata::SnapshotMetadata,
-    entries: &[Value],
-) -> Vec<Value> {
+    entries: &[Factory],
+) -> Vec<Expedition> {
     let mut out = Vec::new();
     for run in runs {
         let id = text(run, "runId");
@@ -260,21 +273,13 @@ pub(super) fn feed_expedition_timeline(
         }
         let mut exp = route.snapshot(run);
         metadata.project_expedition(&mut exp, run);
-        for field in [
-            "startedMs",
-            "ended",
-            "endedAt",
-            "endedMs",
-            "state",
-            "outcome",
-            "steps",
-        ] {
-            if let Some(value) = run.get(field)
-                && !value.is_null()
-            {
-                exp[field] = value.clone();
-            }
-        }
+        exp.started_ms = schema::field(&run["startedMs"]).map(Some);
+        exp.ended = schema::field(&run["ended"]);
+        exp.ended_at = schema::field(&run["endedAt"]);
+        exp.ended_ms = schema::field(&run["endedMs"]).map(Some);
+        exp.state = schema::field(&run["state"]);
+        exp.outcome = schema::field(&run["outcome"]);
+        exp.steps = schema::field(&run["steps"]);
         out.push(exp);
     }
     out
@@ -283,6 +288,7 @@ pub(super) fn feed_expedition_timeline(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn repository_slug_routes_runs_to_any_forge() {
@@ -295,7 +301,9 @@ mod tests {
         ] {
             let slug = repo::git_tools::normalize_slug(url, None).unwrap();
             let run = json!({"source": {"repository": slug}});
-            let entries = vec![json!({"factory":"display-name", "webUrl":url})];
+            let entries = vec![
+                serde_json::from_value(json!({"factory":"display-name", "webUrl":url})).unwrap(),
+            ];
             assert_eq!(
                 attached_to(&[], &run, None, "", &entries).as_deref(),
                 Some("display-name"),

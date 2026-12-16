@@ -72,36 +72,11 @@ fn validate_transcript(t: &Transcript) -> Result<(), String> {
     Ok(())
 }
 
-// Older overrides may mix style or transcript settings with retired launcher fields.
-fn remove_launcher_fields(patch: &mut toml::Value) {
-    if let Some(table) = patch.as_table_mut() {
-        for name in [
-            "process_names",
-            "process_prefixes",
-            "process_wrappers",
-            "helpers",
-            "cli",
-            "acp",
-            "working",
-        ] {
-            table.remove(name);
-        }
-        if let Some(transcript) = table
-            .get_mut("transcript")
-            .and_then(toml::Value::as_table_mut)
-        {
-            transcript.remove("open_pattern");
-            transcript.remove("desktop_process");
-        }
-    }
-}
-
 fn read(
     raw: &str,
     base: &BTreeMap<String, toml::Value>,
 ) -> Result<(Descriptor, toml::Value), String> {
-    let mut patch: toml::Value = toml::from_str(raw).map_err(|e| e.to_string())?;
-    remove_launcher_fields(&mut patch);
+    let patch: toml::Value = toml::from_str(raw).map_err(|e| e.to_string())?;
     let id = patch
         .get("id")
         .and_then(toml::Value::as_str)

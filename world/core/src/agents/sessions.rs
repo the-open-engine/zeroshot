@@ -117,18 +117,16 @@ impl Session {
             )
         }
     }
-    fn finish(self, h: &str) -> Option<Value> {
+    fn finish(self, d: &Descriptor) -> Option<Value> {
         let start = self.times.iter().min()?;
         let end = self.times.iter().max()?;
-        let (label, fallback) = if h == "claude" {
-            ("claude", "Claude session")
-        } else {
-            ("agy", "Antigravity session")
-        };
+        let fallback = format!("{} session", d.name);
+        let title_fallback = self.title.as_ref().is_none_or(|s| s.trim().is_empty());
         let mut row = json!({
-            "harness": h,
-            "label": label,
-            "title": parsing::clean_title(&json!(self.title), fallback),
+            "_titleFallback": title_fallback,
+            "harness": d.id,
+            "label": d.label,
+            "title": parsing::clean_title(&json!(self.title), &fallback),
             "cwd": self.cwd,
             "model": self.model,
             "startedMs": start,
@@ -159,19 +157,19 @@ fn claude_title(ty: &str, v: &Value) -> Option<(u8, String)> {
     Some((1, parsing::request(text)))
 }
 
-pub(super) fn claude(p: &Path) -> Option<Value> {
+pub(super) fn claude(p: &Path, d: &Descriptor) -> Option<Value> {
     let mut s = Session::default();
     files::each_line(p, |v| s.claude(v));
     if s.graph_prompt {
         return None;
     }
-    s.finish("claude")
+    s.finish(d)
 }
 
-pub(super) fn agy(p: &Path) -> Option<Value> {
+pub(super) fn agy(p: &Path, d: &Descriptor) -> Option<Value> {
     let mut s = Session::default();
     files::each_line(p, |v| s.agy(v));
-    s.finish("antigravity")
+    s.finish(d)
 }
 
 fn codex_spans(p: &Path) -> Option<Value> {
@@ -291,10 +289,10 @@ pub(super) fn codex(
                     })
                 });
             let mut row = json!({
-                "id": format!("codex:{}", cut(string(&r["id"]), 16)),
-                "harness": "codex",
-                "label": "codex",
-                "title": parsing::clean_title(first(&[&r["name"], &r["title"]]), "Codex thread"),
+                "id": format!("{}:{}", d.id, cut(string(&r["id"]), 16)),
+                "harness": d.id,
+                "label": d.label,
+                "title": parsing::clean_title(first(&[&r["name"], &r["title"]]), &format!("{} thread", d.name)),
                 "cwd": r["cwd"],
                 "model": r["model"],
                 "startedMs": start,
@@ -316,11 +314,11 @@ pub(super) fn collect(
     cache: &mut SessionCache,
     scope: (&[Value], &[FactoryBinding], bool),
 ) -> Vec<Value> {
-    match d.format {
+    let mut rows: Vec<Value> = match d.format {
         Format::Threads => codex(home, d, cutoff, cache),
         Format::Messages => message_files((home, d), scope.0, scope.1, cutoff, scope.2)
             .iter()
-            .filter_map(|p| cache.parse_session(p, d.format, claude))
+            .filter_map(|p| cache.parse_session(p, d.format, |p| claude(p, d)))
             .collect(),
         Format::Planner => {
             let titles = super::transcript::conversation_titles(home, d);
@@ -331,18 +329,27 @@ pub(super) fn collect(
             )
             .iter()
             .filter_map(|p| {
-                let mut row = cache.parse_session(p, d.format, agy)?;
+                let mut row = cache.parse_session(p, d.format, |p| agy(p, d))?;
                 // The generated title is read fresh, so the parse cache never holds a stale name.
                 if let Some(title) = p.session.as_ref().and_then(|id| titles.get(id)) {
-                    row["title"] =
-                        json!(parsing::clean_title(&json!(title), "Antigravity session"));
+                    row["_titleFallback"] = json!(false);
+                    row["title"] = json!(parsing::clean_title(
+                        &json!(title),
+                        &format!("{} session", d.name)
+                    ));
                 }
                 Some(row)
             })
             .collect()
         }
         _ => super::recent_sessions::collect(d, home, cutoff, cache),
+    };
+    for row in &mut rows {
+        if row["_titleFallback"] == true {
+            row["title"] = json!(format!("{} session", d.name));
+        }
     }
+    rows
 }
 
 #[cfg(test)]

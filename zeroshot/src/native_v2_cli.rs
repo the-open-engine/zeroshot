@@ -491,6 +491,9 @@ pub enum NativeV2CliCommand {
         no_open: bool,
         port: Option<u16>,
         factory_feeds: Vec<String>,
+
+        /// Agent feed source (repeatable): an agent-feed-v1 JSON file or executable command.
+        agent_feeds: Vec<String>,
         target: Option<String>,
     },
     Ui {

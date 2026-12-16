@@ -4,9 +4,9 @@ use super::{
 };
 use super::{
     factory, operations,
-    run_traces::{Retention, trace_runs_shared},
+    run_traces::{Retention, trace_with_feed},
 };
-use crate::world::schema::{self, Expedition};
+use crate::world::schema::{self, Expedition, Factory, Run};
 use crate::{
     feeds::FactoryBinding,
     host::{Host, default_host},
@@ -42,7 +42,7 @@ fn matches_config(
 }
 
 struct Expeditions<'a> {
-    entries: &'a [Value],
+    entries: &'a [Factory],
     configs: &'a [FactoryBinding],
     ctx: &'a RunContext<'a>,
 }
@@ -61,14 +61,19 @@ impl Expeditions<'_> {
                     self.entries
                         .iter()
                         .rev()
-                        .find(|e| e["repoRoot"] == r || e["repoRoot"] == canonical)?
-                        .get("factory")?
+                        .find(|e| {
+                            e.repo_root
+                                .as_deref()
+                                .is_some_and(|v| v == r || v == canonical)
+                        })?
+                        .factory
                         .as_str()
+                        .into()
                 })
             })
     }
     fn source_root(&self, run: &Value) -> Option<String> {
-        crate::repo::checkouts::source_root(run, self.entries)
+        crate::repo::checkouts::source_root_typed(run, self.entries)
     }
     /// The folder a run worked in and the checkout it belongs to.
     fn location<'r>(&self, run: &'r Value) -> (&'r str, Option<String>) {
@@ -94,7 +99,7 @@ impl Expeditions<'_> {
         let target = self.target(title, cwd, root.as_deref()).unwrap_or_default();
         format!("{target}:{}", root.unwrap_or_default())
     }
-    fn item(&self, run: &Value, tr: &Value) -> Option<Value> {
+    fn item(&self, run: &Value, tr: &Value) -> Option<Expedition> {
         let cwd = first(&[&run["workspace"]["localDirectory"], &run["cwd"]]);
         let safe_cwd = cwd
             .as_str()
@@ -109,8 +114,8 @@ impl Expeditions<'_> {
         {
             return None;
         }
-        Some(crate::repo::checkouts::with_identity(
-            schema::value(Expedition {
+        Some(crate::repo::checkouts::expedition_identity(
+            Expedition {
                 run: string(&run["runId"]).into(),
                 title: factory::run_title(run),
                 started: schema::field(&tr["started"]),
@@ -129,7 +134,7 @@ impl Expeditions<'_> {
                 attached_to: target.map(str::to_owned),
                 steps: schema::field(&tr["steps"]),
                 ..Default::default()
-            }),
+            },
             safe_cwd,
         ))
     }
@@ -166,14 +171,13 @@ impl Scope<'_> {
 }
 
 /// Names of the recurring jobs the entries report, longest first so the most specific name wins.
-fn workflow_names(entries: &[Value]) -> Vec<String> {
+fn workflow_names(entries: &[Factory]) -> Vec<String> {
     let mut names: Vec<String> = entries
         .iter()
-        .filter_map(|e| e.pointer("/operations/workflows")?.as_array())
-        .flatten()
-        .filter_map(|g| g["name"].as_str())
+        .flat_map(|e| e.operations.iter().flatten())
+        .flat_map(|o| &o.workflows)
+        .map(|w| w.name.clone())
         .filter(|s| !s.is_empty())
-        .map(str::to_owned)
         .collect();
     names.sort_by_key(|n| std::cmp::Reverse(n.chars().count()));
     names
@@ -187,11 +191,12 @@ pub(crate) struct RunHistory {
 }
 
 fn prepare(
-    entries: &[Value],
+    entries: &[Factory],
     configs: &[FactoryBinding],
     runs: &[Value],
     ctx: &RunContext<'_>,
     include_unlisted: bool,
+    feed: &dyn crate::feeds::RunFeed,
 ) -> RunHistory {
     if runs.is_empty() {
         return RunHistory::default();
@@ -212,7 +217,7 @@ fn prepare(
         runs
     } else {
         let scope = Scope {
-            claimed: crate::feeds::claimed_operation_ids(entries),
+            claimed: crate::world::entries::claimed_run_ids(entries),
             prefixes: &prefixes,
             workflows: &workflows,
             exp: &exp,
@@ -227,7 +232,7 @@ fn prepare(
         prefixes: &prefixes,
         place: &|run| exp.place(run, &workflows),
     };
-    let traces = trace_runs_shared(active_runs, &keep, ctx.cache_dir, ctx.host);
+    let traces = trace_with_feed(active_runs, &keep, ctx.cache_dir, ctx.host, feed);
     RunHistory {
         runs: active_runs.to_vec(),
         traces,
@@ -235,11 +240,11 @@ fn prepare(
     }
 }
 
-fn merge_run_timeline(mut existing: Vec<Value>, local_rows: Vec<Value>) -> Vec<Value> {
+fn merge_run_timeline(mut existing: Vec<Run>, local_rows: Vec<Run>) -> Vec<Run> {
     for row in local_rows {
-        let id = string(&row["id"]);
+        let id = &row.id;
         if !id.is_empty()
-            && let Some(slot) = existing.iter_mut().find(|cur| string(&cur["id"]) == id)
+            && let Some(slot) = existing.iter_mut().find(|cur| &cur.id == id)
         {
             *slot = row;
         } else {
@@ -250,7 +255,7 @@ fn merge_run_timeline(mut existing: Vec<Value>, local_rows: Vec<Value>) -> Vec<V
 }
 
 fn attach_factory_timelines(
-    entries: &mut [Value],
+    entries: &mut [Factory],
     configs: &[FactoryBinding],
     active_runs: &[Value],
     traces: &serde_json::Map<String, Value>,
@@ -258,10 +263,10 @@ fn attach_factory_timelines(
     claimed: &mut BTreeSet<String>,
 ) {
     for entry in entries {
-        let Some(cfg) = configs.iter().find(|c| entry["factory"] == c.name) else {
+        let Some(cfg) = configs.iter().find(|c| entry.factory == c.name) else {
             continue;
         };
-        let existing = entry["runTimeline"].as_array().cloned().unwrap_or_default();
+        let existing = entry.run_timeline.clone().unwrap_or_default();
         let merged = if cfg.title_prefix.is_empty() {
             existing
         } else {
@@ -271,36 +276,41 @@ fn attach_factory_timelines(
         claimed.extend(
             merged
                 .iter()
-                .map(|r| string(&r["id"]))
+                .map(|r| r.id.as_str())
                 .filter(|id| !id.is_empty())
                 .map(str::to_owned),
         );
-        entry["runTimeline"] = Value::Array(merged);
+        entry.run_timeline = Some(merged);
     }
 }
 
 impl RunHistory {
     pub(crate) fn load(
-        entries: &[Value],
+        entries: &[Factory],
         configs: &[FactoryBinding],
         runs: &[Value],
         unlisted: bool,
-        target: &crate::feeds::RunTarget,
+        feed: &dyn crate::feeds::RunFeed,
     ) -> Self {
         prepare(
             entries,
             configs,
             runs,
             &RunContext {
-                host: &target.on(default_host()),
-                cache_dir: &target.cache_dir(cache_dir()),
+                host: default_host(),
+                cache_dir: &feed.cache_dir(cache_dir()),
                 repo_root: &repo_root,
             },
             unlisted,
+            feed,
         )
     }
 
-    pub(crate) fn apply(&self, entries: &mut [Value], configs: &[FactoryBinding]) -> Vec<Value> {
+    pub(crate) fn apply(
+        &self,
+        entries: &mut [Factory],
+        configs: &[FactoryBinding],
+    ) -> Vec<Expedition> {
         self.attach(
             entries,
             configs,
@@ -314,10 +324,10 @@ impl RunHistory {
 
     fn attach(
         &self,
-        entries: &mut [Value],
+        entries: &mut [Factory],
         configs: &[FactoryBinding],
         ctx: &RunContext<'_>,
-    ) -> Vec<Value> {
+    ) -> Vec<Expedition> {
         let active_runs = &self.runs;
         let traces = &self.traces;
         let mut claimed = operations::backfill(entries, active_runs, traces);
@@ -339,7 +349,12 @@ impl RunHistory {
             .filter(|r| !claimed.contains(string(&r["runId"])))
             .filter_map(|r| exp.item(r, traces.get(string(&r["runId"]))?))
             .collect();
-        out.sort_by_cached_key(|r| parse_ms(&r["started"]).unwrap_or_default());
+        out.sort_by_cached_key(|r| {
+            r.started
+                .as_ref()
+                .and_then(|s| parse_ms(&Value::String(s.clone())))
+                .unwrap_or_default()
+        });
         out
     }
 }
@@ -351,7 +366,20 @@ pub fn attach_with_scope(
     ctx: RunContext<'_>,
     include_unlisted: bool,
 ) -> Vec<Value> {
-    prepare(entries, configs, runs, &ctx, include_unlisted).attach(entries, configs, &ctx)
+    let mut typed: Vec<Factory> = entries.iter().filter_map(schema::field).collect();
+    let out = prepare(
+        &typed,
+        configs,
+        runs,
+        &ctx,
+        include_unlisted,
+        &crate::feeds::HostRunFeed(ctx.host),
+    )
+    .attach(&mut typed, configs, &ctx);
+    for (slot, row) in entries.iter_mut().zip(typed) {
+        *slot = schema::value(row);
+    }
+    out.into_iter().map(schema::value).collect()
 }
 
 pub fn attach_with(
@@ -393,6 +421,26 @@ pub fn attach_run_timelines(
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn records(rows: Vec<Value>) -> Vec<Factory> {
+        rows.into_iter()
+            .map(|r| serde_json::from_value(r).unwrap())
+            .collect()
+    }
+    fn merge_run_timeline(existing: Vec<Value>, local_rows: Vec<Value>) -> Vec<Value> {
+        super::merge_run_timeline(
+            existing
+                .into_iter()
+                .map(|r| serde_json::from_value(r).unwrap())
+                .collect(),
+            local_rows
+                .into_iter()
+                .map(|r| serde_json::from_value(r).unwrap())
+                .collect(),
+        )
+        .into_iter()
+        .map(schema::value)
+        .collect()
+    }
 
     #[test]
     fn retained_run_history_reapplies_hydrated_factory_metadata() {
@@ -411,13 +459,20 @@ mod tests {
             )]),
             now: 3000,
         };
-        let mut entries =
-            vec![json!({"factory":"demo","lanes":[],"ledgerTimeline":[],"folders":[]})];
+        let mut entries = records(vec![
+            json!({"factory":"demo","lanes":[],"ledgerTimeline":[],"folders":[]}),
+        ]);
         history.apply(&mut entries, std::slice::from_ref(&cfg));
-        assert_eq!(entries[0]["runTimeline"][0]["category"], Value::Null);
-        entries[0]["ledgerTimeline"] = json!([{"runId":"one","title":"Delivered task", "category":"repair", "folders":["z_active"]}]);
+        assert_eq!(
+            schema::value(&entries[0])["runTimeline"][0]["category"],
+            Value::Null
+        );
+        entries[0].ledger_timeline = schema::field(
+            &json!([{"runId":"one","title":"Delivered task", "category":"repair", "folders":["z_active"]}]),
+        );
         history.apply(&mut entries, &[cfg]);
-        let run = &entries[0]["runTimeline"][0];
+        let value = schema::value(&entries[0]);
+        let run = &value["runTimeline"][0];
         assert_eq!(run["jobTitle"], "Delivered task");
         assert_eq!(run["category"], "repair");
         assert_eq!(run["folders"], json!(["z_active"]));
@@ -443,10 +498,10 @@ mod tests {
 
     #[test]
     fn a_run_started_from_a_repository_lands_on_that_repositorys_checkout() {
-        let entries = vec![
+        let entries = records(vec![
             json!({"factory":"other","repoRoot":"/repos/other","repoId":"github.com/acme/other-app"}),
             json!({"factory":"app","repoRoot":"/repos/app","repoId":"github.com/Acme/App"}),
-        ];
+        ]);
         let ctx = RunContext {
             host: default_host(),
             cache_dir: Path::new("."),
@@ -472,7 +527,7 @@ mod tests {
                 &json!({"started":"2026-01-01T00:00:00Z","ended":"2026-01-01T00:10:00Z","steps":[]}),
             )
             .unwrap();
-        assert_eq!(item["attachedTo"], "app");
-        assert_eq!(item["repoRoot"], "/repos/app");
+        assert_eq!(schema::value(&item)["attachedTo"], "app");
+        assert_eq!(schema::value(&item)["repoRoot"], "/repos/app");
     }
 }
