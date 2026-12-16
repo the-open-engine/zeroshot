@@ -6,7 +6,7 @@ import { paintAoeTerrain, sampleAoeTerrainRgb, terrainMaterialKey } from '../src
 import { sampleCanyonRgb } from '../src/skins/orbital-terrain';
 import { fbm2, fbm3, fbm3Grad, qnoise, type NoiseGrad } from '../src/terrain-noise';
 import { buildTileRasterGeom, sampleCoarseField } from '../src/terrain-surface';
-import { createTerrainCache, drawTerrainTiles, tileLevel } from '../src/terrain-tiles';
+import { createTerrainCache, drawTerrainTiles, INTERACTIVE_TILE_BUDGET, tileLevel } from '../src/terrain-tiles';
 import { boundsInView, cameraViewRect, pointInView, TREE_PAD } from '../src/view-cull';
 import { buildWorldCoast, landElevation, landElevationSlice, sliceCoastForBounds } from '../src/world-coast';
 import { makeStubCtx, world } from './skin-fixture';
@@ -60,6 +60,56 @@ test('panning, reversing zoom and revisiting a date reuse unchanged visible tile
   draw(0, 1, 'coast A');
   assert.equal(paints, afterZoom);
   assert.equal(tileLevel(1.01), tileLevel(1.17), 'nearby zooms share a density');
+});
+
+test('interactive zoom reprojects settled tiles with zero CPU paints and settles cleanly once motion stops', () => {
+  const cache = createTerrainCache(stubCanvas), ctx = makeStubCtx();
+  let paints = 0;
+  let draws = 0;
+  ctx.drawImage = () => { draws++; };
+  const paint = () => { paints++; };
+  const base = { x: 0, y: 0, w: 512, h: 512, dpr: 2, scale: 0.5 };
+  assert.equal(drawTerrainTiles(ctx, base, cache, paint, { interactive: false }), true);
+  const settledPaints = paints;
+  assert.ok(settledPaints > 0);
+
+  // Zooming in across multiple tile buckets during active input paints zero new CPU tiles.
+  draws = 0;
+  for (const scale of [0.65, 0.9, 1.35, 1.9]) {
+    assert.equal(drawTerrainTiles(ctx, { ...base, scale }, cache, paint, { interactive: true }), false);
+  }
+  assert.equal(paints, settledPaints, 'interactive zoom-in must reproject settled tiles instead of rasterizing');
+  assert.ok(draws > 0, 'reprojected frames must still composite cached tiles');
+
+  // Once input settles, native-density tiles paint and report settled = true.
+  assert.equal(drawTerrainTiles(ctx, { ...base, scale: 1.9 }, cache, paint, { interactive: false }), true);
+  assert.ok(paints > settledPaints, 'settle pass paints fresh native-DPR tiles');
+
+  // Fast pan into uncached ground clears stale frame pixels and caps synchronous CPU paints per frame.
+  let cleared = 0;
+  ctx.clearRect = () => { cleared++; };
+  const beforePan = paints;
+  assert.equal(
+    drawTerrainTiles(ctx, { ...base, scale: 1.9, x: -4096 }, cache, paint, { interactive: true }),
+    false,
+  );
+  assert.equal(cleared, 1, 'interactive frame must clear stale pixels before budget-limited tiles');
+  assert.equal(paints - beforePan, INTERACTIVE_TILE_BUDGET, 'interactive pan caps fresh paints per frame');
+
+  // Extreme 100x interactive zoom-out walks only cached tiles instead of scanning the old-level grid.
+  draws = 0;
+  let materialCalls = 0;
+  const beforeExtreme = paints;
+  assert.equal(
+    drawTerrainTiles(ctx, { ...base, scale: 0.02 }, cache, paint, {
+      interactive: true,
+      material: () => { materialCalls++; return ''; },
+    }),
+    false,
+  );
+  assert.ok(paints - beforeExtreme <= INTERACTIVE_TILE_BUDGET);
+  assert.ok(draws > paints - beforeExtreme, 'cached settledLevel tiles underlay extreme zoom-out');
+  assert.ok(materialCalls <= cache.tiles.size + 16, `underlay must stay O(cache), got ${materialCalls} material calls`);
 });
 
 test('coast geometry survives a camera zoom while the shader samples it at the new display density', () => {

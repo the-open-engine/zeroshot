@@ -32,12 +32,9 @@ function tiledGround(choice: GroundChoice, shared: GlRenderer | null): Ground {
   return {
     choice,
     tileShader: shader,
-    drawTerrain: (env, cache, coast) => {
-      drawTerrainTiles(env.ctx, env.cam, cache,
-        (ctx, cam, w, h) => paintAoeTerrain(ctx, cam, w, h, { coast, shader }),
-        { material: tile => terrainMaterialKey(tile, coast) });
-      return true;
-    },
+    drawTerrain: (env, cache, coast, interactive) => drawTerrainTiles(env.ctx, env.cam, cache,
+      (ctx, cam, w, h) => paintAoeTerrain(ctx, cam, w, h, { coast, shader }),
+      { material: tile => terrainMaterialKey(tile, coast), interactive }),
     drawTowns: (env, world, clearings) => {
       for (const comp of world.compounds) drawAoeClearing(env.ctx, comp, clearings, env.cam, shader);
       return true;

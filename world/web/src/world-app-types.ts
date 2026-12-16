@@ -112,6 +112,7 @@ export interface RenderEnv {
 export interface TerrainCache {
   tiles: Map<string, HTMLCanvasElement>;
   createCanvas: () => HTMLCanvasElement;
+  settledLevel?: number;
 }
 
 export interface TerrainPass {
