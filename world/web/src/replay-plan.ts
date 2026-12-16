@@ -1,7 +1,7 @@
 /** Shared survey and camera plan for interactive replay and frame exports. */
 import { type TownId } from './repository-bindings.js';
-import { activityByFolder, directorActivityByRepository, rangeTotals, scopedFactories, totalActivity } from './activity-model.js';
-import { structuralPace } from './structural-pace.js';
+import { activityByFolder, directorActivityByRepository, rangeTotals, totalActivity } from './activity-model.js';
+import { samplePace } from './sample-pace.js';
 import { reveal } from './reveal.js';
 import type { Bounds } from './camera.js';
 import type { ShotPlan } from './cameraman.js';
@@ -283,8 +283,8 @@ export function planClip(
   const close = range[1] - range[0] <= CLOSE_RANGE_MS;
   const base = buildPaceCurve(curves, close, options);
   const adjust = !interactive && options?.reveal && !options.customShots && options.pace !== 'linear'
-    && options.quietShare !== 1 && state.villageLayout !== 'dependencies';
-  const pace = adjust ? structuralPace(base, scopedFactories(state).scoped, range, moveFrames / fps) : base;
+    && options.quietShare == null && state.villageLayout !== 'dependencies';
+  const pace = adjust ? samplePace(base, span.scoped, range) : base;
   const frac = clipFrac(state, frames, interactive, pace, moveFrames);
   const card = closingCard(state, span, range, interactive);
   const floaters = buildFloaters(state, range, frac, { frames, fps, enabled: !interactive && options?.enableFloaters !== false });

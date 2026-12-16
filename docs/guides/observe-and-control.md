@@ -85,10 +85,16 @@ zeroshot world render --skin world --size 1080p --duration 30 --fps 30 -o landsc
 
 The default is a 15-second square Blueprint video at 1080 × 1080 and 30 fps. The map fills
 the frame, with repository labels and the month and year in the lower right. The camera makes
-room as the map expands and holds its position while the buildings fit. Playback slows around
-large changes to the visible folders and still ends with a two-second hold. Use `--title TEXT`
-to add a title in the upper left or `--watermark TEXT` to add a credit in the lower left
-during the final hold. Choose a new output name each time.
+room as the map expands and holds its position while the buildings fit. Playback spreads time
+across sampled Git trees, giving busier periods a little more time. The final map holds for
+two seconds. Use `--title TEXT` to add a title in the upper left or `--watermark TEXT` to add
+a credit in the lower left during the final hold. Choose a new output name each time.
+
+A single-repo video shows version tags beside the date. World follows the first parent of the
+replayed branch and recognizes tags such as `v1.2.3`, `1.2.3` and `v2.0.0-alpha.1`. The date
+tracks the tagged commit. Package publication dates can differ. A brief highlight marks each
+change. If versions change too quickly to read, only the last one appears during the final hold.
+Missing tags and multi-repo videos leave the date on its own.
 
 Only the selected local checkouts contribute. The export skips workspace discovery, factory
 feeds, zeroshot runs and external agent sessions. Repository and folder names can appear

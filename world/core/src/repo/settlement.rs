@@ -7,6 +7,8 @@ mod progressive;
 mod release;
 pub use progressive::local_settlement;
 mod timeline;
+mod versions;
+pub use versions::{replay_versions, ReplayVersion};
 use serde_json::{Value, json};
 use std::sync::LazyLock;
 pub use timeline::commit_days;
