@@ -190,17 +190,23 @@ impl ProtocolReader<'_> {
                     ProviderJsonLine::Record(bytes)
                         if bytes.iter().all(u8::is_ascii_whitespace) =>
                     {
-                        Ok(())
+                        Ok(false)
                     }
                     ProviderJsonLine::Record(bytes) => match parse_provider_json(&bytes) {
                         Ok(message) => self.receive(message).await,
-                        Err(_) if self.protocol.decoder.is_settled() => Ok(()),
+                        Err(_) if self.protocol.decoder.is_settled() => Ok(false),
                         Err(_) => Err("Codex app-server emitted malformed JSON".to_owned()),
                     },
                 };
-                if let Err(detail) = result {
-                    error = Some(detail);
-                    break 'read;
+                match result {
+                    Ok(true) if !terminal && !interrupted => {
+                        deadline = Instant::now() + REQUEST_TIMEOUT;
+                    }
+                    Ok(_) => {}
+                    Err(detail) => {
+                        error = Some(detail);
+                        break 'read;
+                    }
                 }
                 if !terminal && self.protocol.decoder.is_settled() {
                     terminal = true;
@@ -220,8 +226,13 @@ impl ProtocolReader<'_> {
         finish_collection(self.protocol.decoder, self.delivery_error)
     }
 
-    async fn receive(&mut self, message: Value) -> Result<(), String> {
-        for request in self.protocol.accept(&message)? {
+    async fn receive(&mut self, message: Value) -> Result<bool, String> {
+        let requests = self.protocol.accept(&message)?;
+        // Notifications and replies to server requests do not renew a pending request's budget.
+        let sent_request = requests
+            .iter()
+            .any(|request| request.get("method").is_some() && request.get("id").is_some());
+        for request in requests {
             self.sender
                 .try_send(request)
                 .map_err(|_| "Codex protocol writer queue is full or closed".to_owned())?;
@@ -241,7 +252,7 @@ impl ProtocolReader<'_> {
             .usage_delta(self.protocol.decoder.token_usage(), self.context.resumed)
             .await;
         self.context.control.observe_token_usage(usage);
-        Ok(())
+        Ok(sent_request)
     }
 }
 

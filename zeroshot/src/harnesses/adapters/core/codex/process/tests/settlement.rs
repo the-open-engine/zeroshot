@@ -38,9 +38,16 @@ fn codex_process_fixture() {
     for line in std::io::stdin().lock().lines() {
         let request: serde_json::Value = serde_json::from_str(&line.assert_value()).assert_value();
         let id = request["id"].clone();
+        if mode == "delayed-startup" && request.get("id").is_some() {
+            fs::write(root.join(format!("request-{id}")), b"ready").assert_value();
+            while !root.join(format!("release-{id}")).exists() {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
         match request["method"].as_str().unwrap_or_default() {
             "initialize" => println!("{}", serde_json::json!({"id":id,"result":{}})),
-            "thread/start" => {
+            "account/login/start" => println!("{}", serde_json::json!({"id":id,"result":{}})),
+            "thread/start" | "thread/resume" => {
                 println!(
                     "{}",
                     serde_json::json!({"id":id,"result":{"thread":{"id":"settled-thread"}}})
@@ -86,11 +93,11 @@ fn codex_process_fixture() {
         println!("{event}");
     }
     std::io::stdout().flush().assert_value();
-    if mode != "clean" {
+    if !matches!(mode.as_str(), "clean" | "delayed-startup") {
         eprintln!("teardown detail {SECRET}");
     }
     match mode.as_str() {
-        "clean" => std::process::exit(0),
+        "clean" | "delayed-startup" => std::process::exit(0),
         "exit" => std::process::exit(1),
         "signal" => {
             #[cfg(unix)]
@@ -131,6 +138,107 @@ fn codex_process_fixture() {
     loop {
         std::thread::sleep(Duration::from_secs(1));
     }
+}
+
+#[tokio::test]
+async fn each_startup_request_gets_its_own_response_timeout() {
+    for resume in [None, Some("settled-thread")] {
+        let directory = TestDirectory::new("codex-delayed-startup");
+        let (_cancel, control, _durable) = test_support::control_with_capacity(16);
+        let process = open_fixture(&directory, &control, "delayed-startup").await;
+        let task = start_delayed_turn(process, control, resume);
+        // Each individual reply arrives within 30 seconds, but the complete startup takes 80.
+        for id in [0, 4, 1, 2] {
+            wait_for_request(&directory, id, &task).await;
+            tokio::time::pause();
+            tokio::time::advance(Duration::from_secs(20)).await;
+            tokio::time::resume();
+            assert!(
+                !task.is_finished(),
+                "request {id} expired before its response window"
+            );
+            fs::write(directory.child(&format!("release-{id}")), b"reply").assert_value();
+        }
+        let (output, cleanup) = task.await.assert_value();
+        let output = output.assert_value();
+        assert_eq!(output.final_message().assert_value(), "done");
+        assert!(
+            output.failure_message().is_none(),
+            "{:?}",
+            output.failure_message()
+        );
+        assert!(cleanup.cleanup.proves_tree_empty());
+    }
+}
+
+#[tokio::test]
+async fn an_unanswered_startup_request_still_times_out_and_cleans_up() {
+    let directory = TestDirectory::new("codex-stalled-startup");
+    let (_cancel, control, _durable) = test_support::control_with_capacity(16);
+    let process = open_fixture(&directory, &control, "delayed-startup").await;
+    let task = start_delayed_turn(process, control, None);
+    wait_for_request(&directory, 0, &task).await;
+    fs::write(directory.child("release-0"), b"reply").assert_value();
+    wait_for_request(&directory, 4, &task).await;
+    tokio::time::pause();
+    tokio::time::advance(REQUEST_TIMEOUT + Duration::from_secs(1)).await;
+    tokio::time::resume();
+    let (output, cleanup) = task.await.assert_value();
+    assert!(
+        output
+            .assert_value()
+            .failure_message()
+            .assert_value()
+            .contains("request timed out")
+    );
+    assert!(cleanup.cleanup.proves_tree_empty());
+}
+
+type DelayedTurn =
+    tokio::task::JoinHandle<(Result<CodexOutput, NodeRunnerError>, ProcessSessionOutput)>;
+
+fn start_delayed_turn(
+    mut process: CodexProcess,
+    control: DriverControl,
+    resume: Option<&'static str>,
+) -> DelayedTurn {
+    // Exercise the native login step without giving libtest Codex-only CLI arguments.
+    process.api_key = Some("private-startup-key".to_owned());
+    tokio::spawn(async move {
+        let session = CodexSession::new();
+        let invocation = test_support::null_worker_invocation(
+            test_support::request("startup", "worker", (1, 1)),
+            Arc::new(CodexSession::new()),
+        );
+        let output = exchange_turn(
+            &mut process,
+            "prompt",
+            &ProcessTurnContext {
+                control: &control,
+                session: &session,
+                resumed: resume.is_some(),
+                resume,
+                invocation: &invocation,
+            },
+            &[],
+        )
+        .await;
+        (output, process.wait().await.assert_value())
+    })
+}
+
+async fn wait_for_request(directory: &TestDirectory, id: u8, task: &DelayedTurn) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !directory.child(&format!("request-{id}")).exists() {
+            assert!(
+                !task.is_finished(),
+                "turn ended before startup request {id}"
+            );
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .assert_value_with("fixture did not receive the startup request");
 }
 
 async fn open_fixture(
