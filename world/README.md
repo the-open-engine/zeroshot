@@ -6,6 +6,13 @@ Export to save a clip. Run `zeroshot world render` to save a 15-second MP4 direc
 history using Chrome or Chromium. See the [replay guide](../docs/guides/observe-and-control.md#replay-a-repository-on-the-map-beta)
 for scope and privacy options.
 
+For an account's public repositories, pass `@org` for GitHub or an account URL such as
+`https://github.com/org`, `https://gitlab.com/group`, or `https://codeberg.org/org`.
+Organizations, GitLab groups, and user accounts are supported. Discovery ranks public repositories
+by stars, excludes forks and archives, and scans at most 1,000 repositories per API source.
+Use `--max-repos` to choose how many to render (default 8, maximum 24). Full Git repository URLs,
+including SSH URLs and self-hosted servers, can also be cloned directly.
+
 ## Build from a checkout
 
 Use Node.js 24 and the Rust toolchain pinned in the repository. Run these commands at the
