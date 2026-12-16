@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -122,6 +122,42 @@ async function launch(cwd, args, expected, sessions = 0, extraEnv = {}) {
   }
 }
 
+function verifyRender(first, second, feedPath) {
+  const cwd = join(first, 'src');
+  const render = (args, options = {}) =>
+    spawnSync(binary, ['world', 'render', ...args], {
+      cwd,
+      env: { ...env, ZEROSHOT_WORLD_FACTORY_FEED: feedPath },
+      encoding: 'utf8',
+      timeout: 60_000,
+      ...options,
+    });
+  const invalid = render(['--chrome', join(root, 'missing')]);
+  assert.equal(invalid.status, 1);
+  assert.match(invalid.stderr, /Chrome binary not found/);
+  for (const args of [['--all'], ['--target', 'remote'], ['--include-agents'], ['--skin', 'script.js'], ['-o', 'file.txt']]) {
+    assert.equal(render(args).status, 1, args.join(' '));
+  }
+  // A workspace root must never trigger discovery, even when the environment supplies a feed.
+  assert.match(render([], { cwd: workspace }).stderr, /No Git repository/);
+  // A file with the built-in theme's name must not be treated as custom JavaScript.
+  writeFileSync(join(cwd, 'blueprint'), 'throw new Error("untrusted local file")');
+  const settings = ['--size', '640x640', '--fps', '6', '--duration', '2'];
+  const output = join(cwd, 'replay.mp4');
+  const result = render(settings);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), 'replay.mp4');
+  const movie = readFileSync(output);
+  assert.equal(movie.toString('ascii', 4, 8), 'ftyp');
+  assert.ok(movie.includes('avc1') && movie.includes('mdat'), 'Expected H.264 video');
+  assert.match(render([]).stderr, /already exists/);
+  assert.deepEqual(readFileSync(output), movie);
+  const multi = render([first, second, ...settings, '-o', 'both.mp4']);
+  assert.equal(multi.status, 0, multi.stderr);
+  assert.ok(readFileSync(join(cwd, 'both.mp4')).includes('avc1'));
+  console.log('Rendered single and multi-repository MP4s');
+}
+
 async function verify() {
   const first = checkout('alpha');
   if (process.argv[3] === '--smoke') {
@@ -166,6 +202,7 @@ async function verify() {
   );
   await launch(workspace, ['--factory-feed', feedPath], ['hosted-demo']);
   await launch(workspace, [], ['hosted-demo'], 0, { ZEROSHOT_WORLD_FACTORY_FEED: feedPath });
+  verifyRender(first, second, feedPath);
   await launch(first, ['--include-agents'], ['alpha'], 1);
   await launch(first, [], ['alpha']);
   for (const args of [[], ['--all', first], ['missing']]) {

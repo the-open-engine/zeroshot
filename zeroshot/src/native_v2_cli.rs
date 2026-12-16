@@ -89,7 +89,7 @@ pub use execution::{
     RunFailure, execute_native_v2_cli, try_execute_native_v2_preflight,
     try_execute_native_v2_static, try_execute_native_v2_static_with_terminal,
 };
-pub use parser::{Cli, parse_native_v2_args};
+pub use parser::{Cli, WorldRenderArgs, parse_native_v2_args};
 
 mod acp;
 pub use acp::{AcpServeError, serve_local_acp};
@@ -481,6 +481,7 @@ pub enum NativeV2CliCommand {
         json: bool,
     },
     Delegation(DelegationCommand),
+    WorldRender(WorldRenderArgs),
     World {
         /// None with `all == true` means explicit broad discovery; None with `all == false`
         /// means hosted/feed-only mode (e.g. `zeroshot world --target platform`).

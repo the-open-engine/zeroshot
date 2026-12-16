@@ -1,6 +1,7 @@
 /** Shared survey and camera plan for interactive replay and frame exports. */
 import { type TownId } from './repository-bindings.js';
 import { activityByFolder, directorActivityByRepository, rangeTotals, totalActivity } from './activity-model.js';
+import { reveal } from './reveal.js';
 import type { Bounds } from './camera.js';
 import type { ShotPlan } from './cameraman.js';
 import { planFloaters } from './clip-feedback.js';
@@ -26,6 +27,8 @@ export interface ClipPlanOptions {
   endHoldS?: number;
   exposureS?: number;
   enableFloaters?: boolean;
+  reveal?: boolean;
+  credit?: boolean;
   customShots?: ShotPlan & { count: number };
 }
 
@@ -222,6 +225,7 @@ function planAutoShots(
   curves: Map<TownId, Float64Array>,
   viewport: { w: number; h: number },
   interactive: boolean,
+  options?: ClipPlanOptions,
 ) {
   const exposure = stage.state.tlExposureMs;
   const look = interactive ? sketchedLook(stage.state, survey, curves) : rebuiltLook(stage, survey);
@@ -229,6 +233,10 @@ function planAutoShots(
   stage.state.tlExposureMs = exposure;
   const stages = stagesOf(seen);
   if (!stages) return undefined;
+  if (options?.reveal && !stage.reducedMotion?.()) {
+    const moving = movingFrames(survey.frames, survey.fps, options.endHoldS);
+    return reveal(stages, viewport, moving / (survey.frames - 1), Boolean(options.credit));
+  }
   const subjects = wantedSubjects(stages, windows, curves, interactive ? 0 : OPEN_S * SHOTS_PER_S, survey.close);
   const { path, cuts, named } = directCamera(stages, subjects, viewport, stage.reducedMotion?.(), survey.close);
   return {
@@ -265,6 +273,6 @@ export function planClip(
   const floaters = buildFloaters(state, range, frac, { frames, fps, enabled: !interactive && options?.enableFloaters !== false });
   if (options?.customShots) return { frac, card, floaters, shots: options.customShots };
   if (!state.followAction) return { frac, card, floaters };
-  const shots = planAutoShots(stage, { frames, fps, exposureS, frac, msAt: at, close, range }, curves, viewport, interactive);
+  const shots = planAutoShots(stage, { frames, fps, exposureS, frac, msAt: at, close, range }, curves, viewport, interactive, options);
   return { frac, card, floaters, shots };
 }

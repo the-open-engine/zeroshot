@@ -34,6 +34,7 @@ export function resolveRenderHud(raw?: Partial<RenderHudConfig>): ResolvedRender
     openingCard: raw.openingCard ?? DEFAULT_RENDER_HUD.openingCard,
     closingCard: raw.closingCard ?? DEFAULT_RENDER_HUD.closingCard,
     watermark: raw.watermark ?? DEFAULT_RENDER_HUD.watermark,
+    summary: raw.summary,
     title: raw.title,
     subtitle: raw.subtitle,
     endTitle: raw.endTitle,
@@ -72,7 +73,7 @@ export function normalizeRenderJob(raw: Partial<RenderJobConfig>): RenderJobConf
   const fps = Math.round(clampRange(raw.fps, 1, 120, EXPORT_FPS));
   const durationS = clampRange(raw.durationS, 0.25, 600, 30);
   const camera = normalizeCameraMode(raw);
-  const followAction = raw.followAction ?? camera === 'auto';
+  const followAction = raw.followAction ?? (camera === 'auto' || camera === 'reveal');
   const hud = resolveRenderHud(raw.hud);
   return {
     ...raw,

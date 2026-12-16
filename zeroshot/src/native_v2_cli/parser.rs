@@ -158,6 +158,54 @@ enum CliCommand {
 }
 
 #[derive(Debug, Subcommand)]
+enum WorldAction {
+    /// Save a local Git history replay as an MP4 using headless Chrome or Chromium.
+    ///
+    /// Only the selected checkouts contribute to the video. No agent sessions, local runs
+    /// or factory feeds are included. Review visible repository and folder names before sharing.
+    Render(WorldRenderArgs),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Args)]
+pub struct WorldRenderArgs {
+    /// Local Git checkouts. Defaults to the current repository.
+    #[arg(value_name = "PATH", default_value = ".")]
+    pub paths: Vec<PathBuf>,
+
+    /// New MP4 file. Existing files are never overwritten.
+    #[arg(short, long, value_name = "FILE", default_value = "replay.mp4")]
+    pub out: PathBuf,
+
+    /// Video dimensions (square, vertical, 720p, 1080p, 4k or WxH).
+    #[arg(long, default_value = "square")]
+    pub size: String,
+
+    /// Built-in map theme.
+    #[arg(long, default_value = "blueprint", value_parser = ["blueprint", "world", "orbital"])]
+    pub skin: String,
+
+    /// Duration in seconds.
+    #[arg(long, default_value_t = 15, value_parser = clap::value_parser!(u32).range(1..=600))]
+    pub duration: u32,
+
+    /// Frames per second.
+    #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(u32).range(1..=120))]
+    pub fps: u32,
+
+    /// Display this title above the map.
+    #[arg(long, value_name = "TEXT")]
+    pub title: Option<String>,
+
+    /// Optional credit on the closing card.
+    #[arg(long, value_name = "TEXT")]
+    pub watermark: Option<String>,
+
+    /// Chrome or Chromium executable. Otherwise use CHROME_BIN or a system installation.
+    #[arg(long, value_name = "PATH")]
+    pub chrome: Option<PathBuf>,
+}
+
+#[derive(Debug, Subcommand)]
 enum InterfaceCommand {
     /// Serve one local Zeroshot profile as an experimental ACP agent over stdio.
     ///
@@ -171,7 +219,12 @@ enum InterfaceCommand {
     ///
     /// Opens a browser in a local terminal. Press Space to play or drag the timeline to scrub.
     /// Reads Git history and local zeroshot runs. Press Ctrl+C to stop the player.
+    /// Use ./render for a checkout named render.
+    #[command(args_conflicts_with_subcommands = true)]
     World {
+        #[command(subcommand)]
+        action: Option<WorldAction>,
+
         /// Git checkout to replay. Defaults to the current repository.
         #[arg(value_name = "PATH", conflicts_with = "all")]
         path: Option<PathBuf>,

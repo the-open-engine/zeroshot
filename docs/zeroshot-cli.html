@@ -40,6 +40,8 @@ section { margin-block: 2.5rem; }
 <li><a href="#zeroshot-memory-help"><code>zeroshot memory help</code></a></li>
 <li><a href="#zeroshot-acp"><code>zeroshot acp</code></a></li>
 <li><a href="#zeroshot-world"><code>zeroshot world</code></a></li>
+<li><a href="#zeroshot-world-render"><code>zeroshot world render</code></a></li>
+<li><a href="#zeroshot-world-help"><code>zeroshot world help</code></a></li>
 <li><a href="#zeroshot-ui"><code>zeroshot ui</code></a></li>
 <li><a href="#zeroshot-target"><code>zeroshot target</code></a></li>
 <li><a href="#zeroshot-target-list"><code>zeroshot target list</code></a></li>
@@ -467,9 +469,14 @@ Options:
 <section id="zeroshot-world"><h3><code>zeroshot world</code></h3>
 <pre><code>Replay your repository&#39;s history on a local map (beta).
 
-Opens a browser in a local terminal. Press Space to play or drag the timeline to scrub. Reads Git history and local zeroshot runs. Press Ctrl+C to stop the player.
+Opens a browser in a local terminal. Press Space to play or drag the timeline to scrub. Reads Git history and local zeroshot runs. Press Ctrl+C to stop the player. Use ./render for a checkout named render.
 
 Usage: zeroshot world [OPTIONS] [PATH]
+       zeroshot world &lt;COMMAND&gt;
+
+Commands:
+  render  Save a local Git history replay as an MP4 using headless Chrome or Chromium
+  help    Print this message or the help of the given subcommand(s)
 
 Arguments:
   [PATH]
@@ -488,8 +495,73 @@ Options:
       --port &lt;PORT&gt;
           Bind this loopback port. Use 0 to pick a free port
 
+      --factory-feed &lt;SOURCE&gt;
+          Factory feed source (repeatable): a factory-feed-v1 JSON file or executable command
+
+      --target &lt;NAME&gt;
+          Visualize hosted Platform factories from this configured target (e.g. platform)
+
   -h, --help
           Print help (see a summary with &#39;-h&#39;)</code></pre></section>
+<section id="zeroshot-world-render"><h4><code>zeroshot world render</code></h4>
+<pre><code>Save a local Git history replay as an MP4 using headless Chrome or Chromium.
+
+Only the selected checkouts contribute to the video. No agent sessions, local runs or factory feeds are included. Review visible repository and folder names before sharing.
+
+Usage: zeroshot world render [OPTIONS] [PATH]...
+
+Arguments:
+  [PATH]...
+          Local Git checkouts. Defaults to the current repository
+
+          [default: .]
+
+Options:
+  -o, --out &lt;FILE&gt;
+          New MP4 file. Existing files are never overwritten
+
+          [default: replay.mp4]
+
+      --size &lt;SIZE&gt;
+          Video dimensions (square, vertical, 720p, 1080p, 4k or WxH)
+
+          [default: square]
+
+      --skin &lt;SKIN&gt;
+          Built-in map theme
+
+          [default: blueprint]
+          [possible values: blueprint, world, orbital]
+
+      --duration &lt;DURATION&gt;
+          Duration in seconds
+
+          [default: 15]
+
+      --fps &lt;FPS&gt;
+          Frames per second
+
+          [default: 30]
+
+      --title &lt;TEXT&gt;
+          Display this title above the map
+
+      --watermark &lt;TEXT&gt;
+          Optional credit on the closing card
+
+      --chrome &lt;PATH&gt;
+          Chrome or Chromium executable. Otherwise use CHROME_BIN or a system installation
+
+  -h, --help
+          Print help (see a summary with &#39;-h&#39;)</code></pre></section>
+<section id="zeroshot-world-help"><h4><code>zeroshot world help</code></h4>
+<pre><code>Print this message or the help of the given subcommand(s)
+
+Usage: zeroshot world help [COMMAND]
+
+Commands:
+  render  Save a local Git history replay as an MP4 using headless Chrome or Chromium
+  help    Print this message or the help of the given subcommand(s)</code></pre></section>
 <section id="zeroshot-ui"><h3><code>zeroshot ui</code></h3>
 <pre><code>Serve the local profile editor and live or recorded run history.
 

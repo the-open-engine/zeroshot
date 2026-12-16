@@ -42,6 +42,7 @@ export interface TimelapseExportOptions {
   logoImage?: HTMLImageElement;
   stillAt?: number;
   reducedMotion?: boolean;
+  reveal?: boolean;
   customShots?: ShotPlan & { count: number };
   placeLabelAt?(progress: number): string | undefined;
   onFrame?(index: number, blob: Blob): Promise<void>;
@@ -250,6 +251,7 @@ async function openSink(
 
 function buildExportPlan(stage: ExportStage, frames: number, fps: number, options?: TimelapseExportOptions) {
   return planClip(stage, frames, { w: stage.state.cam.w, h: stage.state.cam.h }, false, {
+    reveal: options?.reveal, credit: Boolean(options?.hud?.watermark),
     fps, pace: options?.pace, quietShare: options?.quietShare, endHoldS: options?.endHoldS,
     exposureS: options?.exposureS, enableFloaters: options?.hud?.floaters, customShots: options?.customShots,
   });

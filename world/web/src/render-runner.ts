@@ -157,7 +157,7 @@ function clampHistoricalEnd(state: AppState) {
   }
 }
 
-function applyTimeRange(state: AppState, job: RenderJobConfig) {
+export function applyTimeRange(state: AppState, job: RenderJobConfig) {
   state.tlWinStart = null;
   state.tlWinEnd = null;
   state.tlWinDays = 0;
@@ -175,6 +175,14 @@ function applyTimeRange(state: AppState, job: RenderJobConfig) {
   }
   if (job.days && job.days > 0) {
     state.tlWinDays = job.days;
+    return;
+  }
+  if (job.hud.summary) {
+    // End at the last commit, even for a repo updated today. A very short history
+    // gets the player's minimum playback window, without months of idle time.
+    const history = timelineExtent({ ...state, lastAt: null });
+    if (!history) throw new Error('No Git history found to render.');
+    state.lastAt = new Date(Math.max(history.maxT, history.minT + 60_000)).toISOString();
     return;
   }
   if (!job.release) clampHistoricalEnd(state);
@@ -224,7 +232,7 @@ function buildCameraOverride(
   job: RenderJobConfig,
   viewport: { w: number; h: number },
 ): { customShots?: TimelapseExportOptions['customShots']; keyframes?: PlannedShotKey[]; placeLabelAt?: (u: number) => string | undefined } {
-  if (job.camera === 'auto') {
+  if (job.camera === 'auto' || job.camera === 'reveal') {
     state.followAction = job.followAction;
     return {};
   }
@@ -323,6 +331,7 @@ async function finishRenderOutput(
     return;
   }
   if (result === 'unsupported') {
+    if (job.format === 'mp4') throw new Error('Cannot encode MP4. Try a smaller --size or use --chrome with a browser that supports H.264.');
     throw new Error(`Browser cannot encode ${job.format} at ${job.width * job.dpr}x${job.height * job.dpr}. Try --format webm or --format frames.`);
   }
   if (job.format !== 'frames') {
@@ -366,6 +375,7 @@ async function executeRenderJob(app: WorldApp, _loop: RenderLoop, token: string)
     logoImage,
     stillAt: job.at,
     reducedMotion: job.reducedMotion,
+    reveal: job.camera === 'reveal',
     customShots: cam.customShots,
     placeLabelAt: cam.placeLabelAt,
     planOnly: job.planOnly,

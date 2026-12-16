@@ -13,6 +13,7 @@ import { collectExternalLabels } from './labels/activity';
 import type { World, AppState, Compound, MetaTower, PlacedLabel, Selection } from './world-types.js';
 import { labelNudges, boxesClear, hudExclusionBoxes, reconcileLabelDom, type LabelDomNode } from './label-dom.js';
 import { collectActiveDirLabels, collectVillageLabels, isAllLabels, labelTier, lockedFocusTownId, resolveSpotlightTownId } from './village-labels.js';
+import { replayLayout } from './reveal.js';
 import { videoExclusionBoxes } from './timelapse-hud';
 import { placeVideoFolder, type LabelBounds } from './video-label-placement';
 import { videoLabelBox } from './capture-labels';
@@ -276,9 +277,11 @@ export function createLabelController(dom: Pick<WorldDom, 'labelsEl' | 'tlBar'>)
       if (state.tlRecording) {
         const c = measure ??= document.createElement('canvas').getContext('2d');
         if (c) {
+          const hud = state.shot?.hud;
+          const unit = hud?.summary ? replayLayout(cam, Boolean(hud.watermark)).unit : undefined;
           const captions = specs.flatMap(s => {
             if (!s.rec) return [];
-            const { w, h, rec } = videoLabelBox(c, s.rec, cam);
+            const { w, h, rec } = videoLabelBox(c, s.rec, cam, unit);
             return [{ x: s.x, y: s.y, w, h, s: { ...s, rec } }];
           });
           recorded = placeLabelBoxes(captions, { right: rightBound, bottom: cam.h - 14, hud: videoExclusionBoxes(c, state, cam), icons: iconBoxes });
