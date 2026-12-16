@@ -161,7 +161,8 @@ export function prepareVillageFrames(
     const now = performance.now();
     const rightInset = 0;
     for (const comp of shown) {
-      const { target, snap } = villageSource(comp, village, now, env.reducedMotion, env.cam.scale);
+      const instant = env.reducedMotion || Boolean(env.state.tlRecording);
+      const { target, snap } = villageSource(comp, village, now, instant, env.cam.scale);
       const inspectPath = activeInspectPath(env.state.inspect, comp.townId);
       const frame = buildCompoundVillageFrame(comp, snap, view, env.cam, {
         focused: env.state.focusTownId === comp.townId, rightInset, inspectPath,

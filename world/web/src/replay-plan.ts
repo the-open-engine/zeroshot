@@ -2,6 +2,12 @@
 import { type TownId } from './repository-bindings.js';
 import { activityByFolder, directorActivityByRepository, rangeTotals, totalActivity } from './activity-model.js';
 import { samplePace } from './sample-pace.js';
+import {
+  composeRevealWithDrillDown,
+  DRILL_GROWTH_SHARE,
+  DRILL_MIN_MOVING_S,
+  type DrillDownTarget,
+} from './drill-down.js';
 import { reveal } from './reveal.js';
 import type { Bounds } from './camera.js';
 import type { ShotPlan } from './cameraman.js';
@@ -30,6 +36,7 @@ export interface ClipPlanOptions {
   exposureS?: number;
   enableFloaters?: boolean;
   reveal?: boolean;
+  drillDown?: DrillDownTarget;
   customShots?: ShotPlan & { count: number };
 }
 
@@ -248,7 +255,14 @@ function planAutoShots(
   if (!stages) return undefined;
   if (options?.reveal && !stage.reducedMotion?.()) {
     const moving = movingFrames(survey.frames, survey.fps, options.endHoldS);
-    return reveal(stages, viewport, moving / (survey.frames - 1));
+    const hasDrill = Boolean(options.drillDown) && moving / survey.fps >= DRILL_MIN_MOVING_S;
+    const growth = hasDrill ? Math.max(2, Math.round(moving * DRILL_GROWTH_SHARE)) : moving;
+    const growthShare = growth / Math.max(1, survey.frames - 1);
+    const movingShare = moving / Math.max(1, survey.frames - 1);
+    const base = reveal(stages, viewport, growthShare);
+    return hasDrill && options.drillDown
+      ? composeRevealWithDrillDown(base, options.drillDown, { viewport, growthShare, movingShare })
+      : base;
   }
   const subjects = wantedSubjects(stages, windows, curves, interactive ? 0 : OPEN_S * SHOTS_PER_S, survey.close);
   const { path, cuts, named } = directCamera(stages, subjects, viewport, stage.reducedMotion?.(), survey.close);
@@ -275,8 +289,11 @@ export function planClip(
   const fps = options?.fps ?? EXPORT_FPS;
   const exposureS = options?.exposureS ?? EXPOSURE_S;
   const moveFrames = movingFrames(frames, fps, options?.endHoldS);
+  const useDrill = !interactive && state.followAction && Boolean(options?.reveal && options?.drillDown)
+    && !options?.customShots && !stage.reducedMotion?.() && moveFrames / fps >= DRILL_MIN_MOVING_S;
+  const growthFrames = useDrill ? Math.max(2, Math.round(moveFrames * DRILL_GROWTH_SHARE)) : moveFrames;
   const span = timelineSpan(state);
-  if (!span) return { frac: i => exportFracWithHold(i, moveFrames, state.tlIn, state.tlOut) };
+  if (!span) return { frac: i => exportFracWithHold(i, growthFrames, state.tlIn, state.tlOut) };
   const at = (frac: number) => span.minT + (span.maxT - span.minT) * frac;
   const range = [at(state.tlIn), at(state.tlOut)] as const;
   const curves = directorActivityByRepository(state, ...range, PACE_BUCKETS);
@@ -285,7 +302,7 @@ export function planClip(
   const adjust = !interactive && options?.reveal && !options.customShots && options.pace !== 'linear'
     && options.quietShare == null && state.villageLayout !== 'dependencies';
   const pace = adjust ? samplePace(base, span.scoped, range) : base;
-  const frac = clipFrac(state, frames, interactive, pace, moveFrames);
+  const frac = clipFrac(state, frames, interactive, pace, growthFrames);
   const card = closingCard(state, span, range, interactive);
   const floaters = buildFloaters(state, range, frac, { frames, fps, enabled: !interactive && options?.enableFloaters !== false });
   if (options?.customShots) return { frac, card, floaters, shots: options.customShots };

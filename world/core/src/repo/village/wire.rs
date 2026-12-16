@@ -55,6 +55,44 @@ pub struct VillagePage<'a> {
     pub locations: Option<BTreeMap<&'a str, Vec<usize>>>,
 }
 
+/// Compact, SHA-free static folder atlas for hosted interactive embeds.
+pub(super) fn public_folder_page(atlas: &super::layout::Atlas) -> Value {
+    let compact: Vec<_> = atlas
+        .tiles
+        .iter()
+        .map(|tile| Tile {
+            wards: tile
+                .wards
+                .iter()
+                .map(|w| Ward {
+                    hull: vec![],
+                    landmarks: vec![],
+                    ..w.clone()
+                })
+                .collect(),
+            lots: tile.lots.clone(),
+            streets: vec![],
+        })
+        .collect();
+    let root = Ward {
+        hull: vec![],
+        landmarks: vec![],
+        ..atlas.root.clone()
+    };
+    let page = VillagePage {
+        grouping: "folders",
+        version: Some("public"),
+        root: Some(&root),
+        tiles: compact
+            .iter()
+            .enumerate()
+            .map(|(id, tile)| (id.to_string(), tile))
+            .collect(),
+        ..Default::default()
+    };
+    json!(page)
+}
+
 /// Prepared on the village worker. The web layout needs containment and history
 /// but draws its own streets, so don't transmit duplicate landmark files or hulls.
 pub(super) fn dependency_page(tiles: &[Tile]) -> axum::body::Bytes {

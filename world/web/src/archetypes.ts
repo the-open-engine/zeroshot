@@ -308,6 +308,11 @@ function buildSatelliteSub(spec: Subdivision, s: number, ringAngle0: number, rnd
 
 function childBuildingPos(idx: number, opts: { px: number; py: number; mainR: number; r: number; ringAngle0: number; rnd: () => number }) {
   if (idx === 0) return { x: opts.px, y: opts.py };
+  if (idx >= 10) {
+    const a = opts.ringAngle0 + 1.05 + (idx - 10) * 2.39996 + (opts.rnd() - 0.5) * 0.2;
+    const dist = opts.mainR + opts.r + 1.25 + (idx - 10) * 0.12;
+    return { x: opts.px + Math.cos(a) * dist, y: opts.py + Math.sin(a) * dist };
+  }
   const outer = idx >= 5;
   const slotPos = outer ? OUTER_RING_ORDER[(idx - 5) % 5] : INNER_RING_ORDER[(idx - 1) % 4];
   const ringSlots = outer ? 5 : 4;
@@ -333,7 +338,7 @@ export function moduleLoc(loc: number | undefined, files: number | undefined) {
  * town scale (`locWeight`) would draw nearly all of them as the same one-storey house.
  */
 function moduleWeight(loc: number) {
-  return Math.pow(Math.max(0, loc) / 60000, 0.45);
+  return Math.pow(Math.max(0, loc) / 35000, 0.45);
 }
 
 function childBuildingScale(cLoc: number, isMain: boolean, seed = 0) {
@@ -344,14 +349,14 @@ function childBuildingScale(cLoc: number, isMain: boolean, seed = 0) {
   const height = weight > w ? w * (1 + Math.log(weight / w)) : weight;
   // Neighbours of the same size still differ by a few courses of wall.
   const jitter = 0.9 + ((seed >>> 4) % 21) / 100;
-  const h = Math.max(STOREY_H, Math.round((STOREY_H + height * 36) * jitter * (isMain ? 1 : 0.86)));
+  const h = Math.max(STOREY_H, Math.round((STOREY_H + height * 44) * jitter * (isMain ? 1 : 0.88)));
   return {
     cWeight: locWeight(cLoc),
-    tier: cLoc >= 6000 ? 2 : cLoc >= 250 ? 1 : 0,
+    tier: cLoc >= 4000 ? 2 : cLoc >= 250 ? 1 : 0,
     masonry: Math.max(0, Math.min(1, (w - 0.1) / 0.38)),
     r: isMain ? Math.max(0.46, 0.38 + w * 0.36) : Math.max(0.36, 0.3 + w * 0.3),
     h,
-    stories: cLoc >= 50000 && h >= 54 ? 3 : cLoc >= 8000 && h >= 26 ? 2 : 1,
+    stories: cLoc >= 25000 && h >= 44 ? 3 : cLoc >= 5000 && h >= 24 ? 2 : 1,
   };
 }
 
@@ -385,7 +390,7 @@ function buildDistrictSubsList(
     const ratio = totalLoc && totalLoc > 0 ? Math.max(0.25, Math.min(1, spec.n / totalLoc)) : 1;
     const firstLoc = Math.max(80, Math.round(moduleLoc(children[0].loc, children[0].files) * ratio));
     const firstR = childBuildingScale(firstLoc, true).r;
-    return children.slice(0, 6).map((child, idx) =>
+    return children.slice(0, 14).map((child, idx) =>
       buildRealChildSub(child, idx, { px: spec.px, py: spec.py, mainR: firstR, ratio, ringAngle0, fresh: spec.fresh, folderStack, townStyle: spec.townStyle }),
     );
   }

@@ -139,7 +139,7 @@ function addFileQuarterLabel(ctx: VillageLabelContext, comp: Compound, node: Qua
     selection: sel,
     onclick: () => ctx.actions.openInspect(sel),
     ondblclick: () => zoomNode(ctx, node, node.interior?.style === 'crate' ? 2.4 : 1.35, 3.6),
-    rec: { kind: 'dir', title: node.label },
+    rec: { kind: node.interior?.style === 'crate' ? 'building' : 'dir', title: node.label },
   });
 }
 

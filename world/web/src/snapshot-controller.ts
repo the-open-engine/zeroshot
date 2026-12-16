@@ -226,6 +226,7 @@ export function createSnapshotController(transport: WorldTransport, state: AppSt
       const off = transport.subscribePush({
         onStatus: onPush,
         onCapabilities: callbacks.onCapabilities,
+        onVillageAtlas: callbacks.onVillageAtlas,
         onVisibility: callbacks.onVisibility,
         onDisplay: callbacks.onDisplay,
         onError: callbacks.onOffline,

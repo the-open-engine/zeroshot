@@ -28,6 +28,7 @@ pub struct Clip {
 
 struct History {
     snapshot: serde_json::Value,
+    village_snapshot: serde_json::Value,
     versions: Vec<repo::settlement::ReplayVersion>,
 }
 
@@ -52,11 +53,12 @@ fn git_history(paths: &[PathBuf]) -> Result<History> {
     let count = roots.len();
     let focus = (count == 1).then_some(0);
     let single = (count == 1).then(|| roots[0].clone());
-    let snapshot = world::WorldSnapshot::from_value(world::snapshot_public_once(
+    let raw = world::snapshot_public_once(
         &world::WorldConfig::new(crate::default_config_dir())
             .paths(std::sync::Arc::new(move || roots.clone()))
             .focus(focus),
-    ))?;
+    );
+    let snapshot = world::WorldSnapshot::from_value(raw.clone())?;
     if snapshot.has_errors() || snapshot.factories.len() != count {
         return Err(WorldError::InvalidInput(
             "Could not read all selected repositories.".into(),
@@ -91,6 +93,7 @@ fn git_history(paths: &[PathBuf]) -> Result<History> {
         .unwrap_or_default();
     Ok(History {
         snapshot: snapshot.into_public().to_value(),
+        village_snapshot: raw,
         versions,
     })
 }
@@ -148,10 +151,13 @@ pub async fn render(clip: Clip) -> Result<PathBuf> {
     if terminal {
         eprintln!("Reading Git history…");
     }
-    let History { snapshot, versions } =
-        tokio::task::spawn_blocking(move || git_history(&clip.paths))
-            .await
-            .map_err(|err| WorldError::External(err.to_string()))??;
+    let History {
+        snapshot,
+        village_snapshot,
+        versions,
+    } = tokio::task::spawn_blocking(move || git_history(&clip.paths))
+        .await
+        .map_err(|err| WorldError::External(err.to_string()))??;
     config.hud.versions = versions;
     let parent = clip
         .out
@@ -168,6 +174,7 @@ pub async fn render(clip: Clip) -> Result<PathBuf> {
             skin_dir: Some(crate::default_config_dir().join("skins")),
             config,
             snapshot,
+            village_snapshot: Some(village_snapshot),
             out_path: Some(video.clone()),
             thumbnail_path: None,
             logo_path: None,

@@ -380,3 +380,15 @@ fn render_rejects_unversioned_and_unsupported_snapshots() {
         );
     }
 }
+
+#[test]
+fn has_village_source_detects_local_checkouts_and_ignores_public_placeholders() {
+    assert!(super::has_village_source(&json!({
+        "schemaVersion": 1,
+        "factories": [{"factory": "app", "repoRoot": "/tmp/app", "settlement": {"head": "abc123"}}]
+    })));
+    assert!(!super::has_village_source(&json!({
+        "schemaVersion": 1,
+        "factories": [{"factory": "app", "settlement": {"head": "public"}}]
+    })));
+}

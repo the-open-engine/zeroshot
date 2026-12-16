@@ -35,6 +35,7 @@ export interface PushHandlers {
   onError?: (message: string) => void;
   onStatus?: (data: WorldSnapshot, controlsOnly?: boolean) => void;
   onCapabilities?: (caps: WorldCapabilities) => void;
+  onVillageAtlas?: () => void;
   onVisibility?: (paused: boolean) => void;
   onDisplay?: (display: HostDisplayPatch) => void;
 }
