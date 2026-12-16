@@ -85,13 +85,26 @@ test('interactive zoom reprojects settled tiles with zero CPU paints and settles
   assert.equal(drawTerrainTiles(ctx, { ...base, scale: 1.9 }, cache, paint, { interactive: false }), true);
   assert.ok(paints > settledPaints, 'settle pass paints fresh native-DPR tiles');
 
-  // Fast pan into uncached ground caps synchronous CPU paints per interactive frame.
+  // Fast pan into uncached ground clears stale frame pixels and caps synchronous CPU paints per frame.
+  let cleared = 0;
+  ctx.clearRect = () => { cleared++; };
   const beforePan = paints;
   assert.equal(
     drawTerrainTiles(ctx, { ...base, scale: 1.9, x: -4096 }, cache, paint, { interactive: true }),
     false,
   );
+  assert.equal(cleared, 1, 'interactive frame must clear stale pixels before budget-limited tiles');
   assert.equal(paints - beforePan, INTERACTIVE_TILE_BUDGET, 'interactive pan caps fresh paints per frame');
+
+  // Large interactive zoom-out beyond settledLevel ratio draws cached settledLevel underlay beneath new tiles.
+  draws = 0;
+  const beforeOut = paints;
+  assert.equal(
+    drawTerrainTiles(ctx, { ...base, scale: 0.2 }, cache, paint, { interactive: true }),
+    false,
+  );
+  assert.ok(paints - beforeOut <= INTERACTIVE_TILE_BUDGET);
+  assert.ok(draws > paints - beforeOut, 'cached settledLevel tiles underlay budget-limited zoom-out frames');
 });
 
 test('coast geometry survives a camera zoom while the shader samples it at the new display density', () => {

@@ -44,6 +44,31 @@ function chooseTileLevel(scale: number, targetLevel: number, cache: TerrainCache
   return targetLevel;
 }
 
+function drawCachedUnderlay(
+  ctx: CanvasRenderingContext2D,
+  cam: ScreenCamera,
+  cache: TerrainCache,
+  underlay: { level: number; bounds?: ViewRect; material?: TileOptions['material'] },
+) {
+  const scale = cam.scale * cam.dpr;
+  const span = TILE_PX / underlay.level;
+  const stride = TILE_PX * (scale / underlay.level);
+  const grid = tileRange(cam, span, underlay.bounds);
+  if (!grid) return;
+  const edgeX = (i: number) => Math.round(cam.x * cam.dpr + i * stride);
+  const edgeY = (j: number) => Math.round(cam.y * cam.dpr + j * stride);
+  for (let i = grid.i0; i < grid.i1; i++) {
+    for (let j = grid.j0; j < grid.j1; j++) {
+      const tile = { x: -i * TILE_PX, y: -j * TILE_PX, w: TILE_PX, h: TILE_PX, dpr: 1, scale: underlay.level };
+      const material = typeof underlay.material === 'function' ? underlay.material(tile) : underlay.material ?? '';
+      const image = cache.tiles.get(`${underlay.level}:${i}:${j}:${material}`);
+      if (!image) continue;
+      const x = edgeX(i), y = edgeY(j);
+      ctx.drawImage(image, x, y, edgeX(i + 1) - x, edgeY(j + 1) - y);
+    }
+  }
+}
+
 function takeTile(
   cache: TerrainCache,
   key: string,
@@ -67,8 +92,8 @@ function takeTile(
 
 /**
  * Paint only visible tiles. Shared, integer device-pixel edges meet exactly at any pan offset.
- * During active zoom/pan (`interactive`), reprojects the settled zoom level and caps fresh CPU paints
- * per frame, returning `false` so the caller schedules a crisp native-DPR settle pass once motion stops.
+ * During active zoom/pan (`interactive`), clears stale frame pixels, reprojects cached settled tiles,
+ * and caps fresh CPU paints per frame, returning `false` so the caller schedules a crisp settle pass.
  */
 export function drawTerrainTiles(
   ctx: CanvasRenderingContext2D,
@@ -94,6 +119,13 @@ export function drawTerrainTiles(
   const edgeY = (j: number) => Math.round(cam.y * cam.dpr + j * stride);
   let missed = false;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
+  if (interactive) {
+    // Wipe previous frame pixels (including moved actors) so budget-deferred tiles never leave trails.
+    ctx.clearRect(0, 0, Math.ceil(cam.w * cam.dpr), Math.ceil(cam.h * cam.dpr));
+    if (cache.settledLevel && cache.settledLevel !== level) {
+      drawCachedUnderlay(ctx, cam, cache, { level: cache.settledLevel, bounds: options.bounds, material: options.material });
+    }
+  }
   for (let i = grid.i0; i < grid.i1; i++) {
     for (let j = grid.j0; j < grid.j1; j++) {
       const tile = { x: -i * TILE_PX, y: -j * TILE_PX, w: TILE_PX, h: TILE_PX, dpr: 1, scale: level };
