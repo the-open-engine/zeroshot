@@ -13,6 +13,7 @@ from typing import Any
 
 _ROOT = Path(__file__).resolve().parents[1]
 _PROTOCOL_SOURCE = _ROOT / "protocol/openengine-cluster/v1"
+_WORLD_SOURCE = _ROOT / "world/docs"
 _DOCS = _ROOT / "docs"
 _PYTHON_SOURCE = _ROOT / "sdks/python/src"
 _SNIPPET = re.compile(r'--8<-- "([^"]+)"')
@@ -24,6 +25,10 @@ _PROTOCOL_FILES = (
     ("openrpc.json", "openrpc.json"),
     ("schema.json", "schema.json"),
     ("worker.schema.json", "worker.schema.json"),
+)
+_WORLD_FILES = (
+    ("factory-feed-v1.schema.json", "factory-feed-v1.schema.json"),
+    ("snapshot-v1.schema.json", "snapshot-v1.schema.json"),
 )
 _RELEASE_VERSION = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
 _SOURCE_COMMIT = re.compile(r"^[0-9a-f]{40}$")
@@ -102,6 +107,7 @@ def _manifest(site_dir: Path | None = None) -> dict[str, Any]:
             "runControl": "guides/observe-and-control/",
             "reviewLoop": "guides/review-loop/",
             "pythonSdk": "guides/python-sdk/",
+            "world": "world/",
             "cli": "zeroshot-cli/",
             "pythonApi": "reference/python/",
             "clusterApi": "reference/cluster/api/",
@@ -186,6 +192,14 @@ def on_post_build(*, config: Any, **_: Any) -> None:
     destination.mkdir(parents=True, exist_ok=True)
     for source_name, public_name in _PROTOCOL_FILES:
         shutil.copyfile(_PROTOCOL_SOURCE / source_name, destination / public_name)
+
+    # World schemas may be absent when rebuilding older minor releases with main's hook.
+    world_destination = site_dir / "world"
+    for source_name, public_name in _WORLD_FILES:
+        source_path = _WORLD_SOURCE / source_name
+        if source_path.is_file():
+            world_destination.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source_path, world_destination / public_name)
 
     manifest = json.dumps(_manifest(site_dir), indent=2, sort_keys=True)
     (site_dir / "manifest.json").write_text(f"{manifest}\n", encoding="utf-8")

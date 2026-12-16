@@ -46,60 +46,9 @@ its attempt count; decision values are shown as recorded and never judged.
 For a direct target, open `/ui/` on its configured public origin. Closing either browser view
 leaves the run active.
 
-## Replay a repository on the map (beta)
-
-Run `zeroshot world` from anywhere inside a Git checkout. The local player opens in your browser
-and shows the latest frame. Press **Space** to replay from the beginning, drag the timeline to
-scrub, or trim the range and choose **Export** to save a video. Stop the server with **Ctrl+C**.
-
-```bash
-zeroshot world
-zeroshot world ../another-repo
-zeroshot world --all
-```
-
-The first two commands show one repository. Replay uses the last fetched default branch
-from `origin` when available, falling back to local `HEAD`. It excludes uncommitted edits.
-On Windows, replay uses the folder layout. The optional dependency graph requires macOS or Linux.
-
-`--all` discovers local repositories from the
-workspace, configured World targets and recorded zeroshot runs. Add `--include-agents` to read
-external coding agents' session archives on this machine. Check the visible repository and
-session names before sharing a recording.
-
-The player listens on loopback and prints its URL. Use `--no-open` to keep the browser closed
-or `--port 0` to request a free port. The default is port 4180 with a fallback to a free port.
-The map reads history locally. It cannot start or steer agents.
-
-### Save a replay as an MP4
-
-Run `zeroshot world render` inside a checkout to write `replay.mp4` in your current directory.
-It uses headless Chrome or Chromium and prints the path when the file is ready. If the browser
-is installed elsewhere, set `CHROME_BIN` or pass `--chrome PATH`. Use a browser with H.264 support.
-
-```bash
-zeroshot world render
-zeroshot world render . ../client --title "Server and client" -o together.mp4
-zeroshot world render --skin world --size 1080p --duration 30 --fps 30 -o landscape.mp4
-```
-
-The default is a 15-second square Blueprint video at 1080 × 1080 and 30 fps. The map fills
-the frame, with repository labels and the month and year in the lower right. The camera makes
-room as the map expands and holds its position while the buildings fit. Playback spreads time
-across sampled Git trees, giving busier periods a little more time. The final map holds for
-two seconds. Use `--title TEXT` to add a title in the upper left or `--watermark TEXT` to add
-a credit in the lower left during the final hold. Choose a new output name each time.
-
-A single-repo video shows version tags beside the date. World follows the first parent of the
-replayed branch and recognizes tags such as `v1.2.3`, `1.2.3` and `v2.0.0-alpha.1`. The date
-tracks the tagged commit. Package publication dates can differ. A brief highlight marks each
-change. If versions change too quickly to read, only the last one appears during the final hold.
-Missing tags and multi-repo videos leave the date on its own.
-
-Only the selected local checkouts contribute. The export skips workspace discovery, factory
-feeds, zeroshot runs and external agent sessions. Repository and folder names can appear
-on the map. Review the video before sharing it. Use `zeroshot world ./render` to open the
-player for a directory named `render`.
+<span id="replay-a-repository-on-the-map-beta"></span><span id="save-a-replay-as-an-mp4"></span>For
+repository history replay, [MP4 export](../world/render.md) and live factory maps, see
+[World](../world/index.md).
 
 ## Foreground and detached submission
 
