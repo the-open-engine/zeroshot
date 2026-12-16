@@ -47,6 +47,7 @@ pub(super) fn public_settlement(state: &Value) -> Value {
         first_at: schema::field(&state["firstAt"]),
         last_at: schema::field(&state["lastAt"]),
         timeline: schema::field(&state["timeline"]),
+        historical_folders: schema::field(&state["historicalFolders"]),
         commit_days: schema::field(&state["commitDays"]),
         history_complete: state["historyComplete"].as_bool(),
         loc_complete: state["locComplete"].as_bool(),

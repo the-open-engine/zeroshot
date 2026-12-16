@@ -12,6 +12,7 @@ import type { RenderPace } from './render-types.js';
 import { timelineSpan } from './timeline-state.js';
 import type { RecorderActions } from './ui-types.js';
 import type { AppState, Compound } from './world-types.js';
+import { townCoreBounds } from './layout/static.js';
 import { townFootprints } from './layout/world.js';
 
 export interface PlanningStage {
@@ -64,12 +65,24 @@ function workArea(comp: Compound): Bounds | null {
 }
 
 /** What exists on the map at the replay moment the state is set to: only repositories already founded by then, and in a close clip where each one's work is. */
-function stageNow(stage: PlanningStage, close: boolean): Stage | null {
+function stageNow(stage: PlanningStage, close: boolean, reveal: boolean): Stage | null {
   stage.actions.rebuildWorld?.();
   const world = stage.state.world;
   const founded = (world?.compounds || []).filter(comp => comp.snap.founded);
   if (!founded.length) return null;
   const repositories = new Map(founded.map(comp => [comp.townId, comp.bounds]));
+  if (reveal) {
+    // Project each plot separately. A box around a whole isometric town has
+    // empty corners that can dwarf the actual buildings on a diagonal.
+    const plots = founded.flatMap(comp => [
+      townCoreBounds(comp.cx, comp.cy, comp.maturity),
+      ...comp.districts.map(({ x, y, radius, subs }) => ({
+        x1: x - radius, x2: x + radius, y1: y - radius, y2: y + radius,
+        topZ: Math.max(1, ...subs.map(sub => sub.peakZ)),
+      })),
+    ]);
+    return { all: everythingOn(repositories), repositories, plots };
+  }
   if (!close) return { all: everythingOn(repositories), repositories };
   const work = new Map(founded.flatMap(comp => { const area = workArea(comp); return area ? [[comp.townId, area] as const] : []; }));
   return { all: everythingOn(repositories), repositories, work };
@@ -103,12 +116,12 @@ function surveyShots(state: AppState, { frames, fps, frac }: Survey, look: Look)
 }
 
 /** A frame export lays out the world at every planned moment and sees agents as its frames will, with the same exposure. */
-function rebuiltLook(stage: PlanningStage, { fps, exposureS, frac, msAt, close }: Survey): Look {
+function rebuiltLook(stage: PlanningStage, { fps, exposureS, frac, msAt, close }: Survey, reveal: boolean): Look {
   const { state } = stage;
   return s => {
     state.tlFrac = frac(s * fps);
     state.tlExposureMs = exposureMs(frame => msAt(frac(frame)), Math.round(s * fps), fps, exposureS);
-    return stageNow(stage, close);
+    return stageNow(stage, close, reveal);
   };
 }
 
@@ -227,7 +240,7 @@ function planAutoShots(
   options?: ClipPlanOptions,
 ) {
   const exposure = stage.state.tlExposureMs;
-  const look = interactive ? sketchedLook(stage.state, survey, curves) : rebuiltLook(stage, survey);
+  const look = interactive ? sketchedLook(stage.state, survey, curves) : rebuiltLook(stage, survey, !!options?.reveal);
   const { seen, windows } = surveyShots(stage.state, survey, look);
   stage.state.tlExposureMs = exposure;
   const stages = stagesOf(seen);

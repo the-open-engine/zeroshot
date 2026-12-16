@@ -99,6 +99,7 @@ record! { Settlement {
        stack: String,
        stacks: Vec<String>,
        timeline: Vec<Frame>,
+       historical_folders: Vec<Folder>,
        commit_days: Vec<i64>,
    }
    nullable {
@@ -204,6 +205,7 @@ record! { Frame {
        total_loc: i64,
        folders: std::collections::BTreeMap<String, i64>,
        folder_loc: std::collections::BTreeMap<String, i64>,
+       folder_files: std::collections::BTreeMap<String, i64>,
    }
    nullable {
 

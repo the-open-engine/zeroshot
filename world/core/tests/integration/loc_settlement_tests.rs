@@ -100,7 +100,7 @@ fn growth_dates_folders_recent_commits_and_invalidation() {
     );
     assert_eq!(
         data["timeline"][0],
-        json!({"at":NOV,"total":1,"totalLoc":1,"folders":{"core":1},"folderLoc":{"core":1}})
+        json!({"at":NOV,"total":1,"totalLoc":1,"folders":{"core":1},"folderLoc":{"core":1},"folderFiles":{"core":1}})
     );
     assert_eq!(
         data["timeline"][2]["folders"],
@@ -350,4 +350,70 @@ fn checkpoint_summary_tracks_visited_order_max_loop_and_latest_iterations() {
         repo::run_checkpoints("run-bad", &Fake::new(|_| Value::Null)),
         [json!({"count":0,"loopIteration":0,"loopIterations":[],"visited":[]})]
     );
+}
+
+#[test]
+fn each_sample_uses_its_own_folders_and_attributes_even_across_releases() {
+    let r = Repo::new();
+    r.stage("retired/lib/a.rs", "x\n".repeat(120));
+    r.stage("media/empty.txt", "");
+    r.stage("engine/gen.rs", "x\n".repeat(30));
+    r.stage(".gitattributes", "engine/gen.rs linguist-generated\n");
+    r.commit(NOV, "first");
+    r.git(&["tag", "v1"]);
+    r.git(&["rm", "-qr", "media", "retired", ".gitattributes"]);
+    r.commit(
+        "2026-11-02T10:00:00Z",
+        "delete old folders and reclassify the engine",
+    );
+    r.stage("media/bytes.bin", [0, 255]);
+    r.stage("media/second.txt", "");
+    r.commit(DEC, "bring media back");
+    r.git(&["tag", "v2"]);
+    let data = r.data();
+    assert_eq!(data["folders"].as_array().unwrap().len(), 2);
+    for state in [&data, &data["releaseReplay"]["settlement"]] {
+        let legacy = &state["historicalFolders"][0];
+        assert_eq!(legacy["name"], "retired");
+        assert_eq!(legacy["childHistory"][0]["children"][0]["loc"], 120);
+        let frames = &state["timeline"];
+        assert_eq!(frames[0]["totalLoc"], 120);
+        assert_eq!(
+            frames[0]["folderFiles"],
+            json!({"retired":1,"media":1,"engine":1})
+        );
+        assert_eq!(frames[1]["totalLoc"], 30);
+        assert_eq!(frames[1]["folderFiles"], json!({"engine":1}));
+        assert_eq!(frames[2]["folderFiles"], json!({"engine":1,"media":2}));
+    }
+}
+
+#[test]
+fn sampled_trees_do_not_mix_parallel_branches_or_let_future_folders_take_old_plots() {
+    let r = Repo::new();
+    r.stage("original/one.rs", "one\n");
+    r.commit(NOV, "root");
+    r.git(&["checkout", "-qb", "side"]);
+    r.stage("branch/two.rs", "two\n");
+    r.commit("2026-11-02T10:00:00Z", "side");
+    r.git(&["checkout", "-q", "main"]);
+    r.stage("trunk/three.rs", "three\n");
+    r.commit("2026-11-03T10:00:00Z", "trunk");
+    r.git(&["merge", "--no-ff", "-qm", "merge", "side"]);
+    for i in 0..12 {
+        r.stage(&format!("new{i}/lib.rs"), "a\nb\n");
+    }
+    r.commit(DEC, "new districts");
+    let data = r.data();
+    let frames = data["timeline"].as_array().unwrap();
+    assert_eq!(frames[0]["folderFiles"], json!({"original":1}));
+    assert_eq!(frames[1]["totalLoc"], 2);
+    assert_eq!(frames[2]["totalLoc"], 2);
+    assert_ne!(frames[1]["folderFiles"], frames[2]["folderFiles"]);
+    assert_eq!(
+        frames[3]["folderFiles"],
+        json!({"original":1,"branch":1,"trunk":1})
+    );
+    assert_eq!(frames[4]["folderFiles"].as_object().unwrap().len(), 12);
+    assert!(frames[4]["folderFiles"]["original"].is_null());
 }

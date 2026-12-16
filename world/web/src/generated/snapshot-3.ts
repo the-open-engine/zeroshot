@@ -279,6 +279,7 @@ export type Settlement = {
   commitDays?: Array<number>;
   firstAt?: string;
   head?: string;
+  historicalFolders?: Array<Folder>;
   historyComplete?: boolean;
   lastAt?: string;
   locComplete?: boolean;

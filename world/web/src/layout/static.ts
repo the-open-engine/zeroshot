@@ -2,7 +2,7 @@
 import { compareTownIds, townIdOf, type TownId, factoryById } from '../repository-bindings.js';
 import type { AppState, FreeRepo, LayoutCache, StaticSlot } from '../world-types.js';
 import type { Bounds } from '../camera.js';
-import type { Factory, Relation } from '../factory-types.js';
+import { folderPlots, type Factory, type Relation } from '../factory-types.js';
 import type { MapBounds, Position } from './types.js';
 import { expeditionSites } from '../expedition-sites';
 import { growBox } from '../agent-seats.js';
@@ -26,11 +26,11 @@ function folderLayoutKey(f: Factory) {
     if (!treeKeys.has(f.layoutTree)) treeKeys.set(f.layoutTree, ++nextTreeKey);
     return [f.layoutDefinition?.id, treeKeys.get(f.layoutTree)].join('/');
   }
-  if (!f.folders) return '';
-  let key = folderKeys.get(f.folders);
+  const folders = folderPlots(f);
+  let key = folderKeys.get(folders);
   if (key === undefined) {
-    key = JSON.stringify(f.folders.map(fl => [fl.name, fl.loc, fl.files, fl.stack, fl.children?.map(c => [c.path, c.loc, c.files]) || null, ...(fl.layout ? [fl.layout] : [])]));
-    folderKeys.set(f.folders, key);
+    key = JSON.stringify(folders.map(fl => [fl.name, fl.loc, fl.files, fl.stack, fl.sharedPlot, fl.children?.map(c => [c.path, c.loc, c.files]) || null, ...(fl.layout ? [fl.layout] : [])]));
+    folderKeys.set(folders, key);
   }
   return key;
 }
@@ -76,10 +76,13 @@ function buildStaticSlot(f: Factory, townId: TownId, center: Position, highways:
   const cy = center.y;
   const liveMat = townMaturity(f.settlement?.totalLoc || 0);
   const liveCoreR = townCoreR(liveMat);
-  const allSlots = placeDistrictPlots({
-    cx, cy, rawFolders: f.folders || [], seedName: String(townId),
+  const folders = folderPlots(f);
+  const sites = placeDistrictPlots({
+    cx, cy, rawFolders: folders.filter(fl => fl.sharedPlot === undefined), seedName: String(townId),
     maturity: liveMat, highways,
   });
+  let nextSite = 0;
+  const allSlots = folders.map((fl, idx) => ({ ...sites[fl.sharedPlot ?? nextSite++], fl, idx }));
   const liveBounds = townCoreBounds(cx, cy, liveMat);
   for (const sl of allSlots) growBox(liveBounds, sl.x, sl.y, sl.maxR + PLOT_PAD);
   return { cx, cy, liveMat, liveCoreR, allSlots, liveBounds, highways };
@@ -109,7 +112,8 @@ export function getStaticWorldLayout(cacheBox: LayoutCache | null, opts: LayoutI
   if (cacheBox?.current?.key === key) {
     // Backfilled dates and activity update labels without regenerating terrain.
     for (const [townId, slot] of cacheBox.current.slotsByTown) {
-      for (const district of slot.allSlots) district.fl = factoryById(factories, townId).folders![district.idx];
+      const plots = folderPlots(factoryById(factories, townId));
+      for (const district of slot.allSlots) district.fl = plots[district.idx];
     }
     return cacheBox.current;
   }

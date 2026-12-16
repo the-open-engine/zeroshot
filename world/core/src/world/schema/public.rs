@@ -127,6 +127,9 @@ impl Settlement {
         // Keep a non-empty placeholder head without exposing repository commit SHAs.
         self.head = Some("public".to_owned());
         self.release_replay = None;
+        for folder in self.historical_folders.iter_mut().flatten() {
+            folder.sanitize_public();
+        }
         if let Some(timeline) = self.timeline.as_mut() {
             for frame in timeline {
                 frame.extra.clear();
