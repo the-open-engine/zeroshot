@@ -309,15 +309,15 @@ function buildSatelliteSub(spec: Subdivision, s: number, ringAngle0: number, rnd
 function childBuildingPos(idx: number, opts: { px: number; py: number; mainR: number; r: number; ringAngle0: number; rnd: () => number }) {
   if (idx === 0) return { x: opts.px, y: opts.py };
   if (idx >= 10) {
-    const a = opts.ringAngle0 + 1.05 + (idx - 10) * 2.39996 + (opts.rnd() - 0.5) * 0.2;
-    const dist = opts.mainR + opts.r + 1.25 + (idx - 10) * 0.12;
+    const a = opts.ringAngle0 + 1.05 + (idx - 10) * 2.39996 + (opts.rnd() - 0.5) * 0.16;
+    const dist = opts.mainR + opts.r + 2.55 + (idx - 10) * 0.20;
     return { x: opts.px + Math.cos(a) * dist, y: opts.py + Math.sin(a) * dist };
   }
   const outer = idx >= 5;
   const slotPos = outer ? OUTER_RING_ORDER[(idx - 5) % 5] : INNER_RING_ORDER[(idx - 1) % 4];
   const ringSlots = outer ? 5 : 4;
-  const a = opts.ringAngle0 + (outer ? 0.55 : 0) + slotPos * (Math.PI * 2 / ringSlots) + (opts.rnd() - 0.5) * 0.24;
-  const dist = opts.mainR + opts.r + 0.36 + (outer ? 0.45 : 0);
+  const a = opts.ringAngle0 + (outer ? 0.55 : 0) + slotPos * (Math.PI * 2 / ringSlots) + (opts.rnd() - 0.5) * 0.18;
+  const dist = opts.mainR + opts.r + (outer ? 1.65 : 0.78);
   return { x: opts.px + Math.cos(a) * dist, y: opts.py + Math.sin(a) * dist };
 }
 
@@ -418,12 +418,14 @@ export function buildDistrictSubBuildings(opts: {
   const spec = { px, py, n, weight, tier, arch, count, masonry, baseRoof, mainR, mainH, stories, fresh, townStyle, seed, v: strSeed(name + ':v') % 3 };
   const subs = buildDistrictSubsList(spec, { name, folderStack, children, totalLoc, ringAngle0: rnd() * Math.PI * 2, rnd });
   const ground = new GroundSpace();
+  const realMulti = Boolean(children && children.length >= 2);
+  const pad = realMulti ? 0.54 : 0.17;
   let radius = 0.38;
   for (const sub of subs) {
-    const r = Math.hypot(sub.rx, sub.ry) + 0.17;
+    const r = Math.hypot(sub.rx, sub.ry) + pad;
     const at = ground.place(sub, r, Math.atan2(sub.y - py, sub.x - px));
     sub.x = at.x; sub.y = at.y;
-    radius = Math.max(radius, Math.hypot(at.x - px, at.y - py) + r);
+    radius = Math.max(radius, Math.hypot(at.x - px, at.y - py) + Math.hypot(sub.rx, sub.ry) + 0.22);
   }
   return { subs, weight, masonry, arch, radius };
 }

@@ -1,4 +1,4 @@
-import type { Bounds } from './camera.js';
+import type { Bounds, CameraPose } from './camera.js';
 import { SHOTS_PER_S, type Stage, type Viewport } from './director.js';
 import { P } from './iso-primitives.js';
 
@@ -21,32 +21,71 @@ function envelope(boxes: Iterable<Bounds>) {
 
 interface Framing { x: number; y: number; pixelSize: number }
 
-// A visible rectangle in world coordinates. Interpolating its centre and span
-// together keeps everything visible in both rectangles on screen throughout.
-function framings(stages: Stage[], view: Viewport) {
+/** Frame a single stage cleanly with tight margins so the city fills the viewport. */
+export function stagePose(stage: Stage, view: Viewport): CameraPose {
   const { w, h } = view;
   const unit = replayUnit(view);
+  const { left, top, right, bottom } = envelope(stage.plots ?? stage.repositories.values());
+  const pixelSize = Math.max((right - left) / (w - 76 * unit), (bottom - top) / (h - 84 * unit), 1 / (2.6 * unit));
+  const scale = 1 / pixelSize;
+  const cx = (left + right) / 2;
+  const cy = (top + bottom) / 2;
+  return { scale, x: w / 2 - cx * scale, y: h / 2 - cy * scale };
+}
+
+// A visible rectangle in world coordinates. Interpolating its centre and span
+// together keeps everything visible in both rectangles on screen throughout.
+function framings(stages: Stage[], view: Viewport, reframe = false) {
+  const { w, h } = view;
+  const unit = replayUnit(view);
+  const boxes = stages.map(stage => envelope(stage.plots ?? stage.repositories.values()));
+  const suffix: ReturnType<typeof envelope>[] = [];
+  if (reframe && boxes.length) {
+    suffix.length = boxes.length;
+    let sLeft = Infinity, sTop = Infinity, sRight = -Infinity, sBottom = -Infinity;
+    for (let i = boxes.length - 1; i >= 0; i--) {
+      const b = boxes[i];
+      sLeft = Math.min(sLeft, b.left);
+      sTop = Math.min(sTop, b.top);
+      sRight = Math.max(sRight, b.right);
+      sBottom = Math.max(sBottom, b.bottom);
+      suffix[i] = { left: sLeft, top: sTop, right: sRight, bottom: sBottom };
+    }
+  }
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
   let current: Framing;
-  return stages.map(stage => {
-    const box = envelope(stage.plots ?? stage.repositories.values());
+  return boxes.map((box, i) => {
     left = Math.min(left, box.left);
     top = Math.min(top, box.top);
     right = Math.max(right, box.right);
     bottom = Math.max(bottom, box.bottom);
+    if (reframe && current) {
+      const future = suffix[i];
+      const futurePixelSize = Math.max(
+        (future.right - future.left) / (w - 76 * unit),
+        (future.bottom - future.top) / (h - 84 * unit),
+        1 / (2.6 * unit),
+      );
+      // Only ease back in once deleted outlier folders are permanently gone from all remaining stages.
+      if (futurePixelSize <= current.pixelSize * 0.75) {
+        ({ left, top, right, bottom } = future);
+        current = { x: (left + right) / 2, y: (top + bottom) / 2, pixelSize: futurePixelSize };
+        return current;
+      }
+    }
     // Leave a little slack inside the margins. A new roof or a shifting
     // street that still fits should not nudge the camera back and forth.
-    if (current && Math.max(current.x - left, right - current.x) <= (w / 2 - 60 * unit) * current.pixelSize
-      && Math.max(current.y - top, bottom - current.y) <= (h / 2 - 50 * unit) * current.pixelSize) return current;
-    const pixelSize = Math.max((right - left) / (w - 180 * unit), (bottom - top) / (h - 160 * unit), 1 / (2.6 * unit));
+    if (current && Math.max(current.x - left, right - current.x) <= (w / 2 - 28 * unit) * current.pixelSize
+      && Math.max(current.y - top, bottom - current.y) <= (h / 2 - 26 * unit) * current.pixelSize) return current;
+    const pixelSize = Math.max((right - left) / (w - 76 * unit), (bottom - top) / (h - 84 * unit), 1 / (2.6 * unit));
     current = { x: (left + right) / 2, y: (top + bottom) / 2, pixelSize };
     return current;
   });
 }
 
 /** Ease out to meet each expansion before it appears. No motion between expansions. */
-export function reveal(stages: Stage[], view: Viewport, movingShare: number) {
-  const path = framings(stages, view);
+export function reveal(stages: Stage[], view: Viewport, movingShare: number, options?: { reframe?: boolean }) {
+  const path = framings(stages, view, Boolean(options?.reframe));
   const lead = 2 * SHOTS_PER_S;
   const stop = (path.length - 1) * movingShare;
   return {
@@ -56,8 +95,11 @@ export function reveal(stages: Stage[], view: Viewport, movingShare: number) {
       for (let i = 1; i < path.length; i++) {
         const prev = path[i - 1], next = path[i];
         if (prev === next) continue;
-        // A survey point represents changes since the preceding point.
-        const remaining = Math.min(i - 1, stop) - shot;
+        // Expansions lead ahead of appearing buildings; reframing in after a permanent deletion
+        // begins only once the removed outlier has actually left the map.
+        const shrinking = next.pixelSize < prev.pixelSize;
+        const endAt = shrinking ? Math.min(i + lead, stop) : Math.min(i - 1, stop);
+        const remaining = endAt - shot;
         if (remaining >= lead) break;
         if (remaining <= 0) {
           ({ x, y, pixelSize } = next);

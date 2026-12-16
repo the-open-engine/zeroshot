@@ -10,7 +10,8 @@ import {
 import { buildWorld } from '../src/layout/world.js';
 import { planClip } from '../src/replay-plan.js';
 import { prepareRevealDrillDown } from '../src/render-runner.js';
-import { reveal } from '../src/reveal.js';
+import { reveal, stagePose } from '../src/reveal.js';
+import { shortenSiblingLabels } from '../src/village-layouts/overview-labels.js';
 import { SnapshotTransport } from '../src/snapshot-transport.js';
 import { StaticVillageStore } from '../src/static-village.js';
 import { EmbeddedTransport } from '../src/transport.js';
@@ -478,4 +479,53 @@ test('VillageStore.refreshLoaded(true) queues a follow-up refresh while a villag
   assert.equal(snap?.tiles.has(1), false);
   assert.ok(snap?.tiles.has(2));
   store.dispose();
+});
+
+test('shortenSiblingLabels strips shared separator prefixes without creating collisions', () => {
+  const shortened = shortenSiblingLabels([
+    'native_v2_admission',
+    'native_v2_delivery',
+    'native_v2_files',
+    'harnesses',
+    'source_code',
+  ]);
+  assert.equal(shortened.get('native_v2_admission'), 'admission');
+  assert.equal(shortened.get('native_v2_delivery'), 'delivery');
+  assert.equal(shortened.get('native_v2_files'), 'files');
+  assert.equal(shortened.get('harnesses'), 'harnesses');
+  assert.equal(shortened.get('source_code'), 'source_code');
+
+  const crates = shortenSiblingLabels([
+    'openengine-cluster-client/tests',
+    'openengine-cluster-server/tests',
+    'websocket',
+  ]);
+  assert.equal(crates.get('openengine-cluster-client/tests'), 'client/tests');
+  assert.equal(crates.get('openengine-cluster-server/tests'), 'server/tests');
+  assert.equal(crates.get('websocket'), 'websocket');
+
+  // Collision guard: never collapse a prefixed sibling onto an existing unprefixed sibling.
+  const colliding = shortenSiblingLabels(['core_api', 'core_cli', 'api']);
+  assert.equal(colliding.get('core_api'), 'core_api');
+  assert.equal(colliding.get('api'), 'api');
+  assert.equal(colliding.get('core_cli'), 'cli');
+});
+
+test('reveal with reframe eases back in after a permanent deletion without clipping while alive', () => {
+  const town: Bounds = { x1: -4, y1: -4, x2: 4, y2: 4, topZ: 110 };
+  const outlier: Bounds = { x1: 18, y1: -24, x2: 22, y2: -14, topZ: 210 };
+  const makeStage = (...boxes: Bounds[]) => {
+    const repositories = new Map(boxes.map((b, i) => [String(i), b]));
+    return { repositories, all: everythingOn(repositories) };
+  };
+  const stages = Array.from({ length: 42 }, (_, i) => (i >= 10 && i <= 18 ? makeStage(town, outlier) : makeStage(town)));
+  const view = { w: 1080, h: 1080 };
+  const path = reveal(stages, view, 0.85, { reframe: true });
+  // While the outlier is alive at shot 18, framing stays wide enough for it.
+  const wideScale = path.camera(18).scale;
+  // Once permanently deleted, framing settles smoothly back in to match the surviving town.
+  const settledScale = path.camera(35).scale;
+  const targetScale = stagePose(stages[stages.length - 1], view).scale;
+  assert.ok(settledScale > wideScale * 1.25, `expected settle-in (${settledScale}) > wide (${wideScale})`);
+  assert.ok(Math.abs(settledScale - targetScale) < 1e-6);
 });

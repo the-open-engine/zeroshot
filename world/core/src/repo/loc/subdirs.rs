@@ -78,6 +78,26 @@ fn is_wrapper_dir(name: &str) -> bool {
     )
 }
 
+fn is_leaf_only_dir(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "test"
+            | "tests"
+            | "__tests__"
+            | "spec"
+            | "specs"
+            | "fixture"
+            | "fixtures"
+            | "testdata"
+            | "e2e"
+            | "example"
+            | "examples"
+            | "bench"
+            | "benches"
+            | "benchmarks"
+    )
+}
+
 fn district_budget(total_loc: i64, total_files: i64) -> usize {
     if total_loc >= 25_000 || total_files >= 120 {
         14
@@ -199,7 +219,7 @@ impl SubInventory {
 
     fn expand_slot<'a>(slot: &Slot<'a>, include_docs: bool) -> Option<Vec<Slot<'a>>> {
         let node = slot.node?;
-        if slot.depth >= MAX_EXPAND_DEPTH {
+        if slot.depth >= MAX_EXPAND_DEPTH || is_leaf_only_dir(&slot.name) {
             return None;
         }
         let mut expanded = Self::unwrap_wrapper(&slot.path, node, slot.depth + 1, include_docs);
@@ -256,6 +276,7 @@ impl SubInventory {
                 .filter(|(_, s)| {
                     s.node.is_some()
                         && s.depth < MAX_EXPAND_DEPTH
+                        && !is_leaf_only_dir(&s.name)
                         && (s.sub.loc >= 2_500 || s.sub.files >= 12)
                 })
                 .max_by(|(_, a), (_, b)| {
@@ -280,6 +301,25 @@ impl SubInventory {
             .collect();
         list.sort_by(|a, b| (b.loc, b.files, &a.name).cmp(&(a.loc, a.files, &b.name)));
         list.truncate(budget);
+        // Disambiguate any duplicate leaf names (e.g. multiple crates' `tests` or `src`) with
+        // their nearest meaningful parent segment so overview building labels stay distinct.
+        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+        for s in &list {
+            *counts.entry(s.name.clone()).or_default() += 1;
+        }
+        for s in &mut list {
+            if counts.get(&s.name).copied().unwrap_or(0) > 1 {
+                let parts: Vec<&str> = s.path.split('/').collect();
+                if let Some(parent) = parts
+                    .iter()
+                    .rev()
+                    .skip(1)
+                    .find(|seg| **seg != top && !is_wrapper_dir(seg))
+                {
+                    s.name = format!("{parent}/{}", s.name);
+                }
+            }
+        }
         list
     }
 

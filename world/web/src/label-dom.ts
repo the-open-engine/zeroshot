@@ -114,8 +114,8 @@ export function hudExclusionBoxes(labelsEl: HTMLElement): ExclusionBox[] {
 }
 
 export function labelNudges(prio: number, kind?: string) {
-  // A caption underneath a roof must never slide onto a different house.
-  if (kind === 'building') return [[0, 0]];
+  // A caption underneath a roof can only drop a few pixels into its own yard, never onto a neighbor.
+  if (kind === 'building') return [[0, 0], [0, 7]];
   return prio >= LABEL_CONFIG.prio.town ? [...LABEL_CONFIG.nudges, ...LABEL_CONFIG.farNudges] : LABEL_CONFIG.nudges;
 }
 

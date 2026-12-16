@@ -49,11 +49,15 @@ export function placeDistrictPlots(opts: { cx: number; cy: number; rawFolders: F
   // Claim established plots first when a snapshot adds or reorders folders.
   const folders = rawFolders.map((fl, idx) => ({ fl, idx, old: previous.get(fl.name) }));
   folders.sort((a, b) => Number(!!b.old) - Number(!!a.old));
+  const hasMultiLevel = rawFolders.some(fl => (fl.children?.length ?? 0) >= 2);
   return folders.map(({ fl, idx, old }) => {
     const maxR = buildDistrictSubBuildings({ name: fl.name, px: 0, py: 0, loc: fl.loc || 0, files: fl.files, fresh: false, folderStack: fl.stack, children: fl.children, totalLoc: fl.loc, layout: fl.layout }).radius;
     const angle = phase + idx * 2.39996;
-    const preferred = offset(center, angle, coreR + maxR + access + Math.sqrt(idx + 1) * 0.16);
-    const at = old ? ground.add({ x: old.x, y: old.y, r: maxR }, access) : ground.place(preferred, maxR, angle, access);
+    const multiDistrict = (fl.children?.length ?? 0) >= 2;
+    const plotAccess = multiDistrict ? access + 0.45 : hasMultiLevel ? access + 0.20 : access;
+    const radialStep = hasMultiLevel ? 0.35 + Math.sqrt(idx + 1) * 0.28 : Math.sqrt(idx + 1) * 0.16;
+    const preferred = offset(center, angle, coreR + maxR + plotAccess + radialStep);
+    const at = old ? ground.add({ x: old.x, y: old.y, r: maxR }, plotAccess) : ground.place(preferred, maxR, angle, plotAccess);
     return { fl, idx, x: at.x, y: at.y, maxR };
   });
 }

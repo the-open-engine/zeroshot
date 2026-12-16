@@ -26,10 +26,10 @@ export function boundsToCamera(b: Bounds, viewport: ViewportSize, maxScale = 1.3
   const corners = [P(b.x1, b.y1, topZ), P(b.x2, b.y1, topZ), P(b.x2, b.y2, -20), P(b.x1, b.y2, -20)];
   const xs = corners.map(p => p[0]);
   const ys = corners.map(p => p[1]);
-  const left = Math.min(...xs) - 70;
-  const right = Math.max(...xs) + 70;
-  const top = Math.min(...ys) - 55;
-  const bottom = Math.max(...ys) + 78;
+  const left = Math.min(...xs) - 38;
+  const right = Math.max(...xs) + 38;
+  const top = Math.min(...ys) - 34;
+  const bottom = Math.max(...ys) + 46;
   const availW = Math.max(240, viewport.w - (viewport.rightInset || 0));
   const availH = Math.max(1, viewport.h);
   const scale = Math.max(0.11, Math.min(availW / (right - left), availH / (bottom - top), maxScale));
