@@ -96,15 +96,20 @@ test('interactive zoom reprojects settled tiles with zero CPU paints and settles
   assert.equal(cleared, 1, 'interactive frame must clear stale pixels before budget-limited tiles');
   assert.equal(paints - beforePan, INTERACTIVE_TILE_BUDGET, 'interactive pan caps fresh paints per frame');
 
-  // Large interactive zoom-out beyond settledLevel ratio draws cached settledLevel underlay beneath new tiles.
+  // Extreme 100x interactive zoom-out walks only cached tiles instead of scanning the old-level grid.
   draws = 0;
-  const beforeOut = paints;
+  let materialCalls = 0;
+  const beforeExtreme = paints;
   assert.equal(
-    drawTerrainTiles(ctx, { ...base, scale: 0.2 }, cache, paint, { interactive: true }),
+    drawTerrainTiles(ctx, { ...base, scale: 0.02 }, cache, paint, {
+      interactive: true,
+      material: () => { materialCalls++; return ''; },
+    }),
     false,
   );
-  assert.ok(paints - beforeOut <= INTERACTIVE_TILE_BUDGET);
-  assert.ok(draws > paints - beforeOut, 'cached settledLevel tiles underlay budget-limited zoom-out frames');
+  assert.ok(paints - beforeExtreme <= INTERACTIVE_TILE_BUDGET);
+  assert.ok(draws > paints - beforeExtreme, 'cached settledLevel tiles underlay extreme zoom-out');
+  assert.ok(materialCalls <= cache.tiles.size + 16, `underlay must stay O(cache), got ${materialCalls} material calls`);
 });
 
 test('coast geometry survives a camera zoom while the shader samples it at the new display density', () => {

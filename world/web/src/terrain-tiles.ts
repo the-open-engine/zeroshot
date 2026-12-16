@@ -55,17 +55,23 @@ function drawCachedUnderlay(
   const stride = TILE_PX * (scale / underlay.level);
   const grid = tileRange(cam, span, underlay.bounds);
   if (!grid) return;
+  const prefix = `${underlay.level}:`;
   const edgeX = (i: number) => Math.round(cam.x * cam.dpr + i * stride);
   const edgeY = (j: number) => Math.round(cam.y * cam.dpr + j * stride);
-  for (let i = grid.i0; i < grid.i1; i++) {
-    for (let j = grid.j0; j < grid.j1; j++) {
-      const tile = { x: -i * TILE_PX, y: -j * TILE_PX, w: TILE_PX, h: TILE_PX, dpr: 1, scale: underlay.level };
-      const material = typeof underlay.material === 'function' ? underlay.material(tile) : underlay.material ?? '';
-      const image = cache.tiles.get(`${underlay.level}:${i}:${j}:${material}`);
-      if (!image) continue;
-      const x = edgeX(i), y = edgeY(j);
-      ctx.drawImage(image, x, y, edgeX(i + 1) - x, edgeY(j + 1) - y);
-    }
+  for (const [key, image] of cache.tiles) {
+    if (!key.startsWith(prefix)) continue;
+    const rest = key.slice(prefix.length);
+    const sep1 = rest.indexOf(':');
+    const sep2 = sep1 < 0 ? -1 : rest.indexOf(':', sep1 + 1);
+    if (sep2 < 0) continue;
+    const i = Number(rest.slice(0, sep1));
+    const j = Number(rest.slice(sep1 + 1, sep2));
+    if (i < grid.i0 || i >= grid.i1 || j < grid.j0 || j >= grid.j1) continue;
+    const tile = { x: -i * TILE_PX, y: -j * TILE_PX, w: TILE_PX, h: TILE_PX, dpr: 1, scale: underlay.level };
+    const expected = typeof underlay.material === 'function' ? underlay.material(tile) : underlay.material ?? '';
+    if (rest.slice(sep2 + 1) !== expected) continue;
+    const x = edgeX(i), y = edgeY(j);
+    ctx.drawImage(image, x, y, edgeX(i + 1) - x, edgeY(j + 1) - y);
   }
 }
 
