@@ -40,7 +40,8 @@ Local runs don’t require a zeroshot account. Run history stays on your machine
 
 Working in ChatGPT, Codex or Claude? The [plugin](guides/plugins.md) runs zeroshot without the
 CLI. Prefer a browser? [`zeroshot ui`](getting-started/install.md#open-the-workspace-ui) edits
-profiles, follows live runs and replays finished ones.
+profiles, follows live runs and replays finished ones. Want to watch repositories and factories on
+a map? See [World](world/index.md).
 
 ## What a run needs
 
