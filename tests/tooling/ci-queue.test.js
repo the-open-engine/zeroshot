@@ -22,6 +22,7 @@ const fullJobs = [
   'docs-check',
   'target-image',
   'hosted-runs-conformance',
+  'hosted-runs-world-viewer',
   'world-check',
   'opcore-check',
 ];
@@ -119,11 +120,49 @@ it('runs bounded v5 conformance on all native OSes and preserves owned prefixes'
     'macos-latest',
     'windows-latest',
   ]);
+  const expectedSuites = ['cluster-and-lib', 'integration-portable', 'integration-local'];
+  assert.deepEqual(ci.jobs['hosted-runs-conformance'].strategy.matrix.suite, expectedSuites);
+  assert.deepEqual(ci.jobs['hosted-runs-conformance'].strategy.matrix.exclude, [
+    { os: 'windows-latest', suite: 'integration-local' },
+  ]);
+  const v5RunnerSource = fs.readFileSync(
+    path.join(root, 'scripts', 'test-hosted-runs-v5.py'),
+    'utf8'
+  );
+  const suitesMatch = v5RunnerSource.match(/SUITES\s*=\s*\(([^)]+)\)/);
+  assert.ok(suitesMatch, 'scripts/test-hosted-runs-v5.py must declare SUITES');
+  const scriptSuites = [...suitesMatch[1].matchAll(/['"]([^'"]+)['"]/g)]
+    .map((match) => match[1])
+    .filter((suite) => suite !== 'all');
+  assert.deepEqual(scriptSuites, expectedSuites);
   assert.ok(
     ci.jobs['hosted-runs-conformance'].steps.some(
-      (step) => step.run === 'python scripts/test-hosted-runs-v5.py'
+      (step) => step.run === 'python scripts/test-hosted-runs-v5.py --suite ${{ matrix.suite }}'
     )
   );
+  const sdkStep = ci.jobs['hosted-runs-conformance'].steps.find(
+    (step) => step.name === 'Test SDK stream frame boundaries'
+  );
+  assert.equal(sdkStep?.if, "matrix.suite == 'cluster-and-lib'");
+  assert.deepEqual(ci.jobs['hosted-runs-world-viewer'].strategy.matrix.os, [
+    'ubuntu-latest',
+    'macos-latest',
+    'windows-latest',
+  ]);
+  for (const stepName of [
+    'Build shared standalone and embedded viewer',
+    'Build and test the World player',
+    'Test the World Rust workspace',
+    'Build the combined CLI',
+    'Exercise the embedded World player',
+    'Test repository viewer',
+    'Test viewer lifecycle handoffs',
+  ]) {
+    assert.ok(
+      ci.jobs['hosted-runs-world-viewer'].steps.some((step) => step.name === stepName),
+      `hosted-runs-world-viewer should include ${stepName}`
+    );
+  }
   const steps = ci.jobs['hosted-runs-conformance'].steps;
   const sidecar = steps.findIndex((step) => step.run?.includes('build-restic.sh'));
   const go = steps.findIndex((step) => step.uses?.startsWith('actions/setup-go@'));
@@ -131,7 +170,7 @@ it('runs bounded v5 conformance on all native OSes and preserves owned prefixes'
   assert.equal(steps[go].if, undefined);
   assert.match(steps[go].uses, /@[0-9a-f]{40}$/);
   assert.equal(`go${steps[go].with['go-version']}`, steps[sidecar].env.GOTOOLCHAIN);
-  for (const jobName of ['hosted-runs-conformance', 'world-check']) {
+  for (const jobName of ['hosted-runs-conformance', 'hosted-runs-world-viewer', 'world-check']) {
     assert.equal(
       ci.jobs[jobName].strategy['fail-fast'],
       "${{ github.event_name == 'merge_group' }}",
@@ -272,13 +311,16 @@ it(
       for (const lane of [
         'IMAGE',
         'HOSTED_CONFORMANCE',
+        'HOSTED_WORLD_VIEWER',
         'TOOLING',
         'NPM',
         'DOCS',
         'PYTHON',
         'README',
       ]) {
-        const owner = ['IMAGE', 'HOSTED_CONFORMANCE'].includes(lane) ? 'NATIVE' : lane;
+        const owner = ['IMAGE', 'HOSTED_CONFORMANCE', 'HOSTED_WORLD_VIEWER'].includes(lane)
+          ? 'NATIVE'
+          : lane;
         env[lane + '_RESULT'] = env[owner + '_SELECTED'] === 'true' ? 'success' : 'skipped';
       }
       for (const status of ['success', 'failure', 'cancelled', 'skipped', '']) {
