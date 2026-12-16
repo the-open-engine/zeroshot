@@ -303,7 +303,7 @@ test('EmbeddedTransport refreshes already-loaded VillageStore rooms on replaceme
   const unsub = transport.subscribePush({
     onVillageAtlas() {
       atlasEvents++;
-      store.refreshLoaded();
+      store.refreshLoaded(true);
     },
   });
 
@@ -434,4 +434,48 @@ test('prepareRevealDrillDown waits for history-backed atlas before choosing targ
   assert.equal(target?.buildingPath, 'core');
   assert.equal(target?.roomPath, 'core/engine');
   village.dispose();
+});
+
+test('VillageStore.refreshLoaded(true) queues a follow-up refresh while a village request is in flight', async () => {
+  const oldRoot = makeWard(0, '', 5_000, 2);
+  const oldRoom = makeWard(1, 'old-room', 5_000, 2);
+  const newRoot = makeWard(0, '', 8_000, 4);
+  const newRoom = makeWard(2, 'fresh-room', 8_000, 4);
+  let releaseFirst!: () => void;
+  let calls = 0;
+
+  const transport = {
+    capabilities: { village: true, localActions: false, recording: false },
+    fetchVillage: async () => {
+      calls++;
+      if (calls === 1) {
+        await new Promise<void>(resolve => { releaseFirst = resolve; });
+        return {
+          grouping: 'folders',
+          version: 'public',
+          root: oldRoot,
+          tiles: { '0': { wards: [oldRoom], lots: [], streets: [] }, '1': { wards: [], lots: [makeLot('old-room/a.ts', 200)], streets: [] } },
+        } as VillagePage;
+      }
+      return {
+        grouping: 'folders',
+        version: 'public#1',
+        root: newRoot,
+        tiles: { '0': { wards: [newRoom], lots: [], streets: [] }, '2': { wards: [], lots: [makeLot('fresh-room/b.ts', 600)], streets: [] } },
+      } as VillagePage;
+    },
+  } as unknown as WorldTransport;
+
+  const store = new VillageStore(transport, () => {});
+  store.ensure('demo');
+  // Replacement atlas arrives before the initial request finishes.
+  store.refreshLoaded(true);
+  releaseFirst();
+  await new Promise(r => setTimeout(r, 20));
+  const snap = store.snapshot('demo', 0, true);
+  assert.equal(calls, 2);
+  assert.equal(snap?.tiles.get(0)?.wards[0]?.path, 'fresh-room');
+  assert.equal(snap?.tiles.has(1), false);
+  assert.ok(snap?.tiles.has(2));
+  store.dispose();
 });

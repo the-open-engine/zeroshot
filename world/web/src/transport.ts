@@ -227,9 +227,12 @@ export class EmbeddedTransport implements WorldTransport {
       this.status = next;
       this.awaitingCheckpoint = false;
       const inlineVillages = (payload as Record<string, unknown> | null)?.villages;
-      if (this.staticVillages.registerMap(inlineVillages) && !this.capabilities.village) {
-        this.capabilities.village = true;
-        handlers.onCapabilities?.(this.capabilities);
+      if (this.staticVillages.registerMap(inlineVillages)) {
+        if (!this.capabilities.village) {
+          this.capabilities.village = true;
+          handlers.onCapabilities?.(this.capabilities);
+        }
+        handlers.onVillageAtlas?.();
       }
     } catch (error) {
       this.reportError(String(error));

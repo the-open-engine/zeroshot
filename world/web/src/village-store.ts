@@ -213,9 +213,9 @@ export class VillageStore {
     return comp?.f.layoutTree ? { ...(typeof target === 'string' ? { factory: target } : target), grouping: comp.f.layoutDefinition!.grouping } : target;
   }
 
-  refreshLoaded() {
+  refreshLoaded(force = false) {
     if (!this.available()) return;
-    for (const stream of this.streams.values()) void stream.refresh();
+    for (const stream of this.streams.values()) void stream.refresh(force);
   }
 
   dispose() {

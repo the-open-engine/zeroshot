@@ -14,7 +14,6 @@ function keyFor(key: string, grouping: string) {
 
 interface StoredAtlas {
   page: VillagePage;
-  base: string;
   version: string;
 }
 
@@ -31,10 +30,10 @@ export class StaticVillageStore {
     const slot = keyFor(key, page.grouping || 'folders');
     const base = page.version ?? 'public';
     const existing = this.atlases.get(slot);
-    // Guarantee a fresh version token when replacing an atlas with the same nominal version
-    // (such as "public") so VillageStream clears stale tiles and redraws the updated rooms.
-    const version = existing && existing.base === base ? `${base}#${++this.revision}` : base;
-    this.atlases.set(slot, { page, base, version });
+    // Guarantee a monotonically fresh version token on every replacement so VillageStream
+    // always clears stale tiles and redraws updated rooms, even if the nominal version repeats.
+    const version = existing ? `${base}#${++this.revision}` : base;
+    this.atlases.set(slot, { page, version });
     return true;
   }
 

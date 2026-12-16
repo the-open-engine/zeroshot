@@ -238,7 +238,7 @@ function wireSnapshots(app: WorldApp, loop: RenderLoop, signal: AbortSignal) {
       app.palette.refresh();
     },
     onVillageAtlas() {
-      app.village.refreshLoaded();
+      app.village.refreshLoaded(true);
       loop.redraw();
     },
     onVisibility(paused) {

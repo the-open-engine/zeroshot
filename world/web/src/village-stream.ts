@@ -20,6 +20,7 @@ export class VillageStream {
   error = '';
   private arrived = new Map<number, number>();
   private busy = false;
+  private pendingRefresh = false;
   private disposed = false;
   private timer?: ReturnType<typeof setTimeout>;
   private historyTimer?: ReturnType<typeof setTimeout>;
@@ -71,9 +72,19 @@ export class VillageStream {
     this.install(page);
   }
 
-  async refresh() {
-    if (this.busy || this.disposed || Date.now() < this.nextRetry) return;
+  async refresh(force = false) {
+    if (this.disposed) return;
+    if (force) {
+      clearTimeout(this.timer);
+      this.nextRetry = 0;
+    }
+    if (this.busy) {
+      if (force) this.pendingRefresh = true;
+      return;
+    }
+    if (!force && Date.now() < this.nextRetry) return;
     this.busy = true;
+    this.pendingRefresh = false;
     try {
       const page = await this.page();
       if (this.disposed) return;
@@ -84,7 +95,13 @@ export class VillageStream {
       this.nextRetry = Date.now() + 3000;
     } finally {
       this.busy = false;
-      if (!this.disposed) this.changed();
+      if (!this.disposed) {
+        this.changed();
+        if (this.pendingRefresh) {
+          this.pendingRefresh = false;
+          void this.refresh(true);
+        }
+      }
     }
   }
   request(ids: number[], paths: string[] = []) {
@@ -112,7 +129,13 @@ export class VillageStream {
       this.retry(2000);
     } finally {
       this.busy = false;
-      if (!this.disposed) this.changed();
+      if (!this.disposed) {
+        this.changed();
+        if (this.pendingRefresh) {
+          this.pendingRefresh = false;
+          void this.refresh(true);
+        }
+      }
     }
   }
 
