@@ -270,10 +270,12 @@ interface DrillTiming {
   viewport: Viewport;
   growthShare: number;
   movingShare: number;
+  closingOverview?: CameraPose;
 }
 
 function drillPoseAt(
   overview: CameraPose,
+  closing: CameraPose,
   target: DrillDownTarget,
   d: number,
   viewport: Viewport,
@@ -286,13 +288,13 @@ function drillPoseAt(
     if (u <= 0.44) return target.buildingPose;
     if (u <= 0.64) return zoomPanPose(target.buildingPose, target.roomPose, smootherstep((u - 0.44) / 0.20), viewport);
     if (u <= 0.78) return target.roomPose;
-    return zoomPanPose(target.roomPose, overview, smootherstep((u - 0.78) / 0.22), viewport);
+    return zoomPanPose(target.roomPose, closing, smootherstep((u - 0.78) / 0.22), viewport);
   }
   // 1-level dive (shallow repo): settle -> zoom into building (roof cutaway + crates) -> hold -> pull back
   if (u <= 0.10) return overview;
   if (u <= 0.42) return zoomPanPose(overview, target.buildingPose, smootherstep((u - 0.10) / 0.32), viewport);
   if (u <= 0.68) return target.buildingPose;
-  return zoomPanPose(target.buildingPose, overview, smootherstep((u - 0.68) / 0.32), viewport);
+  return zoomPanPose(target.buildingPose, closing, smootherstep((u - 0.68) / 0.32), viewport);
 }
 
 /**
@@ -307,14 +309,15 @@ export function composeRevealWithDrillDown(
   const { viewport, growthShare, movingShare } = timing;
   const maxShot = Math.max(1, base.count - 1);
   const overview = base.camera(maxShot);
+  const closing = timing.closingOverview ?? overview;
   const span = Math.max(1e-6, movingShare - growthShare);
   return {
     count: base.count,
     camera(shot: number) {
       const progress = shot / maxShot;
       if (progress <= growthShare) return base.camera(shot);
-      if (progress >= movingShare) return overview;
-      return drillPoseAt(overview, target, (progress - growthShare) / span, viewport);
+      if (progress >= movingShare) return closing;
+      return drillPoseAt(overview, closing, target, (progress - growthShare) / span, viewport);
     },
     subject(shot: number) {
       const progress = shot / maxShot;

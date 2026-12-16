@@ -246,7 +246,7 @@ function showDistricts({ state, cam }: Pick<VillageLabelContext, 'state' | 'cam'
 }
 
 function showBuildingNames(state: AppState, tier: number) {
-  return tier >= 2 || isAllLabels(state) || !!state.shot;
+  return tier >= 1 || isAllLabels(state) || !!state.shot;
 }
 
 export function collectVillageLabels(ctx: VillageLabelContext, comp: Compound, tier = 2) {

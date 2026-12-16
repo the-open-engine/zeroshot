@@ -78,6 +78,26 @@ fn is_wrapper_dir(name: &str) -> bool {
     )
 }
 
+fn is_leaf_only_dir(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "test"
+            | "tests"
+            | "__tests__"
+            | "spec"
+            | "specs"
+            | "fixture"
+            | "fixtures"
+            | "testdata"
+            | "e2e"
+            | "example"
+            | "examples"
+            | "bench"
+            | "benches"
+            | "benchmarks"
+    )
+}
+
 fn district_budget(total_loc: i64, total_files: i64) -> usize {
     if total_loc >= 25_000 || total_files >= 120 {
         14
@@ -199,7 +219,7 @@ impl SubInventory {
 
     fn expand_slot<'a>(slot: &Slot<'a>, include_docs: bool) -> Option<Vec<Slot<'a>>> {
         let node = slot.node?;
-        if slot.depth >= MAX_EXPAND_DEPTH {
+        if slot.depth >= MAX_EXPAND_DEPTH || is_leaf_only_dir(&slot.name) {
             return None;
         }
         let mut expanded = Self::unwrap_wrapper(&slot.path, node, slot.depth + 1, include_docs);
@@ -209,6 +229,7 @@ impl SubInventory {
             if expanded.len() == 1
                 && let Some(only) = expanded.first()
                 && only.node.is_some()
+                && !is_leaf_only_dir(&only.name)
                 && (is_wrapper_dir(&only.name)
                     || only.node.is_some_and(|n| {
                         n.children.values().filter(|c| c.total.files > 0).count() >= 2
@@ -256,6 +277,7 @@ impl SubInventory {
                 .filter(|(_, s)| {
                     s.node.is_some()
                         && s.depth < MAX_EXPAND_DEPTH
+                        && !is_leaf_only_dir(&s.name)
                         && (s.sub.loc >= 2_500 || s.sub.files >= 12)
                 })
                 .max_by(|(_, a), (_, b)| {
@@ -280,6 +302,25 @@ impl SubInventory {
             .collect();
         list.sort_by(|a, b| (b.loc, b.files, &a.name).cmp(&(a.loc, a.files, &b.name)));
         list.truncate(budget);
+        // Disambiguate any duplicate leaf names (e.g. multiple crates' `tests` or `src`) with
+        // their nearest meaningful parent segment so overview building labels stay distinct.
+        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+        for s in &list {
+            *counts.entry(s.name.clone()).or_default() += 1;
+        }
+        for s in &mut list {
+            if counts.get(&s.name).copied().unwrap_or(0) > 1 {
+                let parts: Vec<&str> = s.path.split('/').collect();
+                if let Some(parent) = parts
+                    .iter()
+                    .rev()
+                    .skip(1)
+                    .find(|seg| **seg != top && !is_wrapper_dir(seg))
+                {
+                    s.name = format!("{parent}/{}", s.name);
+                }
+            }
+        }
         list
     }
 
@@ -292,5 +333,39 @@ impl SubInventory {
             }
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn single_child_leaf_only_tests_dir_is_not_split_into_sub_buildings() {
+        let mut inv = SubInventory::default();
+        for i in 0..8 {
+            inv.record_sub(
+                &format!("modules/engine/tests/unit/u{i}.rs"),
+                Some("code"),
+                Some("systems"),
+                500,
+                1,
+            );
+            inv.record_sub(
+                &format!("modules/engine/tests/integration/i{i}.rs"),
+                Some("code"),
+                Some("systems"),
+                500,
+                1,
+            );
+        }
+        inv.record_sub("modules/core/lib.rs", Some("code"), Some("systems"), 800, 1);
+        let built = inv.build_sub_dirs(true);
+        let subs = built.get("modules").expect("modules subdirs");
+        let names: Vec<&str> = subs.iter().map(|s| s.name.as_str()).collect();
+        assert!(
+            !names.contains(&"unit") && !names.contains(&"integration"),
+            "leaf-only `tests` single-child container should not split into sub-buildings: {names:?}"
+        );
     }
 }

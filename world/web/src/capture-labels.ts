@@ -61,10 +61,14 @@ export function videoLabelBox(c: CanvasRenderingContext2D, caption: LabelCaption
   const width = town ? measureTownPill(c, caption).pw : c.measureText(caption.title).width + (building ? 4 : 12);
   const height = town ? 20 : building ? 14 : 17;
   // Measure and draw at the same size so the placement pass reserves the full pill.
-  // A 1080px square summary uses 22px town names, 17px folders and 14px buildings.
-  const desired = summaryUnit === undefined ? 1 : summaryUnit * (town ? 22 / 11.5 : building ? 14 / 10 : 17 / 10.5);
+  // A 1080px square summary uses 22px town names, 17px folders and 11.5px buildings.
+  const desired = summaryUnit === undefined ? 1 : summaryUnit * (town ? 22 / 11.5 : building ? 11.5 / 10 : 17 / 10.5);
   const scale = Math.min(desired, Math.max(1, view.w - 34) / width);
-  return { w: width * scale + 6, h: height * scale + 4, rec: { ...caption, videoScale: scale } };
+  return {
+    w: width * scale + (building ? 3 : 6),
+    h: height * scale + (building ? 2 : 4),
+    rec: { ...caption, videoScale: scale },
+  };
 }
 
 function drawTownPillShell(c: CanvasRenderingContext2D, rect: Position & { w: number; h?: number }, r: LabelCaption, tok: Readonly<Record<string, string>>) {

@@ -8,7 +8,7 @@ import {
   DRILL_MIN_MOVING_S,
   type DrillDownTarget,
 } from './drill-down.js';
-import { reveal } from './reveal.js';
+import { reveal, stagePose } from './reveal.js';
 import type { Bounds } from './camera.js';
 import type { ShotPlan } from './cameraman.js';
 import { planFloaters } from './clip-feedback.js';
@@ -259,9 +259,10 @@ function planAutoShots(
     const growth = hasDrill ? Math.max(2, Math.round(moving * DRILL_GROWTH_SHARE)) : moving;
     const growthShare = growth / Math.max(1, survey.frames - 1);
     const movingShare = moving / Math.max(1, survey.frames - 1);
-    const base = reveal(stages, viewport, growthShare);
+    const base = reveal(stages, viewport, growthShare, { reframe: true });
+    const closingOverview = stagePose(stages[stages.length - 1], viewport);
     return hasDrill && options.drillDown
-      ? composeRevealWithDrillDown(base, options.drillDown, { viewport, growthShare, movingShare })
+      ? composeRevealWithDrillDown(base, options.drillDown, { viewport, growthShare, movingShare, closingOverview })
       : base;
   }
   const subjects = wantedSubjects(stages, windows, curves, interactive ? 0 : OPEN_S * SHOTS_PER_S, survey.close);
