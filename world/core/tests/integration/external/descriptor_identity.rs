@@ -44,6 +44,7 @@ fn history(home: &Path, repo: &Path, live: &[Value]) -> Vec<Value> {
         live,
         HistoryOptions {
             home,
+            config_dir: &home.join(".config/zeroshot-world"),
             cache_dir: &home.join("cache"),
             now: NOW as f64,
             record_observations: false,

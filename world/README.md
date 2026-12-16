@@ -22,6 +22,23 @@ The `world` feature embeds the built web assets in the executable. Rebuild after
 them. To build the profile editor too, build [ui](../ui/README.md) and use
 `--features ui,world`.
 
+## Rust embedding
+
+Pass resolved inputs to `WorldStore::new(WorldConfig)`, or use the same configuration with
+`snapshot_typed(&config, runs)` for a one-shot export. The core does not select environment
+feeds or a user configuration directory. External agent scans and broad discovery are opt-in.
+Target settings, markers, and harness overrides (`harnesses/*.toml`) use the supplied directory.
+
+```rust
+use std::sync::Arc;
+use zeroshot_world_core::world::{WorldConfig, WorldStore};
+
+let config = WorldConfig::new("/app/world-config")
+    .paths(Arc::new(|| vec!["/app/checkout".into()]))
+    .focus(Some(0));
+let store = WorldStore::new(config);
+```
+
 ## Check the player
 
 ```sh

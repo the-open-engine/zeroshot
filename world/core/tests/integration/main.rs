@@ -17,4 +17,5 @@ mod loc_settlement_tests;
 mod relations_tests;
 mod timeline_tests;
 mod village_tests;
+mod world_config_tests;
 mod world_server_tests;

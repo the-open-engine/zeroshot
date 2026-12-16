@@ -7,12 +7,15 @@ use std::{
     process::ExitCode,
     sync::Arc,
 };
-use zeroshot_world_cli::{Output, Paths, local_terminal, serve};
+use zeroshot_world_cli::{
+    Output, Paths, default_config_dir, discover_paths, factory_feeds_from_cli, local_terminal,
+    serve,
+};
 use zeroshot_world_core::{
     error::Result,
     feeds::FactoryFeedSet,
     host, server,
-    world::{self, WorldStore},
+    world::{self, WorldConfig, WorldStore},
 };
 
 #[derive(Subcommand)]
@@ -69,7 +72,7 @@ fn sources(paths: &[String], has_factory_feed: bool) -> io::Result<Paths> {
         if has_factory_feed {
             return Ok(Arc::new(Vec::new));
         }
-        return Ok(Arc::new(world::discover_paths));
+        return Ok(Arc::new(discover_paths));
     }
     let cwd = std::env::current_dir()?;
     let resolved: Vec<_> = paths
@@ -86,17 +89,11 @@ fn sources(paths: &[String], has_factory_feed: bool) -> io::Result<Paths> {
     Ok(Arc::new(move || resolved.clone()))
 }
 
-fn print_snapshot(
-    paths: &[String],
-    unlisted: bool,
-    focus: Option<usize>,
-    public: bool,
-    factory_feeds: FactoryFeedSet,
-) -> ExitCode {
+fn print_snapshot(config: &WorldConfig, public: bool) -> ExitCode {
     let published = if public {
-        world::snapshot_public_typed(paths, unlisted, focus)
+        world::snapshot_public_typed(config)
     } else {
-        world::snapshot_typed_with_feeds(paths, unlisted, focus, None, factory_feeds)
+        world::snapshot_typed(config, None)
     };
     let (snap, bytes) = match published {
         Ok(published) => published,
@@ -124,28 +121,33 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         Output::Standalone
     };
     if let Some(path) = cli.snapshot {
-        let started = server::start_snapshot_loopback(path, cli.port).await;
+        let started = server::start_snapshot_loopback(
+            path,
+            cli.port,
+            Some(default_config_dir().join("skins")),
+        )
+        .await;
         return serve(started, cli.port, open, output).await;
     }
     let factory_feeds = if cli.public {
         FactoryFeedSet::none()
     } else {
-        FactoryFeedSet::from_cli(&cli.factory_feeds)?
+        factory_feeds_from_cli(&cli.factory_feeds)?
     };
     let has_feeds = !factory_feeds.is_empty();
     let paths = sources(&cli.paths, has_feeds)?;
     let unlisted = cli.paths.is_empty() && !has_feeds;
     let focus = (cli.paths.len() == 1 && !has_feeds).then_some(0);
+    let config = WorldConfig::new(default_config_dir())
+        .paths(paths)
+        .unlisted(unlisted)
+        .include_agents(true)
+        .focus(focus)
+        .factory_feeds(factory_feeds);
     if cli.json {
-        return Ok(print_snapshot(
-            &paths(),
-            unlisted,
-            focus,
-            cli.public,
-            factory_feeds,
-        ));
+        return Ok(print_snapshot(&config, cli.public));
     }
-    let store = WorldStore::with_factory_feeds(paths, unlisted, focus, factory_feeds);
+    let store = WorldStore::new(config);
     let started = server::start_loopback(store, cli.port).await;
     serve(started, cli.port, open, output).await
 }

@@ -79,7 +79,7 @@ impl LastMap {
         if parsed["schema"].as_u64().unwrap_or(0) < 2 {
             return None;
         }
-        // Older saved maps predate the typed contract. Normalize before embedding them too.
+        // Validate the saved snapshot before embedding it.
         serde_json::to_string(&startup_copy(&parsed)?).ok()
     }
 }
@@ -181,14 +181,14 @@ mod tests {
         let a = dir.path().join("last-map-a.json");
         let b = dir.path().join("last-map-b.json");
         map.prime_at(a.clone());
-        map.save(&json!({"at": "first", "factories": [{"factory":"alpha"}]}));
+        map.save(&json!({"schemaVersion": 1, "at": "first", "factories": [{"factory":"alpha"}]}));
         map.prime_at(b);
         assert!(map.load().is_none());
         // A new selection can have the same layout and still needs its own save.
-        map.save(&json!({"at": "second", "factories": [{"factory":"alpha"}]}));
+        map.save(&json!({"schemaVersion": 1, "at": "second", "factories": [{"factory":"alpha"}]}));
         let saved = || serde_json::from_str::<Value>(&map.load().unwrap()).unwrap();
         assert_eq!(saved()["at"], "second");
-        map.save(&json!({"at": "third", "factories": [{"factory":"beta"}]}));
+        map.save(&json!({"schemaVersion": 1, "at": "third", "factories": [{"factory":"beta"}]}));
         map.prime_at(a);
         assert_eq!(saved()["at"], "first");
     }
@@ -202,21 +202,29 @@ mod tests {
             || serde_json::from_str::<Value>(&map.load().unwrap()).unwrap()["at"].clone();
         let road = |weight: u64, grade: u64| json!([{"from": "a", "to": "b", "weight": weight, "grade": grade}]);
         let towns = json!([{"factory": "a"}, {"factory": "b"}]);
-        map.save(&json!({"at": "1", "factories": towns, "relations": road(4, 1)}));
-        map.save(&json!({"at": "2", "factories": towns, "relations": road(9, 1)}));
+        map.save(
+            &json!({"schemaVersion": 1, "at": "1", "factories": towns, "relations": road(4, 1)}),
+        );
+        map.save(
+            &json!({"schemaVersion": 1, "at": "2", "factories": towns, "relations": road(9, 1)}),
+        );
         assert_eq!(
             saved_at(),
             "1",
             "more references on the same road wait for the next save"
         );
-        map.save(&json!({"at": "3", "factories": towns, "relations": road(15, 2)}));
+        map.save(
+            &json!({"schemaVersion": 1, "at": "3", "factories": towns, "relations": road(15, 2)}),
+        );
         assert_eq!(
             saved_at(),
             "3",
             "a road paved to a higher grade is saved at once"
         );
         let more = json!([{"factory": "a"}, {"factory": "b"}, {"factory": "c"}]);
-        map.save(&json!({"at": "4", "factories": more, "relations": road(15, 2)}));
+        map.save(
+            &json!({"schemaVersion": 1, "at": "4", "factories": more, "relations": road(15, 2)}),
+        );
         assert_eq!(saved_at(), "4", "a new town is saved at once");
     }
 
@@ -244,14 +252,15 @@ mod tests {
         map.prime_at(dir.path().join("last-map-00000000000000ff.json"));
         assert!(map.load().is_none());
         for incomplete in [
-            json!({"at": "t", "loading": true, "factories": [{"factory": "a"}]}),
-            json!({"at": "t", "hydrating": true, "factories": [{"factory": "a"}]}),
-            json!({"at": "t", "factories": []}),
+            json!({"schemaVersion": 1, "at": "t", "loading": true, "factories": [{"factory": "a"}]}),
+            json!({"schemaVersion": 1, "at": "t", "hydrating": true, "factories": [{"factory": "a"}]}),
+            json!({"schemaVersion": 1, "at": "t", "factories": []}),
         ] {
             map.save(&incomplete);
             assert!(map.load().is_none(), "an incomplete map is never saved");
         }
         map.save(&json!({
+            "schemaVersion": 1,
             "at": "t", "factories": [{"factory": "a"}], "relations": [{"from": "a", "to": "b"}],
             "externalAgents": [{"id": "claude:1", "state": "working"}], "expeditions": [{"id": "run"}],
             "externalAgentTimeline": [1], "expeditionTimeline": [2]
@@ -265,7 +274,7 @@ mod tests {
             assert_eq!(saved[key], json!([]), "{key}");
         }
         assert_eq!(saved["relations"], json!([{"from": "a", "to": "b"}]));
-        map.save(&json!({"at": "later", "factories": [{"factory": "a"}], "relations": [{"from": "a", "to": "b"}]}));
+        map.save(&json!({"schemaVersion": 1, "at": "later", "factories": [{"factory": "a"}], "relations": [{"from": "a", "to": "b"}]}));
         let kept: Value = serde_json::from_str(&map.load().unwrap()).unwrap();
         assert_eq!(kept["at"], "t", "saves of the same layout are spaced out");
         assert!(

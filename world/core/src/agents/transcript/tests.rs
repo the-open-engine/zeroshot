@@ -3,7 +3,8 @@ use super::*;
 fn conversation_titles_come_from_the_summaries_store() {
     let tmp = tempfile::tempdir().unwrap();
     let db = tmp.path().join("conversation_summaries.db");
-    let mut d = crate::agents::harnesses::get("antigravity")
+    let mut d = crate::agents::harnesses::registry(&tmp.path().join("config"))
+        .get("antigravity")
         .unwrap()
         .clone();
     d.transcript.titles = db.to_string_lossy().into_owned();

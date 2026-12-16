@@ -108,7 +108,7 @@ test('createTargetActions toggles visibility, promotes discovered repos, adds ta
   let changed = 0;
   const transport: WorldTransport = {
     capabilities: { localActions: true, recording: true },
-    fetchStatus: async () => ({ loading: true }),
+    fetchStatus: async () => ({ schemaVersion: 1, loading: true }),
     fetchSkins: async () => ({ skins: [] }),
     fetchTargets: async () => ({
       targets: ['/repos/core'],

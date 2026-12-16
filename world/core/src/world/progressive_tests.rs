@@ -33,6 +33,7 @@ fn publishes_local_then_recent_then_older_history_and_keeps_json_complete() {
     let (snapshot, _) = assemble(
         &paths,
         SnapshotOptions {
+            config_dir: dir.path().join("config"),
             unlisted: false,
             include_agents: true,
             focus: Some(0),
@@ -78,7 +79,13 @@ fn publishes_local_then_recent_then_older_history_and_keeps_json_complete() {
     assert!(snapshot["factories"][0].get("connections").is_none());
     assert_eq!(final_state["historyComplete"], true);
     assert!(snapshot.get("hydrating").is_none());
-    let mut once = snapshot_once(&paths, false, Some(0), Some(vec![]));
+    let mut once = snapshot_once(
+        &crate::world::WorldConfig::new(dir.path())
+            .paths(std::sync::Arc::new(move || paths.to_vec()))
+            .include_agents(true)
+            .focus(Some(0)),
+        Some(vec![]),
+    );
     let exported = once["factories"][0].as_object_mut().unwrap();
     assert!(exported.remove("connections").is_some());
     assert_eq!(once["factories"], snapshot["factories"]);
@@ -92,7 +99,12 @@ fn unborn_repo_is_a_founding_site_with_local_districts() {
     std::fs::create_dir(dir.path().join("src")).unwrap();
     std::fs::create_dir(dir.path().join("node_modules")).unwrap();
     let paths = [dir.path().to_string_lossy().into_owned()];
-    let snapshot = snapshot_once(&paths, false, None, Some(vec![]));
+    let snapshot = snapshot_once(
+        &crate::world::WorldConfig::new(dir.path())
+            .paths(std::sync::Arc::new(move || paths.to_vec()))
+            .include_agents(true),
+        Some(vec![]),
+    );
     let entry = &snapshot["factories"][0];
     assert!(entry.get("error").is_none());
     assert_eq!(entry["settlement"]["totalCommits"], 0);
@@ -153,7 +165,7 @@ fn custom_hosted_feed_preserves_run_timeline_and_active_run_details() {
                 factories: vec![FactoryFeedEntry {
                     name: "acme/payments".into(),
                     title_prefix: Some("Platform:".into()),
-                    github_url: Some("https://github.com/acme/payments".into()),
+                    web_url: Some("https://github.com/acme/payments".into()),
                     run_timeline: vec![schema::Run {
                         id: "hosted-done-1".into(),
                         title: Some("Platform: nightly check".into()),
@@ -181,10 +193,12 @@ fn custom_hosted_feed_preserves_run_timeline_and_active_run_details() {
         }
     }
 
+    let dir = tempfile::tempdir().unwrap();
     let feeds = FactoryFeedSet::none().with_feed(Arc::new(HostedFeed));
     let (snapshot, _) = assemble(
         &[],
         SnapshotOptions {
+            config_dir: dir.path().join("config"),
             unlisted: false,
             include_agents: false,
             focus: None,

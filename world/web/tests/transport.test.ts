@@ -7,6 +7,7 @@ import { EmbeddedTransport, LoopbackTransport } from '../src/transport';
 import { createSnapshotController } from '../src/snapshot-controller';
 
 const initial: WorldSnapshot = {
+  schemaVersion: 1,
   at: '2026-01-10', factories: [], expeditions: [], expeditionTimeline: [],
   externalAgents: [], externalAgentTimeline: [], relations: [],
 };

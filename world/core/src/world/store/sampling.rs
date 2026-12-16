@@ -31,6 +31,7 @@ impl WorldStore {
             let paths = (self.paths)();
             self.last_map.prime(&self.map_key(&paths));
             let options = SnapshotOptions {
+                config_dir: self.config_dir.clone(),
                 unlisted: self.unlisted,
                 include_agents: self.include_agents,
                 focus: self.focus,

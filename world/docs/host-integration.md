@@ -2,6 +2,9 @@
 
 Host applications embed the built `embed.html` bundle in an `<iframe>` and exchange versioned `postMessage` events with `EmbeddedTransport`.
 
+Snapshots, including loading envelopes, require `schemaVersion: 1`. Unversioned snapshots
+and other schema versions are rejected. Repository browser links use `webUrl` for any Git forge.
+
 ## Showcase URL parameters (opt-in)
 
 When omitted, `embed.html` keeps the standard full HUD and interactive defaults. Pass query parameters on `embed.html` to enable website showcase behavior:

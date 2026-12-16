@@ -215,7 +215,7 @@ fn groups_hosted_factories_by_repo_and_projects_foundries_and_observations() {
         .find(|f| f.name == "acme/demo")
         .unwrap();
     assert_eq!(
-        repo.github_url.as_deref(),
+        repo.web_url.as_deref(),
         Some("https://github.com/acme/demo")
     );
     assert_eq!(repo.base_branch.as_deref(), Some("main"));
@@ -637,5 +637,171 @@ fn world_tracking_limit_only_evicts_confirmed_absent_factories() {
             assert_eq!(observations.len(), 1);
             assert_eq!(observations[0].at, timestamp_ms(at));
         }
+    }
+}
+
+#[test]
+fn world_hosted_repository_links_preserve_non_github_forges() {
+    for (provider, base_url, name, expected) in [
+        (
+            "source.gitlab",
+            "https://gitlab.example/",
+            "Group/Subgroup/Repo",
+            "https://gitlab.example/Group/Subgroup/Repo",
+        ),
+        (
+            "source.custom",
+            "https://forge.example",
+            "Group/Subgroup/Repo",
+            "https://forge.example/Group/Subgroup/Repo",
+        ),
+        (
+            "source.azure-devops",
+            "https://dev.azure.com/acme",
+            "Project/Repo",
+            "https://dev.azure.com/acme/Project/_git/Repo",
+        ),
+        (
+            "source.azure-devops",
+            "https://dev.azure.com/acme/",
+            "My Project/Repo #1",
+            "https://dev.azure.com/acme/My%20Project/_git/Repo%20%231",
+        ),
+        (
+            "source.azure-devops",
+            "https://azure.example:8443/tfs/DefaultCollection/",
+            "My Project/Repo",
+            "https://azure.example:8443/tfs/DefaultCollection/My%20Project/_git/Repo",
+        ),
+        (
+            "source.custom",
+            "https://dev.azure.com/acme",
+            "Project/Repo",
+            "https://dev.azure.com/acme/Project/Repo",
+        ),
+    ] {
+        let workspace = HostedFactoryWorkspace::Repository(HostedRepositoryWorkspace::Scoped {
+            selection: HostedRepositorySelection {
+                repository: HostedRepositoryRef {
+                    provider: provider.into(),
+                    base_url: base_url.into(),
+                    name: name.into(),
+                },
+            },
+            branch: "main".into(),
+        });
+        let town = super::town_for_workspace(&workspace);
+        assert_eq!(
+            town.web_url.as_deref(),
+            Some(expected),
+            "{provider} {base_url}"
+        );
+        assert_eq!(town.name, name);
+        assert_eq!(town.base_branch.as_deref(), Some("main"));
+    }
+}
+
+// The shared World replay gate runs world_ binary tests on Linux, macOS and Windows.
+#[test]
+fn world_configuration_and_snapshot_versions_are_portable() {
+    use zeroshot_world_cli::zeroshot_world_core::world::{
+        WorldConfig, WorldSnapshot, WorldStore, snapshot_once,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    for label in ["explicit-first", "explicit-second"] {
+        let config_dir = dir.path().join(label);
+        std::fs::create_dir_all(config_dir.join("harnesses")).unwrap();
+        std::fs::write(
+            config_dir.join("harnesses/claude.toml"),
+            format!("id = \"claude\"\nlabel = \"{label}\"\n"),
+        )
+        .unwrap();
+        let config = WorldConfig::new(config_dir);
+        let initial = serde_json::from_slice(&WorldStore::new(config.clone()).get()).unwrap();
+        for data in [initial, snapshot_once(&config, Some(vec![]))] {
+            assert!(
+                data["harnesses"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|h| { h["id"] == "claude" && h["label"] == label })
+            );
+        }
+    }
+    let config = WorldConfig::new(dir.path()).focus(Some(0));
+    assert!(config.factory_feeds.is_empty());
+    assert!(!config.include_agents);
+    let store = WorldStore::new(config);
+    let mut initial: serde_json::Value = serde_json::from_slice(&store.get()).unwrap();
+    assert_eq!(initial["schemaVersion"], 1);
+    assert_eq!(initial["defaultFocus"], 0);
+    assert!(WorldSnapshot::from_value(initial.clone()).is_ok());
+    initial.as_object_mut().unwrap().remove("schemaVersion");
+    assert!(WorldSnapshot::from_value(initial.clone()).is_err());
+    initial["schemaVersion"] = json!(2);
+    assert!(WorldSnapshot::from_value(initial).is_err());
+}
+
+#[test]
+fn world_repository_web_urls_are_portable() {
+    use zeroshot_world_cli::zeroshot_world_core::repo::git_tools;
+    let dir = tempfile::tempdir().unwrap();
+    let git = dir.path().join(".git");
+    std::fs::create_dir(&git).unwrap();
+    for (remote, expected) in [
+        (
+            "git@gitlab.com:Group/Subgroup/Repo.git",
+            Some("https://gitlab.com/Group/Subgroup/Repo"),
+        ),
+        (
+            "ssh://git@bitbucket.org/Team/Repo.git",
+            Some("https://bitbucket.org/Team/Repo"),
+        ),
+        (
+            "git@codeberg.org:Team/Repo.git",
+            Some("https://codeberg.org/Team/Repo"),
+        ),
+        (
+            "git@ssh.dev.azure.com:v3/acme/Project/Repo",
+            Some("https://dev.azure.com/acme/Project/_git/Repo"),
+        ),
+        (
+            "git@SSH.DEV.AZURE.COM:v3/acme/Project/Repo",
+            Some("https://dev.azure.com/acme/Project/_git/Repo"),
+        ),
+        (
+            "ssh://git@ssh.dev.azure.com:22/v3/acme/My%20Project/Repo%20Name.git?token=secret#fragment",
+            Some("https://dev.azure.com/acme/My%20Project/_git/Repo%20Name"),
+        ),
+        (
+            "git@vs-ssh.visualstudio.com:v3/acme/Project/Repo",
+            Some("https://dev.azure.com/acme/Project/_git/Repo"),
+        ),
+        (
+            "ssh://git@Vs-SsH.ViSuAlStUdIo.CoM/v3/acme/Project/Repo",
+            Some("https://dev.azure.com/acme/Project/_git/Repo"),
+        ),
+        (
+            "ssh://git@forge.example/v3/acme/Project/Repo",
+            Some("https://forge.example/v3/acme/Project/Repo"),
+        ),
+        ("git@ssh.dev.azure.com:acme/Project/Repo", None),
+        ("git@ssh.dev.azure.com:v3/acme/Project/Repo/extra", None),
+        ("git@ssh.dev.azure.com:v3/acme//Repo", None),
+        (
+            "https://user:secret@forge.example/Team/Repo.git?token=secret",
+            Some("https://forge.example/Team/Repo"),
+        ),
+    ] {
+        std::fs::write(
+            git.join("config"),
+            format!("[remote \"origin\"]\nurl = {remote}\n"),
+        )
+        .unwrap();
+        assert_eq!(
+            git_tools::web_url(dir.path().to_str().unwrap()).as_deref(),
+            expected,
+            "{remote}"
+        );
     }
 }

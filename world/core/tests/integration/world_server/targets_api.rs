@@ -7,7 +7,7 @@ use tempfile::tempdir;
 use zeroshot_world_core::{
     host::{Host, default_host, run_strings},
     target_store,
-    world::WorldStore,
+    world::{WorldConfig, WorldStore},
 };
 
 const LOCAL: &str = "http://127.0.0.1:4180";
@@ -48,11 +48,10 @@ async fn targets_api_lists_adds_hides_and_updates_status() {
 
     target_store::add_target_in(&cfg, &alpha).unwrap();
     let cfg_read = cfg.clone();
-    let store = WorldStore::with_config_dir(
-        Arc::new(move || target_store::read_targets_in(&cfg_read)),
-        true,
-        None,
-        cfg.clone(),
+    let store = WorldStore::new(
+        WorldConfig::new(cfg.clone())
+            .paths(Arc::new(move || target_store::read_targets_in(&cfg_read)))
+            .unlisted(true),
     );
     let app = Fixture::on(store.clone());
 
@@ -95,8 +94,7 @@ async fn targets_api_lists_adds_hides_and_updates_status() {
 #[tokio::test]
 async fn targets_api_disables_mutations_for_explicit_cli_paths() {
     let tmp = tempdir().unwrap();
-    let store =
-        WorldStore::with_config_dir(Arc::new(Vec::new), false, None, tmp.path().join("cfg"));
+    let store = WorldStore::new(WorldConfig::new(tmp.path().join("cfg")));
     let app = Fixture::on(store.clone());
 
     assert_eq!(

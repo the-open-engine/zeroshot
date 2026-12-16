@@ -6,6 +6,7 @@ import type { LabelMode } from './ui-types.js';
 import type { AppState } from './world-types.js';
 import type { WorldCapabilities } from './types.js';
 import { createLayoutCache } from './layout/world.js';
+import { WORLD_SCHEMA_VERSION } from './snapshot-contract.js';
 
 function parseBoolParam(raw: string | null, fallback: boolean) {
   if (raw === '1' || raw === 'true') return true;
@@ -57,6 +58,7 @@ export function createStore(prefs: PrefStore, capabilities: WorldCapabilities): 
   const savedLabelMode = parseLabelMode(prefs.readString('zf.labelMode', 'labels', ''));
   const labelMode: LabelMode = savedLabelMode ?? (prefs.readBool('zf.showAllLabels', 'labels', false) ? 'all' : 'minimal');
   return {
+    schemaVersion: WORLD_SCHEMA_VERSION,
     capabilities,
     factories: [],
     expeditions: [],

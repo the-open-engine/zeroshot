@@ -9,7 +9,7 @@ export function releaseView(factory: Factory): ReleaseView {
   return { release, factory: {
     // Projection changes history and activity, never the fields that identify this town.
     factory: factory.factory, kind: factory.kind, auto: factory.auto, repoId: factory.repoId,
-    repoRoot: factory.repoRoot, githubUrl: factory.githubUrl,
+    repoRoot: factory.repoRoot, webUrl: factory.webUrl,
     // The village endpoint serves current checkout history; range districts come from this pinned settlement.
     folders: release.folders, settlement: { ...release.settlement, head: undefined },
   } };

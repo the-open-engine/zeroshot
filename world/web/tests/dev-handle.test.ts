@@ -55,7 +55,7 @@ test('script targets follow stable repository, folder and agent ids across snaps
     kind: 'repo' as const, folders: [{ name: 'src', loc: 1200, files: 5 }] }));
   const agent = { title: 'Agent one', id: 'agent:one', tool: 'codex', repoId: 'repo:one', attachedTo: 'one', state: 'working' };
   const apply = () => {
-    applyStatusPayload(state, { at: '2026-12-08T00:00:00Z', factories, externalAgents: [agent],
+    applyStatusPayload(state, { schemaVersion: 1, at: '2026-12-08T00:00:00Z', factories, externalAgents: [agent],
       expeditions: [], expeditionTimeline: [], externalAgentTimeline: [], relations: [] });
     state.world = buildWorld(state, state.layoutCache);
   };

@@ -1,4 +1,4 @@
-//! Embedded tool descriptors with local, field-wise TOML overrides. Loaded once per home.
+//! Embedded tool descriptors with local, field-wise TOML overrides. Loaded once per configuration directory.
 mod format;
 mod location;
 mod schema;
@@ -17,7 +17,6 @@ use std::{
 static BUILTIN: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/src/agents/harnesses/builtin");
 static REGISTRIES: LazyLock<parking_lot::Mutex<BTreeMap<PathBuf, Arc<Registry>>>> =
     LazyLock::new(parking_lot::Mutex::default);
-static CURRENT: LazyLock<Arc<Registry>> = LazyLock::new(|| for_home(&crate::host::home_dir()));
 
 #[derive(Default)]
 pub struct Registry {
@@ -167,25 +166,17 @@ impl Registry {
     }
 }
 
-pub fn for_home(home: &Path) -> Arc<Registry> {
+/// Load overrides from `config_dir/harnesses`, independently of the process home.
+pub fn registry(config_dir: &Path) -> Arc<Registry> {
     REGISTRIES
         .lock()
-        .entry(home.to_owned())
+        .entry(config_dir.to_owned())
         .or_insert_with(|| {
-            let registry = Registry::load(&home.join(".config/zeroshot-world/harnesses"));
+            let registry = Registry::load(&config_dir.join("harnesses"));
             for error in &registry.errors {
                 eprintln!("harness descriptor: {error}");
             }
             Arc::new(registry)
         })
         .clone()
-}
-pub fn registry() -> &'static Registry {
-    &CURRENT
-}
-pub fn get(id: &str) -> Option<&'static Descriptor> {
-    registry().get(id)
-}
-pub fn format(id: &str) -> Format {
-    get(id).map_or(Format::None, |d| d.format)
 }

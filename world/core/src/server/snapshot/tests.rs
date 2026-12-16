@@ -52,6 +52,9 @@ fn rejects_invalid_files_and_preserves_history() {
         b"[]",
         b"{}",
         b"{",
+        br#"{"factories":[]}"#,
+        br#"{"factories":[],"schemaVersion":null}"#,
+        br#"{"factories":[],"schemaVersion":"1"}"#,
         br#"{"factories":[],"schemaVersion":2}"#,
         br#"{"factories":[],"externalAgentTimeline":{}}"#,
     ] {
@@ -109,12 +112,12 @@ async fn exercise_server() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("map.json");
     assert!(
-        start_snapshot_loopback(path.clone(), Some(0))
+        start_snapshot_loopback(path.clone(), Some(0), None)
             .await
             .is_err()
     );
     write(&path, FIXTURE, 1);
-    let handle = start_snapshot_loopback(path.clone(), Some(0))
+    let handle = start_snapshot_loopback(path.clone(), Some(0), None)
         .await
         .unwrap();
     let app = router(handle.store.clone());

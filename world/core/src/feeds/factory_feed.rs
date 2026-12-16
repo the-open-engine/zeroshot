@@ -81,7 +81,7 @@ pub struct FactoryFeedEntry {
     pub repo_root: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(transform = schema::non_null)]
-    pub github_url: Option<String>,
+    pub web_url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(transform = schema::non_null)]
     pub base_branch: Option<String>,
@@ -249,16 +249,6 @@ impl FactoryFeedSource {
         Ok(Self::Command(expanded))
     }
 
-    /// Resolve a default feed source from `ZEROSHOT_WORLD_FACTORY_FEED`, if set.
-    pub fn from_env() -> Option<Result<Self>> {
-        let raw = env::var(FACTORY_FEED_ENV).ok()?;
-        let trimmed = raw.trim();
-        if trimmed.is_empty() {
-            return None;
-        }
-        Some(Self::parse(trimmed))
-    }
-
     /// Stable identifier used in error reporting and startup preview cache keys.
     ///
     /// Relative paths are resolved against the current working directory so launches
@@ -395,27 +385,6 @@ impl FactoryFeedSet {
         Self(feeds)
     }
 
-    pub fn from_env() -> Result<Self> {
-        match FactoryFeedSource::from_env() {
-            Some(Ok(source)) => Ok(Self::from_sources(vec![source])),
-            Some(Err(err)) => Err(err),
-            None => Ok(Self::none()),
-        }
-    }
-
-    /// Parse explicit `--factory-feed` values, falling back to
-    /// `ZEROSHOT_WORLD_FACTORY_FEED` only when no explicit flags were passed.
-    pub fn from_cli(raw: &[String]) -> Result<Self> {
-        if raw.is_empty() {
-            return Self::from_env();
-        }
-        let sources = raw
-            .iter()
-            .map(|item| FactoryFeedSource::parse(item))
-            .collect::<Result<Vec<_>>>()?;
-        Ok(Self::from_sources(sources))
-    }
-
     pub fn push(&mut self, feed: Arc<dyn FactoryFeed>) {
         self.0.push(feed);
     }
@@ -458,6 +427,7 @@ pub fn claimed_operation_ids(reports: &[Value]) -> BTreeSet<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     use crate::host::CmdResult;
     use serde_json::json;
     use std::sync::Mutex;
@@ -517,7 +487,7 @@ mod tests {
                 "factories": [{
                     "name": "platform-payments",
                     "workSource": "schedule",
-                    "githubUrl": "https://github.com/acme/payments",
+                    "webUrl": "https://github.com/acme/payments",
                     "graphProfiles": [{
                         "name": "PR Review Factory",
                         "graphId": "sha256:abc",
@@ -540,7 +510,7 @@ mod tests {
         let entry = &payload.factories[0];
         assert_eq!(entry.name, "platform-payments");
         assert_eq!(
-            entry.github_url.as_deref(),
+            entry.web_url.as_deref(),
             Some("https://github.com/acme/payments")
         );
         assert_eq!(entry.graph_profiles.len(), 1);
@@ -613,18 +583,17 @@ mod tests {
 
     #[test]
     fn factory_feed_set_builds_stable_cache_keys_and_rejects_empty_entries() {
-        let set = FactoryFeedSet::from_cli(&[
-            "/tmp/platform.json".into(),
-            "/usr/local/bin/adapter".into(),
-        ])
-        .unwrap();
+        let set = FactoryFeedSet::from_sources(vec![
+            FactoryFeedSource::File(PathBuf::from("/tmp/platform.json")),
+            FactoryFeedSource::Command(PathBuf::from("/usr/local/bin/adapter")),
+        ]);
         assert!(!set.is_empty());
         assert_eq!(
             set.cache_keys(),
             vec!["file:/tmp/platform.json", "cmd:/usr/local/bin/adapter"]
         );
         assert!(FactoryFeedSet::none().is_empty());
-        assert!(FactoryFeedSet::from_cli(&["   ".into()]).is_err());
+        assert!(FactoryFeedSource::parse("   ").is_err());
     }
 
     #[test]

@@ -1,36 +1,79 @@
 //! Snapshot wire records. Rust is the source of the generated schema and TypeScript.
 use super::*;
 
-record! { SnapshotData {
-   required {
-       at: String,
-       factories: Vec<Factory>,
-       expeditions: Vec<Expedition>,
-       expedition_timeline: Vec<Expedition>,
-       external_agents: Vec<ExternalAgent>,
-       external_agent_timeline: Vec<ExternalAgent>,
-       relations: Vec<Relation>,
-   }
-   optional {
-       harnesses: Vec<HarnessDescriptor>,
-       #[schemars(range(min = 1, max = 1))]
-       schema_version: u32,
-       host: HostConfig,
-       host_revision: u64,
-       markers: Vec<crate::world::schema::Marker>,
-       marker_diagnostics: SnapshotDataMarkerDiagnostics,
-       collisions: Vec<crate::world::collisions::Collision>,
-       loading: bool,
-       hydrating: bool,
-       cached: bool,
-       default_focus: usize,
-       hidden_targets: Vec<String>,
-       run_discovery: RunDiscovery,
-   }
-   nullable {
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SnapshotData {
+    #[serde(deserialize_with = "snapshot_version")]
+    #[schemars(transform = version_one)]
+    pub schema_version: u32,
+    #[serde(default)]
+    pub at: String,
+    #[serde(default)]
+    pub factories: Vec<Factory>,
+    #[serde(default)]
+    pub expeditions: Vec<Expedition>,
+    #[serde(default)]
+    pub expedition_timeline: Vec<Expedition>,
+    #[serde(default)]
+    pub external_agents: Vec<ExternalAgent>,
+    #[serde(default)]
+    pub external_agent_timeline: Vec<ExternalAgent>,
+    #[serde(default)]
+    pub relations: Vec<Relation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(transform = non_null)]
+    pub harnesses: Option<Vec<HarnessDescriptor>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(transform = non_null)]
+    pub host: Option<HostConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(transform = non_null)]
+    pub host_revision: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(transform = non_null)]
+    pub markers: Option<Vec<crate::world::schema::Marker>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(transform = non_null)]
+    pub marker_diagnostics: Option<SnapshotDataMarkerDiagnostics>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(transform = non_null)]
+    pub collisions: Option<Vec<crate::world::collisions::Collision>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(transform = non_null)]
+    pub loading: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(transform = non_null)]
+    pub hydrating: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(transform = non_null)]
+    pub cached: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(transform = non_null)]
+    pub default_focus: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(transform = non_null)]
+    pub hidden_targets: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(transform = non_null)]
+    pub run_discovery: Option<RunDiscovery>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
 
-   }
-}}
+fn snapshot_version<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    let version = u32::deserialize(d)?;
+    if version != crate::world::SCHEMA_VERSION {
+        return Err(serde::de::Error::custom(
+            "Unsupported world snapshot version",
+        ));
+    }
+    Ok(version)
+}
+
+fn version_one(schema: &mut schemars::Schema) {
+    schema.insert("const".into(), Value::from(crate::world::SCHEMA_VERSION));
+}
 
 // Whether the last `zeroshot list` answered and the CLI can export admitted graphs. Only
 // `ready` verifies that a profile without runs is idle. Absent in saved and older snapshots.

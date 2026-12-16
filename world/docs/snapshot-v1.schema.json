@@ -610,9 +610,6 @@
           },
           "type": "array"
         },
-        "githubUrl": {
-          "type": "string"
-        },
         "health": {
           "items": {
             "$ref": "#/definitions/HealthSignal"
@@ -727,6 +724,9 @@
         },
         "upstreamKnown": {
           "type": "boolean"
+        },
+        "webUrl": {
+          "type": "string"
         },
         "worktree": {
           "type": "boolean"
@@ -854,9 +854,6 @@
           "type": "array"
         },
         "folder": {
-          "type": "string"
-        },
-        "githubUrl": {
           "type": "string"
         },
         "harness": {
@@ -1035,6 +1032,9 @@
         },
         "upstreamKnown": {
           "type": "boolean"
+        },
+        "webUrl": {
+          "type": "string"
         },
         "workPath": {
           "type": "string"
@@ -1333,9 +1333,6 @@
           },
           "type": "array"
         },
-        "githubUrl": {
-          "type": "string"
-        },
         "graph": {
           "$ref": "#/definitions/FlowNode"
         },
@@ -1490,6 +1487,9 @@
             "array",
             "null"
           ]
+        },
+        "webUrl": {
+          "type": "string"
         },
         "workSource": {
           "type": "string"
@@ -2450,13 +2450,14 @@
           "$ref": "#/definitions/RunDiscovery"
         },
         "schemaVersion": {
+          "const": 1,
           "format": "uint32",
-          "maximum": 1,
-          "minimum": 1,
+          "minimum": 0,
           "type": "integer"
         }
       },
       "required": [
+        "schemaVersion",
         "loading"
       ],
       "title": "LoadingSnapshot",
@@ -3813,13 +3814,14 @@
           "$ref": "#/definitions/RunDiscovery"
         },
         "schemaVersion": {
+          "const": 1,
           "format": "uint32",
-          "maximum": 1,
-          "minimum": 1,
+          "minimum": 0,
           "type": "integer"
         }
       },
       "required": [
+        "schemaVersion",
         "at",
         "factories",
         "expeditions",
@@ -3990,6 +3992,6 @@
       "type": "object"
     }
   },
-  "description": "Snapshot v1, including legacy unversioned data and the initial loading envelope. Marker defines one local JSONL line or POST /api/markers body. Unknown object fields are retained.",
+  "description": "Snapshot v1, including the initial loading envelope. Marker defines one local JSONL line or POST /api/markers body. Unknown object fields are retained.",
   "title": "WorldSnapshot"
 }

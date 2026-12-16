@@ -168,9 +168,9 @@ pub(super) fn history_root(entry: &Value) -> Option<&str> {
 
 pub(super) fn load_local_settlement(entry: &mut Value) {
     if let Some(root) = history_root(entry) {
-        let github_url = repo::git_tools::github_url(root);
+        let web_url = repo::git_tools::web_url(root);
         let state = repo::settlement::local_settlement(root);
-        entry["githubUrl"] = json!(github_url);
+        entry["webUrl"] = json!(web_url);
         apply_settlement(entry, &state);
     }
 }

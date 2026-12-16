@@ -65,7 +65,7 @@ test('audit windows include both endpoints, even outside history or shorter than
     const steps = [...auditWorld(input(), { from, to, steps: 3 })];
     assert.deepEqual(steps.map(s => Date.parse(s.at)), [from, from + 250, to]);
     assert.ok(steps.every(s => !s.positions.some(p => p.kind === 'town')));
-    const noHistory = readSnapshot({ at: new Date(at(1)).toISOString(), factories: [{ factory: 'empty', kind: 'repo' }] });
+    const noHistory = readSnapshot({ schemaVersion: 1, at: new Date(at(1)).toISOString(), factories: [{ factory: 'empty', kind: 'repo' }] });
     assert.equal([...auditWorld(noHistory, { from: at(7), to: at(8), steps: 2 })][1].at, new Date(at(8)).toISOString());
     for (const options of [{ steps: 1 }, { steps: 2.5 }, { from: at(3), to: at(2) }, { to: NaN }]) {
       assert.throws(() => [...auditWorld(input(), options)]);
@@ -74,7 +74,7 @@ test('audit windows include both endpoints, even outside history or shorter than
   {
     const from = at(1), to = from + 30_000;
     for (const stamp of [undefined, new Date(to).toISOString()]) {
-      const snapshot = readSnapshot({ at: stamp, factories: [{ factory: 'short', kind: 'repo', settlement: {
+      const snapshot = readSnapshot({ schemaVersion: 1, at: stamp, factories: [{ factory: 'short', kind: 'repo', settlement: {
         timeline: [{ at: new Date(from).toISOString(), total: 1 }, { at: new Date(to).toISOString(), total: 2 }],
       } }] });
       const state = testState();

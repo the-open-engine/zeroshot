@@ -28,10 +28,6 @@ pub struct ValidatedTarget {
     pub kind: &'static str,
 }
 
-pub fn default_config_dir() -> PathBuf {
-    host::home_dir().join(".config/zeroshot-world")
-}
-
 pub fn targets_path(dir: &Path) -> PathBuf {
     dir.join("targets")
 }

@@ -43,7 +43,7 @@ function fixture() {
     closeInspect() { state.inspect = null; }, rebuildWorld() {},
   });
   ctrl.start();
-  const source: SnapshotData = { at: '2026-01-10', factories: [{ factory: 'unrelated', repoId: 'other' }, factory],
+  const source: SnapshotData = { schemaVersion: 1, at: '2026-01-10', factories: [{ factory: 'unrelated', repoId: 'other' }, factory],
     expeditions: [], externalAgents: [], externalAgentTimeline: [], expeditionTimeline: [], relations: [],
   };
   push.onStatus!(source);

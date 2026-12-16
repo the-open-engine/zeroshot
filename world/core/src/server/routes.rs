@@ -58,13 +58,14 @@ pub(crate) fn router_with_imports(
     _port: u16,
     imports: Arc<crate::repo::connections::imports::Imports>,
 ) -> Router {
+    let skin_dir = store.config_dir().join("skins");
     let app = App {
         store,
         stop,
         villages: Arc::default(),
         imports,
     };
-    asset_routes()
+    asset_routes(Some(skin_dir))
         .route("/", get(index))
         .route("/index.html", get(index))
         .route(

@@ -44,7 +44,6 @@ export type Factory = {
   error?: string;
   factory: string;
   folders?: Array<Folder>;
-  githubUrl?: string;
   graph?: FlowNode;
   graphProfiles?: Array<GraphProfile>;
   history?: Array<WorkItem>;
@@ -76,6 +75,7 @@ export type Factory = {
   unpushed?: (boolean | null);
   upstreamKnown?: boolean;
   waiting?: (Array<WorkItem> | null);
+  webUrl?: string;
   workSource?: string;
   worktree?: boolean;
 };
@@ -294,7 +294,7 @@ export type LoadingSnapshot = {
   markers?: Array<Marker>;
   relations?: Array<Relation>;
   runDiscovery?: RunDiscovery;
-  schemaVersion?: number;
+  schemaVersion: 1;
 };
 
 export type Marker = {

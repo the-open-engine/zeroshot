@@ -381,6 +381,7 @@ test('EmbeddedTransport forwards verified zeroshot-world:display messages and ig
 
 test('chrome=minimal renders a lightweight bottom playback bar without trim handles or desktop options menu', () => {
   const snapshot: WorldSnapshot = {
+    schemaVersion: 1,
     at: '2026-06-15T12:00:00Z',
     factories: [{
       factory: 'demo',

@@ -152,7 +152,6 @@ export type Expedition = {
   executions?: (Array<ExpeditionExecutionsItem> | null);
   folder?: string;
   folders?: Array<Folder>;
-  githubUrl?: string;
   health?: Array<HealthSignal>;
   outcome?: string;
   prStatus?: string;
@@ -175,6 +174,7 @@ export type Expedition = {
   title: string;
   unpushed?: (boolean | null);
   upstreamKnown?: boolean;
+  webUrl?: string;
   worktree?: boolean;
 };
 
@@ -199,7 +199,6 @@ export type ExternalAgent = {
   file?: string;
   fileTrail?: Array<[number, string]>;
   folder?: string;
-  githubUrl?: string;
   harness?: string;
   harnessStyle?: HarnessStyle;
   harnessStyleTrail?: Array<[number, HarnessStyle]>;
@@ -240,6 +239,7 @@ export type ExternalAgent = {
   unpushed?: (boolean | null);
   unread?: boolean;
   upstreamKnown?: boolean;
+  webUrl?: string;
   workPath?: string;
   workTrail?: Array<[number, string]>;
   worktree?: boolean;

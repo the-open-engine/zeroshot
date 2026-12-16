@@ -319,9 +319,7 @@ async fn serve_world(options: WorldCommandOptions) -> Result<(), ProcessError> {
     #[cfg(feature = "world")]
     {
         use std::sync::Arc;
-        use zeroshot_world_cli::zeroshot_world_core::feeds::FactoryFeedSet;
-
-        let mut feeds = FactoryFeedSet::from_cli(&options.factory_feeds)
+        let mut feeds = zeroshot_world_cli::factory_feeds_from_cli(&options.factory_feeds)
             .map_err(|error| NativeV2CliError::Local(error.to_string()))?;
         if let Some(target_name) = options.target {
             let registry = FileTargetRegistry::new(default_target_registry_path()?);
