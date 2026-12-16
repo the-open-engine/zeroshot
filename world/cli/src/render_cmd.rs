@@ -198,7 +198,7 @@ fn default_stem(args: &RenderArgs) -> String {
     let cwd = std::env::current_dir().unwrap_or_default();
     let base = if let Some(first) = args.paths.first() {
         if let Some(org) = parse_org_spec(first, &cwd) {
-            org
+            org.name
         } else if let Some(spec) = parse_remote_spec(first, &cwd) {
             spec.repo_name
         } else {

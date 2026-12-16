@@ -18,7 +18,7 @@ pub use config::{
     parse_size_preset, resolve_custom_skin_path, validate_config, validate_hex_color,
 };
 pub use remote::{
-    CloneOptions, PreparedPaths, RemoteSpec, discover_repos_in_dir, fetch_org_repos,
+    CloneOptions, OrgSpec, PreparedPaths, RemoteSpec, discover_repos_in_dir, fetch_org_repos,
     parse_org_spec, parse_remote_spec, prepare_render_paths, prepare_render_paths_with_status,
 };
 use serde_json::Value;
