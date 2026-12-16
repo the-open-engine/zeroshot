@@ -685,6 +685,12 @@ async fn openai_node_instance_session_resumes_the_exact_thread() {
     ];
     let mut first_handle = start(&runtime, &admitted, 1, &values).await;
     let first = first_handle.completion().await.assert_value();
+    let first_capture = fs::read_to_string(&capture).assert_value();
+    let first_scratch = first_capture
+        .lines()
+        .find_map(|line| line.strip_prefix("scratch="))
+        .assert_value();
+    crate::native_v2_candidate::test_support::assert_removed_directories(&[first_scratch], 1);
     let mut second_handle = start(&runtime, &admitted, 2, &values).await;
     let second = second_handle.completion().await.assert_value();
     assert!(matches!(
@@ -717,7 +723,11 @@ async fn openai_node_instance_session_resumes_the_exact_thread() {
         .lines()
         .filter_map(|line| line.strip_prefix("scratch="))
         .collect::<Vec<_>>();
-    crate::native_v2_candidate::test_support::assert_removed_directories(&scratches, 2);
+    assert_eq!(scratches.len(), 2);
+    // The session may reuse its cleaned scratch path; only Linux adds fresh short aliases.
+    for scratch in scratches {
+        crate::native_v2_candidate::test_support::assert_removed_directories(&[scratch], 1);
+    }
     runtime
         .close_run(&openengine_cluster_protocol::RunId::new("run-codex"))
         .await;

@@ -108,11 +108,18 @@ fn coverage_contract_codex_declared_auth_suppresses_ambient_auth_and_paths_fail_
         .err()
         .assert_value();
     assert!(error.to_string().contains("runtime home"));
-
     #[cfg(unix)]
     {
         use std::ffi::OsString;
         use std::os::unix::ffi::OsStringExt;
+
+        // macOS rejects invalid UTF-8 filenames, so exercise conversion without creating one.
+        let invalid = PathBuf::from(OsString::from_vec(vec![0xfd]));
+        let error = adapter
+            .provider_environment(&empty, &invalid)
+            .err()
+            .assert_value();
+        assert!(error.to_string().contains("runtime home"));
 
         for (home, codex_home, expected) in [
             (
@@ -186,16 +193,14 @@ async fn coverage_contract_command_path_failures_preserve_driver_detail_across_o
     fs::create_dir(&runtime_home).assert_value();
     let mut invalid_executable = local_configuration(CodexProvider::OpenAi, BTreeMap::new());
     invalid_executable.executable = non_utf8_path(&directory, 0xfe);
-    invalid_executable.runtime_home = runtime_home;
+    invalid_executable.runtime_home = runtime_home.clone();
     rejected(&directory, invalid_executable, "executable path").await;
 
-    let invalid_runtime_home = non_utf8_path(&directory, 0xfd);
-    fs::create_dir(&invalid_runtime_home).assert_value();
-    let mut invalid_schema = local_configuration(CodexProvider::OpenAi, BTreeMap::new());
-    invalid_schema.executable = directory.write_executable("unused-codex", "#!/bin/sh\nexit 1\n");
-    invalid_schema.runtime_home = invalid_runtime_home;
-    invalid_schema.local_user = None;
-    rejected(&directory, invalid_schema, "runtime home").await;
+    let mut invalid_home = local_configuration(CodexProvider::OpenAi, BTreeMap::new());
+    invalid_home.executable = directory.write_executable("unused-codex", "#!/bin/sh\nexit 1\n");
+    invalid_home.runtime_home = runtime_home;
+    invalid_home.local_user.as_mut().assert_value().home = non_utf8_path(&directory, 0xfd);
+    rejected(&directory, invalid_home, "user home").await;
 }
 
 #[test]

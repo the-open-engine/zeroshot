@@ -31,6 +31,15 @@ for line in sys.stdin:
     elif method in ('thread/start', 'thread/resume'):
         thread = {} if scenario == 'missing-thread' else {'id': 'foreign-thread' if scenario == 'changed-thread' and method == 'thread/resume' else 'native-thread'}
         emit({'id': request['id'], 'result': {'thread': thread}})
+        if scenario == 'input-failure':
+            # Close the actual protocol pipe during the large turn request, keeping stdout alive
+            # until cancellation. A transcript child's broken pipe would instead exit the bridge.
+            assert sys.stdin.read(1)
+            os.close(sys.stdin.fileno())
+            with open(os.environ['PID_PATH'], 'a') as receipt:
+                receipt.write(str(os.getpid()) + '\n')
+            while True:
+                time.sleep(60)
         if scenario == 'large-prompt':
             emit({'method':'diagnostic/burst','params':{'text':'x' * 5242880}})
     elif method == 'turn/start':
