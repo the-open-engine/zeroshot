@@ -13,7 +13,7 @@ fn sample(indices: &[usize], cap: usize) -> Vec<usize> {
         .collect()
 }
 
-fn picks(events: &[Event], latest: i64) -> BTreeSet<usize> {
+pub(super) fn picks(events: &[Event], latest: i64) -> BTreeSet<usize> {
     let all: Vec<_> = (0..events.len()).collect();
     let mut picks: BTreeSet<_> = sample(&all, 72).into_iter().collect();
     for days in [1, 7] {
@@ -76,7 +76,9 @@ pub fn commit_days(epochs: impl IntoIterator<Item = i64>) -> Vec<i64> {
     days
 }
 
-pub(super) fn build(events: &[Event], names: &BTreeSet<&str>, scan: &Scan) -> Vec<Value> {
+/// Recent-first previews have only part of the log. Replace these estimates
+/// with sampled trees when the full history arrives.
+pub(super) fn preview(events: &[Event], names: &BTreeSet<&str>, scan: &Scan) -> Vec<Value> {
     let Some(last) = events.last() else {
         return vec![];
     };
@@ -112,46 +114,4 @@ pub(super) fn build(events: &[Event], names: &BTreeSet<&str>, scan: &Scan) -> Ve
             })
         })
         .collect()
-}
-
-/// Release counters start at zero while the buildings start at the previous release's size.
-pub(super) fn release(
-    events: &[Event],
-    names: &BTreeSet<&str>,
-    baseline: &Scan,
-    end: &Scan,
-) -> Vec<Value> {
-    let Some(first) = events.first() else {
-        return vec![];
-    };
-    let mut running = Frame {
-        total: baseline.total_loc,
-        loc: baseline
-            .loc_by_dir
-            .iter()
-            .map(|(n, v)| (n.as_str(), *v))
-            .collect(),
-        ..Frame::default()
-    };
-    let frame = |at, total, state: &Frame| {
-        json!({"at": iso(at), "total": total,
-        "totalLoc": state.total, "folders": state.commits, "folderLoc": state.loc})
-    };
-    let mut frames = vec![frame(first.epoch - 60, 0, &running)];
-    let selected = picks(events, events.last().map_or(first.epoch, |e| e.epoch));
-    for (i, event) in events.iter().enumerate() {
-        running.update(event, names);
-        if i + 1 == events.len() {
-            running.total = end.total_loc;
-            running.loc = end
-                .loc_by_dir
-                .iter()
-                .map(|(n, v)| (n.as_str(), *v))
-                .collect();
-        }
-        if selected.contains(&i) {
-            frames.push(frame(event.epoch, i + 1, &running));
-        }
-    }
-    frames
 }

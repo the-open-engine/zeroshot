@@ -1,7 +1,8 @@
 /** Pure camera zoom and multi-pointer (mouse drag, 1-finger pan, 2-finger pinch) gesture session. */
 import { cancelCameraMotion, type Camera } from './camera.js';
 
-export const MIN_CAMERA_SCALE = 0.14;
+// Leave room to pull back even when a large map already fits at 0.11.
+export const MIN_CAMERA_SCALE = 0.05;
 export const MAX_CAMERA_SCALE = 180;
 export const MOUSE_DRAG_PX = 4;
 export const TOUCH_DRAG_PX = 8;

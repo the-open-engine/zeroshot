@@ -81,18 +81,20 @@ pub(crate) fn selected_attributes(
         .unwrap_or_default()
 }
 
-pub(super) fn tree(root: &str, reference: &str) -> Vec<(String, String)> {
-    let raw = git_text(root, &["ls-tree", "-r", "-z", reference], 15).unwrap_or_default();
-    raw.split('\0')
-        .filter_map(|entry| {
-            let (meta, path) = entry.split_once('\t')?;
-            let mut parts = meta.split_whitespace();
-            if !parts.next()?.starts_with("100") || parts.next()? != "blob" {
-                return None;
-            }
-            Some((path.to_owned(), parts.next()?.to_owned()))
-        })
-        .collect()
+pub(super) fn tree(root: &str, reference: &str) -> Option<Vec<(String, String)>> {
+    let raw = git_text(root, &["ls-tree", "-r", "-z", reference], 15)?;
+    Some(
+        raw.split('\0')
+            .filter_map(|entry| {
+                let (meta, path) = entry.split_once('\t')?;
+                let mut parts = meta.split_whitespace();
+                if !parts.next()?.starts_with("100") || parts.next()? != "blob" {
+                    return None;
+                }
+                Some((path.to_owned(), parts.next()?.to_owned()))
+            })
+            .collect(),
+    )
 }
 
 /// Reads one `cat-file --batch` record; `None` ends the stream.
@@ -121,9 +123,9 @@ fn next_blob(
 
 /// Line counts for blobs through one streamed `git cat-file --batch`, instead
 /// of a git process for every 60 objects.
-pub(super) fn blob_lines(root: &str, oids: BTreeSet<&str>) -> BTreeMap<String, i64> {
+pub(super) fn blob_lines(root: &str, oids: BTreeSet<&str>) -> Option<BTreeMap<String, i64>> {
     if oids.is_empty() {
-        return BTreeMap::new();
+        return Some(BTreeMap::new());
     }
     let mut input = Vec::new();
     for oid in &oids {
@@ -134,12 +136,12 @@ pub(super) fn blob_lines(root: &str, oids: BTreeSet<&str>) -> BTreeMap<String, i
     host::read_pipeline(&command, &input, Duration::from_secs(120), |mut reader| {
         let mut counts = BTreeMap::new();
         let (mut header, mut data) = (String::new(), Vec::new());
-        while let Some((oid, lines)) = next_blob(&mut reader, &mut header, &mut data) {
+        for _ in &oids {
+            let (oid, lines) = next_blob(&mut reader, &mut header, &mut data)?;
             if let Some(n) = lines {
                 counts.insert(oid, n);
             }
         }
         Some(counts)
     })
-    .unwrap_or_default()
 }

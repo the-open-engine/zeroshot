@@ -9,6 +9,7 @@ export interface StaticSlot {
   liveMat: number;
   liveCoreR: number;
   allSlots: DistrictSlot[];
+  siteCount: number;
   liveBounds: Bounds;
   /** Bearings of the highways that will leave this town, kept clear of plots. */
   highways: number[];

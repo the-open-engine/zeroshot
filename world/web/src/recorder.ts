@@ -1,5 +1,6 @@
 /** Studio-grade composited in-browser timelapse video recorder. */
 import { factoryById } from './repository-bindings.js';
+import { drawReplayCaptions, usesReplayCaptions } from './replay-captions';
 import { drawTimelapseHud } from './recording-hud';
 import { drawClipOverlay } from './timelapse-hud';
 import { drawCaptureLabels, recTokens } from './capture-labels';
@@ -45,12 +46,12 @@ export function compositeRecorderFrame(rec: Pick<Capture, 'canvas' | 'ctx' | 'di
   // Blend terrain and roofs only. Previous-frame lettering would ghost through moving signs.
   rec.dissolve?.blend(rec.ctx, state.cam, { w: state.cam.w, h: state.cam.h });
   if (state.labelMode !== 'off') drawCaptureLabels(rec.ctx, state.lastPlacedLabels, recTokens(state));
-  // Interactive Labels Off also removes the date, cards, locator and floating
-  // counts. Scripted renders have their own explicit HUD controls.
+  // Labels Off hides the date in browser exports. Scripted renders have explicit overlay controls.
   if (state.labelMode === 'off' && !state.shot?.hud) return;
+  if (usesReplayCaptions(state)) return drawReplayCaptions(rec.ctx, state, state.cam);
   rec.ctx.textBaseline = 'middle';
   drawTimelapseHud(rec.ctx, state, state.cam);
-  drawClipOverlay(rec.ctx, state, state.cam);
+  if (state.shot?.hud) drawClipOverlay(rec.ctx, state, state.cam);
 }
 
 function recordingName(meta: NonNullable<Capture['fileMeta']>, ext: string) {

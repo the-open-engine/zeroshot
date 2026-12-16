@@ -23,6 +23,7 @@ include_dir.workspace = true
 libc.workspace = true
 parking_lot.workspace = true
 regex.workspace = true
+reqwest.workspace = true
 rusqlite.workspace = true
 schemars.workspace = true
 serde_path_to_error.workspace = true

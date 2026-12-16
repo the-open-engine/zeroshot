@@ -33,7 +33,7 @@ export interface Viewport { w: number; h: number }
  * What exists on the map at one moment: every repository's footprint and the whole world's, and in a close clip where
  * inside each town the work is: its agents, building sites and the folders they work on, with the town hall.
  */
-export interface Stage { all: Bounds; repositories: Map<TownId, Bounds>; work?: Map<TownId, Bounds> }
+export interface Stage { all: Bounds; repositories: Map<TownId, Bounds>; work?: Map<TownId, Bounds>; plots?: Bounds[] }
 
 /** The fewest repositories that carry most of the work in slices [from, to] of the range; none when nothing happened. */
 export function leadRepositories(curves: Map<TownId, Float64Array>, from: number, to: number) {

@@ -1,5 +1,5 @@
 //! Local release discovery, called only by background settlement hydration.
-use super::{default_branch, git_head, history, progressive, timeline};
+use super::{default_branch, git_head, history, progressive};
 use crate::repo::{git_tools::git_text, loc};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -67,7 +67,6 @@ pub(super) fn discover(root: &str, raw: &str) -> Option<Value> {
     let [(latest_tag, latest), (previous_tag, previous)] = boundaries(root, raw)?;
     let range = format!("{previous}..{latest}");
     let scan = loc::scan_ref(root, &latest);
-    let baseline = loc::scan_ref(root, &previous);
     let mut events = history::release_events(root, &range, &scan)?;
     let commits: Vec<_> = events
         .iter()
@@ -78,13 +77,7 @@ pub(super) fn discover(root: &str, raw: &str) -> Option<Value> {
     }
     history::replay_clock(&mut events);
     let mut settlement = progressive::state(&range, Some(&latest), &scan, &events);
-    let names = settlement["folders"]
-        .as_array()?
-        .iter()
-        .filter_map(|f| f["name"].as_str())
-        .collect();
-    settlement["timeline"] = json!(timeline::release(&events, &names, &baseline, &scan));
-    super::children::attach(&mut settlement, &events, Some(&baseline), &scan);
+    super::children::attach(root, &mut settlement, &events, &scan, Some(&previous))?;
     settlement["firstAt"] = settlement["timeline"][0]["at"].clone();
     settlement["historyComplete"] = json!(true);
     settlement["locComplete"] = json!(true);

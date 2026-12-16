@@ -514,7 +514,7 @@ Options:
           Display this title above the map
 
       --watermark <TEXT>
-          Optional credit on the closing card
+          Optional credit in the lower left during the final hold
 
       --chrome <PATH>
           Chrome or Chromium executable. Otherwise use CHROME_BIN or a system installation

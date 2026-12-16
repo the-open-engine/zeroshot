@@ -1,7 +1,7 @@
 import { isFailedOperationState } from './activity-types.js';
 /** Pure state-at-epoch replay projection (`Live = stateAt(t = now)`). */
 import type { Category, Change, CrewMember, Job, Lane, Run, StepSpan, WorkItem, Workflow } from './activity-types.js';
-import type { Expedition, Factory, Folder, Frame } from './factory-types.js';
+import { folderPlots, type Expedition, type Factory, type Folder, type Frame } from './factory-types.js';
 import type { FactoryFrame, FolderMetrics } from './layout/types.js';
 import type { AppState } from './world-types.js';
 export { externalAgentsAt } from './projection-agents.js';
@@ -354,24 +354,25 @@ export function expeditionsAt(state: AppState, epochMs: number | null) {
     .map(e => projectExpedition(e, e.endedMs != null ? Math.min(epochMs, e.endedMs - 1) : epochMs));
 }
 
-function folderVal(frame: Frame | null, key: 'folders' | 'folderLoc', name: string, fallback = 0) {
+function folderVal(frame: Frame | null, key: 'folders' | 'folderLoc' | 'folderFiles', name: string, fallback = 0) {
   const bag = frame && frame[key];
-  return bag && bag[name] != null ? bag[name] : fallback;
+  return bag && Object.hasOwn(bag, name) ? bag[name] : fallback;
 }
 
-/** A folder as its latest commit left it, or null before it has any code. */
+/** An empty file still makes a plot. Only older snapshots infer presence from activity. */
 function folderAtFrame(fl: Folder, frames: Frames) {
   const { cur, prev } = frames;
   const c = folderVal(cur, 'folders', fl.name, 0);
   const loc = folderVal(cur, 'folderLoc', fl.name, 0);
-  if (c <= 0 && loc <= 0) return null;
+  const files = folderVal(cur, 'folderFiles', fl.name);
+  if (cur.folderFiles ? files <= 0 : c <= 0 && loc <= 0) return null;
   const prevC = folderVal(prev, 'folders', fl.name, 0);
   const prevLoc = folderVal(prev, 'folderLoc', fl.name, 0);
   const ratio = fl.loc ? loc / fl.loc : (fl.commits ? c / fl.commits : 1);
   return {
     loc: Math.round(loc),
     commits: Math.round(c),
-    files: Math.max(1, Math.round((fl.files || 1) * ratio)),
+    files: files || Math.max(1, Math.round((fl.files || 1) * ratio)),
     fresh: c > prevC || loc > prevLoc,
   };
 }
@@ -444,6 +445,6 @@ export function factoryStateAt(f: Factory, epochMs: number | null): FactoryFrame
     totalCommits: totals.totalCommits,
     totalLoc: totals.totalLoc,
     keptChanges: keptChangesAt(f, epochMs, totals.totalCommits, liveTotal),
-    folders: foldersAtFrame(f.folders, frames),
+    folders: foldersAtFrame(folderPlots(f), frames),
   };
 }

@@ -1,6 +1,7 @@
 /** Shared survey and camera plan for interactive replay and frame exports. */
 import { type TownId } from './repository-bindings.js';
 import { activityByFolder, directorActivityByRepository, rangeTotals, totalActivity } from './activity-model.js';
+import { samplePace } from './sample-pace.js';
 import { reveal } from './reveal.js';
 import type { Bounds } from './camera.js';
 import type { ShotPlan } from './cameraman.js';
@@ -12,6 +13,7 @@ import type { RenderPace } from './render-types.js';
 import { timelineSpan } from './timeline-state.js';
 import type { RecorderActions } from './ui-types.js';
 import type { AppState, Compound } from './world-types.js';
+import { townCoreBounds } from './layout/static.js';
 import { townFootprints } from './layout/world.js';
 
 export interface PlanningStage {
@@ -28,7 +30,6 @@ export interface ClipPlanOptions {
   exposureS?: number;
   enableFloaters?: boolean;
   reveal?: boolean;
-  credit?: boolean;
   customShots?: ShotPlan & { count: number };
 }
 
@@ -65,12 +66,24 @@ function workArea(comp: Compound): Bounds | null {
 }
 
 /** What exists on the map at the replay moment the state is set to: only repositories already founded by then, and in a close clip where each one's work is. */
-function stageNow(stage: PlanningStage, close: boolean): Stage | null {
+function stageNow(stage: PlanningStage, close: boolean, reveal: boolean): Stage | null {
   stage.actions.rebuildWorld?.();
   const world = stage.state.world;
   const founded = (world?.compounds || []).filter(comp => comp.snap.founded);
   if (!founded.length) return null;
   const repositories = new Map(founded.map(comp => [comp.townId, comp.bounds]));
+  if (reveal) {
+    // Project each plot separately. A box around a whole isometric town has
+    // empty corners that can dwarf the actual buildings on a diagonal.
+    const plots = founded.flatMap(comp => [
+      townCoreBounds(comp.cx, comp.cy, comp.maturity),
+      ...comp.districts.map(({ x, y, radius, subs }) => ({
+        x1: x - radius, x2: x + radius, y1: y - radius, y2: y + radius,
+        topZ: Math.max(1, ...subs.map(sub => sub.peakZ)),
+      })),
+    ]);
+    return { all: everythingOn(repositories), repositories, plots };
+  }
   if (!close) return { all: everythingOn(repositories), repositories };
   const work = new Map(founded.flatMap(comp => { const area = workArea(comp); return area ? [[comp.townId, area] as const] : []; }));
   return { all: everythingOn(repositories), repositories, work };
@@ -104,12 +117,12 @@ function surveyShots(state: AppState, { frames, fps, frac }: Survey, look: Look)
 }
 
 /** A frame export lays out the world at every planned moment and sees agents as its frames will, with the same exposure. */
-function rebuiltLook(stage: PlanningStage, { fps, exposureS, frac, msAt, close }: Survey): Look {
+function rebuiltLook(stage: PlanningStage, { fps, exposureS, frac, msAt, close }: Survey, reveal: boolean): Look {
   const { state } = stage;
   return s => {
     state.tlFrac = frac(s * fps);
     state.tlExposureMs = exposureMs(frame => msAt(frac(frame)), Math.round(s * fps), fps, exposureS);
-    return stageNow(stage, close);
+    return stageNow(stage, close, reveal);
   };
 }
 
@@ -228,14 +241,14 @@ function planAutoShots(
   options?: ClipPlanOptions,
 ) {
   const exposure = stage.state.tlExposureMs;
-  const look = interactive ? sketchedLook(stage.state, survey, curves) : rebuiltLook(stage, survey);
+  const look = interactive ? sketchedLook(stage.state, survey, curves) : rebuiltLook(stage, survey, !!options?.reveal);
   const { seen, windows } = surveyShots(stage.state, survey, look);
   stage.state.tlExposureMs = exposure;
   const stages = stagesOf(seen);
   if (!stages) return undefined;
   if (options?.reveal && !stage.reducedMotion?.()) {
     const moving = movingFrames(survey.frames, survey.fps, options.endHoldS);
-    return reveal(stages, viewport, moving / (survey.frames - 1), Boolean(options.credit));
+    return reveal(stages, viewport, moving / (survey.frames - 1));
   }
   const subjects = wantedSubjects(stages, windows, curves, interactive ? 0 : OPEN_S * SHOTS_PER_S, survey.close);
   const { path, cuts, named } = directCamera(stages, subjects, viewport, stage.reducedMotion?.(), survey.close);
@@ -268,7 +281,11 @@ export function planClip(
   const range = [at(state.tlIn), at(state.tlOut)] as const;
   const curves = directorActivityByRepository(state, ...range, PACE_BUCKETS);
   const close = range[1] - range[0] <= CLOSE_RANGE_MS;
-  const frac = clipFrac(state, frames, interactive, buildPaceCurve(curves, close, options), moveFrames);
+  const base = buildPaceCurve(curves, close, options);
+  const adjust = !interactive && options?.reveal && !options.customShots && options.pace !== 'linear'
+    && options.quietShare == null && state.villageLayout !== 'dependencies';
+  const pace = adjust ? samplePace(base, span.scoped, range) : base;
+  const frac = clipFrac(state, frames, interactive, pace, moveFrames);
   const card = closingCard(state, span, range, interactive);
   const floaters = buildFloaters(state, range, frac, { frames, fps, enabled: !interactive && options?.enableFloaters !== false });
   if (options?.customShots) return { frac, card, floaters, shots: options.customShots };

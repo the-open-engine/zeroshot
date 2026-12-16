@@ -7,6 +7,8 @@ mod progressive;
 mod release;
 pub use progressive::local_settlement;
 mod timeline;
+mod versions;
+pub use versions::{replay_versions, ReplayVersion};
 use serde_json::{Value, json};
 use std::sync::LazyLock;
 pub use timeline::commit_days;
@@ -20,8 +22,8 @@ pub use diff::lane_diff;
 
 static SETTLEMENTS: LazyLock<Cache<String, Value>> = LazyLock::new(Cache::new);
 static SETTLEMENTS_DISK: DiskCache = DiskCache::new("settlements.json");
-/// Rebuild older settlements whose frames can go backwards after a rebase.
-const SETTLEMENTS_DISK_VERSION: u64 = 7;
+/// Older frames have no sampled folder inventory or historical plots.
+const SETTLEMENTS_DISK_VERSION: u64 = 8;
 
 pub fn git_head(root: &str, reference: &str) -> Option<String> {
     let out = git_text(root, &["rev-parse", "--verify", "--quiet", reference], 5)?;

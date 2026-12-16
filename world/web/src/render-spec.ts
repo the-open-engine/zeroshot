@@ -35,6 +35,7 @@ export function resolveRenderHud(raw?: Partial<RenderHudConfig>): ResolvedRender
     closingCard: raw.closingCard ?? DEFAULT_RENDER_HUD.closingCard,
     watermark: raw.watermark ?? DEFAULT_RENDER_HUD.watermark,
     summary: raw.summary,
+    versions: raw.versions,
     title: raw.title,
     subtitle: raw.subtitle,
     endTitle: raw.endTitle,

@@ -333,14 +333,18 @@ export function moduleLoc(loc: number | undefined, files: number | undefined) {
  * town scale (`locWeight`) would draw nearly all of them as the same one-storey house.
  */
 function moduleWeight(loc: number) {
-  return Math.min(1.25, Math.pow(Math.max(0, loc) / 60000, 0.45));
+  return Math.pow(Math.max(0, loc) / 60000, 0.45);
 }
 
 function childBuildingScale(cLoc: number, isMain: boolean, seed = 0) {
-  const w = moduleWeight(cLoc);
+  const weight = moduleWeight(cLoc);
+  // Stop widening once the plot is full. Match both value and slope at the
+  // join, then give each doubling of a large module the same extra height.
+  const w = Math.min(1.25, weight);
+  const height = weight > w ? w * (1 + Math.log(weight / w)) : weight;
   // Neighbours of the same size still differ by a few courses of wall.
   const jitter = 0.9 + ((seed >>> 4) % 21) / 100;
-  const h = Math.max(STOREY_H, Math.round((STOREY_H + w * 36) * jitter * (isMain ? 1 : 0.86)));
+  const h = Math.max(STOREY_H, Math.round((STOREY_H + height * 36) * jitter * (isMain ? 1 : 0.86)));
   return {
     cWeight: locWeight(cLoc),
     tier: cLoc >= 6000 ? 2 : cLoc >= 250 ? 1 : 0,

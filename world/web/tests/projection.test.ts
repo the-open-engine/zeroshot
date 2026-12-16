@@ -79,3 +79,79 @@ test('projections preserve step spans and compute building heights without a DOM
   assert.equal(world.compounds.length, 1);
   assert.ok(world.compounds[0].peakZ > 0, 'buildWorld must precompute comp.peakZ without render-time mutation');
 });
+
+test('replay uses measured plots through deletion, recreation, reverse scrubbing and Live', () => {
+  const state = testState();
+  const dates = [1, 2, 3].map(day => `2026-02-0${day}T00:00:00Z`);
+  const old = { name: 'old', loc: 300, files: 3, children: [] };
+  const repo: Factory = {
+    factory: 'sample', kind: 'repo', folders: [{ name: 'assets', files: 2, commits: 3 }],
+    settlement: { totalCommits: 3, firstAt: dates[0], lastAt: dates[2], historicalFolders: [old], timeline: [
+      { at: dates[0], total: 1, folderFiles: { old: 3, assets: 1 }, folderLoc: { old: 300 } },
+      { at: dates[1], total: 2, folderFiles: {}, folders: { old: 2, assets: 2 } },
+      { at: dates[2], total: 3, folderFiles: { assets: 2 } },
+    ] },
+  };
+  state.onlyActive = false;
+  state.factories = [repo];
+  indexFactory(repo);
+  const cache = createLayoutCache();
+  const districts = (i: number | null) => buildWorld(state, cache, Date.parse(dates[2]), i === null ? null : Date.parse(dates[i])).compounds[0].districtMap;
+  assert.equal(districts(0).get('old')?.locAtT, 300);
+  assert.equal(districts(0).get('assets')?.filesAtT, 1);
+  assert.equal(districts(1).size, 0);
+  assert.equal(districts(2).get('assets')?.filesAtT, 2);
+  assert.equal(districts(0).size, 2);
+  assert.deepEqual([...districts(null).keys()], ['assets']);
+});
+
+test('successive names reuse one site while simultaneous folders keep distinct plots', () => {
+  const state = testState();
+  const dates = [1, 2, 3].map(day => `2026-03-0${day}T00:00:00Z`);
+  const repo: Factory = {
+    factory: 'sample', kind: 'repo', folders: [{ name: 'current', files: 1 }],
+    settlement: { totalCommits: 3, firstAt: dates[0], lastAt: dates[2],
+      historicalFolders: ['a', 'b', 'c'].map(name => ({ name, files: 1 })), timeline: [
+        { at: dates[0], total: 1, folderFiles: { a: 1, b: 1 } },
+        { at: dates[1], total: 2, folderFiles: { c: 1, b: 1 } },
+        { at: dates[2], total: 3, folderFiles: { current: 1 } },
+      ] },
+  };
+  state.onlyActive = false;
+  state.factories = [repo];
+  indexFactory(repo);
+  const cache = createLayoutCache();
+  const at = (i: number, name: string) => {
+    const { x, y } = buildWorld(state, cache, Date.parse(dates[2]), Date.parse(dates[i])).compounds[0].districtMap.get(name)!;
+    return [x, y];
+  };
+  assert.deepEqual(at(0, 'a'), at(1, 'c'));
+  assert.deepEqual(at(1, 'b'), at(0, 'b'));
+  assert.notDeepEqual(at(0, 'a'), at(0, 'b'));
+});
+
+test('a chain of renames keeps the same site, spacing and placement seed as a single live plot', () => {
+  const names = ['one', 'two', 'three', 'four', 'five'];
+  const folders = names.map(name => ({ name, files: 1, loc: 80, children: [] }));
+  const timeline = names.map((name, i) => ({
+    at: `2026-04-0${i + 1}T00:00:00Z`, total: i + 1, totalLoc: 80, folderFiles: { [name]: 1 }, folderLoc: { [name]: 80 },
+  }));
+  const state = testState();
+  const repo: Factory = {
+    factory: 'sample', kind: 'repo', folders: folders.slice(-1),
+    settlement: { totalLoc: 80, totalCommits: names.length, timeline, historicalFolders: folders.slice(0, -1) },
+  };
+  state.onlyActive = false;
+  state.factories = [repo];
+  indexFactory(repo);
+  const cache = createLayoutCache();
+  const now = Date.parse(timeline.at(-1)!.at);
+  const points = timeline.map(({ at }, i) => {
+    const town = buildWorld(state, cache, now, Date.parse(at)).compounds[0];
+    const { idx, x, y } = town.districtMap.get(names[i])!;
+    return { idx, x, y };
+  });
+  state.factories = [{ ...repo, settlement: { totalLoc: 80 } }];
+  const { idx, x, y } = buildWorld(state, cache, now, null).compounds[0].districts[0];
+  for (const point of points) assert.deepEqual(point, { idx, x, y });
+});

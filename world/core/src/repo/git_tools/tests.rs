@@ -1,7 +1,9 @@
 use super::*;
+#[cfg(unix)]
 use std::{ffi::CString, os::unix::ffi::OsStrExt, os::unix::fs::OpenOptionsExt};
 
 /// A FIFO's `open` waits for a writer: the same wait as a guarded folder or a hung mount.
+#[cfg(unix)]
 fn blocking_checkout() -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let fifo = dir.path().join(".git");
@@ -11,6 +13,7 @@ fn blocking_checkout() -> (tempfile::TempDir, PathBuf) {
     (dir, fifo)
 }
 
+#[cfg(unix)]
 #[test]
 fn a_checkout_whose_files_never_open_is_given_up_on_and_not_read_again_until_they_do() {
     let (dir, fifo) = blocking_checkout();

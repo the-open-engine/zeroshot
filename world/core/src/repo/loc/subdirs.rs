@@ -164,12 +164,6 @@ impl SubInventory {
         }
     }
 
-    pub(in crate::repo) fn visible(&self, top: &str, include_docs: bool) -> Vec<SubDir> {
-        self.lvl2.get(top).map_or_else(Vec::new, |entries| {
-            self.expand_top_children(top, entries, include_docs)
-        })
-    }
-
     pub(super) fn build_sub_dirs(&self, include_docs: bool) -> BTreeMap<String, Vec<SubDir>> {
         let mut out = BTreeMap::new();
         for (top, children) in &self.lvl2 {

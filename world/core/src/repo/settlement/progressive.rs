@@ -38,15 +38,24 @@ pub(super) fn state(
     events: &[history::Event],
 ) -> Value {
     let folders = history::folders(events, scan);
-    let names = folders.iter().filter_map(|f| f["name"].as_str()).collect();
     json!({
         "head": head, "ref": reference, "totalCommits": events.len(),
         "totalLoc": scan.total_loc, "stack": scan.stack, "stacks": scan.stacks,
         "firstAt": events.first().and_then(|e| history::iso(e.epoch)),
         "lastAt": events.last().and_then(|e| history::iso(e.epoch)),
-        "folders": folders, "timeline": timeline::build(events, &names, scan),
+        "folders": folders, "timeline": [],
         "commitDays": timeline::commit_days(events.iter().map(|e| e.epoch)),
     })
+}
+
+fn preview_frames(data: &mut Value, events: &[history::Event], scan: &loc::Scan) {
+    let names = data["folders"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|f| f["name"].as_str())
+        .collect();
+    data["timeline"] = Value::Array(timeline::preview(events, &names, scan));
 }
 
 /// No recursive walk, blob reads, history traversal or network requests.
@@ -73,6 +82,7 @@ pub(super) fn hydrate(
     let mut recent = history::page(root, head, &scan, 0, 256)?;
     history::replay_clock(&mut recent);
     let mut preview = state(reference, Some(head), &scan, &recent);
+    preview_frames(&mut preview, &recent, &scan);
     preview["historyComplete"] = json!(false);
     preview["locComplete"] = json!(false);
     publish(preview);
@@ -87,7 +97,9 @@ pub(super) fn hydrate(
         history::replay_clock(&mut events);
         let mut data = state(reference, Some(head), &scan, &events);
         if complete {
-            super::children::attach(&mut data, &events, None, &scan);
+            super::children::attach(root, &mut data, &events, &scan, None)?;
+        } else {
+            preview_frames(&mut data, &events, &scan);
         }
         data["historyComplete"] = json!(complete);
         data["locComplete"] = json!(true);
