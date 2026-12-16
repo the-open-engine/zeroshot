@@ -69,28 +69,6 @@ The same arctic flight game built in one Codex session versus a three-reviewer (
   </a>
 </p>
 
-## World (beta)
-
-A village is a repo. Map your local Git history and live factories on one interactive blueprint, as
-the foundation for watching autonomous software factories work across all your projects.
-[Explore our live map on zeroshot.sh/world](https://zeroshot.sh/world/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot).
-
-<p align="center">
-  <a href="https://zeroshot.sh/world/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot">
-    <img src="docs/assets/zeroshot-world-preview.webp" alt="Blueprint map of zeroshot, zeroshot-platform, and zeroshot-landing-page connected by glowing roads, showing lines of code and growth through December 2026." width="840" />
-  </a>
-</p>
-
-Run it locally inside any checkout or across a folder of repositories with no API keys or account,
-or save a 15-second MP4 with `zeroshot world render`.
-
-```bash
-npx -y @the-open-engine-company/zeroshot world --all
-```
-
-See the [World replay guide](docs/guides/observe-and-control.md#replay-a-repository-on-the-map-beta)
-for MP4 export, privacy scope, and [Factory Feed v1](world/docs/factory-feed.md) integration.
-
 ## Your factory is a JSON file
 
 A zeroshot factory is a [typed JSON directed cyclic graph](docs/reference/cluster/graph.md)
@@ -110,8 +88,7 @@ in CI, or on managed targets.
 - **Deterministic script steps:** run tests, linters, or builds as shell [`script`](docs/reference/runtime-plan.md#script)
   steps with zero model calls, plus workspace [setup, startup and teardown](docs/guides/runtime-environments.md).
 - **Durable state and recovery:** local runs persist to SQLite; resume failed runs from checkpoints,
-  steer a live node, stream `watch`/`logs`, inspect runs in `zeroshot ui`, or replay repositories on
-  a map with `zeroshot world`. [Observe and control](docs/guides/observe-and-control.md)
+  steer a live node, stream `watch`/`logs`, or replay in `zeroshot ui`. [Observe and control](docs/guides/observe-and-control.md)
 
 ### Graph mechanisms
 
@@ -134,6 +111,31 @@ Compose the control flow your codebase actually needs. [Explore all 19 mechanism
 | **[Human approval](docs/guides/ask-a-person.md) & [waits](docs/guides/wait.md)**       | Pause a run for a person's answer or a scheduled time                                                                                                                                                                               |
 | **[Delivery](docs/guides/forge-delivery.md) & [files](docs/guides/file-workflows.md)** | Keep edits local, push a branch, open or merge PRs/MRs (GitHub, GHE, GitLab, Azure DevOps, Forgejo), or emit typed files                                                                                                            |
 | **[Active Memory](docs/guides/active-memory.md) & [stacks](docs/guides/stacks.md)**    | Carry lessons across runs, coordinate [plans](docs/guides/planning.md) and Platform stacked PRs, and keep [secrets](docs/concepts/runtimes-and-connections.md#runtime-configuration-contains-names-not-secret-values) out of graphs |
+
+## World (beta)
+
+Map each repository as a village from its local Git history, zoom into directories and line counts,
+and overlay local zeroshot runs or external factory feeds on one interactive blueprint.
+[Explore our live map on zeroshot.sh/world](https://zeroshot.sh/world/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot).
+
+<p align="center">
+  <a href="https://zeroshot.sh/world/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot">
+    <img src="docs/assets/zeroshot-world-preview.webp" alt="Interactive Blueprint map on zeroshot.sh/world showing The Open Engine's 10 repositories as connected islands." width="840" />
+  </a>
+</p>
+
+Run it inside a Git checkout (or pass `--all` inside a folder of checkouts) with no account or API
+keys, or export a 15-second square MP4 from selected local checkouts with `zeroshot world render`
+using Chrome or Chromium.
+
+```bash
+zeroshot world
+zeroshot world --all
+```
+
+See the [World replay guide](docs/guides/observe-and-control.md#replay-a-repository-on-the-map-beta)
+for MP4 export and privacy scope, and [Factory Feed v1](world/docs/factory-feed.md) to connect
+hosted Platform or custom factories.
 
 ## Get started
 
