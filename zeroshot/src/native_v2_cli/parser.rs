@@ -196,7 +196,7 @@ pub struct WorldRenderArgs {
     #[arg(long, value_name = "TEXT")]
     pub title: Option<String>,
 
-    /// Optional credit on the closing card.
+    /// Optional credit in the lower left during the final hold.
     #[arg(long, value_name = "TEXT")]
     pub watermark: Option<String>,
 

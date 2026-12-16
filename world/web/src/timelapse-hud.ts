@@ -7,8 +7,7 @@ import { drawCanvasRoundedRect, toScreen } from './iso-primitives.js';
 import { drawMinimap } from './minimap.js';
 import type { ExclusionBox } from './label-dom';
 import { datePanel, recordingHudTokens } from './recording-hud.js';
-import { drawReplaySummary } from './replay-summary.js';
-import { replayLayout } from './reveal.js';
+import { replayCaptions, usesReplayCaptions } from './replay-captions.js';
 import { fmtDate, fmtEpochLabel } from './time.js';
 import { timelineSpan } from './timeline-state.js';
 import type { AppState } from './world-types.js';
@@ -220,18 +219,14 @@ function clipScale(cam: Camera) {
 /** The exported frame has its own overlays. Browser controls may be in a
  * completely different viewport and are never part of the encoded picture. */
 export function videoExclusionBoxes(c: Ctx, state: AppState, cam: Camera) {
+  if (usesReplayCaptions(state)) return replayCaptions(state, cam);
   const boxes: ExclusionBox[] = [];
-  if (state.shot?.hud?.summary) {
-    const { header, footer } = replayLayout(cam, Boolean(state.shot.hud.watermark));
-    boxes.push({ x: cam.w / 2, y: header / 2, w: cam.w, h: header });
-    if (state.shot.ending) boxes.push({ x: cam.w / 2, y: cam.h - footer / 2, w: cam.w, h: footer });
-    return boxes;
-  }
   const date = datePanel(c, state, cam);
   if (date) {
     const { hx, hy, hw, height } = date;
     boxes.push({ x: hx + hw / 2, y: hy + height / 2, w: hw, h: height });
   }
+  if (!state.shot?.hud) return boxes;
   const close = closeFraming(state);
   if (!close) return boxes;
   const k = clipScale(cam);
@@ -282,7 +277,6 @@ export function drawClipOverlay(c: Ctx, state: AppState, cam: Camera) {
   if (!shot || !span) return;
   const tok = recordingHudTokens(state.activeSkin?.tokens?.recording);
   if (shot.hud?.floaters !== false) drawFloaters(c, state, cam, tok);
-  if (shot.hud?.summary) return drawReplaySummary(c, state, span, tok);
   const k = clipScale(cam);
   const picture = { w: cam.w / k, h: cam.h / k };
   c.save();

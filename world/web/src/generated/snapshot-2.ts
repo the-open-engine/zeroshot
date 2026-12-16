@@ -150,6 +150,7 @@ export type FolderStat = {
 
 export type Frame = {
   at: string;
+  folderFiles?: Record<string, number>;
   folderLoc?: Record<string, number>;
   folders?: Record<string, number>;
   total: number;

@@ -18,7 +18,6 @@ pub(super) struct Event {
     pub dirs: BTreeSet<String>,
     pub delta: i64,
     pub dir_deltas: BTreeMap<String, i64>,
-    pub changes: Vec<Change>,
 }
 
 /// Preserve Git order while making every frame reachable, even after rebases.
@@ -31,44 +30,6 @@ pub(super) fn replay_clock(events: &mut [Event]) {
     for event in rest {
         event.epoch = event.epoch.max(clock.saturating_add(1));
         clock = event.epoch;
-    }
-}
-
-pub(super) struct Change {
-    pub path: String,
-    pub files: i64,
-    pub lines: i64,
-}
-
-fn below_top(path: &str) -> bool {
-    path.splitn(3, '/').nth(2).is_some()
-}
-
-fn file_change(line: &str, changes: &mut Vec<Change>) {
-    let Some((meta, path)) = line.split_once('\t') else {
-        return;
-    };
-    let files = match meta.split_whitespace().last() {
-        Some("A") => 1,
-        Some("D") => -1,
-        _ => return,
-    };
-    if below_top(path) {
-        changes.push(Change {
-            path: path.to_owned(),
-            files,
-            lines: 0,
-        });
-    }
-}
-
-fn line_change(path: String, lines: i64, changes: &mut Vec<Change>) {
-    if below_top(&path) {
-        changes.push(Change {
-            path,
-            files: 0,
-            lines,
-        });
     }
 }
 
@@ -90,7 +51,6 @@ fn record_lines(event: &mut Event, rel: String, delta: i64) {
         event.dirs.insert(dir.to_owned());
         if delta != 0 {
             *event.dir_deltas.entry(dir.to_owned()).or_default() += delta;
-            line_change(rel, delta, &mut event.changes);
         }
     }
 }
@@ -105,13 +65,8 @@ fn parse_event(block: &str, scan: &Scan) -> Option<Event> {
         dirs: BTreeSet::new(),
         delta: 0,
         dir_deltas: BTreeMap::new(),
-        changes: Vec::new(),
     };
     for line in lines {
-        if line.starts_with(':') {
-            file_change(line, &mut event.changes);
-            continue;
-        }
         let Some((rel, delta)) = parse_stat(line, scan) else {
             continue;
         };
@@ -127,8 +82,6 @@ pub(super) fn release_events(root: &str, range: &str, scan: &Scan) -> Option<Vec
             "-c",
             "core.quotePath=false",
             "log",
-            "--raw",
-            "--no-abbrev",
             "--reverse",
             "--topo-order",
             "--no-renames",
@@ -159,12 +112,10 @@ pub(super) fn page(
             "-c",
             "core.quotePath=false",
             "log",
-            "--raw",
-            "--no-abbrev",
             sha,
             "--topo-order",
             "--no-renames",
-            "--format=%x00%at%x09%h%x09%s",
+            "--format=%x00%at%x09%H%x09%s",
             "--numstat",
             &format!("--skip={skip}"),
             &format!("--max-count={count}"),
@@ -212,28 +163,34 @@ fn tier(loc: i64) -> usize {
     }
 }
 
+/// Rank today's plots and each historical sample by the same criteria.
+pub(super) fn ranked_dirs(scan: &Scan, commits: impl Fn(&str) -> usize) -> Vec<&String> {
+    let mut ranked: Vec<_> = scan.files_by_dir.keys().collect();
+    ranked.sort_by_cached_key(|name| {
+        let loc = scan.loc_by_dir.get(*name).copied().unwrap_or(0);
+        (
+            Reverse((loc, commits(name), scan.files_by_dir[*name])),
+            format!("{name}/"),
+        )
+    });
+    ranked.truncate(12);
+    ranked
+}
+
 pub(super) fn folders(events: &[Event], scan: &Scan) -> Vec<Value> {
     let latest = events.last().map_or(0, |e| e.epoch);
     let activity = aggregate(events, latest);
     let fallback = activity.values().filter_map(|a| a.first).max().unwrap_or(0);
     let empty = Activity::default();
-    let mut ranked: Vec<_> = scan
-        .files_by_dir
-        .iter()
-        .map(|(name, files)| {
-            let row = activity.get(name.as_str()).unwrap_or(&empty);
-            let loc = scan.loc_by_dir.get(name).copied().unwrap_or(0);
-            (name, files, row, loc)
-        })
-        .collect();
-    ranked.sort_by_cached_key(|(name, files, row, loc)| {
-        (Reverse((*loc, row.commits, **files)), format!("{name}/"))
-    });
-    ranked.truncate(12);
-    ranked.sort_by_key(|(name, _, row, _)| (row.first.unwrap_or(fallback), *name));
+    let stats = |name: &str| activity.get(name).unwrap_or(&empty);
+    let mut ranked = ranked_dirs(scan, |dir| stats(dir).commits);
+    ranked.sort_by_key(|name| (stats(name).first.unwrap_or(fallback), *name));
     ranked
         .into_iter()
-        .map(|(name, files, row, loc)| {
+        .map(|name| {
+            let files = scan.files_by_dir[name];
+            let loc = scan.loc_by_dir.get(name).copied().unwrap_or(0);
+            let row = stats(name);
             let children: Vec<Value> = scan
                 .sub_dirs
                 .get(name)

@@ -78,7 +78,7 @@ export function compoundTerrain(townId: TownId, env: TerrainEnv) {
   const vitality = vitalityFromDays(ageDays);
   const dormancy = 1 - vitality;
   const ruin = ruinFromDormancy(dormancy);
-  const { districts, districtMap } = buildDistrictsForCompound(base, snap, archStyle, env.ground, { access: districtSetback(maturity, base.allSlots.length), epoch: layoutEpoch ?? Infinity });
+  const { districts, districtMap } = buildDistrictsForCompound(base, snap, archStyle, env.ground, { access: districtSetback(maturity, base.siteCount), epoch: layoutEpoch ?? Infinity });
   const liveOuterR = reach(cx, cy, coreR, base.allSlots.map(sl => ({ x: sl.x, y: sl.y, r: sl.maxR })));
   return { f, pf, base, cx, cy, snap, maturity, coreR, archStyle, ageDays, vitality, dormancy, ruin, districts, districtMap, liveOuterR };
 }

@@ -87,3 +87,19 @@ test('Orbital draws each building by its own archetype', () => {
   drawDistrictStructure(g as never, { sub, d: { arch: 'foundry', idx: 0 } as District, townId: 't', isHot: false, ruin: 0 } as unknown as DistrictItem);
   assert.ok(calls.includes('hexPrism'), `protocol buildings are hex prisms: ${calls}`);
 });
+
+test('large modules keep growing vertically within the same footprint', () => {
+  const sizes = [100_000, 250_000, 500_000, 1_000_000, 2_000_000];
+  const module = (loc: number) => buildModuleBuilding({ path: 'engine/kernel', rx: 0.7, ry: 0.7, loc, isMain: true });
+  const district = (loc: number) => buildDistrictSubBuildings({ name: 'engine', px: 0, py: 0, fresh: false, loc, children: [
+    { name: 'kernel', path: 'engine/kernel', loc, files: 200 }, { name: 'ext', path: 'engine/ext', loc: 500, files: 8 },
+  ] }).subs[0];
+  for (const build of [module, district]) {
+    const towers = sizes.map(build);
+    for (const [i, next] of towers.slice(1).entries()) {
+      assert.ok(next.tall > towers[i].tall && next.peakZ > towers[i].peakZ);
+      assert.equal(next.rx, towers[i].rx);
+      assert.equal(next.ry, towers[i].ry);
+    }
+  }
+});

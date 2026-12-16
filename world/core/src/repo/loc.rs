@@ -1,6 +1,7 @@
 //! Source-line and stack classification over the checkout or an immutable Git tree.
 mod classify;
 mod files;
+mod samples;
 mod subdirs;
 pub use classify::{count_bytes, count_lines, file_stack, path_kind};
 pub(crate) use classify::{generated_header, top_dir, village_path};
@@ -8,7 +9,8 @@ pub(crate) use files::selected_attributes;
 pub use files::{Attributes, gitattributes_rules};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-pub(super) use subdirs::SubInventory;
+use subdirs::SubInventory;
+pub(super) use samples::SampleTrees;
 use subdirs::{Counts, add};
 pub use subdirs::{SubDir, dominant_stack};
 
@@ -33,7 +35,6 @@ pub struct Scan {
     pub dir_stacks: BTreeMap<String, String>,
     pub sub_dirs: BTreeMap<String, Vec<SubDir>>,
     pub attributes: Attributes,
-    pub(super) children: SubInventory,
 }
 
 fn effective(rel: &str, rules: &Attributes) -> Option<&'static str> {
@@ -162,7 +163,6 @@ impl Inventory {
             include_docs,
             dir_stacks,
             sub_dirs,
-            children: self.children,
             attributes,
         }
     }
@@ -195,7 +195,7 @@ pub fn scan_repo(root: &Path, tracked: &[String]) -> Scan {
 }
 
 pub fn scan_ref(root: &str, reference: &str) -> Scan {
-    let blobs = files::tree(root, reference);
+    let blobs = files::tree(root, reference).unwrap_or_default();
     let paths = blobs.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>();
     let mut rules = gitattributes_rules(root, &paths, Some(reference));
     let active: BTreeSet<_> = blobs
@@ -205,7 +205,7 @@ pub fn scan_ref(root: &str, reference: &str) -> Scan {
         })
         .map(|(_, oid)| oid.as_str())
         .collect();
-    let lines = files::blob_lines(root, active);
+    let lines = files::blob_lines(root, active).unwrap_or_default();
     let mut inventory = Inventory::default();
     for (rel, oid) in blobs {
         inventory.record(&rel, &mut rules, || lines.get(&oid).copied());
