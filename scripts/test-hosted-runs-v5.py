@@ -2,10 +2,20 @@
 
 from __future__ import annotations
 
-import re
+import json
 import os
+from pathlib import Path
+import re
 import subprocess
 import sys
+
+ZEROSHOT_PACKAGE_DIR = Path(__file__).resolve().parent.parent / "zeroshot"
+
+
+def check_test_output(command: list[str], stdout: str) -> None:
+    counts = re.findall(r"test result: ok\. (\d+) passed", stdout)
+    if not counts or sum(map(int, counts)) == 0:
+        raise RuntimeError(f"No regressions selected: {command}")
 
 
 def run(*arguments: str) -> None:
@@ -15,9 +25,54 @@ def run(*arguments: str) -> None:
     )
     print(result.stdout, end="", flush=True)
     result.check_returncode()
-    counts = re.findall(r"test result: ok\. (\d+) passed", result.stdout)
-    if not counts or sum(map(int, counts)) == 0:
-        raise RuntimeError(f"No regressions selected: {command}")
+    check_test_output(command, result.stdout)
+
+
+def build_test_executable(*arguments: str) -> str:
+    command = [
+        "cargo",
+        "test",
+        "--locked",
+        "--no-run",
+        "--message-format=json",
+        *arguments,
+    ]
+    result = subprocess.run(
+        command, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+    )
+    if result.stderr:
+        print(result.stderr, end="", flush=True)
+    result.check_returncode()
+    executables = []
+    for line in result.stdout.splitlines():
+        if not line.startswith("{"):
+            continue
+        message = json.loads(line)
+        if message.get("reason") == "compiler-artifact" and message.get(
+            "profile", {}
+        ).get("test"):
+            executable = message.get("executable")
+            if executable:
+                executables.append(executable)
+    if len(executables) != 1:
+        raise RuntimeError(
+            f"Expected 1 test executable for {command}, found {executables}"
+        )
+    return executables[0]
+
+
+def run_compiled(executable: str, *arguments: str) -> None:
+    command = [executable, *arguments]
+    result = subprocess.run(
+        command,
+        cwd=ZEROSHOT_PACKAGE_DIR,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+    )
+    print(result.stdout, end="", flush=True)
+    result.check_returncode()
+    check_test_output(command, result.stdout)
 
 
 run("-p", "openengine-cluster-protocol")
@@ -30,6 +85,7 @@ run(
     "openengine-cluster-testkit",
 )
 
+zeroshot_lib_tests = build_test_executable("-p", "zeroshot", "--features", "ui", "--lib")
 for selection in (
     "active_memory::postmortem::tests::initialization::one_public_history_keeps_distinct_completion_positions_from_both_owners",
     "active_memory::postmortem::tests::scoped_maintenance::all_postmortem_roles_preserve_public_environment_and_private_ownership",
@@ -61,17 +117,11 @@ for selection in (
     "native_v2_target_authority::tests::resume_refusals::",
     "native_v2_target_authority::tests::obsolete_http_write_refuses_a_stalled_body_before_controller_or_submission",
 ):
-    run(
-        "-p",
-        "zeroshot",
-        "--features",
-        "ui",
-        "--lib",
-        selection,
-        "--",
-        "--test-threads=2",
-    )
+    run_compiled(zeroshot_lib_tests, selection, "--test-threads=2")
 
+zeroshot_bin_tests = build_test_executable(
+    "-p", "zeroshot", "--features", "ui", "--bin", "zeroshot"
+)
 for selection in (
     "native_v2_target::controller_authority::hosted_runs::stream_tests::",
     "native_v2_target::tests::hosted_authority::runtime_lanes::recovery::hosted_inbox_details_are_bound_to_the_requested_run_and_question",
@@ -79,7 +129,7 @@ for selection in (
     "native_v2_target::tests::integration::resume_runtime_tests::",
     "native_v2_target::tests::integration::lost_runtime_ack_tests::",
 ):
-    run("-p", "zeroshot", "--features", "ui", "--bin", "zeroshot", selection)
+    run_compiled(zeroshot_bin_tests, selection)
 
 run(
     "-p",
@@ -105,10 +155,18 @@ run(
 )
 # Hosted allocation transfers workspace ownership on Linux; receipt-only checks above are portable.
 if sys.platform == "linux":
-    run("-p", "zeroshot", "--features", "ui", "--lib", "native_v2_hosting::tests::checkout::workspace_storage::external_storage_restores_attested_receipt_separately_from_worker_file_value", "--", "--exact")
+    run_compiled(
+        zeroshot_lib_tests,
+        "native_v2_hosting::tests::checkout::workspace_storage::external_storage_restores_attested_receipt_separately_from_worker_file_value",
+        "--exact",
+    )
 if os.name != "nt":
     run("-p", "zeroshot", "--features", "ui", "--test", "local_workspaces_chaos", "--test", "native_v2_acp", "--", "--test-threads=2")
-    run("-p", "zeroshot", "--features", "ui", "--lib", "native_v2_cli::local::inspection::tests::", "--", "--test-threads=2")
+    run_compiled(
+        zeroshot_lib_tests,
+        "native_v2_cli::local::inspection::tests::",
+        "--test-threads=2",
+    )
     run(
         "-p",
         "zeroshot",

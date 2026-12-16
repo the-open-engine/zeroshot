@@ -357,7 +357,7 @@ jobs:
     needs: classify
     if: github.event_name != 'pull_request' && needs.classify.outputs.native == 'true'
     strategy:
-      fail-fast: false
+      fail-fast: ${{ github.event_name == 'merge_group' }}
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
@@ -373,12 +373,29 @@ jobs:
       - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
         with:
           node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            ui/package-lock.json
+            world/web/package-lock.json
       - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
         with:
           python-version: '3.12'
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
         with:
           toolchain: 1.97.0
+      - name: Restore Cargo registry and compiled dependencies from main
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/debug/deps/
+            target/debug/build/
+            target/debug/.fingerprint/
+          key: hosted-v5-cargo-${{ runner.os }}-${{ runner.arch }}-1.97.0-${{ hashFiles('Cargo.lock', 'world/Cargo.lock') }}
+          restore-keys: |
+            hosted-v5-cargo-${{ runner.os }}-${{ runner.arch }}-1.97.0-
       - name: Build shared standalone and embedded viewer
         run: |
           npm --prefix ui ci --ignore-scripts
@@ -387,6 +404,12 @@ jobs:
         with:
           go-version: '1.27.1'
           cache: false
+      - name: Restore pinned Restic sidecar binary from main
+        id: restic-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: restic-output
+          key: restic-${{ runner.os }}-${{ runner.arch }}-go1.27.1-${{ hashFiles('scripts/distribution/build-restic.sh', 'scripts/distribution/github-release-asset.js') }}
       - name: Prepare the repository-pinned checkpoint sidecar
         shell: bash
         env:
@@ -401,9 +424,24 @@ jobs:
             Windows/X64) target=x86_64-pc-windows-msvc; executable=restic.exe ;;
             *) exit 1 ;;
           esac
-          scripts/distribution/build-restic.sh "$PWD/restic-output" "$target"
+          cached="restic-output/$target/$executable"
+          verified=false
+          if [[ -f "$cached" ]]; then
+            metadata="$(go version -m "$cached" 2>/dev/null || true)"
+            if grep --fixed-strings --quiet $'golang.org/x/crypto\tv0.55.0' <<<"$metadata" \
+              && grep --fixed-strings --quiet $'golang.org/x/net\tv0.58.0' <<<"$metadata" \
+              && grep --fixed-strings --quiet $'golang.org/x/text\tv0.41.0' <<<"$metadata" \
+              && grep --fixed-strings --quiet $'google.golang.org/grpc\tv1.83.2' <<<"$metadata"; then
+              verified=true
+            else
+              rm -f "$cached"
+            fi
+          fi
+          if [[ "$verified" != true ]]; then
+            scripts/distribution/build-restic.sh "$PWD/restic-output" "$target"
+          fi
           mkdir -p target/debug
-          cp "restic-output/$target/$executable" "target/debug/$executable"
+          cp "$cached" "target/debug/$executable"
       - name: Run shared wire and native v5 regressions
         run: python scripts/test-hosted-runs-v5.py
       - name: Test SDK stream frame boundaries
@@ -451,7 +489,7 @@ jobs:
     needs: classify
     if: github.event_name != 'pull_request' && needs.classify.outputs.world == 'true' && needs.classify.outputs.native == 'false'
     strategy:
-      fail-fast: false
+      fail-fast: ${{ github.event_name == 'merge_group' }}
       matrix:
         os: ${{ fromJSON(needs.classify.outputs.world_rust == 'false' && '["ubuntu-latest"]' || '["ubuntu-latest","macos-latest","windows-latest"]') }}
     runs-on: ${{ matrix.os }}
@@ -472,6 +510,19 @@ jobs:
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
         with:
           toolchain: 1.97.0
+      - name: Restore Cargo registry and compiled dependencies from main
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/debug/deps/
+            target/debug/build/
+            target/debug/.fingerprint/
+          key: hosted-v5-cargo-${{ runner.os }}-${{ runner.arch }}-1.97.0-${{ hashFiles('Cargo.lock', 'world/Cargo.lock') }}
+          restore-keys: |
+            hosted-v5-cargo-${{ runner.os }}-${{ runner.arch }}-1.97.0-
       - *world-rust
       - name: Build the CLI with World
         run: cargo build --locked -p zeroshot --bin zeroshot --features world
