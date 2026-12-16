@@ -23,7 +23,7 @@
 }
 
 .wl-profile.working > span:first-child {
-  font-family: var(--serif);
+  font-family: var(--font);
   font-weight: 600;
   letter-spacing: -.01em;
 }

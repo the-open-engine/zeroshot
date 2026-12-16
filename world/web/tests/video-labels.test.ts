@@ -33,6 +33,9 @@ test('recorded labels keep their original type, colors and spacing at both expor
   assert.deepEqual(text.map(t => t.value), ['demo', '42k', 'lib/', 'entry']);
   assert.deepEqual(text.map(t => t.ink), [tokens.townInk, tokens.subInk, tokens.dirInk, tokens.dirInk]);
   assert.deepEqual(text.map(t => t.font.split(' ')[1]), ['11.5px', '10px', '10.5px', '10px']);
+  assert.match(text[0].font, /Spline Sans/, 'town labels use the UI sans typeface');
+  assert.match(text[2].font, /monospace/, 'folder labels use monospace');
+  assert.match(text[3].font, /monospace/, 'building code labels share the monospace typeface');
   assert.equal(scales.length, 0);
   const narrow = videoLabelBox(ctx, { kind: 'dir', title: 'long-name-'.repeat(10) }, { w: 320, h: 640 });
   assert.ok(narrow.w > 0 && narrow.w <= 320 - 26, 'leave room for the two viewport margins');
