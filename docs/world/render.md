@@ -60,5 +60,14 @@ Use `zeroshot world ./render` if you want to open the interactive player for a d
 The standalone `zeroshot-world` binary in the repository's `world/` Cargo workspace exposes
 additional headless rendering controls—including WebM, GIF, PNG still and frame-sequence outputs,
 remote repository URLs and `@org` discovery (`--max-repos`), `--subdir` monorepo scoping, custom
-lighting/camera scripts and declarative JSON configs. Build instructions live in
-[`world/README.md`](https://github.com/the-open-engine/zeroshot/blob/main/world/README.md).
+lighting/camera scripts and declarative JSON configs. Build the web assets and run the standalone
+binary from a repository checkout:
+
+```bash
+npm --prefix world/web ci --ignore-scripts
+npm --prefix world/web run build
+cargo run --locked --manifest-path world/Cargo.toml --bin zeroshot-world -- render --help
+```
+
+See [`world/README.md`](https://github.com/the-open-engine/zeroshot/blob/main/world/README.md) for
+toolchain requirements and workspace test commands.

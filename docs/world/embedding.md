@@ -50,10 +50,10 @@ All host-to-iframe messages must come from the verified parent origin
 ## Public sanitized snapshot export
 
 Generate a privacy-safe, website-ready snapshot from local checkouts with the standalone
-`zeroshot-world` binary (from the `world/` Cargo workspace):
+`zeroshot-world` binary in the repository's `world/` Cargo workspace:
 
 ```bash
-zeroshot-world --json --public PATH... > world.json
+cargo run --locked --manifest-path world/Cargo.toml --bin zeroshot-world -- --json --public PATH... > world.json
 ```
 
 Add `--include-village` to embed compact SHA-free village atlases for interactive building
