@@ -1,7 +1,13 @@
 //! Local World observation reuses the CLI's guarded, read-only engine services in process.
-use std::{future::Future, time::Duration};
+use std::{
+    collections::{HashMap, VecDeque},
+    future::Future,
+    sync::Mutex,
+    time::Duration,
+};
 use openengine_cluster_protocol::{
-    Cursor, RunId, RunListParams, RunLogsParams, RunStatusParams, RunWatchParams,
+    Cursor, RunId, RunListParams, RunLogEventNotification, RunLogsParams, RunStatusParams,
+    RunWatchParams,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -15,9 +21,74 @@ use zeroshot_world_cli::zeroshot_world_core::{
     world::schema::RunDiscoveryReason,
 };
 
+const RECENT_LOG_LIMIT: usize = 60;
+const CACHED_LOG_RUNS: usize = 64;
+
+#[derive(Default)]
+struct CachedRunLogs {
+    cursor: Option<Cursor>,
+    recent: VecDeque<Value>,
+}
+
+struct LogBatch {
+    cursor: Option<Cursor>,
+    records: Vec<Value>,
+    reset: bool,
+}
+
+#[derive(Default)]
+struct LogTailCache {
+    runs: HashMap<String, CachedRunLogs>,
+    order: VecDeque<String>,
+}
+
+impl LogTailCache {
+    fn cursor(&self, id: &str) -> Option<Cursor> {
+        self.runs.get(id).and_then(|entry| entry.cursor.clone())
+    }
+
+    fn recent(&self, id: &str) -> Vec<Value> {
+        self.runs
+            .get(id)
+            .map(|entry| entry.recent.iter().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    fn merge(&mut self, id: &str, update: LogBatch) -> Vec<Value> {
+        if let Some(pos) = self.order.iter().position(|existing| existing == id) {
+            self.order.remove(pos);
+        } else {
+            while self.runs.len() >= CACHED_LOG_RUNS {
+                if let Some(oldest) = self.order.pop_front() {
+                    self.runs.remove(&oldest);
+                } else {
+                    break;
+                }
+            }
+        }
+        self.order.push_back(id.to_owned());
+        let entry = self.runs.entry(id.to_owned()).or_default();
+        if update.reset {
+            entry.recent.clear();
+            entry.cursor = None;
+        }
+        if let Some(cursor) = update.cursor {
+            entry.cursor = Some(cursor);
+        }
+        for record in update.records {
+            if entry.recent.len() == RECENT_LOG_LIMIT {
+                entry.recent.pop_front();
+            }
+            entry.recent.push_back(record);
+        }
+        entry.recent.iter().cloned().collect()
+    }
+}
+
 pub(crate) struct LocalRunFeed {
     backend: LocalCliBackend,
     runtime: tokio::runtime::Handle,
+    log_cache: Mutex<LogTailCache>,
 }
 
 impl LocalRunFeed {
@@ -25,6 +96,7 @@ impl LocalRunFeed {
         Ok(Self {
             backend: LocalCliBackend::production()?,
             runtime: tokio::runtime::Handle::current(),
+            log_cache: Mutex::new(LogTailCache::default()),
         })
     }
     fn read<T: Serialize>(
@@ -48,6 +120,29 @@ impl LocalRunFeed {
             definition,
         }))
     }
+}
+
+async fn drain_recent_logs(
+    mut subscription: impl CliSubscription<RunLogEventNotification>,
+    millis: u64,
+) -> (Option<Cursor>, Vec<Value>) {
+    let mut events = VecDeque::with_capacity(RECENT_LOG_LIMIT);
+    let mut last_cursor = None;
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(millis);
+    while let Ok(Ok(Some(CliSubscriptionItem::Event(event)))) =
+        tokio::time::timeout_at(deadline, subscription.next()).await
+    {
+        last_cursor = Some(event.cursor.clone());
+        if events.len() == RECENT_LOG_LIMIT {
+            events.pop_front();
+        }
+        events.push_back(event);
+    }
+    let records = events
+        .into_iter()
+        .filter_map(|event| serde_json::to_value(event).ok())
+        .collect();
+    (last_cursor, records)
 }
 
 async fn drain<E: Serialize>(mut subscription: impl CliSubscription<E>, millis: u64) -> Vec<Value> {
@@ -129,19 +224,43 @@ impl RunFeed for LocalRunFeed {
         })
     }
     fn logs(&self, id: &str) -> Vec<Value> {
-        self.runtime.block_on(async {
-            // Public cursors are opaque. Replay retained logs rather than inventing
-            // a position before the status cursor, then retain the recent records.
-            let params = RunLogsParams::new(RunId::new(id));
+        let saved_cursor = self
+            .log_cache
+            .lock()
+            .ok()
+            .and_then(|cache| cache.cursor(id));
+        let batch = self.runtime.block_on(async {
+            let mut params = RunLogsParams::new(RunId::new(id));
+            params.from_cursor = saved_cursor.clone();
             match self.backend.run_logs(None, params).await {
                 Ok(subscription) => {
-                    let mut logs = drain(subscription, 4000).await;
-                    logs.drain(..logs.len().saturating_sub(60));
-                    logs
+                    let (cursor, records) = drain_recent_logs(subscription, 4000).await;
+                    Some(LogBatch {
+                        cursor,
+                        records,
+                        reset: false,
+                    })
                 }
-                Err(_) => vec![],
+                Err(_) if saved_cursor.is_some() => {
+                    let params = RunLogsParams::new(RunId::new(id));
+                    let subscription = self.backend.run_logs(None, params).await.ok()?;
+                    let (cursor, records) = drain_recent_logs(subscription, 4000).await;
+                    Some(LogBatch {
+                        cursor,
+                        records,
+                        reset: true,
+                    })
+                }
+                Err(_) => None,
             }
-        })
+        });
+        let Ok(mut cache) = self.log_cache.lock() else {
+            return batch.map(|update| update.records).unwrap_or_default();
+        };
+        match batch {
+            Some(update) => cache.merge(id, update),
+            None => cache.recent(id),
+        }
     }
 }
 

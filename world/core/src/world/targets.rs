@@ -31,13 +31,20 @@ fn factory_report(
                 .map(host::expand_tilde)
                 .and_then(|path| repo::repo_root(&path))
         });
+    let checkout = extensions
+        .checkout_root
+        .as_ref()
+        .and_then(|path| path.as_deref())
+        .map(host::expand_tilde)
+        .and_then(|path| repo::repo_root(&path));
     let mut record = Factory {
         factory: entry.name.clone(),
         kind: extensions.kind.clone().or_else(|| Some("factory".into())),
         repo_root: root.clone().or_else(|| entry.repo_root.clone()),
-        checkout_root: extensions
-            .checkout_root
+        checkout_root: checkout
             .clone()
+            .map(Some)
+            .or_else(|| extensions.checkout_root.clone())
             .or_else(|| (root.is_none() && entry.repo_root.is_some()).then_some(None)),
         repo_id: root
             .as_deref()
@@ -78,7 +85,7 @@ fn factory_report(
     if let Some(error) = &entry.error {
         record.error = Some(error.clone());
     }
-    Ok((record, root.map(Town::at)))
+    Ok((record, checkout.or(root).map(Town::at)))
 }
 
 fn complete_factory(report: &mut Factory, binding: &FactoryBinding, feed: &dyn feeds::RunFeed) {
@@ -380,5 +387,102 @@ mod tests {
         assert_eq!(entries[0]["webUrl"], "https://github.com/acme/payments");
         assert_eq!(entries[0]["graphProfiles"][0]["factoryId"], "fac-1");
         assert_eq!(entries[1]["kind"], "repo");
+    }
+
+    #[test]
+    fn factory_feed_with_linked_worktree_checkout_builds_town_from_worktree() {
+        let dir = tempfile::tempdir().unwrap();
+        let main_dir = dir.path().join("main-repo");
+        std::fs::create_dir_all(&main_dir).unwrap();
+        let main_repo = git_repo(&main_dir);
+        let run = |cwd: &std::path::Path, args: &[&str]| {
+            assert!(
+                default_host()
+                    .run(&run_strings(args), Some(cwd), 10, None)
+                    .ok()
+            )
+        };
+        std::fs::create_dir_all(main_dir.join("main_only")).unwrap();
+        std::fs::write(main_dir.join("main_only/lib.rs"), "pub fn main_only() {}\n").unwrap();
+        run(&main_dir, &["git", "add", "."]);
+        run(
+            &main_dir,
+            &[
+                "git",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "user.name=t",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-q",
+                "-m",
+                "add main folder",
+            ],
+        );
+
+        let wt_dir = dir.path().join("linked-wt");
+        let wt_str = wt_dir.to_string_lossy().into_owned();
+        run(
+            &main_dir,
+            &["git", "worktree", "add", "-q", "-b", "wt-branch", &wt_str],
+        );
+        std::fs::create_dir_all(wt_dir.join("wt_only")).unwrap();
+        std::fs::write(wt_dir.join("wt_only/lib.rs"), "pub fn wt_only() {}\n").unwrap();
+        run(&wt_dir, &["git", "add", "."]);
+        run(
+            &wt_dir,
+            &[
+                "git",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "user.name=t",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-q",
+                "-m",
+                "add worktree folder",
+            ],
+        );
+
+        let feed_path = dir.path().join("worktree-feed.json");
+        std::fs::write(
+            &feed_path,
+            json!({
+                "version": 1,
+                "runs": [],
+                "factories": [{
+                    "name": "wt-factory",
+                    "repoRoot": main_repo,
+                    "checkoutRoot": wt_str
+                }]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let feeds =
+            FactoryFeedSet::from_sources(vec![crate::feeds::FactoryFeedSource::File(feed_path)]);
+        let mut targets = Targets::load(&[], &feeds);
+        let town = targets.domains.get(&0).and_then(Target::town).unwrap();
+        let canonical_wt = std::fs::canonicalize(&wt_dir).unwrap();
+        let canonical_wt = canonical_wt.to_string_lossy().into_owned();
+        assert_eq!(town.checkout.as_deref(), Some(canonical_wt.as_str()));
+        assert_eq!(town.branch.as_deref(), Some("wt-branch"));
+
+        targets.complete(0, &mut |_| {}, &feeds::CliRunFeed::default());
+        let folders: Vec<&str> = targets.entries[0]
+            .folders
+            .iter()
+            .flatten()
+            .map(|f| f.name.as_str())
+            .collect();
+        assert!(
+            folders.contains(&"wt_only"),
+            "expected linked worktree folder in {folders:?}"
+        );
+        assert_eq!(targets.entries[0].checkout_root, Some(Some(canonical_wt)));
     }
 }

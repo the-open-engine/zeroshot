@@ -80,23 +80,41 @@ pub(crate) fn run_status(id: &str, timeout: u64, host: &dyn Host) -> Option<Valu
     query(host, &["zeroshot", "status", id], timeout).filter(Value::is_object)
 }
 
-fn records(host: &dyn Host, args: &[String], millis: u64, group: bool) -> Vec<Value> {
-    host.stream_lines(args, millis, group)
+pub(crate) const RECENT_LOG_LIMIT: usize = 60;
+
+pub(crate) fn logs_after(
+    id: &str,
+    after: Option<&str>,
+    host: &dyn Host,
+) -> (Option<String>, Vec<Value>) {
+    let mut args = vec!["zeroshot", "logs", id];
+    if let Some(cursor) = after.filter(|cursor| !cursor.is_empty()) {
+        args.extend(["--after", cursor]);
+    }
+    let records: Vec<Value> = host
+        .stream_tail_lines(&run_strings(&args), 4000, RECENT_LOG_LIMIT)
         .iter()
         .filter_map(|s| serde_json::from_str(s).ok())
         .filter(Value::is_object)
-        .collect()
+        .collect();
+    let cursor = records
+        .iter()
+        .rev()
+        .find_map(|record| record["cursor"].as_str().map(ToOwned::to_owned));
+    (cursor, records)
 }
 
 pub(crate) fn logs_with_host(id: &str, host: &dyn Host) -> Vec<Value> {
-    // Run positions are opaque; bounded replay is also valid across retained parts.
-    let mut logs = records(host, &run_strings(&["zeroshot", "logs", id]), 4000, true);
-    logs.drain(..logs.len().saturating_sub(60));
-    logs
+    logs_after(id, None, host).1
 }
 
-pub fn stream_logs(run_id: &str, _cursor: &str) -> Vec<Value> {
-    logs_with_host(run_id, default_host())
+pub fn stream_logs(run_id: &str, cursor: &str) -> Vec<Value> {
+    logs_after(
+        run_id,
+        (!cursor.is_empty()).then_some(cursor),
+        default_host(),
+    )
+    .1
 }
 
 pub(crate) fn execution_name<'a>(execs: &'a [Value], record: &Value) -> Option<&'a str> {

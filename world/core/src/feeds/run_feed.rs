@@ -1,8 +1,56 @@
 //! Read-only run data supplied by the embedding application or the standalone CLI.
 use crate::host::{Host, default_host, run_strings};
+use parking_lot::Mutex;
 use serde_json::Value;
+use std::collections::{HashMap, VecDeque};
 
 use super::{Listing, RunTarget, run_discovery, zeroshot_logs};
+
+const CACHED_LOG_RUNS: usize = 64;
+
+#[derive(Default)]
+struct CachedLogs {
+    cursor: Option<String>,
+    recent: VecDeque<Value>,
+}
+
+#[derive(Default)]
+struct LogTailCache {
+    runs: HashMap<String, CachedLogs>,
+    order: VecDeque<String>,
+}
+
+impl LogTailCache {
+    fn cursor(&self, id: &str) -> Option<String> {
+        self.runs.get(id).and_then(|entry| entry.cursor.clone())
+    }
+
+    fn merge(&mut self, id: &str, cursor: Option<String>, records: Vec<Value>) -> Vec<Value> {
+        if let Some(pos) = self.order.iter().position(|existing| existing == id) {
+            self.order.remove(pos);
+        } else {
+            while self.runs.len() >= CACHED_LOG_RUNS {
+                if let Some(oldest) = self.order.pop_front() {
+                    self.runs.remove(&oldest);
+                } else {
+                    break;
+                }
+            }
+        }
+        self.order.push_back(id.to_owned());
+        let entry = self.runs.entry(id.to_owned()).or_default();
+        if let Some(next_cursor) = cursor {
+            entry.cursor = Some(next_cursor);
+        }
+        for record in records {
+            if entry.recent.len() == zeroshot_logs::RECENT_LOG_LIMIT {
+                entry.recent.pop_front();
+            }
+            entry.recent.push_back(record);
+        }
+        entry.recent.iter().cloned().collect()
+    }
+}
 
 /// Providers return the same public run records used by the CLI. Core owns their
 /// bounded activity/graph/timeline projection and never opens a provider's ledger.
@@ -26,11 +74,22 @@ pub trait RunFeed: Send + Sync {
 #[derive(Default)]
 pub struct CliRunFeed {
     target: RunTarget,
+    log_cache: Mutex<LogTailCache>,
 }
 
 impl CliRunFeed {
     pub fn new(target: RunTarget) -> Self {
-        Self { target }
+        Self {
+            target,
+            log_cache: Mutex::new(LogTailCache::default()),
+        }
+    }
+
+    fn logs_on(&self, id: &str, host: &dyn Host) -> Vec<Value> {
+        let saved_cursor = self.log_cache.lock().cursor(id);
+        let (cursor, records) =
+            zeroshot_logs::logs_after(id, saved_cursor.as_deref(), &self.target.on(host));
+        self.log_cache.lock().merge(id, cursor, records)
     }
 }
 
@@ -60,7 +119,7 @@ impl RunFeed for CliRunFeed {
         HostRunFeed(&self.target.on(default_host())).watch(run)
     }
     fn logs(&self, id: &str) -> Vec<Value> {
-        HostRunFeed(&self.target.on(default_host())).logs(id)
+        self.logs_on(id, default_host())
     }
 }
 
@@ -103,5 +162,90 @@ impl RunFeed for HostRunFeed<'_> {
     }
     fn logs(&self, id: &str) -> Vec<Value> {
         zeroshot_logs::logs_with_host(id, self.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::host::CmdResult;
+    use serde_json::json;
+    use std::path::Path;
+    use time::OffsetDateTime;
+
+    struct RecordingHost {
+        commands: Mutex<Vec<Vec<String>>>,
+        batches: Mutex<VecDeque<Vec<String>>>,
+    }
+
+    impl Host for RecordingHost {
+        fn now(&self) -> OffsetDateTime {
+            OffsetDateTime::UNIX_EPOCH
+        }
+
+        fn run(&self, _: &[String], _: Option<&Path>, _: u64, _: Option<&str>) -> CmdResult {
+            CmdResult {
+                code: 1,
+                out: String::new(),
+                err: "unused".into(),
+            }
+        }
+
+        fn stream_lines(&self, command: &[String], _: u64, _: bool) -> Vec<String> {
+            self.commands.lock().push(command.to_vec());
+            self.batches.lock().pop_front().unwrap_or_default()
+        }
+    }
+
+    #[test]
+    fn cli_run_feed_logs_caches_cursor_and_keeps_bounded_tail() {
+        let first_batch: Vec<String> = (1..=70)
+            .map(|i| {
+                json!({
+                    "cursor": format!("c:{i}"),
+                    "timestamp": 1_725_000_000_000i64 + i,
+                    "record": { "message": format!("line {i}") }
+                })
+                .to_string()
+            })
+            .collect();
+        let second_batch = vec![
+            json!({
+                "cursor": "c:71",
+                "timestamp": 1_725_000_000_071i64,
+                "record": { "message": "line 71" }
+            })
+            .to_string(),
+        ];
+        let host = RecordingHost {
+            commands: Mutex::new(Vec::new()),
+            batches: Mutex::new(VecDeque::from([first_batch, second_batch, Vec::new()])),
+        };
+        let feed = CliRunFeed::default();
+
+        let initial = feed.logs_on("run-1", &host);
+        assert_eq!(initial.len(), zeroshot_logs::RECENT_LOG_LIMIT);
+        assert_eq!(initial[0]["record"]["message"], "line 11");
+        assert_eq!(initial[59]["record"]["message"], "line 70");
+
+        let refreshed = feed.logs_on("run-1", &host);
+        assert_eq!(refreshed.len(), zeroshot_logs::RECENT_LOG_LIMIT);
+        assert_eq!(refreshed[0]["record"]["message"], "line 12");
+        assert_eq!(refreshed[59]["record"]["message"], "line 71");
+
+        let idle = feed.logs_on("run-1", &host);
+        assert_eq!(idle.len(), zeroshot_logs::RECENT_LOG_LIMIT);
+        assert_eq!(idle[59]["record"]["message"], "line 71");
+
+        let commands = host.commands.lock();
+        assert_eq!(commands[0], ["zeroshot", "logs", "run-1"]);
+        assert_eq!(
+            commands[1],
+            ["zeroshot", "logs", "run-1", "--after", "c:70"]
+        );
+        assert_eq!(
+            commands[2],
+            ["zeroshot", "logs", "run-1", "--after", "c:71"]
+        );
     }
 }

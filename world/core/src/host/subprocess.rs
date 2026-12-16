@@ -1,6 +1,6 @@
 //! Bounded subprocess runners, streaming pipelines, and detached session launchers.
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, VecDeque},
     io::{BufRead, BufReader, Write},
     path::Path,
     process::{Child, Command, Stdio},
@@ -155,10 +155,10 @@ pub fn run_subprocess_bytes(
     }
 }
 
-pub fn stream_subprocess_lines(
+fn collect_stream_lines(
     command: &[String],
     timeout: Duration,
-    _kill_group: bool,
+    limit: Option<usize>,
 ) -> Vec<String> {
     let Ok(mut cmd) = build_command(command, None) else {
         return Vec::new();
@@ -169,7 +169,7 @@ pub fn stream_subprocess_lines(
     let Ok(mut child) = spawn_scan(&mut cmd) else {
         return Vec::new();
     };
-    let (tx, rx) = mpsc::channel();
+    let (tx, rx) = mpsc::sync_channel(256);
     if let Some(stdout) = child.stdout.take() {
         std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
@@ -181,20 +181,49 @@ pub fn stream_subprocess_lines(
     }
     let deadline = Instant::now() + timeout;
     let idle = Duration::from_millis(180);
-    let mut lines = Vec::new();
+    let mut lines = VecDeque::new();
+    let mut seen = false;
     while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
-        let wait = if !lines.is_empty() && timeout >= Duration::from_millis(750) {
+        let wait = if seen && timeout >= Duration::from_millis(750) {
             remaining.min(idle)
         } else {
             remaining
         };
         match rx.recv_timeout(wait) {
-            Ok(line) => lines.push(line),
+            Ok(line) => {
+                seen = true;
+                if let Some(cap) = limit {
+                    if cap == 0 {
+                        continue;
+                    }
+                    if lines.len() == cap {
+                        lines.pop_front();
+                    }
+                }
+                lines.push_back(line);
+            }
             Err(_) => break,
         }
     }
+    drop(rx);
     if child.try_wait().ok().flatten().is_none() {
         kill_process_group_hard(&mut child);
     }
-    lines
+    lines.into_iter().collect()
+}
+
+pub fn stream_subprocess_lines(
+    command: &[String],
+    timeout: Duration,
+    _kill_group: bool,
+) -> Vec<String> {
+    collect_stream_lines(command, timeout, None)
+}
+
+pub fn stream_subprocess_tail_lines(
+    command: &[String],
+    timeout: Duration,
+    limit: usize,
+) -> Vec<String> {
+    collect_stream_lines(command, timeout, Some(limit))
 }

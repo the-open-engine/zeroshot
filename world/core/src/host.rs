@@ -29,7 +29,7 @@ pub use run_meta::{
 pub(crate) use subprocess::read_pipeline;
 pub use subprocess::{
     run_subprocess_bytes, run_subprocess_env, spawn_detached, spawn_streaming,
-    stream_subprocess_lines,
+    stream_subprocess_lines, stream_subprocess_tail_lines,
 };
 use time::OffsetDateTime;
 
@@ -69,6 +69,12 @@ pub trait Host: Send + Sync {
     fn stream_lines(&self, command: &[String], timeout_ms: u64, kill_group: bool) -> Vec<String> {
         stream_subprocess_lines(command, Duration::from_millis(timeout_ms), kill_group)
     }
+
+    fn stream_tail_lines(&self, command: &[String], timeout_ms: u64, limit: usize) -> Vec<String> {
+        let mut lines = self.stream_lines(command, timeout_ms, true);
+        lines.drain(..lines.len().saturating_sub(limit));
+        lines
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -103,6 +109,10 @@ impl Host for SystemHost {
         stdin: Option<&str>,
     ) -> CmdResult {
         run_subprocess_env(command, cwd, None, timeout_secs, stdin)
+    }
+
+    fn stream_tail_lines(&self, command: &[String], timeout_ms: u64, limit: usize) -> Vec<String> {
+        stream_subprocess_tail_lines(command, Duration::from_millis(timeout_ms), limit)
     }
 }
 
