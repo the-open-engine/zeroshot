@@ -90,6 +90,12 @@ across sampled Git trees, giving busier periods a little more time. The final ma
 two seconds. Use `--title TEXT` to add a title in the upper left or `--watermark TEXT` to add
 a credit in the lower left during the final hold. Choose a new output name each time.
 
+A single-repo video shows version tags beside the date. World follows the first parent of the
+replayed branch and recognizes tags such as `v1.2.3`, `1.2.3` and `v2.0.0-alpha.1`. The date
+tracks the tagged commit. Package publication dates can differ. A brief highlight marks each
+change. If versions change too quickly to read, only the last one appears during the final hold.
+Missing tags and multi-repo videos leave the date on its own.
+
 Only the selected local checkouts contribute. The export skips workspace discovery, factory
 feeds, zeroshot runs and external agent sessions. Repository and folder names can appear
 on the map. Review the video before sharing it. Use `zeroshot world ./render` to open the

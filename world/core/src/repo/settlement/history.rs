@@ -20,6 +20,10 @@ pub(super) struct Event {
     pub dir_deltas: BTreeMap<String, i64>,
 }
 
+pub(super) fn advance_clock(previous: i64, author: i64) -> i64 {
+    author.max(previous.saturating_add(1))
+}
+
 /// Preserve Git order while making every frame reachable, even after rebases.
 /// Call on the combined history, since author dates can regress across page boundaries.
 pub(super) fn replay_clock(events: &mut [Event]) {
@@ -28,7 +32,7 @@ pub(super) fn replay_clock(events: &mut [Event]) {
     };
     let mut clock = first.epoch;
     for event in rest {
-        event.epoch = event.epoch.max(clock.saturating_add(1));
+        event.epoch = advance_clock(clock, event.epoch);
         clock = event.epoch;
     }
 }

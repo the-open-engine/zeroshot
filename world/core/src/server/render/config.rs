@@ -75,6 +75,9 @@ pub struct ShotKeyframe {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RenderHudConfig {
+    /// Local clip metadata only. Never accept raw tag data from a render config.
+    #[serde(skip_deserializing, skip_serializing_if = "Vec::is_empty")]
+    pub versions: Vec<crate::repo::settlement::ReplayVersion>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

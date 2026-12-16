@@ -17,11 +17,12 @@ function recording(w: number, h: number) {
   state.tlRecording = true;
   state.shot = { subjects: new Set(), gliding: false };
   const canvas = { width: w, height: h } as HTMLCanvasElement;
-  const texts: { value: string; x: number; y: number }[] = [];
+  const texts: { value: string; x: number; y: number; color: string }[] = [];
   // A map and text are the only drawing operations in a default replay.
   const ctx = {
     save() {}, restore() {}, setTransform() {}, drawImage() {},
-    fillText(value: string, x: number, y: number) { texts.push({ value, x, y }); },
+    measureText(value: string) { return { width: value.length * 17 }; },
+    fillText(value: string, x: number, y: number) { texts.push({ value, x, y, color: String(ctx.fillStyle) }); },
   } as unknown as CanvasRenderingContext2D;
   function frame(frac: number) {
     state.tlFrac = frac;
@@ -66,4 +67,45 @@ test('an explicit title and closing credit are separate from the date', () => {
   assert.ok(boxes[2].x + boxes[2].w / 2 < boxes[0].x - boxes[0].w / 2);
   state.shot!.hud.date = false;
   assert.deepEqual(frame(1).texts.map(t => t.value), ['Example', 'Credit']);
+});
+
+test('version captions reserve space, pulse once and keep the date anchored', () => {
+  const { state, frame } = recording(1080, 1080);
+  const frameMs = Array.from({ length: 120 }, (_, i) => i * 100);
+  state.shot!.hud = resolveRenderHud({ summary: true, watermark: 'Credit', versions: [
+    { at: 1000, label: 'v2.0.0-alpha.1' }, { at: 4200, label: 'v2.0.0-alpha.2' },
+  ] });
+  const capture = (n: number) => {
+    state.tlClock = { kind: 'frames', frameMs, fps: 10, frame: n };
+    return frame(n / 119);
+  };
+  const before = capture(9);
+  assert.equal(before.texts.length, 1);
+  const first = capture(10);
+  assert.equal(first.texts[1].value, 'v2.0.0-alpha.1');
+  assert.equal(first.texts[0].x, before.texts[0].x);
+  assert.equal(first.texts[1].y, first.texts[0].y);
+  assert.ok(first.boxes[0].w > before.boxes[0].w);
+  assert.notEqual(first.texts[1].color, capture(18).texts[1].color);
+  const last = capture(119);
+  assert.equal(last.texts[1].value, 'v2.0.0-alpha.2');
+  assert.ok(last.boxes[1].x + last.boxes[1].w / 2 < last.boxes[0].x - last.boxes[0].w / 2);
+  state.shot!.hud.date = false;
+  assert.deepEqual(capture(119).texts.map(t => t.value), ['Credit']);
+});
+
+test('dense releases wait for the end hold, and multi-repository maps stay date-only', () => {
+  const { state, frame } = recording(1440, 1080);
+  const frameMs = Array.from({ length: 100 }, (_, i) => Math.min(i, 80) * 100);
+  state.shot!.hud = resolveRenderHud({ summary: true, watermark: '', versions: [
+    { at: 1000, label: 'v1.0.0' }, { at: 1120, label: 'v1.0.1' }, { at: 1150, label: 'v1.0.2' },
+  ] });
+  for (const n of [10, 12, 79, 80, 99]) {
+    state.tlClock = { kind: 'frames', frameMs, fps: 10, frame: n };
+    const drawn = frame(n / 99);
+    if (n < 80) assert.equal(drawn.texts.length, 1);
+    else assert.equal(drawn.texts[1].value, 'v1.0.2');
+  }
+  state.factories.push({ ...state.factories[0], factory: 'other' });
+  assert.equal(frame(1).texts.length, 1);
 });

@@ -29,7 +29,10 @@ interface HudToggles {
   closingCard?: boolean;
 }
 
+export interface RenderVersion { at: number; label: string }
+
 interface HudCopy {
+  versions?: readonly RenderVersion[];
   summary?: boolean;
   watermark?: string;
   title?: string;
