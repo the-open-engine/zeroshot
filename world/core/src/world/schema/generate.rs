@@ -23,14 +23,14 @@ pub fn schema() -> io::Result<Value> {
     };
     let mut loading = complete.clone();
     loading["title"] = json!("LoadingSnapshot");
-    loading["required"] = json!(["loading"]);
+    loading["required"] = json!(["schemaVersion", "loading"]);
     loading["properties"]["loading"] = json!({"const": true});
     definitions.insert("SnapshotData".into(), complete);
     definitions.insert("LoadingSnapshot".into(), loading);
     Ok(json!({
         "$schema": "http://json-schema.org/draft-07/schema#",
         "title": "WorldSnapshot",
-        "description": "Snapshot v1, including legacy unversioned data and the initial loading envelope. Marker defines one local JSONL line or POST /api/markers body. Unknown object fields are retained.",
+        "description": "Snapshot v1, including the initial loading envelope. Marker defines one local JSONL line or POST /api/markers body. Unknown object fields are retained.",
         "anyOf": [{"$ref":"#/definitions/SnapshotData"}, {"$ref":"#/definitions/LoadingSnapshot"}],
         "definitions": definitions,
     }))

@@ -8,7 +8,7 @@ pub(super) fn repository_id(origin: Option<&str>, canonical_root: &str) -> Strin
         .unwrap_or_else(|| format!("local:{:x}", Sha256::digest(canonical_root.as_bytes())))
 }
 
-fn parse_remote(remote: &str) -> Option<Url> {
+pub(super) fn parse_remote(remote: &str) -> Option<Url> {
     if remote.contains("://") {
         Url::parse(remote).ok()
     } else {

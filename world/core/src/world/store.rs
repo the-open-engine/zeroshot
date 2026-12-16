@@ -56,82 +56,16 @@ pub struct WorldStore {
 }
 
 impl WorldStore {
-    pub fn new(
-        paths: Arc<dyn Fn() -> Vec<String> + Send + Sync>,
-        unlisted: bool,
-        focus: Option<usize>,
-    ) -> Arc<Self> {
-        Self::with_config_dir(
+    pub fn new(config: super::WorldConfig) -> Arc<Self> {
+        let super::WorldConfig {
             paths,
             unlisted,
-            focus,
-            crate::target_store::default_config_dir(),
-        )
-    }
-
-    pub fn with_config_dir(
-        paths: Arc<dyn Fn() -> Vec<String> + Send + Sync>,
-        unlisted: bool,
-        focus: Option<usize>,
-        config_dir: PathBuf,
-    ) -> Arc<Self> {
-        let feeds = crate::feeds::FactoryFeedSet::from_env().unwrap_or_default();
-        Self::build(paths, unlisted, focus, config_dir, true, feeds)
-    }
-
-    pub fn with_factory_feeds(
-        paths: Arc<dyn Fn() -> Vec<String> + Send + Sync>,
-        unlisted: bool,
-        focus: Option<usize>,
-        factory_feeds: crate::feeds::FactoryFeedSet,
-    ) -> Arc<Self> {
-        Self::build(
-            paths,
-            unlisted,
-            focus,
-            crate::target_store::default_config_dir(),
-            true,
-            factory_feeds,
-        )
-    }
-
-    /// Browser replay can read Git and zeroshot runs without scanning external agent sessions.
-    pub fn replay(
-        paths: Arc<dyn Fn() -> Vec<String> + Send + Sync>,
-        all: bool,
-        include_agents: bool,
-    ) -> Arc<Self> {
-        let feeds = crate::feeds::FactoryFeedSet::from_env().unwrap_or_default();
-        Self::replay_with_feeds(paths, all, include_agents, feeds)
-    }
-
-    /// Browser replay with an already-resolved `FactoryFeedSet`.
-    pub fn replay_with_feeds(
-        paths: Arc<dyn Fn() -> Vec<String> + Send + Sync>,
-        all: bool,
-        include_agents: bool,
-        factory_feeds: crate::feeds::FactoryFeedSet,
-    ) -> Arc<Self> {
-        let has_feeds = !factory_feeds.is_empty();
-        Self::build(
-            paths,
-            all,
-            (!all && !has_feeds).then_some(0),
-            crate::target_store::default_config_dir(),
             include_agents,
+            focus,
+            config_dir,
             factory_feeds,
-        )
-    }
-
-    fn build(
-        paths: Arc<dyn Fn() -> Vec<String> + Send + Sync>,
-        unlisted: bool,
-        focus: Option<usize>,
-        config_dir: PathBuf,
-        include_agents: bool,
-        factory_feeds: crate::feeds::FactoryFeedSet,
-    ) -> Arc<Self> {
-        let mut initial = snapshot::empty_snapshot(focus);
+        } = config;
+        let mut initial = snapshot::empty_snapshot(focus, &config_dir);
         initial["loading"] = json!(true);
         Arc::new(Self {
             paths,
@@ -142,7 +76,7 @@ impl WorldStore {
             factory_feeds,
             cache: RwLock::new(Cached::new(initial.clone()).unwrap_or_else(|_| Cached {
                 data: Arc::new(initial.clone()),
-                body: Bytes::from_static(br#"{"loading": true}"#),
+                body: Bytes::from_static(br#"{"schemaVersion":1,"loading":true}"#),
             })),
             rejected: Mutex::default(),
             publication: Mutex::new(()),

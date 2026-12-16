@@ -1,4 +1,5 @@
 use super::*;
+use crate::world::WorldConfig;
 use crate::{
     repo::connections::imports::fixture::{Fixture, Held, Reply, git, graph, ready},
     server,
@@ -100,13 +101,11 @@ fn fixture_store(f: &mut Fixture) -> (Arc<WorldStore>, String) {
             "HEAD",
         ],
     );
-    let store = WorldStore::with_config_dir(
-        Arc::new(|| panic!("request scanned repositories")),
-        false,
-        None,
-        f.dir.path().join("config"),
+    let store = WorldStore::new(
+        WorldConfig::new(f.dir.path().join("config"))
+            .paths(Arc::new(|| panic!("request scanned repositories"))),
     );
-    let mut initial = snapshot::empty_snapshot(None);
+    let mut initial = snapshot::empty_snapshot(None, store.config_dir());
     initial["loading"] = json!(true);
     initial["factories"] = json!([{"factory":"fixture", "repoId":"fixture", "repoRoot":f.root,
         "checkoutRoot":linked, "settlement":crate::repo::settlement::local_settlement(&f.root)}]);

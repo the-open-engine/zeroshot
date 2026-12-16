@@ -213,7 +213,7 @@ async function verify() {
         {
           name: 'hosted-demo',
           workSource: 'schedule',
-          githubUrl: 'https://github.com/acme/hosted-demo',
+          webUrl: 'https://github.com/acme/hosted-demo',
         },
       ],
     })

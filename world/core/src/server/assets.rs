@@ -18,7 +18,10 @@ use crate::world;
 
 pub(super) static DIST: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../web/dist");
 
-pub(crate) fn asset_routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
+pub(crate) fn asset_routes<S: Clone + Send + Sync + 'static>(
+    skin_dir: Option<PathBuf>,
+) -> Router<S> {
+    let catalog_dir = skin_dir.clone();
     Router::new()
         .route("/favicon.ico", get(|| async { StatusCode::NO_CONTENT }))
         .route(
@@ -33,8 +36,11 @@ pub(crate) fn asset_routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
             "/ui/{*path}",
             get(|Path(path): Path<String>| async move { asset("ui", &path) }),
         )
-        .route("/skins.json", get(skins))
-        .route("/user-skins/{file}", get(user_skin))
+        .route("/skins.json", get(move || skins(catalog_dir.clone())))
+        .route(
+            "/user-skins/{file}",
+            get(move |file| user_skin(file, skin_dir.clone())),
+        )
 }
 
 pub(super) fn dist_response(path: &str, mime: &'static str) -> Response {
@@ -98,13 +104,19 @@ fn asset(prefix: &str, path: &str) -> Response {
     response
 }
 
-async fn skins() -> Response {
-    blocking(|| reply(200, json!({"skins": world::skin_catalog(None)}))).await
+async fn skins(directory: Option<PathBuf>) -> Response {
+    blocking(move || {
+        reply(
+            200,
+            json!({"skins": world::skin_catalog(directory.as_deref())}),
+        )
+    })
+    .await
 }
 
-async fn user_skin(Path(file): Path<String>) -> Response {
+async fn user_skin(Path(file): Path<String>, directory: Option<PathBuf>) -> Response {
     blocking(move || {
-        world::user_skin_asset(&file, None)
+        world::user_skin_asset(&file, directory.as_deref())
             .map(|data| body(data, JS))
             .unwrap_or_else(|| StatusCode::NOT_FOUND.into_response())
     })

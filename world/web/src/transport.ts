@@ -121,7 +121,7 @@ export class LoopbackTransport implements WorldTransport {
 }
 
 function emptySnapshot(): WorldSnapshot {
-  return { loading: true, at: '', factories: [], expeditions: [], expeditionTimeline: [],
+  return { schemaVersion: WORLD_SCHEMA_VERSION, loading: true, at: '', factories: [], expeditions: [], expeditionTimeline: [],
     externalAgents: [], externalAgentTimeline: [], relations: [] };
 }
 

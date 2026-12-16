@@ -50,6 +50,6 @@ test('CLI emits parseable positions, reports violations with exit 1, and rejects
   assert.match(bad.stderr, /at least 2/);
   assert.equal(bad.stdout, '');
   // Every failure leaves through the same exit-2 handler, so the wrong-shape file is checked in process.
-  assert.throws(() => readSnapshot(JSON.parse(readFileSync(join(web, 'tests/fixtures/connection-rollup.json'), 'utf8'))),
+  assert.throws(() => readSnapshot({ ...JSON.parse(readFileSync(join(web, 'tests/fixtures/connection-rollup.json'), 'utf8')), schemaVersion: 1 }),
     /Expected a list of world targets/);
 });

@@ -108,12 +108,15 @@ async fn render_server_enforces_token_and_writes_frames_and_plan() {
     let dir = tempdir().unwrap();
     let frames_dir = dir.path().join("out-frames");
     let thumb_path = dir.path().join("thumb.png");
-    let snapshot = sanitize_snapshot_for_render(json!({ "factories": [] }), false).unwrap();
+    let snapshot =
+        sanitize_snapshot_for_render(json!({ "schemaVersion": 1, "factories": [] }), false)
+            .unwrap();
     let cfg = RenderConfig {
         format: RenderFormat::Frames,
         ..RenderConfig::default()
     };
     let handle = start_render_server(ServerStart {
+        skin_dir: None,
         snapshot,
         config: cfg,
         skin_js: Some(Bytes::from_static(b"export default { id: 'custom' };")),
@@ -345,9 +348,9 @@ async fn dependency_layout_render_serves_the_villages_of_its_snapshot() {
     git(&["commit", "-qm", "init"]);
     let head = git(&["rev-parse", "HEAD"]).trim().to_owned();
     let root = repo.path().to_string_lossy().into_owned();
-    let snapshot =
-        json!({"factories": [{"factory": "app", "repoRoot": root, "settlement": {"head": head}}]});
+    let snapshot = json!({"schemaVersion":1,"factories": [{"factory": "app", "repoRoot": root, "settlement": {"head": head}}]});
     let start = |village_snapshot: Option<serde_json::Value>| ServerStart {
+        skin_dir: None,
         snapshot: sanitize_snapshot_for_render(snapshot.clone(), village_snapshot.is_some())
             .unwrap(),
         config: RenderConfig::default(),
@@ -384,4 +387,15 @@ async fn dependency_layout_render_serves_the_villages_of_its_snapshot() {
     let off = start_render_server(start(None)).await.unwrap();
     assert!(get(off.url.clone()).await.starts_with("HTTP/1.1 404"));
     off.shutdown.shutdown().await;
+}
+
+#[test]
+fn render_rejects_unversioned_and_unsupported_snapshots() {
+    assert!(sanitize_snapshot_for_render(json!({"factories": []}), false).is_err());
+    for version in [json!(null), json!(0), json!(2), json!("1")] {
+        assert!(
+            sanitize_snapshot_for_render(json!({"schemaVersion":version,"factories":[]}), false)
+                .is_err()
+        );
+    }
 }

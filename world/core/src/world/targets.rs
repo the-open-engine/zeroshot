@@ -30,7 +30,7 @@ fn factory_report(binding: &FactoryBinding, entry: &FactoryFeedEntry) -> Value {
         repo_root: root.clone(),
         repo_id: root.as_deref().and_then(repo::git_tools::repository_id),
         base_branch: Some(binding.base_branch.clone()),
-        github_url: entry.github_url.clone(),
+        web_url: entry.web_url.clone(),
         targets: Some(entry.targets.clone()),
         folders: Some(Vec::new()),
         roster: Some(entry.roster.clone()),
@@ -301,7 +301,7 @@ mod tests {
                 "factories": [{
                     "name": "platform-payments",
                     "workSource": "schedule",
-                    "githubUrl": "https://github.com/acme/payments",
+                    "webUrl": "https://github.com/acme/payments",
                     "graphProfiles": [{
                         "name": "PR Review",
                         "graphId": "g-1",
@@ -326,7 +326,7 @@ mod tests {
         assert_eq!(targets.entries[0]["factory"], "platform-payments");
         assert_eq!(targets.entries[0]["kind"], "factory");
         assert_eq!(
-            targets.entries[0]["githubUrl"],
+            targets.entries[0]["webUrl"],
             "https://github.com/acme/payments"
         );
         assert_eq!(targets.entries[0]["graphProfiles"][0]["factoryId"], "fac-1");

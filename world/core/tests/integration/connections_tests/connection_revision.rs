@@ -4,7 +4,7 @@ use tempfile::tempdir;
 use zeroshot_world_core::{
     host::{Host, default_host, run_strings},
     repo::settlement::git_head,
-    world::snapshot_once,
+    world::{WorldConfig, snapshot_once},
 };
 
 fn observe(root: &Path, canonical: &str, target: &str, commits: usize) -> serde_json::Value {
@@ -18,7 +18,13 @@ fn observe(root: &Path, canonical: &str, target: &str, commits: usize) -> serde_
         status.ok() && status.out.is_empty(),
         "fixture must be clean"
     );
-    let data = snapshot_once(&[root.to_string_lossy().into()], false, None, Some(vec![]));
+    let data = snapshot_once(
+        &WorldConfig::new(root.join("config")).paths(std::sync::Arc::new({
+            let path = root.to_string_lossy().into_owned();
+            move || vec![path.clone()]
+        })),
+        Some(vec![]),
+    );
     let entry = &data["factories"][0];
     assert_eq!(
         entry["settlement"]["head"], canonical,

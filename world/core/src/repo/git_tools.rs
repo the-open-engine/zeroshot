@@ -269,21 +269,29 @@ pub fn origin_slug(root: &str) -> Option<String> {
     normalize_slug(&url, None)
 }
 
-/// Public GitHub link from origin, resolved during background discovery only.
-pub fn github_url(root: &str) -> Option<String> {
+/// Repository browser link from origin, resolved during background discovery only.
+pub fn web_url(root: &str) -> Option<String> {
     let (_, common) = find_checkout_dir(Path::new(root))
         .and_then(|(dir, dot_git)| resolve_git_dirs(&dir, &dot_git))?;
     let raw = config_origin_url(&common, root)??;
-    let remote = raw
-        .strip_prefix("git@github.com:")
-        .map(str::to_owned)
-        .or_else(|| {
-            let url = url::Url::parse(&raw).ok()?;
-            (url.host_str() == Some("github.com"))
-                .then(|| url.path().trim_start_matches('/').to_owned())
-        })?;
-    let slug = normalize_slug(&format!("https://github.com/{remote}"), None)?;
-    (slug.split('/').count() == 2).then(|| format!("https://github.com/{slug}"))
+    let mut url = identity::parse_remote(raw.trim())?;
+    if !matches!(url.scheme(), "http" | "https" | "ssh" | "git") || url.host_str().is_none() {
+        return None;
+    }
+    let path = url.path().trim_matches('/');
+    let path = path.strip_suffix(".git").unwrap_or(path).to_owned();
+    if path.is_empty() {
+        return None;
+    }
+    if matches!(url.scheme(), "ssh" | "git") {
+        url = url::Url::parse(&format!("https://{}/", url.host()?)).ok()?;
+    }
+    url.set_username("").ok()?;
+    url.set_password(None).ok()?;
+    url.set_query(None);
+    url.set_fragment(None);
+    url.set_path(&path);
+    Some(url.into())
 }
 
 fn probe_info(root: &str) -> Option<GitInfo> {

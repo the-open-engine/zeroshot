@@ -12,7 +12,7 @@ use tempfile::tempdir;
 use tokio::{sync::watch, time::timeout};
 use zeroshot_world_core::{
     server,
-    world::{WorldStore, registry, skin_catalog, snapshot_once, user_skin_asset},
+    world::{WorldConfig, WorldStore, registry, skin_catalog, snapshot_once, user_skin_asset},
 };
 
 #[path = "world_server/targets_api.rs"]
@@ -22,13 +22,13 @@ mod targets_api;
 fn registry_preserves_order_and_ignores_comments() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("targets");
-    assert!(registry(Some(&path)).is_empty());
+    assert!(registry(&path).is_empty());
     fs::write(
         &path,
         "   # configured targets\n /a/repo \n\n/b folder/repo\n",
     )
     .unwrap();
-    assert_eq!(registry(Some(&path)), ["/a/repo", "/b folder/repo"]);
+    assert_eq!(registry(&path), ["/a/repo", "/b folder/repo"]);
 }
 
 #[test]
@@ -79,9 +79,11 @@ fn one_shot_preserves_focus_and_isolates_broken_targets() {
     let dir = tempdir().unwrap();
     let missing = dir.path().join("missing");
     let data = snapshot_once(
-        &[missing.to_string_lossy().into_owned()],
-        false,
-        Some(0),
+        &WorldConfig::new(dir.path())
+            .paths(Arc::new(move || {
+                vec![missing.to_string_lossy().into_owned()]
+            }))
+            .focus(Some(0)),
         Some(vec![]),
     );
     assert_eq!(data["defaultFocus"], 0);
@@ -98,9 +100,9 @@ fn one_shot_preserves_focus_and_isolates_broken_targets() {
 #[test]
 fn a_new_store_serves_loading_bytes_before_discovery() {
     let store = WorldStore::new(
-        Arc::new(|| panic!("discovery ran before start")),
-        false,
-        Some(0),
+        WorldConfig::new(tempdir().unwrap().path())
+            .paths(Arc::new(|| panic!("discovery ran before start")))
+            .focus(Some(0)),
     );
     let data: Value = serde_json::from_slice(&store.get()).unwrap();
     assert_eq!(data["loading"], true);
@@ -118,9 +120,8 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         Self::on(WorldStore::new(
-            Arc::new(|| panic!("HTTP handler invoked discovery")),
-            false,
-            None,
+            WorldConfig::new(tempdir().unwrap().path())
+                .paths(Arc::new(|| panic!("HTTP handler invoked discovery"))),
         ))
     }
 

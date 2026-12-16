@@ -252,7 +252,18 @@ fn resolve_out_path(args: &RenderArgs, cfg: &RenderConfig) -> Option<PathBuf> {
 }
 
 fn scan_paths(paths: &[String], unlisted: bool, focus: Option<usize>) -> Result<Value> {
-    let (snap, _) = world::snapshot_typed(paths, unlisted, focus, None)?;
+    let (snap, _) = world::snapshot_typed(
+        &world::WorldConfig::new(zeroshot_world_cli::default_config_dir())
+            .paths(std::sync::Arc::new({
+                let paths = paths.to_vec();
+                move || paths.clone()
+            }))
+            .unlisted(unlisted)
+            .include_agents(true)
+            .focus(focus)
+            .factory_feeds(zeroshot_world_cli::factory_feeds_from_cli(&[])?),
+        None,
+    )?;
     if snap.has_errors() {
         return Err(WorldError::InvalidInput(
             "One or more target repositories could not be read.".into(),
@@ -311,7 +322,10 @@ fn load_raw_snapshot(
     let combined = collect_target_paths(&input.paths, &input.dirs)?;
     if combined.is_empty() {
         on_status("discovering workspace repositories...");
-        return Ok((scan_paths(&world::discover_paths(), true, None)?, None));
+        return Ok((
+            scan_paths(&zeroshot_world_cli::discover_paths(), true, None)?,
+            None,
+        ));
     }
     let prep = prepare_render_paths_with_status(&combined, &input.clone_opts, on_status)?;
     let n = prep.paths.len();
@@ -407,6 +421,7 @@ pub async fn run(args: RenderArgs) -> Result<ExitCode> {
 
     let outcome = run_render(
         RenderRequest {
+            skin_dir: Some(zeroshot_world_cli::default_config_dir().join("skins")),
             snapshot,
             config: cfg.clone(),
             out_path,

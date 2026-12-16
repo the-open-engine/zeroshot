@@ -7,8 +7,9 @@ fn claude_files(
     cutoff: f64,
     all: bool,
 ) -> Vec<PathBuf> {
+    let registry = crate::agents::harnesses::registry(&home.join(".config/zeroshot-world"));
     message_files(
-        (home, crate::agents::harnesses::get("claude").unwrap()),
+        (home, registry.get("claude").unwrap()),
         entries,
         configs,
         cutoff,
@@ -66,7 +67,10 @@ fn nested_locations_keep_scope_cutoff_and_share_places_by_project() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path();
     let app = home.join("repos/app");
-    let mut descriptor = crate::agents::harnesses::get("claude").unwrap().clone();
+    let mut descriptor = crate::agents::harnesses::registry(&home.join("config"))
+        .get("claude")
+        .unwrap()
+        .clone();
     descriptor.transcript.root = "logs".into();
     descriptor.transcript.pattern = "archive/{cwd}/logs/**/{session}.events".into();
     let write = |cwd: &Path, id: &str, bucket: &str| {
@@ -123,7 +127,8 @@ fn codex_history_names_threads_and_leaves_out_automation() {
              INSERT INTO threads VALUES ('t4', NULL, 'Runtime-owned execution context: build', '/repo', 1000, 2000, 'gpt-5', '', 'cli', NULL);",
         )
         .unwrap();
-    let d = crate::agents::harnesses::get("codex").unwrap();
+    let registry = crate::agents::harnesses::registry(&tmp.path().join("config"));
+    let d = registry.get("codex").unwrap();
     let rows = crate::agents::thread_store::history_threads(tmp.path(), d, 0.0);
     let kept: Vec<_> = rows
         .iter()

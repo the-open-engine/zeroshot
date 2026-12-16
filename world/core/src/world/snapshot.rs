@@ -1,5 +1,6 @@
 //! Batch factory discovery, isolate errors per target, and join local activity and history.
 use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
 use time::OffsetDateTime;
 
 use super::entries;
@@ -7,13 +8,13 @@ use super::metadata::SnapshotMetadata;
 use super::targets::Targets;
 use crate::{agents, feeds, host, repo, traces};
 
-pub(super) fn empty_snapshot(focus: Option<usize>) -> Value {
+pub(super) fn empty_snapshot(focus: Option<usize>, config_dir: &Path) -> Value {
     super::schema::SnapshotData {
-        schema_version: Some(super::SCHEMA_VERSION),
+        schema_version: super::SCHEMA_VERSION,
         at: host::fmt_iso_secs(OffsetDateTime::now_utc()),
         default_focus: focus,
         harnesses: Some(
-            crate::agents::harnesses::registry()
+            crate::agents::harnesses::registry(config_dir)
                 .public()
                 .into_iter()
                 .filter_map(|v| serde_json::from_value(v).ok())
@@ -25,6 +26,7 @@ pub(super) fn empty_snapshot(focus: Option<usize>) -> Value {
 }
 
 pub(super) struct SnapshotOptions {
+    pub config_dir: PathBuf,
     pub unlisted: bool,
     pub include_agents: bool,
     pub focus: Option<usize>,
@@ -61,8 +63,9 @@ fn initial_history(
     let entries = targets.entries.clone();
     let configs = targets.configs.clone();
     std::thread::scope(|scope| {
-        let worker =
-            scope.spawn(|| agents::AgentHistory::load(&entries, &configs, options.unlisted));
+        let worker = scope.spawn(|| {
+            agents::AgentHistory::load(&entries, &configs, options.unlisted, &options.config_dir)
+        });
         targets.complete(0, publish);
         // A panicked scan leaves the map without agent history rather than taking the server down.
         worker.join().unwrap_or_default()
@@ -242,7 +245,7 @@ pub(super) fn assemble(
     let mut targets = profile("targets.load", || {
         Targets::load(paths, &options.factory_feeds)
     });
-    let mut data = empty_snapshot(options.focus);
+    let mut data = empty_snapshot(options.focus, &options.config_dir);
     targets.local();
     let mut metadata = SnapshotMetadata::from_entries(&targets.configs, &targets.entries);
     publish_progress(&mut data, &targets.entries, &metadata, local_ready);
@@ -298,32 +301,17 @@ pub(super) fn assemble(
     (data, metadata)
 }
 
-pub fn snapshot_once(
-    paths: &[String],
-    include_unlisted_runs: bool,
-    focus: Option<usize>,
-    all_runs: Option<Vec<Value>>,
-) -> Value {
-    let feeds = feeds::FactoryFeedSet::from_env().unwrap_or_default();
-    snapshot_once_with_feeds(paths, include_unlisted_runs, focus, all_runs, feeds)
-}
-
-pub fn snapshot_once_with_feeds(
-    paths: &[String],
-    include_unlisted_runs: bool,
-    focus: Option<usize>,
-    all_runs: Option<Vec<Value>>,
-    factory_feeds: feeds::FactoryFeedSet,
-) -> Value {
+pub fn snapshot_once(config: &super::WorldConfig, all_runs: Option<Vec<Value>>) -> Value {
     let mut data = assemble(
-        paths,
+        &(config.paths)(),
         SnapshotOptions {
-            unlisted: include_unlisted_runs,
-            include_agents: true,
-            focus,
+            config_dir: config.config_dir.clone(),
+            unlisted: config.unlisted,
+            include_agents: config.include_agents,
+            focus: config.focus,
             runs: all_runs,
             target: feeds::RunTarget::default(),
-            factory_feeds,
+            factory_feeds: config.factory_feeds.clone(),
         },
         None,
     )
@@ -338,7 +326,7 @@ pub fn snapshot_once_with_feeds(
     }
     let mut markers = super::sources::markers::Markers::default();
     markers.sample(
-        &crate::target_store::default_config_dir().join("markers"),
+        &config.config_dir.join("markers"),
         entries::rows(&data["factories"]),
     );
     markers.apply(&mut data);
@@ -347,17 +335,14 @@ pub fn snapshot_once_with_feeds(
 
 /// Assemble a repository-only snapshot without local agent scans, run discovery,
 /// heavy connection graphs, or local markers. Callers publish via `publish_public`.
-pub fn snapshot_public_once(
-    paths: &[String],
-    include_unlisted_runs: bool,
-    focus: Option<usize>,
-) -> Value {
+pub fn snapshot_public_once(config: &super::WorldConfig) -> Value {
     assemble(
-        paths,
+        &(config.paths)(),
         SnapshotOptions {
-            unlisted: include_unlisted_runs,
+            config_dir: config.config_dir.clone(),
+            unlisted: config.unlisted,
             include_agents: false,
-            focus,
+            focus: config.focus,
             runs: Some(Vec::new()),
             target: feeds::RunTarget::default(),
             factory_feeds: feeds::FactoryFeedSet::none(),

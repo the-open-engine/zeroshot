@@ -151,9 +151,9 @@ fn attached_to(
             item["factory"]
                 .as_str()
                 .is_some_and(|f| f.eq_ignore_ascii_case(&needle))
-                || item["githubUrl"]
+                || item["webUrl"]
                     .as_str()
-                    .and_then(|u| u.strip_prefix("https://github.com/"))
+                    .and_then(|u| repo::git_tools::normalize_slug(u, None))
                     .is_some_and(|slug| slug.trim_end_matches('/').eq_ignore_ascii_case(&needle))
         }) {
             return Some(text(found, "factory").to_owned());
@@ -278,4 +278,29 @@ pub(super) fn feed_expedition_timeline(
         out.push(exp);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repository_slug_routes_runs_to_any_forge() {
+        for url in [
+            "https://github.com/Team/Repo",
+            "https://gitlab.com/Team/Group/Repo",
+            "https://bitbucket.org/Team/Repo",
+            "https://codeberg.org/Team/Repo",
+            "https://forge.example/Team/Repo",
+        ] {
+            let slug = repo::git_tools::normalize_slug(url, None).unwrap();
+            let run = json!({"source": {"repository": slug}});
+            let entries = vec![json!({"factory":"display-name", "webUrl":url})];
+            assert_eq!(
+                attached_to(&[], &run, None, "", &entries).as_deref(),
+                Some("display-name"),
+                "{url}"
+            );
+        }
+    }
 }

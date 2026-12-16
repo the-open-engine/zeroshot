@@ -1,4 +1,5 @@
 use super::*;
+use crate::world::WorldConfig;
 use axum::{ServiceExt, body::Body, extract::Request};
 
 async fn post(app: axum::Router, body: &str) -> axum::response::Response {
@@ -16,13 +17,10 @@ async fn post(app: axum::Router, body: &str) -> axum::response::Response {
 #[tokio::test]
 async fn markers_sample_files_and_accept_posts_without_request_discovery() {
     let dir = tempfile::tempdir().unwrap();
-    let store = WorldStore::with_config_dir(
-        Arc::new(|| panic!("request ran discovery")),
-        false,
-        None,
-        dir.path().into(),
+    let store = WorldStore::new(
+        WorldConfig::new(dir.path()).paths(Arc::new(|| panic!("request ran discovery"))),
     );
-    let data = json!({"at":"2026-12-11T10:00:00Z","factories":[{"factory":"demo","repoId":"demo","repoRoot":"/demo"}],"externalAgents":[],"expeditions":[],"externalAgentTimeline":[],"expeditionTimeline":[]});
+    let data = json!({"schemaVersion":1,"at":"2026-12-11T10:00:00Z","factories":[{"factory":"demo","repoId":"demo","repoRoot":"/demo"}],"externalAgents":[],"expeditions":[],"externalAgentTimeline":[],"expeditionTimeline":[]});
     let marker = json!({"id":"a","kind":"deploy","repo":"demo","at":"2026-12-11T10:00:00Z"});
     let folder = dir.path().join("markers");
     std::fs::create_dir(&folder).unwrap();

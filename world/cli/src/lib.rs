@@ -13,8 +13,37 @@ use zeroshot_world_core::{
     error::{Result, WorldError},
     feeds::FactoryFeedSet,
     host, repo, server,
-    world::{self, WorldStore},
+    world::{self, WorldConfig, WorldStore},
 };
+
+/// Resolve user configuration only at the launcher boundary.
+pub fn default_config_dir() -> PathBuf {
+    host::home_dir().join(".config/zeroshot-world")
+}
+
+pub fn discover_paths() -> Vec<String> {
+    let cwd = std::env::current_dir().unwrap_or_default();
+    world::discover_paths(&cwd, &default_config_dir())
+}
+
+/// Explicit flags override the single environment feed source.
+pub fn factory_feeds_from_cli(raw: &[String]) -> Result<FactoryFeedSet> {
+    use zeroshot_world_core::feeds::{FACTORY_FEED_ENV, FactoryFeedSource};
+    let sources = if raw.is_empty() {
+        std::env::var(FACTORY_FEED_ENV)
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .into_iter()
+            .collect()
+    } else {
+        raw.to_vec()
+    };
+    sources
+        .iter()
+        .map(|s| FactoryFeedSource::parse(s))
+        .collect::<Result<Vec<_>>>()
+        .map(FactoryFeedSet::from_sources)
+}
 
 pub enum Output {
     Standalone,
@@ -71,7 +100,7 @@ pub async fn replay(
     port: Option<u16>,
     factory_feeds: Vec<String>,
 ) -> Result<()> {
-    let feeds = FactoryFeedSet::from_cli(&factory_feeds)?;
+    let feeds = factory_feeds_from_cli(&factory_feeds)?;
     let all = path.is_none();
     replay_with_feeds(path, all, include_agents, no_open, port, feeds).await
 }
@@ -90,7 +119,7 @@ pub async fn replay_with_feeds(
 ) -> Result<()> {
     let has_feeds = !feeds.is_empty();
     let sources: Paths = if all {
-        Arc::new(world::discover_paths)
+        Arc::new(discover_paths)
     } else if let Some(path) = path {
         if let Some(root) = repo::repo_root(&path) {
             Arc::new(move || vec![root.clone()])
@@ -110,7 +139,14 @@ pub async fn replay_with_feeds(
         ));
     };
     host::use_current_executable()?;
-    let store = WorldStore::replay_with_feeds(sources, all, include_agents, feeds);
+    let store = WorldStore::new(
+        WorldConfig::new(default_config_dir())
+            .paths(sources)
+            .unlisted(all)
+            .include_agents(include_agents)
+            .focus((!all && !has_feeds).then_some(0))
+            .factory_feeds(feeds),
+    );
     let started = server::start_loopback(Arc::clone(&store), port).await;
     serve(
         started,

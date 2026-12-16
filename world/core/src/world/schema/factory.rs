@@ -13,7 +13,7 @@ record! { Factory {
         kind: String,
         repo_root: String,
         base_branch: String,
-        github_url: String,
+        web_url: String,
         error: String,
         targets: Vec<String>,
         settlement: Box<Settlement>,

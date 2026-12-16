@@ -192,7 +192,7 @@ mod tests {
             "factory": "demo",
             "kind": "repo",
             "repoId": "github.com/the-open-engine/demo",
-            "githubUrl": "https://github.com/the-open-engine/demo",
+            "webUrl": "https://github.com/the-open-engine/demo",
             "repoRoot": "/Users/alice/repos/demo",
             "checkoutRoot": "/Users/alice/repos/demo",
             "branch": "feat/private-wip",

@@ -329,8 +329,10 @@ fn history_merges_codex_antigravity_claude_and_live_observations() {
         json!({"id":"pi:live1","harness":"pi","label":"pi","state":"working","title":"Live pi session","attachedTo":"myrepo",
         "folder":"src","cwd":root,"startedAt":iso_ms(Some((NOW-60)*1000))}),
     ];
+    let config_dir = home.join(".config/zeroshot-world");
     let options = || HistoryOptions {
         home: &home,
+        config_dir: &config_dir,
         cache_dir: &cache,
         now: NOW as f64,
         record_observations: true,
@@ -424,6 +426,7 @@ fn a_replayed_session_keeps_where_in_its_repository_it_worked_each_half_hour() {
         &[],
         HistoryOptions {
             home: &home,
+            config_dir: &home.join(".config/zeroshot-world"),
             cache_dir: &tmp.path().join("cache"),
             now: NOW as f64,
             record_observations: false,
@@ -470,6 +473,7 @@ fn a_live_agent_and_the_transcript_of_its_session_are_one_record() {
         &live,
         HistoryOptions {
             home: &home,
+            config_dir: &home.join(".config/zeroshot-world"),
             cache_dir: &tmp.path().join("cache"),
             now: NOW as f64,
             record_observations: false,
@@ -557,6 +561,7 @@ fn recorded_appearance_survives_catalog_changes_and_removal() {
             &[],
             HistoryOptions {
                 home: &home,
+                config_dir: &home.join(".config/zeroshot-world"),
                 cache_dir: &cache,
                 now: NOW as f64,
                 record_observations: false,

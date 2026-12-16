@@ -8,6 +8,7 @@ use openengine_cluster_protocol::{RunProfile, RunProfileScope};
 use serde_json::{Value, json};
 use time::{Duration, OffsetDateTime, format_description::well_known::Rfc3339};
 use zeroshot_engine::native_v2_admission::profile_expansion::expand_profile_imports;
+use zeroshot_engine::source_code_provider::adapters::core::AZURE_DEVOPS_PROVIDER_ID;
 use zeroshot_world_cli::zeroshot_world_core::{
     error::{Result as WorldResult, WorldError},
     feeds::{
@@ -254,7 +255,7 @@ impl FactoryFeed for HostedTargetFactoryFeed {
 
 struct TownSpec {
     name: String,
-    github_url: Option<String>,
+    web_url: Option<String>,
     base_branch: Option<String>,
 }
 
@@ -265,11 +266,24 @@ struct ExecutionContext<'a> {
     observed_at_ms: i64,
 }
 
+fn repository_web_url(provider: &str, base_url: &str, name: &str) -> Option<String> {
+    let base = base_url.trim_end_matches('/');
+    if provider != AZURE_DEVOPS_PROVIDER_ID {
+        return Some(format!("{base}/{name}"));
+    }
+    let (project, repository) = name.split_once('/')?;
+    let mut url = url::Url::parse(base).ok()?;
+    url.path_segments_mut()
+        .ok()?
+        .extend([project, "_git", repository]);
+    Some(url.into())
+}
+
 fn town_for_workspace(workspace: &HostedFactoryWorkspace) -> TownSpec {
     match workspace {
         HostedFactoryWorkspace::Managed => TownSpec {
             name: MANAGED_TOWN_NAME.into(),
-            github_url: None,
+            web_url: None,
             base_branch: None,
         },
         HostedFactoryWorkspace::Repository(HostedRepositoryWorkspace::Scoped {
@@ -277,18 +291,16 @@ fn town_for_workspace(workspace: &HostedFactoryWorkspace) -> TownSpec {
             branch,
         }) => {
             let repo = &selection.repository;
-            let github_url = (repo.provider == "source.github")
-                .then(|| format!("{}/{}", repo.base_url.trim_end_matches('/'), repo.name));
             TownSpec {
                 name: repo.name.clone(),
-                github_url,
+                web_url: repository_web_url(&repo.provider, &repo.base_url, &repo.name),
                 base_branch: Some(branch.clone()),
             }
         }
         HostedFactoryWorkspace::Repository(HostedRepositoryWorkspace::Legacy { name, branch }) => {
             TownSpec {
                 name: name.clone(),
-                github_url: Some(format!("https://github.com/{name}")),
+                web_url: Some(format!("https://github.com/{name}")),
                 base_branch: Some(branch.clone()),
             }
         }
@@ -520,13 +532,13 @@ pub(crate) fn project_hosted_factories_at(
             .entry(town.name.clone())
             .or_insert_with(|| FactoryFeedEntry {
                 name: town.name.clone(),
-                github_url: town.github_url.clone(),
+                web_url: town.web_url.clone(),
                 base_branch: town.base_branch.clone(),
                 work_source: Some("platform".into()),
                 ..Default::default()
             });
-        if entry.github_url.is_none() {
-            entry.github_url = town.github_url;
+        if entry.web_url.is_none() {
+            entry.web_url = town.web_url;
         }
         if entry.base_branch.is_none() {
             entry.base_branch = town.base_branch;

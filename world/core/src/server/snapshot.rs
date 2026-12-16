@@ -30,6 +30,7 @@ const POLL: Duration = if cfg!(test) {
 };
 
 pub struct SnapshotFile {
+    skin_dir: Option<PathBuf>,
     updates: watch::Sender<Bytes>,
     stop: watch::Receiver<bool>,
     /// Completed checks of the file, so a test can wait for one instead of sleeping.
@@ -99,7 +100,7 @@ async fn index(State(file): State<Arc<SnapshotFile>>) -> Response {
 }
 
 fn router(file: Arc<SnapshotFile>) -> Router {
-    asset_routes()
+    asset_routes(file.skin_dir.clone())
         .route("/", get(index))
         .route("/index.html", get(index))
         .route(
@@ -123,6 +124,7 @@ fn router(file: Arc<SnapshotFile>) -> Router {
 pub async fn start_snapshot_loopback(
     path: PathBuf,
     port: Option<u16>,
+    skin_dir: Option<PathBuf>,
 ) -> Result<ServerHandle<Arc<SnapshotFile>>> {
     let (modified, bytes) = read(&path).await.map_err(|err| {
         WorldError::InvalidInput(format!("Could not load snapshot {}: {err}", path.display()))
@@ -131,6 +133,7 @@ pub async fn start_snapshot_loopback(
     let addr = listener.local_addr()?;
     let (shutdown_tx, stop) = watch::channel(false);
     let store = Arc::new(SnapshotFile {
+        skin_dir,
         updates: watch::channel(bytes).0,
         stop: stop.clone(),
         #[cfg(test)]

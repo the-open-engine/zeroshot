@@ -31,7 +31,7 @@ export type SnapshotData = {
   markers?: Array<Marker>;
   relations: Array<Relation>;
   runDiscovery?: RunDiscovery;
-  schemaVersion?: number;
+  schemaVersion: 1;
 };
 
 export type SnapshotDataMarkerDiagnostics = {

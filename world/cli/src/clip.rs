@@ -44,9 +44,14 @@ fn git_history(paths: &[PathBuf]) -> Result<serde_json::Value> {
             "Pass a local Git checkout.".into(),
         ));
     }
-    let focus = (roots.len() == 1).then_some(0);
-    let (snapshot, _) = world::snapshot_public_typed(&roots, false, focus)?;
-    if snapshot.has_errors() || snapshot.factories.len() != roots.len() {
+    let count = roots.len();
+    let focus = (count == 1).then_some(0);
+    let (snapshot, _) = world::snapshot_public_typed(
+        &world::WorldConfig::new(crate::default_config_dir())
+            .paths(std::sync::Arc::new(move || roots.clone()))
+            .focus(focus),
+    )?;
+    if snapshot.has_errors() || snapshot.factories.len() != count {
         return Err(WorldError::InvalidInput(
             "Could not read all selected repositories.".into(),
         ));
@@ -135,6 +140,7 @@ pub async fn render(clip: Clip) -> Result<PathBuf> {
     let video = staging.path().join("replay.mp4");
     let outcome = run_render(
         RenderRequest {
+            skin_dir: Some(crate::default_config_dir().join("skins")),
             config,
             snapshot,
             out_path: Some(video.clone()),

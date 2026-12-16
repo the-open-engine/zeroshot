@@ -65,9 +65,9 @@ fn contract_checks_nested_records_and_accepts_additive_fields() {
             "schema accepted invalid {path}"
         );
     }
-    assert!(VALIDATOR.is_valid(&json!({"loading":true})));
-    assert!(!VALIDATOR.is_valid(&json!({"loading":false})));
-    assert!(!VALIDATOR.is_valid(&json!({"loading":true,"factories":123})));
+    assert!(VALIDATOR.is_valid(&json!({"schemaVersion":1,"loading":true})));
+    assert!(!VALIDATOR.is_valid(&json!({"schemaVersion":1,"loading":false})));
+    assert!(!VALIDATOR.is_valid(&json!({"schemaVersion":1,"loading":true,"factories":123})));
 }
 
 #[test]
@@ -123,7 +123,7 @@ fn factory_feed_json_file_renders_hosted_factories_without_local_paths() {
             "factories": [{
                 "name": "platform-payments",
                 "workSource": "schedule",
-                "githubUrl": "https://github.com/acme/payments",
+                "webUrl": "https://github.com/acme/payments",
                 "roster": [{"step": "worker", "model": "claude-sonnet"}],
                 "lanes": [{
                     "lane": "main",
@@ -156,13 +156,18 @@ fn factory_feed_json_file_renders_hosted_factories_without_local_paths() {
             }]
         }),
     );
+    // An explicit flag must ignore an invalid environment source.
+    f.env.insert(
+        "ZEROSHOT_WORLD_FACTORY_FEED".into(),
+        f.root.join("missing.json").to_string_lossy().into_owned(),
+    );
     let data = f.snapshot(&["--factory-feed", feed.to_str().unwrap()]);
     validate(&data);
     assert_eq!(data["factories"].as_array().unwrap().len(), 1);
     let entry = &data["factories"][0];
     assert_eq!(entry["factory"], "platform-payments");
     assert_eq!(entry["kind"], "factory");
-    assert_eq!(entry["githubUrl"], "https://github.com/acme/payments");
+    assert_eq!(entry["webUrl"], "https://github.com/acme/payments");
     assert_eq!(entry["graphProfiles"][0]["factoryId"], "fac_01test");
     assert_eq!(entry["graphProfiles"][0]["name"], "PR Review Factory");
     assert_eq!(entry["runTimeline"][0]["id"], "hosted-run-1");
@@ -449,5 +454,24 @@ fn public_json_export_strips_local_state_and_requires_json_flag() {
         if let Some(reverse) = rel.get("reverse") {
             assert_eq!(reverse["files"], json!([]));
         }
+    }
+}
+
+#[test]
+fn complete_and_loading_snapshots_require_version_one() {
+    for mut data in [
+        json!({"factories": [], "at": "now", "expeditions": [], "expeditionTimeline": [], "externalAgents": [], "externalAgentTimeline": [], "relations": []}),
+        json!({"loading": true}),
+    ] {
+        assert!(!VALIDATOR.is_valid(&data));
+        assert!(zeroshot_world_core::world::WorldSnapshot::from_value(data.clone()).is_err());
+        for version in [json!(null), json!(0), json!(2), json!("1"), json!(true)] {
+            data["schemaVersion"] = version;
+            assert!(!VALIDATOR.is_valid(&data));
+            assert!(zeroshot_world_core::world::WorldSnapshot::from_value(data.clone()).is_err());
+        }
+        data["schemaVersion"] = json!(1);
+        validate(&data);
+        assert!(zeroshot_world_core::world::WorldSnapshot::from_value(data).is_ok());
     }
 }

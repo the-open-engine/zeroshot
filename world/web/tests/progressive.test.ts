@@ -15,7 +15,7 @@ function repo(name: string, oldest = '2026-12-01', loc = 0): Factory {
     ] } };
 }
 function snapshot(factories: Factory[], hydrating = true): WorldSnapshot {
-  return { at: '2026-12-08', defaultFocus: 0, hydrating, factories,
+  return { schemaVersion: 1, at: '2026-12-08', defaultFocus: 0, hydrating, factories,
     expeditions: [], expeditionTimeline: [], externalAgents: [], externalAgentTimeline: [], relations: [] };
 }
 

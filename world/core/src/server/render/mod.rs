@@ -36,6 +36,7 @@ pub use tags::{collect_git_tag_markers, merge_markers_file};
 use tokio::sync::oneshot;
 
 pub struct RenderRequest {
+    pub skin_dir: Option<PathBuf>,
     pub snapshot: Value,
     pub config: RenderConfig,
     pub out_path: Option<PathBuf>,
@@ -221,6 +222,7 @@ fn build_server_start(
     Ok((
         chrome,
         ServerStart {
+            skin_dir: req.skin_dir.clone(),
             snapshot,
             config: req.config.clone(),
             skin_js,

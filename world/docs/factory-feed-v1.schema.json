@@ -323,9 +323,6 @@
         "error": {
           "type": "string"
         },
-        "githubUrl": {
-          "type": "string"
-        },
         "graph": {
           "$ref": "#/definitions/FlowNode"
         },
@@ -436,6 +433,9 @@
           "items": {
             "$ref": "#/definitions/WorkItem"
           }
+        },
+        "webUrl": {
+          "type": "string"
         },
         "workSource": {
           "type": "string"

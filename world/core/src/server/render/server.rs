@@ -55,6 +55,7 @@ type DoneSender = Arc<Mutex<Option<oneshot::Sender<RenderDone>>>>;
 
 #[derive(Clone)]
 struct RenderState {
+    skin_dir: Option<PathBuf>,
     token: String,
     snapshot: Bytes,
     config: Arc<RenderConfig>,
@@ -311,7 +312,7 @@ async fn village(
 }
 
 fn router(state: RenderState) -> Router {
-    asset_routes()
+    asset_routes(state.skin_dir.clone())
         .route("/", get(index))
         .route("/index.html", get(index))
         .route("/status.json", get(status_json))
@@ -338,6 +339,7 @@ fn router(state: RenderState) -> Router {
 }
 
 pub(super) struct ServerStart {
+    pub skin_dir: Option<PathBuf>,
     pub snapshot: Bytes,
     pub config: RenderConfig,
     pub skin_js: Option<Bytes>,
@@ -384,6 +386,7 @@ pub(super) async fn start_render_server(start: ServerStart) -> Result<RenderServ
     let (shutdown_tx, stop) = watch::channel(false);
     let (done_tx, done_rx) = oneshot::channel();
     let state = RenderState {
+        skin_dir: start.skin_dir,
         token: token.clone(),
         snapshot: start.snapshot,
         config: Arc::new(start.config),
@@ -428,6 +431,11 @@ pub(super) fn sanitize_snapshot_for_render(mut value: Value, village: bool) -> R
     if !value.is_object() || !value["factories"].is_array() {
         return Err(WorldError::InvalidInput(
             "Expected a world snapshot with a factories array.".into(),
+        ));
+    }
+    if value["schemaVersion"] != crate::world::SCHEMA_VERSION {
+        return Err(WorldError::InvalidInput(
+            "Unsupported world snapshot version".into(),
         ));
     }
     value["host"] = json!({"localActions": false, "chat": false, "village": village});

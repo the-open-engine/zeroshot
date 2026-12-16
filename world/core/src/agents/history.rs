@@ -94,6 +94,7 @@ impl SessionCache {
 
 pub struct HistoryOptions<'a> {
     pub home: &'a Path,
+    pub config_dir: &'a Path,
     pub cache_dir: &'a Path,
     pub now: f64,
     pub record_observations: bool,
@@ -108,7 +109,7 @@ fn collect(
 ) -> Vec<Value> {
     let cutoff = opts.now - 30.0 * 86400.0;
     let mut cache = SessionCache::open(opts.cache_dir);
-    let registry = crate::agents::harnesses::for_home(opts.home);
+    let registry = crate::agents::harnesses::registry(opts.config_dir);
     let mut out = Vec::new();
     for d in &registry.tools {
         let rows = sessions::collect(
@@ -229,7 +230,13 @@ pub fn history_with(
         obs::record_live_observations(live_agents, opts.cache_dir, opts.now)
     }
     let raw = collect(entries, configs, &opts, false);
-    finish_history(raw, entries, configs, live_agents, opts)
+    finish_history(
+        raw,
+        entries,
+        configs,
+        live_agents,
+        (opts.now, opts.match_folder),
+    )
 }
 
 fn finish_history(
@@ -237,13 +244,13 @@ fn finish_history(
     entries: &[Value],
     configs: &[FactoryBinding],
     live_agents: &[Value],
-    opts: HistoryOptions<'_>,
+    (now, match_folder): (f64, MatchFolderFn<'_>),
 ) -> Vec<Value> {
     let index = Index::build(entries, configs);
     let mut rows = Map::new();
     for row in raw
         .into_iter()
-        .filter_map(|s| route(s, &index, entries, opts.match_folder))
+        .filter_map(|s| route(s, &index, entries, match_folder))
     {
         let id = string(&row["id"]).to_owned();
         let (mut kept, other) = match rows.remove(&id) {
@@ -258,7 +265,7 @@ fn finish_history(
         }
         rows.insert(id, kept);
     }
-    let now = (opts.now * 1000.0) as i64;
+    let now = (now * 1000.0) as i64;
     for a in live_agents {
         live(&mut rows, a, now)
     }
@@ -279,6 +286,7 @@ pub fn external_agent_timeline(
     entries: &[Value],
     configs: &[FactoryBinding],
     live_agents: &[Value],
+    config_dir: &Path,
 ) -> Vec<Value> {
     history_with(
         entries,
@@ -286,6 +294,7 @@ pub fn external_agent_timeline(
         live_agents,
         HistoryOptions {
             home: &home_dir(),
+            config_dir,
             cache_dir: &cache::directory(),
             now: default_host().time(),
             record_observations: true,
@@ -320,12 +329,18 @@ impl AgentHistory {
         }
     }
 
-    pub(crate) fn load(entries: &[Value], configs: &[FactoryBinding], unlisted: bool) -> Self {
+    pub(crate) fn load(
+        entries: &[Value],
+        configs: &[FactoryBinding],
+        unlisted: bool,
+        config_dir: &Path,
+    ) -> Self {
         Self(collect(
             entries,
             configs,
             &HistoryOptions {
                 home: &home_dir(),
+                config_dir,
                 cache_dir: &cache::directory(),
                 now: default_host().time(),
                 record_observations: false,
@@ -350,13 +365,7 @@ impl AgentHistory {
             entries,
             configs,
             &[],
-            HistoryOptions {
-                home: &home_dir(),
-                cache_dir: &cache::directory(),
-                now: default_host().time(),
-                record_observations: true,
-                match_folder: &match_folder,
-            },
+            (default_host().time(), &match_folder),
         )
     }
 }

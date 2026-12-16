@@ -16,7 +16,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Bytes> {
     }
     if data
         .get("schemaVersion")
-        .is_some_and(|v| v != world::SCHEMA_VERSION)
+        .is_none_or(|v| v != world::SCHEMA_VERSION)
     {
         return Err(WorldError::InvalidInput(
             "Unsupported world snapshot version".into(),

@@ -72,9 +72,9 @@ fn saved_and_embedded_restart_previews_follow_the_snapshot_contract() {
     );
     drop(server);
 
-    // An existing cache can predate the typed wire contract. Keep additive data during migration.
+    // Versioned caches retain additive fields while optional nulls are omitted.
     let mut legacy = saved;
-    legacy["factories"][0]["githubUrl"] = Value::Null;
+    legacy["factories"][0]["webUrl"] = Value::Null;
     legacy["factories"][0]["folders"][0]["recentCommits"][0]
         .as_object_mut()
         .unwrap()
@@ -101,7 +101,7 @@ fn saved_and_embedded_restart_previews_follow_the_snapshot_contract() {
     schema::validate(&preview);
     assert_eq!(preview["cached"], true);
     assert_eq!(preview["factories"][0]["future"]["keep"], true);
-    assert!(preview["factories"][0].get("githubUrl").is_none());
+    assert!(preview["factories"][0].get("webUrl").is_none());
     drop(resume);
     let live = server.until(|s| s.get("loading").is_none() && s.get("hydrating").is_none());
     schema::validate(&live);

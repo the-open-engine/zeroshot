@@ -1,5 +1,6 @@
 //! World snapshot assembly and configuration shared by the browser and desktop launchers.
 pub mod collisions;
+mod config;
 mod discovery;
 mod entries;
 mod expedition_route;
@@ -22,13 +23,13 @@ use std::{
 use regex::Regex;
 use serde_json::{Value, json};
 
-use crate::host;
+pub use config::WorldConfig;
 
 pub use schema::{
     ExpeditionEntry, ExternalAgentEntry, FactoryEntry, HostConfig, HostLink, LaneEntry, Marker,
     Relation, SettlementSummary, SkinEntry, WorkerEntry, WorldSnapshot,
 };
-pub use snapshot::{snapshot_once, snapshot_once_with_feeds, snapshot_public_once};
+pub use snapshot::{snapshot_once, snapshot_public_once};
 pub use store::WorldStore;
 pub(crate) use store::{VillageSource, village_source_in};
 
@@ -36,41 +37,17 @@ pub(crate) use store::{VillageSource, village_source_in};
 pub const SCHEMA_VERSION: u32 = 1;
 
 pub fn snapshot_typed(
-    paths: &[String],
-    include_unlisted_runs: bool,
-    focus: Option<usize>,
+    config: &WorldConfig,
     all_runs: Option<Vec<Value>>,
 ) -> serde_json::Result<(WorldSnapshot, Vec<u8>)> {
-    let feeds = crate::feeds::FactoryFeedSet::from_env().unwrap_or_default();
-    snapshot_typed_with_feeds(paths, include_unlisted_runs, focus, all_runs, feeds)
+    WorldSnapshot::publish(snapshot_once(config, all_runs))
 }
 
-pub fn snapshot_typed_with_feeds(
-    paths: &[String],
-    include_unlisted_runs: bool,
-    focus: Option<usize>,
-    all_runs: Option<Vec<Value>>,
-    factory_feeds: crate::feeds::FactoryFeedSet,
-) -> serde_json::Result<(WorldSnapshot, Vec<u8>)> {
-    let raw =
-        snapshot_once_with_feeds(paths, include_unlisted_runs, focus, all_runs, factory_feeds);
-    WorldSnapshot::publish(raw)
+pub fn snapshot_public_typed(config: &WorldConfig) -> serde_json::Result<(WorldSnapshot, Vec<u8>)> {
+    WorldSnapshot::publish_public(snapshot_public_once(config))
 }
 
-pub fn snapshot_public_typed(
-    paths: &[String],
-    include_unlisted_runs: bool,
-    focus: Option<usize>,
-) -> serde_json::Result<(WorldSnapshot, Vec<u8>)> {
-    let raw = snapshot_public_once(paths, include_unlisted_runs, focus);
-    WorldSnapshot::publish_public(raw)
-}
-
-fn config_dir() -> PathBuf {
-    host::home_dir().join(".config")
-}
-
-fn read_registry(path: &Path) -> Vec<String> {
+pub fn registry(path: &Path) -> Vec<String> {
     fs::read_to_string(path)
         .unwrap_or_default()
         .lines()
@@ -80,18 +57,9 @@ fn read_registry(path: &Path) -> Vec<String> {
         .collect()
 }
 
-pub fn registry(override_path: Option<&PathBuf>) -> Vec<String> {
-    if let Some(path) = override_path {
-        return read_registry(path);
-    }
-    crate::target_store::read_targets_in(&crate::target_store::default_config_dir())
-}
-
-pub fn discover_paths() -> Vec<String> {
-    let mut paths = std::env::current_dir()
-        .map(|cwd| discovery::local_targets(&cwd))
-        .unwrap_or_default();
-    for path in registry(None) {
+pub fn discover_paths(cwd: &Path, config_dir: &Path) -> Vec<String> {
+    let mut paths = discovery::local_targets(cwd);
+    for path in crate::target_store::read_targets_in(config_dir) {
         if !paths.contains(&path) {
             paths.push(path);
         }
@@ -108,7 +76,7 @@ fn skin_dirs(directory: Option<&Path>) -> Vec<PathBuf> {
     if let Some(path) = directory {
         return vec![path.to_owned()];
     }
-    vec![config_dir().join("zeroshot-world/skins")]
+    vec![]
 }
 
 fn skin_path(base: &Path, filename: &str) -> Option<PathBuf> {

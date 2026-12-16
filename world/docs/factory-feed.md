@@ -51,7 +51,7 @@ The canonical JSON Schema is generated from Rust at [factory-feed-v1.schema.json
       "name": "payments-api",
       "workSource": "schedule",
       "baseBranch": "main",
-      "githubUrl": "https://github.com/acme/payments-api",
+      "webUrl": "https://github.com/acme/payments-api",
       "graphProfiles": [
         {
           "name": "PR Review Factory",
@@ -89,7 +89,7 @@ The canonical JSON Schema is generated from Rust at [factory-feed-v1.schema.json
 | `name` | Yes | Display name of the factory / settlement. |
 | `titlePrefix` | No | Optional zeroshot run-title prefix used to match local runs to this factory. |
 | `repoRoot` | No | Optional local Git checkout path (enables local commit/folder history). |
-| `githubUrl` | No | Optional remote repository URL for hosted factories with no local checkout. |
+| `webUrl` | No | Optional remote repository URL for hosted factories with no local checkout. |
 | `baseBranch` | No | Base branch name (defaults to `"main"`). |
 | `workSource` | No | Work trigger kind (e.g. `"schedule"`, `"issues"`, `"continuous"`, `"webhook"`, `"manual"`). |
 | `targets` | No | Target factory names for higher-level / Meta Tower factories. |
