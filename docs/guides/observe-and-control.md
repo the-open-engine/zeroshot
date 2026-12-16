@@ -83,9 +83,11 @@ zeroshot world render . ../client --title "Server and client" -o together.mp4
 zeroshot world render --skin world --size 1080p --duration 30 --fps 30 -o landscape.mp4
 ```
 
-The default is a 15-second square Blueprint video at 1080 × 1080 and 30 fps. The camera pulls
-back from the first town to show the whole map. The closing card shows commits, files and
-lines of code. Add `--watermark TEXT` for an optional credit. Choose a new output name each time.
+The default is a 15-second square Blueprint video at 1080 × 1080 and 30 fps. The map fills
+the frame, with repository labels and the month and year in the lower right. The camera pulls
+back from the first town and holds the full map for the last two seconds. Use `--title TEXT`
+to add a title in the upper left or `--watermark TEXT` to add a credit in the lower left
+during the final hold. Choose a new output name each time.
 
 Only the selected local checkouts contribute. The export skips workspace discovery, factory
 feeds, zeroshot runs and external agent sessions. Repository and folder names can appear

@@ -13,7 +13,8 @@ import { collectExternalLabels } from './labels/activity';
 import type { World, AppState, Compound, MetaTower, PlacedLabel, Selection } from './world-types.js';
 import { labelNudges, boxesClear, hudExclusionBoxes, reconcileLabelDom, type LabelDomNode } from './label-dom.js';
 import { collectActiveDirLabels, collectVillageLabels, isAllLabels, labelTier, lockedFocusTownId, resolveSpotlightTownId } from './village-labels.js';
-import { replayLayout } from './reveal.js';
+import { replayUnit } from './reveal.js';
+import { usesReplayCaptions } from './replay-captions.js';
 import { videoExclusionBoxes } from './timelapse-hud';
 import { placeVideoFolder, type LabelBounds } from './video-label-placement';
 import { videoLabelBox } from './capture-labels';
@@ -277,8 +278,7 @@ export function createLabelController(dom: Pick<WorldDom, 'labelsEl' | 'tlBar'>)
       if (state.tlRecording) {
         const c = measure ??= document.createElement('canvas').getContext('2d');
         if (c) {
-          const hud = state.shot?.hud;
-          const unit = hud?.summary ? replayLayout(cam, Boolean(hud.watermark)).unit : undefined;
+          const unit = usesReplayCaptions(state) ? replayUnit(cam) : undefined;
           const captions = specs.flatMap(s => {
             if (!s.rec) return [];
             const { w, h, rec } = videoLabelBox(c, s.rec, cam, unit);
