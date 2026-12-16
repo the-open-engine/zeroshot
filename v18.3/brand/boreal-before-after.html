@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=840" />
+    <title>Boreal flight game: without vs with zeroshot</title>
+    <style>
+      @font-face {
+        font-family: "Spline Sans";
+        src: url("assets/spline-sans.ttf") format("truetype");
+        font-weight: 400 700;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        background: transparent;
+      }
+      .sheet {
+        position: relative;
+        width: 840px;
+        border-radius: 8px;
+        background: #faf7f1;
+        border: 1px solid #d9d2c5;
+        padding: 18px 20px 20px;
+        overflow: hidden;
+        font-family: "Spline Sans", system-ui, sans-serif;
+        color: #171411;
+      }
+      .sheet::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        opacity: 0.035;
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+      }
+      .grid {
+        position: relative;
+        z-index: 1;
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 16px;
+      }
+      .panel {
+        display: flex;
+        flex-direction: column;
+        gap: 9px;
+        min-width: 0;
+      }
+      .heading {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .title {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        font-size: 15px;
+        font-weight: 600;
+        line-height: 1.2;
+        color: #171411;
+      }
+      .panel.before .title {
+        color: #4a433a;
+      }
+      .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        flex: none;
+      }
+      .panel.before .dot {
+        border: 1.5px solid #6a6053;
+        background: transparent;
+      }
+      .panel.after .dot {
+        background: #2a7d3f;
+      }
+      .note {
+        font-size: 12.5px;
+        font-weight: 400;
+        line-height: 1.2;
+        color: #6a6053;
+      }
+      .frame {
+        border-radius: 5px;
+        overflow: hidden;
+        border: 1px solid #d9d2c5;
+        background: #12110e;
+      }
+      .frame img {
+        display: block;
+        width: 100%;
+        aspect-ratio: 16 / 10;
+        object-fit: cover;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="sheet" id="boreal">
+      <div class="grid">
+        <div class="panel before">
+          <div class="heading">
+            <span class="title"><span class="dot"></span>Without zeroshot</span>
+            <span class="note">Single Codex session</span>
+          </div>
+          <div class="frame">
+            <img src="assets/boreal-original.jpg" alt="Original low-poly arctic flight game" />
+          </div>
+        </div>
+        <div class="panel after">
+          <div class="heading">
+            <span class="title"><span class="dot"></span>With zeroshot</span>
+            <span class="note">3-reviewer repair loop</span>
+          </div>
+          <div class="frame">
+            <img src="assets/boreal-reviewed.jpg" alt="Upgraded arctic flight game after review loop" />
+          </div>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>
