@@ -398,7 +398,7 @@ function collectDrillMissingTiles(comp: Compound, snap: NonNullable<ReturnType<W
   return [...new Set(missing)];
 }
 
-async function prepareRevealDrillDown(
+export async function prepareRevealDrillDown(
   app: WorldApp,
   job: RenderJobConfig,
   viewport: { w: number; h: number },
@@ -420,19 +420,23 @@ async function prepareRevealDrillDown(
   }
   const start = performance.now();
   const deadline = start + timeoutMs;
-  const historyDeadline = start + Math.min(12_000, timeoutMs * 0.6);
+  const historyDeadline = start + Math.min(16_000, timeoutMs * 0.8);
   app.village.ensure(comp.f);
   while (performance.now() < deadline) {
     const snap = app.village.snapshot(comp.f, performance.now(), true);
     if (snap?.root) {
-      const missing = collectDrillMissingTiles(comp, snap);
-      if (missing.length) {
-        app.village.requestTiles(comp.f, missing);
-      } else if (app.village.isTemporaryHead(comp.f) && performance.now() < historyDeadline) {
-        // Wait for the server's history-backed atlas to replace the temporary head-only tree.
-        app.village.awaitHistory(comp.f);
+      if (app.village.isTemporaryHead(comp.f) && performance.now() < historyDeadline) {
+        // Refresh the root until the server's history-backed atlas replaces the temporary head-only tree.
+        app.village.awaitHistory(comp.f, 250);
       } else {
-        break;
+        const missing = collectDrillMissingTiles(comp, snap);
+        if (missing.length) {
+          app.village.requestTiles(comp.f, missing);
+        } else if (app.village.isTemporaryHead(comp.f) && performance.now() < historyDeadline) {
+          app.village.awaitHistory(comp.f, 250);
+        } else {
+          break;
+        }
       }
     }
     await sleep(60);

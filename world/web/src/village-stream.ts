@@ -26,10 +26,11 @@ export class VillageStream {
   private historyDelay = 1000;
   dispose() { this.disposed = true; clearTimeout(this.timer); clearTimeout(this.historyTimer); }
   /** Ask for the root again, once at a time and backing off: the server replaces a head-only atlas after its history replay. */
-  awaitHistory() {
+  awaitHistory(delayMs?: number) {
     if (this.disposed || this.historyTimer) return;
-    this.historyTimer = setTimeout(() => { this.historyTimer = undefined; void this.refresh(); }, this.historyDelay);
-    this.historyDelay = Math.min(10_000, this.historyDelay * 2);
+    const delay = delayMs ?? this.historyDelay;
+    this.historyTimer = setTimeout(() => { this.historyTimer = undefined; void this.refresh(); }, delay);
+    if (delayMs === undefined) this.historyDelay = Math.min(10_000, this.historyDelay * 2);
   }
   private retry(delay: number) {
     clearTimeout(this.timer);

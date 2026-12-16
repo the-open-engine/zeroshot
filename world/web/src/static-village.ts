@@ -12,8 +12,15 @@ function keyFor(key: string, grouping: string) {
   return `${grouping}\0${key}`;
 }
 
+interface StoredAtlas {
+  page: VillagePage;
+  base: string;
+  version: string;
+}
+
 export class StaticVillageStore {
-  private readonly atlases = new Map<string, VillagePage>();
+  private readonly atlases = new Map<string, StoredAtlas>();
+  private revision = 0;
 
   get size() {
     return this.atlases.size;
@@ -21,7 +28,13 @@ export class StaticVillageStore {
 
   registerPage(key: string, page: VillagePage) {
     if (!key || !isVillagePage(page)) return false;
-    this.atlases.set(keyFor(key, page.grouping || 'folders'), page);
+    const slot = keyFor(key, page.grouping || 'folders');
+    const base = page.version ?? 'public';
+    const existing = this.atlases.get(slot);
+    // Guarantee a fresh version token when replacing an atlas with the same nominal version
+    // (such as "public") so VillageStream clears stale tiles and redraws the updated rooms.
+    const version = existing && existing.base === base ? `${base}#${++this.revision}` : base;
+    this.atlases.set(slot, { page, base, version });
     return true;
   }
 
@@ -61,13 +74,14 @@ export class StaticVillageStore {
     paths: string[] = [],
     options: VillageRequestOptions = {},
   ): VillagePage | undefined {
-    const atlas = this.resolve(repo, options);
-    if (!atlas || !atlas.root) return undefined;
+    const entry = this.resolve(repo, options);
+    const atlas = entry?.page;
+    if (!entry || !atlas?.root) return undefined;
     const grouping = atlas.grouping || options.grouping || 'folders';
     if (!version) {
       return {
         grouping,
-        version: atlas.version ?? 'public',
+        version: entry.version,
         root: atlas.root,
         tiles: atlas.tiles,
       };

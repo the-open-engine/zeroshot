@@ -132,12 +132,21 @@ export class VillageStore {
   isTemporaryHead(repo: string | VillageTarget) {
     const stream = this.streamOf(repo);
     if (!stream?.root) return false;
-    return Boolean(stream.version?.includes('-head-')) || !hasFileHistory(stream.tiles);
+    if (stream.version?.includes('-head-')) return true;
+    // Scan tiles directly (never caching false on a mutable stream.tiles map while tiles stream in).
+    let hasLots = false;
+    for (const tile of stream.tiles.values()) {
+      for (const lot of tile.lots) {
+        hasLots = true;
+        if (lot.states.some(([at]) => at > 0 && at < 8_640_000_000_000_000)) return false;
+      }
+    }
+    return hasLots;
   }
 
   /** Schedule a root refresh so the history-backed village atlas replaces the fast head-only one. */
-  awaitHistory(repo: string | VillageTarget) {
-    this.streamOf(repo)?.awaitHistory();
+  awaitHistory(repo: string | VillageTarget, delayMs?: number) {
+    this.streamOf(repo)?.awaitHistory(delayMs);
   }
 
   private retainLayouts(state: AppState) {

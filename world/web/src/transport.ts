@@ -282,9 +282,12 @@ export class EmbeddedTransport implements WorldTransport {
           handlers.onCapabilities?.(this.capabilities);
           break;
         case 'zeroshot-world:village-atlas':
-          if (this.staticVillages.registerPayload(payload) && !this.capabilities.village) {
-            this.capabilities.village = true;
-            handlers.onCapabilities?.(this.capabilities);
+          if (this.staticVillages.registerPayload(payload)) {
+            if (!this.capabilities.village) {
+              this.capabilities.village = true;
+              handlers.onCapabilities?.(this.capabilities);
+            }
+            handlers.onVillageAtlas?.();
           }
           break;
         case 'zeroshot-world:visibility':

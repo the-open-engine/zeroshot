@@ -370,7 +370,31 @@ fn sanitize_git_only(snapshot: Value, preserve_release: bool) -> Result<Value> {
     } else {
         Vec::new()
     };
+    let factory_names: std::collections::BTreeMap<String, String> = typed
+        .factories
+        .iter()
+        .filter_map(|f| Some((f.repo_root.as_ref()?.clone(), f.factory.clone())))
+        .collect();
+    let git_tag_markers: Vec<_> = typed
+        .markers
+        .take()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|m| m.source == "git-tags")
+        .map(|mut m| {
+            if let Some(name) = factory_names.get(&m.repo) {
+                m.repo = name.clone();
+            }
+            if let Some(name) = factory_names.get(&m.repo_id) {
+                m.repo_id = name.clone();
+            }
+            m
+        })
+        .collect();
     typed.sanitize_public();
+    if !git_tag_markers.is_empty() {
+        typed.markers = Some(git_tag_markers);
+    }
     if preserve_release {
         for (factory, release) in typed.factories.iter_mut().zip(releases) {
             if let Some(settlement) = factory.settlement.as_deref_mut() {
@@ -397,7 +421,7 @@ fn load_snapshot(
         on_status(&format!("scoping history to {subdir}..."));
         apply_subdir_scope(&mut snapshot, subdir)?;
     }
-    if input.include_tags && input.snapshot_path.is_none() && !input.git_only {
+    if input.include_tags && input.snapshot_path.is_none() {
         collect_git_tag_markers(&mut snapshot);
     }
     let village = (input.git_only && input.subdir.is_none()).then(|| snapshot.clone());
@@ -516,14 +540,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sanitize_git_only_strips_agents_and_preserves_release_when_requested() {
+    fn sanitize_git_only_strips_agents_keeps_git_tags_and_preserves_release_when_requested() {
         let raw = json!({
             "schemaVersion": 1,
             "at": "2026-12-16T00:00:00Z",
             "expeditions": [{"run": "r1"}],
             "externalAgents": [{"id": "a1", "state": "working"}],
+            "markers": [
+                {
+                    "id": "git-tag:org/demo:v1.1.0",
+                    "kind": "release",
+                    "repo": "/tmp/demo",
+                    "repoId": "org/demo",
+                    "at": "2026-12-15T00:00:00Z",
+                    "label": "v1.1.0",
+                    "severity": "ok",
+                    "source": "git-tags"
+                },
+                {
+                    "id": "private:1",
+                    "kind": "note",
+                    "repo": "/tmp/demo",
+                    "at": "2026-12-15T01:00:00Z",
+                    "label": "internal incident",
+                    "source": "local"
+                }
+            ],
             "factories": [{
                 "factory": "demo",
+                "repoId": "org/demo",
                 "repoRoot": "/tmp/demo",
                 "kind": "repo",
                 "settlement": {
@@ -548,6 +593,13 @@ mod tests {
                 .get("releaseReplay")
                 .is_none()
         );
+        let markers = stripped["markers"]
+            .as_array()
+            .expect("git-tag markers preserved");
+        assert_eq!(markers.len(), 1);
+        assert_eq!(markers[0]["label"], "v1.1.0");
+        assert_eq!(markers[0]["repo"], "demo");
+        assert_eq!(markers[0]["repoId"], "org/demo");
 
         let with_release = sanitize_git_only(raw, true).unwrap();
         assert_eq!(with_release["externalAgents"], json!([]));
@@ -556,5 +608,6 @@ mod tests {
             with_release["factories"][0]["settlement"]["releaseReplay"]["latestTag"],
             "v1.1.0"
         );
+        assert_eq!(with_release["markers"].as_array().unwrap().len(), 1);
     }
 }

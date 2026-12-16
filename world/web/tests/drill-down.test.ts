@@ -9,6 +9,7 @@ import {
 } from '../src/drill-down.js';
 import { buildWorld } from '../src/layout/world.js';
 import { planClip } from '../src/replay-plan.js';
+import { prepareRevealDrillDown } from '../src/render-runner.js';
 import { reveal } from '../src/reveal.js';
 import { SnapshotTransport } from '../src/snapshot-transport.js';
 import { StaticVillageStore } from '../src/static-village.js';
@@ -284,4 +285,153 @@ test('VillageStore detects temporary head-only atlases until file history arrive
   };
   await (store as unknown as { streamOf(r: string): { refresh(): Promise<void> } }).streamOf('demo').refresh();
   assert.equal(store.isTemporaryHead('demo'), false);
+});
+
+test('EmbeddedTransport refreshes already-loaded VillageStore rooms on replacement village-atlas messages', async () => {
+  const listeners = new Set<(event: MessageEvent) => void>();
+  const parent = { postMessage() {} };
+  const fakeWindow = {
+    parent,
+    addEventListener(_type: string, fn: (event: MessageEvent) => void) { listeners.add(fn); },
+    removeEventListener(_type: string, fn: (event: MessageEvent) => void) { listeners.delete(fn); },
+  } as unknown as Pick<Window, 'parent' | 'addEventListener' | 'removeEventListener'>;
+
+  const transport = new EmbeddedTransport(fakeWindow, 'https://zeroshot.sh');
+  let redraws = 0;
+  let atlasEvents = 0;
+  const store = new VillageStore(transport, () => { redraws++; });
+  const unsub = transport.subscribePush({
+    onVillageAtlas() {
+      atlasEvents++;
+      store.refreshLoaded();
+    },
+  });
+
+  const emitAtlas = (page: VillagePage) => {
+    for (const fn of listeners) {
+      fn({
+        source: parent,
+        origin: 'https://zeroshot.sh',
+        data: { type: 'zeroshot-world:village-atlas', payload: { repo: 'demo', repoId: 'org/demo', page } },
+      } as unknown as MessageEvent);
+    }
+  };
+
+  const oldRoot = makeWard(0, '', 5_000, 2);
+  const oldRoom = makeWard(1, 'old-room', 5_000, 2);
+  emitAtlas({
+    grouping: 'folders',
+    version: 'public',
+    root: oldRoot,
+    tiles: {
+      '0': { wards: [oldRoom], lots: [], streets: [] },
+      '1': { wards: [], lots: [makeLot('old-room/a.ts', 400)], streets: [] },
+    },
+  });
+  store.ensure({ factory: 'demo', repoId: 'org/demo' });
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(store.snapshot({ factory: 'demo', repoId: 'org/demo' }, 0, true)?.tiles.get(0)?.wards[0]?.path, 'old-room');
+
+  const newRoot = makeWard(0, '', 8_000, 4);
+  const newRoom = makeWard(2, 'new-room', 8_000, 4);
+  emitAtlas({
+    grouping: 'folders',
+    version: 'public',
+    root: newRoot,
+    tiles: {
+      '0': { wards: [newRoom], lots: [], streets: [] },
+      '2': { wards: [], lots: [makeLot('new-room/b.ts', 900)], streets: [] },
+    },
+  });
+  await new Promise(r => setTimeout(r, 15));
+  const updated = store.snapshot({ factory: 'demo', repoId: 'org/demo' }, 0, true);
+  assert.equal(atlasEvents, 2);
+  assert.ok(redraws >= 2);
+  assert.equal(updated?.tiles.get(0)?.wards[0]?.path, 'new-room');
+  assert.equal(updated?.tiles.has(1), false, 'stale tile from previous atlas must be cleared');
+  assert.ok(updated?.tiles.has(2), 'replacement room tile must be installed');
+  unsub();
+  store.dispose();
+});
+
+test('prepareRevealDrillDown waits for history-backed atlas before choosing target', async () => {
+  const root = makeWard(0, '', 30_000, 12);
+  const core = makeWard(1, 'core', 30_000, 12);
+  const tempRoom = makeWard(2, 'core/temp', 10_000, 4);
+  const realRoom = makeWard(3, 'core/engine', 25_000, 10);
+  const born = Date.parse('2026-01-15T00:00:00Z');
+  let rootFetches = 0;
+
+  const transport = {
+    capabilities: { village: true, localActions: false, recording: true },
+    fetchVillage: async (_repo: string, version?: string, tiles: number[] = []) => {
+      if (!version) {
+        rootFetches++;
+        if (rootFetches === 1) {
+          return {
+            grouping: 'folders',
+            version: 'abc123-head-0001',
+            root,
+            tiles: { '0': { wards: [core], lots: [], streets: [] } },
+          } as VillagePage;
+        }
+        return {
+          grouping: 'folders',
+          version: 'abc123-0002',
+          root,
+          tiles: { '0': { wards: [core], lots: [], streets: [] } },
+        } as VillagePage;
+      }
+      const out: Record<string, VillageTile> = {};
+      if (version.includes('-head-')) {
+        if (tiles.includes(1)) out['1'] = { wards: [tempRoom], lots: [], streets: [] };
+        if (tiles.includes(2)) out['2'] = { wards: [], lots: [{ ...makeLot('core/temp/a.ts', 100), states: [[0, 2]] }], streets: [] };
+      } else {
+        if (tiles.includes(1)) out['1'] = { wards: [realRoom], lots: [], streets: [] };
+        if (tiles.includes(3)) out['3'] = { wards: [], lots: [{ ...makeLot('core/engine/main.rs', 800), states: [[born, 4]] }], streets: [] };
+      }
+      return { grouping: 'folders', tiles: out, locations: {} } as VillagePage;
+    },
+  } as unknown as WorldTransport;
+
+  const state = testState();
+  state.factories = [{
+    factory: 'demo',
+    kind: 'repo',
+    settlement: {
+      head: 'abc123',
+      totalCommits: 40,
+      totalLoc: 30_000,
+    },
+    folders: [{ name: 'core', loc: 30_000, files: 12, children: [{ name: 'engine', path: 'core/engine', loc: 25_000, files: 10 }] }],
+  }];
+  const village = new VillageStore(transport, () => {});
+  const app = {
+    state,
+    village,
+    rebuildWorld() {
+      state.world = buildWorld(state);
+    },
+  } as unknown as Parameters<typeof prepareRevealDrillDown>[0];
+
+  const target = await prepareRevealDrillDown(
+    app,
+    {
+      camera: 'reveal',
+      followAction: true,
+      reducedMotion: false,
+      format: 'mp4',
+      durationS: 15,
+      fps: 30,
+      endHoldS: 2,
+    } as Parameters<typeof prepareRevealDrillDown>[1],
+    { w: 1080, h: 1080 },
+    3_000,
+  );
+  assert.ok(rootFetches >= 2, 'should refresh root until history-backed atlas replaces temporary head');
+  assert.equal(village.isTemporaryHead(state.factories[0]), false);
+  assert.ok(target, 'should select a drill-down target from the history-backed atlas');
+  assert.equal(target?.buildingPath, 'core');
+  assert.equal(target?.roomPath, 'core/engine');
+  village.dispose();
 });
