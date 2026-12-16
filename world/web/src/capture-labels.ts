@@ -15,11 +15,14 @@ export function recTokens(state: AppState) {
   return { ...DEFAULT_REC_TOKENS, ...state?.activeSkin?.tokens?.recording };
 }
 
-const SYSTEM = '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-const TOWN = `600 11.5px ${SYSTEM}`;
-const SMALL = `500 10px ${SYSTEM}`;
-const DIR = `600 10.5px ${SYSTEM}`;
-const BADGE = `600 10px ${SYSTEM}`;
+const SANS = '"Spline Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+const MONO = 'ui-monospace, "SFMono-Regular", Menlo, monospace';
+const TOWN = `600 11.5px ${SANS}`;
+const SMALL = `500 10px ${SANS}`;
+const DIR = `600 10.5px ${MONO}`;
+const BUILDING = `500 10px ${MONO}`;
+const AGE = `600 9.5px ${MONO}`;
+const BADGE = `600 10px ${SANS}`;
 
 function drawTownGearGlyph(c: CanvasRenderingContext2D, curX: number, y: number, cogInk: string) {
   const gx = curX + 4.5;
@@ -36,7 +39,7 @@ function drawTownAgeChip(c: CanvasRenderingContext2D, curX: number, y: number, a
   const { ageW, tok } = opts;
   drawCanvasRoundedRect(c, { x: curX, y: y - 6.5, w: ageW, h: 13, r: 3 });
   c.fillStyle = tok.ageBg; c.fill();
-  c.font = '600 9.5px ui-monospace, SFMono-Regular, Menlo, monospace'; c.fillStyle = tok.ageInk;
+  c.font = AGE; c.fillStyle = tok.ageInk;
   c.fillText(age, curX + 4, y + 0.5);
 }
 
@@ -45,7 +48,7 @@ function measureTownPill(c: CanvasRenderingContext2D, r: LabelCaption) {
   const titleW = c.measureText(r.title).width;
   c.font = SMALL;
   const subW = r.sub ? c.measureText(r.sub).width : 0;
-  c.font = '600 9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+  c.font = AGE;
   const ageW = r.age ? c.measureText(r.age).width + 8 : 0;
   const pw = 16 + (r.isFac ? 13 : 0) + titleW + (subW ? 5 + subW : 0) + (ageW ? 5 + ageW : 0);
   return { titleW, subW, ageW, pw };
@@ -57,7 +60,7 @@ function measureTownPill(c: CanvasRenderingContext2D, r: LabelCaption) {
 export function videoLabelBox(c: CanvasRenderingContext2D, caption: LabelCaption, view: { w: number; h: number }, summaryUnit?: number) {
   const town = caption.kind === 'town';
   const building = caption.kind === 'building';
-  c.font = caption.kind === 'dir' ? DIR : building ? SMALL : BADGE;
+  c.font = caption.kind === 'dir' ? DIR : building ? BUILDING : BADGE;
   const width = town ? measureTownPill(c, caption).pw : c.measureText(caption.title).width + (building ? 4 : 12);
   const height = town ? 20 : building ? 14 : 17;
   // Measure and draw at the same size so the placement pass reserves the full pill.
@@ -100,7 +103,7 @@ const RECORDED_LABEL_PAINTERS: Record<string, typeof drawRecordedTownPill> = {
   town: drawRecordedTownPill,
   building(c, p, r, tok) {
     c.save();
-    c.font = SMALL;
+    c.font = BUILDING;
     c.textAlign = 'center';
     c.lineJoin = 'round';
     c.strokeStyle = tok.dirBg;
