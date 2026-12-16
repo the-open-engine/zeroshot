@@ -8,7 +8,7 @@
 
 Your software factory as a typed JSON directed cyclic graph. Wrap Claude Code, Codex, Copilot CLI, and other coding agents in a deterministic engine.
 
-[zeroshot.sh](https://zeroshot.sh/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot) · [Docs](https://zeroshot.sh/docs/) · [Graph mechanisms](https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#mechanisms) · [Research blog](https://zeroshot.sh/blog/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot) · [Platform](https://app.zeroshot.sh/docs) · [Discord](https://theopenengine.com/discord)
+[zeroshot.sh](https://zeroshot.sh/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot) · [Docs](https://zeroshot.sh/docs/) · [Graph mechanisms](https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#mechanisms) · [World](https://zeroshot.sh/world/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot) · [Research blog](https://zeroshot.sh/blog/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot) · [Platform](https://app.zeroshot.sh/docs) · [Discord](https://theopenengine.com/discord)
 
 [![GitHub stars](https://img.shields.io/github/stars/the-open-engine/zeroshot?style=flat&color=c2240c&labelColor=26221c)](https://github.com/the-open-engine/zeroshot/stargazers) [![npm](https://img.shields.io/npm/v/@the-open-engine-company/zeroshot?style=flat&color=4a433a&labelColor=26221c)](https://www.npmjs.com/package/@the-open-engine-company/zeroshot) [![PyPI](https://img.shields.io/pypi/v/the-open-engine-zeroshot?style=flat&color=4a433a&labelColor=26221c)](https://pypi.org/project/the-open-engine-zeroshot/) [![license](https://img.shields.io/badge/license-MIT-4a433a?style=flat&labelColor=26221c)](LICENSE)
 
@@ -68,6 +68,30 @@ The same arctic flight game built in one Codex session versus a three-reviewer (
     <img src="docs/assets/boreal-before-after.webp" alt="Side-by-side comparison of the Boreal arctic flight game: without zeroshot (single Codex session, low-poly terrain and simple plane) versus with zeroshot (three-reviewer repair loop, glacial terrain, floatplane and full flight HUD)." width="840" />
   </a>
 </p>
+
+## World (beta)
+
+Instead of supervising individual agents, watch autonomous software factories work across all your
+projects on one open-source map where each village is a repo.
+[Explore our live map on zeroshot.sh/world](https://zeroshot.sh/world/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot).
+
+<p align="center">
+  <a href="https://zeroshot.sh/world/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot">
+    <img src="docs/assets/zeroshot-world-preview.webp" alt="Open-source Blueprint map on zeroshot.sh/world showing The Open Engine's 10 repositories as connected villages." width="840" />
+  </a>
+</p>
+
+Run it locally on your own repositories with no account or API keys, or save a 15-second MP4 with
+`zeroshot world render`.
+
+```bash
+zeroshot world
+zeroshot world --all
+```
+
+See the [World replay guide](docs/guides/observe-and-control.md#replay-a-repository-on-the-map-beta)
+for MP4 export and options, and [Factory Feed v1](world/docs/factory-feed.md) to stream live
+Platform or custom factories onto the map.
 
 ## Your factory is a JSON file
 
