@@ -353,13 +353,17 @@ jobs:
           grep -q 'id="zeroshot.InvalidRequestError"' site/reference/python/errors/index.html
 
   hosted-runs-conformance:
-    name: Hosted Runs v5 (${{ matrix.os }})
+    name: Hosted Runs v5 (${{ matrix.os }}, ${{ matrix.suite }})
     needs: classify
     if: github.event_name != 'pull_request' && needs.classify.outputs.native == 'true'
     strategy:
       fail-fast: ${{ github.event_name == 'merge_group' }}
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
+        suite: [cluster-and-lib, integration-portable, integration-local]
+        exclude:
+          - os: windows-latest
+            suite: integration-local
     runs-on: ${{ matrix.os }}
     env:
       CARGO_BUILD_JOBS: 2
@@ -374,9 +378,7 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: |
-            ui/package-lock.json
-            world/web/package-lock.json
+          cache-dependency-path: ui/package-lock.json
       - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
         with:
           python-version: '3.12'
@@ -443,11 +445,58 @@ jobs:
           mkdir -p target/debug
           cp "$cached" "target/debug/$executable"
       - name: Run shared wire and native v5 regressions
-        run: python scripts/test-hosted-runs-v5.py
+        run: python scripts/test-hosted-runs-v5.py --suite ${{ matrix.suite }}
       - name: Test SDK stream frame boundaries
+        if: matrix.suite == 'cluster-and-lib'
         run: |
           python -m pip install --disable-pip-version-check -e './sdks/python[dev]'
           python -m pytest sdks/python/tests/test_process.py sdks/python/tests/test_client.py -k "stream_frame or oversized_request_stream or large_request_suspensions"
+
+  hosted-runs-world-viewer:
+    name: Hosted Runs World & Viewer (${{ matrix.os }})
+    needs: classify
+    if: github.event_name != 'pull_request' && needs.classify.outputs.native == 'true'
+    strategy:
+      fail-fast: ${{ github.event_name == 'merge_group' }}
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      CARGO_BUILD_JOBS: 2
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            ui/package-lock.json
+            world/web/package-lock.json
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        with:
+          toolchain: 1.97.0
+      - name: Restore Cargo registry and compiled dependencies from main
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/debug/deps/
+            target/debug/build/
+            target/debug/.fingerprint/
+          key: hosted-v5-cargo-${{ runner.os }}-${{ runner.arch }}-1.97.0-${{ hashFiles('Cargo.lock', 'world/Cargo.lock') }}
+          restore-keys: |
+            hosted-v5-cargo-${{ runner.os }}-${{ runner.arch }}-1.97.0-
+      - name: Build shared standalone and embedded viewer
+        run: |
+          npm --prefix ui ci --ignore-scripts
+          npm --prefix ui run build
       - &world-build
         name: Build and test the World player
         shell: bash
@@ -627,6 +676,7 @@ jobs:
         docs-check,
         target-image,
         hosted-runs-conformance,
+        hosted-runs-world-viewer,
         world-check,
       ]
     runs-on: ubuntu-latest
@@ -656,6 +706,7 @@ jobs:
           PYTHON_RESULT: ${{ needs.python-check.result }}
           IMAGE_RESULT: ${{ needs.target-image.result }}
           HOSTED_CONFORMANCE_RESULT: ${{ needs.hosted-runs-conformance.result }}
+          HOSTED_WORLD_VIEWER_RESULT: ${{ needs.hosted-runs-world-viewer.result }}
         run: |
           set -euo pipefail
           [[ "$CLASSIFY_RESULT" == "success" ]] || {
@@ -696,6 +747,7 @@ jobs:
           require_result "$DOCS_SELECTED" "$DOCS_RESULT" docs-check true
           require_result "$NATIVE_SELECTED" "$IMAGE_RESULT" target-image true
           require_result "$NATIVE_SELECTED" "$HOSTED_CONFORMANCE_RESULT" hosted-runs-conformance true
+          require_result "$NATIVE_SELECTED" "$HOSTED_WORLD_VIEWER_RESULT" hosted-runs-world-viewer true
           case "$WORLD_SELECTED/$WORLD_RUST_SELECTED" in
             true/true|true/false|false/false) ;;
             *) echo "::error::Invalid World selection"; exit 1 ;;

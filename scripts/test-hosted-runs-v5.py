@@ -2,91 +2,20 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 
 ZEROSHOT_PACKAGE_DIR = Path(__file__).resolve().parent.parent / "zeroshot"
 
+SUITES = ("all", "cluster-and-lib", "integration-portable", "integration-local")
 
-def check_test_output(command: list[str], stdout: str) -> None:
-    counts = re.findall(r"test result: ok\. (\d+) passed", stdout)
-    if not counts or sum(map(int, counts)) == 0:
-        raise RuntimeError(f"No regressions selected: {command}")
-
-
-def run(*arguments: str) -> None:
-    command = ["cargo", "test", "--locked", *arguments]
-    result = subprocess.run(
-        command, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
-    )
-    print(result.stdout, end="", flush=True)
-    result.check_returncode()
-    check_test_output(command, result.stdout)
-
-
-def build_test_executable(*arguments: str) -> str:
-    command = [
-        "cargo",
-        "test",
-        "--locked",
-        "--no-run",
-        "--message-format=json",
-        *arguments,
-    ]
-    result = subprocess.run(
-        command, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE
-    )
-    if result.stderr:
-        print(result.stderr, end="", flush=True)
-    result.check_returncode()
-    executables = []
-    for line in result.stdout.splitlines():
-        if not line.startswith("{"):
-            continue
-        message = json.loads(line)
-        if message.get("reason") == "compiler-artifact" and message.get(
-            "profile", {}
-        ).get("test"):
-            executable = message.get("executable")
-            if executable:
-                executables.append(executable)
-    if len(executables) != 1:
-        raise RuntimeError(
-            f"Expected 1 test executable for {command}, found {executables}"
-        )
-    return executables[0]
-
-
-def run_compiled(executable: str, *arguments: str) -> None:
-    command = [executable, *arguments]
-    result = subprocess.run(
-        command,
-        cwd=ZEROSHOT_PACKAGE_DIR,
-        text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-    )
-    print(result.stdout, end="", flush=True)
-    result.check_returncode()
-    check_test_output(command, result.stdout)
-
-
-run("-p", "openengine-cluster-protocol")
-run(
-    "-p",
-    "openengine-cluster-client",
-    "-p",
-    "openengine-cluster-server",
-    "-p",
-    "openengine-cluster-testkit",
-)
-
-zeroshot_lib_tests = build_test_executable("-p", "zeroshot", "--features", "ui", "--lib")
-for selection in (
+ZEROSHOT_LIB_SELECTIONS = (
     "active_memory::postmortem::tests::initialization::one_public_history_keeps_distinct_completion_positions_from_both_owners",
     "active_memory::postmortem::tests::scoped_maintenance::all_postmortem_roles_preserve_public_environment_and_private_ownership",
     "native_v2_platform::tests::runtime_failure::",
@@ -116,55 +45,171 @@ for selection in (
     "native_v2_target_authority::tests::requests::",
     "native_v2_target_authority::tests::resume_refusals::",
     "native_v2_target_authority::tests::obsolete_http_write_refuses_a_stalled_body_before_controller_or_submission",
-):
-    run_compiled(zeroshot_lib_tests, selection, "--test-threads=2")
-
-zeroshot_bin_tests = build_test_executable(
-    "-p", "zeroshot", "--features", "ui", "--bin", "zeroshot"
 )
-for selection in (
+
+ZEROSHOT_BIN_SELECTIONS = (
     "native_v2_target::controller_authority::hosted_runs::stream_tests::",
     "native_v2_target::tests::hosted_authority::runtime_lanes::recovery::hosted_inbox_details_are_bound_to_the_requested_run_and_question",
     "native_v2_target::tests::contracts::runtime_recovery_",
     "native_v2_target::tests::integration::resume_runtime_tests::",
     "native_v2_target::tests::integration::lost_runtime_ack_tests::",
-):
-    run_compiled(zeroshot_bin_tests, selection)
-
-run(
-    "-p",
-    "zeroshot",
-    "--features",
-    "ui",
-    "--test",
-    "fault_contract",
-    "--test",
-    "native_v2_cli_portable",
-    "--test",
-    "native_v2_cli_help",
-    "--test",
-    "native_v2_hosted_recovery",
-    "--test",
-    "native_v2_trusted_host",
-    "--test",
-    "native_v2_export_workspace",
-    "--test",
-    "native_v2_files",
-    "--",
-    "--test-threads=2",
 )
-# Hosted allocation transfers workspace ownership on Linux; receipt-only checks above are portable.
-if sys.platform == "linux":
-    run_compiled(
-        zeroshot_lib_tests,
-        "native_v2_hosting::tests::checkout::workspace_storage::external_storage_restores_attested_receipt_separately_from_worker_file_value",
-        "--exact",
+
+TIMINGS: list[tuple[float, str]] = []
+
+
+def check_test_output(command: list[str], stdout: str) -> None:
+    counts = re.findall(r"test result: ok\. (\d+) passed", stdout)
+    if not counts or sum(map(int, counts)) == 0:
+        raise RuntimeError(f"No regressions selected: {command}")
+
+
+def run(*arguments: str) -> None:
+    command = ["cargo", "test", "--locked", *arguments]
+    started = time.monotonic()
+    try:
+        result = subprocess.run(
+            command, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+        )
+        print(result.stdout, end="", flush=True)
+        result.check_returncode()
+        check_test_output(command, result.stdout)
+    finally:
+        TIMINGS.append((time.monotonic() - started, " ".join(arguments)))
+
+
+def build_test_executable(*arguments: str) -> str:
+    command = [
+        "cargo",
+        "test",
+        "--locked",
+        "--no-run",
+        "--message-format=json",
+        *arguments,
+    ]
+    started = time.monotonic()
+    try:
+        result = subprocess.run(
+            command, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+        )
+        if result.stderr:
+            print(result.stderr, end="", flush=True)
+        result.check_returncode()
+    finally:
+        TIMINGS.append((time.monotonic() - started, f"compile {' '.join(arguments)}"))
+    executables = []
+    for line in result.stdout.splitlines():
+        if not line.startswith("{"):
+            continue
+        message = json.loads(line)
+        if message.get("reason") == "compiler-artifact" and message.get(
+            "profile", {}
+        ).get("test"):
+            executable = message.get("executable")
+            if executable:
+                executables.append(executable)
+    if len(executables) != 1:
+        raise RuntimeError(
+            f"Expected 1 test executable for {command}, found {executables}"
+        )
+    return executables[0]
+
+
+def run_compiled(executable: str, *arguments: str) -> None:
+    command = [executable, *arguments]
+    started = time.monotonic()
+    try:
+        result = subprocess.run(
+            command,
+            cwd=ZEROSHOT_PACKAGE_DIR,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+        )
+        print(result.stdout, end="", flush=True)
+        result.check_returncode()
+        check_test_output(command, result.stdout)
+    finally:
+        TIMINGS.append((time.monotonic() - started, arguments[0] if arguments else executable))
+
+
+def run_cluster_and_lib() -> None:
+    run("-p", "openengine-cluster-protocol")
+    run(
+        "-p",
+        "openengine-cluster-client",
+        "-p",
+        "openengine-cluster-server",
+        "-p",
+        "openengine-cluster-testkit",
     )
-if os.name != "nt":
-    run("-p", "zeroshot", "--features", "ui", "--test", "local_workspaces_chaos", "--test", "native_v2_acp", "--", "--test-threads=2")
-    run_compiled(
-        zeroshot_lib_tests,
-        "native_v2_cli::local::inspection::tests::",
+
+    zeroshot_lib_tests = build_test_executable(
+        "-p", "zeroshot", "--features", "ui", "--lib"
+    )
+    for selection in ZEROSHOT_LIB_SELECTIONS:
+        run_compiled(zeroshot_lib_tests, selection, "--test-threads=2")
+    # Hosted allocation transfers workspace ownership on Linux; receipt-only checks above are portable.
+    if sys.platform == "linux":
+        run_compiled(
+            zeroshot_lib_tests,
+            "native_v2_hosting::tests::checkout::workspace_storage::external_storage_restores_attested_receipt_separately_from_worker_file_value",
+            "--exact",
+        )
+    if os.name != "nt":
+        run_compiled(
+            zeroshot_lib_tests,
+            "native_v2_cli::local::inspection::tests::",
+            "--test-threads=2",
+        )
+
+    zeroshot_bin_tests = build_test_executable(
+        "-p", "zeroshot", "--features", "ui", "--bin", "zeroshot"
+    )
+    for selection in ZEROSHOT_BIN_SELECTIONS:
+        run_compiled(zeroshot_bin_tests, selection)
+
+
+def run_integration_portable() -> None:
+    run(
+        "-p",
+        "zeroshot",
+        "--features",
+        "ui",
+        "--test",
+        "fault_contract",
+        "--test",
+        "native_v2_cli_portable",
+        "--test",
+        "native_v2_cli_help",
+        "--test",
+        "native_v2_hosted_recovery",
+        "--test",
+        "native_v2_trusted_host",
+        "--test",
+        "native_v2_export_workspace",
+        "--test",
+        "native_v2_files",
+        "--",
+        "--test-threads=2",
+    )
+
+
+def run_integration_local() -> None:
+    if os.name == "nt":
+        raise RuntimeError(
+            "The integration-local suite is Unix-only and must not be scheduled on Windows."
+        )
+    run(
+        "-p",
+        "zeroshot",
+        "--features",
+        "ui",
+        "--test",
+        "local_workspaces_chaos",
+        "--test",
+        "native_v2_acp",
+        "--",
         "--test-threads=2",
     )
     run(
@@ -177,3 +222,42 @@ if os.name != "nt":
         "--",
         "--test-threads=2",
     )
+
+
+def print_timing_summary(suite: str, total_seconds: float) -> None:
+    if not TIMINGS:
+        return
+    print(f"\n=== Hosted Runs v5 timing summary ({suite}, total {total_seconds:.1f}s) ===", flush=True)
+    for elapsed, label in sorted(TIMINGS, key=lambda item: item[0], reverse=True)[:15]:
+        print(f"  {elapsed:6.1f}s  {label}", flush=True)
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Run provider-free shared v5 release checks on native OSes."
+    )
+    parser.add_argument(
+        "--suite",
+        choices=SUITES,
+        default="all",
+        help="Subset of v5 checks to execute (default: all).",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = parse_args(argv)
+    started = time.monotonic()
+    try:
+        if args.suite in ("all", "cluster-and-lib"):
+            run_cluster_and_lib()
+        if args.suite in ("all", "integration-portable"):
+            run_integration_portable()
+        if args.suite == "integration-local" or (args.suite == "all" and os.name != "nt"):
+            run_integration_local()
+    finally:
+        print_timing_summary(args.suite, time.monotonic() - started)
+
+
+if __name__ == "__main__":
+    main()
