@@ -80,34 +80,44 @@ pub(crate) fn run_status(id: &str, timeout: u64, host: &dyn Host) -> Option<Valu
     query(host, &["zeroshot", "status", id], timeout).filter(Value::is_object)
 }
 
-fn records(host: &dyn Host, args: &[String], millis: u64, group: bool) -> Vec<Value> {
-    host.stream_lines(args, millis, group)
+pub(crate) const RECENT_LOG_LIMIT: usize = 60;
+
+pub(crate) fn try_logs_after(
+    id: &str,
+    after: Option<&str>,
+    host: &dyn Host,
+) -> Option<(Option<String>, Vec<Value>)> {
+    let mut args = vec!["zeroshot", "logs", id];
+    if let Some(cursor) = after.filter(|cursor| !cursor.is_empty()) {
+        args.extend(["--after", cursor]);
+    }
+    let lines = host.try_stream_tail_lines(&run_strings(&args), 4000, RECENT_LOG_LIMIT)?;
+    let records: Vec<Value> = lines
         .iter()
         .filter_map(|s| serde_json::from_str(s).ok())
         .filter(Value::is_object)
-        .collect()
+        .collect();
+    let cursor = records
+        .iter()
+        .rev()
+        .find_map(|record| record["cursor"].as_str().map(ToOwned::to_owned));
+    Some((cursor, records))
 }
 
-pub(crate) fn logs_with_host(id: &str, cursor: &str, host: &dyn Host) -> Vec<Value> {
-    let after = cursor
-        .rsplit_once(':')
-        .and_then(|(stem, n)| {
-            Some(format!(
-                "{stem}:{}",
-                n.parse::<u64>().ok()?.saturating_sub(60)
-            ))
-        })
-        .unwrap_or_else(|| cursor.to_owned());
-    records(
-        host,
-        &run_strings(&["zeroshot", "logs", id, "--after", &after]),
-        4000,
-        true,
-    )
+pub(crate) fn logs_with_host(id: &str, host: &dyn Host) -> Vec<Value> {
+    try_logs_after(id, None, host)
+        .map(|(_, records)| records)
+        .unwrap_or_default()
 }
 
 pub fn stream_logs(run_id: &str, cursor: &str) -> Vec<Value> {
-    logs_with_host(run_id, cursor, default_host())
+    try_logs_after(
+        run_id,
+        (!cursor.is_empty()).then_some(cursor),
+        default_host(),
+    )
+    .map(|(_, records)| records)
+    .unwrap_or_default()
 }
 
 pub(crate) fn execution_name<'a>(execs: &'a [Value], record: &Value) -> Option<&'a str> {
@@ -115,10 +125,16 @@ pub(crate) fn execution_name<'a>(execs: &'a [Value], record: &Value) -> Option<&
     execs.iter().find(|e| e.get("execution") == Some(id))?["node"].as_str()
 }
 
-fn active_payload(run_id: &str, host: &dyn Host, with_details: bool) -> Option<Value> {
-    let mut report = run_status(run_id, 60, host)?;
+fn active_payload(
+    run_id: &str,
+    host: &dyn Host,
+    with_details: bool,
+    feed: &dyn super::RunFeed,
+) -> Option<Value> {
+    let mut report = feed.status(run_id)?;
     report["runId"] = json!(run_id);
-    let details = with_details.then(|| super::run_details::read(&report, None, host, 32));
+    let details =
+        with_details.then(|| super::run_details::read_with_feed(&report, None, host, 32, feed));
     let execs = items(&report["status"]["activeExecutions"]);
     if execs.is_empty() && !with_details {
         return None;
@@ -133,10 +149,8 @@ fn active_payload(run_id: &str, host: &dyn Host, with_details: bool) -> Option<V
         active.insert(name.into(), json!(iso_ms(e["startedAt"].as_i64())));
     }
     let started = iso_ms(execs.iter().filter_map(|e| e["startedAt"].as_i64()).min());
-    let recent: Vec<_> = report["atCursor"]
-        .as_str()
-        .map(|cursor| logs_with_host(run_id, cursor, host))
-        .unwrap_or_default()
+    let recent: Vec<_> = feed
+        .logs(run_id)
         .iter()
         .filter_map(|r| {
             let step = execution_name(execs, r)?;
@@ -155,9 +169,16 @@ fn active_payload(run_id: &str, host: &dyn Host, with_details: bool) -> Option<V
 }
 
 pub fn activity(run_id: &str, host: Option<&dyn Host>) -> Value {
-    active_payload(run_id, host.unwrap_or(default_host()), false).unwrap_or_else(|| json!({}))
+    active_payload(
+        run_id,
+        host.unwrap_or(default_host()),
+        false,
+        &super::HostRunFeed(host.unwrap_or(default_host())),
+    )
+    .unwrap_or_else(|| json!({}))
 }
 
-pub(crate) fn run_activity(run_id: &str, host: &dyn Host) -> Value {
-    active_payload(run_id, host, true).unwrap_or_else(|| json!({}))
+/// Project activity through the configured provider, without invoking a CLI transport.
+pub(crate) fn activity_with_feed(id: &str, with_details: bool, feed: &dyn super::RunFeed) -> Value {
+    active_payload(id, default_host(), with_details, feed).unwrap_or_else(|| json!({}))
 }

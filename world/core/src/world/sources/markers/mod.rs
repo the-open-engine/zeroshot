@@ -195,7 +195,7 @@ impl Markers {
         self.pushed.insert(m);
         Ok(())
     }
-    pub fn apply(&self, data: &mut Value) {
+    fn combined(&self) -> Batch {
         let mut batch = Batch::default();
         let mut ordered = Vec::new();
         for file in self.files.values() {
@@ -209,7 +209,28 @@ impl Markers {
         for (_, marker) in ordered {
             batch.insert(marker.clone());
         }
+        batch
+    }
+    pub fn apply(&self, data: &mut Value) {
+        let batch = self.combined();
         data["markerDiagnostics"] = json!({"skipped": batch.skipped, "unmatched": batch.unmatched});
         data["markers"] = json!(batch.markers.values().collect::<Vec<_>>());
+    }
+    pub(crate) fn apply_typed(&self, data: &mut crate::world::schema::SnapshotData) {
+        let batch = self.combined();
+        data.marker_diagnostics = Some(crate::world::schema::SnapshotDataMarkerDiagnostics {
+            skipped: batch.skipped as i64,
+            unmatched: batch.unmatched as i64,
+            ..Default::default()
+        });
+        data.markers = Some(batch.markers.into_values().collect());
+    }
+    pub(crate) fn sample_typed(
+        &mut self,
+        directory: &Path,
+        factories: &[crate::world::schema::Factory],
+    ) {
+        let identities: Vec<_> = factories.iter().map(|f| json!({"factory":f.factory, "repoId":f.repo_id, "repoRoot":f.repo_root, "checkoutRoot":f.checkout_root})).collect();
+        self.sample(directory, &identities);
     }
 }

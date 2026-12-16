@@ -4,7 +4,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, resolve, toNamespacedPath } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 // Run discovery and adapter regressions before both full replay and platform smoke paths.
@@ -22,6 +22,9 @@ execFileSync(
     '--lib',
     '--',
     'render::remote::forge::tests',
+    'world::entries::tests',
+    'traces::factory::tests',
+    'traces::operations::tests',
   ],
   { cwd: resolve(import.meta.dirname, '../../..'), stdio: 'inherit' }
 );
@@ -59,8 +62,8 @@ const env = {
   GIT_CONFIG_GLOBAL: join(home, '.gitconfig'),
 };
 
-function checkout(name) {
-  const cwd = join(workspace, name);
+function checkout(name, base = workspace) {
+  const cwd = join(base, name);
   mkdirSync(join(cwd, 'src'), { recursive: true });
   const git = (...args) => execFileSync('git', args, { cwd, env, stdio: 'pipe' });
   git('init', '-q', '-b', 'main');
@@ -80,6 +83,43 @@ function checkout(name) {
     );
   }
   return cwd;
+}
+
+function transcriptHome(name, cwd, file) {
+  cwd = toNamespacedPath(cwd);
+  const home = join(root, name);
+  const transcripts = join(home, '.claude', 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'));
+  mkdirSync(transcripts, { recursive: true });
+  const timestamp = new Date(Date.now() - 3600000).toISOString();
+  const rows = [{ type: 'user', cwd, timestamp, message: { content: 'Inspect repository' } }];
+  if (file) {
+    rows.push({
+      type: 'assistant',
+      cwd,
+      timestamp,
+      message: {
+        content: [
+          {
+            type: 'tool_use',
+            name: 'Edit',
+            input: { file_path: file, old_string: '1', new_string: '2' },
+          },
+        ],
+      },
+    });
+  }
+  writeFileSync(
+    join(transcripts, 'session.jsonl'),
+    rows.map((r) => JSON.stringify(r)).join('\n') + '\n'
+  );
+  return {
+    HOME: home,
+    USERPROFILE: home,
+    XDG_CONFIG_HOME: join(home, '.config'),
+    XDG_CACHE_HOME: join(home, '.cache'),
+    ZEROSHOT_HOME: join(home, '.zeroshot'),
+    PI_CODING_AGENT_SESSION_DIR: '',
+  };
 }
 
 function verifySettlements(factories) {
@@ -123,6 +163,11 @@ async function launch(cwd, args, expected, sessions = 0, extraEnv = {}) {
         const response = await fetch(url + '/status.json', { signal: AbortSignal.timeout(5000) });
         const snapshot = await response.json();
         if (!snapshot.loading && !snapshot.hydrating && !snapshot.startupPreview) {
+          assert.equal(
+            snapshot.runDiscovery.state,
+            'ready',
+            'Local runs must be read with ZEROSHOT_BIN unavailable'
+          );
           assert.deepEqual(snapshot.factories.map((f) => f.factory).sort(), expected);
           const targets = await (await fetch(url + '/api/targets')).json();
           assert.equal(targets.editable, args.includes('--all'));
@@ -143,7 +188,7 @@ async function launch(cwd, args, expected, sessions = 0, extraEnv = {}) {
           assert.equal((await fetch(url + '/api/chat/capabilities')).status, 404);
           assert.match(await (await fetch(url)).text(), /<canvas/);
           console.log('Replay OK', expected, sessions, 'external sessions');
-          return;
+          return snapshot;
         }
       }
       await delay(50);
@@ -203,6 +248,149 @@ function verifyRender(first, second, feedPath) {
 
 async function verify() {
   const first = checkout('alpha');
+  // Exercise both launchers' shared feed resolution through the embedded command
+  // on every platform, including the smoke path.
+  const agentFeed = join(root, 'agents.json');
+  writeFileSync(
+    agentFeed,
+    JSON.stringify({
+      version: 1,
+      harnesses: [
+        {
+          harness: 'custom',
+          label: 'Custom agent',
+          harnessStyle: {
+            name: 'Custom',
+            color: '#123456',
+            cloak: '#234567',
+            glow: '#345678',
+          },
+        },
+        { harness: 'label-only', label: 'Named provider' },
+      ],
+      agents: [
+        {
+          id: 'remote:one',
+          title: 'Remote work',
+          harness: 'custom',
+          attachedTo: 'alpha',
+          cwd: '/no/local/checkout',
+          state: 'working',
+          providerAgent: true,
+        },
+        { id: 'remote:two', title: 'Named work', harness: 'label-only', attachedTo: 'alpha' },
+      ],
+    })
+  );
+  const supplied = await launch(first, ['--agent-feed', agentFeed], ['alpha']);
+  assert.equal(supplied.externalAgents[0].attachedTo, 'alpha');
+  assert.equal(supplied.externalAgents[0].cwd, '/no/local/checkout');
+  assert.equal(supplied.externalAgents[0].providerAgent, true);
+  assert.equal(supplied.externalAgents[0].harnessStyle.color, '#123456');
+  assert.equal(supplied.externalAgents[1].label, 'Named provider');
+  assert.equal(supplied.harnesses.find((h) => h.id === 'label-only').style.color, '#5f7285');
+  const ambient = await launch(first, [], ['alpha'], 0, { ZEROSHOT_WORLD_AGENT_FEED: agentFeed });
+  assert.deepEqual(ambient.externalAgents, supplied.externalAgents);
+  const promotionHome = join(root, 'promotion-home');
+  const emptyWorkspace = join(root, 'empty-workspace');
+  mkdirSync(emptyWorkspace);
+  for (const [parent, days] of [
+    ['a', 2],
+    ['b', 1],
+  ]) {
+    const cwd = checkout(parent + '/app');
+    const transcripts = join(promotionHome, '.claude', 'projects', parent);
+    mkdirSync(transcripts, { recursive: true });
+    writeFileSync(
+      join(transcripts, 'session-' + parent + '.jsonl'),
+      JSON.stringify({
+        type: 'user',
+        cwd,
+        timestamp: new Date(Date.now() - days * 86400000).toISOString(),
+        message: { content: parent },
+      }) + '\n'
+    );
+  }
+  const promoted = await launch(
+    emptyWorkspace,
+    ['--all', '--include-agents'],
+    ['app', 'b/app'],
+    2,
+    {
+      HOME: promotionHome,
+      USERPROFILE: promotionHome,
+      XDG_CONFIG_HOME: join(promotionHome, '.config'),
+      XDG_CACHE_HOME: join(promotionHome, '.cache'),
+      ZEROSHOT_HOME: join(promotionHome, '.zeroshot'),
+    }
+  );
+  assert.notEqual(
+    promoted.externalAgentTimeline[0].attachedTo,
+    promoted.externalAgentTimeline[1].attachedTo
+  );
+  for (const session of promoted.externalAgentTimeline) {
+    const town = promoted.factories.find((t) => t.repoRoot === session.repoRoot);
+    assert.equal(session.attachedTo, town.factory);
+  }
+  const routingWorkspace = join(root, 'routing-fixtures');
+  const ranked = checkout('ranked', routingWorkspace);
+  rmSync(join(ranked, 'src'), { recursive: true });
+  for (const name of [
+    ...Array.from({ length: 12 }, (_, i) => 'a' + String(i).padStart(2, '0')),
+    'z_active',
+  ]) {
+    mkdirSync(join(ranked, name));
+    writeFileSync(
+      join(ranked, name, 'demo.js'),
+      'console.log(1);\n'.repeat(name === 'z_active' ? 200 : 1)
+    );
+  }
+  execFileSync('git', ['add', '-A'], { cwd: ranked, env });
+  execFileSync(
+    'git',
+    [
+      '-c',
+      'user.name=Fixture',
+      '-c',
+      'user.email=fixture@example.invalid',
+      'commit',
+      '--amend',
+      '--no-edit',
+      '-q',
+    ],
+    { cwd: ranked, env }
+  );
+  const rankingEnv = transcriptHome('ranking-home', ranked, join(ranked, 'z_active', 'demo.js'));
+  for (let read = 0; read < 2; read++) {
+    const snapshot = await launch(ranked, ['--include-agents'], ['ranked'], 1, rankingEnv);
+    assert.ok(snapshot.factories[0].folders.some((f) => f.name === 'z_active'));
+    assert.equal(snapshot.externalAgentTimeline[0].attachedTo, snapshot.factories[0].factory);
+    // The existing transcript file-path matcher supports POSIX paths.
+    if (process.platform !== 'win32') {
+      assert.equal(snapshot.externalAgentTimeline[0].folder, 'z_active');
+      assert.ok(snapshot.externalAgentTimeline[0].workTrail.some((span) => span[1] === 'z_active'));
+    }
+  }
+  const bare = join(routingWorkspace, 'archive.git');
+  execFileSync('git', ['clone', '--bare', ranked, bare], { env, stdio: 'pipe' });
+  const bareEnv = transcriptHome('bare-home', bare);
+  let bareTown;
+  for (let read = 0; read < 2; read++) {
+    const snapshot = await launch(
+      emptyWorkspace,
+      ['--all', '--include-agents'],
+      ['archive.git'],
+      1,
+      bareEnv
+    );
+    bareTown = snapshot.factories[0];
+    assert.equal(bareTown.checkoutRoot, null);
+    assert.ok(bareTown.folders.length > 0);
+    assert.equal(snapshot.externalAgentTimeline[0].attachedTo, bareTown.factory);
+  }
+  const selected = await launch(bare, ['--include-agents'], ['archive.git'], 1, bareEnv);
+  assert.deepEqual(bareTown.settlement, selected.factories[0].settlement);
+  assert.deepEqual(bareTown.folders, selected.factories[0].folders);
   if (process.argv[3] === '--smoke') {
     await launch(join(first, 'src'), [], ['alpha']);
     return;

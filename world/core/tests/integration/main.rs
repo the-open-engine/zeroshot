@@ -19,3 +19,5 @@ mod timeline_tests;
 mod village_tests;
 mod world_config_tests;
 mod world_server_tests;
+
+mod agent_feed_tests;

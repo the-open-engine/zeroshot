@@ -4,7 +4,8 @@ use super::{
     expedition_route::{ExpeditionRoute, eligible_expedition},
 };
 use crate::{feeds::FactoryBinding, repo};
-use serde_json::{Value, json};
+use serde_json::Value;
+use super::schema::{self, Factory, Expedition};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Default)]
@@ -15,7 +16,7 @@ pub(super) struct SnapshotMetadata {
 
 impl SnapshotMetadata {
     /// Reuse already loaded settlement catalogs without doing any I/O.
-    pub fn from_entries(configs: &[FactoryBinding], entries: &[Value]) -> Self {
+    pub fn from_entries(configs: &[FactoryBinding], entries: &[Factory]) -> Self {
         let mut metadata = Self {
             configs: configs.to_vec(),
             ..Self::default()
@@ -24,17 +25,16 @@ impl SnapshotMetadata {
         metadata
     }
 
-    pub fn update_entries(&mut self, entries: &[Value]) {
-        self.folders.extend(entries.iter().filter_map(|entry| {
-            Some((
-                entry["repoRoot"].as_str()?.to_owned(),
-                entries::folder_names(entry),
-            ))
-        }));
+    pub fn update_entries(&mut self, entries: &[Factory]) {
+        self.folders.extend(
+            entries
+                .iter()
+                .filter_map(|entry| Some((entry.repo_root.clone()?, entries::folder_names(entry)))),
+        );
     }
 
     /// Called only during background/one-shot assembly, including lanes without active runs.
-    pub fn discover(&mut self, entries: &[Value], runs: &[Value], unlisted: bool) {
+    pub fn discover(&mut self, entries: &[Factory], runs: &[Value], unlisted: bool) {
         let claimed = entries::claimed_run_ids(entries);
         let mut roots: BTreeSet<_> = self
             .configs
@@ -57,7 +57,14 @@ impl SnapshotMetadata {
                     scope.spawn(move || {
                         let state = repo::repo_settlement(&root)
                             .unwrap_or_else(|| repo::settlement::local_settlement(&root));
-                        (root, entries::folder_names(&state))
+                        (
+                            root,
+                            schema::field::<Vec<schema::Folder>>(&state["folders"])
+                                .unwrap_or_default()
+                                .into_iter()
+                                .map(|f| f.name)
+                                .collect(),
+                        )
                     })
                 })
                 .collect();
@@ -70,35 +77,40 @@ impl SnapshotMetadata {
     }
 
     /// The same action window, repository catalog and folder tagging in both snapshot modes.
-    pub fn project_expedition(&self, expedition: &mut Value, activity: &Value) {
-        let root = expedition["repoRoot"].as_str();
+    pub fn project_expedition(&self, expedition: &mut Expedition, activity: &Value) {
+        let root = expedition.repo_root.as_deref();
         let names = root
-            .and_then(|root| self.folders.get(root))
+            .and_then(|r| self.folders.get(r))
             .or_else(|| {
-                expedition["canonicalRepoRoot"]
-                    .as_str()
+                expedition
+                    .canonical_repo_root
+                    .as_ref()
                     .and_then(|r| self.folders.get(r))
             })
             .map(Vec::as_slice)
-            .unwrap_or(&[]);
+            .unwrap_or_default();
         let recent = entries::rows(&activity["recent"]);
         let (recent, folder) = entries::tag_actions(
-            recent[recent.len().saturating_sub(6)..].to_vec(),
+            recent[recent.len().saturating_sub(6)..]
+                .iter()
+                .filter_map(schema::field)
+                .collect(),
             root,
             names,
         );
-        expedition["recent"] = json!(recent);
-        expedition["folder"] = json!(folder);
-        expedition["executions"] = activity["executions"].clone();
-        expedition["step"] = activity["step"].clone();
-        expedition["stepStarted"] = activity["stepStarted"].clone();
-        expedition["runDetails"] = activity["runDetails"].clone();
+        expedition.recent = Some(recent);
+        expedition.folder = folder;
+        expedition.executions = Some(schema::field(&activity["executions"]));
+        expedition.step = schema::field(&activity["step"]);
+        expedition.step_started = schema::field(&activity["stepStarted"]);
+        expedition.run_details = Some(schema::field(&activity["runDetails"]));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn expedition_projection_uses_its_repository_and_a_shared_action_window() {
@@ -111,23 +123,35 @@ mod tests {
             .insert("/secondary".into(), vec!["backend".into()]);
         let actions: Vec<_> = (0..8)
             .map(|i| {
-                json!({"at":i, "kind":"Edit",
+                json!({"at":format!("2026-12-16T00:00:0{i}Z"), "kind":"Edit",
             "text":format!("/secondary/backend/file{i}")})
             })
             .collect();
         let activity = json!({"step":"review", "stepStarted":"start", "recent":actions});
-        let mut expedition = json!({"attachedTo":"primary-factory", "repoRoot":"/secondary"});
+        let mut expedition: Expedition = serde_json::from_value(
+            json!({"attachedTo":"primary-factory", "repoRoot":"/secondary"}),
+        )
+        .unwrap();
         metadata.project_expedition(&mut expedition, &activity);
-        assert_eq!(expedition["folder"], "backend");
-        assert_eq!(expedition["recent"].as_array().unwrap().len(), 6);
-        assert_eq!(expedition["recent"][0]["at"], 2);
-        assert_eq!(expedition["recent"][5]["folder"], "backend");
-        assert_eq!(expedition["step"], "review");
-        assert_eq!(expedition["stepStarted"], "start");
-        expedition["repoRoot"] = json!("/unknown");
+        assert_eq!(schema::value(&expedition)["folder"], "backend");
+        assert_eq!(
+            schema::value(&expedition)["recent"]
+                .as_array()
+                .unwrap()
+                .len(),
+            6
+        );
+        assert_eq!(
+            schema::value(&expedition)["recent"][0]["at"],
+            "2026-12-16T00:00:02Z"
+        );
+        assert_eq!(schema::value(&expedition)["recent"][5]["folder"], "backend");
+        assert_eq!(schema::value(&expedition)["step"], "review");
+        assert_eq!(schema::value(&expedition)["stepStarted"], "start");
+        expedition.repo_root = Some("/unknown".into());
         metadata.project_expedition(&mut expedition, &activity);
         assert!(
-            expedition["folder"].is_null(),
+            expedition.folder.is_none(),
             "never substitute the attachment's catalog"
         );
     }

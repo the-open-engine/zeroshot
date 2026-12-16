@@ -2,6 +2,8 @@
 
 mod native_v2_target;
 #[cfg(feature = "world")]
+mod world_runs;
+#[cfg(feature = "world")]
 mod world_target;
 
 use std::future::Future;
@@ -96,6 +98,7 @@ fn dispatch(
             no_open,
             port,
             factory_feeds,
+            agent_feeds,
             target,
         } => Box::pin(serve_world(WorldCommandOptions {
             path,
@@ -104,6 +107,7 @@ fn dispatch(
             no_open,
             port,
             factory_feeds,
+            agent_feeds,
             target,
         })),
         NativeV2CliCommand::Ui { listen, target } => Box::pin(serve_ui(listen, target)),
@@ -312,6 +316,7 @@ struct WorldCommandOptions {
     no_open: bool,
     port: Option<u16>,
     factory_feeds: Vec<String>,
+    agent_feeds: Vec<String>,
     target: Option<String>,
 }
 
@@ -334,13 +339,20 @@ async fn serve_world(options: WorldCommandOptions) -> Result<(), ProcessError> {
             );
             feeds.push(Arc::new(hosted_feed));
         }
-        zeroshot_world_cli::replay_with_feeds(
+        let agents = zeroshot_world_cli::agent_feeds_from_cli(&options.agent_feeds)
+            .map_err(|e| NativeV2CliError::Local(e.to_string()))?;
+        let run_feed = Arc::new(world_runs::LocalRunFeed::production()?);
+        zeroshot_world_cli::replay_with_sources(
             options.path,
             options.all,
             options.include_agents,
             options.no_open,
             options.port,
-            feeds,
+            zeroshot_world_cli::ReplaySources {
+                factories: feeds,
+                agents,
+                runs: run_feed,
+            },
         )
         .await
         .map_err(|error| NativeV2CliError::Local(error.to_string()))?;

@@ -36,10 +36,14 @@ impl WorldStore {
                 include_agents: self.include_agents,
                 focus: self.focus,
                 runs: None,
-                target: crate::feeds::RunTarget::default(),
+                run_feed: self.run_feed.clone(),
+                agent_feeds: self.agent_feeds.clone(),
                 factory_feeds: self.factory_feeds.clone(),
             };
-            let local = |data, _: &crate::world::metadata::SnapshotMetadata| self.replace(data);
+            let local = |data: crate::world::schema::SnapshotData,
+                         _: &crate::world::metadata::SnapshotMetadata| {
+                self.replace_typed(data)
+            };
             let (data, _) = snapshot::assemble(&paths, options, first.then_some(&local));
             self.publish_history(data);
             let published = Arc::clone(&self.cache.read().data);
@@ -62,12 +66,11 @@ impl WorldStore {
         Ok(())
     }
 
-    pub(super) fn publish_history(&self, data: Value) {
+    pub(super) fn publish_history(&self, data: SnapshotData) {
         let _revision = self.publication.lock();
-        self.markers.lock().sample(
-            &self.config_dir.join("markers"),
-            entries::rows(&data["factories"]),
-        );
-        self.publish(data);
+        self.markers
+            .lock()
+            .sample_typed(&self.config_dir.join("markers"), &data.factories);
+        self.publish_typed(data);
     }
 }

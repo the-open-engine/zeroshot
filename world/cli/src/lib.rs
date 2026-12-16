@@ -11,7 +11,8 @@ use std::{
 pub use zeroshot_world_core;
 use zeroshot_world_core::{
     error::{Result, WorldError},
-    feeds::FactoryFeedSet,
+    feeds::{FactoryFeedSet, RunFeed, CliRunFeed},
+    agents::AgentFeedSet,
     host, repo, server,
     world::{self, WorldConfig, WorldStore},
 };
@@ -43,6 +44,25 @@ pub fn factory_feeds_from_cli(raw: &[String]) -> Result<FactoryFeedSet> {
         .map(|s| FactoryFeedSource::parse(s))
         .collect::<Result<Vec<_>>>()
         .map(FactoryFeedSet::from_sources)
+}
+
+/// Flags override the environment source; library callers pass a resolved set.
+pub fn agent_feeds_from_cli(raw: &[String]) -> Result<AgentFeedSet> {
+    use zeroshot_world_core::agents::{AGENT_FEED_ENV, AgentFeedSource};
+    let sources = if raw.is_empty() {
+        std::env::var(AGENT_FEED_ENV)
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .into_iter()
+            .collect()
+    } else {
+        raw.to_vec()
+    };
+    sources
+        .iter()
+        .map(|s| AgentFeedSource::parse(s))
+        .collect::<Result<Vec<_>>>()
+        .map(AgentFeedSet::from_sources)
 }
 
 pub enum Output {
@@ -117,7 +137,41 @@ pub async fn replay_with_feeds(
     port: Option<u16>,
     feeds: FactoryFeedSet,
 ) -> Result<()> {
-    let has_feeds = !feeds.is_empty();
+    replay_with_sources(
+        path,
+        all,
+        include_agents,
+        no_open,
+        port,
+        ReplaySources {
+            factories: feeds,
+            agents: agent_feeds_from_cli(&[])?,
+            runs: Arc::new(CliRunFeed::default()),
+        },
+    )
+    .await
+}
+
+pub struct ReplaySources {
+    pub factories: FactoryFeedSet,
+    pub agents: AgentFeedSet,
+    pub runs: Arc<dyn RunFeed>,
+}
+
+pub async fn replay_with_sources(
+    path: Option<PathBuf>,
+    all: bool,
+    include_agents: bool,
+    no_open: bool,
+    port: Option<u16>,
+    sources: ReplaySources,
+) -> Result<()> {
+    let ReplaySources {
+        factories: feeds,
+        agents,
+        runs: run_feed,
+    } = sources;
+    let has_feeds = !feeds.is_empty() || !agents.is_empty();
     let sources: Paths = if all {
         Arc::new(discover_paths)
     } else if let Some(path) = path {
@@ -145,7 +199,9 @@ pub async fn replay_with_feeds(
             .unlisted(all)
             .include_agents(include_agents)
             .focus((!all && !has_feeds).then_some(0))
-            .factory_feeds(feeds),
+            .factory_feeds(feeds)
+            .agent_feeds(agents)
+            .run_feed(run_feed),
     );
     let started = server::start_loopback(Arc::clone(&store), port).await;
     serve(

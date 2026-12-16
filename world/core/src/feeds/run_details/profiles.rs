@@ -2,7 +2,6 @@
 //! their prompts, bindings, runtime configuration, or checkout-relative paths.
 use super::{children, graph_nodes};
 use crate::{
-    repo::checkouts::working_root,
     world::schema::{self, GraphEdge, GraphProfile},
 };
 use serde_json::Value;
@@ -131,35 +130,35 @@ fn read(path: &Path, remaining: &mut u64) -> Option<Value> {
 }
 
 /// Called once per town from the slow metadata worker, after the local map.
-pub(crate) fn discover(entry: &mut Value) {
-    let Some(paths) = working_root(entry).and_then(|root| candidates(Path::new(root))) else {
+pub(crate) fn discover_typed(entry: &mut schema::Factory) {
+    // Authored profiles need a checkout; bare repositories can still provide Git history.
+    let root = entry
+        .checkout_root
+        .as_ref()
+        .map(|root| root.as_deref())
+        .unwrap_or(entry.repo_root.as_deref());
+    let Some(paths) = root.and_then(|root| candidates(Path::new(root))) else {
         return;
     };
     let mut remaining = REPO_LIMIT;
-    let profiles: Vec<_> = paths
+    let profiles = paths
         .iter()
         .filter_map(|dir| {
             let name = dir.file_name()?.to_str()?;
-            let graph = read(&dir.join("graph.json"), &mut remaining)?;
-            profile(name, &graph)
+            profile(name, &read(&dir.join("graph.json"), &mut remaining)?)
         })
         .take(MAX_PROFILES)
-        .collect();
+        .collect::<Vec<_>>();
     if !profiles.is_empty() {
-        let discovered = schema::value(profiles);
-        if let (Some(existing), Some(added)) =
-            (entry["graphProfiles"].as_array_mut(), discovered.as_array())
-        {
-            for item in added {
-                let duplicate = existing
+        let existing = entry.graph_profiles.get_or_insert_with(Vec::new);
+        for item in profiles {
+            if existing.len() < MAX_PROFILES
+                && !existing
                     .iter()
-                    .any(|cur| cur["name"] == item["name"] && cur["graphId"] == item["graphId"]);
-                if !duplicate && existing.len() < MAX_PROFILES {
-                    existing.push(item.clone());
-                }
+                    .any(|cur| cur.name == item.name && cur.graph_id == item.graph_id)
+            {
+                existing.push(item);
             }
-        } else {
-            entry["graphProfiles"] = discovered;
         }
     }
 }
@@ -341,3 +340,11 @@ fn flow<'a>(node: &'a Value, edges: &mut Edges<'a>) -> Option<Flow<'a>> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+fn discover(entry: &mut Value) {
+    if let Some(mut typed) = schema::field(entry) {
+        discover_typed(&mut typed);
+        *entry = schema::value(typed);
+    }
+}

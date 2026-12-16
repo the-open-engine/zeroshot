@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-use super::{entries, last_map::LastMap, snapshot, sources::markers::Markers};
+use super::{entries, last_map::LastMap, schema::SnapshotData, snapshot, sources::markers::Markers};
 use crate::repo;
 use village_target::VillageTarget;
 
@@ -19,6 +19,13 @@ struct Cached {
 }
 
 impl Cached {
+    fn from_typed(data: SnapshotData) -> serde_json::Result<Self> {
+        let (data, bytes) = data.publish_typed()?;
+        Ok(Self {
+            data: Arc::new(data.to_value()),
+            body: Bytes::from(bytes),
+        })
+    }
     /// Collector state stays unchanged for overlay equality and history retention; only the
     /// response bytes cross the contract, so a non-conforming snapshot yields no cache at all.
     fn new(data: Value) -> serde_json::Result<Self> {
@@ -43,6 +50,8 @@ pub struct WorldStore {
     focus: Option<usize>,
     config_dir: PathBuf,
     factory_feeds: crate::feeds::FactoryFeedSet,
+    agent_feeds: crate::agents::AgentFeedSet,
+    run_feed: Arc<dyn crate::feeds::RunFeed>,
     cache: RwLock<Cached>,
     /// The last contract error logged, so a broken record is reported once, not every refresh.
     rejected: Mutex<String>,
@@ -64,9 +73,16 @@ impl WorldStore {
             focus,
             config_dir,
             factory_feeds,
+            agent_feeds,
+            run_feed,
         } = config;
         let mut initial = snapshot::empty_snapshot(focus, &config_dir);
-        initial["loading"] = json!(true);
+        initial.loading = Some(true);
+        let initial = Cached::from_typed(initial).unwrap_or_else(|_| Cached {
+            data: Arc::new(json!({"schemaVersion":1,"loading":true})),
+            body: Bytes::from_static(br#"{"schemaVersion":1,"loading":true}"#),
+        });
+        let updates = tokio::sync::watch::channel(initial.body.clone()).0;
         Arc::new(Self {
             paths,
             unlisted,
@@ -74,14 +90,13 @@ impl WorldStore {
             focus,
             config_dir,
             factory_feeds,
-            cache: RwLock::new(Cached::new(initial.clone()).unwrap_or_else(|_| Cached {
-                data: Arc::new(initial.clone()),
-                body: Bytes::from_static(br#"{"schemaVersion":1,"loading":true}"#),
-            })),
+            agent_feeds,
+            run_feed,
+            cache: RwLock::new(initial),
             rejected: Mutex::default(),
             publication: Mutex::new(()),
             markers: Mutex::default(),
-            updates: tokio::sync::watch::channel(Bytes::from(initial.to_string())).0,
+            updates,
             signal: Mutex::new(StoreSignal::default()),
             wake: Condvar::new(),
             workers: Mutex::new(Vec::new()),
@@ -102,8 +117,9 @@ impl WorldStore {
     fn map_key(&self, paths: &[String]) -> String {
         // When several checkouts share an identity the first one selects the replay HEAD.
         let feeds = self.factory_feeds.cache_keys();
+        let agents = self.agent_feeds.cache_keys();
         format!(
-            "checkout:{paths:?}|{}|{:?}|agents={}|feeds={feeds:?}",
+            "checkout:{paths:?}|{}|{:?}|agents={}|feeds={feeds:?}|agent-feeds={agents:?}",
             self.unlisted, self.focus, self.include_agents
         )
     }
@@ -195,16 +211,35 @@ impl WorldStore {
         }
     }
 
+    #[cfg(test)]
     fn replace(&self, data: Value) {
         let _guard = self.publication.lock();
         self.publish(data);
+    }
+
+    fn replace_typed(&self, data: SnapshotData) {
+        let _guard = self.publication.lock();
+        self.publish_typed(data);
+    }
+
+    fn publish_typed(&self, mut data: SnapshotData) {
+        if self.unlisted {
+            let hidden = self.hidden_targets();
+            data.hidden_targets = (!hidden.is_empty()).then_some(hidden);
+        }
+        self.markers.lock().apply_typed(&mut data);
+        self.cache_result(Cached::from_typed(data));
     }
 
     fn publish(&self, mut data: Value) {
         self.stamp_hidden(&mut data);
         self.markers.lock().apply(&mut data);
         // Like LastMap, a snapshot that breaks the contract is never published: keep the last map.
-        let cached = match Cached::new(data) {
+        self.cache_result(Cached::new(data));
+    }
+
+    fn cache_result(&self, cached: serde_json::Result<Cached>) {
+        let cached = match cached {
             Ok(cached) => cached,
             Err(err) => return self.reject(err.to_string()),
         };

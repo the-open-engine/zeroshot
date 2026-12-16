@@ -26,12 +26,12 @@ async fn markers_sample_files_and_accept_posts_without_request_discovery() {
     std::fs::create_dir(&folder).unwrap();
     let path = folder.join("a.jsonl");
     std::fs::write(&path, format!("{marker}\n")).unwrap();
-    store.publish_history(data.clone());
+    store.publish_history(SnapshotData::from_value(data.clone()).unwrap());
     assert_eq!(store.snapshot_data()["markers"][0]["id"], "a");
     std::fs::remove_file(path).unwrap();
     // A status read uses the last sample, even after the producer file disappears.
     assert_eq!(store.snapshot_data()["markers"][0]["id"], "a");
-    store.publish_history(data.clone());
+    store.publish_history(SnapshotData::from_value(data.clone()).unwrap());
     assert_eq!(store.snapshot_data()["markers"], json!([]));
     let (_stop, rx) = tokio::sync::watch::channel(false);
     let app = crate::server::router(store.clone(), rx);

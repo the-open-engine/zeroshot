@@ -6,7 +6,7 @@ use crate::world::WorldConfig;
 #[test]
 fn a_snapshot_breaking_the_contract_keeps_the_last_good_map() {
     let store = WorldStore::new(WorldConfig::new(tempfile::tempdir().unwrap().path()));
-    let mut data = snapshot::empty_snapshot(None, store.config_dir());
+    let mut data = snapshot::empty_snapshot(None, store.config_dir()).to_value();
     store.replace(data.clone());
     let good = store.get();
     data["expeditions"] = json!("not a list");

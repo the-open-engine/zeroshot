@@ -38,12 +38,24 @@ fn local_targets_for_home(cwd: &Path, home: &Path) -> Vec<String> {
 }
 
 /// Promote only the activity-selected timeline, sharing recency with trace history.
-pub(super) fn run_repos(timeline: &mut [serde_json::Value], entries: &mut Vec<serde_json::Value>) {
+pub(super) fn run_repos(
+    timeline: &mut [super::schema::Expedition],
+    entries: &mut Vec<super::schema::Factory>,
+) {
     for run in timeline {
-        if run["attachedTo"].is_null()
-            && let Some(root) = super::entries::discoverable_root(run)
+        if run.attached_to.is_none()
+            && let Some(root) = run
+                .canonical_repo_root
+                .as_deref()
+                .or(run.repo_root.as_deref())
+                .filter(|r| !crate::agents::is_internal_data_path(r))
         {
-            run["attachedTo"] = serde_json::json!(super::entries::ensure_repo_entry(entries, root));
+            let root = run
+                .checkout_root
+                .as_ref()
+                .and_then(|r| r.as_deref())
+                .unwrap_or(root);
+            run.attached_to = Some(super::entries::ensure_repo_entry(entries, root));
         }
     }
 }

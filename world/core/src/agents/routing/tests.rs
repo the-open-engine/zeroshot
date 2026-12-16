@@ -153,7 +153,13 @@ fn agy_history_extracts_paths_from_tool_call_args_and_arguments() {
         ),
     )
     .unwrap();
-    let session = crate::agents::sessions::agy(&log).unwrap();
+    let session = crate::agents::sessions::agy(
+        &log,
+        crate::agents::harnesses::registry(&tmp.path().join("config"))
+            .get("antigravity")
+            .unwrap(),
+    )
+    .unwrap();
     assert_eq!(
         session["_paths"],
         json!([

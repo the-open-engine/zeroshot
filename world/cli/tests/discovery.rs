@@ -80,7 +80,9 @@ impl Fixture {
         root
     }
     fn snapshot(&self, paths: &[&str]) -> Value {
-        let mut cmd = vec![env!("CARGO_BIN_EXE_zeroshot-world").into(), "--json".into()];
+        let binary = std::env::var("ZEROSHOT_WORLD_TEST_BINARY")
+            .unwrap_or_else(|_| env!("CARGO_BIN_EXE_zeroshot-world").into());
+        let mut cmd = vec![binary, "--json".into()];
         cmd.extend(paths.iter().map(|p| p.to_string()));
         let result = host::run_subprocess_env(&cmd, Some(&self.cwd), Some(&self.env), 30, None);
         assert!(result.ok(), "{}", result.text());
@@ -212,6 +214,164 @@ fn record_installed_tool_use(f: &Fixture, project: &Path) -> PathBuf {
         }),
     );
     brew
+}
+
+#[test]
+fn local_transcripts_route_against_hydrated_folders_on_cold_and_cached_reads() {
+    let f = Fixture::new();
+    let root = ranked_repo(&f.root);
+    let project = zeroshot_world_core::agents::project_dir(root.to_str().unwrap());
+    let path = f
+        .home
+        .join(format!(".claude/projects/{project}/session.jsonl"));
+    let at = host::fmt_iso_secs(time::OffsetDateTime::now_utc() - time::Duration::hours(1));
+    write(
+        &path,
+        json!({"type":"user","cwd":root,"timestamp":at,"message":{"content":"Update active folder"}}),
+    );
+    writeln!(
+        fs::OpenOptions::new().append(true).open(&path).unwrap(),
+        "{}",
+        json!({"type":"assistant","cwd":root,"timestamp":at,"message":{"content":[{
+            "type":"tool_use","name":"Edit","input":{"file_path":root.join("z_active/demo.js"),"old_string":"1","new_string":"2"}
+        }]}})
+    )
+    .unwrap();
+    for _ in 0..2 {
+        let data = f.snapshot(&[root.to_str().unwrap()]);
+        assert!(
+            data["factories"][0]["folders"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f["name"] == "z_active")
+        );
+        assert_eq!(data["externalAgentTimeline"].as_array().unwrap().len(), 1);
+        let session = &data["externalAgentTimeline"][0];
+        assert_eq!(session["folder"], "z_active");
+        assert!(
+            session["workTrail"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s[1] == "z_active")
+        );
+    }
+}
+
+fn ranked_repo(base: &Path) -> PathBuf {
+    let root = repo(base, "ranked");
+    for name in (0..12)
+        .map(|i| format!("a{i:02}"))
+        .chain(["z_active".into()])
+    {
+        fs::create_dir(root.join(&name)).unwrap();
+        fs::write(
+            root.join(&name).join("demo.js"),
+            "console.log(1);\n".repeat(if name == "z_active" { 200 } else { 1 }),
+        )
+        .unwrap();
+    }
+    for args in [
+        vec!["git", "add", "."],
+        vec![
+            "git",
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "-qm",
+            "Initial",
+        ],
+    ] {
+        assert!(
+            host::default_host()
+                .run(&host::run_strings(&args), Some(&root), 10, None)
+                .ok()
+        );
+    }
+    root
+}
+
+#[test]
+fn promoted_bare_repository_keeps_its_history_without_a_checkout() {
+    let mut f = Fixture::new();
+    let source = ranked_repo(&f.root);
+    let bare = f.root.join("archive.git");
+    assert!(
+        host::default_host()
+            .run(
+                &host::run_strings(&[
+                    "git",
+                    "clone",
+                    "--bare",
+                    source.to_str().unwrap(),
+                    bare.to_str().unwrap()
+                ]),
+                None,
+                10,
+                None
+            )
+            .ok()
+    );
+    f.cwd = f.root.join("empty-workspace");
+    fs::create_dir(&f.cwd).unwrap();
+    let at = host::fmt_iso_secs(time::OffsetDateTime::now_utc() - time::Duration::hours(1));
+    write(
+        &f.home.join(".claude/projects/bare/session.jsonl"),
+        json!({"type":"user","cwd":bare,"timestamp":at,"message":{"content":"Inspect history"}}),
+    );
+    let mut promoted = Value::Null;
+    for _ in 0..2 {
+        let data = f.snapshot(&[]);
+        assert_eq!(data["factories"].as_array().unwrap().len(), 1);
+        promoted = data["factories"][0].clone();
+        assert_eq!(promoted["repoRoot"], json!(bare));
+        assert!(promoted["checkoutRoot"].is_null());
+        assert_eq!(promoted["settlement"]["totalCommits"], 1);
+        assert!(!promoted["folders"].as_array().unwrap().is_empty());
+    }
+    let explicit = f.snapshot(&[bare.to_str().unwrap()]);
+    assert_eq!(
+        promoted["settlement"],
+        explicit["factories"][0]["settlement"]
+    );
+    assert_eq!(promoted["folders"], explicit["factories"][0]["folders"]);
+}
+
+#[test]
+fn local_transcript_promotion_keeps_same_basename_repositories_distinct() {
+    let mut f = Fixture::new();
+    f.cwd = f.root.join("empty-workspace");
+    fs::create_dir_all(&f.cwd).unwrap();
+    let roots = [repo(&f.root, "a/app"), repo(&f.root, "b/app")];
+    for (project, root, age) in [("a", &roots[0], 2), ("b", &roots[1], 1)] {
+        let at = host::fmt_iso_secs(time::OffsetDateTime::now_utc() - time::Duration::days(age));
+        write(
+            &f.home.join(format!(
+                ".claude/projects/{project}/session-{project}.jsonl"
+            )),
+            json!({"type":"user","cwd":root,"timestamp":at,"message":{"content":project}}),
+        );
+    }
+    // Reading again also exercises the persisted transcript cache.
+    for _ in 0..2 {
+        let data = f.snapshot(&[]);
+        let towns = data["factories"].as_array().unwrap();
+        let sessions = data["externalAgentTimeline"].as_array().unwrap();
+        assert_eq!(towns.len(), 2, "{data}");
+        assert_eq!(sessions.len(), 2, "{data}");
+        for root in &roots {
+            let town = towns.iter().find(|t| t["repoRoot"] == json!(root)).unwrap();
+            let session = sessions
+                .iter()
+                .find(|s| s["repoRoot"] == json!(root))
+                .unwrap();
+            assert_eq!(session["attachedTo"], town["factory"]);
+        }
+        assert_ne!(sessions[0]["attachedTo"], sessions[1]["attachedTo"]);
+    }
 }
 
 #[test]
@@ -404,3 +564,40 @@ mod schema;
 
 #[path = "discovery/startup_contract.rs"]
 mod startup_contract;
+
+#[test]
+fn agent_feed_flags_override_environment_and_public_export_ignores_it() {
+    let mut fixture = Fixture::new();
+    for id in ["ambient", "explicit", "second"] {
+        fs::write(
+            fixture.root.join(format!("{id}.json")),
+            json!({"version":1,"agents":[{"id":id,"title":id,"attachedTo":"current"}]}).to_string(),
+        )
+        .unwrap();
+    }
+    fixture.env.insert(
+        "ZEROSHOT_WORLD_AGENT_FEED".into(),
+        fixture.root.join("ambient.json").to_str().unwrap().into(),
+    );
+    let ambient = fixture.snapshot(&[]);
+    assert_eq!(ambient["externalAgents"][0]["id"], "ambient");
+    let explicit = fixture.snapshot(&[
+        "--agent-feed",
+        "../explicit.json",
+        "--agent-feed",
+        "../second.json",
+    ]);
+    let ids: Vec<_> = explicit["externalAgents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["explicit", "second"]);
+    let public = fixture.snapshot(&["--public"]);
+    assert!(
+        public["externalAgents"]
+            .as_array()
+            .is_none_or(Vec::is_empty)
+    );
+}

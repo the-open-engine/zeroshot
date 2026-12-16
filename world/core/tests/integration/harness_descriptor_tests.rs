@@ -26,13 +26,19 @@ fn field_overrides_preserve_siblings_and_invalid_files_do_not_erase_tools() {
     )
     .unwrap();
     let registry = Registry::load(dir.path());
-    assert_eq!(registry.errors.len(), 2);
+    assert_eq!(registry.errors.len(), 3);
     let tool = registry.get("opencode").unwrap();
     assert_eq!(tool.style.color, "#112233");
     assert_eq!(tool.style.cloak, "#1c6075");
     assert_eq!(tool.format, Format::Parts);
     assert!(!registry.get("pi").unwrap().transcript.root.contains("://"));
-    assert_eq!(registry.get("claude").unwrap().label, "archive");
+    assert_eq!(registry.get("claude").unwrap().label, "claude");
+    assert!(
+        registry
+            .errors
+            .iter()
+            .any(|e| e.contains("40-legacy.toml") && e.contains("unknown field"))
+    );
     let catalog = registry.public();
     assert!(
         catalog

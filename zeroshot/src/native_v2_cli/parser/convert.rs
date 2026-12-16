@@ -101,7 +101,7 @@ impl super::InterfaceCommand {
             Self::World {
                 action: Some(super::WorldAction::Render(args)),
                 ..
-            } => Ok(NativeV2CliCommand::WorldRender(args)),
+            } => Ok(NativeV2CliCommand::WorldRender(*args)),
             Self::World {
                 action: None,
                 path,
@@ -110,6 +110,7 @@ impl super::InterfaceCommand {
                 no_open,
                 port,
                 factory_feeds,
+                agent_feeds,
                 target,
             } => {
                 let target = validated_target(target)?;
@@ -129,6 +130,7 @@ impl super::InterfaceCommand {
                     no_open,
                     port,
                     factory_feeds,
+                    agent_feeds,
                     target,
                 })
             }

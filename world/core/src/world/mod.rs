@@ -1,8 +1,10 @@
 //! World snapshot assembly and configuration shared by the browser and desktop launchers.
+mod agent_feeds;
 pub mod collisions;
 mod config;
 mod discovery;
-mod entries;
+mod domain;
+pub(crate) mod entries;
 mod expedition_route;
 pub mod health;
 mod last_map;
@@ -40,11 +42,13 @@ pub fn snapshot_typed(
     config: &WorldConfig,
     all_runs: Option<Vec<Value>>,
 ) -> serde_json::Result<(WorldSnapshot, Vec<u8>)> {
-    WorldSnapshot::publish(snapshot_once(config, all_runs))
+    snapshot::collect_once(config, all_runs).publish_typed()
 }
 
 pub fn snapshot_public_typed(config: &WorldConfig) -> serde_json::Result<(WorldSnapshot, Vec<u8>)> {
-    WorldSnapshot::publish_public(snapshot_public_once(config))
+    snapshot::collect_public(config)
+        .into_public()
+        .publish_typed()
 }
 
 pub fn registry(path: &Path) -> Vec<String> {

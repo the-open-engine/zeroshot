@@ -1,9 +1,12 @@
-use super::records::{array, cut, first, string, truth};
-use crate::world::schema::{self, Run};
+use super::records::{cut, first, string};
+use crate::world::schema::{self, Run, Factory as FactoryRecord, Lane, WorkItem};
 use crate::{feeds::FactoryBinding, traces::timestamps::parse_ms};
 use regex::Regex;
 use serde_json::{Map, Value, json};
 use std::sync::LazyLock;
+
+#[cfg(test)]
+mod tests;
 
 #[allow(clippy::expect_used)] // Literal pattern: compiling it cannot fail at runtime.
 static LANE: LazyLock<Regex> =
@@ -27,15 +30,17 @@ pub(super) fn state(trace: &Value) -> Value {
     }
 }
 
-fn ledger_match<'a>(run: &Value, tr: &Value, ledger: &'a [Value]) -> Option<&'a Value> {
+fn ledger_match<'a>(run: &Value, tr: &Value, ledger: &'a [WorkItem]) -> Option<&'a WorkItem> {
     let title = run_title(run);
     let cap = ISSUE.captures(&title);
     let issue = cap.as_ref().map(|m| &m[1]);
     let direct = ledger.iter().find(|r| {
-        r["runId"] == run["runId"]
+        r.extra.get("runId").unwrap_or(&Value::Null) == &run["runId"]
             || issue.is_some_and(|n| {
-                r["issueNumber"].as_str() == Some(n)
-                    || r["issueNumber"]
+                r.extra.get("issueNumber").unwrap_or(&Value::Null).as_str() == Some(n)
+                    || r.extra
+                        .get("issueNumber")
+                        .unwrap_or(&Value::Null)
                         .as_number()
                         .is_some_and(|v| v.to_string() == n)
             })
@@ -48,24 +53,29 @@ fn ledger_match<'a>(run: &Value, tr: &Value, ledger: &'a [Value]) -> Option<&'a 
         .filter(|n| *n != 0)?
         .saturating_add(600_000);
     let start = tr["startedMs"].as_i64()?;
-    ledger
-        .iter()
-        .rev()
-        .find(|r| parse_ms(&r["at"]).is_some_and(|t| (start..=end).contains(&t)))
+    ledger.iter().rev().find(|r| {
+        r.at.as_deref()
+            .and_then(|s| parse_ms(&json!(s)))
+            .is_some_and(|t| (start..=end).contains(&t))
+    })
 }
 
 struct Factory<'a> {
     cfg: &'a FactoryBinding,
-    entry: &'a Value,
+    entry: &'a FactoryRecord,
     folders: Vec<&'a str>,
 }
 
 impl Factory<'_> {
     fn lane(&self, run: &Value) -> Option<&str> {
-        if let Some(name) = array(&self.entry["lanes"])
+        if let Some(name) = self
+            .entry
+            .lanes
+            .as_deref()
+            .unwrap_or_default()
             .iter()
-            .find(|l| l["run"] == run["runId"])
-            .and_then(|l| l["lane"].as_str())
+            .find(|l| l.run.as_ref().and_then(|r| r.as_deref()) == run["runId"].as_str())
+            .map(|l| l.lane.as_str())
             .filter(|name| !name.is_empty())
         {
             return Some(name);
@@ -91,67 +101,101 @@ impl Factory<'_> {
             .collect()
     }
 
-    fn meta(&self, run: &Value, tr: &Value, live: Option<&Value>) -> (Value, Value, Value) {
+    fn meta(
+        &self,
+        run: &Value,
+        tr: &Value,
+        live: Option<&Lane>,
+    ) -> (String, Option<String>, Option<Vec<String>>) {
         let title = run_title(run);
-        let fallback = json!(title);
         if let Some(l) = live {
-            let j = &l["job"];
+            let j = l.job.as_ref().and_then(|j| j.as_ref());
             return (
-                first(&[&j["title"], &fallback]).clone(),
-                first(&[&j["category"], &j["kind"]]).clone(),
-                json!(array(&l["diff"]["folders"])),
+                j.and_then(|j| j.title.clone())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(title),
+                j.and_then(|j| {
+                    j.category
+                        .clone()
+                        .filter(|s| !s.is_empty())
+                        .or_else(|| j.kind.clone().filter(|s| !s.is_empty()))
+                }),
+                l.diff
+                    .as_ref()
+                    .and_then(|d| d.as_ref())
+                    .and_then(|d| d.folders.clone()),
             );
         }
-        if let Some(row) = ledger_match(run, tr, array(&self.entry["ledgerTimeline"])) {
+        if let Some(row) = ledger_match(
+            run,
+            tr,
+            self.entry.ledger_timeline.as_deref().unwrap_or_default(),
+        ) {
             return (
-                first(&[&row["title"], &fallback]).clone(),
-                row["category"].clone(),
-                json!(array(&row["folders"])),
+                row.title.clone().filter(|s| !s.is_empty()).unwrap_or(title),
+                row.category.clone(),
+                Some(
+                    row.extra
+                        .get("folders")
+                        .and_then(schema::field)
+                        .unwrap_or_default(),
+                ),
             );
         }
-        (fallback, Value::Null, json!(self.folder_hints(&title)))
+        let folders = self
+            .folder_hints(&title)
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        (title, None, Some(folders))
     }
 
-    fn item(&self, run: &Value, tr: &Value) -> Value {
-        let live = array(&self.entry["lanes"])
+    fn item(&self, run: &Value, tr: &Value) -> Run {
+        let live = self
+            .entry
+            .lanes
+            .as_deref()
+            .unwrap_or_default()
             .iter()
             .rev()
-            .find(|l| l["run"] == run["runId"]);
+            .find(|l| l.run.as_ref().and_then(|r| r.as_deref()) == run["runId"].as_str());
         let (title, cat, folders) = self.meta(run, tr, live);
-        schema::value(Run {
+        Run {
             id: string(&run["runId"]).into(),
             lane: self.lane(run).map(str::to_owned),
             title: Some(run_title(run)),
-            job_title: schema::field(&title),
-            category: schema::field(&cat),
+            job_title: Some(title),
+            category: cat,
             started: schema::field(&tr["started"]),
             ended: schema::field(&tr["ended"]),
             state: schema::field(&state(tr)),
             outcome: schema::field(&tr["outcome"]),
-            folders: schema::field(&folders),
+            folders,
             steps: schema::field(&tr["steps"]),
             ..Default::default()
-        })
+        }
     }
 }
 
 pub(super) fn runs(
-    entry: &Value,
+    entry: &FactoryRecord,
     cfg: &FactoryBinding,
     all: &[Value],
     traces: &Map<String, Value>,
     _now: i64,
-) -> Vec<Value> {
+) -> Vec<Run> {
     if cfg.title_prefix.is_empty() {
         return vec![];
     }
     let ctx = Factory {
         cfg,
         entry,
-        folders: array(&entry["folders"])
+        folders: entry
+            .folders
             .iter()
-            .filter(|f| truth(&f["name"]))
-            .filter_map(|f| f["name"].as_str())
+            .flatten()
+            .map(|f| f.name.as_str())
+            .filter(|s| !s.is_empty())
             .collect(),
     };
     let mut out: Vec<_> = all
@@ -159,6 +203,12 @@ pub(super) fn runs(
         .filter(|r| string(&r["title"]).starts_with(&cfg.title_prefix))
         .filter_map(|r| Some(ctx.item(r, traces.get(string(&r["runId"]))?)))
         .collect();
-    out.sort_by_cached_key(|r| parse_ms(&r["started"]).unwrap_or_default());
+    out.sort_by_cached_key(|r| {
+        r.started
+            .as_ref()
+            .and_then(|v| v.as_ref())
+            .and_then(|v| parse_ms(&json!(v)))
+            .unwrap_or_default()
+    });
     out
 }

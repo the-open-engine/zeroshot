@@ -56,25 +56,17 @@ fn parallel<T: Sync, R: Send>(items: &[T], map: impl Fn(&T) -> R + Sync) -> Vec<
     })
 }
 
-fn populated(v: &Value) -> bool {
-    match v {
-        Value::Null => false,
-        Value::Array(a) => !a.is_empty(),
-        Value::Object(o) => !o.is_empty(),
-        Value::String(s) => !s.is_empty(),
-        Value::Bool(b) => *b,
-        Value::Number(n) => n.as_f64() != Some(0.),
-    }
-}
-
-fn repos(entries: &[Value]) -> Vec<RepoDescriptor> {
+fn repos(entries: &[crate::world::schema::Factory]) -> Vec<RepoDescriptor> {
     let mut seen = BTreeSet::new();
     let candidates: Vec<_> = entries
         .iter()
-        .filter(|e| !populated(&e["error"]) && !populated(&e["targets"]))
-        .filter_map(|entry| {
-            let root = entry["repoRoot"].as_str()?;
-            let name = entry["factory"].as_str()?;
+        .filter(|e| {
+            e.error.as_ref().is_none_or(String::is_empty)
+                && e.targets.as_ref().is_none_or(Vec::is_empty)
+        })
+        .filter_map(|e| {
+            let root = e.repo_root.as_deref()?;
+            let name = e.factory.as_str();
             (!root.is_empty() && !name.is_empty() && seen.insert(root)).then_some((name, root))
         })
         .collect();
@@ -178,6 +170,17 @@ fn relation(a: &Scanned, b: &Scanned) -> Option<Value> {
 }
 
 pub fn discover(entries: &[Value], detectors: &[&dyn RelationDetector]) -> Vec<Value> {
+    let typed: Vec<_> = entries
+        .iter()
+        .filter_map(crate::world::schema::field)
+        .collect();
+    discover_typed(&typed, detectors)
+}
+
+pub(crate) fn discover_typed(
+    entries: &[crate::world::schema::Factory],
+    detectors: &[&dyn RelationDetector],
+) -> Vec<Value> {
     let repos = repos(entries);
     let slugs: BTreeSet<_> = repos.iter().map(|r| r.slug.clone()).collect();
     if slugs.len() < 2 {

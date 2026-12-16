@@ -45,8 +45,7 @@ impl Host for Watch {
     }
     fn stream_lines(&self, cmd: &[String], timeout: u64, group: bool) -> Vec<String> {
         assert_eq!(&cmd[..2], ["zeroshot", "watch"]);
-        assert_eq!(cmd[3], "--after");
-        assert_eq!(cmd[4], format!("{}@v2:0", cmd[2]));
+        assert_eq!(cmd.len(), 3, "watch replays from the public beginning");
         assert!([750, 4000].contains(&timeout));
         assert!(!group);
         self.calls.fetch_add(1, Ordering::Relaxed);
