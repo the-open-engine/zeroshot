@@ -279,11 +279,26 @@ pub fn web_url(root: &str) -> Option<String> {
         return None;
     }
     let path = url.path().trim_matches('/');
-    let path = path.strip_suffix(".git").unwrap_or(path).to_owned();
+    let mut path = path.strip_suffix(".git").unwrap_or(path).to_owned();
     if path.is_empty() {
         return None;
     }
-    if matches!(url.scheme(), "ssh" | "git") {
+    if url.scheme() == "ssh"
+        && matches!(
+            url.host_str(),
+            Some("ssh.dev.azure.com" | "vs-ssh.visualstudio.com")
+        )
+    {
+        // Azure's SSH host and v3 path differ from its repository browser URL.
+        let parts: Vec<_> = path.split('/').collect();
+        path = match parts.as_slice() {
+            ["v3", org, project, repo] if !parts.contains(&"") => {
+                format!("{org}/{project}/_git/{repo}")
+            }
+            _ => return None,
+        };
+        url = url::Url::parse("https://dev.azure.com/").ok()?;
+    } else if matches!(url.scheme(), "ssh" | "git") {
         url = url::Url::parse(&format!("https://{}/", url.host()?)).ok()?;
     }
     url.set_username("").ok()?;

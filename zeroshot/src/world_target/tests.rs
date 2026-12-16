@@ -751,19 +751,38 @@ fn world_repository_web_urls_are_portable() {
     for (remote, expected) in [
         (
             "git@gitlab.com:Group/Subgroup/Repo.git",
-            "https://gitlab.com/Group/Subgroup/Repo",
+            Some("https://gitlab.com/Group/Subgroup/Repo"),
         ),
         (
             "ssh://git@bitbucket.org/Team/Repo.git",
-            "https://bitbucket.org/Team/Repo",
+            Some("https://bitbucket.org/Team/Repo"),
         ),
         (
             "git@codeberg.org:Team/Repo.git",
-            "https://codeberg.org/Team/Repo",
+            Some("https://codeberg.org/Team/Repo"),
         ),
         (
+            "git@ssh.dev.azure.com:v3/acme/Project/Repo",
+            Some("https://dev.azure.com/acme/Project/_git/Repo"),
+        ),
+        (
+            "ssh://git@ssh.dev.azure.com:22/v3/acme/My%20Project/Repo%20Name.git?token=secret#fragment",
+            Some("https://dev.azure.com/acme/My%20Project/_git/Repo%20Name"),
+        ),
+        (
+            "git@vs-ssh.visualstudio.com:v3/acme/Project/Repo",
+            Some("https://dev.azure.com/acme/Project/_git/Repo"),
+        ),
+        (
+            "ssh://git@forge.example/v3/acme/Project/Repo",
+            Some("https://forge.example/v3/acme/Project/Repo"),
+        ),
+        ("git@ssh.dev.azure.com:acme/Project/Repo", None),
+        ("git@ssh.dev.azure.com:v3/acme/Project/Repo/extra", None),
+        ("git@ssh.dev.azure.com:v3/acme//Repo", None),
+        (
             "https://user:secret@forge.example/Team/Repo.git?token=secret",
-            "https://forge.example/Team/Repo",
+            Some("https://forge.example/Team/Repo"),
         ),
     ] {
         std::fs::write(
@@ -773,7 +792,8 @@ fn world_repository_web_urls_are_portable() {
         .unwrap();
         assert_eq!(
             git_tools::web_url(dir.path().to_str().unwrap()).as_deref(),
-            Some(expected)
+            expected,
+            "{remote}"
         );
     }
 }
