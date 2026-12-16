@@ -109,3 +109,21 @@ test('dense releases wait for the end hold, and multi-repository maps stay date-
   state.factories.push({ ...state.factories[0], factory: 'other' });
   assert.equal(frame(1).texts.length, 1);
 });
+
+test('tags crossed within a frame trigger the fallback, but tags before a trim do not', () => {
+  const { state, frame } = recording(1080, 1080);
+  state.shot!.hud = resolveRenderHud({ summary: true, watermark: '', versions: [
+    { at: 1010, label: 'v1.0.0' }, { at: 1020, label: 'v1.0.1' }, { at: 5000, label: 'v2.0.0' },
+  ] });
+  const full = Array.from({ length: 100 }, (_, i) => Math.min(i, 80) * 100);
+  const trimmed = full.slice(12);
+  const capture = (frameMs: number[], n: number) => {
+    state.tlClock = { kind: 'frames', frameMs, fps: 10, frame: n };
+    return frame(n / (frameMs.length - 1)).texts;
+  };
+  assert.equal(capture(full, 11).length, 1);
+  assert.equal(capture(full, 50).length, 1);
+  assert.equal(capture(full, 80)[1].value, 'v2.0.0');
+  assert.equal(capture(trimmed, 0)[1].value, 'v1.0.1');
+  assert.equal(capture(trimmed, 38)[1].value, 'v2.0.0');
+});
