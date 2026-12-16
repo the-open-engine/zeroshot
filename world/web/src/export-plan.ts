@@ -3,7 +3,7 @@ import type { CameraPose } from './camera.js';
 
 export const EXPORT_FPS = 60;
 export const EXPORT_LENGTHS = [15, 30, 60];
-/** The replay rests on its last moment for the closing frames, long enough to read the closing totals. */
+/** The replay rests on its last moment for the closing frames. */
 const END_HOLD_S = 2;
 
 export interface ExportSize { id: string; label: string; w: number; h: number; dpr: number; bitrate: number }

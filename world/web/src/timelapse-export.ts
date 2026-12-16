@@ -251,9 +251,9 @@ async function openSink(
 
 function buildExportPlan(stage: ExportStage, frames: number, fps: number, options?: TimelapseExportOptions) {
   return planClip(stage, frames, { w: stage.state.cam.w, h: stage.state.cam.h }, false, {
-    reveal: options?.reveal, credit: Boolean(options?.hud?.watermark),
+    reveal: options?.reveal ?? !options?.hud,
     fps, pace: options?.pace, quietShare: options?.quietShare, endHoldS: options?.endHoldS,
-    exposureS: options?.exposureS, enableFloaters: options?.hud?.floaters, customShots: options?.customShots,
+    exposureS: options?.exposureS, enableFloaters: options?.hud?.floaters ?? false, customShots: options?.customShots,
   });
 }
 

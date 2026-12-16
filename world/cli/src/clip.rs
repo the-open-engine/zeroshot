@@ -113,7 +113,8 @@ pub async fn render(clip: Clip) -> Result<PathBuf> {
         hud: RenderHudConfig {
             summary: Some(true),
             title: clip.title,
-            date: Some(false),
+            date: Some(true),
+            floaters: Some(false),
             watermark: Some(clip.watermark.unwrap_or_default()),
             ..Default::default()
         },

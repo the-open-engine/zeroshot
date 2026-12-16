@@ -2,10 +2,9 @@ import type { Bounds } from './camera.js';
 import type { Stage, Viewport } from './director.js';
 import { P } from './iso-primitives.js';
 
-/** Keep the map between the header and closing totals, including on portrait and wide canvases. */
-export function replayLayout({ w, h }: Viewport, credit: boolean) {
-  const unit = Math.min(w / 1080, h / 900);
-  return { unit, header: 148 * unit, footer: (credit ? 240 : 190) * unit };
+/** One design unit is one pixel on a 1080px square clip. */
+export function replayUnit({ w, h }: Viewport) {
+  return Math.min(w / 1080, h / 900);
 }
 
 // Project each town separately. The empty corners between towns on a diagonal can be enormous.
@@ -29,19 +28,19 @@ function travel(t: number) {
   return (t - ramp / 2) / (1 - ramp);
 }
 
-/** One continuous pullback anchored on the first founded town. Stop before the card appears. */
-export function reveal(stages: Stage[], view: Viewport, movingShare: number, credit: boolean) {
+/** One continuous pullback anchored on the first founded town. Settle on the full map for the final hold. */
+export function reveal(stages: Stage[], view: Viewport, movingShare: number) {
   const { w, h } = view;
-  const { unit, header, footer } = replayLayout(view, credit);
+  const unit = replayUnit(view);
   const first = envelope(stages[0].repositories.values());
   const last = envelope(stages[stages.length - 1].repositories.values());
-  const fit = (b: typeof first, space: number, max: number) =>
-    Math.min((w - 180 * unit) / b.w, (space - 120 * unit) / b.h, max * unit);
-  const end = fit(last, h - header - footer, 1.3);
-  const start = Math.max(end * 1.15, fit(first, h - header, 2.6));
+  const fit = (b: typeof first, max: number) =>
+    Math.min((w - 180 * unit) / b.w, (h - 160 * unit) / b.h, max * unit);
+  const end = fit(last, 1.3);
+  const start = Math.max(end * 1.15, fit(first, 2.6));
   const distance = Math.log(start / end);
   const xShift = (first.x - last.x) * end;
-  const yShift = (first.y - last.y) * end - footer / 2;
+  const yShift = (first.y - last.y) * end;
   return {
     count: stages.length,
     camera(shot: number) {
@@ -52,7 +51,7 @@ export function reveal(stages: Stage[], view: Viewport, movingShare: number, cre
       return {
         scale,
         x: w / 2 + xShift * drift - first.x * scale,
-        y: (h + header) / 2 + yShift * drift - first.y * scale,
+        y: h / 2 + yShift * drift - first.y * scale,
       };
     },
     subject: (shot: number) => [...stages[Math.round(shot)].repositories.keys()],

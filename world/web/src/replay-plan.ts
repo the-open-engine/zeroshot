@@ -28,7 +28,6 @@ export interface ClipPlanOptions {
   exposureS?: number;
   enableFloaters?: boolean;
   reveal?: boolean;
-  credit?: boolean;
   customShots?: ShotPlan & { count: number };
 }
 
@@ -235,7 +234,7 @@ function planAutoShots(
   if (!stages) return undefined;
   if (options?.reveal && !stage.reducedMotion?.()) {
     const moving = movingFrames(survey.frames, survey.fps, options.endHoldS);
-    return reveal(stages, viewport, moving / (survey.frames - 1), Boolean(options.credit));
+    return reveal(stages, viewport, moving / (survey.frames - 1));
   }
   const subjects = wantedSubjects(stages, windows, curves, interactive ? 0 : OPEN_S * SHOTS_PER_S, survey.close);
   const { path, cuts, named } = directCamera(stages, subjects, viewport, stage.reducedMotion?.(), survey.close);
