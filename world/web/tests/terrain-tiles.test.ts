@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { coastField } from '../src/coast-field';
+import { MIN_CAMERA_SCALE } from '../src/canvas-gestures';
 import { paintAoeTerrain, sampleAoeTerrainRgb, terrainMaterialKey } from '../src/aoe-terrain';
 import { sampleCanyonRgb } from '../src/skins/orbital-terrain';
 import { fbm2, fbm3, fbm3Grad, qnoise, type NoiseGrad } from '../src/terrain-noise';
@@ -21,7 +22,7 @@ function camera(over: Partial<{ x: number; y: number; scale: number }> = {}) {
 
 test('every visible pixel is covered once with native or denser imagery from the first frame of a camera cut', () => {
   const ctx = makeStubCtx(), cache = createTerrainCache(stubCanvas);
-  for (const scale of [0.14, 0.25, 0.53, 1, 1.4, 8, 180, 0.33]) {
+  for (const scale of [MIN_CAMERA_SCALE, 0.14, 0.25, 0.53, 1, 1.4, 8, 180, 0.33]) {
     for (const dpr of [1, 1.25, 2, 3]) {
       const cam = { x: 31.31, y: -53.63, w: 311, h: 157, scale, dpr };
       const w = Math.round(cam.w * dpr), h = Math.round(cam.h * dpr);
