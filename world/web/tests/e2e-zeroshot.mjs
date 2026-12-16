@@ -135,7 +135,7 @@ function verifyRender(first, second, feedPath) {
   const invalid = render(['--chrome', join(root, 'missing')]);
   assert.equal(invalid.status, 1);
   assert.match(invalid.stderr, /Chrome binary not found/);
-  for (const args of [['--all'], ['--target', 'remote'], ['--include-agents'], ['--skin', 'script.js'], ['-o', 'file.txt']]) {
+  for (const args of [['--all'], ['--target', 'remote'], ['--include-agents'], ['--skin', 'script.js'], ['--duration', '1', '--fps', '1'], ['-o', 'file.txt']]) {
     assert.equal(render(args).status, 1, args.join(' '));
   }
   // A workspace root must never trigger discovery, even when the environment supplies a feed.

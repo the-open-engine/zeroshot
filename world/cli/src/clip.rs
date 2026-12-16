@@ -90,6 +90,11 @@ fn check_destination(out: &Path) -> Result<()> {
 /// Render privately alongside the destination and publish only a complete, new file.
 pub async fn render(clip: Clip) -> Result<PathBuf> {
     check_destination(&clip.out)?;
+    if clip.duration == 1 && clip.fps == 1 {
+        return Err(WorldError::InvalidInput(
+            "A replay needs at least two frames. Increase --duration or --fps.".into(),
+        ));
+    }
     let (width, height, dpr) = parse_size_preset(&clip.size)?;
     let config = RenderConfig {
         width,

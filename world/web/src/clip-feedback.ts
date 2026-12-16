@@ -16,6 +16,13 @@ export function openingTitle(s: number, openS: number) {
   return Math.max(0, Math.min(1, s / CARD_FADE_S, (openS - CARD_FADE_S - s) / CARD_FADE_S));
 }
 
+/** Short summaries finish the fade within the available hold, even if only the last frame fits. */
+export function closingOpacity(frame: number, move: number, fps: number, last = Infinity) {
+  if (frame >= last) return 1;
+  const fade = Math.min(CARD_FADE_S * fps, Math.max(1, last - move));
+  return Math.max(0, Math.min(1, (frame - move) / fade));
+}
+
 /** How long a range is, the way the opening title says it: hours up to two days, days up to two months, then months or years. */
 export function rangeLength(ms: number) {
   const hours = Math.round(ms / 3600_000);
