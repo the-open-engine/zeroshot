@@ -2878,9 +2878,12 @@ is installed elsewhere, set <code>CHROME_BIN</code> or pass <code>--chrome PATH<
 <a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>zeroshot<span class="w"> </span>world<span class="w"> </span>render<span class="w"> </span>.<span class="w"> </span>../client<span class="w"> </span>--title<span class="w"> </span><span class="s2">"Server and client"</span><span class="w"> </span>-o<span class="w"> </span>together.mp4
 <a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>zeroshot<span class="w"> </span>world<span class="w"> </span>render<span class="w"> </span>--skin<span class="w"> </span>world<span class="w"> </span>--size<span class="w"> </span>1080p<span class="w"> </span>--duration<span class="w"> </span><span class="m">30</span><span class="w"> </span>--fps<span class="w"> </span><span class="m">30</span><span class="w"> </span>-o<span class="w"> </span>landscape.mp4
 </code></pre></div>
-<p>The default is a 15-second square Blueprint video at 1080 × 1080 and 30 fps. The camera pulls
-back from the first town to show the whole map. The closing card shows commits, files and
-lines of code. Add <code>--watermark TEXT</code> for an optional credit. Choose a new output name each time.</p>
+<p>The default is a 15-second square Blueprint video at 1080 × 1080 and 30 fps. The map fills
+the frame, with repository labels and the month and year in the lower right. The camera makes
+room as the map expands and holds its position while the buildings fit. Playback slows around
+large changes to the visible folders and still ends with a two-second hold. Use <code>--title TEXT</code>
+to add a title in the upper left or <code>--watermark TEXT</code> to add a credit in the lower left
+during the final hold. Choose a new output name each time.</p>
 <p>Only the selected local checkouts contribute. The export skips workspace discovery, factory
 feeds, zeroshot runs and external agent sessions. Repository and folder names can appear
 on the map. Review the video before sharing it. Use <code>zeroshot world ./render</code> to open the
