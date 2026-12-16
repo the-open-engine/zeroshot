@@ -97,20 +97,42 @@ class MetadataTests(unittest.TestCase):
                     self.assertEqual(items[1]["name"], title)
 
     def test_homepage_and_authored_titles_match_search_and_social_previews(self):
-        for homepage, metadata, expected in (
-            (True, {}, "zeroshot documentation | Coding agents and QA workflows"),
-            (False, {"title": "Python API"}, "Python API | zeroshot docs"),
+        for label, homepage, file_ref, metadata, expected in (
+            (
+                "direct-homepage",
+                True,
+                None,
+                {},
+                "zeroshot documentation | Coding agents and QA workflows",
+            ),
+            (
+                "tabbed-homepage",
+                False,
+                SimpleNamespace(src_uri="index.md"),
+                {},
+                "zeroshot documentation | Coding agents and QA workflows",
+            ),
+            (
+                "authored-title",
+                False,
+                SimpleNamespace(src_uri="reference/python.md"),
+                {"title": "Python API"},
+                "Python API | zeroshot docs",
+            ),
         ):
-            with self.subTest(homepage=homepage):
+            with self.subTest(case=label):
+                page = SimpleNamespace(
+                    title="Overview",
+                    meta=metadata,
+                    canonical_url="https://zeroshot.sh/docs/current/",
+                    is_homepage=homepage,
+                )
+                if file_ref is not None:
+                    page.file = file_ref
                 parsed = HeadParser()
                 parsed.feed(
                     self.environment.get_template("main.html").render(
-                        page=SimpleNamespace(
-                            title="Overview",
-                            meta=metadata,
-                            canonical_url="https://zeroshot.sh/docs/current/",
-                            is_homepage=homepage,
-                        ),
+                        page=page,
                         config=SimpleNamespace(
                             site_url="https://zeroshot.sh/docs/current/",
                             site_description="Documentation for coding agents.",
@@ -120,6 +142,8 @@ class MetadataTests(unittest.TestCase):
                 self.assertEqual(parsed.title, expected)
                 self.assertEqual(parsed.metadata["og:title"], expected)
                 self.assertEqual(parsed.metadata["twitter:title"], expected)
+                if label != "authored-title":
+                    self.assertEqual(parsed.structured_data, [])
 
     def test_missing_page_has_a_documentation_title(self):
         parsed = HeadParser()
