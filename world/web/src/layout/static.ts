@@ -82,10 +82,11 @@ function buildStaticSlot(f: Factory, townId: TownId, center: Position, highways:
     maturity: liveMat, highways,
   });
   let nextSite = 0;
-  const allSlots = folders.map((fl, idx) => ({ ...sites[fl.sharedPlot ?? nextSite++], fl, idx }));
+  // Keep the physical site's idx for placement and styling across renames.
+  const allSlots = folders.map(fl => ({ ...sites[fl.sharedPlot ?? nextSite++], fl }));
   const liveBounds = townCoreBounds(cx, cy, liveMat);
-  for (const sl of allSlots) growBox(liveBounds, sl.x, sl.y, sl.maxR + PLOT_PAD);
-  return { cx, cy, liveMat, liveCoreR, allSlots, liveBounds, highways };
+  for (const sl of sites) growBox(liveBounds, sl.x, sl.y, sl.maxR + PLOT_PAD);
+  return { cx, cy, liveMat, liveCoreR, allSlots, siteCount: sites.length, liveBounds, highways };
 }
 
 export function expandBounds(box: MapBounds, b: Bounds) {
@@ -113,7 +114,7 @@ export function getStaticWorldLayout(cacheBox: LayoutCache | null, opts: LayoutI
     // Backfilled dates and activity update labels without regenerating terrain.
     for (const [townId, slot] of cacheBox.current.slotsByTown) {
       const plots = folderPlots(factoryById(factories, townId));
-      for (const district of slot.allSlots) district.fl = plots[district.idx];
+      slot.allSlots.forEach((district, i) => { district.fl = plots[i]; });
     }
     return cacheBox.current;
   }
