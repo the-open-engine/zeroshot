@@ -70,4 +70,14 @@ impl Host for TargetHost<'_> {
         self.host
             .stream_tail_lines(&self.command(command), timeout, limit)
     }
+
+    fn try_stream_tail_lines(
+        &self,
+        command: &[String],
+        timeout: u64,
+        limit: usize,
+    ) -> Option<Vec<String>> {
+        self.host
+            .try_stream_tail_lines(&self.command(command), timeout, limit)
+    }
 }

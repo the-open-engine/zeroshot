@@ -82,17 +82,17 @@ pub(crate) fn run_status(id: &str, timeout: u64, host: &dyn Host) -> Option<Valu
 
 pub(crate) const RECENT_LOG_LIMIT: usize = 60;
 
-pub(crate) fn logs_after(
+pub(crate) fn try_logs_after(
     id: &str,
     after: Option<&str>,
     host: &dyn Host,
-) -> (Option<String>, Vec<Value>) {
+) -> Option<(Option<String>, Vec<Value>)> {
     let mut args = vec!["zeroshot", "logs", id];
     if let Some(cursor) = after.filter(|cursor| !cursor.is_empty()) {
         args.extend(["--after", cursor]);
     }
-    let records: Vec<Value> = host
-        .stream_tail_lines(&run_strings(&args), 4000, RECENT_LOG_LIMIT)
+    let lines = host.try_stream_tail_lines(&run_strings(&args), 4000, RECENT_LOG_LIMIT)?;
+    let records: Vec<Value> = lines
         .iter()
         .filter_map(|s| serde_json::from_str(s).ok())
         .filter(Value::is_object)
@@ -101,20 +101,23 @@ pub(crate) fn logs_after(
         .iter()
         .rev()
         .find_map(|record| record["cursor"].as_str().map(ToOwned::to_owned));
-    (cursor, records)
+    Some((cursor, records))
 }
 
 pub(crate) fn logs_with_host(id: &str, host: &dyn Host) -> Vec<Value> {
-    logs_after(id, None, host).1
+    try_logs_after(id, None, host)
+        .map(|(_, records)| records)
+        .unwrap_or_default()
 }
 
 pub fn stream_logs(run_id: &str, cursor: &str) -> Vec<Value> {
-    logs_after(
+    try_logs_after(
         run_id,
         (!cursor.is_empty()).then_some(cursor),
         default_host(),
     )
-    .1
+    .map(|(_, records)| records)
+    .unwrap_or_default()
 }
 
 pub(crate) fn execution_name<'a>(execs: &'a [Value], record: &Value) -> Option<&'a str> {

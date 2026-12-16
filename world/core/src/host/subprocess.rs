@@ -159,15 +159,15 @@ fn collect_stream_lines(
     command: &[String],
     timeout: Duration,
     limit: Option<usize>,
-) -> Vec<String> {
+) -> Option<Vec<String>> {
     let Ok(mut cmd) = build_command(command, None) else {
-        return Vec::new();
+        return None;
     };
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     let Ok(mut child) = spawn_scan(&mut cmd) else {
-        return Vec::new();
+        return None;
     };
     let (tx, rx) = mpsc::sync_channel(256);
     if let Some(stdout) = child.stdout.take() {
@@ -183,6 +183,7 @@ fn collect_stream_lines(
     let idle = Duration::from_millis(180);
     let mut lines = VecDeque::new();
     let mut seen = false;
+    let mut disconnected = false;
     while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
         let wait = if seen && timeout >= Duration::from_millis(750) {
             remaining.min(idle)
@@ -202,14 +203,28 @@ fn collect_stream_lines(
                 }
                 lines.push_back(line);
             }
-            Err(_) => break,
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                disconnected = true;
+                break;
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => break,
         }
     }
     drop(rx);
-    if child.try_wait().ok().flatten().is_none() {
-        kill_process_group_hard(&mut child);
+    let mut status = child.try_wait().ok().flatten();
+    if status.is_none() && disconnected {
+        let exit_deadline = Instant::now() + Duration::from_millis(50);
+        while status.is_none() && Instant::now() < exit_deadline {
+            std::thread::sleep(Duration::from_millis(5));
+            status = child.try_wait().ok().flatten();
+        }
     }
-    lines.into_iter().collect()
+    match status {
+        Some(exit) if !exit.success() => return None,
+        Some(_) => {}
+        None => kill_process_group_hard(&mut child),
+    }
+    Some(lines.into_iter().collect())
 }
 
 pub fn stream_subprocess_lines(
@@ -217,7 +232,7 @@ pub fn stream_subprocess_lines(
     timeout: Duration,
     _kill_group: bool,
 ) -> Vec<String> {
-    collect_stream_lines(command, timeout, None)
+    collect_stream_lines(command, timeout, None).unwrap_or_default()
 }
 
 pub fn stream_subprocess_tail_lines(
@@ -225,5 +240,13 @@ pub fn stream_subprocess_tail_lines(
     timeout: Duration,
     limit: usize,
 ) -> Vec<String> {
+    collect_stream_lines(command, timeout, Some(limit)).unwrap_or_default()
+}
+
+pub fn try_stream_subprocess_tail_lines(
+    command: &[String],
+    timeout: Duration,
+    limit: usize,
+) -> Option<Vec<String>> {
     collect_stream_lines(command, timeout, Some(limit))
 }
