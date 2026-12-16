@@ -289,7 +289,7 @@ export function planClip(
   const fps = options?.fps ?? EXPORT_FPS;
   const exposureS = options?.exposureS ?? EXPOSURE_S;
   const moveFrames = movingFrames(frames, fps, options?.endHoldS);
-  const useDrill = !interactive && Boolean(options?.reveal && options?.drillDown)
+  const useDrill = !interactive && state.followAction && Boolean(options?.reveal && options?.drillDown)
     && !options?.customShots && !stage.reducedMotion?.() && moveFrames / fps >= DRILL_MIN_MOVING_S;
   const growthFrames = useDrill ? Math.max(2, Math.round(moveFrames * DRILL_GROWTH_SHARE)) : moveFrames;
   const span = timelineSpan(state);

@@ -8,10 +8,14 @@ import {
   selectDrillDownTarget,
 } from '../src/drill-down.js';
 import { buildWorld } from '../src/layout/world.js';
+import { planClip } from '../src/replay-plan.js';
 import { reveal } from '../src/reveal.js';
+import { SnapshotTransport } from '../src/snapshot-transport.js';
 import { StaticVillageStore } from '../src/static-village.js';
 import { EmbeddedTransport } from '../src/transport.js';
+import { VillageStore } from '../src/village-store.js';
 import type { VillagePage, VillageSnapshot, VillageTile, Ward } from '../src/village-types.js';
+import type { WorldTransport } from '../src/types.js';
 import { testState } from './state-fixture.js';
 
 function makeWard(id: number, path: string, loc: number, count: number): Ward {
@@ -156,4 +160,128 @@ test('StaticVillageStore and EmbeddedTransport serve drill-down tiles locally wi
   const page = await transport.fetchVillage('app', undefined, [], [], { repoId: 'org/app' });
   assert.equal(page.root?.id, 0);
   assert.equal(posted.filter(m => (m as { type?: string }).type === 'zeroshot-world:village-request').length, 0);
+});
+
+test('selectDrillDownTarget respects historical endpoint epoch and skips rooms created after --to', () => {
+  const cutoff = Date.parse('2026-06-01T00:00:00Z');
+  const later = Date.parse('2026-09-01T00:00:00Z');
+  const state = testState();
+  state.factories = [{
+    factory: 'hist-repo',
+    kind: 'repo',
+    settlement: { head: 'public', totalCommits: 50, totalLoc: 80_000 },
+    folders: [{
+      name: 'crates',
+      loc: 80_000,
+      files: 40,
+      children: [
+        { name: 'engine', path: 'crates/engine', loc: 60_000, files: 30 },
+        { name: 'cli', path: 'crates/cli', loc: 20_000, files: 10 },
+      ],
+    }],
+  }];
+  const [comp] = buildWorld(state, null, cutoff).compounds;
+  const histComp = { ...comp, epochMs: cutoff };
+
+  const root = makeWard(0, '', 80_000, 40);
+  const cratesW = makeWard(1, 'crates', 80_000, 40);
+  const engineW = makeWard(2, 'crates/engine', 60_000, 30);
+  const oldRoom: Ward = { ...makeWard(3, 'crates/engine/core', 20_000, 10), spans: [[Date.parse('2026-01-01T00:00:00Z'), -1]] };
+  const futureRoom: Ward = { ...makeWard(4, 'crates/engine/future', 90_000, 30), spans: [[later, -1]] };
+  const tiles = new Map<number, VillageTile>([
+    [0, { wards: [cratesW], lots: [], streets: [] }],
+    [1, { wards: [engineW], lots: [], streets: [] }],
+    [2, { wards: [oldRoom, futureRoom], lots: [], streets: [] }],
+    [3, { wards: [], lots: [{ ...makeLot('crates/engine/core/lib.rs', 5_000), states: [[Date.parse('2026-02-01T00:00:00Z'), 3]] }], streets: [] }],
+    [4, { wards: [], lots: [{ ...makeLot('crates/engine/future/big.rs', 50_000), states: [[later, 5]] }], streets: [] }],
+  ]);
+  const target = selectDrillDownTarget(histComp, { root, tiles, opacity: () => 1 }, { w: 1080, h: 1080 });
+  assert.ok(target);
+  assert.equal(target.roomPath, 'crates/engine/core', 'must choose the room present at --to, not the larger future room');
+});
+
+test('SnapshotTransport enables village drill-down when a static snapshot includes inline villages', async () => {
+  const root = makeWard(0, '', 10_000, 10);
+  const srcW = makeWard(1, 'src', 10_000, 10);
+  const atlas: VillagePage = {
+    grouping: 'folders',
+    version: 'public',
+    root,
+    tiles: {
+      '0': { wards: [srcW], lots: [], streets: [] },
+      '1': { wards: [], lots: [makeLot('src/app.ts', 500)], streets: [] },
+    },
+  };
+  const payload = {
+    schemaVersion: 1,
+    factories: [{ factory: 'demo', repoId: 'org/demo', settlement: { head: 'public', totalLoc: 10_000 } }],
+    villages: { 'org/demo': atlas },
+  };
+  const fakeFetch = async () => ({ ok: true, status: 200, json: async () => payload }) as unknown as Response;
+  const transport = new SnapshotTransport('./world.json', fakeFetch, 'https://zeroshot.sh/world/');
+  const status = await transport.fetchStatus();
+  assert.equal(transport.capabilities.village, true);
+  assert.equal(status.host?.village, true);
+  const page = await transport.fetchVillage('demo', undefined, [], [], { repoId: 'org/demo' });
+  assert.equal(page.version, 'public');
+  assert.ok(page.tiles['1']);
+});
+
+test('planClip does not shorten history replay when followAction is false', () => {
+  const state = testState();
+  state.followAction = false;
+  state.factories = [{
+    factory: 'alpha',
+    kind: 'repo',
+    settlement: {
+      totalCommits: 40,
+      totalLoc: 20_000,
+      timeline: [
+        { at: '2026-01-01T00:00:00Z', total: 1 },
+        { at: '2026-06-01T00:00:00Z', total: 40 },
+      ],
+    },
+  }];
+  const plan = planClip(
+    { state, actions: { rebuildWorld() {} } },
+    450,
+    { w: 1080, h: 1080 },
+    false,
+    {
+      fps: 30,
+      endHoldS: 2,
+      pace: 'linear',
+      reveal: true,
+      drillDown: { townId: 'alpha', buildingPath: 'src', buildingPose: { x: 0, y: 0, scale: 4 } },
+    },
+  );
+  // Without followAction, growth spans all 390 moving frames (at frame 300 it is still advancing, not stalled at 1.0).
+  assert.ok(plan.frac(300) < 0.9, `expected growth still advancing at frame 300, got ${plan.frac(300)}`);
+  assert.equal(plan.shots, undefined);
+});
+
+test('VillageStore detects temporary head-only atlases until file history arrives', async () => {
+  const root = makeWard(0, '', 5_000, 5);
+  let served: VillagePage = {
+    grouping: 'folders',
+    version: 'abc123-head-0001',
+    root,
+    tiles: { '0': { wards: [], lots: [{ ...makeLot('src/a.ts', 100), states: [[0, 2]] }], streets: [] } },
+  };
+  const transport = {
+    capabilities: { village: true, localActions: false, recording: false },
+    fetchVillage: async () => served,
+  } as unknown as WorldTransport;
+  const store = new VillageStore(transport, () => {});
+  store.ensure('demo');
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(store.isTemporaryHead('demo'), true);
+  served = {
+    grouping: 'folders',
+    version: 'abc123-0002',
+    root,
+    tiles: { '0': { wards: [], lots: [{ ...makeLot('src/a.ts', 100), states: [[Date.parse('2026-01-01T00:00:00Z'), 2]] }], streets: [] } },
+  };
+  await (store as unknown as { streamOf(r: string): { refresh(): Promise<void> } }).streamOf('demo').refresh();
+  assert.equal(store.isTemporaryHead('demo'), false);
 });

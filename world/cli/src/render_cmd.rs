@@ -256,7 +256,7 @@ fn scan_paths(
     unlisted: bool,
     focus: Option<usize>,
     git_only: bool,
-) -> Result<(Value, Option<Value>)> {
+) -> Result<Value> {
     let config = world::WorldConfig::new(zeroshot_world_cli::default_config_dir())
         .paths(std::sync::Arc::new({
             let paths = paths.to_vec();
@@ -272,7 +272,7 @@ fn scan_paths(
                 "One or more target repositories could not be read.".into(),
             ));
         }
-        return Ok((snap.into_public().to_value(), Some(raw)));
+        return Ok(raw);
     }
     let (snap, _) = world::snapshot_typed(
         &config
@@ -285,7 +285,7 @@ fn scan_paths(
             "One or more target repositories could not be read.".into(),
         ));
     }
-    Ok((snap.to_value(), None))
+    Ok(snap.to_value())
 }
 
 struct SnapshotInputs {
@@ -296,6 +296,7 @@ struct SnapshotInputs {
     subdir: Option<String>,
     include_tags: bool,
     git_only: bool,
+    preserve_release: bool,
     clone_opts: CloneOptions,
 }
 
@@ -327,7 +328,6 @@ fn load_raw_snapshot(
     on_status: &(dyn Fn(&str) + Sync),
 ) -> Result<(
     Value,
-    Option<Value>,
     Option<zeroshot_world_core::server::render::PreparedPaths>,
 )> {
     if let Some(path) = &input.snapshot_path {
@@ -335,18 +335,18 @@ fn load_raw_snapshot(
         let raw = std::fs::read_to_string(path).map_err(|err| {
             WorldError::InvalidInput(format!("Could not read snapshot {}: {err}", path.display()))
         })?;
-        return Ok((serde_json::from_str(&raw)?, None, None));
+        return Ok((serde_json::from_str(&raw)?, None));
     }
     let combined = collect_target_paths(&input.paths, &input.dirs)?;
     if combined.is_empty() {
         on_status("discovering workspace repositories...");
-        let (value, village) = scan_paths(
+        let value = scan_paths(
             &zeroshot_world_cli::discover_paths(),
             true,
             None,
             input.git_only,
         )?;
-        return Ok((value, village, None));
+        return Ok((value, None));
     }
     let prep = prepare_render_paths_with_status(&combined, &input.clone_opts, on_status)?;
     let n = prep.paths.len();
@@ -355,8 +355,30 @@ fn load_raw_snapshot(
         if n == 1 { "repo" } else { "repos" }
     ));
     let focus = (n == 1).then_some(0);
-    let (value, village) = scan_paths(&prep.paths, false, focus, input.git_only)?;
-    Ok((value, village, Some(prep)))
+    let value = scan_paths(&prep.paths, false, focus, input.git_only)?;
+    Ok((value, Some(prep)))
+}
+
+fn sanitize_git_only(snapshot: Value, preserve_release: bool) -> Result<Value> {
+    let mut typed = world::WorldSnapshot::from_value(snapshot)?;
+    let releases: Vec<_> = if preserve_release {
+        typed
+            .factories
+            .iter()
+            .map(|f| f.settlement.as_ref().and_then(|s| s.release_replay.clone()))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    typed.sanitize_public();
+    if preserve_release {
+        for (factory, release) in typed.factories.iter_mut().zip(releases) {
+            if let Some(settlement) = factory.settlement.as_deref_mut() {
+                settlement.release_replay = release;
+            }
+        }
+    }
+    Ok(typed.to_value())
 }
 
 /// The snapshot, and the temporary clones it was scanned from. A dependency layout reads those checkouts while the
@@ -369,13 +391,18 @@ fn load_snapshot(
     Option<Value>,
     Option<zeroshot_world_core::server::render::PreparedPaths>,
 )> {
-    let (mut snapshot, village, prepared) = load_raw_snapshot(input, on_status)?;
+    let (mut snapshot, prepared) = load_raw_snapshot(input, on_status)?;
+    // Apply --subdir, tags, and markers on the raw snapshot before public sanitization strips repoRoot.
     if let Some(subdir) = &input.subdir {
         on_status(&format!("scoping history to {subdir}..."));
         apply_subdir_scope(&mut snapshot, subdir)?;
     }
     if input.include_tags && input.snapshot_path.is_none() && !input.git_only {
         collect_git_tag_markers(&mut snapshot);
+    }
+    let village = (input.git_only && input.subdir.is_none()).then(|| snapshot.clone());
+    if input.git_only && input.snapshot_path.is_none() {
+        snapshot = sanitize_git_only(snapshot, input.preserve_release)?;
     }
     if let Some(markers) = &input.markers_path {
         merge_markers_file(markers, &mut snapshot)?;
@@ -428,6 +455,7 @@ pub async fn run(args: RenderArgs) -> Result<ExitCode> {
         subdir: args.subdir.clone(),
         include_tags: !args.no_tags,
         git_only,
+        preserve_release: cfg.release.is_some(),
         clone_opts: CloneOptions {
             branch: args.branch.clone(),
             depth: args.clone_depth,
@@ -481,4 +509,52 @@ pub async fn run(args: RenderArgs) -> Result<ExitCode> {
         println!("{}", path.display());
     }
     Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitize_git_only_strips_agents_and_preserves_release_when_requested() {
+        let raw = json!({
+            "schemaVersion": 1,
+            "at": "2026-12-16T00:00:00Z",
+            "expeditions": [{"run": "r1"}],
+            "externalAgents": [{"id": "a1", "state": "working"}],
+            "factories": [{
+                "factory": "demo",
+                "repoRoot": "/tmp/demo",
+                "kind": "repo",
+                "settlement": {
+                    "head": "deadbeef",
+                    "totalCommits": 10,
+                    "totalLoc": 5000,
+                    "releaseReplay": {
+                        "previousTag": "v1.0.0",
+                        "latestTag": "v1.1.0",
+                        "commits": []
+                    }
+                }
+            }]
+        });
+
+        let stripped = sanitize_git_only(raw.clone(), false).unwrap();
+        assert_eq!(stripped["externalAgents"], json!([]));
+        assert_eq!(stripped["expeditions"], json!([]));
+        assert!(stripped["factories"][0].get("repoRoot").is_none());
+        assert!(
+            stripped["factories"][0]["settlement"]
+                .get("releaseReplay")
+                .is_none()
+        );
+
+        let with_release = sanitize_git_only(raw, true).unwrap();
+        assert_eq!(with_release["externalAgents"], json!([]));
+        assert!(with_release["factories"][0].get("repoRoot").is_none());
+        assert_eq!(
+            with_release["factories"][0]["settlement"]["releaseReplay"]["latestTag"],
+            "v1.1.0"
+        );
+    }
 }

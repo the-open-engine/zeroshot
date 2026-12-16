@@ -153,6 +153,7 @@ function candidateBuildings(comp: Compound): CandidateBuilding[] {
 function collectRoomCandidates(
   frame: ReturnType<typeof buildCompoundVillageFrame>,
   snap: VillageSnapshot,
+  epoch: number,
 ): RoomCandidate[] {
   const byPath = new Map<string, RoomCandidate>();
   for (const node of frame.nodes) {
@@ -173,8 +174,8 @@ function collectRoomCandidates(
   for (const shell of frame.shells ?? []) {
     for (const room of shell.rooms) {
       if (byPath.has(room.path)) continue;
-      const ward = findWardByPath(snap.root, snap.tiles, room.path, [], { epoch: Infinity, exact: false });
-      if (!ward) continue;
+      const ward = findWardByPath(snap.root, snap.tiles, room.path, [], { epoch, exact: false });
+      if (!ward || !wardPresentAt(ward, epoch)) continue;
       byPath.set(room.path, {
         path: room.path,
         wx: (room.x0 + room.x1) * 0.5,
@@ -225,8 +226,8 @@ function bestInnerRoom(
 }
 
 /**
- * Inspect the finished compound against its loaded village atlas and pick the richest
- * multi-level building (and inner room, when nested folders exist) to drill into.
+ * Inspect the compound at its active endpoint epoch against its loaded village atlas and
+ * pick the richest multi-level building (and inner room, when nested folders exist) to drill into.
  */
 export function selectDrillDownTarget(
   comp: Compound,
@@ -234,19 +235,19 @@ export function selectDrillDownTarget(
   viewport: Viewport,
 ): DrillDownTarget | null {
   if (!snap?.root || !comp.snap.founded) return null;
-  const headComp: Compound = comp.epochMs === null ? comp : { ...comp, epochMs: null };
+  const epoch = comp.epochMs ?? Infinity;
   let best: { target: DrillDownTarget; score: number } | null = null;
-  for (const cand of candidateBuildings(headComp)) {
-    const ward = findWardByPath(snap.root, snap.tiles, cand.path, [], { epoch: Infinity, exact: false });
-    if (!ward || !wardPresentAt(ward, Infinity) || !snap.tiles.has(ward.id)) continue;
+  for (const cand of candidateBuildings(comp)) {
+    const ward = findWardByPath(snap.root, snap.tiles, cand.path, [], { epoch, exact: false });
+    if (!ward || !wardPresentAt(ward, epoch) || !snap.tiles.has(ward.id)) continue;
     const buildingPose = buildingDivePose(cand.sub, viewport);
     const cam1 = makeCamera(buildingPose, viewport);
-    const frame1 = buildCompoundVillageFrame(headComp, snap, cameraViewRect(cam1), cam1, { focused: true });
+    const frame1 = buildCompoundVillageFrame(comp, snap, cameraViewRect(cam1), cam1, { focused: true });
     if (!frame1.shells?.length) continue;
-    const rooms = collectRoomCandidates(frame1, snap);
+    const rooms = collectRoomCandidates(frame1, snap, epoch);
     const crateNodes = frame1.nodes.filter(n => n.kind === 'file');
     if (!rooms.length && !crateNodes.length) continue;
-    const inner = bestInnerRoom(headComp, snap, rooms, buildingPose.scale, viewport);
+    const inner = bestInnerRoom(comp, snap, rooms, buildingPose.scale, viewport);
     const score =
       (inner ? 1000 + inner.score : 0) +
       Math.min(6, rooms.length) * 45 +

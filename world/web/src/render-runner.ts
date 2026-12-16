@@ -372,23 +372,24 @@ function primaryDrillCompound(state: AppState): Compound | undefined {
 }
 
 function collectDrillMissingTiles(comp: Compound, snap: NonNullable<ReturnType<WorldApp['village']['snapshot']>>) {
+  const epoch = comp.epochMs ?? Infinity;
   const missing: number[] = [];
   const paths = candidateDrillPaths(comp, 10);
   for (const path of paths) {
-    const ward = findWardByPath(snap.root, snap.tiles, path, missing, { epoch: Infinity, exact: false });
+    const ward = findWardByPath(snap.root, snap.tiles, path, missing, { epoch, exact: false });
     if (!ward) continue;
     const tile = snap.tiles.get(ward.id);
     if (!tile) { missing.push(ward.id); continue; }
     // Prefetch first-level interior rooms and one level deeper so multi-level dives never stall.
-    const raw = tileNamedWards(tile, ward.path, id => snap.tiles.get(id), Infinity, missing);
-    const { wards } = unwrapDominantContainer(raw, ward, snap.tiles, Infinity, missing);
+    const raw = tileNamedWards(tile, ward.path, id => snap.tiles.get(id), epoch, missing);
+    const { wards } = unwrapDominantContainer(raw, ward, snap.tiles, epoch, missing);
     const topRooms = [...wards]
       .sort((a, b) => ((b.loc ?? 0) - (a.loc ?? 0)) || ((b.alive ?? b.count) - (a.alive ?? a.count)))
       .slice(0, 6);
     for (const room of topRooms) {
       const roomTile = snap.tiles.get(room.id);
       if (!roomTile) { missing.push(room.id); continue; }
-      const nested = tileNamedWards(roomTile, room.path, id => snap.tiles.get(id), Infinity, missing);
+      const nested = tileNamedWards(roomTile, room.path, id => snap.tiles.get(id), epoch, missing);
       for (const child of nested.slice(0, 4)) {
         if (!snap.tiles.has(child.id)) missing.push(child.id);
       }
@@ -403,7 +404,7 @@ async function prepareRevealDrillDown(
   viewport: { w: number; h: number },
   timeoutMs = 20_000,
 ): Promise<DrillDownTarget | undefined> {
-  if (job.camera !== 'reveal' || job.reducedMotion || job.format === 'png') return undefined;
+  if (job.camera !== 'reveal' || !job.followAction || job.reducedMotion || job.format === 'png') return undefined;
   if (job.villageLayout === 'dependencies' || !app.village.available()) return undefined;
   const totalFrames = Math.max(2, Math.round(job.durationS * job.fps));
   const move = movingFrames(totalFrames, job.fps, job.endHoldS);
@@ -417,14 +418,22 @@ async function prepareRevealDrillDown(
     app.rebuildWorld();
     return undefined;
   }
-  const deadline = performance.now() + timeoutMs;
+  const start = performance.now();
+  const deadline = start + timeoutMs;
+  const historyDeadline = start + Math.min(12_000, timeoutMs * 0.6);
   app.village.ensure(comp.f);
   while (performance.now() < deadline) {
     const snap = app.village.snapshot(comp.f, performance.now(), true);
     if (snap?.root) {
       const missing = collectDrillMissingTiles(comp, snap);
-      if (!missing.length) break;
-      app.village.requestTiles(comp.f, missing);
+      if (missing.length) {
+        app.village.requestTiles(comp.f, missing);
+      } else if (app.village.isTemporaryHead(comp.f) && performance.now() < historyDeadline) {
+        // Wait for the server's history-backed atlas to replace the temporary head-only tree.
+        app.village.awaitHistory(comp.f);
+      } else {
+        break;
+      }
     }
     await sleep(60);
   }

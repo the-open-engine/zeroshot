@@ -128,6 +128,18 @@ export class VillageStore {
     this.streamOf(repo)?.request(ids, paths);
   }
 
+  /** Whether this repository's loaded village is still the server's temporary head-only atlas. */
+  isTemporaryHead(repo: string | VillageTarget) {
+    const stream = this.streamOf(repo);
+    if (!stream?.root) return false;
+    return Boolean(stream.version?.includes('-head-')) || !hasFileHistory(stream.tiles);
+  }
+
+  /** Schedule a root refresh so the history-backed village atlas replaces the fast head-only one. */
+  awaitHistory(repo: string | VillageTarget) {
+    this.streamOf(repo)?.awaitHistory();
+  }
+
   private retainLayouts(state: AppState) {
     const warming = state.activePop === 'skin' && state.villageLayout === 'folders';
     const layout = villageLayouts[warming ? 'dependencies' : state.villageLayout ?? 'folders'];
