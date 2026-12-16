@@ -310,7 +310,7 @@ async fn all_forges_paginate_rank_filter_and_keep_stable_ties() {
             format!("https://{}/acme/top.git", forge.host())
         );
         let requests = mock.requests();
-        assert_eq!(requests.len(), 3);
+        assert_eq!(requests.len(), if forge == Forge::GitHub { 2 } else { 3 });
         for (index, request) in requests.iter().enumerate() {
             assert_eq!(
                 request.path(),
@@ -397,6 +397,92 @@ async fn github_search_rate_limit_falls_back_to_organization_listing() {
         .unwrap();
     assert_eq!(names(&repos), ["org-project"]);
     assert_eq!(mock.requests().len(), 2);
+}
+
+#[tokio::test]
+async fn github_search_stops_after_enough_unique_non_metadata_repositories() {
+    for limit in [1, 2] {
+        let mut replies = vec![
+            Reply::json(payload(
+                Forge::GitHub,
+                json!([
+                    repo(Forge::GitHub, ".github", 100),
+                    repo(Forge::GitHub, "best", 90),
+                    repo(Forge::GitHub, "best", 90),
+                ]),
+            ))
+            .next("Link: </search/repositories?page=2>; rel=\"next\""),
+        ];
+        if limit == 2 {
+            replies.push(
+                Reply::json(payload(
+                    Forge::GitHub,
+                    json!([repo(Forge::GitHub, "second", 80)]),
+                ))
+                .next("Link: </search/repositories?page=3>; rel=\"next\""),
+            );
+        }
+        let mock = Mock::new(replies);
+        let repos = fetch_from_api(&client(), &org(Forge::GitHub), &mock.base, limit)
+            .await
+            .unwrap();
+        assert_eq!(names(&repos), ["best", "second"][..limit]);
+        let requests = mock.requests();
+        assert_eq!(requests.len(), limit);
+        assert!(requests.iter().all(|r| r.path() == "/search/repositories"));
+    }
+}
+
+#[tokio::test]
+async fn later_page_failures_preserve_discovered_repositories() {
+    for forge in [Forge::GitHub, Forge::GitLab, Forge::Codeberg] {
+        for failure in ["429", "500", "invalid-json", "wrong-shape"] {
+            let failed = match failure {
+                "invalid-json" => Reply::body(200, b"not json".to_vec(), ""),
+                "wrong-shape" => Reply::json(json!({"message": "error"})),
+                code => Reply::body(code.parse().unwrap(), Vec::new(), ""),
+            };
+            let mock = Mock::new(vec![
+                Reply::json(payload(forge, json!([repo(forge, "available", 10)])))
+                    .next("Link: </next>; rel=\"next\""),
+                failed,
+            ]);
+            let repos = fetch_from_api(&client(), &org(forge), &mock.base, 2)
+                .await
+                .unwrap();
+            assert_eq!(names(&repos), ["available"], "{forge:?}: {failure}");
+            let requests = mock.requests();
+            assert_eq!(requests.len(), 2);
+            assert_eq!(requests[0].path(), requests[1].path());
+        }
+    }
+}
+
+#[tokio::test]
+async fn successful_empty_listings_take_precedence_over_failed_account_lookups() {
+    for forge in [Forge::GitHub, Forge::GitLab, Forge::Codeberg] {
+        for empty_user in [false, true] {
+            let mut replies = Vec::new();
+            if forge == Forge::GitHub {
+                replies.push(Reply::body(429, Vec::new(), ""));
+            }
+            if empty_user {
+                replies.extend([Reply::body(404, Vec::new(), ""), Reply::json(json!([]))]);
+            } else {
+                replies.extend([Reply::json(json!([])), Reply::body(404, Vec::new(), "")]);
+            }
+            let mock = Mock::new(replies);
+            let error = fetch_from_api(&client(), &org(forge), &mock.base, 0)
+                .await
+                .unwrap_err();
+            assert!(matches!(error, WorldError::NotFound(_)), "{error}");
+            assert!(error.to_string().contains(&org(forge).to_string()));
+            assert_eq!(
+                mock.requests().len(),
+                if forge == Forge::GitHub { 3 } else { 2 }
+            );
+        }
+    }
 }
 
 #[tokio::test]

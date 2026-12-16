@@ -223,12 +223,31 @@ async fn list_repos(
             ("page", page.to_string()),
             (size_key, PAGE_SIZE.to_string()),
         ]);
-        let (payload, headers) = fetch_json(client, url, &query).await?;
-        let items = if search { &payload["items"] } else { &payload }
-            .as_array()
-            .ok_or_else(|| WorldError::External("Invalid discovery repository list".into()))?;
+        let (payload, headers) = match fetch_json(client, url, &query).await {
+            Ok(page) => page,
+            // A later failure must not discard repositories from successful pages.
+            Err(_) if !repos.is_empty() => break,
+            Err(error) => return Err(error),
+        };
+        let Some(items) = (if search { &payload["items"] } else { &payload }).as_array() else {
+            if !repos.is_empty() {
+                break;
+            }
+            return Err(WorldError::External(
+                "Invalid discovery repository list".into(),
+            ));
+        };
         repos.extend(items.iter().filter_map(|value| forge.repository(value)));
-        if !has_next_page(&headers, items.len()) {
+        // GitHub search is already ordered by stars; lower-ranked pages cannot improve the set.
+        let enough = search
+            && repos
+                .iter()
+                .filter(|(repo, _)| repo.repo_name != ".github")
+                .map(|(repo, _)| &repo.url)
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+                >= limit;
+        if enough || !has_next_page(&headers, items.len()) {
             break;
         }
     }
@@ -249,6 +268,7 @@ async fn list_repos(
 /// Fetch up to 24 most-starred public, non-fork, non-archived repositories (default 8).
 /// Each source scans at most 10 pages of 100 repositories. GitHub search falls back to account
 /// listings on errors, rate limits, or empty results; organization/group listings fall back to users.
+/// Repositories from successful pages are retained if a later page fails.
 pub fn fetch_org_repos(org: &OrgSpec, max_repos: usize) -> Result<Vec<RemoteSpec>> {
     let client = client_builder(HTTP_TIMEOUT).build().map_err(|e| {
         WorldError::External(format!("Could not create discovery HTTP client: {e}"))
@@ -294,6 +314,7 @@ async fn fetch_from_api(
         }
     }
     let mut last_error = None;
+    let mut listed = false;
     for user in [false, true] {
         let url = format!("{api_base}{}", forge.listing_path(&org.name, user));
         match list_repos(
@@ -307,11 +328,11 @@ async fn fetch_from_api(
         .await
         {
             Ok(repos) if !repos.is_empty() => return Ok(repos),
-            Ok(_) => {}
+            Ok(_) => listed = true,
             Err(error) => last_error = Some(error),
         }
     }
-    if let Some(error) = last_error {
+    if !listed && let Some(error) = last_error {
         Err(WorldError::External(format!(
             "Could not list public repositories for '{org}': {error}"
         )))
