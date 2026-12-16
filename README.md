@@ -8,7 +8,7 @@
 
 Your software factory as a typed JSON directed cyclic graph. Wrap Claude Code, Codex, Copilot CLI, and other coding agents in a deterministic engine.
 
-[zeroshot.sh](https://zeroshot.sh/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot) · [Docs](https://zeroshot.sh/docs/) · [Graph mechanisms](https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#mechanisms) · [Research blog](https://zeroshot.sh/blog/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot) · [Platform](https://app.zeroshot.sh/docs) · [Discord](https://theopenengine.com/discord)
+[zeroshot.sh](https://zeroshot.sh/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot) · [Docs](https://zeroshot.sh/docs/) · [Graph mechanisms](https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#mechanisms) · [World](https://zeroshot.sh/world/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot) · [Research blog](https://zeroshot.sh/blog/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot) · [Platform](https://app.zeroshot.sh/docs) · [Discord](https://theopenengine.com/discord)
 
 [![GitHub stars](https://img.shields.io/github/stars/the-open-engine/zeroshot?style=flat&color=c2240c&labelColor=26221c)](https://github.com/the-open-engine/zeroshot/stargazers) [![npm](https://img.shields.io/npm/v/@the-open-engine-company/zeroshot?style=flat&color=4a433a&labelColor=26221c)](https://www.npmjs.com/package/@the-open-engine-company/zeroshot) [![PyPI](https://img.shields.io/pypi/v/the-open-engine-zeroshot?style=flat&color=4a433a&labelColor=26221c)](https://pypi.org/project/the-open-engine-zeroshot/) [![license](https://img.shields.io/badge/license-MIT-4a433a?style=flat&labelColor=26221c)](LICENSE)
 
@@ -69,6 +69,28 @@ The same arctic flight game built in one Codex session versus a three-reviewer (
   </a>
 </p>
 
+## World (beta)
+
+A village is a repo. Map your local Git history and live factories on one interactive blueprint, as
+the foundation for watching autonomous software factories work across all your projects.
+[Explore our live map on zeroshot.sh/world](https://zeroshot.sh/world/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot).
+
+<p align="center">
+  <a href="https://zeroshot.sh/world/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot">
+    <img src="docs/assets/zeroshot-world-preview.webp" alt="Blueprint map of zeroshot, zeroshot-platform, and zeroshot-landing-page connected by glowing roads, showing lines of code and growth through December 2026." width="840" />
+  </a>
+</p>
+
+Run it locally inside any checkout or across a folder of repositories with no API keys or account,
+or save a 15-second MP4 with `zeroshot world render`.
+
+```bash
+npx -y @the-open-engine-company/zeroshot world --all
+```
+
+See the [World replay guide](docs/guides/observe-and-control.md#replay-a-repository-on-the-map-beta)
+for MP4 export, privacy scope, and [Factory Feed v1](world/docs/factory-feed.md) integration.
+
 ## Your factory is a JSON file
 
 A zeroshot factory is a [typed JSON directed cyclic graph](docs/reference/cluster/graph.md)
@@ -88,7 +110,8 @@ in CI, or on managed targets.
 - **Deterministic script steps:** run tests, linters, or builds as shell [`script`](docs/reference/runtime-plan.md#script)
   steps with zero model calls, plus workspace [setup, startup and teardown](docs/guides/runtime-environments.md).
 - **Durable state and recovery:** local runs persist to SQLite; resume failed runs from checkpoints,
-  steer a live node, stream `watch`/`logs`, or replay in `zeroshot ui`. [Observe and control](docs/guides/observe-and-control.md)
+  steer a live node, stream `watch`/`logs`, inspect runs in `zeroshot ui`, or replay repositories on
+  a map with `zeroshot world`. [Observe and control](docs/guides/observe-and-control.md)
 
 ### Graph mechanisms
 
