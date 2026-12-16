@@ -190,6 +190,7 @@ fn groups_hosted_factories_by_repo_and_projects_foundries_and_observations() {
         profiles,
         executions,
         errors: BTreeMap::new(),
+        succeeded_scopes: ["org".into(), "user".into()].into(),
     };
 
     let payload = project_hosted_factories(&snapshot);
@@ -311,6 +312,7 @@ fn expands_reused_saved_profile_imports_and_surfaces_read_errors() {
         profiles,
         executions: BTreeMap::new(),
         errors,
+        succeeded_scopes: ["org".into(), "user".into()].into(),
     };
 
     let payload = project_hosted_factories(&snapshot);
@@ -378,6 +380,7 @@ fn retains_earlier_observations_across_refreshes_at_snapshot_time() {
             profiles: profiles.clone(),
             executions,
             errors: BTreeMap::new(),
+            succeeded_scopes: ["org".into(), "user".into()].into(),
         }
     };
 
@@ -414,6 +417,7 @@ fn retains_earlier_observations_across_refreshes_at_snapshot_time() {
         profiles: profiles.clone(),
         executions: BTreeMap::new(),
         errors: failed_errors,
+        succeeded_scopes: ["org".into(), "user".into()].into(),
     };
     let _ = project_hosted_factories_at(&failed_snap, parse("2026-12-15T18:01:00Z"), &mut history);
 
@@ -461,9 +465,177 @@ fn retains_earlier_observations_across_refreshes_at_snapshot_time() {
     assert!(obs4[2]["active"].as_array().unwrap().is_empty());
 
     // After a factory disappears for MAX_ABSENT_FACTORY_POLLS consecutive polls, its bucket is evicted.
-    let empty_snap = HostedFactoriesSnapshot::default();
+    let empty_snap = HostedFactoriesSnapshot {
+        succeeded_scopes: ["org".into(), "user".into()].into(),
+        ..Default::default()
+    };
     for _ in 0..8 {
         let _ = project_hosted_factories_at(&empty_snap, t4, &mut history);
     }
     assert!(history.by_factory.is_empty());
+}
+
+fn observation_snapshot(scope: &str, count: usize) -> HostedFactoriesSnapshot {
+    let factories: Vec<_> = (0..count)
+        .map(|index| HostedFactoryRecord {
+            id: format!("{scope}-{index:03}"),
+            scope: scope.into(),
+            name: format!("Factory {index}"),
+            configuration: HostedFactoryConfiguration {
+                profile: HostedFactoryProfileRef {
+                    scope: RunProfileScope::Org,
+                    name: "demo-fix".into(),
+                },
+                workspace: HostedFactoryWorkspace::Managed,
+            },
+        })
+        .collect();
+    let executions = factories
+        .iter()
+        .map(|factory| {
+            (
+                factory.id.clone(),
+                vec![HostedFactoryExecution {
+                    run_id: format!("run-{}", factory.id),
+                    start_kind: None,
+                    trigger_name: None,
+                    resource_url: None,
+                    submitted_at: "2026-12-15T18:00:00Z".into(),
+                    duration_ms: None,
+                    status: json!({
+                        "phase": "running",
+                        "activeExecutions": [{ "node": "worker" }]
+                    }),
+                }],
+            )
+        })
+        .collect();
+    HostedFactoriesSnapshot {
+        factories,
+        executions,
+        succeeded_scopes: [scope.into()].into(),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn world_present_factories_above_tracking_limit_retain_observations() {
+    let count = super::MAX_TRACKED_FACTORIES + 1;
+    let mut snapshot = observation_snapshot("org", count);
+    let mut history = ObservationLog::default();
+    let first_at = OffsetDateTime::parse("2026-12-15T18:00:30Z", &Rfc3339).unwrap();
+    project_hosted_factories_at(&snapshot, first_at, &mut history);
+    assert_eq!(history.by_factory.len(), count);
+
+    // A listed factory is protected even when its execution read fails.
+    snapshot.executions.remove("org-000");
+    for executions in snapshot.executions.values_mut() {
+        executions[0].status["activeExecutions"][0]["node"] = json!("review");
+    }
+    let payload = project_hosted_factories_at(
+        &snapshot,
+        first_at + time::Duration::seconds(30),
+        &mut history,
+    );
+    assert_eq!(history.by_factory.len(), count);
+    assert_eq!(history.by_factory["org-000"].runs["run-org-000"].len(), 1);
+    for run in &payload.runs {
+        let observations = run["runDetails"]["observations"].as_array().unwrap();
+        assert_eq!(observations.len(), 2);
+        assert_eq!(observations[0]["at"], timestamp_ms(first_at));
+        assert_eq!(observations[0]["active"][0]["node"], "worker");
+        assert_eq!(observations[1]["active"][0]["node"], "review");
+    }
+}
+
+#[test]
+fn world_failed_scope_listings_preserve_history_until_confirmed_absent() {
+    for (failed_scope, succeeded_scope) in [("org", "user"), ("user", "org")] {
+        let mut snapshot = observation_snapshot(failed_scope, 1);
+        let healthy = observation_snapshot(succeeded_scope, 1);
+        snapshot.factories.extend(healthy.factories);
+        snapshot.executions.extend(healthy.executions);
+        snapshot.succeeded_scopes.extend(healthy.succeeded_scopes);
+        let mut history = ObservationLog::default();
+        let first_at = OffsetDateTime::parse("2026-12-15T18:00:30Z", &Rfc3339).unwrap();
+        project_hosted_factories_at(&snapshot, first_at, &mut history);
+
+        let partial = HostedFactoriesSnapshot {
+            succeeded_scopes: [succeeded_scope.into()].into(),
+            ..Default::default()
+        };
+        let failed_id = format!("{failed_scope}-000");
+        let deleted_id = format!("{succeeded_scope}-000");
+        for poll in 1..=super::MAX_ABSENT_FACTORY_POLLS + 4 {
+            project_hosted_factories_at(&partial, first_at, &mut history);
+            assert!(history.by_factory.contains_key(&failed_id));
+            assert_eq!(
+                history.by_factory.contains_key(&deleted_id),
+                poll < super::MAX_ABSENT_FACTORY_POLLS
+            );
+        }
+
+        // Failed listings must not count toward the grace period after listing recovers.
+        let empty = HostedFactoriesSnapshot {
+            succeeded_scopes: ["org".into(), "user".into()].into(),
+            ..Default::default()
+        };
+        for _ in 1..super::MAX_ABSENT_FACTORY_POLLS {
+            project_hosted_factories_at(&empty, first_at, &mut history);
+            assert!(history.by_factory.contains_key(&failed_id));
+        }
+
+        let mut recovered = observation_snapshot(failed_scope, 1);
+        for executions in recovered.executions.values_mut() {
+            executions[0].status["activeExecutions"][0]["node"] = json!("review");
+        }
+        let payload = project_hosted_factories_at(
+            &recovered,
+            first_at + time::Duration::minutes(5),
+            &mut history,
+        );
+        let observations = payload.runs[0]["runDetails"]["observations"]
+            .as_array()
+            .unwrap();
+        assert_eq!(observations.len(), 2);
+        assert_eq!(observations[0]["at"], timestamp_ms(first_at));
+        assert_eq!(observations[0]["active"][0]["node"], "worker");
+        assert_eq!(observations[1]["active"][0]["node"], "review");
+
+        for _ in 0..super::MAX_ABSENT_FACTORY_POLLS {
+            project_hosted_factories_at(&empty, first_at, &mut history);
+        }
+        assert!(history.by_factory.is_empty());
+    }
+}
+
+#[test]
+fn world_tracking_limit_only_evicts_confirmed_absent_factories() {
+    let count = super::MAX_TRACKED_FACTORIES;
+    let mut snapshot = observation_snapshot("org", count);
+    let users = observation_snapshot("user", 2);
+    snapshot.factories.extend(users.factories);
+    snapshot.executions.extend(users.executions);
+    snapshot.succeeded_scopes.extend(users.succeeded_scopes);
+    let mut history = ObservationLog::default();
+    let at = OffsetDateTime::parse("2026-12-15T18:00:30Z", &Rfc3339).unwrap();
+    project_hosted_factories_at(&snapshot, at, &mut history);
+    assert_eq!(history.by_factory.len(), count + 2);
+
+    // Org listing failed, one user factory was deleted, and the present factory's
+    // execution read failed. Only the deleted factory is eligible for size eviction.
+    let mut partial = observation_snapshot("user", 1);
+    partial.executions.clear();
+    for _ in 0..super::MAX_ABSENT_FACTORY_POLLS + 4 {
+        project_hosted_factories_at(&partial, at, &mut history);
+        assert_eq!(history.by_factory.len(), count + 1);
+        assert!(!history.by_factory.contains_key("user-001"));
+        assert_eq!(history.by_factory["user-000"].runs["run-user-000"].len(), 1);
+        for index in 0..count {
+            let id = format!("org-{index:03}");
+            let observations = &history.by_factory[&id].runs[&format!("run-{id}")];
+            assert_eq!(observations.len(), 1);
+            assert_eq!(observations[0].at, timestamp_ms(at));
+        }
+    }
 }

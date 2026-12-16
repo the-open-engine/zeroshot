@@ -29,6 +29,7 @@ const MAX_TRACKED_FACTORIES: usize = 256;
 
 #[derive(Default)]
 struct FactoryObservationBucket {
+    scope: String,
     last_seen_poll: u64,
     runs: BTreeMap<String, Vec<schema::RunObservation>>,
 }
@@ -63,11 +64,17 @@ impl ObservationLog {
 
     fn record(
         &mut self,
-        factory_id: &str,
+        factory: &HostedFactoryRecord,
         run_id: &str,
         sample: &ObservationSample<'_>,
     ) -> Vec<schema::RunObservation> {
-        let bucket = self.by_factory.entry(factory_id.to_owned()).or_default();
+        let bucket = self
+            .by_factory
+            .entry(factory.id.clone())
+            .or_insert_with(|| FactoryObservationBucket {
+                scope: factory.scope.clone(),
+                ..Default::default()
+            });
         bucket.last_seen_poll = self.poll;
         let entry = bucket.runs.entry(run_id.to_owned()).or_default();
         if sample.phase == "finished" {
@@ -122,17 +129,21 @@ impl ObservationLog {
         }
     }
 
-    /// Evict factories absent from the fetched factory list across multiple consecutive polls,
-    /// while preserving history through single-poll listing glitches and per-factory read errors.
-    fn prune_stale_factories(&mut self) {
+    /// Evict confirmed absences across consecutive successful scope listings. The tracking
+    /// limit is soft: current factories and scopes that failed to list keep their history.
+    fn prune_stale_factories(&mut self, succeeded_scopes: &BTreeSet<String>) {
         let poll = self.poll;
         self.by_factory.retain(|_, bucket| {
+            if !succeeded_scopes.contains(&bucket.scope) {
+                bucket.last_seen_poll = poll;
+            }
             poll.saturating_sub(bucket.last_seen_poll) < MAX_ABSENT_FACTORY_POLLS
         });
         while self.by_factory.len() > MAX_TRACKED_FACTORIES {
             let Some(oldest) = self
                 .by_factory
                 .iter()
+                .filter(|(_, bucket)| bucket.last_seen_poll < poll)
                 .min_by_key(|(_, bucket)| bucket.last_seen_poll)
                 .map(|(id, _)| id.clone())
             else {
@@ -425,7 +436,7 @@ fn project_execution(
         active: &active,
         suspension_reason,
     };
-    let observations = history.record(&ctx.factory.id, &exec.run_id, &sample);
+    let observations = history.record(ctx.factory, &exec.run_id, &sample);
 
     let run_row = schema::Run {
         id: exec.run_id.clone(),
@@ -551,7 +562,7 @@ pub(crate) fn project_hosted_factories_at(
         }
     }
 
-    history.prune_stale_factories();
+    history.prune_stale_factories(&snapshot.succeeded_scopes);
 
     for (town_name, warnings) in town_warnings {
         if let Some(entry) = towns.get_mut(&town_name) {

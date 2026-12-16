@@ -7,6 +7,24 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
+// Run adapter regressions before both the full replay and platform smoke paths.
+execFileSync(
+  'cargo',
+  [
+    'test',
+    '--locked',
+    '-p',
+    'zeroshot',
+    '--bin',
+    'zeroshot',
+    '--features',
+    'world',
+    '--',
+    'world_',
+  ],
+  { cwd: resolve(import.meta.dirname, '../../..'), stdio: 'inherit' }
+);
+
 const binary = resolve(process.argv[2]);
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'world-test-')));
 const home = join(root, 'home');
