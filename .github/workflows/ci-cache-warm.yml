@@ -110,25 +110,59 @@ jobs:
           npm --prefix ui run build
           npm --prefix world/web ci --ignore-scripts --no-audit --no-fund
           npm --prefix world/web run build
-          cargo test --locked --workspace --no-run
-          cargo test --locked -p zeroshot --features ui --no-run
+          cargo test --locked --workspace --lib --bins --no-run
+          cargo test --locked -p zeroshot --features ui --lib --bins --no-run
           cargo build --locked -p zeroshot --bin zeroshot --features ui,world
-          cargo test --locked --manifest-path world/Cargo.toml --target-dir target --no-run
+          cargo test --locked --manifest-path world/Cargo.toml --target-dir target --lib --bins --no-run
 
-      - name: Prune workspace binaries to keep dependency cache lean
+      - name: Prune workspace artifacts to keep dependency cache lean
         if: steps.cargo-restore.outputs.cache-hit != 'true'
         shell: bash
         run: |
-          rm -rf \
-            target/debug/deps/zeroshot* \
-            target/debug/deps/libzeroshot* \
-            target/debug/deps/openengine_* \
-            target/debug/deps/libopenengine_* \
-            target/debug/deps/native_v2_* \
-            target/debug/deps/fault_contract* \
-            target/debug/deps/local_workspaces* \
-            target/debug/.fingerprint/zeroshot-* \
-            target/debug/.fingerprint/openengine-*
+          node - <<'JS'
+          const { execFileSync } = require("node:child_process");
+          const fs = require("node:fs");
+          const path = require("node:path");
+
+          const pkgNames = new Set();
+          const targetNames = new Set();
+          for (const manifest of ["Cargo.toml", "world/Cargo.toml"]) {
+            const meta = JSON.parse(
+              execFileSync(
+                "cargo",
+                ["metadata", "--no-deps", "--format-version", "1", "--manifest-path", manifest],
+                { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 },
+              ),
+            );
+            for (const pkg of meta.packages) {
+              pkgNames.add(pkg.name);
+              targetNames.add(pkg.name.replace(/-/g, "_"));
+              for (const target of pkg.targets) {
+                if (target.kind.includes("custom-build")) continue;
+                targetNames.add(target.name.replace(/-/g, "_"));
+              }
+            }
+          }
+
+          const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          const depRe = new RegExp(
+            `^(?:lib)?(?:${[...targetNames].map(esc).join("|")})(?:-[0-9a-f]{16}(?:\\.|$)|\\.(?:d|exe|pdb|rlib|rmeta|dSYM)$|$)`,
+          );
+          const pkgRe = new RegExp(`^(?:${[...pkgNames].map(esc).join("|")})-[0-9a-f]{16}$`);
+
+          for (const [dir, re] of [
+            ["target/debug/deps", depRe],
+            ["target/debug/build", pkgRe],
+            ["target/debug/.fingerprint", pkgRe],
+          ]) {
+            if (!fs.existsSync(dir)) continue;
+            for (const entry of fs.readdirSync(dir)) {
+              if (re.test(entry)) {
+                fs.rmSync(path.join(dir, entry), { recursive: true, force: true });
+              }
+            }
+          }
+          JS
 
       - name: Save Cargo dependency cache on main
         if: steps.cargo-restore.outputs.cache-hit != 'true'
