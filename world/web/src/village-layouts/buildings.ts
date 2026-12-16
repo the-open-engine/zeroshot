@@ -1,5 +1,11 @@
 import type { Building } from '../layout/types';
-import { buildDistrictSubBuildings, buildModuleBuilding } from '../archetypes';
+import {
+  amphitheaterAngle,
+  buildingClearance,
+  buildDistrictSubBuildings,
+  buildModuleBuilding,
+  moduleFootprintRadius,
+} from '../archetypes';
 import { GroundSpace } from '../ground-space';
 import { P } from '../iso-primitives';
 import { baseName } from '../village-grouping';
@@ -44,19 +50,57 @@ function sizeLoc(layout: LayoutDistrict, lot: Lot, group: TreeGroup | undefined)
   return layout.measure === 'importers' ? Math.max(loc, (lot.importers ?? 0) * 900) : loc;
 }
 
+/**
+ * Footprint magnitude for one unit under the layout's active measure: importers count directly in dependency
+ * layouts; otherwise a cluster uses its live total LOC and a standalone file uses its own LOC.
+ */
+function footprintLoc(layout: LayoutDistrict, unit: Unit & { lot: Lot }) {
+  if (layout.measure === 'importers') return (unit.lot.importers ?? 0) * 900;
+  return (unit.group && !unit.main ? wardAt(unit.group, Infinity).loc : unit.lot.loc) ?? 0;
+}
+
+function ringAngle(index: number, total: number) {
+  const rank = index - 1;
+  const rest = Math.max(1, total - 1);
+  if (rank < 6) return amphitheaterAngle(rank, Math.min(6, rest));
+  if (rank < 15) return amphitheaterAngle(rank - 6, Math.min(9, rest - 6));
+  return amphitheaterAngle(rank - 15, Math.max(1, rest - 15));
+}
+
+function unitOrder(layout: LayoutDistrict, all: Unit[]) {
+  const valid = all.filter((u): u is Unit & { lot: Lot } => Boolean(u.lot));
+  const head = valid.filter(u => u.main);
+  const rest = valid
+    .filter(u => !u.main)
+    .sort((a, b) => {
+      const diff = footprintLoc(layout, b) - footprintLoc(layout, a);
+      if (diff !== 0) return diff;
+      return (a.group?.ward.path ?? a.lot.path).localeCompare(b.group?.ward.path ?? b.lot.path);
+    });
+  return [...head, ...rest];
+}
+
 /** Reserve one unit's ground (absent files too, so another file's creation cannot reshuffle existing buildings). */
-function placeUnit(layout: LayoutDistrict, ground: GroundSpace, unit: Unit & { lot: Lot }, i: number, count: number) {
+function placeUnit(
+  layout: LayoutDistrict,
+  ground: GroundSpace,
+  unit: Unit & { lot: Lot },
+  slot: { index: number; total: number },
+) {
   const { lot, group, main } = unit;
-  const weight = Math.log2(1 + (lot[layout.measure] ?? 0));
-  const rx = (group?.ward.cluster ? 0.42 : 0.24) + Math.min(1.0, weight * 0.12), ry = rx * 0.86;
-  const r = Math.hypot(rx, ry) + 0.14;
-  const angle = i * 2.39996;
-  const distance = main || count === 1 ? 0 : 0.72 + Math.sqrt(i) * 0.56;
-  const at = ground.place({ x: Math.cos(angle) * distance, y: Math.sin(angle) * distance }, r, angle);
+  const { index, total } = slot;
+  const fpLoc = footprintLoc(layout, unit);
+  const weight = Math.log2(1 + fpLoc);
+  const isMain = main || index === 0;
+  const rx = moduleFootprintRadius(fpLoc, Boolean(group?.ward.cluster));
+  const ry = rx * 0.86;
   const path = group?.ward.path ?? lot.path;
-  const isMain = main || i === 0;
   const look = buildModuleBuilding({ path, rx, ry, loc: sizeLoc(layout, lot, group), files: group?.ward.count, isMain });
-  const placed: PlacedUnit = { unit, dx: at.x, dy: at.y, rx: look.rx, ry: look.ry, weight, first: i === 0, path, label: baseName(path), look, isMain };
+  const r = buildingClearance(look.rx, look.ry, look.peakZ, 0.14);
+  const angle = index === 0 ? 0 : ringAngle(index, total);
+  const distance = main || total === 1 || index === 0 ? 0 : 0.72 + Math.sqrt(index) * 0.56;
+  const at = ground.place({ x: Math.cos(angle) * distance, y: Math.sin(angle) * distance }, r, angle);
+  const placed: PlacedUnit = { unit, dx: at.x, dy: at.y, rx: look.rx, ry: look.ry, weight, first: index === 0, path, label: baseName(path), look, isMain };
   return { placed, reach: Math.hypot(at.x, at.y) + r };
 }
 
@@ -67,10 +111,9 @@ function planDistrict(layout: LayoutDistrict): StaticDistrictPlan {
   const ground = new GroundSpace();
   const placed: PlacedUnit[] = [];
   let radius = 0.38;
-  const all = units(layout.group);
-  for (const [i, unit] of all.entries()) {
-    if (!unit.lot) continue;
-    const at = placeUnit(layout, ground, { ...unit, lot: unit.lot }, i, all.length);
+  const ordered = unitOrder(layout, units(layout.group));
+  for (const [index, unit] of ordered.entries()) {
+    const at = placeUnit(layout, ground, unit, { index, total: ordered.length });
     radius = Math.max(radius, at.reach);
     placed.push(at.placed);
   }

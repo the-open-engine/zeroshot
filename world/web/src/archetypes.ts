@@ -306,23 +306,31 @@ function buildSatelliteSub(spec: Subdivision, s: number, ringAngle0: number, rnd
   };
 }
 
-function childBuildingPos(idx: number, opts: { px: number; py: number; mainR: number; r: number; ringAngle0: number; rnd: () => number }) {
+function childBuildingPos(idx: number, opts: { px: number; py: number; mainR: number; r: number; count: number; rnd: () => number }) {
   if (idx === 0) return { x: opts.px, y: opts.py };
   if (idx >= 10) {
-    const a = opts.ringAngle0 + 1.05 + (idx - 10) * 2.39996 + (opts.rnd() - 0.5) * 0.16;
+    const ringTotal = Math.max(1, opts.count - 10);
+    const a = amphitheaterAngle(idx - 10, ringTotal, (opts.rnd() - 0.5) * 0.16);
     const dist = opts.mainR + opts.r + 2.55 + (idx - 10) * 0.20;
     return { x: opts.px + Math.cos(a) * dist, y: opts.py + Math.sin(a) * dist };
   }
   const outer = idx >= 5;
-  const slotPos = outer ? OUTER_RING_ORDER[(idx - 5) % 5] : INNER_RING_ORDER[(idx - 1) % 4];
-  const ringSlots = outer ? 5 : 4;
-  const a = opts.ringAngle0 + (outer ? 0.55 : 0) + slotPos * (Math.PI * 2 / ringSlots) + (opts.rnd() - 0.5) * 0.18;
+  const ringRank = outer ? idx - 5 : idx - 1;
+  const ringTotal = outer ? Math.min(5, Math.max(1, opts.count - 5)) : Math.min(4, Math.max(1, opts.count - 1));
+  const a = amphitheaterAngle(ringRank, ringTotal, (opts.rnd() - 0.5) * 0.18);
   const dist = opts.mainR + opts.r + (outer ? 1.65 : 0.78);
   return { x: opts.px + Math.cos(a) * dist, y: opts.py + Math.sin(a) * dist };
 }
 
-/** Wall height of one storey: however few lines a folder holds, its building is a house beside its town hall, not a roof on the ground. */
+/** Wall height of one storey: a lone folder beside its town hall stays a house, never a roof on the ground. */
 const STOREY_H = 14;
+/** Squat cottage floor for small sub-modules inside a cluster so negative space amplifies landmark scale. */
+const COTTAGE_H = 9;
+const MIN_SCALE_LOC = 80;
+const FOOTPRINT_CAP_LOC = 80_000;
+const LOC_LOG_SPAN = Math.log2(FOOTPRINT_CAP_LOC / MIN_SCALE_LOC);
+/** Isometric back-of-screen direction (`x + y` minimum in `P(x, y, z)`), where tall buildings never block front neighbors. */
+const ISO_BACK_ANGLE = (-3 * Math.PI) / 4;
 
 /** Lines one file of prose, config or protocol is worth when the line counter skips its folder (docs, planning, contracts). */
 const FILE_LOC = 180;
@@ -334,36 +342,60 @@ export function moduleLoc(loc: number | undefined, files: number | undefined) {
 }
 
 /**
- * Weight of one module on its own scale. Sub-modules run from a few hundred to ~100k lines, so the 500k
- * town scale (`locWeight`) would draw nearly all of them as the same one-storey house.
+ * Normalized log-power curve across 80 -> 80k LOC (`w` in [0, 1] for footprints) with gentle continued
+ * vertical rise (`v`) above 80k so massive monorepo modules still differentiate without forming occlusion walls.
  */
-function moduleWeight(loc: number) {
-  return Math.pow(Math.max(0, loc) / 35000, 0.45);
+function moduleSizeCurve(loc: number) {
+  const s = Math.max(0, Math.log2(Math.max(MIN_SCALE_LOC, loc) / MIN_SCALE_LOC) / LOC_LOG_SPAN);
+  const w = Math.pow(Math.min(1, s), 1.18);
+  const v = s > 1 ? 1 + (s - 1) * 0.42 : w;
+  return { w, v };
+}
+
+/** Shared ground radius from LOC so folder buildings and village/cluster layouts obey one sizing scale. */
+export function moduleFootprintRadius(loc: number, isMain: boolean) {
+  const { w } = moduleSizeCurve(loc);
+  return isMain ? 0.46 + w * 0.38 : 0.25 + w * 0.49;
+}
+
+/** Modest height-aware clearance around tall multi-storey landmarks so they do not bury short neighbors or bloat town density. */
+export function buildingClearance(rx: number, ry: number, peakZ: number, pad = 0.14) {
+  return Math.hypot(rx, ry) + pad + Math.min(0.18, Math.max(0, peakZ - 48) * 0.0025);
+}
+
+/**
+ * Fan ranked siblings symmetrically from isometric north-west (back) to south-east (front) while
+ * leaving the dead-center `-3π/4` shadow corridor behind the center landmark clear.
+ */
+export function amphitheaterAngle(rank: number, total: number, jitter = 0) {
+  if (total <= 1) return ISO_BACK_ANGLE - Math.PI / 3 + jitter;
+  const delta = (Math.PI * 2) / total;
+  const side = rank % 2 === 0 ? -1 : 1;
+  const slot = Math.floor(rank / 2) + 0.5;
+  return ISO_BACK_ANGLE + side * slot * delta + jitter;
 }
 
 function childBuildingScale(cLoc: number, isMain: boolean, seed = 0) {
-  const weight = moduleWeight(cLoc);
-  // Stop widening once the plot is full. Match both value and slope at the
-  // join, then give each doubling of a large module the same extra height.
-  const w = Math.min(1.25, weight);
-  const height = weight > w ? w * (1 + Math.log(weight / w)) : weight;
-  // Neighbours of the same size still differ by a few courses of wall.
-  const jitter = 0.9 + ((seed >>> 4) % 21) / 100;
-  const h = Math.max(STOREY_H, Math.round((STOREY_H + height * 44) * jitter * (isMain ? 1 : 0.88)));
+  const { w, v } = moduleSizeCurve(cLoc);
+  // Subtle organic texture (±4%) without letting smaller neighbors randomly out-height larger ones.
+  const jitter = 0.96 + ((seed >>> 4) % 9) / 100;
+  const baseH = isMain ? STOREY_H : COTTAGE_H;
+  const spanH = isMain ? 46 : 44;
+  const h = Math.max(baseH, Math.round((baseH + v * spanH) * jitter));
   return {
     cWeight: locWeight(cLoc),
     tier: cLoc >= 4000 ? 2 : cLoc >= 250 ? 1 : 0,
-    masonry: Math.max(0, Math.min(1, (w - 0.1) / 0.38)),
-    r: isMain ? Math.max(0.46, 0.38 + w * 0.36) : Math.max(0.36, 0.3 + w * 0.3),
+    masonry: Math.max(0, Math.min(1, (w - 0.18) / 0.55)),
+    r: moduleFootprintRadius(cLoc, isMain),
     h,
-    stories: cLoc >= 25000 && h >= 44 ? 3 : cLoc >= 5000 && h >= 24 ? 2 : 1,
+    stories: cLoc >= 20000 && h >= 36 ? 3 : cLoc >= 3000 && h >= 21 ? 2 : 1,
   };
 }
 
 function buildRealChildSub(
   child: FolderChild,
   idx: number,
-  opts: { px: number; py: number; mainR: number; ratio: number; ringAngle0: number; fresh: boolean; folderStack?: string | null; townStyle: string },
+  opts: { px: number; py: number; mainR: number; ratio: number; count: number; fresh: boolean; folderStack?: string | null; townStyle: string },
 ): Building {
   const cLoc = Math.max(80, Math.round(moduleLoc(child.loc, child.files) * opts.ratio));
   const cSeed = strSeed(child.path + ':bldg');
@@ -372,7 +404,7 @@ function buildRealChildSub(
   const baseRoof = archetypeRoofColor(arch, PALETTES.districtRoofs[strSeed(child.path) % PALETTES.districtRoofs.length], cSeed);
   const isMain = idx === 0;
   const sz = childBuildingScale(cLoc, isMain, cSeed);
-  const { x, y } = childBuildingPos(idx, { px: opts.px, py: opts.py, mainR: opts.mainR, r: sz.r, ringAngle0: opts.ringAngle0, rnd });
+  const { x, y } = childBuildingPos(idx, { px: opts.px, py: opts.py, mainR: opts.mainR, r: sz.r, count: opts.count, rnd });
   const spec: Subdivision = {
     px: x, py: y, n: cLoc, weight: sz.cWeight, tier: sz.tier, arch, count: 1, masonry: sz.masonry,
     baseRoof, mainR: sz.r, mainH: sz.h, stories: sz.stories, fresh: opts.fresh && isMain,
@@ -387,11 +419,12 @@ function buildDistrictSubsList(
 ): Building[] {
   const { name, folderStack, children, totalLoc, ringAngle0, rnd } = opts;
   if (children && children.length >= 2) {
+    const shown = children.slice(0, 14);
     const ratio = totalLoc && totalLoc > 0 ? Math.max(0.25, Math.min(1, spec.n / totalLoc)) : 1;
-    const firstLoc = Math.max(80, Math.round(moduleLoc(children[0].loc, children[0].files) * ratio));
+    const firstLoc = Math.max(80, Math.round(moduleLoc(shown[0].loc, shown[0].files) * ratio));
     const firstR = childBuildingScale(firstLoc, true).r;
-    return children.slice(0, 14).map((child, idx) =>
-      buildRealChildSub(child, idx, { px: spec.px, py: spec.py, mainR: firstR, ratio, ringAngle0, fresh: spec.fresh, folderStack, townStyle: spec.townStyle }),
+    return shown.map((child, idx) =>
+      buildRealChildSub(child, idx, { px: spec.px, py: spec.py, mainR: firstR, ratio, count: shown.length, fresh: spec.fresh, folderStack, townStyle: spec.townStyle }),
     );
   }
   const mod = { path: name, label: name, loc: spec.n };
@@ -422,7 +455,7 @@ export function buildDistrictSubBuildings(opts: {
   const pad = realMulti ? 0.54 : 0.17;
   let radius = 0.38;
   for (const sub of subs) {
-    const r = Math.hypot(sub.rx, sub.ry) + pad;
+    const r = realMulti ? buildingClearance(sub.rx, sub.ry, sub.peakZ, pad) : Math.hypot(sub.rx, sub.ry) + pad;
     const at = ground.place(sub, r, Math.atan2(sub.y - py, sub.x - px));
     sub.x = at.x; sub.y = at.y;
     radius = Math.max(radius, Math.hypot(at.x - px, at.y - py) + Math.hypot(sub.rx, sub.ry) + 0.22);

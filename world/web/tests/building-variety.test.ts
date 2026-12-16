@@ -1,6 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildDistrictSubBuildings, buildModuleBuilding, districtArchetype, moduleArchetype, settlementStyle } from '../src/archetypes';
+import {
+  amphitheaterAngle,
+  buildingClearance,
+  buildDistrictSubBuildings,
+  buildModuleBuilding,
+  districtArchetype,
+  moduleArchetype,
+  moduleFootprintRadius,
+  settlementStyle,
+} from '../src/archetypes';
 import { drawDistrictStructure } from '../src/skins/orbital-structures';
 import type { Building, District } from '../src/layout/types';
 import type { DistrictItem } from '../src/skin-types';
@@ -101,5 +110,44 @@ test('large modules keep growing vertically within the same footprint', () => {
       assert.equal(next.rx, towers[i].rx);
       assert.equal(next.ry, towers[i].ry);
     }
+    assert.ok(towers[towers.length - 1].peakZ < 150, `even a 2M-LOC landmark stays bounded against occlusion (${towers[towers.length - 1].peakZ})`);
   }
+});
+
+test('house footprints and heights span steep tiers across LOC without saturating early', () => {
+  const radii = [100, 500, 2000, 10000, 50000].map(loc => moduleFootprintRadius(loc, false));
+  for (let i = 1; i < radii.length; i++) {
+    assert.ok(radii[i] > radii[i - 1], `footprint must keep growing past 322 LOC: ${radii}`);
+  }
+  assert.ok(radii[4] / radii[0] >= 2.5, `50k vs 100 LOC footprint ratio should read clearly (${(radii[4] / radii[0]).toFixed(2)}x)`);
+
+  const cottage = buildModuleBuilding({ path: 'pkg/tiny.ts', rx: radii[0], ry: radii[0], loc: 100, isMain: false });
+  const hall = buildModuleBuilding({ path: 'pkg/core.ts', rx: radii[4], ry: radii[4], loc: 50000, isMain: false });
+  assert.ok(cottage.tall <= 12 && cottage.stories === 1, `100-LOC cottage stays squat (${cottage.tall}, ${cottage.stories}s)`);
+  assert.ok(hall.stories === 3 && hall.tall / cottage.tall >= 4, `50k-LOC hall reads dramatically taller (${hall.tall} vs ${cottage.tall})`);
+  assert.ok(buildingClearance(0.7, 0.6, 105) > buildingClearance(0.7, 0.6, 25), 'tall landmarks get extra courtyard clearance');
+});
+
+test('multi-building districts arrange taller siblings behind shorter cottages to avoid occlusion', () => {
+  const children = [
+    { name: 'engine', path: 'crates/engine', loc: 25000, files: 40, stack: 'systems' },
+    { name: 'runtime', path: 'crates/runtime', loc: 12000, files: 24, stack: 'systems' },
+    { name: 'store', path: 'crates/store', loc: 5000, files: 12, stack: 'systems' },
+    { name: 'fmt', path: 'crates/fmt', loc: 1000, files: 4, stack: 'systems' },
+    { name: 'util', path: 'crates/util', loc: 150, files: 2, stack: 'systems' },
+  ];
+  const { subs } = buildDistrictSubBuildings({
+    name: 'crates', px: 0, py: 0, loc: 43150, fresh: false, folderStack: 'systems', children, totalLoc: 43150,
+  });
+  const depth = (path: string) => {
+    const b = subs.find(s => s.module?.path === path)!;
+    return b.x + b.y;
+  };
+  const backAvg = (depth('crates/runtime') + depth('crates/store')) / 2;
+  const frontAvg = (depth('crates/fmt') + depth('crates/util')) / 2;
+  assert.ok(backAvg < frontAvg, `taller siblings (${backAvg.toFixed(2)}) must sit behind shorter cottages (${frontAvg.toFixed(2)})`);
+
+  // A lone sibling next to the center landmark flanks outside the dead-center -3pi/4 shadow axis.
+  const loneOffset = Math.abs(amphitheaterAngle(0, 1) - (-3 * Math.PI) / 4);
+  assert.ok(loneOffset >= 0.8, `single sibling should flank clear of the north-west shadow (${loneOffset.toFixed(2)} rad)`);
 });
