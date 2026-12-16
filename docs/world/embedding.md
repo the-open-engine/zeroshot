@@ -50,9 +50,12 @@ All host-to-iframe messages must come from the verified parent origin
 ## Public sanitized snapshot export
 
 Generate a privacy-safe, website-ready snapshot from local checkouts with the standalone
-`zeroshot-world` binary in the repository's `world/` Cargo workspace:
+`zeroshot-world` binary in the repository's `world/` Cargo workspace. Build the web assets first
+on a fresh checkout:
 
 ```bash
+npm --prefix world/web ci --ignore-scripts
+npm --prefix world/web run build
 cargo run --locked --manifest-path world/Cargo.toml --bin zeroshot-world -- --json --public PATH... > world.json
 ```
 
