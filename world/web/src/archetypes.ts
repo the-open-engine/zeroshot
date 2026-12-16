@@ -375,6 +375,17 @@ export function amphitheaterAngle(rank: number, total: number, jitter = 0) {
   return ISO_BACK_ANGLE + side * slot * delta + jitter;
 }
 
+/** Minimum wall heights for stepped upper storeys, shared by sizing and box-district rendering. */
+export const TWO_STOREY_MIN_H = 21;
+export const THREE_STOREY_MIN_H = 36;
+
+/** Actual storeys drawn for a building given its assigned count and current (possibly ruined) wall height. */
+export function drawnStories(stories: number, effTall: number): 1 | 2 | 3 {
+  if (stories >= 3 && effTall >= THREE_STOREY_MIN_H) return 3;
+  if (stories >= 2 && effTall >= TWO_STOREY_MIN_H) return 2;
+  return 1;
+}
+
 function childBuildingScale(cLoc: number, isMain: boolean, seed = 0) {
   const { w, v } = moduleSizeCurve(cLoc);
   // Subtle organic texture (±4%) without letting smaller neighbors randomly out-height larger ones.
@@ -388,7 +399,7 @@ function childBuildingScale(cLoc: number, isMain: boolean, seed = 0) {
     masonry: Math.max(0, Math.min(1, (w - 0.18) / 0.55)),
     r: moduleFootprintRadius(cLoc, isMain),
     h,
-    stories: cLoc >= 20000 && h >= 36 ? 3 : cLoc >= 3000 && h >= 21 ? 2 : 1,
+    stories: cLoc >= 20000 && h >= THREE_STOREY_MIN_H ? 3 : cLoc >= 3000 && h >= TWO_STOREY_MIN_H ? 2 : 1,
   };
 }
 

@@ -6,10 +6,12 @@ import {
   buildDistrictSubBuildings,
   buildModuleBuilding,
   districtArchetype,
+  drawnStories,
   moduleArchetype,
   moduleFootprintRadius,
   settlementStyle,
 } from '../src/archetypes';
+import { drawDistrictStructure as drawNativeDistrict } from '../src/render-districts';
 import { drawDistrictStructure } from '../src/skins/orbital-structures';
 import type { Building, District } from '../src/layout/types';
 import type { DistrictItem } from '../src/skin-types';
@@ -125,7 +127,36 @@ test('house footprints and heights span steep tiers across LOC without saturatin
   const hall = buildModuleBuilding({ path: 'pkg/core.ts', rx: radii[4], ry: radii[4], loc: 50000, isMain: false });
   assert.ok(cottage.tall <= 12 && cottage.stories === 1, `100-LOC cottage stays squat (${cottage.tall}, ${cottage.stories}s)`);
   assert.ok(hall.stories === 3 && hall.tall / cottage.tall >= 4, `50k-LOC hall reads dramatically taller (${hall.tall} vs ${cottage.tall})`);
+  assert.equal(drawnStories(hall.stories, hall.tall), 3, 'drawnStories matches assigned 3 storeys');
   assert.ok(buildingClearance(0.7, 0.6, 105) > buildingClearance(0.7, 0.6, 25), 'tall landmarks get extra courtyard clearance');
+
+  // Verify drawDistrict actually renders all 3 stepped storeys for a 20k-LOC non-main box building (not stuck behind old 54px cutoff).
+  const mid20k = {
+    ...buildModuleBuilding({ path: 'pkg/engine.ts', rx: moduleFootprintRadius(20000, false), ry: moduleFootprintRadius(20000, false), loc: 20000, isMain: false }),
+    shape: 'box',
+    chimney: false,
+  };
+  assert.equal(mid20k.stories, 3);
+  assert.equal(drawnStories(mid20k.stories, mid20k.tall), 3);
+  const countPolys = (sub: Building) => {
+    let polys = 0;
+    const noop = () => {};
+    const ctx = new Proxy({ fillStyle: '', strokeStyle: '', lineWidth: 1, globalAlpha: 1 }, {
+      get: (target, prop) => {
+        if (prop === 'fill') return () => { polys++; };
+        if (prop in target) return target[prop as keyof typeof target];
+        return noop;
+      },
+    });
+    drawNativeDistrict({ ctx, cam: { scale: 0.3, x: 0, y: 0, w: 800, h: 600 }, reducedMotion: true } as never, {
+      sub, d: { name: 'pkg', arch: 'foundry', idx: 0 } as District, townId: 't', isHot: false, ruin: 0,
+    } as unknown as DistrictItem);
+    return polys;
+  };
+  assert.ok(
+    countPolys(mid20k) > countPolys({ ...mid20k, stories: 2 }),
+    '20k-LOC box building must draw its stepped 3rd storey instead of falling back to 2 storeys',
+  );
 });
 
 test('multi-building districts arrange taller siblings behind shorter cottages to avoid occlusion', () => {
