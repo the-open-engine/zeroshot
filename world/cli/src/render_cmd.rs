@@ -251,16 +251,32 @@ fn resolve_out_path(args: &RenderArgs, cfg: &RenderConfig) -> Option<PathBuf> {
     Some(PathBuf::from(default_name))
 }
 
-fn scan_paths(paths: &[String], unlisted: bool, focus: Option<usize>) -> Result<Value> {
+fn scan_paths(
+    paths: &[String],
+    unlisted: bool,
+    focus: Option<usize>,
+    git_only: bool,
+) -> Result<(Value, Option<Value>)> {
+    let config = world::WorldConfig::new(zeroshot_world_cli::default_config_dir())
+        .paths(std::sync::Arc::new({
+            let paths = paths.to_vec();
+            move || paths.clone()
+        }))
+        .unlisted(unlisted)
+        .focus(focus);
+    if git_only {
+        let raw = world::snapshot_public_once(&config);
+        let snap = world::WorldSnapshot::from_value(raw.clone())?;
+        if snap.has_errors() {
+            return Err(WorldError::InvalidInput(
+                "One or more target repositories could not be read.".into(),
+            ));
+        }
+        return Ok((snap.into_public().to_value(), Some(raw)));
+    }
     let (snap, _) = world::snapshot_typed(
-        &world::WorldConfig::new(zeroshot_world_cli::default_config_dir())
-            .paths(std::sync::Arc::new({
-                let paths = paths.to_vec();
-                move || paths.clone()
-            }))
-            .unlisted(unlisted)
+        &config
             .include_agents(true)
-            .focus(focus)
             .factory_feeds(zeroshot_world_cli::factory_feeds_from_cli(&[])?),
         None,
     )?;
@@ -269,7 +285,7 @@ fn scan_paths(paths: &[String], unlisted: bool, focus: Option<usize>) -> Result<
             "One or more target repositories could not be read.".into(),
         ));
     }
-    Ok(snap.to_value())
+    Ok((snap.to_value(), None))
 }
 
 struct SnapshotInputs {
@@ -279,6 +295,7 @@ struct SnapshotInputs {
     dirs: Vec<PathBuf>,
     subdir: Option<String>,
     include_tags: bool,
+    git_only: bool,
     clone_opts: CloneOptions,
 }
 
@@ -310,6 +327,7 @@ fn load_raw_snapshot(
     on_status: &(dyn Fn(&str) + Sync),
 ) -> Result<(
     Value,
+    Option<Value>,
     Option<zeroshot_world_core::server::render::PreparedPaths>,
 )> {
     if let Some(path) = &input.snapshot_path {
@@ -317,15 +335,18 @@ fn load_raw_snapshot(
         let raw = std::fs::read_to_string(path).map_err(|err| {
             WorldError::InvalidInput(format!("Could not read snapshot {}: {err}", path.display()))
         })?;
-        return Ok((serde_json::from_str(&raw)?, None));
+        return Ok((serde_json::from_str(&raw)?, None, None));
     }
     let combined = collect_target_paths(&input.paths, &input.dirs)?;
     if combined.is_empty() {
         on_status("discovering workspace repositories...");
-        return Ok((
-            scan_paths(&zeroshot_world_cli::discover_paths(), true, None)?,
+        let (value, village) = scan_paths(
+            &zeroshot_world_cli::discover_paths(),
+            true,
             None,
-        ));
+            input.git_only,
+        )?;
+        return Ok((value, village, None));
     }
     let prep = prepare_render_paths_with_status(&combined, &input.clone_opts, on_status)?;
     let n = prep.paths.len();
@@ -334,8 +355,8 @@ fn load_raw_snapshot(
         if n == 1 { "repo" } else { "repos" }
     ));
     let focus = (n == 1).then_some(0);
-    let value = scan_paths(&prep.paths, false, focus)?;
-    Ok((value, Some(prep)))
+    let (value, village) = scan_paths(&prep.paths, false, focus, input.git_only)?;
+    Ok((value, village, Some(prep)))
 }
 
 /// The snapshot, and the temporary clones it was scanned from. A dependency layout reads those checkouts while the
@@ -345,20 +366,21 @@ fn load_snapshot(
     on_status: &(dyn Fn(&str) + Sync),
 ) -> Result<(
     Value,
+    Option<Value>,
     Option<zeroshot_world_core::server::render::PreparedPaths>,
 )> {
-    let (mut snapshot, prepared) = load_raw_snapshot(input, on_status)?;
+    let (mut snapshot, village, prepared) = load_raw_snapshot(input, on_status)?;
     if let Some(subdir) = &input.subdir {
         on_status(&format!("scoping history to {subdir}..."));
         apply_subdir_scope(&mut snapshot, subdir)?;
     }
-    if input.include_tags && input.snapshot_path.is_none() {
+    if input.include_tags && input.snapshot_path.is_none() && !input.git_only {
         collect_git_tag_markers(&mut snapshot);
     }
     if let Some(markers) = &input.markers_path {
         merge_markers_file(markers, &mut snapshot)?;
     }
-    Ok((snapshot, prepared))
+    Ok((snapshot, village, prepared))
 }
 
 fn make_progress_printer(progress_json: bool, quiet: bool) -> impl Fn(ProgressEvent) + Send + Sync {
@@ -397,6 +419,7 @@ fn preflight(args: &RenderArgs) -> Result<(RenderConfig, PathBuf)> {
 pub async fn run(args: RenderArgs) -> Result<ExitCode> {
     let (cfg, chrome) = preflight(&args)?;
     let out_path = resolve_out_path(&args, &cfg);
+    let git_only = cfg.camera == RenderCamera::Reveal || cfg.hud.summary == Some(true);
     let inputs = SnapshotInputs {
         snapshot_path: args.snapshot.clone(),
         markers_path: args.markers.clone(),
@@ -404,6 +427,7 @@ pub async fn run(args: RenderArgs) -> Result<ExitCode> {
         dirs: args.dirs.clone(),
         subdir: args.subdir.clone(),
         include_tags: !args.no_tags,
+        git_only,
         clone_opts: CloneOptions {
             branch: args.branch.clone(),
             depth: args.clone_depth,
@@ -412,7 +436,7 @@ pub async fn run(args: RenderArgs) -> Result<ExitCode> {
     };
     let progress_json = args.progress_json;
     let quiet = args.quiet;
-    let (snapshot, _clones) = tokio::task::spawn_blocking(move || {
+    let (snapshot, village_snapshot, _clones) = tokio::task::spawn_blocking(move || {
         load_snapshot(&inputs, &|msg| emit_stage(msg, progress_json, quiet))
     })
     .await
@@ -423,7 +447,7 @@ pub async fn run(args: RenderArgs) -> Result<ExitCode> {
         RenderRequest {
             skin_dir: Some(zeroshot_world_cli::default_config_dir().join("skins")),
             snapshot,
-            village_snapshot: None,
+            village_snapshot,
             config: cfg.clone(),
             out_path,
             thumbnail_path: args.thumbnail.clone(),

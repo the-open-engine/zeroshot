@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { buildDistrictSubBuildings } from '../src/archetypes.js';
 import type { Bounds } from '../src/camera.js';
 import { everythingOn } from '../src/director.js';
 import {
@@ -7,7 +8,6 @@ import {
   selectDrillDownTarget,
 } from '../src/drill-down.js';
 import { buildWorld } from '../src/layout/world.js';
-import { townMaturity } from '../src/math.js';
 import { reveal } from '../src/reveal.js';
 import { StaticVillageStore } from '../src/static-village.js';
 import { EmbeddedTransport } from '../src/transport.js';
@@ -22,11 +22,26 @@ function makeLot(path: string, loc: number) {
   return { path, at: [0, 0] as [number, number], door: [0, 0] as [number, number], loc, states: [[0, 3]] as [number, number][] };
 }
 
-test('townMaturity keeps small villages compact while scaling >100k LOC repos into towered/walled cities', () => {
-  assert.ok(townMaturity(50_000) < 0.24, '50k LOC stays compact below plinth threshold');
-  assert.ok(townMaturity(100_000) >= 0.42, '100k LOC reaches corner towers');
-  assert.ok(townMaturity(250_000) >= 0.78, '250k LOC reaches walled city + keep');
-  assert.ok(townMaturity(1_000_000) > townMaturity(400_000), 'monorepos continue growing smoothly');
+test('large multi-level districts build up to 14 varied module buildings that scale vertically with LOC', () => {
+  const children = Array.from({ length: 14 }, (_, i) => ({
+    name: `mod${i}`,
+    path: `crates/mod${i}`,
+    loc: 28_000 - i * 1_500,
+    files: 24,
+    stack: 'systems',
+  }));
+  const built = buildDistrictSubBuildings({
+    name: 'crates',
+    px: 0,
+    py: 0,
+    loc: children.reduce((sum, c) => sum + c.loc, 0),
+    fresh: false,
+    folderStack: 'systems',
+    children,
+  });
+  assert.equal(built.subs.length, 14);
+  assert.ok(built.subs[0].stories >= 3, 'a 28k LOC main module reaches 3-storey stature');
+  assert.ok(built.subs[0].tall > built.subs[13].tall, 'larger modules stand visibly taller than smaller ones');
 });
 
 test('selectDrillDownTarget chooses a multi-level building and verifies both cutaway and inner room open', () => {

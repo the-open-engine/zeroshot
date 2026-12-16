@@ -190,7 +190,7 @@ export function buildAgentPath(world: World, from: RouteEndpoint, to: RouteEndpo
   }
   const comp = world.compounds.find(c => c.townId === to.townId);
   const pts = comp ? buildTownPoints(comp, from, to, directDist) : [[from.x, from.y], [to.x, to.y]] as [number, number][];
-  return compilePath(pts, directDist > 30 ? 'world' : 'town', true);
+  return compilePath(pts, directDist > 22 ? 'world' : 'town', true);
 }
 
 export function updatePathEnd(path: AgentPath, x: number, y: number): AgentPath {

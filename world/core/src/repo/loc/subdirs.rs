@@ -1,4 +1,4 @@
-//! The same visible subfolders (up to ten) for a checkout and for a replay sample.
+//! Multi-level visible subfolders for a checkout and for a replay sample.
 use std::collections::BTreeMap;
 
 pub(super) type Counts = BTreeMap<String, i64>;
@@ -32,16 +32,44 @@ struct SubAccum {
 }
 
 impl SubAccum {
+    fn bump(&mut self, kind: Option<&str>, stack: Option<&str>, n: i64, files: i64) {
+        self.files += files;
+        if kind == Some("doc") {
+            self.docs_loc += n;
+        } else if kind == Some("code") {
+            self.code_loc += n;
+        }
+        if let Some(st) = stack {
+            add(&mut self.stacks, st, n);
+        }
+    }
+
+    fn loc(&self, include_docs: bool) -> i64 {
+        (self.code_loc + if include_docs { self.docs_loc } else { 0 }).max(0)
+    }
+
     fn to_sub_dir(&self, name: &str, path: String, include_docs: bool) -> SubDir {
         SubDir {
             name: name.to_owned(),
             path,
-            loc: (self.code_loc + if include_docs { self.docs_loc } else { 0 }).max(0),
+            loc: self.loc(include_docs),
             files: self.files,
             stack: dominant_stack(&self.stacks),
         }
     }
 }
+
+#[derive(Default, Debug, Clone)]
+struct DirNode {
+    total: SubAccum,
+    loose: SubAccum,
+    children: BTreeMap<String, DirNode>,
+}
+
+/// Maximum directory depth recorded beneath a top-level folder (`top/a/b/c/d`).
+const MAX_RECORD_DEPTH: usize = 4;
+/// Maximum depth to expand a container into individual overview buildings.
+const MAX_EXPAND_DEPTH: usize = 3;
 
 fn is_wrapper_dir(name: &str) -> bool {
     matches!(
@@ -50,26 +78,30 @@ fn is_wrapper_dir(name: &str) -> bool {
     )
 }
 
+fn district_budget(total_loc: i64, total_files: i64) -> usize {
+    if total_loc >= 25_000 || total_files >= 120 {
+        14
+    } else if total_loc >= 4_000 || total_files >= 30 {
+        10
+    } else {
+        6
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub(in crate::repo) struct SubInventory {
-    lvl2: BTreeMap<String, BTreeMap<String, SubAccum>>,
-    lvl3: BTreeMap<(String, String), BTreeMap<String, SubAccum>>,
-    wrapper_loose: BTreeMap<(String, String), SubAccum>,
+    tops: BTreeMap<String, DirNode>,
+}
+
+struct Slot<'a> {
+    name: String,
+    path: String,
+    depth: usize,
+    node: Option<&'a DirNode>,
+    sub: SubDir,
 }
 
 impl SubInventory {
-    fn bump_sub(acc: &mut SubAccum, kind: Option<&str>, stack: Option<&str>, n: i64, files: i64) {
-        acc.files += files;
-        if kind == Some("doc") {
-            acc.docs_loc += n;
-        } else if kind == Some("code") {
-            acc.code_loc += n;
-        }
-        if let Some(st) = stack {
-            add(&mut acc.stacks, st, n);
-        }
-    }
-
     pub(in crate::repo) fn record_sub(
         &mut self,
         rel: &str,
@@ -79,98 +111,182 @@ impl SubInventory {
         files: i64,
     ) {
         let mut parts = rel.split('/');
-        let (Some(top), Some(second), Some(third)) = (parts.next(), parts.next(), parts.next())
-        else {
+        let Some(top) = parts.next() else {
             return;
         };
-        let acc = self
-            .lvl2
-            .entry(top.to_owned())
-            .or_default()
-            .entry(second.to_owned())
-            .or_default();
-        Self::bump_sub(acc, kind, stack, n, files);
-        if is_wrapper_dir(second) {
-            let key = (top.to_owned(), second.to_owned());
-            if parts.next().is_some() {
-                let inner = self
-                    .lvl3
-                    .entry(key)
-                    .or_default()
-                    .entry(third.to_owned())
-                    .or_default();
-                Self::bump_sub(inner, kind, stack, n, files);
-            } else {
-                let loose = self.wrapper_loose.entry(key).or_default();
-                Self::bump_sub(loose, kind, stack, n, files);
+        let rest: Vec<&str> = parts.collect();
+        // Need at least `top/second/file` to belong to a subdirectory under `top`.
+        if rest.len() < 2 {
+            return;
+        }
+        let dirs = &rest[..rest.len() - 1];
+        let mut current = self.tops.entry(top.to_owned()).or_default();
+        current.total.bump(kind, stack, n, files);
+        for (depth, dir) in dirs.iter().take(MAX_RECORD_DEPTH).enumerate() {
+            current = current.children.entry((*dir).to_owned()).or_default();
+            current.total.bump(kind, stack, n, files);
+            if depth + 1 == dirs.len() {
+                current.loose.bump(kind, stack, n, files);
             }
         }
     }
 
-    fn expand_top_children(
-        &self,
-        top: &str,
-        children: &BTreeMap<String, SubAccum>,
+    fn unwrap_wrapper<'a>(
+        path: &str,
+        node: &'a DirNode,
+        depth: usize,
         include_docs: bool,
-    ) -> Vec<SubDir> {
-        let total_files: i64 = children.values().map(|c| c.files.max(0)).sum();
-        let unwrap = (children.values().filter(|a| a.files > 0).count() <= 3)
+    ) -> Vec<Slot<'a>> {
+        let total_files: i64 = node.children.values().map(|c| c.total.files.max(0)).sum();
+        let active_count = node.children.values().filter(|c| c.total.files > 0).count();
+        let unwrap = (active_count <= 3)
             .then(|| {
-                children.iter().find(|(name, acc)| {
+                node.children.iter().find(|(name, child)| {
                     is_wrapper_dir(name)
-                        && acc.files * 10 >= total_files * 7
-                        && self
-                            .lvl3
-                            .get(&(top.to_owned(), (*name).clone()))
-                            .is_some_and(|inner| {
-                                inner.values().filter(|a| a.files > 0).count() >= 2
-                            })
+                        && child.total.files * 10 >= total_files * 7
+                        && child
+                            .children
+                            .values()
+                            .filter(|c| c.total.files > 0)
+                            .count()
+                            >= 2
                 })
             })
             .flatten()
             .map(|(name, _)| name.as_str());
-        let mut list = Vec::new();
-        for (name, acc) in children {
+
+        let mut out = Vec::new();
+        for (name, child) in &node.children {
+            if child.total.files <= 0 {
+                continue;
+            }
+            let child_path = format!("{path}/{name}");
             if unwrap == Some(name.as_str()) {
-                self.push_unwrapped_children(top, name, include_docs, &mut list);
+                for (sub_name, sub_node) in &child.children {
+                    if sub_node.total.files <= 0 {
+                        continue;
+                    }
+                    let sub_path = format!("{child_path}/{sub_name}");
+                    out.push(Slot {
+                        name: sub_name.clone(),
+                        path: sub_path.clone(),
+                        depth: depth + 1,
+                        node: Some(sub_node),
+                        sub: sub_node.total.to_sub_dir(sub_name, sub_path, include_docs),
+                    });
+                }
+                if child.loose.files >= 2 {
+                    out.push(Slot {
+                        name: name.clone(),
+                        path: child_path.clone(),
+                        depth,
+                        node: None,
+                        sub: child.loose.to_sub_dir(name, child_path, include_docs),
+                    });
+                }
             } else {
-                list.push(acc.to_sub_dir(name, format!("{top}/{name}"), include_docs));
+                out.push(Slot {
+                    name: name.clone(),
+                    path: child_path.clone(),
+                    depth,
+                    node: Some(child),
+                    sub: child.total.to_sub_dir(name, child_path, include_docs),
+                });
             }
         }
-        list.retain(|d| d.files > 0);
-        list.sort_by(|a, b| (b.loc, b.files, &a.name).cmp(&(a.loc, a.files, &b.name)));
-        list.truncate(10);
-        list
+        out
     }
 
-    fn push_unwrapped_children(
-        &self,
-        top: &str,
-        wrapper: &str,
-        include_docs: bool,
-        out: &mut Vec<SubDir>,
-    ) {
-        let key = (top.to_owned(), wrapper.to_owned());
-        if let Some(inner) = self.lvl3.get(&key) {
-            for (sub_name, sub_acc) in inner {
-                out.push(sub_acc.to_sub_dir(
-                    sub_name,
-                    format!("{top}/{wrapper}/{sub_name}"),
-                    include_docs,
-                ));
+    fn expand_slot<'a>(slot: &Slot<'a>, include_docs: bool) -> Option<Vec<Slot<'a>>> {
+        let node = slot.node?;
+        if slot.depth >= MAX_EXPAND_DEPTH {
+            return None;
+        }
+        let mut expanded = Self::unwrap_wrapper(&slot.path, node, slot.depth + 1, include_docs);
+        if expanded.len() < 2 {
+            // Unwrap a single-child wrapper chain like `crate/src/{a,b,c}` even when it is
+            // the lone child directory inside its parent.
+            if expanded.len() == 1
+                && let Some(only) = expanded.first()
+                && only.node.is_some()
+                && (is_wrapper_dir(&only.name)
+                    || only.node.is_some_and(|n| {
+                        n.children.values().filter(|c| c.total.files > 0).count() >= 2
+                    }))
+            {
+                let deeper =
+                    Self::unwrap_wrapper(&only.path, only.node?, only.depth + 1, include_docs);
+                if deeper.len() >= 2 {
+                    expanded = deeper;
+                } else {
+                    return None;
+                }
+            } else {
+                return None;
             }
         }
-        if let Some(loose) = self.wrapper_loose.get(&key)
-            && loose.files >= 2
-        {
-            out.push(loose.to_sub_dir(wrapper, format!("{top}/{wrapper}"), include_docs));
+        if node.loose.files >= 3 {
+            expanded.push(Slot {
+                name: slot.name.clone(),
+                path: slot.path.clone(),
+                depth: MAX_EXPAND_DEPTH,
+                node: None,
+                sub: node
+                    .loose
+                    .to_sub_dir(&slot.name, slot.path.clone(), include_docs),
+            });
         }
+        Some(expanded)
+    }
+
+    fn expand_top_children(top: &str, root: &DirNode, include_docs: bool) -> Vec<SubDir> {
+        let total_loc = root.total.loc(include_docs);
+        let budget = district_budget(total_loc, root.total.files);
+        let mut slots = Self::unwrap_wrapper(top, root, 1, include_docs);
+
+        // Iteratively split the largest multi-module containers so >100k LOC codebases
+        // grow rich, multi-level neighborhoods instead of stopping one level down.
+        for _ in 0..8 {
+            if slots.len() >= budget {
+                break;
+            }
+            let candidate = slots
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| {
+                    s.node.is_some()
+                        && s.depth < MAX_EXPAND_DEPTH
+                        && (s.sub.loc >= 2_500 || s.sub.files >= 12)
+                })
+                .max_by(|(_, a), (_, b)| {
+                    (a.sub.loc, a.sub.files, &b.name).cmp(&(b.sub.loc, b.sub.files, &a.name))
+                })
+                .map(|(idx, _)| idx);
+            let Some(idx) = candidate else {
+                break;
+            };
+            let Some(replacement) = Self::expand_slot(&slots[idx], include_docs) else {
+                slots[idx].node = None;
+                continue;
+            };
+            slots.remove(idx);
+            slots.extend(replacement);
+        }
+
+        let mut list: Vec<SubDir> = slots
+            .into_iter()
+            .map(|s| s.sub)
+            .filter(|d| d.files > 0)
+            .collect();
+        list.sort_by(|a, b| (b.loc, b.files, &a.name).cmp(&(a.loc, a.files, &b.name)));
+        list.truncate(budget);
+        list
     }
 
     pub(super) fn build_sub_dirs(&self, include_docs: bool) -> BTreeMap<String, Vec<SubDir>> {
         let mut out = BTreeMap::new();
-        for (top, children) in &self.lvl2 {
-            let list = self.expand_top_children(top, children, include_docs);
+        for (top, root) in &self.tops {
+            let list = Self::expand_top_children(top, root, include_docs);
             if !list.is_empty() {
                 out.insert(top.clone(), list);
             }
