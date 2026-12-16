@@ -17,11 +17,11 @@ path = "src/main.rs"
 [dependencies]
 clap.workspace = true
 serde_json.workspace = true
+tempfile.workspace = true
 tokio.workspace = true
 zeroshot-world-core.workspace = true
 
 [dev-dependencies]
 jsonschema.workspace = true
-tempfile.workspace = true
 rusqlite.workspace = true
 time.workspace = true

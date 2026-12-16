@@ -1,6 +1,6 @@
 /** Frame-by-frame timelapse export: every video frame is one exact replay moment, however long it takes to paint. */
 import { cameraman, type ShotPlan } from './cameraman.js';
-import { CARD_FADE_S, openingTitle } from './clip-feedback.js';
+import { closingOpacity, openingTitle } from './clip-feedback.js';
 import { OPEN_S } from './director.js';
 import { EXPORT_FPS, EXPOSURE_S, exportFrameCount, exportPose, exportSize, exposureMs, movingFrames, type ExportSize } from './export-plan.js';
 import type { RenderFormat, RenderPace, ResolvedRenderHud } from './render-types.js';
@@ -42,6 +42,7 @@ export interface TimelapseExportOptions {
   logoImage?: HTMLImageElement;
   stillAt?: number;
   reducedMotion?: boolean;
+  reveal?: boolean;
   customShots?: ShotPlan & { count: number };
   placeLabelAt?(progress: number): string | undefined;
   onFrame?(index: number, blob: Blob): Promise<void>;
@@ -154,7 +155,7 @@ function aimFrame(state: AppState, run: EncodeRun, film: ReturnType<typeof camer
   const shot = (state.shot ??= { subjects: new Set(), gliding: false });
   shot.floaters = plan.floaters?.(i);
   shot.opening = openingTitle(i / fps, openS);
-  shot.ending = Math.max(0, Math.min(1, (i - move) / (CARD_FADE_S * fps)));
+  shot.ending = closingOpacity(i, move, fps, options?.hud?.summary ? frames - 1 : undefined);
   shot.card = plan.card;
   shot.hud = options?.hud;
   shot.placeLabel = options?.placeLabelAt?.(progress);
@@ -250,6 +251,7 @@ async function openSink(
 
 function buildExportPlan(stage: ExportStage, frames: number, fps: number, options?: TimelapseExportOptions) {
   return planClip(stage, frames, { w: stage.state.cam.w, h: stage.state.cam.h }, false, {
+    reveal: options?.reveal, credit: Boolean(options?.hud?.watermark),
     fps, pace: options?.pace, quietShare: options?.quietShare, endHoldS: options?.endHoldS,
     exposureS: options?.exposureS, enableFloaters: options?.hud?.floaters, customShots: options?.customShots,
   });

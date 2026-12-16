@@ -432,9 +432,14 @@ Options:
 ```text
 Replay your repository's history on a local map (beta).
 
-Opens a browser in a local terminal. Press Space to play or drag the timeline to scrub. Reads Git history and local zeroshot runs. Press Ctrl+C to stop the player.
+Opens a browser in a local terminal. Press Space to play or drag the timeline to scrub. Reads Git history and local zeroshot runs. Press Ctrl+C to stop the player. Use ./render for a checkout named render.
 
 Usage: zeroshot world [OPTIONS] [PATH]
+       zeroshot world <COMMAND>
+
+Commands:
+  render  Save a local Git history replay as an MP4 using headless Chrome or Chromium
+  help    Print this message or the help of the given subcommand(s)
 
 Arguments:
   [PATH]
@@ -453,8 +458,81 @@ Options:
       --port <PORT>
           Bind this loopback port. Use 0 to pick a free port
 
+      --factory-feed <SOURCE>
+          Factory feed source (repeatable): a factory-feed-v1 JSON file or executable command
+
+      --target <NAME>
+          Visualize hosted Platform factories from this configured target (e.g. platform)
+
   -h, --help
           Print help (see a summary with '-h')
+```
+
+#### `zeroshot world render`
+
+```text
+Save a local Git history replay as an MP4 using headless Chrome or Chromium.
+
+Only the selected checkouts contribute to the video. No agent sessions, local runs or factory feeds are included. Review visible repository and folder names before sharing.
+
+Usage: zeroshot world render [OPTIONS] [PATH]...
+
+Arguments:
+  [PATH]...
+          Local Git checkouts. Defaults to the current repository
+
+          [default: .]
+
+Options:
+  -o, --out <FILE>
+          New MP4 file. Existing files are never overwritten
+
+          [default: replay.mp4]
+
+      --size <SIZE>
+          Video dimensions (square, vertical, 720p, 1080p, 4k or WxH)
+
+          [default: square]
+
+      --skin <SKIN>
+          Built-in map theme
+
+          [default: blueprint]
+          [possible values: blueprint, world, orbital]
+
+      --duration <DURATION>
+          Duration in seconds
+
+          [default: 15]
+
+      --fps <FPS>
+          Frames per second
+
+          [default: 30]
+
+      --title <TEXT>
+          Display this title above the map
+
+      --watermark <TEXT>
+          Optional credit on the closing card
+
+      --chrome <PATH>
+          Chrome or Chromium executable. Otherwise use CHROME_BIN or a system installation
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+#### `zeroshot world help`
+
+```text
+Print this message or the help of the given subcommand(s)
+
+Usage: zeroshot world help [COMMAND]
+
+Commands:
+  render  Save a local Git history replay as an MP4 using headless Chrome or Chromium
+  help    Print this message or the help of the given subcommand(s)
 ```
 
 ### `zeroshot ui`

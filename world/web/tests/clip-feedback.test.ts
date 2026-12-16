@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { CARD_FADE_S, FLOAT_S, TICK_S, clipTotals, openingTitle, planFloaters, rangeLength, settleFloaters } from '../src/clip-feedback';
+import { CARD_FADE_S, FLOAT_S, TICK_S, clipTotals, closingOpacity, openingTitle, planFloaters, rangeLength, settleFloaters } from '../src/clip-feedback';
+import { movingFrames } from '../src/export-plan';
 import type { FactoryFrame } from '../src/layout/types';
 
 const FPS = 20;
@@ -89,4 +90,13 @@ test('commit floaters never cover a map label or each other, and drop out when b
   assert.deepEqual(settleFloaters([{ x: 300, y: 300, w: 30, h: 18 }], [label])[0], { x: 300, y: 300 }, 'a clear floater stays put');
   const wall = { x: 100, y: 80, w: 400, h: 200 };
   assert.equal(settleFloaters([floater], [wall])[0], null, 'with no clear spot it is not drawn');
+});
+
+test('a summary always shows the closing totals on its final frame', () => {
+  for (const [fps, frames] of [[1, 2], [30, 30], [30, 450]]) {
+    const move = movingFrames(frames, fps, Math.min(2, frames / fps / 6));
+    assert.equal(closingOpacity(0, move, fps, frames - 1), 0);
+    assert.equal(closingOpacity(frames - 1, move, fps, frames - 1), 1);
+  }
+  assert.equal(closingOpacity(1, 1, 1), 0, 'a regular export with no hold keeps its clean final frame');
 });

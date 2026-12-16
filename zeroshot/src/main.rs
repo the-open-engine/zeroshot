@@ -69,6 +69,26 @@ fn dispatch(
         NativeV2CliCommand::Acp { profile } => {
             Box::pin(async move { serve_local_acp(profile).await.map_err(ProcessError::from) })
         }
+        #[cfg(feature = "world")]
+        NativeV2CliCommand::WorldRender(args) => Box::pin(async move {
+            let out = zeroshot_world_cli::render(zeroshot_world_cli::Clip {
+                paths: args.paths,
+                out: args.out,
+                size: args.size,
+                skin: args.skin,
+                duration: args.duration,
+                fps: args.fps,
+                title: args.title,
+                watermark: args.watermark,
+                chrome: args.chrome,
+            })
+            .await
+            .map_err(|error| NativeV2CliError::Local(error.to_string()))?;
+            println!("{}", out.display());
+            Ok(())
+        }),
+        #[cfg(not(feature = "world"))]
+        NativeV2CliCommand::WorldRender(_) => Box::pin(async { Err(world_unavailable()) }),
         NativeV2CliCommand::World {
             path,
             all,
@@ -331,16 +351,21 @@ async fn serve_world(options: WorldCommandOptions) -> Result<(), ProcessError> {
     #[cfg(not(feature = "world"))]
     {
         let _ = options;
-        Err(NativeV2CliError::Local(
-            concat!(
-                "This build omits World. Use a native release or build with ",
-                "npm --prefix world/web ci && npm --prefix world/web run build && ",
-                "cargo build -p zeroshot --features world"
-            )
-            .to_owned(),
-        )
-        .into())
+        Err(world_unavailable())
     }
+}
+
+#[cfg(not(feature = "world"))]
+fn world_unavailable() -> ProcessError {
+    NativeV2CliError::Local(
+        concat!(
+            "This build omits World. Use a native release or build with ",
+            "npm --prefix world/web ci && npm --prefix world/web run build && ",
+            "cargo build -p zeroshot --features world"
+        )
+        .to_owned(),
+    )
+    .into()
 }
 
 async fn serve_ui(

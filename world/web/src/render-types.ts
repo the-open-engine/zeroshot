@@ -6,7 +6,7 @@ import type { VillageLayoutId } from './village-layouts/index.js';
 
 export type RenderFormat = 'mp4' | 'webm' | 'gif' | 'png' | 'frames';
 export type RenderPace = 'activity' | 'linear';
-export type RenderCameraMode = 'auto' | 'overview' | 'static' | 'script';
+export type RenderCameraMode = 'auto' | 'reveal' | 'overview' | 'static' | 'script';
 export type ShotEase = 'smooth' | 'linear' | 'cut';
 
 export interface RenderShotKeyframe {
@@ -30,6 +30,7 @@ interface HudToggles {
 }
 
 interface HudCopy {
+  summary?: boolean;
   watermark?: string;
   title?: string;
   subtitle?: string;

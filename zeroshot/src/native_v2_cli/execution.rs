@@ -106,6 +106,7 @@ where
         NativeV2CliCommand::File(_)
         | NativeV2CliCommand::Update
         | NativeV2CliCommand::TargetServe(_)
+        | NativeV2CliCommand::WorldRender(_)
         | NativeV2CliCommand::World { .. }
         | NativeV2CliCommand::Ui { .. } => Err(NativeV2CliError::ProcessCommand),
         command => execute_run_operation(command, context, signal, output).await,

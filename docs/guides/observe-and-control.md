@@ -71,6 +71,27 @@ The player listens on loopback and prints its URL. Use `--no-open` to keep the b
 or `--port 0` to request a free port. The default is port 4180 with a fallback to a free port.
 The map reads history locally. It cannot start or steer agents.
 
+### Save a replay as an MP4
+
+Run `zeroshot world render` inside a checkout to write `replay.mp4` in your current directory.
+It uses headless Chrome or Chromium and prints the path when the file is ready. If the browser
+is installed elsewhere, set `CHROME_BIN` or pass `--chrome PATH`. Use a browser with H.264 support.
+
+```bash
+zeroshot world render
+zeroshot world render . ../client --title "Server and client" -o together.mp4
+zeroshot world render --skin world --size 1080p --duration 30 --fps 30 -o landscape.mp4
+```
+
+The default is a 15-second square Blueprint video at 1080 × 1080 and 30 fps. The camera pulls
+back from the first town to show the whole map. The closing card shows commits, files and
+lines of code. Add `--watermark TEXT` for an optional credit. Choose a new output name each time.
+
+Only the selected local checkouts contribute. The export skips workspace discovery, factory
+feeds, zeroshot runs and external agent sessions. Repository and folder names can appear
+on the map. Review the video before sharing it. Use `zeroshot world ./render` to open the
+player for a directory named `render`.
+
 ## Foreground and detached submission
 
 `zeroshot run` follows the durable event stream by default and writes NDJSON. Add `--detach` to

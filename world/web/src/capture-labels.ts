@@ -54,14 +54,16 @@ function measureTownPill(c: CanvasRenderingContext2D, r: LabelCaption) {
 /** Measure the canvas content, which can differ from the interactive pill
  * (for example a folder sign omits the line count). Use logical pixels so
  * a high-DPI recording does not apply its pixel ratio twice. */
-export function videoLabelBox(c: CanvasRenderingContext2D, caption: LabelCaption, view: { w: number; h: number }) {
+export function videoLabelBox(c: CanvasRenderingContext2D, caption: LabelCaption, view: { w: number; h: number }, summaryUnit?: number) {
   const town = caption.kind === 'town';
   const building = caption.kind === 'building';
   c.font = caption.kind === 'dir' ? DIR : building ? SMALL : BADGE;
   const width = town ? measureTownPill(c, caption).pw : c.measureText(caption.title).width + (building ? 4 : 12);
   const height = town ? 20 : building ? 14 : 17;
-  // Keep the native size unless even a single name would exceed the frame.
-  const scale = Math.min(1, Math.max(1, view.w - 34) / width);
+  // Measure and draw at the same size so the placement pass reserves the full pill.
+  // A 1080px square summary uses 22px town names, 17px folders and 14px buildings.
+  const desired = summaryUnit === undefined ? 1 : summaryUnit * (town ? 22 / 11.5 : building ? 14 / 10 : 17 / 10.5);
+  const scale = Math.min(desired, Math.max(1, view.w - 34) / width);
   return { w: width * scale + 6, h: height * scale + 4, rec: { ...caption, videoScale: scale } };
 }
 

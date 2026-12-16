@@ -99,6 +99,11 @@ impl super::InterfaceCommand {
         match self {
             Self::Acp(args) => args.into_command(),
             Self::World {
+                action: Some(super::WorldAction::Render(args)),
+                ..
+            } => Ok(NativeV2CliCommand::WorldRender(args)),
+            Self::World {
+                action: None,
                 path,
                 all,
                 include_agents,

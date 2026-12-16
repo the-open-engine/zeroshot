@@ -31,6 +31,7 @@ pub enum RenderCamera {
     #[default]
     Auto,
     Overview,
+    Reveal,
     Static,
     Script,
 }
@@ -75,6 +76,8 @@ pub struct ShotKeyframe {
 #[serde(rename_all = "camelCase")]
 pub struct RenderHudConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub date: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub counters: Option<bool>,
@@ -104,6 +107,7 @@ pub struct RenderHudConfig {
 
 impl RenderHudConfig {
     pub fn disable_all(&mut self) {
+        self.summary = Some(false);
         self.date = Some(false);
         self.counters = Some(false);
         self.floaters = Some(false);
@@ -406,6 +410,10 @@ pub fn load_shots_file(path: &Path) -> Result<Vec<ShotKeyframe>> {
 
 /// Detect whether `--skin` points to a local `.js` skin file rather than a built-in/user skin id.
 pub fn resolve_custom_skin_path(skin: &str) -> Option<PathBuf> {
+    // A checkout can contain a file named after a built-in theme. Never run it as JavaScript.
+    if matches!(skin, "world" | "blueprint" | "orbital") {
+        return None;
+    }
     let p = Path::new(skin);
     if p.is_file() || skin.ends_with(".js") || skin.contains(std::path::MAIN_SEPARATOR) {
         Some(p.to_path_buf())

@@ -2,7 +2,8 @@
 
 Run `zeroshot world` inside a Git checkout to watch its history on a map. Each town represents
 a repository. Zoom in to see directories, files and line counts. Press Space to play and use
-Export to save a clip. See the [replay guide](../docs/guides/observe-and-control.md#replay-a-repository-on-the-map-beta)
+Export to save a clip. Run `zeroshot world render` to save a 15-second MP4 directly from Git
+history using Chrome or Chromium. See the [replay guide](../docs/guides/observe-and-control.md#replay-a-repository-on-the-map-beta)
 for scope and privacy options.
 
 ## Build from a checkout
@@ -30,7 +31,8 @@ node world/web/tests/e2e-zeroshot.mjs target/debug/zeroshot
 ```
 
 The last command starts the actual CLI on an ephemeral loopback port with a temporary home and
-two local Git repositories. It checks scope, history, and opt-in access to external sessions.
+two local Git repositories. It checks scope, history, opt-in access to external sessions and
+MP4 export. The full test needs Chrome with H.264 support. Pass `--smoke` for a player-only check.
 
 ## Public snapshot export and embeds
 

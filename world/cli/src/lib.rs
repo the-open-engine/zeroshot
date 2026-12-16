@@ -1,4 +1,7 @@
 //! The embedded beta and standalone renderer share the same loopback server lifecycle.
+mod clip;
+pub use clip::{Clip, render};
+
 use std::{
     io::{self, IsTerminal, Write},
     path::PathBuf,

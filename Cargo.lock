@@ -4860,6 +4860,7 @@ version = "0.3.6"
 dependencies = [
  "clap",
  "serde_json",
+ "tempfile",
  "tokio",
  "zeroshot-world-core",
 ]
