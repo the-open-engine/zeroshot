@@ -3,7 +3,7 @@ import type { Building, District } from './layout/types.js';
 import type { DistrictItem, RoofSpec } from './skin-types.js';
 import type { RenderEnv } from './world-types.js';
 import { radialGlow, withGroundShadow } from './lighting/index';
-import { districtMaterial } from './archetypes.js';
+import { districtMaterial, drawnStories } from './archetypes.js';
 import { drawAwning, drawColonnade, drawConicalRoof, drawDome, drawDoorway, drawTimberFrame, drawWallWindows } from './iso-facades.js';
 import { box, cylinder, FACADE_LOD, P, poly } from './iso-primitives.js';
 import { shade, strSeed, weatherHex } from './math.js';
@@ -323,13 +323,14 @@ function drawBoxDistrict(ctx: CanvasRenderingContext2D, sub: Building, dc: Distr
   if (baseZ) box(ctx, { x, y, z: 0, rx: rx + 0.05, ry: ry + 0.05, tall: baseZ, colour: plinthCol });
   box(ctx, { x, y, z: baseZ, rx, ry, tall: effTall, colour: wall });
   drawBoxFacadeDetails(ctx, sub, dc);
-  if (stories >= 3 && effTall >= 54) {
+  const tiers = drawnStories(stories, effTall);
+  if (tiers >= 3) {
     const k1H = Math.round(effTall * 0.32);
     const k2H = Math.round(effTall * 0.24);
     box(ctx, { x, y, z: baseZ + effTall, rx: rx * 0.72, ry: ry * 0.72, tall: k1H, colour: shade(wall, 5) });
     box(ctx, { x, y, z: baseZ + effTall + k1H, rx: rx * 0.46, ry: ry * 0.46, tall: k2H, colour: shade(wall, 10) });
     drawRuinBoxRoof(ctx, dc, { x, y, rx: rx * 0.46, ry: ry * 0.46, baseZ: baseZ + effTall + k1H + k2H, height: Math.round(roofH * 0.95), roofHex: shade(roofHex, 12), style: roofStyle, wallHex: shade(wall, 10), key: `${name}:k2:${bSeed}` });
-  } else if (stories >= 2 && effTall >= 26) {
+  } else if (tiers >= 2) {
     const kH = Math.round(effTall * 0.34);
     box(ctx, { x, y, z: baseZ + effTall, rx: rx * 0.68, ry: ry * 0.68, tall: kH, colour: shade(wall, 6) });
     drawWallWindows(ctx, { a: [x - rx * 0.68, y + ry * 0.68], b: [x + rx * 0.68, y + ry * 0.68], z0: baseZ + effTall + 3, z1: baseZ + effTall + kH - 2, count: rx >= 0.5 ? 2 : 1, lit: Boolean(dc.litWin), fill: paneFill(dc) }, dc.lodScale);
