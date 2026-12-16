@@ -114,7 +114,7 @@ Each harness supplies the signals used to classify credential and model errors.
 | Harness     | Rejected credential                                                                                                                                          | Model not accepted                                                                                                                                                              |
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Claude      | `authentication_failed` on `system/api_retry` or an assistant error, or numeric `api_error_status: 401`, followed by a failed result                         | A failed result with the native stderr marker `[claude-code:unrecognized_model]` and its JSON `model` field. A successful result keeps its answer despite this warning.         |
-| Codex       | No distinct signal in exec JSON: `error` and `turn.failed.error` expose only `message`; remains `crash`/`declared_failure`.                                  | Same message-only exec error; remains `crash`/`declared_failure`.                                                                                                               |
+| Codex       | Terminal app-server `codexErrorInfo: unauthorized`.                                                                                                          | Terminal app-server `codexErrorInfo: modelNotFound`.                                                                                                                            |
 | Copilot     | `session.error.data.errorType: authentication`, including the equivalent request-correlated RPC error data                                                   | Generic `query` errors do not distinguish model rejection; remains `crash`/`declared_failure` when no specific signal is available.                                             |
 | Pi          | Failed assistant messages expose `stopReason` and `errorMessage`, without a credential rejection class; remains `crash`/`declared_failure`.                  | Native model selection and failed assistant messages provide no distinct model rejection class; remains `crash`/`declared_failure`.                                             |
 | OpenCode    | Native `provider.auth` or status 401                                                                                                                         | Native `provider.no-route` with the `Model unavailable:` prefix, or `provider.invalid-request` with status 404 and JSON response code `model_not_found`.                        |
@@ -142,12 +142,12 @@ transient throttling without that confirmed rejection keeps its existing retry b
 Antigravity's `AGY_ERROR` status `RESOURCE_EXHAUSTED` on a failed result is confirmed quota
 exhaustion too.
 
-Codex exec usage-limit failures remain `crash`/`declared_failure`: its native `error` and
-`turn.failed.error` expose only `message`, including in
-[Codex 0.166.0](https://github.com/openai/codex/blob/rust-v0.166.0/codex-rs/exec/src/exec_events.rs).
-That interface has no machine-readable quota class or reset timestamp. Zeroshot does not classify
-the message wording, so these failures retain continue-once and authored crash attempts. The
-provider's reset hint remains in its diagnostic.
+Codex app-server terminal `codexErrorInfo: usageLimitExceeded` confirms quota exhaustion and
+uses the same refusal and manual-resume guidance without adapter continuation or crash retries.
+Retry notifications, transient `rateLimitExceeded`, unknown kinds and message-only errors keep
+their existing semantics. Zeroshot never classifies model/tool text or error wording. Native
+reset hints stay redacted and unchanged; no date or timezone is inferred. Live account exhaustion
+has not been verified; quota coverage uses a terminal native protocol stub.
 
 Built-in graphs take their existing failure route for a confirmed quota refusal. Custom guards
 and loops retain control of recovery; there is no global abort, cooldown, waiting until reset, or

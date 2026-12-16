@@ -390,11 +390,11 @@ including after a model change, with the existing fresh-session fallback when re
 `--restart` begins at the original graph entry, including after an answer, resume or rewind.
 It removes the superseded graph history and appends the new work under the same run ID.
 
-Confirmed Claude account/session quota exhaustion fails promptly as `refusal`, with the affected
+Confirmed native quota exhaustion (including Claude account/session limits and Codex
+`usageLimitExceeded`) fails promptly as `refusal`, with the affected
 node, available reset information and manual-resume guidance in `status` and terminal failure
 context. Resume after provider usage becomes available; Zeroshot does not wait or resume
-automatically. A clock hint without a date or timezone stays as supplied. Codex's message-only
-usage-limit errors retain their existing crash retries; see the
+automatically. A clock hint without a date or timezone stays as supplied. Unclassified errors retain their existing crash retries; see the
 [native failure signals](../reference/cluster/graph.md#graph-contract).
 
 Recovery keeps the current workspace by default, including edits made after failure. Direct

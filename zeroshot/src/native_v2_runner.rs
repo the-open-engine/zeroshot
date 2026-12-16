@@ -322,6 +322,7 @@ struct DeliveryPublication {
 
 #[derive(Clone)]
 pub struct DriverControl {
+    token_usage_observation: Arc<std::sync::Mutex<Option<TokenUsageDelta>>>,
     conversation_checkpoints: bool,
     restored_conversation: Arc<AtomicBool>,
     delivery_publication: Arc<Mutex<DeliveryPublication>>,
@@ -332,6 +333,23 @@ pub struct DriverControl {
 }
 
 impl DriverControl {
+    /// Replaces the current provisional observation. It may be corrected by the provider;
+    /// durable accounting still receives only reconciled deltas through record_token_usage.
+    pub(crate) fn observe_token_usage(&self, usage: Option<TokenUsageDelta>) {
+        *self
+            .token_usage_observation
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = usage;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn observed_token_usage(&self) -> Option<TokenUsageDelta> {
+        *self
+            .token_usage_observation
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     /// Whether the host requested conversation checkpoints for this run-scoped session.
     #[must_use]
     pub fn prepares_conversation_checkpoints(&self) -> bool {
@@ -909,6 +927,7 @@ async fn execute(
         auxiliary: task.auxiliary,
     };
     let control = DriverControl {
+        token_usage_observation: Default::default(),
         conversation_checkpoints: runtime.sessions.prepares_conversations(),
         restored_conversation: Arc::default(),
         delivery_publication: Arc::new(Mutex::new(DeliveryPublication {

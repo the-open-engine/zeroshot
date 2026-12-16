@@ -59,8 +59,8 @@ async fn acp_initial_and_later_turns_accept_explicit_or_omitted_host_size() {
         assert_eq!(run_ids.len(), 2);
         assert_ne!(run_ids[0], run_ids[1]);
         let capture = std::fs::read_to_string(&fixture.capture).unwrap();
-        assert_eq!(capture.matches("arg=resume\n").count(), 1);
-        assert_eq!(capture.matches("arg=acp-test-thread\n").count(), 1);
+        assert_eq!(capture.matches("rpc=thread/resume\n").count(), 1);
+        assert_eq!(capture.matches("thread=acp-test-thread\n").count(), 2);
         fixture.assert_durable_runs(&run_ids).await;
     }
 }
@@ -857,8 +857,8 @@ fn install_fake_codex(bin: &Path, capture: &Path, state: &Path) {
     let script = format!(
         r#"#!/bin/sh
 set -eu
-if [ "${{1-}}" = --version ]; then printf 'codex-cli 0.155.0\n'; exit 0; fi
-if [ "${{1-}}" = app-server ]; then
+if [ "${{1-}}" = --version ]; then printf 'codex-cli 0.178.0\n'; exit 0; fi
+if [ "${{CODEX_FIXTURE_INSPECTION-}}" = true ]; then
   exit 1
 fi
 PATH=/usr/bin:/bin
@@ -868,6 +868,7 @@ if [ -e {gate:?} ]; then
   while [ ! -e {release:?} ]; do sleep 0.02; done
 fi
 {{
+  printf 'rpc=%s\nthread=%s\n' "$CODEX_FIXTURE_REQUEST" "$CODEX_FIXTURE_THREAD"
   printf 'cwd=%s\n' "$(pwd -P)"
   for argument in "$@"; do printf 'arg=%s\n' "$argument"; done
   printf '%s\n' '---'
@@ -893,7 +894,12 @@ printf '%s\n' '{{"type":"turn.completed"}}'
         release = release,
     );
     let executable = bin.join("codex");
-    openengine_cluster_testkit::fixture::write_executable(&executable, script, 0o755).unwrap();
+    openengine_cluster_testkit::fixture::write_executable(
+        &executable,
+        openengine_cluster_testkit::fixture::codex_app_server_script(&script),
+        0o755,
+    )
+    .unwrap();
 }
 
 fn install_fake_claude(bin: &Path) {

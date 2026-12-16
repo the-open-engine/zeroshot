@@ -30,19 +30,26 @@ if harness == 'opencode' and args[:2] == ['auth', 'import']:
     sys.stdin.read()
     sys.exit(0)
 if harness == 'codex':
-    if not args or args[0] != 'exec':
-        emit({})
-        sys.exit(0)
-    sys.stdin.read()
     identifier = 'checkpoint-thread'
-    resumed = 'resume' in args
-    address(identifier, pathlib.Path(os.environ['CODEX_HOME'])/'sessions/2026/11/14'/f'rollout-{identifier}.jsonl', resumed)
-    emit({'type':'thread.started','thread_id':identifier})
-    emit({'type':'item.completed','item':{'type':'agent_message','text':answer}})
-    completed = {'type':'turn.completed'}
-    if not pathlib.Path('omit-usage').exists():
-        completed['usage'] = {'input_tokens':130 if resumed else 100,'output_tokens':17 if resumed else 10}
-    emit(completed)
+    for line in sys.stdin:
+        request = json.loads(line)
+        method = request['method']
+        if method == 'initialize':
+            emit({'id':request['id'],'result':{}})
+        elif method in ('config/read', 'configRequirements/read'):
+            emit({'id':request['id'],'error':{'code':-32601,'message':'not supported'}})
+        elif method == 'account/login/start':
+            emit({'id':request['id'],'result':{'type':'apiKey'}})
+        elif method in ('thread/start', 'thread/resume'):
+            resumed = method == 'thread/resume'
+            address(identifier, pathlib.Path(os.environ['CODEX_HOME'])/'sessions/2026/11/14'/f'rollout-{identifier}.jsonl', resumed)
+            emit({'id':request['id'],'result':{'thread':{'id':identifier}}})
+        elif method == 'turn/start':
+            emit({'id':request['id'],'result':{'turn':{'id':'turn'}}})
+            emit({'method':'item/completed','params':{'threadId':identifier,'turnId':'turn','item':{'type':'agentMessage','text':answer}}})
+            if not pathlib.Path('omit-usage').exists():
+                emit({'method':'thread/tokenUsage/updated','params':{'threadId':identifier,'turnId':'turn','tokenUsage':{'total':{'inputTokens':130 if resumed else 100,'outputTokens':17 if resumed else 10}}}})
+            emit({'method':'turn/completed','params':{'threadId':identifier,'turn':{'id':'turn','status':'completed'}}})
 elif harness == 'claude':
     if args == ['--version']:
         print('2.1.318 (Claude Code)')

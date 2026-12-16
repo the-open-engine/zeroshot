@@ -31,9 +31,9 @@ impl NativeV2CodexAdapter {
         control: &DriverControl,
     ) -> Result<Vec<String>, NodeRunnerError> {
         if self.runners.is_hosted() {
-            command
-                .argv
-                .insert(1, "--dangerously-bypass-approvals-and-sandbox".to_owned());
+            command.argv.extend(super::command::app_server_args(vec![
+                "--dangerously-bypass-approvals-and-sandbox".to_owned(),
+            ]));
             return Ok(Vec::new());
         }
         let has_overrides = input.has_overrides();
@@ -60,9 +60,11 @@ impl NativeV2CodexAdapter {
         // Native overrides never receive the bypass, so their inspection is not a fallback.
         if !has_overrides {
             match inspection.permission_policy {
-                Ok(PermissionPolicy::Unset) => command
-                    .argv
-                    .insert(1, "--dangerously-bypass-approvals-and-sandbox".to_owned()),
+                Ok(PermissionPolicy::Unset) => {
+                    command.argv.extend(super::command::app_server_args(vec![
+                        "--dangerously-bypass-approvals-and-sandbox".to_owned(),
+                    ]))
+                }
                 Ok(_) => {}
                 Err(cause) => {
                     report_unavailable_inspection(control, "Codex", &cause, input.redactions)
@@ -88,7 +90,11 @@ impl NativeV2CodexAdapter {
             });
         }
         let cwd = command.workspace.current_dir.clone();
-        command.argv = vec!["app-server".to_owned()];
+        command.argv = vec![
+            "app-server".to_owned(),
+            "--listen".to_owned(),
+            "stdio://".to_owned(),
+        ];
         let requests = vec![
             request(
                 1,
@@ -200,6 +206,7 @@ where
             environment.insert(name.clone(), value);
         }
     }
+    super::disable_remote_control(environment);
     redaction_values(inherited.iter().map(String::as_str))
 }
 

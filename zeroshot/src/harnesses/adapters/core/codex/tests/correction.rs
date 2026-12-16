@@ -55,8 +55,8 @@ async fn invalid_output_is_corrected_in_the_same_codex_session() {
         outcome,
         WorkerOutcome::Verified { output, .. } if output == json!({"answer": 43})
     ));
-    assert_eq!(capture.matches("arg=resume").count(), 1);
-    assert_eq!(capture.matches("arg=thread-123").count(), 1);
+    assert_eq!(capture.matches("rpc=thread/resume").count(), 1);
+    assert_eq!(capture.matches("thread=thread-123").count(), 1);
     assert!(
         capture.contains("Your previous final response was rejected mechanically"),
         "missing correction prompt; fixture capture:\n{capture}\nprovider logs:\n{logs}"
@@ -81,11 +81,8 @@ async fn openrouter_correction_scopes_configuration_to_the_resume_command() {
         WorkerOutcome::Verified { output, .. } if output == json!({"answer": 43})
     ));
     let resumed = capture.rsplit_once("---\n").assert_value().1;
-    let resume_index = resumed.find("arg=resume\n").assert_value();
-    let sandbox_index = resumed
-        .find("arg=--dangerously-bypass-approvals-and-sandbox\n")
-        .assert_value();
-    assert!(sandbox_index < resume_index);
+    assert_eq!(capture.matches("rpc=thread/resume\n").count(), 1);
+    assert!(resumed.contains("arg=sandbox_mode=\"danger-full-access\"\n"));
     for expected in [
         "arg=model_provider=\"openrouter\"\n",
         "arg=model_providers.openrouter.base_url=\"https://openrouter.ai/api/v1\"\n",
@@ -94,12 +91,12 @@ async fn openrouter_correction_scopes_configuration_to_the_resume_command() {
         "arg=model_reasoning_effort=\"max\"\n",
     ] {
         assert!(
-            resumed.find(expected).assert_value() > resume_index,
-            "resume-scoped argument appeared before resume: {expected}"
+            resumed.contains(expected),
+            "missing configuration on the resumed server: {expected}"
         );
     }
-    assert!(resumed.contains("arg=--model\narg=openai/gpt-5.6-sol\n"));
-    assert!(resumed.contains("arg=thread-123\narg=-\n"));
+    assert!(resumed.contains("arg=model=\"openai/gpt-5.6-sol\"\n"));
+    assert_eq!(capture.matches("thread=thread-123\n").count(), 1);
     assert!(!capture.contains("arg=web_search="));
     assert!(!capture.contains("arg=sandbox_workspace_write.network_access="));
 }
@@ -135,7 +132,7 @@ async fn malformed_output_stops_after_two_correction_turns() {
     );
     let capture = fs::read_to_string(capture).assert_value();
     assert_eq!(capture.matches("prompt=").count(), 3);
-    assert_eq!(capture.matches("arg=resume").count(), 2);
+    assert_eq!(capture.matches("rpc=thread/resume").count(), 2);
 }
 
 #[tokio::test]
@@ -145,7 +142,7 @@ async fn gateway_correction_keeps_endpoint_auth_and_model_on_resume() {
     assert!(
         matches!(outcome, WorkerOutcome::Verified { output, .. } if output == json!({"answer":43}))
     );
-    assert_eq!(capture.matches("arg=resume\n").count(), 1);
+    assert_eq!(capture.matches("rpc=thread/resume\n").count(), 1);
     let expected_url =
         serde_json::to_string("https://gateway.example/quoted\"path/v1").assert_value();
     for turn in capture.split("---\n").skip(1) {
@@ -155,7 +152,7 @@ async fn gateway_correction_keeps_endpoint_auth_and_model_on_resume() {
             "arg=model_providers.gateway.env_key=\"GATEWAY_API_KEY\"".to_owned(),
             "arg=model_providers.gateway.wire_api=\"responses\"".to_owned(),
             "arg=model_providers.gateway.requires_openai_auth=false".to_owned(),
-            "arg=--model\narg=opaque/model".to_owned(),
+            "arg=model=\"opaque/model\"".to_owned(),
             "gateway_key=fake-gateway-key".to_owned(),
         ] {
             assert!(turn.contains(&expected), "missing {expected}");

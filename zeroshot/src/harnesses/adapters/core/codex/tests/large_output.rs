@@ -2,28 +2,28 @@ use super::*;
 
 const LARGE_OUTPUT_SCRIPT: &str = r#"#!/bin/sh
 set -eu
-/usr/bin/cat > /dev/null
-/usr/bin/printf '%s\n' '{"type":"thread.started","thread_id":"large-output-thread"}'
+cat > /dev/null
+printf '%s\n' '{"type":"thread.started","thread_id":"large-output-thread"}'
 index=0
 while [ "$index" -lt 9 ]; do
-  /usr/bin/printf '%s' '{"type":"item.completed","item":{"type":"padding","payload":"'
-  /usr/bin/head -c 1048576 /dev/zero | /usr/bin/tr '\000' x
-  /usr/bin/printf '%s\n' '"}}'
+  printf '%s' '{"type":"item.completed","item":{"type":"padding","payload":"'
+  dd if=/dev/zero bs=1048576 count=1 2>/dev/null | tr '\000' x
+  printf '%s\n' '"}}'
   index=$((index + 1))
 done
-/usr/bin/printf '%s\n' '{"type":"error","message":"temporary transport retry fake-openai-key"}'
-/usr/bin/printf '%s%s\n' \
+printf '%s\n' '{"type":"error","message":"temporary transport retry fake-openai-key"}'
+printf '%s%s\n' \
   '{"type":"item.completed","item":{"type":"command_execution","command":"scan",' \
   '"aggregated_output":"before\u0000after","exit_code":0,"status":"completed"}}'
-/usr/bin/printf '%s%s\n' \
+printf '%s%s\n' \
   '{"type":"item.completed","item":{"type":"agent_message",' \
   '"text":"{\"response\":{\"answer\":42}}"}}'
-/usr/bin/printf '%s\n' '{"type":"turn.completed","usage":{"input_tokens":5,"output_tokens":7}}'
-/usr/bin/printf '%s\n' 'trailing output is not JSON'
-/usr/bin/printf '%s%s\n' \
+printf '%s\n' '{"type":"turn.completed","usage":{"input_tokens":5,"output_tokens":7}}'
+printf '%s\n' 'trailing output is not JSON'
+printf '%s%s\n' \
   '{"type":"item.completed","item":{"type":"agent_message",' \
   '"text":"{\"response\":{\"answer\":999}}"}}'
-/usr/bin/printf '%s\n' '{"type":"turn.failed","error":{"message":"trailing failure"}}'
+printf '%s\n' '{"type":"turn.failed","error":{"message":"trailing failure"}}'
 "#;
 
 #[tokio::test]

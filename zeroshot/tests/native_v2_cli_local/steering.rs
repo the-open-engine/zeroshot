@@ -10,7 +10,7 @@ root = pathlib.Path.cwd()
 node, iteration, attempt = [os.environ[k] for k in ('ZEROSHOT_NODE_NAME','ZEROSHOT_NODE_ITERATION','ZEROSHOT_NODE_ATTEMPT')]
 identity = node+'-'+iteration+'-'+attempt
 (root/('steer-prompt-'+identity)).write_bytes(sys.stdin.buffer.read())
-(root/('steer-launch-'+identity)).write_text(json.dumps(sys.argv[1:]))
+(root/('steer-launch-'+identity)).write_text(os.environ['CODEX_FIXTURE_REQUEST'])
 if node == 'worker' and iteration == '1':
     (root/'steer-held').touch()
     while not (root/'steer-release').exists(): time.sleep(.02)
@@ -278,9 +278,7 @@ async fn steer_suspended_successor_keeps_receipts_for_continued_conversations() 
     let worker = steer_read(&fixture, "steer-prompt-worker-2-1");
     assert!(!worker.contains("steer-A"));
     assert_eq!(worker.matches("steer-B").count(), 0);
-    let launch: Vec<String> =
-        serde_json::from_str(&steer_read(&fixture, "steer-launch-worker-2-1")).assert_value();
-    assert!(launch.iter().any(|arg| arg == "resume"));
+    assert_eq!(steer_read(&fixture, "steer-launch-worker-2-1"), "thread/resume");
     let vectors = fixture.json(&["vectors", &run], "steer").await;
     let entries = vectors["vectors"].as_array().assert_value();
     assert!(entries.iter().any(|v| v["kind"] == "steer_receipt"
@@ -322,9 +320,7 @@ async fn steer_restoration_io_fallback_receives_standing_direction_in_fresh_conv
     let next = next["runId"].as_str().assert_value();
     fixture.wait_succeeded(next, "steer").await;
     wait_for_exit(fixture.ready_pid(next)).await;
-    let launch: Vec<String> =
-        serde_json::from_str(&steer_read(&fixture, "steer-launch-worker-2-1")).assert_value();
-    assert!(!launch.iter().any(|arg| arg == "resume"));
+    assert_eq!(steer_read(&fixture, "steer-launch-worker-2-1"), "thread/start");
     let logs = fixture.output(&["logs", &run], "steer").await;
     assert!(
         String::from_utf8_lossy(&logs.stdout)
@@ -436,9 +432,7 @@ async fn steer_request_answer_continues_conversation_with_only_new_direction() {
     let prompt = steer_read(&fixture, "steer-prompt-worker-2-1");
     assert!(!prompt.contains("steer-A"));
     assert_eq!(prompt.matches("steer-B").count(), 1);
-    let args: Vec<String> =
-        serde_json::from_str(&steer_read(&fixture, "steer-launch-worker-2-1")).assert_value();
-    assert!(args.iter().any(|arg| arg == "resume"));
+    assert_eq!(steer_read(&fixture, "steer-launch-worker-2-1"), "thread/resume");
     fixture.json(&["force-stop", next], "steer").await;
 }
 
@@ -521,9 +515,7 @@ async fn steer_selected_older_checkpoint_inherits_only_receipts_in_saved_convers
     assert_eq!(prompt.matches("node-only-guidance").count(), 1);
     assert!(!steer_read(&fixture, "steer-prompt-check-2-1").contains("node-only-guidance"));
     assert!(!steer_read(&fixture, "steer-tool-check-2-1-0").contains("node-only-guidance"));
-    let args: Vec<String> =
-        serde_json::from_str(&steer_read(&fixture, "steer-launch-worker-2-1")).assert_value();
-    assert!(args.iter().any(|arg| arg == "resume"));
+    assert_eq!(steer_read(&fixture, "steer-launch-worker-2-1"), "thread/resume");
     for call in 0..2 {
         assert!(
             !steer_read(&fixture, &format!("steer-tool-worker-2-1-{call}")).contains("<steer>")

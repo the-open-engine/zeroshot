@@ -48,6 +48,35 @@ fn coverage_contract_codex_local_configuration_filters_cross_provider_auth_but_k
 }
 
 #[test]
+fn remote_control_is_disabled_despite_declared_and_base_environment() {
+    const MARKER: &str = "CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED";
+    let declared = binding(SessionScope::Execution, &["OPENAI_API_KEY", MARKER]);
+    let resolved = ResolvedEnvironment::exact(
+        &declared,
+        BTreeMap::from([
+            (environment_name("OPENAI_API_KEY"), "fixture-key".to_owned()),
+            (environment_name(MARKER), "0".to_owned()),
+        ]),
+    )
+    .assert_value();
+    for local in [false, true] {
+        let mut config = local_configuration(CodexProvider::OpenAi, BTreeMap::new());
+        config
+            .base_environment
+            .insert(MARKER.to_owned(), "0".to_owned());
+        let adapter = if local {
+            NativeV2CodexAdapter::new_local(config)
+        } else {
+            NativeV2CodexAdapter::new(config)
+        };
+        let environment = adapter
+            .provider_environment(&resolved, Path::new("/runtime"))
+            .assert_value();
+        assert_eq!(environment.get(MARKER).map(String::as_str), Some("1"));
+    }
+}
+
+#[test]
 fn coverage_contract_codex_declared_auth_suppresses_ambient_auth_and_paths_fail_closed() {
     let declared = binding(SessionScope::Execution, &["OPENAI_API_KEY"]);
     let resolved = ResolvedEnvironment::exact(
@@ -145,7 +174,8 @@ async fn coverage_contract_command_path_failures_preserve_driver_detail_across_o
         let (logs, completion) = complete_with_logs(start(&runtime, &admitted, 1, &[]).await).await;
 
         assert!(
-            matches!(completion, Err(NodeRunnerError::DriverDetail(ref detail)) if detail.contains(expected))
+            matches!(completion, Err(NodeRunnerError::DriverDetail(ref detail)) if detail.contains(expected)),
+            "{completion:?}; {logs}"
         );
         assert!(logs.contains(expected), "missing {expected:?} in {logs:?}");
         assert!(logs.contains("Codex provider failed; continuing once"));
@@ -162,9 +192,10 @@ async fn coverage_contract_command_path_failures_preserve_driver_detail_across_o
     let invalid_runtime_home = non_utf8_path(&directory, 0xfd);
     fs::create_dir(&invalid_runtime_home).assert_value();
     let mut invalid_schema = local_configuration(CodexProvider::OpenAi, BTreeMap::new());
-    invalid_schema.executable = PathBuf::from("/bin/false");
+    invalid_schema.executable = directory.write_executable("unused-codex", "#!/bin/sh\nexit 1\n");
     invalid_schema.runtime_home = invalid_runtime_home;
-    rejected(&directory, invalid_schema, "response schema path").await;
+    invalid_schema.local_user = None;
+    rejected(&directory, invalid_schema, "runtime home").await;
 }
 
 #[test]
@@ -282,7 +313,7 @@ fn bedrock_environment_requires_aws_values_and_rejects_conflicting_codex_control
 fn assert_bedrock_capture(capture: &str) {
     for expected in [
         "arg=model_provider=\"amazon-bedrock\"",
-        "arg=--model\narg=global.anthropic.provider-owned-model",
+        "arg=model=\"global.anthropic.provider-owned-model\"",
         "bedrock_key=fake-bedrock-key",
         "aws_region=us-east-1",
         "openai_key=unset",
@@ -435,7 +466,7 @@ async fn foundry_script_configures_an_azure_responses_provider_with_the_api_key_
                 .to_owned(),
             "arg=model_providers.foundry.wire_api=\"responses\"".to_owned(),
             "arg=model_providers.foundry.requires_openai_auth=false".to_owned(),
-            "arg=--model\narg=provider-owned-deployment".to_owned(),
+            "arg=model=\"provider-owned-deployment\"".to_owned(),
             "foundry_key=fake-foundry-key".to_owned(),
             "openai_key=unset".to_owned(),
             "codex_key=unset".to_owned(),

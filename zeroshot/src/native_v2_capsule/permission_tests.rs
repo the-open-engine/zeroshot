@@ -280,6 +280,40 @@ assert os.environ['ZEROSHOT_NODE_ITERATION'] == '3'
 if harness == 'claude' and sys.argv[1:] == ['--version']:
     print('2.1.318 (Claude Code)')
     sys.exit(0)
+if harness == 'codex':
+    assert 'sandbox_mode="danger-full-access"' in sys.argv, sys.argv
+    assert 'approval_policy="never"' in sys.argv, sys.argv
+    native = os.environ.get('NATIVE_CONFIGURATION_CLI')
+    for line in sys.stdin:
+        request = json.loads(line)
+        method = request['method']
+        if method in ('config/read', 'configRequirements/read'):
+            pathlib.Path('inspection-proof').touch()
+            raise AssertionError('hosted turn inspected native configuration')
+        if method == 'initialize':
+            print(json.dumps({'id':request['id'],'result':{}}), flush=True)
+        elif method == 'account/login/start':
+            assert 'cli_auth_credentials_store="ephemeral"' in sys.argv
+            print(json.dumps({'id':request['id'],'result':{'type':'apiKey'}}), flush=True)
+        elif method in ('thread/start','thread/resume'):
+            count = 0
+            if native:
+                counter = pathlib.Path('model-count')
+                count = int(counter.read_text()) if counter.exists() else 0
+                counter.write_text(str(count+1))
+                assert count < 2
+                assert (method == 'thread/resume') == (count == 1)
+            print(json.dumps({'id':request['id'],'result':{'thread':{'id':'test-thread'}}}), flush=True)
+        elif method == 'turn/start':
+            pathlib.Path('model-proof').touch()
+            response = {'output':None,'signals':{'verdict':'accepted'},'diagnostic':None} if verifier else None
+            if native and count == 0: response = 'invalid output to require correction'
+            for event in [
+                {'id':request['id'],'result':{'turn':{'id':'test-turn'}}},
+                {'method':'item/completed','params':{'threadId':'test-thread','turnId':'test-turn','item':{'type':'agentMessage','text':json.dumps({'response':response})}}},
+                {'method':'turn/completed','params':{'threadId':'test-thread','turn':{'id':'test-turn','status':'completed'}}}
+            ]: print(json.dumps(event), flush=True)
+    sys.exit(0)
 probe = sys.argv[1:2] == ['app-server'] or '--safe-mode' in sys.argv
 if probe:
     pathlib.Path('inspection-proof').write_text('inspected')

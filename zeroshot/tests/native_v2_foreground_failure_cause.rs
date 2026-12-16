@@ -87,9 +87,9 @@ fn install_failing_codex_turn(fixture: &LocalFixture) {
     let failed = serde_json::json!({"type":"turn.failed","error":{"message":PROVIDER_ERROR}});
     openengine_cluster_testkit::fixture::write_executable(
         &bin.join("codex"),
-        format!(
+        openengine_cluster_testkit::fixture::codex_app_server_script(&format!(
             r#"#!/bin/sh
-if test "${{1-}}" = app-server || test "${{1-}}" = --version; then
+if test "${{CODEX_FIXTURE_INSPECTION-}}" = true || test "${{1-}}" = --version; then
   exec '{probe}' "$@"
 fi
 cat >/dev/null
@@ -98,7 +98,7 @@ printf '%s\n' '{{"type":"turn.started"}}'
 printf '%s\n' '{failed}'
 exit 1
 "#
-        ),
+        )),
         0o755,
     )
     .assert_value_with("write failing fake Codex");

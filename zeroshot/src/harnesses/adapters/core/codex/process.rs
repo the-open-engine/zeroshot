@@ -1,49 +1,100 @@
 use std::sync::Arc;
 use std::time::Duration;
-
-use tokio::time::{Instant, timeout_at};
-
+use std::ops::{Deref, DerefMut};
+use serde_json::{Value, json};
+use tokio::time::Instant;
+use tokio::sync::mpsc;
 use crate::execution::process::{
-    ProcessRunnerError, ProcessSessionCommand, ProcessSessionOutput, ProcessStdout,
+    ProcessRunnerError, ProcessSessionCommand, ProcessSessionOutput, ProcessStdout, ProcessFrame,
+    MAX_PROCESS_MESSAGE_BYTES,
 };
 use crate::native_v2_capsule::provider_process::{
-    ProcessExchange, ProcessInputFailure, ProviderExecutionFiles, ProviderProcess,
-    open_provider_process, process_failure_evidence, send_process_input,
-    provider_failure_diagnostic, report_cleanup_failure, require_process_cleanup,
-    text::ProviderText,
+    ProviderExecutionFiles, ProviderProcess, open_provider_process_with_cancellation,
+    process_failure_evidence, provider_failure_diagnostic, report_cleanup_failure,
+    require_process_cleanup, text::ProviderText,
+};
+use crate::native_v2_capsule::provider_json_lines::{
+    ProviderJsonLine, ProviderJsonLines, parse_provider_json, MAX_PROVIDER_JSONL_RECORD_BYTES,
 };
 use crate::native_v2_contract::TokenUsageDelta;
-use crate::native_v2_runner::{DriverControl, LiveOutput, LiveOutputStream, NodeRunnerError};
-
+use crate::native_v2_runner::{
+    DriverControl, DriverInvocation, LiveOutput, LiveOutputStream, NodeRunnerError,
+    ProviderSchemaDialect,
+};
 use super::output::{CodexEmission, CodexOutput, CodexOutputDecoder};
 use super::session::CodexSession;
+use super::protocol::CodexProtocol;
 
 const COMPLETED_TURN_GRACE: Duration = Duration::from_millis(250);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+const INTERRUPT_GRACE: Duration = Duration::from_secs(1);
 
-pub(super) enum ProcessOpen {
-    Ready(ProviderProcess),
-    ProviderFailure(String),
+pub(super) struct CodexProcess {
+    process: ProviderProcess,
+    api_key: Option<String>,
+    cancellation: tokio::task::JoinHandle<()>,
+}
+impl Deref for CodexProcess {
+    type Target = ProviderProcess;
+    fn deref(&self) -> &ProviderProcess {
+        &self.process
+    }
+}
+impl DerefMut for CodexProcess {
+    fn deref_mut(&mut self) -> &mut ProviderProcess {
+        &mut self.process
+    }
+}
+impl Drop for CodexProcess {
+    fn drop(&mut self) {
+        self.cancellation.abort();
+    }
 }
 
+pub(super) enum ProcessOpen {
+    Ready(CodexProcess),
+    ProviderFailure(String),
+}
 pub(super) struct ProcessTurnContext<'a> {
     pub(super) control: &'a DriverControl,
     pub(super) session: &'a CodexSession,
     pub(super) resumed: bool,
+    pub(super) resume: Option<&'a str>,
+    pub(super) invocation: &'a DriverInvocation,
 }
-
 struct CollectedOutput {
     output: CodexOutput,
     delivery_error: Option<NodeRunnerError>,
     usage: Option<TokenUsageDelta>,
-    completion_deadline: Option<Instant>,
 }
 
 pub(super) async fn open_process(
     files: Arc<ProviderExecutionFiles>,
-    command: ProcessSessionCommand,
+    mut command: ProcessSessionCommand,
     control: &DriverControl,
 ) -> Result<ProcessOpen, NodeRunnerError> {
-    let process = match open_provider_process(files, command, control).await? {
+    // Unlike exec, app-server deliberately does not read CODEX_API_KEY. Supply it on the
+    // private initialized channel with native in-memory storage, preserving the user's login.
+    let api_key = command
+        .environment
+        .get("CODEX_API_KEY")
+        .filter(|key| !key.is_empty())
+        .cloned();
+    if api_key.is_some() {
+        command.argv.extend([
+            "--config".to_owned(),
+            "cli_auth_credentials_store=\"ephemeral\"".to_owned(),
+        ]);
+    }
+    let (kill, cancellation) = tokio::sync::watch::channel(false);
+    let process = match open_provider_process_with_cancellation(
+        files,
+        command,
+        control,
+        crate::execution::driver::DriverCancellation::new(cancellation),
+    )
+    .await?
+    {
         Ok(process) => process,
         Err(error) => {
             return Ok(ProcessOpen::ProviderFailure(format!(
@@ -51,73 +102,213 @@ pub(super) async fn open_process(
             )));
         }
     };
-    Ok(ProcessOpen::Ready(process))
+    // The host's cancellation still forces cleanup if the protocol stalls or the writer blocks.
+    let mut cancellation = control.cancellation();
+    let cancellation = tokio::spawn(async move {
+        cancellation.cancelled().await;
+        tokio::time::sleep(INTERRUPT_GRACE).await;
+        kill.send_replace(true);
+    });
+    Ok(ProcessOpen::Ready(CodexProcess {
+        process,
+        api_key,
+        cancellation,
+    }))
 }
 
-async fn collect_output(
-    mut stdout: ProcessStdout,
-    control: &DriverControl,
-    redactions: &[String],
-) -> CollectedOutput {
-    let mut decoder = CodexOutputDecoder::new();
-    let mut delivery_error = None;
-    let mut completion_deadline = None;
-    loop {
-        let chunk = match completion_deadline {
-            Some(deadline) => timeout_at(deadline, stdout.recv()).await.unwrap_or(None),
-            None => stdout.recv().await,
-        };
-        let Some(chunk) = chunk else { break };
-        for emission in decoder.push(chunk.as_slice()) {
-            if delivery_error.is_some() {
-                continue;
+async fn write_protocol(
+    process: &ProviderProcess,
+    mut messages: mpsc::Receiver<Value>,
+) -> Result<(), ProcessRunnerError> {
+    while let Some(message) = messages.recv().await {
+        let mut bytes = serde_json::to_vec(&message)
+            .map_err(|error| ProcessRunnerError::Io(error.to_string()))?;
+        if bytes.len() > MAX_PROVIDER_JSONL_RECORD_BYTES {
+            return Err(ProcessRunnerError::Io(
+                "Codex app-server request exceeds the protocol limit".to_owned(),
+            ));
+        }
+        bytes.push(b'\n');
+        for chunk in bytes.chunks(MAX_PROCESS_MESSAGE_BYTES) {
+            process.send(ProcessFrame::new(chunk.to_vec())?).await?;
+        }
+    }
+    Ok(())
+}
+
+struct ProtocolReader<'a> {
+    protocol: CodexProtocol,
+    stdout: ProcessStdout,
+    sender: mpsc::Sender<Value>,
+    context: &'a ProcessTurnContext<'a>,
+    redactions: &'a [String],
+    input: tokio::sync::oneshot::Receiver<Option<String>>,
+    delivery_error: Option<NodeRunnerError>,
+}
+impl ProtocolReader<'_> {
+    async fn collect(mut self) -> CollectedOutput {
+        let mut lines = ProviderJsonLines::new();
+        let mut deadline = Instant::now() + REQUEST_TIMEOUT;
+        let mut cancellation = self.context.control.cancellation();
+        let mut interrupted = false;
+        let mut terminal = false;
+        let mut error = None;
+        let mut input_failed = false;
+        'read: loop {
+            let bounded = self.protocol.waiting() || terminal || interrupted;
+            let chunk = tokio::select! {
+                biased;
+                result = &mut self.input, if !input_failed => {
+                    let detail = result.ok().flatten().map_or_else(|| "Codex protocol writer stopped".to_owned(), |error| format!("provider process input failed: {error}"));
+                    error = Some(detail);
+                    input_failed = true;
+                    terminal = true;
+                    deadline = Instant::now() + COMPLETED_TURN_GRACE;
+                    continue;
+                }
+                () = cancellation.cancelled(), if !interrupted => {
+                    interrupted = true;
+                    deadline = Instant::now() + INTERRUPT_GRACE;
+                    if let Some(message) = self.protocol.interrupt() { let _ = self.sender.try_send(message); }
+                    continue;
+                }
+                _ = tokio::time::sleep_until(deadline), if bounded => {
+                    if !terminal && !interrupted { error = Some("Codex app-server request timed out".to_owned()); }
+                    break;
+                }
+                chunk = self.stdout.recv() => chunk,
+            };
+            let records = match &chunk {
+                Some(chunk) => lines.push(chunk.as_slice()),
+                None => lines.finish().into_iter().collect(),
+            };
+            for record in records {
+                let result = match record {
+                    ProviderJsonLine::Oversized => {
+                        Err("Codex app-server record exceeds the protocol limit".to_owned())
+                    }
+                    ProviderJsonLine::Record(bytes)
+                        if bytes.iter().all(u8::is_ascii_whitespace) =>
+                    {
+                        Ok(())
+                    }
+                    ProviderJsonLine::Record(bytes) => match parse_provider_json(&bytes) {
+                        Ok(message) => self.receive(message).await,
+                        Err(_) if self.protocol.decoder.is_settled() => Ok(()),
+                        Err(_) => Err("Codex app-server emitted malformed JSON".to_owned()),
+                    },
+                };
+                if let Err(detail) = result {
+                    error = Some(detail);
+                    break 'read;
+                }
+                if !terminal && self.protocol.decoder.is_settled() {
+                    terminal = true;
+                    deadline = Instant::now() + COMPLETED_TURN_GRACE;
+                }
             }
-            if let Err(error) = emit_text(control, &emission, redactions).await {
-                delivery_error = Some(error);
+            if chunk.is_none() {
+                break;
             }
         }
-        if completion_deadline.is_none() && decoder.is_completed() {
-            completion_deadline = Some(Instant::now() + COMPLETED_TURN_GRACE);
+        if error.is_none() && self.protocol.waiting() && !interrupted {
+            error = Some("Codex app-server ended before acknowledging its request".to_owned());
         }
-    }
-    for emission in decoder.finish_stream() {
-        if delivery_error.is_none() {
-            delivery_error = emit_text(control, &emission, redactions).await.err();
+        if let Some(detail) = error {
+            self.protocol.decoder.protocol_failure(detail);
         }
+        finish_collection(self.protocol.decoder, self.delivery_error)
     }
-    let mut collected = finish_collection(decoder, delivery_error);
-    if completion_deadline.is_some() {
-        collected.completion_deadline = completion_deadline;
+
+    async fn receive(&mut self, message: Value) -> Result<(), String> {
+        for request in self.protocol.accept(&message)? {
+            self.sender
+                .try_send(request)
+                .map_err(|_| "Codex protocol writer queue is full or closed".to_owned())?;
+        }
+        for emission in self.protocol.decoder.accept(&message)? {
+            if self.delivery_error.is_none() {
+                self.delivery_error = emit_text(self.context.control, &emission, self.redactions)
+                    .await
+                    .err();
+            }
+        }
+        // Provisional cumulative observations replace one another. Only the reconciled final
+        // delta enters durable totals; shared live-total policy belongs to #1404.
+        let usage = self
+            .context
+            .session
+            .usage_delta(self.protocol.decoder.token_usage(), self.context.resumed)
+            .await;
+        self.context.control.observe_token_usage(usage);
+        Ok(())
     }
-    collected
 }
 
 pub(super) async fn exchange_turn(
-    process: &mut ProviderProcess,
+    process: &mut CodexProcess,
     prompt: &str,
     context: &ProcessTurnContext<'_>,
     redactions: &[String],
 ) -> Result<CodexOutput, NodeRunnerError> {
+    let (model, effort) = super::command::agent_selection(&context.invocation.node.binding)?;
+    let mut thread = json!({"model":model.as_str()});
+    let mut turn = json!({
+        "input":[{"type":"text","text":prompt,"text_elements":[]}],
+        "effort":effort.map(|effort| crate::native_v2_capsule::provider_process::effort_token(*effort)),
+        "outputSchema":context.invocation.response.provider_schema(ProviderSchemaDialect::OpenAiStrict)
+    });
+    super::command::rpc_options(&context.invocation.node.binding, &mut thread, &mut turn)?;
+    let protocol = CodexProtocol::new(context.resume, thread, turn, process.api_key.as_deref());
     let stdout = process.detach_stdout();
-    let collected = collect_output(stdout, context.control, redactions);
-    let exchange = exchange_codex_io(process, prompt.as_bytes(), collected).await;
-    let (collected, completion, input_error) = match exchange {
-        ProcessExchange::Complete(collected) => {
-            let completion = finish_process(process, &collected).await;
-            (collected, completion, None)
-        }
-        ProcessExchange::InputFailure(ProcessInputFailure {
-            output,
-            input_error,
-            completion,
-        }) => (output, completion, Some(input_error)),
+    let (sender, messages) = mpsc::channel(8);
+    sender
+        .try_send(CodexProtocol::initialize())
+        .map_err(|_| NodeRunnerError::Driver)?;
+    let (input_done, input) = tokio::sync::oneshot::channel();
+    let reader = ProtocolReader {
+        protocol,
+        stdout,
+        sender,
+        context,
+        redactions,
+        input,
+        delivery_error: None,
     };
+    let (mut collected, input_error) = {
+        let writer = async {
+            let result = write_protocol(process, messages).await;
+            let _ = input_done.send(result.as_ref().err().map(ToString::to_string));
+            result
+        };
+        tokio::pin!(writer);
+        let reader = reader.collect();
+        tokio::pin!(reader);
+        let (collected, input_error) = tokio::select! {
+            biased;
+            collected = &mut reader => {
+                let error = match tokio::time::timeout(COMPLETED_TURN_GRACE, &mut writer).await {
+                    Ok(result) => result.err(),
+                    Err(_) => Some(ProcessRunnerError::Io("provider process input did not finish after the completed turn".to_owned())),
+                };
+                (collected, error)
+            },
+            result = &mut writer => (reader.await, result.err()),
+        };
+        (collected, input_error)
+    };
+    let _ = tokio::time::timeout(COMPLETED_TURN_GRACE, process.close_stdin()).await;
+    let completion = match tokio::time::timeout(COMPLETED_TURN_GRACE, process.wait()).await {
+        Ok(result) => result,
+        Err(_) => process.release().await,
+    };
+    collected.output.redact_failure(redactions);
     let usage = collected.usage;
     let output = retain_delivery_evidence(collected.output, collected.delivery_error);
-    if let Some(diagnostic) =
+    if let Some(detail) =
         cleanup_failure_diagnostic(&output, &completion, input_error.as_ref(), redactions)
     {
-        report_cleanup_failure(context.control, diagnostic).await;
+        report_cleanup_failure(context.control, detail).await;
     }
     let resolved = match input_error {
         Some(error) => {
@@ -125,8 +316,8 @@ pub(super) async fn exchange_turn(
         }
         None => resolve_process_completion(output, completion, context.control.is_cancelled()),
     };
-    let normalized_usage = context.session.usage_delta(usage, context.resumed).await;
-    let recorded = context.control.record_token_usage(normalized_usage).await;
+    let normalized = context.session.usage_delta(usage, context.resumed).await;
+    let recorded = context.control.record_token_usage(normalized).await;
     if matches!(
         &resolved,
         Err(NodeRunnerError::Cancelled | NodeRunnerError::CleanupUnconfirmed)
@@ -136,55 +327,6 @@ pub(super) async fn exchange_turn(
     recorded?;
     context.session.commit_usage(usage, context.resumed).await;
     resolved
-}
-
-/// Unlike EOF, a completed Codex turn can arrive while stdin is still being written. Bound that
-/// remaining write as well as process teardown, while retaining explicit input failures.
-async fn exchange_codex_io(
-    process: &mut ProviderProcess,
-    bytes: &[u8],
-    output: impl std::future::Future<Output = CollectedOutput>,
-) -> ProcessExchange<CollectedOutput> {
-    let mut input = Box::pin(send_process_input(process, bytes));
-    let mut output = Box::pin(output);
-    let (collected, input_result) = tokio::select! {
-        // Preserve an already observable input failure even when output is also ready.
-        biased;
-        result = &mut input => {
-            drop(input);
-            match result {
-                Ok(()) => return ProcessExchange::Complete(output.await),
-                Err(input_error) => {
-                    let (completion, output) = tokio::join!(process.release(), output);
-                    return ProcessExchange::InputFailure(ProcessInputFailure {
-                        output, input_error, completion,
-                    });
-                }
-            }
-        }
-        collected = &mut output => {
-            let result = match collected.completion_deadline {
-                Some(deadline) => timeout_at(deadline, &mut input).await.unwrap_or_else(|_| {
-                    Err(ProcessRunnerError::Io(
-                        "provider process input did not finish after the completed turn".to_owned(),
-                    ))
-                }),
-                None => (&mut input).await,
-            };
-            (collected, result)
-        }
-    };
-    // Release the stdin borrow before asking the bounded process supervisor to stop it.
-    drop(input);
-    drop(output);
-    match input_result {
-        Ok(()) => ProcessExchange::Complete(collected),
-        Err(input_error) => ProcessExchange::InputFailure(ProcessInputFailure {
-            output: collected,
-            input_error,
-            completion: process.release().await,
-        }),
-    }
 }
 
 fn cleanup_failure_diagnostic(
@@ -232,14 +374,10 @@ fn finish_collection(
 ) -> CollectedOutput {
     let output = decoder.finish();
     let usage = output.token_usage();
-    let completion_deadline = output
-        .is_completed()
-        .then(|| Instant::now() + COMPLETED_TURN_GRACE);
     CollectedOutput {
         output,
         delivery_error: error,
         usage,
-        completion_deadline,
     }
 }
 
@@ -254,23 +392,6 @@ fn retain_delivery_evidence(
             Ok(output)
         }
         None => Ok(output),
-    }
-}
-
-async fn finish_process(
-    process: &mut ProviderProcess,
-    collected: &CollectedOutput,
-) -> Result<ProcessSessionOutput, ProcessRunnerError> {
-    if collected.delivery_error.is_some() {
-        return process.release().await;
-    }
-    if let Some(deadline) = collected.completion_deadline {
-        match timeout_at(deadline, process.wait()).await {
-            Ok(completion) => completion,
-            Err(_) => process.release().await,
-        }
-    } else {
-        process.wait().await
     }
 }
 
@@ -313,10 +434,7 @@ fn check_process_completion(
     externally_cancelled: bool,
 ) -> Result<(), NodeRunnerError> {
     require_process_cleanup(completion)?;
-    if externally_cancelled
-        || matches!(output, Err(NodeRunnerError::Cancelled))
-        || matches!(completion, Ok(output) if output.cancelled)
-    {
+    if externally_cancelled || matches!(output, Err(NodeRunnerError::Cancelled)) {
         Err(NodeRunnerError::Cancelled)
     } else {
         Ok(())
@@ -363,7 +481,11 @@ async fn emit_text(
     let mut emissions = Vec::new();
     emission.emit(&ProviderText::new(redactions), &mut emissions);
     for output in emissions {
-        control.emit(output).await?;
+        if control.is_cancelled() {
+            control.emit_final(output).await?;
+        } else {
+            control.emit(output).await?;
+        }
     }
     if matches!(emission, CodexEmission::AgentMessage(text) if text.is_empty()) {
         control

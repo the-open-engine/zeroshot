@@ -476,6 +476,7 @@ pub(crate) fn control_with_capacity(
     (
         cancel,
         DriverControl {
+            token_usage_observation: Default::default(),
             conversation_checkpoints: false,
             restored_conversation: Arc::default(),
             delivery_publication: Arc::new(tokio::sync::Mutex::new(DeliveryPublication::default())),

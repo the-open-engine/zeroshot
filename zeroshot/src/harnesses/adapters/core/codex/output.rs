@@ -1,11 +1,7 @@
-use crate::harnesses::adapters::core::tool_activity::{ToolActivity, ToolIdentity, ToolEntry};
 use serde_json::Value;
-
-use crate::native_v2_capsule::provider_json_lines::{
-    ProviderJsonLine, ProviderJsonLines, parse_provider_json,
-};
-use crate::native_v2_contract::{TokenUsageDelta, parse_token_usage_delta};
+use crate::harnesses::adapters::core::tool_activity::{ToolActivity, ToolIdentity, ToolEntry};
 use crate::native_v2_capsule::provider_process::{ProviderEmission, text::ProviderText};
+use crate::native_v2_contract::{TokenUsageDelta, parse_token_usage_delta};
 use crate::native_v2_runner::{LiveOutputStream, NodeRunnerError};
 
 pub(super) enum CodexEmission {
@@ -14,221 +10,234 @@ pub(super) enum CodexEmission {
     StreamError(String),
     Tool(ToolEntry),
 }
-
 impl CodexEmission {
     pub(super) fn emit(&self, publisher: &ProviderText, emissions: &mut Vec<ProviderEmission>) {
         match self {
-            Self::AgentMessage(message) => {
-                publisher.emit(emissions, LiveOutputStream::Output, message)
-            }
-            Self::Progress(message) => publisher.emit(emissions, LiveOutputStream::System, message),
-            Self::StreamError(message) => publisher.emit_progress(emissions, message),
+            Self::AgentMessage(text) => publisher.emit(emissions, LiveOutputStream::Output, text),
+            Self::Progress(text) => publisher.emit(emissions, LiveOutputStream::System, text),
+            Self::StreamError(text) => publisher.emit_progress(emissions, text),
             Self::Tool(entry) => entry.emit(publisher, emissions),
         }
     }
 }
 
-pub(super) struct CodexOutput {
-    pub(super) thread_id: Option<String>,
-    pub(super) task_started: bool,
-    thread_failure: Option<String>,
-    final_message: Option<String>,
-    terminal: Option<CodexTerminal>,
-    failure: Option<String>,
-    token_usage: Option<TokenUsageDelta>,
-    malformed_records: usize,
-    oversized_records: usize,
-    tools: ToolActivity,
-}
-
-pub(super) struct CodexOutputDecoder {
-    lines: ProviderJsonLines,
-    output: CodexOutput,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum CodexTerminal {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Terminal {
     Completed,
     Failed,
 }
 
-enum TerminalUsage {
-    Empty,
-    Valid(TokenUsageDelta),
-    Malformed,
+pub(super) struct CodexOutput {
+    pub(super) thread_id: Option<String>,
+    pub(super) task_started: bool,
+    turn_id: Option<String>,
+    final_message: Option<String>,
+    terminal: Option<Terminal>,
+    failure: Option<String>,
+    native_error_kind: Option<String>,
+    token_usage: Option<TokenUsageDelta>,
+    tools: ToolActivity,
 }
 
-enum AcceptedLine {
-    Emission(CodexEmission),
-    Emissions(Vec<CodexEmission>),
-    Ignored,
-    Malformed,
-    ThreadFailure(String),
+pub(super) struct CodexOutputDecoder {
+    output: CodexOutput,
 }
-
 impl CodexOutputDecoder {
-    pub(super) fn is_completed(&self) -> bool {
-        self.output.is_completed()
-    }
-
     pub(super) fn new() -> Self {
         Self {
-            lines: ProviderJsonLines::new(),
             output: CodexOutput::empty(),
         }
     }
-
-    pub(super) fn push(&mut self, bytes: &[u8]) -> Vec<CodexEmission> {
-        if self.output.is_settled() {
-            self.lines.discard();
-            return Vec::new();
-        }
-        let mut emitted = Vec::new();
-        for line in self.lines.push(bytes) {
-            if self.output.is_settled() {
-                break;
-            }
-            emitted.extend(self.accept_line(line));
-        }
-        if self.output.is_settled() {
-            self.lines.discard();
-        }
-        emitted
+    pub(super) fn is_settled(&self) -> bool {
+        self.output.is_settled()
     }
-
-    pub(super) fn finish(mut self) -> CodexOutput {
-        if self.output.is_settled() {
-            self.lines.discard();
-        } else if let Some(line) = self.lines.finish() {
-            self.accept_line(line);
+    pub(super) fn thread_id(&self) -> Option<&str> {
+        self.output.thread_id.as_deref()
+    }
+    pub(super) fn turn_id(&self) -> Option<&str> {
+        self.output.turn_id.as_deref()
+    }
+    pub(super) fn token_usage(&self) -> Option<TokenUsageDelta> {
+        self.output.token_usage()
+    }
+    pub(super) fn set_thread(&mut self, id: &str) -> Result<(), String> {
+        valid_id(id)?;
+        if self.thread_id().is_some_and(|current| current != id) {
+            return Err("Codex output contained conflicting thread IDs".to_owned());
         }
-        self.output.finalize();
+        self.output.thread_id = Some(id.to_owned());
+        Ok(())
+    }
+    pub(super) fn set_turn(&mut self, id: &str) -> Result<(), String> {
+        valid_id(id)?;
+        if self.turn_id().is_some_and(|current| current != id) {
+            return Err("Codex output contained conflicting turn IDs".to_owned());
+        }
+        self.output.turn_id = Some(id.to_owned());
+        Ok(())
+    }
+    pub(super) fn reject_request(&mut self, error: &Value) -> Result<(), String> {
+        let message = error["message"]
+            .as_str()
+            .ok_or("Codex returned an invalid RPC error")?;
+        if error["code"].as_i64().is_none() {
+            return Err("Codex returned an invalid RPC error".to_owned());
+        }
+        self.output.merge_failure_detail(message.to_owned());
+        self.output.native_error_kind = error["data"]["codexErrorInfo"].as_str().map(str::to_owned);
+        Ok(())
+    }
+    pub(super) fn protocol_failure(&mut self, detail: String) {
+        self.output.merge_failure_detail(detail);
+    }
+    pub(super) fn finish(mut self) -> CodexOutput {
+        if self.output.terminal.is_none() {
+            self.output.merge_failure_detail(
+                "Codex output ended without a terminal turn event".to_owned(),
+            );
+        } else if self.output.is_completed() && self.output.final_message.is_none() {
+            self.output.merge_failure_detail(
+                "Codex turn completed without a final agent message".to_owned(),
+            );
+        } else if self.output.terminal == Some(Terminal::Failed) && self.output.failure.is_none() {
+            self.output
+                .merge_failure_detail("Codex turn failed without provider detail".to_owned());
+        }
         self.output
     }
-
-    pub(super) fn finish_stream(&mut self) -> Vec<CodexEmission> {
-        if self.output.is_settled() {
-            self.lines.discard();
-            return Vec::new();
-        }
-        self.lines
-            .finish()
-            .map_or_else(Vec::new, |line| self.accept_line(line))
-    }
-
-    fn accept_line(&mut self, line: ProviderJsonLine) -> Vec<CodexEmission> {
-        match line {
-            ProviderJsonLine::Oversized => {
-                self.output.oversized_records = self.output.oversized_records.saturating_add(1);
-                Vec::new()
+    pub(super) fn accept(&mut self, event: &Value) -> Result<Vec<CodexEmission>, String> {
+        let Some(method) = event["method"].as_str() else {
+            return Ok(Vec::new());
+        };
+        let params = &event["params"];
+        if method == "thread/started" {
+            let thread = params["thread"]["id"]
+                .as_str()
+                .ok_or("Codex thread notification has no ID")?;
+            if self.thread_id().is_none() {
+                self.set_thread(thread)?;
             }
-            ProviderJsonLine::Record(line) => match self.output.accept_bytes(&line) {
-                AcceptedLine::Emission(emission) => vec![emission],
-                AcceptedLine::Emissions(emissions) => emissions,
-                AcceptedLine::Ignored => Vec::new(),
-                AcceptedLine::Malformed => {
-                    self.output.malformed_records = self.output.malformed_records.saturating_add(1);
-                    Vec::new()
-                }
-                AcceptedLine::ThreadFailure(detail) => {
-                    if self.output.thread_failure.is_none() {
-                        self.output.thread_failure = Some(detail);
-                    }
-                    Vec::new()
-                }
-            },
+            // Native delegated threads can notify on the same private server. Their events
+            // must never settle the owning turn or contribute another thread's usage.
+            return Ok(Vec::new());
         }
+        if !matches!(
+            method,
+            "turn/started"
+                | "turn/completed"
+                | "item/started"
+                | "item/completed"
+                | "error"
+                | "thread/tokenUsage/updated"
+                | "turn/plan/updated"
+        ) {
+            return Ok(Vec::new());
+        }
+        let thread = params["threadId"]
+            .as_str()
+            .ok_or("Codex notification has no thread ID")?;
+        if self.thread_id() != Some(thread) {
+            return Ok(Vec::new());
+        }
+        let turn = if matches!(method, "turn/started" | "turn/completed") {
+            params["turn"]["id"].as_str()
+        } else {
+            params["turnId"].as_str()
+        }
+        .ok_or("Codex notification has no turn ID")?;
+        if self.turn_id().is_none() && method == "turn/started" {
+            self.set_turn(turn)?;
+        }
+        if self.turn_id() != Some(turn) {
+            return Ok(Vec::new());
+        }
+        // Final usage can follow completion while the private stream drains.
+        if method == "thread/tokenUsage/updated" {
+            self.output.token_usage = native_usage(&params["tokenUsage"]["total"]);
+            return Ok(Vec::new());
+        }
+        if self.is_settled() {
+            return Ok(Vec::new());
+        }
+        let emission = match method {
+            "turn/started" => {
+                self.output.task_started = true;
+                CodexEmission::Progress("Codex turn started".to_owned())
+            }
+            "turn/completed" => {
+                match params["turn"]["status"].as_str() {
+                    Some("completed") => self.output.terminal = Some(Terminal::Completed),
+                    Some("failed") => {
+                        self.output.terminal = Some(Terminal::Failed);
+                        let error = &params["turn"]["error"];
+                        self.output.failure = error_detail(error);
+                        self.output.native_error_kind =
+                            error["codexErrorInfo"].as_str().map(str::to_owned);
+                    }
+                    Some("interrupted") => self
+                        .output
+                        .merge_failure_detail("Codex turn interrupted".to_owned()),
+                    _ => return Err("Codex terminal turn has an invalid status".to_owned()),
+                }
+                CodexEmission::Progress(
+                    if self.output.is_completed() {
+                        "Codex turn completed"
+                    } else {
+                        "Codex turn failed"
+                    }
+                    .to_owned(),
+                )
+            }
+            "error" => {
+                // Retry notices, including willRetry=false, are not terminal evidence. Only the
+                // failed turn or a rejected RPC request supplies a native failure classification.
+                let detail =
+                    error_detail(&params["error"]).unwrap_or_else(|| "unknown error".to_owned());
+                CodexEmission::StreamError(format!("Codex stream error: {detail}"))
+            }
+            "item/started" | "item/completed" => {
+                return self
+                    .output
+                    .accept_item(&params["item"], method == "item/completed");
+            }
+            "turn/plan/updated" => {
+                CodexEmission::Progress(format!("Codex plan: {}", params["plan"]))
+            }
+            _ => return Ok(Vec::new()),
+        };
+        Ok(vec![emission])
     }
 }
 
 impl CodexOutput {
     #[cfg(test)]
     pub(super) fn parse(bytes: &[u8]) -> Self {
-        let mut decoder = CodexOutputDecoder::new();
-        decoder.push(bytes);
-        decoder.finish()
+        tests::parse_transcript(bytes)
     }
-
     fn empty() -> Self {
         Self {
             thread_id: None,
             task_started: false,
-            thread_failure: None,
+            turn_id: None,
             final_message: None,
             terminal: None,
             failure: None,
+            native_error_kind: None,
             token_usage: None,
-            malformed_records: 0,
-            oversized_records: 0,
             tools: ToolActivity::default(),
         }
     }
-
     pub(super) fn provider_failure(detail: String) -> Self {
         let mut output = Self::empty();
         output.merge_failure_detail(detail);
         output
     }
-
-    fn is_settled(&self) -> bool {
+    pub(super) fn is_settled(&self) -> bool {
         self.terminal.is_some()
     }
-
     pub(super) fn is_completed(&self) -> bool {
-        self.terminal == Some(CodexTerminal::Completed)
-            && self.final_message.is_some()
-            && self.thread_failure.is_none()
-            && self.failure.is_none()
+        self.terminal == Some(Terminal::Completed) && self.failure.is_none()
     }
-
-    fn finalize(&mut self) {
-        self.finalize_terminal();
-        self.prepend_thread_failure();
-    }
-
-    fn finalize_terminal(&mut self) {
-        match self.terminal {
-            Some(CodexTerminal::Completed) if self.final_message.is_none() => {
-                self.failure = Some(
-                    self.incomplete_detail("Codex turn completed without a final agent message"),
-                );
-            }
-            Some(CodexTerminal::Completed) => self.failure = None,
-            Some(CodexTerminal::Failed) => {
-                if self.failure.is_none() {
-                    self.failure =
-                        Some(self.incomplete_detail("Codex turn failed without provider detail"));
-                }
-            }
-            None => {
-                if self.failure.is_none() {
-                    self.failure = Some(
-                        self.incomplete_detail("Codex output ended without a terminal turn event"),
-                    );
-                }
-            }
-        }
-    }
-
-    fn prepend_thread_failure(&mut self) {
-        if let Some(thread_failure) = self.thread_failure.take() {
-            self.failure = Some(match self.failure.take() {
-                Some(failure) if failure == thread_failure => thread_failure,
-                Some(failure) => format!("{thread_failure}; {failure}"),
-                None => thread_failure,
-            });
-        }
-    }
-
-    fn incomplete_detail(&self, message: &str) -> String {
-        match (self.malformed_records, self.oversized_records) {
-            (0, 0) => message.to_owned(),
-            (malformed, oversized) => format!(
-                "{message}; ignored {malformed} malformed and {oversized} oversized output records"
-            ),
-        }
-    }
-
     pub(super) fn merge_failure_detail(&mut self, detail: String) {
         let detail = detail.trim();
         if detail.is_empty() {
@@ -239,158 +248,87 @@ impl CodexOutput {
             Some(existing) => format!("{existing}; {detail}"),
             None => detail.to_owned(),
         });
-        self.terminal = Some(CodexTerminal::Failed);
+        self.terminal = Some(Terminal::Failed);
     }
-
     pub(super) fn failure_message(&self) -> Option<&str> {
         self.failure.as_deref()
     }
-
     pub(super) fn token_usage(&self) -> Option<TokenUsageDelta> {
         self.token_usage
     }
-
     pub(super) fn final_message(&self) -> Result<&str, NodeRunnerError> {
         self.final_message.as_deref().ok_or(NodeRunnerError::Driver)
     }
-
-    fn accept_bytes(&mut self, line: &[u8]) -> AcceptedLine {
-        if line.iter().all(u8::is_ascii_whitespace) {
-            return AcceptedLine::Ignored;
-        }
-        let Ok(event) = parse_provider_json(line) else {
-            return AcceptedLine::Malformed;
-        };
-        let Some(event_type) = event.get("type").and_then(Value::as_str) else {
-            return AcceptedLine::Malformed;
-        };
-        if event_type == "turn.started" {
-            self.task_started = true;
-        }
-        if event_type == "thread.started" {
-            return self.accept_thread(&event);
-        }
-        if matches!(
-            event_type,
-            "item.started" | "item.updated" | "item.completed"
-        ) {
-            return self.accept_item(&event, event_type);
-        }
-        self.accept_turn_event(&event, event_type)
-    }
-
-    fn accept_turn_event(&mut self, event: &Value, event_type: &str) -> AcceptedLine {
-        if self.is_settled() {
-            return AcceptedLine::Ignored;
-        }
-        let message = match event_type {
-            "turn.started" => "Codex turn started",
-            "turn.completed" => {
-                self.terminal = Some(CodexTerminal::Completed);
-                self.failure = None;
-                self.record_terminal_usage(event);
-                "Codex turn completed"
-            }
-            "turn.failed" => {
-                self.terminal = Some(CodexTerminal::Failed);
-                self.record_terminal_usage(event);
-                if let Some(detail) = failure_detail(event, event_type) {
-                    self.failure = Some(detail);
-                }
-                "Codex turn failed"
-            }
-            "error" => {
-                if event.get("usage").is_some() {
-                    self.token_usage = token_usage(event.get("usage"));
-                }
-                let detail = failure_detail(event, event_type);
-                let message = detail.as_deref().map_or_else(
-                    || "Codex stream error".to_owned(),
-                    |detail| format!("Codex stream error: {detail}"),
-                );
-                self.failure = detail
-                    .or_else(|| Some("Codex stream error without provider detail".to_owned()));
-                return AcceptedLine::Emission(CodexEmission::StreamError(message));
-            }
-            _ => return AcceptedLine::Ignored,
-        };
-        AcceptedLine::Emission(CodexEmission::Progress(message.to_owned()))
-    }
-
-    fn record_terminal_usage(&mut self, event: &Value) {
-        match terminal_usage(event) {
-            TerminalUsage::Empty => {}
-            TerminalUsage::Valid(usage) => self.token_usage = Some(usage),
-            TerminalUsage::Malformed => self.token_usage = None,
+    pub(super) fn redact_failure(&mut self, redactions: &[String]) {
+        if let Some(detail) = &mut self.failure {
+            *detail =
+                crate::native_v2_capsule::provider_process::safe_provider_text(detail, redactions);
         }
     }
-
-    fn accept_thread(&mut self, event: &Value) -> AcceptedLine {
-        let Some(thread_id) = event
-            .get("thread_id")
-            .and_then(Value::as_str)
-            .filter(|value| !value.is_empty())
-        else {
-            return AcceptedLine::Malformed;
-        };
-        match self.thread_id.as_deref() {
-            Some(current) if current != thread_id => AcceptedLine::ThreadFailure(
-                "Codex output contained conflicting thread IDs".to_owned(),
-            ),
-            Some(_) => AcceptedLine::Ignored,
-            None => {
-                self.thread_id = Some(thread_id.to_owned());
-                AcceptedLine::Ignored
-            }
-        }
-    }
-
-    fn accept_item(&mut self, event: &Value, event_type: &str) -> AcceptedLine {
-        let Some(item) = event.get("item") else {
-            return AcceptedLine::Malformed;
-        };
-        let Some(item_type) = item.get("type").and_then(Value::as_str) else {
-            return AcceptedLine::Malformed;
-        };
-        let Some(phase) = event_type.strip_prefix("item.") else {
-            return AcceptedLine::Malformed;
-        };
-        if matches!(
-            item_type,
-            "command_execution"
-                | "file_change"
-                | "mcp_tool_call"
-                | "collab_tool_call"
-                | "web_search"
-        ) {
-            return self.accept_tool(item, item_type, phase);
-        }
-        match item_type {
-            "agent_message" if event_type == "item.completed" => {
-                let Some(message) = item.get("text").and_then(Value::as_str) else {
-                    return AcceptedLine::Malformed;
-                };
-                self.final_message = Some(message.to_owned());
-                AcceptedLine::Emission(CodexEmission::AgentMessage(message.to_owned()))
-            }
-            "agent_message" => AcceptedLine::Ignored,
-            _ => AcceptedLine::Emission(CodexEmission::Progress(semantic_item(
-                item, item_type, phase,
+    pub(super) fn rejection(&self) -> Option<NodeRunnerError> {
+        let detail = self
+            .failure
+            .clone()
+            .unwrap_or_else(|| "Codex rejected the turn".to_owned());
+        match self.native_error_kind.as_deref()? {
+            "usageLimitExceeded" => Some(NodeRunnerError::QuotaExhausted(format!(
+                "Codex usage quota exhausted. Resume with `zeroshot resume RUN_ID` after provider usage becomes available. Native result: {detail}"
             ))),
+            "unauthorized" => Some(NodeRunnerError::AuthenticationRequired(detail)),
+            "modelNotFound" => Some(NodeRunnerError::ModelUnavailable(detail)),
+            _ => None,
         }
     }
-    fn accept_tool(&mut self, item: &Value, kind: &str, phase: &str) -> AcceptedLine {
-        if phase == "updated" {
-            return AcceptedLine::Ignored;
+    fn accept_item(&mut self, item: &Value, completed: bool) -> Result<Vec<CodexEmission>, String> {
+        let kind = item["type"].as_str().ok_or("Codex item has no type")?;
+        if kind == "agentMessage" {
+            if !completed {
+                return Ok(Vec::new());
+            }
+            let text = item["text"]
+                .as_str()
+                .ok_or("Codex agent message has no text")?;
+            self.final_message = Some(text.to_owned());
+            return Ok(vec![CodexEmission::AgentMessage(text.to_owned())]);
         }
+        if matches!(
+            kind,
+            "commandExecution" | "fileChange" | "mcpToolCall" | "collabAgentToolCall" | "webSearch"
+        ) {
+            return Ok(self.accept_tool(item, kind, completed));
+        }
+        let phase = if completed { "completed" } else { "started" };
+        let text = match kind {
+            "reasoning" => format!(
+                "Codex reasoning {phase}: {}",
+                item["summary"]
+                    .as_array()
+                    .map(|parts| parts
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join("\n"))
+                    .unwrap_or_default()
+            ),
+            "plan" => format!(
+                "Codex plan {phase}: {}",
+                item["text"].as_str().unwrap_or_default()
+            ),
+            _ => format!("Codex activity {phase}: {kind}"),
+        };
+        Ok(vec![CodexEmission::Progress(text)])
+    }
+    fn accept_tool(&mut self, item: &Value, kind: &str, completed: bool) -> Vec<CodexEmission> {
         let name = match kind {
-            "mcp_tool_call" => format!(
+            "mcpToolCall" => format!(
                 "{}.{}",
                 item["server"].as_str().unwrap_or("unknown"),
                 item["tool"].as_str().unwrap_or("unknown")
             ),
-            "collab_tool_call" => item["tool"].as_str().unwrap_or("unknown").to_owned(),
-            _ => kind.to_owned(),
+            "collabAgentToolCall" => item["tool"].as_str().unwrap_or("unknown").to_owned(),
+            "commandExecution" => "command_execution".to_owned(),
+            "fileChange" => "file_change".to_owned(),
+            _ => "web_search".to_owned(),
         };
         let identity = ToolIdentity {
             name,
@@ -399,128 +337,77 @@ impl CodexOutput {
         let mut emissions = Vec::new();
         if let Some(identity) = self.tools.record(identity.clone(), false) {
             let input = match kind {
-                "command_execution" => item["command"].clone(),
-                "file_change" => item["changes"].clone(),
-                "mcp_tool_call" => item["arguments"].clone(),
-                "collab_tool_call" => serde_json::json!({
-                    "sender_thread_id":item["sender_thread_id"],
-                    "receiver_thread_ids":item["receiver_thread_ids"], "prompt":item["prompt"]
-                }),
-                // `query` may only summarize the first query; retain the complete native action.
+                "commandExecution" => item["command"].clone(),
+                "fileChange" => item["changes"].clone(),
+                "mcpToolCall" => item["arguments"].clone(),
+                "collabAgentToolCall" => {
+                    serde_json::json!({"sender_thread_id":item["senderThreadId"], "receiver_thread_ids":item["receiverThreadIds"], "prompt":item["prompt"]})
+                }
                 _ => serde_json::json!({"action":item["action"], "query":item["query"]}),
             };
             emissions.push(CodexEmission::Tool(ToolEntry::call(
                 "Codex", identity, input,
             )));
         }
-        if phase == "completed" {
-            if let Some(identity) = self.tools.record(identity, true) {
-                let mut status = item["status"].as_str().unwrap_or("unknown").to_owned();
-                if let Some(exit) = item["exit_code"].as_i64() {
-                    status.push_str(&format!(" exit={exit}"));
-                }
-                let result = match kind {
-                    "command_execution" => item["aggregated_output"].clone(),
-                    "file_change" => item["changes"].clone(),
-                    "mcp_tool_call" => {
-                        serde_json::json!({"result":item["result"], "error":item["error"]})
-                    }
-                    "collab_tool_call" => serde_json::json!({
-                        "sender_thread_id":item["sender_thread_id"],
-                        "receiver_thread_ids":item["receiver_thread_ids"],
-                        "agents_states":item["agents_states"]
-                    }),
-                    _ => serde_json::json!({"action":item["action"], "query":item["query"]}),
-                };
-                emissions.push(CodexEmission::Tool(ToolEntry::completed(
-                    "Codex", identity, status, result,
-                )));
+        if completed && let Some(identity) = self.tools.record(identity, true) {
+            let mut status = item["status"].as_str().unwrap_or("unknown").to_owned();
+            if let Some(exit) = item["exitCode"].as_i64() {
+                status.push_str(&format!(" exit={exit}"));
             }
+            let result = match kind {
+                "commandExecution" => item["aggregatedOutput"].clone(),
+                "fileChange" => item["changes"].clone(),
+                "mcpToolCall" => {
+                    serde_json::json!({"result":item["result"], "error":item["error"]})
+                }
+                "collabAgentToolCall" => {
+                    serde_json::json!({"sender_thread_id":item["senderThreadId"], "receiver_thread_ids":item["receiverThreadIds"], "agents_states":item["agentsStates"]})
+                }
+                _ => serde_json::json!({"action":item["action"], "query":item["query"]}),
+            };
+            emissions.push(CodexEmission::Tool(ToolEntry::completed(
+                "Codex", identity, status, result,
+            )));
         }
-        AcceptedLine::Emissions(emissions)
+        emissions
     }
 }
-
-fn token_usage(value: Option<&Value>) -> Option<TokenUsageDelta> {
+fn valid_id(id: &str) -> Result<(), String> {
+    if id.is_empty() || id.contains('\0') {
+        Err("Codex supplied an invalid native ID".to_owned())
+    } else {
+        Ok(())
+    }
+}
+fn native_usage(value: &Value) -> Option<TokenUsageDelta> {
+    let mut counters = serde_json::Map::new();
+    for (native, internal) in [
+        ("inputTokens", "input_tokens"),
+        ("outputTokens", "output_tokens"),
+        ("cachedInputTokens", "cached_input_tokens"),
+        ("cacheWriteInputTokens", "cache_write_input_tokens"),
+    ] {
+        if let Some(value) = value.get(native).filter(|value| !value.is_null()) {
+            counters.insert(internal.to_owned(), value.clone());
+        }
+    }
     parse_token_usage_delta(
-        value,
+        Some(&Value::Object(counters)),
         Some("cached_input_tokens"),
         Some("cache_write_input_tokens"),
     )
 }
-
-fn terminal_usage(event: &Value) -> TerminalUsage {
-    match event.get("usage") {
-        None | Some(Value::Null) => TerminalUsage::Empty,
-        Some(Value::Object(usage)) if usage.is_empty() => TerminalUsage::Empty,
-        value => token_usage(value).map_or(TerminalUsage::Malformed, TerminalUsage::Valid),
-    }
-}
-
-fn failure_detail(event: &Value, event_type: &str) -> Option<String> {
-    let detail = if event_type == "turn.failed" {
-        event.get("error").and_then(|error| {
-            error
-                .get("message")
-                .and_then(Value::as_str)
-                .or_else(|| error.as_str())
-        })
-    } else {
-        event.get("message").and_then(Value::as_str).or_else(|| {
-            event
-                .get("error")
-                .and_then(|error| error.get("message"))
-                .and_then(Value::as_str)
-        })
-    };
-    detail
-        .filter(|message| !message.trim().is_empty())
-        .map(str::to_owned)
-}
-
-fn semantic_item(item: &Value, item_type: &str, phase: &str) -> String {
-    match item_type {
-        "reasoning" => semantic_reasoning(item, phase),
-        "todo_list" => semantic_todo_list(item, phase),
-        "error" => format!(
-            "Codex activity error: {}",
-            item.get("message")
-                .and_then(Value::as_str)
-                .unwrap_or("unknown error")
-        ),
-        _ => format!("Codex activity {phase}: {item_type}"),
-    }
-}
-
-fn semantic_reasoning(item: &Value, phase: &str) -> String {
-    match item.get("text").and_then(Value::as_str) {
-        Some(text) if !text.is_empty() => format!("Codex reasoning {phase}: {text}"),
-        _ => format!("Codex reasoning {phase}"),
-    }
-}
-
-fn semantic_todo_list(item: &Value, phase: &str) -> String {
-    let items = item
-        .get("items")
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|item| {
-                    let text = item.get("text")?.as_str()?;
-                    let marker = if item.get("completed").and_then(Value::as_bool) == Some(true) {
-                        "done"
-                    } else {
-                        "pending"
-                    };
-                    Some(format!("{marker}: {text}"))
-                })
-                .collect::<Vec<_>>()
-                .join(", ")
-        })
-        .filter(|items| !items.is_empty())
-        .unwrap_or_else(|| "empty".to_owned());
-    format!("Codex plan {phase}: {items}")
+fn error_detail(error: &Value) -> Option<String> {
+    let message = error["message"].as_str()?;
+    Some(
+        match error["additionalDetails"]
+            .as_str()
+            .filter(|detail| !detail.is_empty())
+        {
+            Some(detail) => format!("{message}; {detail}"),
+            None => message.to_owned(),
+        },
+    )
 }
 
 #[cfg(test)]

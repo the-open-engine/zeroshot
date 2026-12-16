@@ -6,22 +6,22 @@ use crate::native_v2_runner::DurableNodeEvent;
 
 const TERMINAL_THEN_SLOW_SCRIPT: &str = r#"#!/bin/sh
 set -eu
-/usr/bin/cat > /dev/null
-/usr/bin/printf '%s\n' '{"type":"thread.started","thread_id":"usage-before-cancel"}'
-/usr/bin/printf '%s%s\n' \
+cat > /dev/null
+printf '%s\n' '{"type":"thread.started","thread_id":"usage-before-cancel"}'
+printf '%s%s\n' \
   '{"type":"item.completed","item":{"type":"agent_message",' \
   '"text":"{\"response\":{\"answer\":42}}"}}'
-/usr/bin/printf '%s\n' \
+printf '%s\n' \
   '{"type":"turn.completed","usage":{"input_tokens":17,"output_tokens":9}}'
-/usr/bin/printf '%s\n' "$$" > "$PID_PATH"
-/usr/bin/sleep 30
+printf '%s\n' "$$" > "$PID_PATH"
+sleep 30
 "#;
 
 const INPUT_FAILURE_THEN_SLOW_SCRIPT: &str = r#"#!/bin/sh
 set -eu
 exec 0<&-
-/usr/bin/printf '%s\n' "$$" > "$PID_PATH"
-/usr/bin/sleep 30
+printf '%s\n' "$$" > "$PID_PATH"
+sleep 30
 "#;
 
 #[tokio::test]

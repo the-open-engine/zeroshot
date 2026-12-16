@@ -2,9 +2,9 @@
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::{BufRead, Write};
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use fs2::FileExt;
 
@@ -35,9 +35,30 @@ fn codex_process_fixture() {
             std::thread::sleep(Duration::from_secs(1));
         }
     }
-    if mode != "blocked-input" {
-        let mut input = Vec::new();
-        std::io::stdin().read_to_end(&mut input).assert_value();
+    for line in std::io::stdin().lock().lines() {
+        let request: serde_json::Value = serde_json::from_str(&line.assert_value()).assert_value();
+        let id = request["id"].clone();
+        match request["method"].as_str().unwrap_or_default() {
+            "initialize" => println!("{}", serde_json::json!({"id":id,"result":{}})),
+            "thread/start" => {
+                println!(
+                    "{}",
+                    serde_json::json!({"id":id,"result":{"thread":{"id":"settled-thread"}}})
+                );
+                if mode == "blocked-input" {
+                    break;
+                }
+            }
+            "turn/start" => {
+                println!(
+                    "{}",
+                    serde_json::json!({"id":id,"result":{"turn":{"id":"settled-turn"}}})
+                );
+                break;
+            }
+            _ => {}
+        }
+        std::io::stdout().flush().assert_value();
     }
     let mut descendant = None;
     if mode == "hang" {
@@ -45,6 +66,8 @@ fn codex_process_fixture() {
             Command::new(std::env::current_exe().assert_value())
                 .args(["--exact", FIXTURE_TEST, "--nocapture"])
                 .env(MODE, "descendant")
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
                 .spawn()
                 .assert_value(),
         );
@@ -54,13 +77,14 @@ fn codex_process_fixture() {
             std::thread::sleep(Duration::from_millis(10));
         }
     }
-    println!("{{\"type\":\"thread.started\",\"thread_id\":\"settled-thread\"}}");
-    println!(
-        "{{\"type\":\"item.completed\",\"item\":{{\"type\":\"agent_message\",\"text\":\"done\"}}}}"
-    );
-    println!(
-        "{{\"type\":\"turn.completed\",\"usage\":{{\"input_tokens\":17,\"output_tokens\":9}}}}"
-    );
+    for event in [
+        serde_json::json!({"method":"turn/started","params":{"threadId":"settled-thread","turn":{"id":"settled-turn"}}}),
+        serde_json::json!({"method":"item/completed","params":{"threadId":"settled-thread","turnId":"settled-turn","item":{"type":"agentMessage","text":"done"}}}),
+        serde_json::json!({"method":"thread/tokenUsage/updated","params":{"threadId":"settled-thread","turnId":"settled-turn","tokenUsage":{"total":{"inputTokens":17,"outputTokens":9}}}}),
+        serde_json::json!({"method":"turn/completed","params":{"threadId":"settled-thread","turn":{"id":"settled-turn","status":"completed"}}}),
+    ] {
+        println!("{event}");
+    }
     std::io::stdout().flush().assert_value();
     if mode != "clean" {
         eprintln!("teardown detail {SECRET}");
@@ -113,7 +137,7 @@ async fn open_fixture(
     directory: &TestDirectory,
     control: &DriverControl,
     mode: &str,
-) -> ProviderProcess {
+) -> CodexProcess {
     let files = Arc::new(
         ProviderExecutionFiles::for_test(directory.path(), HostedProcessScope::WriterExecution(1))
             .assert_value(),
@@ -128,6 +152,7 @@ async fn open_fixture(
             "--exact".to_owned(),
             FIXTURE_TEST.to_owned(),
             "--nocapture".to_owned(),
+            "--quiet".to_owned(),
         ],
         environment: BTreeMap::from([
             (MODE.to_owned(), mode.to_owned()),
@@ -143,7 +168,16 @@ async fn open_fixture(
         deadline: None,
     };
     match open_process(files, command, control).await.assert_value() {
-        ProcessOpen::Ready(process) => process,
+        ProcessOpen::Ready(mut process) => {
+            // libtest emits its header before entering the private protocol fixture. The
+            // fixture waits for initialize, so consuming this test-only header cannot eat RPC.
+            let mut header = String::new();
+            while !header.contains("running 1 test\n") {
+                let chunk = process.recv_stdout().await.assert_value();
+                header.push_str(&String::from_utf8_lossy(chunk.as_slice()));
+            }
+            process
+        }
         ProcessOpen::ProviderFailure(detail) => panic!("fixture launch failed: {detail}"),
     }
 }
@@ -164,6 +198,11 @@ async fn completed_turn_settles_with_usage_and_one_redacted_teardown_log() {
                     control: &control,
                     session: &session,
                     resumed: false,
+                    resume: None,
+                    invocation: &test_support::null_worker_invocation(
+                        test_support::request("settlement", "worker", (1, 1)),
+                        Arc::new(CodexSession::new()),
+                    ),
                 },
                 &[SECRET.to_owned()],
             ),
@@ -229,6 +268,11 @@ async fn completed_turn_bounds_stalled_input_and_keeps_input_failure_fatal() {
                 control: &control,
                 session: &session,
                 resumed: false,
+                resume: None,
+                invocation: &test_support::null_worker_invocation(
+                    test_support::request("settlement", "worker", (1, 1)),
+                    Arc::new(CodexSession::new()),
+                ),
             },
             &[],
         ),
@@ -262,6 +306,11 @@ async fn cancellation_after_completed_turn_still_confirms_cleanup() {
         control: &control,
         session: &session,
         resumed: false,
+        resume: None,
+        invocation: &test_support::null_worker_invocation(
+            test_support::request("settlement", "worker", (1, 1)),
+            Arc::new(CodexSession::new()),
+        ),
     };
     let (result, ()) = tokio::time::timeout(Duration::from_secs(15), async {
         tokio::join!(

@@ -12,7 +12,7 @@ mod native_config;
 mod output;
 mod permissions;
 mod process;
-mod schema_file;
+mod protocol;
 #[path = "session.rs"]
 mod session;
 mod turn;
@@ -26,8 +26,8 @@ use crate::execution::driver::WorkspaceCapability;
 use crate::execution::process::{HostedProcessPool, ProcessSessionCommand};
 use crate::native_v2_capsule::provider_process::{
     ClosedSessionFailure, ProviderFailure, ProviderFailureRetry, ProviderProcessRunners,
-    ProviderExecution, ProviderFilesystemConfig, LocalHarnessEnvironment, agent_workspace_access,
-    provider_redactions, redaction_values, with_driver_detail,
+    ProviderExecution, ProviderExecutionFiles, ProviderFilesystemConfig, LocalHarnessEnvironment,
+    agent_workspace_access, provider_redactions, redaction_values, with_driver_detail,
 };
 use crate::native_v2_contract::CodexProvider;
 use crate::native_v2_runner::{
@@ -37,14 +37,13 @@ use crate::native_v2_runner::{
 };
 
 use command::{
-    LOCAL_ENVIRONMENT, add_node_args, add_provider_args, add_resume_command, add_session_target,
-    agent_selection, configure_provider_auth, process_environment, path_text,
+    LOCAL_ENVIRONMENT, add_node_args, add_provider_args, agent_selection, configure_provider_auth,
+    process_environment, path_text,
 };
 use output::CodexOutput;
 use process::{ProcessOpen, ProcessTurnContext, exchange_turn, open_process};
-use schema_file::CodexSchemaFile;
 use session::CodexSession;
-use turn::{CodexCommandInput, CodexTurnProcess, CodexTurnProcessOpen};
+use turn::{CodexTurnProcess, CodexTurnProcessOpen};
 
 /// Runtime capabilities required to launch Codex. None of these paths are durable run data.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -126,7 +125,7 @@ impl NativeV2CodexAdapter {
     fn command(
         &self,
         turn: &CodexTurn<'_>,
-        input: CodexCommandInput<'_>,
+        files: &ProviderExecutionFiles,
     ) -> Result<ProcessSessionCommand, NodeRunnerError> {
         let invocation = turn.invocation;
         let (model, effort) = agent_selection(&invocation.node.binding).map_err(|error| {
@@ -138,26 +137,20 @@ impl NativeV2CodexAdapter {
         let executable = path_text(&self.config.executable).map_err(|error| {
             with_driver_detail(error, "Codex executable path is not valid on this platform")
         })?;
-        let workspace = input.files.workspace.clone();
+        let workspace = files.workspace.clone();
         let mut environment = self
-            .provider_environment(&invocation.environment, input.files.home())
+            .provider_environment(&invocation.environment, files.home())
             .map_err(|error| with_driver_detail(error, "Codex provider environment is invalid"))?;
-        let mut argv = vec!["exec".to_owned()];
-        add_resume_command(&mut argv, input.resume);
+        let mut argv = vec![
+            "app-server".to_owned(),
+            "--listen".to_owned(),
+            "stdio://".to_owned(),
+        ];
         // Local OpenAI-compatible routing belongs to the user's Codex configuration.
         if !(self.config.local_user.is_some() && self.config.provider == CodexProvider::OpenAi) {
             add_provider_args(&mut argv, self.config.provider, &environment)?;
         }
         add_node_args(&mut argv, model.as_str(), effort.copied());
-        argv.extend([
-            "--output-schema".to_owned(),
-            path_text(input.schema_path).map_err(|error| {
-                with_driver_detail(
-                    error,
-                    "Codex response schema path is not valid on this platform",
-                )
-            })?,
-        ]);
         let native = crate::harnesses::native_config::invocation_args(
             invocation,
             "codex",
@@ -168,12 +161,10 @@ impl NativeV2CodexAdapter {
                 crate::harnesses::native_config::failure(invocation, "codex", &detail)
             })?;
         }
-        argv.extend(native);
-        add_session_target(&mut argv, input.resume);
+        argv.extend(command::app_server_args(native));
 
         environment.entry("TMPDIR".to_owned()).or_insert(
-            input
-                .files
+            files
                 .scratch_text()
                 .map_err(|error| NodeRunnerError::DriverDetail(error.to_string()))?,
         );
@@ -195,9 +186,8 @@ impl NativeV2CodexAdapter {
             &mut command,
             crate::active_memory::hooks::HookInstallation {
                 invocation,
-                home: input.files.home(),
-                // Codex runs in exec mode with no channel for a further user message; its hook
-                // context arrives as a developer message and stays in the thread.
+                home: files.home(),
+                // Native hooks retain their context in the Codex thread.
                 steers: crate::active_memory::hooks::SteerRoute::HookContext,
             },
         );
@@ -263,6 +253,7 @@ impl NativeV2CodexAdapter {
                 "Codex provider credentials are missing or conflict with reserved credentials",
             )
         })?;
+        disable_remote_control(&mut values);
         Ok(values)
     }
 
@@ -423,10 +414,7 @@ impl NativeV2CodexAdapter {
         turn: &CodexTurn<'_>,
         execution: CodexTurnExecution<'_>,
     ) -> Result<CodexOutput, NodeRunnerError> {
-        let mut turn_process = match self
-            .open_turn_process(turn, execution.resume, execution.retry)
-            .await?
-        {
+        let mut turn_process = match self.open_turn_process(turn, execution.retry).await? {
             CodexTurnProcessOpen::Ready(process) => process,
             CodexTurnProcessOpen::ProviderFailure(detail) => {
                 return Ok(CodexOutput::provider_failure(detail));
@@ -440,6 +428,8 @@ impl NativeV2CodexAdapter {
             control: turn.control,
             session: turn.session,
             resumed: execution.resume.is_some(),
+            resume: execution.resume,
+            invocation: turn.invocation,
         };
         exchange_turn(
             &mut turn_process.process,
@@ -453,7 +443,6 @@ impl NativeV2CodexAdapter {
     async fn open_turn_process(
         &self,
         turn: &CodexTurn<'_>,
-        resume: Option<&str>,
         retry: &mut ProviderFailureRetry,
     ) -> Result<CodexTurnProcessOpen, NodeRunnerError> {
         let files = match turn.execution.prepare(turn.control).await {
@@ -464,31 +453,12 @@ impl NativeV2CodexAdapter {
                 )));
             }
         };
-        let schema = match CodexSchemaFile::create(
-            files.home(),
-            &turn
-                .invocation
-                .response
-                .provider_schema(ProviderSchemaDialect::OpenAiStrict),
-        ) {
-            Ok(schema) => schema,
-            Err(error) => {
-                return Ok(CodexTurnProcessOpen::ProviderFailure(error.to_string()));
-            }
-        };
-        let mut command = self.command(
-            turn,
-            CodexCommandInput {
-                resume,
-                files: &files,
-                schema_path: schema.path(),
-            },
-        )?;
+        let mut command = self.command(turn, &files)?;
         let network_capability = command
             .environment
             .get("ZEROSHOT_STEERING_CAPABILITY")
             .cloned();
-        let native_redactions = self
+        let mut native_redactions = self
             .apply_permission_default(
                 crate::harnesses::native_config::PermissionInput {
                     files: files.clone(),
@@ -513,6 +483,7 @@ impl NativeV2CodexAdapter {
                 network_capability.as_deref().map(Path::new),
             );
         }
+        native_redactions.extend(command.environment.get("CODEX_API_KEY").cloned());
         retry.extend_redactions(&native_redactions);
         let process = match open_process(files, command, turn.control).await? {
             ProcessOpen::Ready(process) => process,
@@ -523,9 +494,16 @@ impl NativeV2CodexAdapter {
         Ok(CodexTurnProcessOpen::Ready(CodexTurnProcess {
             process,
             native_redactions,
-            _schema: schema,
         }))
     }
+}
+
+fn disable_remote_control(environment: &mut BTreeMap<String, String>) {
+    const MARKER: &str = "CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED";
+    // Stdio still resolves saved preferences. Windows treats environment names as
+    // case-insensitive, so remove aliases before forcing this owned child to stay private.
+    environment.retain(|name, _| !name.eq_ignore_ascii_case(MARKER));
+    environment.insert(MARKER.to_owned(), "1".to_owned());
 }
 
 fn merge_local_environment(
@@ -610,6 +588,9 @@ async fn resolve_codex_output(
     output: CodexOutput,
     state: &CodexRunState,
 ) -> Result<CodexTurnAdvance, NodeRunnerError> {
+    if let Some(error) = output.rejection() {
+        return Err(error);
+    }
     if let Some(failure) = output.failure_message() {
         if turn.invocation.node.binding.harness_config().is_some() && !output.task_started {
             return Err(NodeRunnerError::DriverDetail(failure.to_owned()));
@@ -648,6 +629,9 @@ async fn resolve_codex_output(
     Ok(CodexTurnAdvance::Response(response))
 }
 
+#[cfg(test)]
+#[path = "tests/environment_portable.rs"]
+mod environment_tests;
 #[cfg(test)]
 mod tests;
 

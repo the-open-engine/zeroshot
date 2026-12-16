@@ -690,6 +690,7 @@ test "${CODEX_API_KEY-}" = "local-declared-key" || exit 41
 test -z "${OPENAI_API_KEY+x}" || exit 42
 test -z "${UNDECLARED_SECRET+x}" || exit 43
 {
+  printf 'rpc=%s\nthread=%s\n' "$CODEX_FIXTURE_REQUEST" "$CODEX_FIXTURE_THREAD"
   printf 'mode=%s\n' "${FAKE_CODEX_MODE-}"
   for argument in "$@"; do printf 'arg=%s\n' "$argument"; done
   printf '%s\n' '---'
@@ -744,7 +745,12 @@ fn with_configuration_probe(script: &[u8], harness: &str, response: &ProbeRespon
         "claude" => claude_configuration_probe(response),
         _ => unreachable!(),
     };
-    script.replacen("#!/bin/sh\n", &format!("#!/bin/sh\n{probe}\n"), 1)
+    let source = script.replacen("#!/bin/sh\n", &format!("#!/bin/sh\n{probe}\n"), 1);
+    if harness == "codex" {
+        openengine_cluster_testkit::fixture::codex_app_server_script(&source)
+    } else {
+        source
+    }
 }
 
 fn codex_configuration_probe(response: &ProbeResponse) -> String {
@@ -770,8 +776,8 @@ fn codex_configuration_probe(response: &ProbeResponse) -> String {
         }
     };
     format!(
-        r#"if test "$*" = --version; then printf '%s\n' 'codex-cli 0.155.0'; exit 0; fi
-if test "${{1-}}" = app-server; then
+        r#"if test "$*" = --version; then printf '%s\n' 'codex-cli 0.178.0'; exit 0; fi
+if test "${{CODEX_FIXTURE_INSPECTION-}}" = true; then
   while IFS= read -r request; do
     case "$request" in
       *'"method":"initialize"'*) printf '%s\n' '{{"id":1,"result":{{}}}}' ;;
