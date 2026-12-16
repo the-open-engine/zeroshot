@@ -229,6 +229,7 @@ impl SubInventory {
             if expanded.len() == 1
                 && let Some(only) = expanded.first()
                 && only.node.is_some()
+                && !is_leaf_only_dir(&only.name)
                 && (is_wrapper_dir(&only.name)
                     || only.node.is_some_and(|n| {
                         n.children.values().filter(|c| c.total.files > 0).count() >= 2
@@ -332,5 +333,39 @@ impl SubInventory {
             }
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn single_child_leaf_only_tests_dir_is_not_split_into_sub_buildings() {
+        let mut inv = SubInventory::default();
+        for i in 0..8 {
+            inv.record_sub(
+                &format!("modules/engine/tests/unit/u{i}.rs"),
+                Some("code"),
+                Some("systems"),
+                500,
+                1,
+            );
+            inv.record_sub(
+                &format!("modules/engine/tests/integration/i{i}.rs"),
+                Some("code"),
+                Some("systems"),
+                500,
+                1,
+            );
+        }
+        inv.record_sub("modules/core/lib.rs", Some("code"), Some("systems"), 800, 1);
+        let built = inv.build_sub_dirs(true);
+        let subs = built.get("modules").expect("modules subdirs");
+        let names: Vec<&str> = subs.iter().map(|s| s.name.as_str()).collect();
+        assert!(
+            !names.contains(&"unit") && !names.contains(&"integration"),
+            "leaf-only `tests` single-child container should not split into sub-buildings: {names:?}"
+        );
     }
 }

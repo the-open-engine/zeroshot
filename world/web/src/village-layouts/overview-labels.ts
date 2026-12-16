@@ -58,11 +58,20 @@ export function shortenSiblingLabels(labels: readonly string[]): Map<string, str
     }
     proposed.set(label, bestPrefix ? label.slice(bestPrefix.length) : label);
   }
-  const taken = new Map<string, number>();
-  for (const candidate of proposed.values()) taken.set(candidate, (taken.get(candidate) ?? 0) + 1);
-  const out = new Map<string, string>();
-  for (const [orig, candidate] of proposed) {
-    out.set(orig, (taken.get(candidate) ?? 0) === 1 ? candidate : orig);
+  // Re-check until fixed point so reverting a colliding proposal can never collide with
+  // another shortened caption that happened to match the reverted original name.
+  const out = new Map(proposed);
+  for (;;) {
+    const counts = new Map<string, number>();
+    for (const caption of out.values()) counts.set(caption, (counts.get(caption) ?? 0) + 1);
+    let changed = false;
+    for (const [orig, caption] of out) {
+      if (caption !== orig && (counts.get(caption) ?? 0) > 1) {
+        out.set(orig, orig);
+        changed = true;
+      }
+    }
+    if (!changed) break;
   }
   return out;
 }

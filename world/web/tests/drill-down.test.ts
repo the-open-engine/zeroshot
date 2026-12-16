@@ -509,6 +509,15 @@ test('shortenSiblingLabels strips shared separator prefixes without creating col
   assert.equal(colliding.get('core_api'), 'core_api');
   assert.equal(colliding.get('api'), 'api');
   assert.equal(colliding.get('core_cli'), 'cli');
+
+  // Transitive fallback guard: restoring a colliding original name must also revert any
+  // other shortened caption that now matches that restored original name.
+  const transitive = shortenSiblingLabels([
+    'foo_bar_api', 'foo_xyz', 'bar_api', 'bar_cli', 'baz_api', 'baz_xyz',
+  ]);
+  assert.equal(new Set(transitive.values()).size, 6, 'all resulting captions must remain unique');
+  assert.equal(transitive.get('foo_bar_api'), 'foo_bar_api');
+  assert.equal(transitive.get('bar_api'), 'bar_api');
 });
 
 test('reveal with reframe eases back in after a permanent deletion without clipping while alive', () => {
@@ -528,4 +537,12 @@ test('reveal with reframe eases back in after a permanent deletion without clipp
   const targetScale = stagePose(stages[stages.length - 1], view).scale;
   assert.ok(settledScale > wideScale * 1.25, `expected settle-in (${settledScale}) > wide (${wideScale})`);
   assert.ok(Math.abs(settledScale - targetScale) < 1e-6);
+
+  // Late deletion near `stop`: shrink must never begin before stage 50 while the outlier is still alive.
+  const lateStages = Array.from({ length: 61 }, (_, i) => (i >= 10 && i <= 49 ? makeStage(town, outlier) : makeStage(town)));
+  const late = reveal(lateStages, view, 0.87, { reframe: true });
+  const at20 = late.camera(20).scale;
+  assert.equal(late.camera(45).scale, at20, 'must not start zooming in before stage 50');
+  assert.equal(late.camera(49).scale, at20, 'must still frame outlier through stage 49');
+  assert.ok(late.camera(53).scale > at20 * 1.25, 'should settle to surviving town by stop');
 });

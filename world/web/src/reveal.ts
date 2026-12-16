@@ -35,7 +35,7 @@ export function stagePose(stage: Stage, view: Viewport): CameraPose {
 
 // A visible rectangle in world coordinates. Interpolating its centre and span
 // together keeps everything visible in both rectangles on screen throughout.
-function framings(stages: Stage[], view: Viewport, reframe = false) {
+function framings(stages: Stage[], view: Viewport, reframe = false, stop = Infinity) {
   const { w, h } = view;
   const unit = replayUnit(view);
   const boxes = stages.map(stage => envelope(stage.plots ?? stage.repositories.values()));
@@ -59,7 +59,7 @@ function framings(stages: Stage[], view: Viewport, reframe = false) {
     top = Math.min(top, box.top);
     right = Math.max(right, box.right);
     bottom = Math.max(bottom, box.bottom);
-    if (reframe && current) {
+    if (reframe && current && i < stop) {
       const future = suffix[i];
       const futurePixelSize = Math.max(
         (future.right - future.left) / (w - 76 * unit),
@@ -85,9 +85,9 @@ function framings(stages: Stage[], view: Viewport, reframe = false) {
 
 /** Ease out to meet each expansion before it appears. No motion between expansions. */
 export function reveal(stages: Stage[], view: Viewport, movingShare: number, options?: { reframe?: boolean }) {
-  const path = framings(stages, view, Boolean(options?.reframe));
+  const stop = (stages.length - 1) * movingShare;
+  const path = framings(stages, view, Boolean(options?.reframe), stop);
   const lead = 2 * SHOTS_PER_S;
-  const stop = (path.length - 1) * movingShare;
   return {
     count: stages.length,
     camera(shot: number) {
@@ -96,16 +96,25 @@ export function reveal(stages: Stage[], view: Viewport, movingShare: number, opt
         const prev = path[i - 1], next = path[i];
         if (prev === next) continue;
         // Expansions lead ahead of appearing buildings; reframing in after a permanent deletion
-        // begins only once the removed outlier has actually left the map.
-        const shrinking = next.pixelSize < prev.pixelSize;
-        const endAt = shrinking ? Math.min(i + lead, stop) : Math.min(i - 1, stop);
-        const remaining = endAt - shot;
-        if (remaining >= lead) break;
-        if (remaining <= 0) {
-          ({ x, y, pixelSize } = next);
-          continue;
+        // never starts before stage `i`, shortening the transition instead if close to `stop`.
+        let t: number;
+        if (next.pixelSize < prev.pixelSize) {
+          if (shot <= i) break;
+          const endAt = Math.min(i + lead, stop);
+          if (shot >= endAt) {
+            ({ x, y, pixelSize } = next);
+            continue;
+          }
+          t = (shot - i) / Math.max(1e-6, endAt - i);
+        } else {
+          const remaining = Math.min(i - 1, stop) - shot;
+          if (remaining >= lead) break;
+          if (remaining <= 0) {
+            ({ x, y, pixelSize } = next);
+            continue;
+          }
+          t = 1 - remaining / lead;
         }
-        const t = 1 - remaining / lead;
         const u = t ** 3 * (10 + t * (6 * t - 15));
         x += (next.x - prev.x) * u;
         y += (next.y - prev.y) * u;
