@@ -1,6 +1,7 @@
 /** Shared survey and camera plan for interactive replay and frame exports. */
 import { type TownId } from './repository-bindings.js';
-import { activityByFolder, directorActivityByRepository, rangeTotals, totalActivity } from './activity-model.js';
+import { activityByFolder, directorActivityByRepository, rangeTotals, scopedFactories, totalActivity } from './activity-model.js';
+import { structuralPace } from './structural-pace.js';
 import { reveal } from './reveal.js';
 import type { Bounds } from './camera.js';
 import type { ShotPlan } from './cameraman.js';
@@ -280,7 +281,11 @@ export function planClip(
   const range = [at(state.tlIn), at(state.tlOut)] as const;
   const curves = directorActivityByRepository(state, ...range, PACE_BUCKETS);
   const close = range[1] - range[0] <= CLOSE_RANGE_MS;
-  const frac = clipFrac(state, frames, interactive, buildPaceCurve(curves, close, options), moveFrames);
+  const base = buildPaceCurve(curves, close, options);
+  const adjust = !interactive && options?.reveal && !options.customShots && options.pace !== 'linear'
+    && options.quietShare !== 1 && state.villageLayout !== 'dependencies';
+  const pace = adjust ? structuralPace(base, scopedFactories(state).scoped, range, moveFrames / fps) : base;
+  const frac = clipFrac(state, frames, interactive, pace, moveFrames);
   const card = closingCard(state, span, range, interactive);
   const floaters = buildFloaters(state, range, frac, { frames, fps, enabled: !interactive && options?.enableFloaters !== false });
   if (options?.customShots) return { frac, card, floaters, shots: options.customShots };

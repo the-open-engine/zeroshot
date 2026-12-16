@@ -84,8 +84,9 @@ zeroshot world render --skin world --size 1080p --duration 30 --fps 30 -o landsc
 ```
 
 The default is a 15-second square Blueprint video at 1080 × 1080 and 30 fps. The map fills
-the frame, with repository labels and the month and year in the lower right. The camera pulls
-back from the first town and holds the full map for the last two seconds. Use `--title TEXT`
+the frame, with repository labels and the month and year in the lower right. The camera makes
+room as the map expands and holds its position while the buildings fit. Playback slows around
+large changes to the visible folders and still ends with a two-second hold. Use `--title TEXT`
 to add a title in the upper left or `--watermark TEXT` to add a credit in the lower left
 during the final hold. Choose a new output name each time.
 
