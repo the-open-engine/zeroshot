@@ -112,17 +112,18 @@ fn kill_process_group(process_group_id: i32) -> Result<(), io::Error> {
     }
 }
 
-#[cfg(all(unix, not(target_os = "linux")))]
+#[cfg(all(unix, not(target_os = "linux"), not(target_os = "macos")))]
 fn process_group_exists(process_group_id: i32) -> Result<bool, io::Error> {
+    // SAFETY: signal 0 probes process-group existence without delivering a signal.
     unsafe {
         if libc::killpg(process_group_id, 0) == 0 {
             Ok(true)
         } else {
             let error = io::Error::last_os_error();
-            if error.raw_os_error() == Some(libc::ESRCH) {
-                Ok(false)
-            } else {
-                Err(error)
+            match error.raw_os_error() {
+                Some(libc::ESRCH) => Ok(false),
+                Some(libc::EPERM) => Ok(true),
+                _ => Err(error),
             }
         }
     }
@@ -675,7 +676,51 @@ fn linux_process_group(stat: &str) -> Option<i32> {
     fields.next()?.parse().ok()
 }
 
-#[cfg(all(unix, not(target_os = "linux")))]
+/// `PROC_PGRP_ONLY` from `<sys/proc_info.h>`.
+#[cfg(target_os = "macos")]
+const PROC_PGRP_ONLY: u32 = 2;
+
+#[cfg(target_os = "macos")]
+unsafe extern "C" {
+    fn proc_listpids(
+        kind: u32,
+        typeinfo: u32,
+        buffer: *mut libc::c_void,
+        buffersize: libc::c_int,
+    ) -> libc::c_int;
+}
+
+/// Queries Darwin's kernel process table directly for members of `process_group_id`.
+///
+/// Avoids spawning `/bin/ps` (which blocks async workers and relies on `PATH`) and avoids
+/// `killpg(pgid, 0)` returning `EPERM` on macOS while exited members await reaping, which
+/// previously aborted cleanup verification instead of waiting for the group to drain.
+#[cfg(target_os = "macos")]
+pub(super) fn process_group_has_live_members(process_group_id: i32) -> Result<bool, io::Error> {
+    let pgid = u32::try_from(process_group_id)
+        .ok()
+        .filter(|value| *value > 0)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid process group ID"))?;
+    let mut pid: libc::pid_t = 0;
+    let buffer_size = i32::try_from(std::mem::size_of::<libc::pid_t>())
+        .map_err(|_| io::Error::other("pid_t size exceeds c_int"))?;
+    // SAFETY: `pid` is a valid writable `pid_t` buffer of `buffer_size` bytes, and
+    // `proc_listpids` is provided by `libSystem` on macOS.
+    let bytes = unsafe {
+        proc_listpids(
+            PROC_PGRP_ONLY,
+            pgid,
+            (&raw mut pid).cast::<libc::c_void>(),
+            buffer_size,
+        )
+    };
+    if bytes < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(bytes > 0)
+}
+
+#[cfg(all(unix, not(target_os = "linux"), not(target_os = "macos")))]
 pub(super) fn process_group_has_live_members(process_group_id: i32) -> Result<bool, io::Error> {
     let output = std::process::Command::new("ps")
         .args(["-o", "state=", "-g", &process_group_id.to_string()])
@@ -692,3 +737,7 @@ pub(super) fn process_group_has_live_members(process_group_id: i32) -> Result<bo
 #[cfg(all(test, target_os = "linux"))]
 #[path = "platform_unix/tests.rs"]
 mod tests;
+
+#[cfg(all(test, target_os = "macos"))]
+#[path = "platform_unix/macos_tests.rs"]
+mod macos_tests;

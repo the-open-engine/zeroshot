@@ -504,6 +504,10 @@ fn git_command(workspace: &Path, working_directory: Option<&Path>) -> Command {
     }
     command
         .arg("-c")
+        .arg("maintenance.autoDetach=false")
+        .arg("-c")
+        .arg("gc.autoDetach=false")
+        .arg("-c")
         .arg(safe_directory)
         .stdin(Stdio::null())
         .stderr(Stdio::null());
