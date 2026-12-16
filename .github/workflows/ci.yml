@@ -357,7 +357,7 @@ jobs:
     needs: classify
     if: github.event_name != 'pull_request' && needs.classify.outputs.native == 'true'
     strategy:
-      fail-fast: false
+      fail-fast: ${{ github.event_name == 'merge_group' }}
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
@@ -379,6 +379,19 @@ jobs:
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
         with:
           toolchain: 1.97.0
+      - name: Cache Cargo registry and compiled dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/debug/deps/
+            target/debug/build/
+            target/debug/.fingerprint/
+          key: hosted-v5-cargo-${{ runner.os }}-${{ runner.arch }}-1.97.0-${{ hashFiles('Cargo.lock', 'world/Cargo.lock') }}
+          restore-keys: |
+            hosted-v5-cargo-${{ runner.os }}-${{ runner.arch }}-1.97.0-
       - name: Build shared standalone and embedded viewer
         run: |
           npm --prefix ui ci --ignore-scripts
@@ -387,6 +400,12 @@ jobs:
         with:
           go-version: '1.27.1'
           cache: false
+      - name: Cache pinned Restic sidecar binary
+        id: restic-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: restic-output
+          key: restic-${{ runner.os }}-${{ runner.arch }}-go1.27.1-${{ hashFiles('scripts/distribution/build-restic.sh', 'scripts/distribution/github-release-asset.js') }}
       - name: Prepare the repository-pinned checkpoint sidecar
         shell: bash
         env:
@@ -401,7 +420,9 @@ jobs:
             Windows/X64) target=x86_64-pc-windows-msvc; executable=restic.exe ;;
             *) exit 1 ;;
           esac
-          scripts/distribution/build-restic.sh "$PWD/restic-output" "$target"
+          if [[ ! -f "restic-output/$target/$executable" ]]; then
+            scripts/distribution/build-restic.sh "$PWD/restic-output" "$target"
+          fi
           mkdir -p target/debug
           cp "restic-output/$target/$executable" "target/debug/$executable"
       - name: Run shared wire and native v5 regressions
@@ -451,7 +472,7 @@ jobs:
     needs: classify
     if: github.event_name != 'pull_request' && needs.classify.outputs.world == 'true' && needs.classify.outputs.native == 'false'
     strategy:
-      fail-fast: false
+      fail-fast: ${{ github.event_name == 'merge_group' }}
       matrix:
         os: ${{ fromJSON(needs.classify.outputs.world_rust == 'false' && '["ubuntu-latest"]' || '["ubuntu-latest","macos-latest","windows-latest"]') }}
     runs-on: ${{ matrix.os }}
@@ -472,6 +493,19 @@ jobs:
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
         with:
           toolchain: 1.97.0
+      - name: Cache World Cargo registry and compiled dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/debug/deps/
+            target/debug/build/
+            target/debug/.fingerprint/
+          key: world-check-cargo-${{ runner.os }}-${{ runner.arch }}-1.97.0-${{ hashFiles('Cargo.lock', 'world/Cargo.lock') }}
+          restore-keys: |
+            world-check-cargo-${{ runner.os }}-${{ runner.arch }}-1.97.0-
       - *world-rust
       - name: Build the CLI with World
         run: cargo build --locked -p zeroshot --bin zeroshot --features world

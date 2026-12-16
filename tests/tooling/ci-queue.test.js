@@ -131,6 +131,18 @@ it('runs bounded v5 conformance on all native OSes and preserves owned prefixes'
   assert.equal(steps[go].if, undefined);
   assert.match(steps[go].uses, /@[0-9a-f]{40}$/);
   assert.equal(`go${steps[go].with['go-version']}`, steps[sidecar].env.GOTOOLCHAIN);
+  for (const jobName of ['hosted-runs-conformance', 'world-check']) {
+    assert.equal(
+      ci.jobs[jobName].strategy['fail-fast'],
+      "${{ github.event_name == 'merge_group' }}",
+      jobName
+    );
+    const caches = ci.jobs[jobName].steps.filter((step) => step.uses?.startsWith('actions/cache@'));
+    assert.ok(caches.length >= 1, `${jobName} should pin official actions/cache`);
+    for (const cache of caches) {
+      assert.match(cache.uses, /@[0-9a-f]{40}$/);
+    }
+  }
   for (const prefix of ['crates/', 'docker/zeroshot-target/', 'protocol/', 'ui/', 'zeroshot/']) {
     assert.equal(classifyPaths([prefix + 'regression']).native, true, prefix);
   }
