@@ -3,8 +3,8 @@
 Run `zeroshot world` inside a Git checkout to watch its history on a map. Each town represents
 a repository. Zoom in to see directories, files and line counts. Press Space to play and use
 Export to save a clip. Run `zeroshot world render` to save a 15-second MP4 directly from Git
-history using Chrome or Chromium. See the [replay guide](../docs/guides/observe-and-control.md#replay-a-repository-on-the-map-beta)
-for scope and privacy options.
+history using Chrome or Chromium. See the [World documentation](../docs/world/index.md)
+for scope, privacy and [MP4 export](../docs/world/render.md) options.
 
 For an account's public repositories, pass `@org` for GitHub or an account URL such as
 `https://github.com/org`, `https://gitlab.com/group`, or `https://codeberg.org/org`.
@@ -68,14 +68,14 @@ agent sessions, operational timelines, heavy `connections`, and relation file li
 cargo run --manifest-path world/Cargo.toml --bin zeroshot-world -- --json --public PATH... > world.json
 ```
 
-`--public` requires `--json`. See [host integration](docs/host-integration.md) for opt-in
+`--public` requires `--json`. See [Embed and public snapshots](../docs/world/embedding.md) for opt-in
 `embed.html` showcase parameters (`autoplay=1`, `loop=1`, `chrome=minimal`, `scrollZoom=focus`)
 and the `zeroshot-world:visibility` host message.
 
 ## Visualizing external factories
 
 World visualizes hosted Platform factories, local daemons, or custom factory loops through the
-provider-agnostic [Factory Feed v1](docs/factory-feed.md) interface:
+provider-agnostic [Factory Feed v1](../docs/world/factory-feeds.md) interface:
 
 ```sh
 zeroshot world --factory-feed ./factories.json

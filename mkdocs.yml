@@ -75,6 +75,11 @@ nav:
       - Start runs from a scheduler: guides/schedulers.md
       - Use a local graph as an ACP agent: guides/acp.md
       - Python SDK: guides/python-sdk.md
+  - World:
+      - Overview: world/index.md
+      - Export a video: world/render.md
+      - Factory feeds: world/factory-feeds.md
+      - Embed and public snapshots: world/embedding.md
   - Reference:
       - CLI: zeroshot-cli.md
       - Implementation details:

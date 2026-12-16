@@ -76,8 +76,6 @@
   --graph-loop-active-bg: rgba(42, 125, 63, .04);
   --graph-loop-warn-bg: rgba(184, 115, 20, .05);
   --font: "Spline Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --serif: "Fraunces", "Georgia", "Times New Roman", serif;
-  --marker: "Reenie Beanie", "Bradley Hand", cursive;
   --mono: ui-monospace, "SFMono-Regular", Menlo, monospace;
   --r-sm: 6px;
   --r-md: 8px;

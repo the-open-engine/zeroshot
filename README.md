@@ -89,9 +89,9 @@ zeroshot world
 zeroshot world --all
 ```
 
-See the [World replay guide](docs/guides/observe-and-control.md#replay-a-repository-on-the-map-beta)
-for MP4 export and options, and [Factory Feed v1](world/docs/factory-feed.md) to stream live
-Platform or custom factories onto the map.
+See the [World documentation](docs/world/index.md) for [MP4 export](docs/world/render.md) and
+options, and [Factory feeds](docs/world/factory-feeds.md) to stream live Platform or custom
+factories onto the map.
 
 ## Your factory is a JSON file
 
