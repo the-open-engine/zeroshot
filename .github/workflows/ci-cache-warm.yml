@@ -1,0 +1,144 @@
+name: Warm CI Caches
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - Cargo.lock
+      - Cargo.toml
+      - rust-toolchain.toml
+      - world/Cargo.lock
+      - world/Cargo.toml
+      - zeroshot/Cargo.toml
+      - crates/*/Cargo.toml
+      - world/*/Cargo.toml
+      - scripts/distribution/build-restic.sh
+      - scripts/distribution/github-release-asset.js
+      - .github/workflows/ci-cache-warm.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-cache-warm-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  warm:
+    name: Warm caches (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      CARGO_BUILD_JOBS: 2
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
+        with:
+          node-version: 24
+
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        with:
+          toolchain: 1.97.0
+
+      - uses: actions/setup-go@7a3fe6cf4cb3a834922a1244abfce67bcef6a0c5 # v6.2.0
+        with:
+          go-version: '1.27.1'
+          cache: false
+
+      - name: Check existing Restic cache
+        id: restic-restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: restic-output
+          key: restic-${{ runner.os }}-${{ runner.arch }}-go1.27.1-${{ hashFiles('scripts/distribution/build-restic.sh', 'scripts/distribution/github-release-asset.js') }}
+
+      - name: Build pinned Restic sidecar on cache miss
+        if: steps.restic-restore.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GOTOOLCHAIN: go1.27.1
+          GOFLAGS: -p=2
+        run: |
+          case "$RUNNER_OS/$RUNNER_ARCH" in
+            Linux/X64) target=x86_64-unknown-linux-musl ;;
+            macOS/ARM64) target=aarch64-apple-darwin ;;
+            macOS/X64) target=x86_64-apple-darwin ;;
+            Windows/X64) target=x86_64-pc-windows-msvc ;;
+            *) exit 1 ;;
+          esac
+          scripts/distribution/build-restic.sh "$PWD/restic-output" "$target"
+
+      - name: Save pinned Restic cache on main
+        if: steps.restic-restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: restic-output
+          key: restic-${{ runner.os }}-${{ runner.arch }}-go1.27.1-${{ hashFiles('scripts/distribution/build-restic.sh', 'scripts/distribution/github-release-asset.js') }}
+
+      - name: Check existing Cargo dependency cache
+        id: cargo-restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/debug/deps/
+            target/debug/build/
+            target/debug/.fingerprint/
+          key: hosted-v5-cargo-${{ runner.os }}-${{ runner.arch }}-1.97.0-${{ hashFiles('Cargo.lock', 'world/Cargo.lock') }}
+          restore-keys: |
+            hosted-v5-cargo-${{ runner.os }}-${{ runner.arch }}-1.97.0-
+
+      - name: Build third-party Cargo dependencies on cache miss
+        if: steps.cargo-restore.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          npm --prefix ui ci --ignore-scripts
+          npm --prefix ui run build
+          npm --prefix world/web ci --ignore-scripts --no-audit --no-fund
+          npm --prefix world/web run build
+          cargo test --locked --workspace --no-run
+          cargo test --locked -p zeroshot --features ui --no-run
+          cargo build --locked -p zeroshot --bin zeroshot --features ui,world
+          cargo test --locked --manifest-path world/Cargo.toml --target-dir target --no-run
+
+      - name: Prune workspace binaries to keep dependency cache lean
+        if: steps.cargo-restore.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          rm -rf \
+            target/debug/deps/zeroshot* \
+            target/debug/deps/libzeroshot* \
+            target/debug/deps/openengine_* \
+            target/debug/deps/libopenengine_* \
+            target/debug/deps/native_v2_* \
+            target/debug/deps/fault_contract* \
+            target/debug/deps/local_workspaces* \
+            target/debug/.fingerprint/zeroshot-* \
+            target/debug/.fingerprint/openengine-*
+
+      - name: Save Cargo dependency cache on main
+        if: steps.cargo-restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/debug/deps/
+            target/debug/build/
+            target/debug/.fingerprint/
+          key: hosted-v5-cargo-${{ runner.os }}-${{ runner.arch }}-1.97.0-${{ hashFiles('Cargo.lock', 'world/Cargo.lock') }}

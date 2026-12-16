@@ -137,10 +137,22 @@ it('runs bounded v5 conformance on all native OSes and preserves owned prefixes'
       "${{ github.event_name == 'merge_group' }}",
       jobName
     );
-    const caches = ci.jobs[jobName].steps.filter((step) => step.uses?.startsWith('actions/cache@'));
-    assert.ok(caches.length >= 1, `${jobName} should pin official actions/cache`);
+    const caches = ci.jobs[jobName].steps.filter((step) => step.uses?.startsWith('actions/cache'));
+    assert.ok(caches.length >= 1, `${jobName} should restore pinned caches from main`);
     for (const cache of caches) {
-      assert.match(cache.uses, /@[0-9a-f]{40}$/);
+      assert.match(cache.uses, /^actions\/cache\/restore@[0-9a-f]{40}$/);
+    }
+  }
+  const cacheWarm = readWorkflow('ci-cache-warm.yml');
+  assert.deepEqual(cacheWarm.on.push.branches, ['main']);
+  assert.deepEqual(cacheWarm.jobs.warm.strategy.matrix.os, [
+    'ubuntu-latest',
+    'macos-latest',
+    'windows-latest',
+  ]);
+  for (const step of cacheWarm.jobs.warm.steps) {
+    if (step.uses) {
+      assert.match(step.uses, /@[0-9a-f]{40}$/, step.uses);
     }
   }
   for (const prefix of ['crates/', 'docker/zeroshot-target/', 'protocol/', 'ui/', 'zeroshot/']) {
