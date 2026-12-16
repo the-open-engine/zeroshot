@@ -4877,6 +4877,7 @@ dependencies = [
  "opcore",
  "parking_lot",
  "regex",
+ "reqwest",
  "rusqlite",
  "schemars",
  "serde",

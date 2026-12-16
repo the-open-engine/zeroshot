@@ -18,7 +18,7 @@ pub use config::{
     parse_size_preset, resolve_custom_skin_path, validate_config, validate_hex_color,
 };
 pub use remote::{
-    CloneOptions, PreparedPaths, RemoteSpec, discover_repos_in_dir, fetch_org_repos,
+    CloneOptions, OrgSpec, PreparedPaths, RemoteSpec, discover_repos_in_dir, fetch_org_repos,
     parse_org_spec, parse_remote_spec, prepare_render_paths, prepare_render_paths_with_status,
 };
 use serde_json::Value;
@@ -38,6 +38,9 @@ use tokio::sync::oneshot;
 pub struct RenderRequest {
     pub skin_dir: Option<PathBuf>,
     pub snapshot: Value,
+    /// Optional unsanitized local snapshot used strictly server-side for `/api/village`
+    /// when `snapshot` has already been sanitized for public display.
+    pub village_snapshot: Option<Value>,
     pub config: RenderConfig,
     pub out_path: Option<PathBuf>,
     pub thumbnail_path: Option<PathBuf>,
@@ -205,6 +208,20 @@ fn load_custom_logo(
     Ok(Some((Bytes::from(bytes), logo_mime(path))))
 }
 
+fn has_village_source(data: &Value) -> bool {
+    data["factories"].as_array().is_some_and(|factories| {
+        factories.iter().any(|entry| {
+            let root = crate::repo::checkouts::working_root(entry)
+                .or_else(|| entry["repoRoot"].as_str())
+                .is_some_and(|r| !r.is_empty());
+            let head = entry["settlement"]["head"]
+                .as_str()
+                .is_some_and(|h| !h.is_empty() && h != "public");
+            root && head
+        })
+    })
+}
+
 fn build_server_start(
     req: &mut RenderRequest,
     on_progress: Arc<dyn Fn(ProgressEvent) + Send + Sync>,
@@ -217,7 +234,11 @@ fn build_server_start(
         req.config.capture_thumbnail = true;
     }
     let raw = std::mem::take(&mut req.snapshot);
-    let village_snapshot = req.config.uses_dependency_layout().then(|| raw.clone());
+    let village_snapshot = req
+        .village_snapshot
+        .take()
+        .filter(has_village_source)
+        .or_else(|| has_village_source(&raw).then(|| raw.clone()));
     let snapshot = sanitize_snapshot_for_render(raw, village_snapshot.is_some())?;
     Ok((
         chrome,

@@ -10,6 +10,7 @@ import type { RecorderActions } from './ui-types.js';
 import type { FrameEncoder } from './video-export.js';
 import type { Dissolve } from './film-dissolve.js';
 import { planClip, type ClipPlan } from './replay-plan.js';
+import type { DrillDownTarget } from './drill-down.js';
 import type { AppState } from './world-types.js';
 
 /** Real time allowed for ground tiles and village unfolds to load before a frame is taken anyway. */
@@ -43,6 +44,7 @@ export interface TimelapseExportOptions {
   stillAt?: number;
   reducedMotion?: boolean;
   reveal?: boolean;
+  drillDown?: DrillDownTarget;
   customShots?: ShotPlan & { count: number };
   placeLabelAt?(progress: number): string | undefined;
   onFrame?(index: number, blob: Blob): Promise<void>;
@@ -251,9 +253,10 @@ async function openSink(
 
 function buildExportPlan(stage: ExportStage, frames: number, fps: number, options?: TimelapseExportOptions) {
   return planClip(stage, frames, { w: stage.state.cam.w, h: stage.state.cam.h }, false, {
-    reveal: options?.reveal, credit: Boolean(options?.hud?.watermark),
+    reveal: options?.reveal ?? !options?.hud,
+    drillDown: options?.drillDown,
     fps, pace: options?.pace, quietShare: options?.quietShare, endHoldS: options?.endHoldS,
-    exposureS: options?.exposureS, enableFloaters: options?.hud?.floaters, customShots: options?.customShots,
+    exposureS: options?.exposureS, enableFloaters: options?.hud?.floaters ?? false, customShots: options?.customShots,
   });
 }
 

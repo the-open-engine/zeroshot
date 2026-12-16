@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { cameraman } from '../src/cameraman';
 import { testState } from './state-fixture';
-import { applyCameraGoal, cancelCameraMotion, stepCamera, type Camera } from '../src/camera';
+import { applyCameraGoal, boundsToCamera, cancelCameraMotion, stepCamera, type Camera } from '../src/camera';
 import { createCanvasGestureSession, easeWheelZoom, zoomCameraAt, MIN_CAMERA_SCALE, MAX_CAMERA_SCALE } from '../src/canvas-gestures';
 
 const camera = (): Camera => ({ x: 100, y: 50, scale: 1, targetX: 100, targetY: 50, targetScale: 1, w: 800, h: 600, dpr: 1, userMoved: false });
@@ -43,6 +43,30 @@ test('wheel eases around the visible cursor at 60, 120 and 144 Hz, accumulating 
     advance(cam, 60, 2);
     assert.equal(cam.scale, scale);
   }
+});
+
+test('wheel and pinch can pull back past the widest fit and zoom back in around the same point', () => {
+  const cam = camera();
+  const fit = boundsToCamera({ x1: -100, y1: -100, x2: 100, y2: 100 }, cam);
+  applyCameraGoal(cam, fit, true);
+  const wx = (anchor.ax - cam.x) / cam.scale;
+  const wy = (anchor.ay - cam.y) / cam.scale;
+  easeWheelZoom(cam, anchor, 0.75);
+  advance(cam, 60, 2);
+  near(cam.scale, fit.scale * 0.75);
+
+  const fingers = createCanvasGestureSession();
+  const touch = (id: number, dx: number) => ({ id, x: anchor.ax + dx, y: anchor.ay, type: 'touch' });
+  fingers.down(touch(1, -100), cam);
+  fingers.down(touch(2, 100), cam);
+  fingers.move(touch(1, -50), cam);
+  fingers.move(touch(2, 50), cam);
+  near(cam.scale, 0.05);
+  near(cam.x + wx * cam.scale, anchor.ax);
+  near(cam.y + wy * cam.scale, anchor.ay);
+  fingers.move(touch(2, 60), cam);
+  near(cam.scale, 0.055);
+  near(cam.x + wx * cam.scale, anchor.ax + 5);
 });
 
 test('changing wheel anchors uses the world point under the current cursor; label pull reaches its destination', () => {

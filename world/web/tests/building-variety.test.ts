@@ -1,6 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildDistrictSubBuildings, buildModuleBuilding, districtArchetype, moduleArchetype, settlementStyle } from '../src/archetypes';
+import {
+  amphitheaterAngle,
+  buildingClearance,
+  buildDistrictSubBuildings,
+  buildModuleBuilding,
+  districtArchetype,
+  drawnStories,
+  moduleArchetype,
+  moduleFootprintRadius,
+  settlementStyle,
+} from '../src/archetypes';
+import { drawDistrictStructure as drawNativeDistrict } from '../src/render-districts';
 import { drawDistrictStructure } from '../src/skins/orbital-structures';
 import type { Building, District } from '../src/layout/types';
 import type { DistrictItem } from '../src/skin-types';
@@ -86,4 +97,88 @@ test('Orbital draws each building by its own archetype', () => {
   const sub = { x: 0, y: 0, rx: 0.4, ry: 0.4, tall: 20, arch: 'belfry', isMain: false } as Building;
   drawDistrictStructure(g as never, { sub, d: { arch: 'foundry', idx: 0 } as District, townId: 't', isHot: false, ruin: 0 } as unknown as DistrictItem);
   assert.ok(calls.includes('hexPrism'), `protocol buildings are hex prisms: ${calls}`);
+});
+
+test('large modules keep growing vertically within the same footprint', () => {
+  const sizes = [100_000, 250_000, 500_000, 1_000_000, 2_000_000];
+  const module = (loc: number) => buildModuleBuilding({ path: 'engine/kernel', rx: 0.7, ry: 0.7, loc, isMain: true });
+  const district = (loc: number) => buildDistrictSubBuildings({ name: 'engine', px: 0, py: 0, fresh: false, loc, children: [
+    { name: 'kernel', path: 'engine/kernel', loc, files: 200 }, { name: 'ext', path: 'engine/ext', loc: 500, files: 8 },
+  ] }).subs[0];
+  for (const build of [module, district]) {
+    const towers = sizes.map(build);
+    for (const [i, next] of towers.slice(1).entries()) {
+      assert.ok(next.tall > towers[i].tall && next.peakZ > towers[i].peakZ);
+      assert.equal(next.rx, towers[i].rx);
+      assert.equal(next.ry, towers[i].ry);
+    }
+    assert.ok(towers[towers.length - 1].peakZ < 150, `even a 2M-LOC landmark stays bounded against occlusion (${towers[towers.length - 1].peakZ})`);
+  }
+});
+
+test('house footprints and heights span steep tiers across LOC without saturating early', () => {
+  const radii = [100, 500, 2000, 10000, 50000].map(loc => moduleFootprintRadius(loc, false));
+  for (let i = 1; i < radii.length; i++) {
+    assert.ok(radii[i] > radii[i - 1], `footprint must keep growing past 322 LOC: ${radii}`);
+  }
+  assert.ok(radii[4] / radii[0] >= 2.5, `50k vs 100 LOC footprint ratio should read clearly (${(radii[4] / radii[0]).toFixed(2)}x)`);
+
+  const cottage = buildModuleBuilding({ path: 'pkg/tiny.ts', rx: radii[0], ry: radii[0], loc: 100, isMain: false });
+  const hall = buildModuleBuilding({ path: 'pkg/core.ts', rx: radii[4], ry: radii[4], loc: 50000, isMain: false });
+  assert.ok(cottage.tall <= 12 && cottage.stories === 1, `100-LOC cottage stays squat (${cottage.tall}, ${cottage.stories}s)`);
+  assert.ok(hall.stories === 3 && hall.tall / cottage.tall >= 4, `50k-LOC hall reads dramatically taller (${hall.tall} vs ${cottage.tall})`);
+  assert.equal(drawnStories(hall.stories, hall.tall), 3, 'drawnStories matches assigned 3 storeys');
+  assert.ok(buildingClearance(0.7, 0.6, 105) > buildingClearance(0.7, 0.6, 25), 'tall landmarks get extra courtyard clearance');
+
+  // Verify drawDistrict actually renders all 3 stepped storeys for a 20k-LOC non-main box building (not stuck behind old 54px cutoff).
+  const mid20k = {
+    ...buildModuleBuilding({ path: 'pkg/engine.ts', rx: moduleFootprintRadius(20000, false), ry: moduleFootprintRadius(20000, false), loc: 20000, isMain: false }),
+    shape: 'box',
+    chimney: false,
+  };
+  assert.equal(mid20k.stories, 3);
+  assert.equal(drawnStories(mid20k.stories, mid20k.tall), 3);
+  const countPolys = (sub: Building) => {
+    let polys = 0;
+    const noop = () => {};
+    const ctx = new Proxy({ fillStyle: '', strokeStyle: '', lineWidth: 1, globalAlpha: 1 }, {
+      get: (target, prop) => {
+        if (prop === 'fill') return () => { polys++; };
+        if (prop in target) return target[prop as keyof typeof target];
+        return noop;
+      },
+    });
+    drawNativeDistrict({ ctx, cam: { scale: 0.3, x: 0, y: 0, w: 800, h: 600 }, reducedMotion: true } as never, {
+      sub, d: { name: 'pkg', arch: 'foundry', idx: 0 } as District, townId: 't', isHot: false, ruin: 0,
+    } as unknown as DistrictItem);
+    return polys;
+  };
+  assert.ok(
+    countPolys(mid20k) > countPolys({ ...mid20k, stories: 2 }),
+    '20k-LOC box building must draw its stepped 3rd storey instead of falling back to 2 storeys',
+  );
+});
+
+test('multi-building districts arrange taller siblings behind shorter cottages to avoid occlusion', () => {
+  const children = [
+    { name: 'engine', path: 'crates/engine', loc: 25000, files: 40, stack: 'systems' },
+    { name: 'runtime', path: 'crates/runtime', loc: 12000, files: 24, stack: 'systems' },
+    { name: 'store', path: 'crates/store', loc: 5000, files: 12, stack: 'systems' },
+    { name: 'fmt', path: 'crates/fmt', loc: 1000, files: 4, stack: 'systems' },
+    { name: 'util', path: 'crates/util', loc: 150, files: 2, stack: 'systems' },
+  ];
+  const { subs } = buildDistrictSubBuildings({
+    name: 'crates', px: 0, py: 0, loc: 43150, fresh: false, folderStack: 'systems', children, totalLoc: 43150,
+  });
+  const depth = (path: string) => {
+    const b = subs.find(s => s.module?.path === path)!;
+    return b.x + b.y;
+  };
+  const backAvg = (depth('crates/runtime') + depth('crates/store')) / 2;
+  const frontAvg = (depth('crates/fmt') + depth('crates/util')) / 2;
+  assert.ok(backAvg < frontAvg, `taller siblings (${backAvg.toFixed(2)}) must sit behind shorter cottages (${frontAvg.toFixed(2)})`);
+
+  // A lone sibling next to the center landmark flanks outside the dead-center -3pi/4 shadow axis.
+  const loneOffset = Math.abs(amphitheaterAngle(0, 1) - (-3 * Math.PI) / 4);
+  assert.ok(loneOffset >= 0.8, `single sibling should flank clear of the north-west shadow (${loneOffset.toFixed(2)} rad)`);
 });

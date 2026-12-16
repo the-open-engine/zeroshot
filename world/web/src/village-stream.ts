@@ -20,16 +20,18 @@ export class VillageStream {
   error = '';
   private arrived = new Map<number, number>();
   private busy = false;
+  private pendingRefresh = false;
   private disposed = false;
   private timer?: ReturnType<typeof setTimeout>;
   private historyTimer?: ReturnType<typeof setTimeout>;
   private historyDelay = 1000;
   dispose() { this.disposed = true; clearTimeout(this.timer); clearTimeout(this.historyTimer); }
   /** Ask for the root again, once at a time and backing off: the server replaces a head-only atlas after its history replay. */
-  awaitHistory() {
+  awaitHistory(delayMs?: number) {
     if (this.disposed || this.historyTimer) return;
-    this.historyTimer = setTimeout(() => { this.historyTimer = undefined; void this.refresh(); }, this.historyDelay);
-    this.historyDelay = Math.min(10_000, this.historyDelay * 2);
+    const delay = delayMs ?? this.historyDelay;
+    this.historyTimer = setTimeout(() => { this.historyTimer = undefined; void this.refresh(); }, delay);
+    if (delayMs === undefined) this.historyDelay = Math.min(10_000, this.historyDelay * 2);
   }
   private retry(delay: number) {
     clearTimeout(this.timer);
@@ -70,9 +72,19 @@ export class VillageStream {
     this.install(page);
   }
 
-  async refresh() {
-    if (this.busy || this.disposed || Date.now() < this.nextRetry) return;
+  async refresh(force = false) {
+    if (this.disposed) return;
+    if (force) {
+      clearTimeout(this.timer);
+      this.nextRetry = 0;
+    }
+    if (this.busy) {
+      if (force) this.pendingRefresh = true;
+      return;
+    }
+    if (!force && Date.now() < this.nextRetry) return;
     this.busy = true;
+    this.pendingRefresh = false;
     try {
       const page = await this.page();
       if (this.disposed) return;
@@ -83,7 +95,13 @@ export class VillageStream {
       this.nextRetry = Date.now() + 3000;
     } finally {
       this.busy = false;
-      if (!this.disposed) this.changed();
+      if (!this.disposed) {
+        this.changed();
+        if (this.pendingRefresh) {
+          this.pendingRefresh = false;
+          void this.refresh(true);
+        }
+      }
     }
   }
   request(ids: number[], paths: string[] = []) {
@@ -111,7 +129,13 @@ export class VillageStream {
       this.retry(2000);
     } finally {
       this.busy = false;
-      if (!this.disposed) this.changed();
+      if (!this.disposed) {
+        this.changed();
+        if (this.pendingRefresh) {
+          this.pendingRefresh = false;
+          void this.refresh(true);
+        }
+      }
     }
   }
 

@@ -237,6 +237,10 @@ function wireSnapshots(app: WorldApp, loop: RenderLoop, signal: AbortSignal) {
       if (!caps.recording && state.tlRecording) app.recorder.stopRecording();
       app.palette.refresh();
     },
+    onVillageAtlas() {
+      app.village.refreshLoaded(true);
+      loop.redraw();
+    },
     onVisibility(paused) {
       embedPlayback.onHostVisibility(paused);
     },

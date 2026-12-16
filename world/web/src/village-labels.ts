@@ -139,7 +139,7 @@ function addFileQuarterLabel(ctx: VillageLabelContext, comp: Compound, node: Qua
     selection: sel,
     onclick: () => ctx.actions.openInspect(sel),
     ondblclick: () => zoomNode(ctx, node, node.interior?.style === 'crate' ? 2.4 : 1.35, 3.6),
-    rec: { kind: 'dir', title: node.label },
+    rec: { kind: node.interior?.style === 'crate' ? 'building' : 'dir', title: node.label },
   });
 }
 
@@ -246,7 +246,7 @@ function showDistricts({ state, cam }: Pick<VillageLabelContext, 'state' | 'cam'
 }
 
 function showBuildingNames(state: AppState, tier: number) {
-  return tier >= 2 || isAllLabels(state) || !!state.shot;
+  return tier >= 1 || isAllLabels(state) || !!state.shot;
 }
 
 export function collectVillageLabels(ctx: VillageLabelContext, comp: Compound, tier = 2) {

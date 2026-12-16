@@ -1,6 +1,7 @@
 import { reducePatch, type WorldDelta } from './host/patch';
 import { HOST_PROTOCOL } from './host/protocol';
 import { readSnapshot, WORLD_SCHEMA_VERSION } from './snapshot-contract.js';
+import { StaticVillageStore } from './static-village.js';
 import { WorldEvents } from './world-events';
 import type { BrowseFolderResult, RepoSuggestion, TargetCatalog, TargetMutationResult } from './target-types';
 import type { VillageRequestOptions } from './village-stream.js';
@@ -14,13 +15,15 @@ export class LoopbackTransport implements WorldTransport {
   readonly capabilities: WorldCapabilities = { localActions: true, recording: true, village: true };
 
   private readonly events = new WorldEvents();
+  private readonly staticVillages = new StaticVillageStore();
 
   constructor(private readonly request: typeof fetch = globalThis.fetch.bind(globalThis)) {}
 
   applyHost(snapshot: WorldSnapshot) {
     const host = snapshot.host;
     this.capabilities.localActions = host?.localActions !== false;
-    this.capabilities.village = host?.village !== false;
+    const hasStatic = this.staticVillages.registerMap((snapshot as Record<string, unknown>).villages);
+    this.capabilities.village = hasStatic || this.staticVillages.size > 0 || host?.village !== false;
   }
 
   private async json<T>(path: string): Promise<T> {
@@ -29,8 +32,11 @@ export class LoopbackTransport implements WorldTransport {
     return response.json();
   }
 
-  fetchVillage(repo: string, version?: string, tiles: number[] = [], paths: string[] = [], { repoId, grouping = 'folders' }: VillageRequestOptions = {}) {
+  fetchVillage(repo: string, version?: string, tiles: number[] = [], paths: string[] = [], options: VillageRequestOptions = {}) {
     if (!this.capabilities.village) return Promise.reject(new Error('Village is disabled'));
+    const cached = this.staticVillages.fetch(repo, version, tiles, paths, options);
+    if (cached) return Promise.resolve(cached);
+    const { repoId, grouping = 'folders' } = options;
     const query = new URLSearchParams({repo, grouping});
     if (repoId) query.set('repoId', repoId);
     if (version) query.set('version', version);
@@ -132,6 +138,7 @@ export class EmbeddedTransport implements WorldTransport {
   private nextPaint?: number;
   private controlsOnly = true;
   private awaitingCheckpoint = false;
+  private readonly staticVillages = new StaticVillageStore();
 
   constructor(
     private readonly host: Pick<Window, 'parent' | 'addEventListener' | 'removeEventListener'> = window,
@@ -177,8 +184,11 @@ export class EmbeddedTransport implements WorldTransport {
     });
   }
 
-  fetchVillage(repo: string, version?: string, tiles: number[] = [], paths: string[] = [], { repoId, grouping = 'folders' }: VillageRequestOptions = {}): Promise<VillagePage> {
+  fetchVillage(repo: string, version?: string, tiles: number[] = [], paths: string[] = [], options: VillageRequestOptions = {}): Promise<VillagePage> {
     if (!this.capabilities.village) return Promise.reject(new Error('Village is disabled'));
+    const cached = this.staticVillages.fetch(repo, version, tiles, paths, options);
+    if (cached) return Promise.resolve(cached);
+    const { repoId, grouping = 'folders' } = options;
     return this.requestHost(
       'zeroshot-world:village-request',
       'zeroshot-world:village-result',
@@ -216,6 +226,14 @@ export class EmbeddedTransport implements WorldTransport {
       this.cancelPaint();
       this.status = next;
       this.awaitingCheckpoint = false;
+      const inlineVillages = (payload as Record<string, unknown> | null)?.villages;
+      if (this.staticVillages.registerMap(inlineVillages)) {
+        if (!this.capabilities.village) {
+          this.capabilities.village = true;
+          handlers.onCapabilities?.(this.capabilities);
+        }
+        handlers.onVillageAtlas?.();
+      }
     } catch (error) {
       this.reportError(String(error));
       return;
@@ -263,7 +281,17 @@ export class EmbeddedTransport implements WorldTransport {
           break;
         case 'zeroshot-world:capabilities':
           this.updateCapabilities(payload);
+          if (this.staticVillages.size > 0) this.capabilities.village = true;
           handlers.onCapabilities?.(this.capabilities);
+          break;
+        case 'zeroshot-world:village-atlas':
+          if (this.staticVillages.registerPayload(payload)) {
+            if (!this.capabilities.village) {
+              this.capabilities.village = true;
+              handlers.onCapabilities?.(this.capabilities);
+            }
+            handlers.onVillageAtlas?.();
+          }
           break;
         case 'zeroshot-world:visibility':
           if (typeof payload.paused === 'boolean') handlers.onVisibility?.(payload.paused);

@@ -26,7 +26,13 @@ pub struct Clip {
     pub chrome: Option<PathBuf>,
 }
 
-fn git_history(paths: &[PathBuf]) -> Result<serde_json::Value> {
+struct History {
+    snapshot: serde_json::Value,
+    village_snapshot: serde_json::Value,
+    versions: Vec<repo::settlement::ReplayVersion>,
+}
+
+fn git_history(paths: &[PathBuf]) -> Result<History> {
     let mut roots = Vec::new();
     for path in paths {
         let root = repo::repo_root(path).ok_or_else(|| {
@@ -46,11 +52,13 @@ fn git_history(paths: &[PathBuf]) -> Result<serde_json::Value> {
     }
     let count = roots.len();
     let focus = (count == 1).then_some(0);
-    let (snapshot, _) = world::snapshot_public_typed(
+    let single = (count == 1).then(|| roots[0].clone());
+    let raw = world::snapshot_public_once(
         &world::WorldConfig::new(crate::default_config_dir())
             .paths(std::sync::Arc::new(move || roots.clone()))
             .focus(focus),
-    )?;
+    );
+    let snapshot = world::WorldSnapshot::from_value(raw.clone())?;
     if snapshot.has_errors() || snapshot.factories.len() != count {
         return Err(WorldError::InvalidInput(
             "Could not read all selected repositories.".into(),
@@ -70,7 +78,24 @@ fn git_history(paths: &[PathBuf]) -> Result<serde_json::Value> {
             )));
         }
     }
-    Ok(snapshot.to_value())
+    // Use the exact scanned revision before the public sanitizer strips commit IDs.
+    let versions = single
+        .and_then(|root| {
+            let head = snapshot
+                .factories
+                .first()?
+                .settlement
+                .as_ref()?
+                .head
+                .as_deref()?;
+            repo::settlement::replay_versions(&root, head)
+        })
+        .unwrap_or_default();
+    Ok(History {
+        snapshot: snapshot.into_public().to_value(),
+        village_snapshot: raw,
+        versions,
+    })
 }
 
 fn check_destination(out: &Path) -> Result<()> {
@@ -101,7 +126,7 @@ pub async fn render(clip: Clip) -> Result<PathBuf> {
         ));
     }
     let (width, height, dpr) = parse_size_preset(&clip.size)?;
-    let config = RenderConfig {
+    let mut config = RenderConfig {
         width,
         height,
         dpr,
@@ -113,7 +138,8 @@ pub async fn render(clip: Clip) -> Result<PathBuf> {
         hud: RenderHudConfig {
             summary: Some(true),
             title: clip.title,
-            date: Some(false),
+            date: Some(true),
+            floaters: Some(false),
             watermark: Some(clip.watermark.unwrap_or_default()),
             ..Default::default()
         },
@@ -125,9 +151,14 @@ pub async fn render(clip: Clip) -> Result<PathBuf> {
     if terminal {
         eprintln!("Reading Git history…");
     }
-    let snapshot = tokio::task::spawn_blocking(move || git_history(&clip.paths))
+    let History {
+        snapshot,
+        village_snapshot,
+        versions,
+    } = tokio::task::spawn_blocking(move || git_history(&clip.paths))
         .await
         .map_err(|err| WorldError::External(err.to_string()))??;
+    config.hud.versions = versions;
     let parent = clip
         .out
         .parent()
@@ -143,6 +174,7 @@ pub async fn render(clip: Clip) -> Result<PathBuf> {
             skin_dir: Some(crate::default_config_dir().join("skins")),
             config,
             snapshot,
+            village_snapshot: Some(village_snapshot),
             out_path: Some(video.clone()),
             thumbnail_path: None,
             logo_path: None,

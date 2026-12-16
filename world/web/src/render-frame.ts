@@ -372,17 +372,18 @@ export function renderScene(
   const shown = world ? world.compounds.filter(comp => boundsInView(view, comp.bounds, COMPOUND_PAD)) : [];
   const { frames, transitioning, pending } = resolveVillageFrames(env, shown, view, village);
   const macroAlpha = macroVisibility(env.cam.scale, frames.size > 0, hasOpenShell(frames));
+  const interactive = isInteractiveGround(env);
   if (skin && skin.id !== 'world' && skin.hooks?.drawTerrain && buildIsoKit) {
     const g = buildIsoKit(env);
-    drawTerrainTiles(env.ctx, env.cam, terrainCache, skinTerrainPainter(env, skin.hooks.drawTerrain, buildIsoKit), {
+    const terrainSettled = drawTerrainTiles(env.ctx, env.cam, terrainCache, skinTerrainPainter(env, skin.hooks.drawTerrain, buildIsoKit), {
       material: tile => terrainMaterialKey(tile, world?.coast, false),
+      interactive,
     });
     env.hits.clear();
     drawMacroGround(env, macroAlpha, () => skin.hooks.drawGroundLayers(g, world, activeRelationFocus(env.state), t));
     const moving = renderActors(env, world, skin.hooks, g, { t, skinId: skin.id, shown, view, frames, macroAlpha });
-    return atRest(env, { loaded: !transitioning, pending }, moving);
+    return atRest(env, { loaded: !transitioning && terrainSettled, pending }, moving);
   }
-  const interactive = isInteractiveGround(env);
   const g = { _env: env, ctx: env.ctx, cam: env.cam, tokens: skin?.tokens ?? env.state.activeSkin?.tokens };
   const terrainSettled = drawWorldTerrain(env, terrainCache, world?.coast, interactive);
   env.hits.clear();

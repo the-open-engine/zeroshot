@@ -4,7 +4,7 @@ use super::{
         RenderCamera, RenderConfig, RenderFormat, parse_pose, parse_size_preset, validate_config,
         validate_hex_color,
     },
-    remote::{discover_repos_in_dir, extract_org_repos, parse_org_spec, parse_remote_spec},
+    remote::{discover_repos_in_dir, parse_org_spec, parse_remote_spec},
     server::{ServerStart, sanitize_snapshot_for_render, start_render_server},
     subdir::{apply_subdir_scope, normalize_subdir},
     tags::{collect_git_tag_markers, merge_markers_file},
@@ -145,31 +145,6 @@ async fn render_server_enforces_token_and_writes_frames_and_plan() {
     handle.shutdown.shutdown().await;
 }
 
-/// `@org` renders an account's best-known repositories, not its most recently pushed ones
-/// (the API returns them in pushed order).
-#[test]
-fn org_repos_rank_by_stars_and_skip_forks_and_archives() {
-    let repo = |name: &str, stars: u64, fork: bool, archived: bool| {
-        json!({"name": name, "clone_url": format!("https://github.com/acme/{name}.git"),
-               "stargazers_count": stars, "fork": fork, "archived": archived})
-    };
-    let pushed_order = json!([
-        repo("fresh-demo", 3, false, false),
-        repo("famous-fork", 90_000, true, false),
-        repo("old-archive", 80_000, false, true),
-        repo("flagship", 50_000, false, false),
-        repo("tool", 900, false, false),
-    ]);
-    let names = |payload: &serde_json::Value| -> Vec<String> {
-        extract_org_repos(payload, 2)
-            .into_iter()
-            .map(|r| r.repo_name)
-            .collect()
-    };
-    assert_eq!(names(&pushed_order), ["flagship", "tool"]);
-    assert_eq!(names(&json!({"items": pushed_order})), ["flagship", "tool"]);
-}
-
 #[test]
 fn org_spec_dir_discovery_and_hex_color_validate_cleanly() {
     let dir = tempdir().unwrap();
@@ -184,15 +159,21 @@ fn org_spec_dir_discovery_and_hex_color_validate_cleanly() {
     assert!(repos[1].ends_with("beta"));
 
     assert_eq!(
-        parse_org_spec("@the-open-engine", dir.path()).as_deref(),
+        parse_org_spec("@the-open-engine", dir.path())
+            .as_ref()
+            .map(|org| org.name.as_str()),
         Some("the-open-engine")
     );
     assert_eq!(
-        parse_org_spec("github.com/vercel", dir.path()).as_deref(),
+        parse_org_spec("github.com/vercel", dir.path())
+            .as_ref()
+            .map(|org| org.name.as_str()),
         Some("vercel")
     );
     assert_eq!(
-        parse_org_spec("https://github.com/vercel/", dir.path()).as_deref(),
+        parse_org_spec("https://github.com/vercel/", dir.path())
+            .as_ref()
+            .map(|org| org.name.as_str()),
         Some("vercel")
     );
     assert!(parse_org_spec("vercel/next.js", dir.path()).is_none());
@@ -398,4 +379,16 @@ fn render_rejects_unversioned_and_unsupported_snapshots() {
                 .is_err()
         );
     }
+}
+
+#[test]
+fn has_village_source_detects_local_checkouts_and_ignores_public_placeholders() {
+    assert!(super::has_village_source(&json!({
+        "schemaVersion": 1,
+        "factories": [{"factory": "app", "repoRoot": "/tmp/app", "settlement": {"head": "abc123"}}]
+    })));
+    assert!(!super::has_village_source(&json!({
+        "schemaVersion": 1,
+        "factories": [{"factory": "app", "settlement": {"head": "public"}}]
+    })));
 }

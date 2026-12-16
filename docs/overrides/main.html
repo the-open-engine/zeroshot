@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 
-{% if page and page.is_homepage %}
+{% set is_homepage = page and (page.is_homepage or (page.file is defined and page.file.src_uri == "index.md")) %}
+{% if is_homepage %}
   {% set search_title = "zeroshot documentation | Coding agents and QA workflows" %}
 {% elif page %}
   {% set search_title = (page.meta.title | default(page.title, true)) ~ " | zeroshot docs" %}
@@ -28,7 +29,7 @@
     <meta name="twitter:title" content="{{ search_title | e }}">
     <meta name="twitter:description" content="{{ description | e }}">
     <meta name="twitter:image" content="https://zeroshot.sh/og.jpg">
-    {% if not page.is_homepage %}
+    {% if not is_homepage %}
       {% set breadcrumbs = {
         "@context": "https://schema.org",
         "@type": "BreadcrumbList",

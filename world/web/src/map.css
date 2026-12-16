@@ -144,10 +144,10 @@
 .wl-site.quiet .rt { color: var(--warn); }
 .wl-site .rt-loop { display: inline-block; width: .85em; height: .85em; margin-right: 1px; vertical-align: -.1em; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 
-/* Ground captions stay quieter than the folder sign over the roofs. */
+/* Ground captions stay quieter than the folder sign over the roofs, while keeping code paths in one monospace voice. */
 .wl-building {
   color: var(--ink);
-  font: 500 10px/1.2 var(--font);
+  font: 500 9.5px/1.2 var(--mono);
   -webkit-text-stroke: 3px var(--pill-bg);
   paint-order: stroke fill;
   opacity: .86;
@@ -161,7 +161,7 @@
   background: color-mix(in srgb, var(--pill-bg) 76%, transparent);
   color: var(--ink-2);
   padding: 1.5px 6px;
-  font: 500 10px/1.2 var(--mono);
+  font: 600 10px/1.2 var(--mono);
   border: 1px solid color-mix(in srgb, var(--pill-border) 72%, transparent);
   box-shadow: 0 1px 4px var(--shadow-soft);
   backdrop-filter: blur(5px);

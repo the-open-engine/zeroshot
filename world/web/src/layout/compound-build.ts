@@ -39,7 +39,10 @@ export function partitionExpeditionsAndExt(state: AppState, epochMs: number | nu
 function computeCompoundBounds(cx: number, cy: number, maturity: number, parts: Pick<Compound, 'districts' | 'sites' | 'camp' | 'epics' | 'yardStacks' | 'carts' | 'exps' | 'extWorking' | 'extBench' | 'stations' | 'barn' | 'yardCrates' | 'secondaryScaffolds'>) {
   const b = townCoreBounds(cx, cy, maturity);
   const inc = (x: number, y: number, pad = 1.6) => growBox(b, x, y, pad);
-  parts.districts.forEach(d => inc(d.x, d.y, d.radius + PLOT_PAD));
+  for (const district of parts.districts) {
+    inc(district.x, district.y, district.radius + PLOT_PAD);
+    for (const sub of district.subs) b.topZ = Math.max(b.topZ, sub.peakZ);
+  }
   parts.sites.forEach(s => { inc(s.x, s.y, 1.8); if (s.camp) inc(s.camp.x, s.camp.y, 1.5); });
   if (parts.camp) inc(parts.camp.x, parts.camp.y, 1.8);
   if (parts.barn) inc(parts.barn.x, parts.barn.y);
