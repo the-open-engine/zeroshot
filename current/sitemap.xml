@@ -2,7 +2,7 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
     <url>
          <loc>https://zeroshot.sh/docs/current/</loc>
-         <lastmod>2026-12-09</lastmod>
+         <lastmod>2026-12-16</lastmod>
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/CLAUDE/</loc>
@@ -203,5 +203,21 @@
     <url>
          <loc>https://zeroshot.sh/docs/current/reference/python/results/</loc>
          <lastmod>2026-12-12</lastmod>
+    </url>
+    <url>
+         <loc>https://zeroshot.sh/docs/current/world/</loc>
+         <lastmod>2026-12-16</lastmod>
+    </url>
+    <url>
+         <loc>https://zeroshot.sh/docs/current/world/embedding/</loc>
+         <lastmod>2026-12-16</lastmod>
+    </url>
+    <url>
+         <loc>https://zeroshot.sh/docs/current/world/factory-feeds/</loc>
+         <lastmod>2026-12-16</lastmod>
+    </url>
+    <url>
+         <loc>https://zeroshot.sh/docs/current/world/render/</loc>
+         <lastmod>2026-12-16</lastmod>
     </url>
 </urlset>

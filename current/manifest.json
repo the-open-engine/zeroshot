@@ -1,7 +1,7 @@
 {
   "docsVersion": "current",
   "productVersion": null,
-  "publisherCommit": "fe586ffd81fb1e9f548b2dd7935196943d420ba3",
+  "publisherCommit": "60e10efb0062417787508b19aaaa2b37c97dfeff",
   "pythonSdkVersion": null,
   "routes": {
     "cli": "zeroshot-cli/",
@@ -20,8 +20,9 @@
     "runtimePlan": "concepts/runtimes-and-connections/",
     "runtimePlanReference": "reference/runtime-plan/",
     "schema": "reference/cluster/schema.json",
-    "targets": "concepts/targets/"
+    "targets": "concepts/targets/",
+    "world": "world/"
   },
   "schemaVersion": 2,
-  "sourceCommit": "fe586ffd81fb1e9f548b2dd7935196943d420ba3"
+  "sourceCommit": "60e10efb0062417787508b19aaaa2b37c97dfeff"
 }
