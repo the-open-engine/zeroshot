@@ -284,10 +284,10 @@ pub fn web_url(root: &str) -> Option<String> {
         return None;
     }
     if url.scheme() == "ssh"
-        && matches!(
-            url.host_str(),
-            Some("ssh.dev.azure.com" | "vs-ssh.visualstudio.com")
-        )
+        && url.host_str().is_some_and(|host| {
+            host.eq_ignore_ascii_case("ssh.dev.azure.com")
+                || host.eq_ignore_ascii_case("vs-ssh.visualstudio.com")
+        })
     {
         // Azure's SSH host and v3 path differ from its repository browser URL.
         let parts: Vec<_> = path.split('/').collect();

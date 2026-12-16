@@ -766,11 +766,19 @@ fn world_repository_web_urls_are_portable() {
             Some("https://dev.azure.com/acme/Project/_git/Repo"),
         ),
         (
+            "git@SSH.DEV.AZURE.COM:v3/acme/Project/Repo",
+            Some("https://dev.azure.com/acme/Project/_git/Repo"),
+        ),
+        (
             "ssh://git@ssh.dev.azure.com:22/v3/acme/My%20Project/Repo%20Name.git?token=secret#fragment",
             Some("https://dev.azure.com/acme/My%20Project/_git/Repo%20Name"),
         ),
         (
             "git@vs-ssh.visualstudio.com:v3/acme/Project/Repo",
+            Some("https://dev.azure.com/acme/Project/_git/Repo"),
+        ),
+        (
+            "ssh://git@Vs-SsH.ViSuAlStUdIo.CoM/v3/acme/Project/Repo",
             Some("https://dev.azure.com/acme/Project/_git/Repo"),
         ),
         (
