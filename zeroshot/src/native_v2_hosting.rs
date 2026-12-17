@@ -127,7 +127,8 @@ pub struct ProductionHostingConfig {
     /// Enables wait, suspension and vectors together for host-owned storage. The store must
     /// publish suspended history and vectors before returning its checkpoint acknowledgement.
     pub suspension: Option<crate::native_v2_wait::WaitPolicy>,
-    /// Enables human requests for host-owned storage, independently from wait suspension.
+    /// Enables human requests for host-owned storage. A configured wait threshold also
+    /// keeps newly issued questions answerable in place for that duration.
     pub request_ask: bool,
     /// Optional private delivery authority installed by the host, never selected by run input.
     pub delivery_validation: Option<Arc<dyn HostedDeliveryValidationFactory>>,
@@ -152,6 +153,20 @@ pub struct ProductionHostingConfig {
 }
 
 impl ProductionHostingConfig {
+    fn supports_request_ask(&self) -> bool {
+        self.workspace_storage.is_none() || (self.suspension.is_some() && self.request_ask)
+    }
+
+    fn request_grace(&self) -> std::time::Duration {
+        if self.workspace_storage.is_none() || !self.request_ask {
+            return std::time::Duration::ZERO;
+        }
+        self.suspension
+            .as_ref()
+            .and_then(|policy| policy.in_place_threshold)
+            .unwrap_or_default()
+    }
+
     pub(crate) fn file_publisher(
         &self,
         workspace: &Path,
@@ -289,8 +304,7 @@ impl TargetControllerFactory for ProductionTargetControllerFactory {
     }
 
     fn supports_request_ask(&self) -> bool {
-        self.config.workspace_storage.is_none()
-            || (self.config.suspension.is_some() && self.config.request_ask)
+        self.config.supports_request_ask()
     }
 
     fn supports_run_suspension(&self) -> bool {

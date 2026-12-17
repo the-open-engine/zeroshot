@@ -74,7 +74,7 @@ impl NativeV2Supervisor {
         let _ = started.wait_for(|ready| *ready).await;
     }
 
-    pub(crate) async fn branch_answer_turn(&self) -> tokio::sync::OwnedMutexGuard<()> {
+    pub(crate) async fn branch_answer_turn(&self) -> tokio::sync::OwnedMutexGuard<AdmittedAnswers> {
         self.branch_turn.clone().lock_owned().await
     }
 
@@ -123,7 +123,15 @@ impl NativeV2Supervisor {
         reduction: crate::full_v1_reducer::Reduction,
         active: &mut ActiveDispatches,
     ) -> Result<bool, NativeV2SupervisorError> {
-        let boundary = reduction.boundary.as_ref().filter(|b| b.attempt == 0);
+        let boundary = reduction.boundary.as_ref();
+        let group = boundary.filter(|b| b.attempt == 0);
+        // Park a single question just like a branch so the live answer path can settle
+        // its execution under the same turn as automatic suspension.
+        let question = if self.request_grace.is_zero() {
+            group
+        } else {
+            boundary
+        };
         let mut paths = BTreeMap::new();
         let mut dispatches = dispatch_decisions(&self.run_id, reduction.decisions, &mut paths);
         for dispatch in &mut dispatches {
@@ -149,10 +157,10 @@ impl NativeV2Supervisor {
                 let artifacts = paths
                     .remove(&dispatch.reference.execution)
                     .unwrap_or_default();
-                self.execute_request(program, &dispatch, (artifacts, boundary))
+                self.execute_request(program, &dispatch, (artifacts, question))
                     .await?;
             } else {
-                self.execute_wait(&dispatch, boundary).await?;
+                self.execute_wait(&dispatch, group).await?;
             }
         }
         self.dispatch(program, workers, active).await?;
@@ -163,20 +171,27 @@ impl NativeV2Supervisor {
         &self,
         snapshot: &RunSnapshot,
         active: &mut ActiveDispatches,
-        turn: tokio::sync::MutexGuard<'_, ()>,
+        mut turn: tokio::sync::MutexGuard<'_, AdmittedAnswers>,
     ) -> Result<(), NativeV2SupervisorError> {
         let now = (self.wall_clock)();
         let ParkedBranches {
             timer,
             request,
-            keep_timer,
-        } = ParkedBranches::collect(snapshot, self.wait_threshold)?;
+            keep_in_place,
+            sleep,
+        } = ParkedBranches::collect(snapshot, self.wait_threshold, self.request_grace, now)?;
         if let Some((due, _, id)) = timer
             && due <= now
         {
             return self.complete_wait(&snapshot.executions[id].reference).await;
         }
-        if active.is_quiescent(snapshot) && (!keep_timer || snapshot.suspend_requested) {
+        // The host serializes expiry with answer admission. An accepted reply can still
+        // need redelivery after file I/O fails. A voided branch no longer owns a hold.
+        turn.retain(|id| crate::native_v2_request::selected(snapshot, Some(id)).is_ok());
+        if turn.is_empty()
+            && active.is_quiescent(snapshot)
+            && (!keep_in_place || snapshot.suspend_requested)
+        {
             let hold = timer
                 .map(|(_, hold, _)| hold)
                 .or(request)
@@ -187,9 +202,6 @@ impl NativeV2Supervisor {
             return self.suspend_at(hold.clone()).await;
         }
         drop(turn);
-        let sleep = Duration::from_millis(timer.map_or(60_000, |(due, _, _)| {
-            due.get().saturating_sub(now.get()).min(60_000)
-        }));
         self.wait_for_branch_change(active, snapshot.suspend_requested, sleep)
             .await
     }
@@ -251,17 +263,21 @@ pub(crate) fn branch_answer_events(
 struct ParkedBranches<'a> {
     timer: Option<(UnixTimestampMillis, &'a RunSuspension, &'a ExecutionId)>,
     request: Option<&'a RunSuspension>,
-    keep_timer: bool,
+    keep_in_place: bool,
+    sleep: Duration,
 }
 
 impl<'a> ParkedBranches<'a> {
     fn collect(
         snapshot: &'a RunSnapshot,
         threshold: Option<Duration>,
+        request_grace: Duration,
+        now: UnixTimestampMillis,
     ) -> Result<Self, NativeV2SupervisorError> {
         let mut timer = None;
         let mut request = None;
-        let mut keep_timer = false;
+        let mut keep_in_place = false;
+        let mut sleep = Duration::from_secs(60);
         for (id, branch) in &snapshot.branches {
             let Some(hold) = &branch.suspension else {
                 continue;
@@ -272,13 +288,30 @@ impl<'a> ParkedBranches<'a> {
                 } => {
                     let duration =
                         Duration::from_millis(wait.due_at.get().saturating_sub(created_at.get()));
-                    keep_timer |= threshold.is_none_or(|threshold| duration < threshold);
+                    keep_in_place |= threshold.is_none_or(|threshold| duration < threshold);
+                    sleep = sleep.min(Duration::from_millis(
+                        wait.due_at.get().saturating_sub(now.get()),
+                    ));
                     if timer.is_none_or(|(due, _, _)| wait.due_at < due) {
                         timer = Some((wait.due_at, hold, id));
                     }
                 }
-                RunSuspension::Request { .. } => {
+                RunSuspension::Request {
+                    created_at,
+                    request: question,
+                    ..
+                } => {
                     request.get_or_insert(hold);
+                    // The issue time survives sibling work and restores. At the deadline
+                    // an idle run can suspend even if the host has not scanned it yet.
+                    let age = Duration::from_millis(now.get().saturating_sub(created_at.get()));
+                    let until_due =
+                        Duration::from_millis(question.expires_at.get().saturating_sub(now.get()));
+                    let remaining = request_grace.saturating_sub(age).min(until_due);
+                    if !remaining.is_zero() {
+                        keep_in_place = true;
+                        sleep = sleep.min(remaining);
+                    }
                 }
                 RunSuspension::Command { .. } => return Err(NativeV2SupervisorError::InvalidState),
             }
@@ -286,7 +319,8 @@ impl<'a> ParkedBranches<'a> {
         Ok(Self {
             timer,
             request,
-            keep_timer,
+            keep_in_place,
+            sleep,
         })
     }
 }

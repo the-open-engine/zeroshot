@@ -95,7 +95,9 @@ impl NativeV2PlatformController {
                 .await
                 .map_err(|error| platform_backend_error(error.into()))?
                 .ok_or_else(|| platform_backend_error(RunLedgerError::RunNotFound.into()))?;
-            let rows = crate::v2_run_ledger::inbox::entries(&stored.snapshot, &run.run_id, now);
+            let rows =
+                crate::v2_run_ledger::inbox::unsettled_entries(&stored.snapshot, &run.run_id, now)
+                    .collect();
             if crate::v2_run_ledger::inbox::append_page(&mut requests, rows, &params) {
                 break;
             }

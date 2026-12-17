@@ -302,6 +302,11 @@ pub trait CapsuleAllocator: Send + Sync {
         None
     }
 
+    /// How long a newly issued human request can keep an otherwise idle capsule running.
+    fn request_grace(&self) -> std::time::Duration {
+        std::time::Duration::ZERO
+    }
+
     /// Whether suspension leaves this controller's ledger authoritative for continuation.
     /// Only stores whose `suspend` publishes nothing may retain suspended steering admission.
     /// This policy also applies after the live engine is removed or the controller restarts.

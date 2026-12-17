@@ -16,11 +16,9 @@ fn live_file_answer_authority_follows_nested_records_and_arrays() {
         for _ in 0..3 {
             output = record(output);
             let node = request(output.clone());
-            // Sequential answers resume with newly acquired authority; only live answers
-            // need their future input store prepared by the original controller.
-            assert!(!has_live_file_answers(
-                &serde_json::from_value(node.clone()).assert_value()
-            ));
+            let serial = serde_json::from_value(node.clone()).assert_value();
+            assert!(!has_live_file_answers(&serial));
+            assert_eq!(needs_live_file_inputs(&serial, true), leaf == "filepath");
             let parallel = json!({"kind":"par","name":"parallel","state":{"kind":"null"},
                 "join":{"kind":"all"},"branches":[node],"promotedStatePaths":[]});
             assert_eq!(

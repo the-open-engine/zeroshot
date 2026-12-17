@@ -315,6 +315,9 @@ workspace discard behavior.
 ## Answer a human request
 
 `await client.inbox(after=None, limit=50)` returns an `InboxPage` with requests and `next_after`.
+Poll the inbox while the run is active to catch questions as soon as the host lists them.
+`Run.wait()` raises `RunSuspendedError` only when the run actually suspends. A question can
+be answered or reach its deadline before then.
 `question = await run.request()` reads the question, its answer contract, deadline, state,
 and request identity. Keep `question.request.id` when displaying a question to someone.
 The request ID is required when answering, including retries after the run has continued.
