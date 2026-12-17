@@ -242,14 +242,36 @@ fn check_readonly_sidecars(path: &Path) -> Result<(), ActiveMemoryError> {
         let mut sidecar = path.as_os_str().to_owned();
         sidecar.push(suffix);
         let sidecar = PathBuf::from(sidecar);
-        if let Some(metadata) = optional_metadata(&sidecar)? {
-            check_private(&metadata, false)?;
-            let file = crate::execution::platform::open_readonly_file(&sidecar)?;
-            crate::execution::platform::validate_private_file(&file)
-                .map_err(|_| ActiveMemoryError::UnsafeStorage)?;
-        }
+        check_readonly_sidecar(&sidecar, crate::execution::platform::open_readonly_file)?;
     }
     Ok(())
+}
+
+fn check_readonly_sidecar(
+    path: &Path,
+    mut open: impl FnMut(&Path) -> std::io::Result<fs::File>,
+) -> Result<(), ActiveMemoryError> {
+    // SQLite can unlink sidecars as its last writer closes. Recheck metadata on
+    // retry so a recreated file still undergoes the ownership and link checks.
+    for _ in 0..3 {
+        let Some(metadata) = optional_metadata(path)? else {
+            return Ok(());
+        };
+        check_private(&metadata, false)?;
+        match open(path) {
+            Ok(file) => {
+                return crate::execution::platform::validate_private_file(&file)
+                    .map_err(|_| ActiveMemoryError::UnsafeStorage);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::WouldBlock,
+        "active memory sidecar changed repeatedly during export",
+    )
+    .into())
 }
 
 #[cfg(test)]
