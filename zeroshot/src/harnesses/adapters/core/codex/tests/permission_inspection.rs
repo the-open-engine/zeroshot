@@ -7,12 +7,16 @@ use crate::native_v2_runner::{DurableNodeEvent, LiveOutput, LiveOutputStream};
 
 const CREDENTIAL: &str = "codex-inspection-credential-4d1c";
 const PRIVATE_CONFIGURATION: &str = "private-configuration-marker";
-const BYPASS: &str = "--dangerously-bypass-approvals-and-sandbox";
+const BYPASS: &str = "sandbox_mode=\"danger-full-access\"";
 const PAST_INSPECTION_BUDGET: Duration = Duration::from_secs(61);
 
 const SCRIPT_PREFIX: &str = r#"#!/bin/sh
 set -eu
-if [ "${1-}" = app-server ]; then
+test "${CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED-unset}" = 1
+test "${codex_internal_app_server_remote_control_disabled-unset}" = unset
+test "${Codex_Internal_App_Server_Remote_Control_Disabled-unset}" = unset
+test "$1 $2 $3" = 'app-server --listen stdio://'
+if [ "${CODEX_FIXTURE_INSPECTION-false}" = true ]; then
   printf '%s\n' "${CODEX_API_KEY-unset}" > probe-credential
 @PROBE@
   exit 0
@@ -49,7 +53,7 @@ fn config_read(config: &str) -> String {
 
 /// Native error text is adversarial: it echoes the declared credential, carries terminal and NUL
 /// escapes, and is far larger than any log record.
-const JSON_RPC_ERROR: &str = r#"filler=$(head -c 65536 /dev/zero | tr '\0' x); printf '{"id":2,"error":{"code":-32603,"message":"failed to load config for %s \\u001b[31m\\u0000 %s"}}\n' "${CODEX_API_KEY-unset}" "$filler""#;
+const JSON_RPC_ERROR: &str = r#"filler=$(dd if=/dev/zero bs=65536 count=1 2>/dev/null | tr '\0' x); printf '{"id":2,"error":{"code":-32603,"message":"failed to load config for %s \\u001b[31m\\u0000 %s"}}\n' "${CODEX_API_KEY-unset}" "$filler""#;
 
 #[derive(Clone, Copy, Debug)]
 enum Probe {
@@ -90,7 +94,9 @@ impl Probe {
             Self::Incomplete => script(&responder(&config_read(&format!(
                 r#"{{"approval_policy":null,"private_note":"{PRIVATE_CONFIGURATION}"}}"#
             )))),
-            Self::ByteLimit => script("  head -c 4194305 /dev/zero\n  cat > /dev/null"),
+            Self::ByteLimit => {
+                script("  dd if=/dev/zero bs=4194305 count=1 2>/dev/null\n  cat > /dev/null")
+            }
             Self::Timeout => script(HANG),
         }
     }
@@ -135,14 +141,28 @@ async fn observe(probe: Probe) -> Observed {
     fs::create_dir_all(&runtime_home).assert_value();
     let executable = match probe {
         Probe::SpawnFailure => directory.child("missing-codex"),
-        _ => directory.write_executable("codex-script", &probe.script()),
+        _ => directory.write_executable(
+            "codex-script",
+            &openengine_cluster_testkit::fixture::codex_app_server_script(&probe.script()),
+        ),
     };
     let scripted =
         adapter_with_configuration(&directory, CodexProvider::OpenAi, executable, runtime_home);
     // Use real native inspection, without the transcript fixture's injected permission policy.
-    let adapter = Arc::new(NativeV2CodexAdapter::new_local(scripted.config.clone()));
+    let mut config = scripted.config.clone();
+    config.base_environment.insert(
+        "codex_internal_app_server_remote_control_disabled".to_owned(),
+        "0".to_owned(),
+    );
+    let adapter = Arc::new(NativeV2CodexAdapter::new_local(config));
     let admitted = admitted(
-        binding(SessionScope::Execution, &["OPENAI_API_KEY"]),
+        binding(
+            SessionScope::Execution,
+            &[
+                "OPENAI_API_KEY",
+                "Codex_Internal_App_Server_Remote_Control_Disabled",
+            ],
+        ),
         CodexProvider::OpenAi,
     )
     .await;
@@ -151,7 +171,13 @@ async fn observe(probe: Probe) -> Observed {
         &runtime,
         &admitted,
         1,
-        &[("OPENAI_API_KEY", CREDENTIAL.to_owned())],
+        &[
+            ("OPENAI_API_KEY", CREDENTIAL.to_owned()),
+            (
+                "Codex_Internal_App_Server_Remote_Control_Disabled",
+                "0".to_owned(),
+            ),
+        ],
     )
     .await;
     let mut output = handle.take_initial_output().assert_value();

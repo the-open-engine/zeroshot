@@ -296,7 +296,7 @@ async fn selected_checkpoint_conversation(replacement: Option<bool>) {
     if replacement.is_some() {
         assert_eq!(
             fs::read_to_string(fixture.repository.join("replacement-model-used")).assert_value(),
-            "replacement-model\n"
+            "model=\"replacement-model\"\n"
         );
     }
     assert_private_and_discarded(&fixture, &run, successor).await;
@@ -400,15 +400,14 @@ if test "$ZEROSHOT_NODE_NAME" = check; then
   if test "$FAKE_CODEX_MODE" = checkpoint-fail; then exit 1; fi
   done=no
   if test "$ZEROSHOT_NODE_ITERATION" = 2; then done=yes; fi
-  printf '%s\n' '{"type":"thread.started","thread_id":"check-thread"}'
+  printf '%s\n' '{"type":"thread.started","thread_id":"local-thread"}'
   printf '{"type":"item.completed","item":{"type":"agent_message","text":"{\\"response\\":{\\"output\\":null,\\"signals\\":{\\"done\\":\\"%s\\"},\\"diagnostic\\":null}}"}}\n' "$done"
   printf '%s\n' '{"type":"turn.completed"}'
   exit 0
 fi
-resumed=false
-for arg in "$@"; do if test "$arg" = resume; then resumed=true; fi; done
+resumed=$CODEX_FIXTURE_RESUMED
 for arg in "$@"; do
-  if test "$arg" = replacement-model; then printf '%s\n' "$arg" >> "$PWD/replacement-model-used"; fi
+  if test "$arg" = 'model="replacement-model"'; then printf '%s\n' "$arg" >> "$PWD/replacement-model-used"; fi
 done
 session="$CODEX_HOME/sessions/2026/11/14/rollout-local-thread.jsonl"
 if test "$resumed" = true; then

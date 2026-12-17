@@ -16,6 +16,8 @@ ZEROSHOT_PACKAGE_DIR = Path(__file__).resolve().parent.parent / "zeroshot"
 SUITES = ("all", "cluster-and-lib", "integration-portable", "integration-local")
 
 ZEROSHOT_LIB_SELECTIONS = (
+    "native_v2_codex::",
+    "native_v2_supervisor::tests::provider_quotas::",
     "active_memory::postmortem::tests::initialization::one_public_history_keeps_distinct_completion_positions_from_both_owners",
     "active_memory::postmortem::tests::scoped_maintenance::all_postmortem_roles_preserve_public_environment_and_private_ownership",
     "native_v2_platform::tests::runtime_failure::",
@@ -23,6 +25,8 @@ ZEROSHOT_LIB_SELECTIONS = (
     "native_v2_cli::execution::incomplete_stream_tests::",
     "native_v2_cli::execution::failure_tests::",
     "native_v2_cli::execution::resume_due::tests::",
+    "native_v2_cli::local::inspection::tests::request_tests::force_uses_the_first_connection_without_a_status_read_or_reconnect",
+    "native_v2_portable_controller::availability::tests::",
     "native_v2_cli::local::local_contract_tests::stream_tests::",
     "native_v2_cli::local::backend::discard_tests::",
     "native_v2_cli::local::backend::tests::logical_vector_pages_seek_the_owning_range_and_reject_discarded_ids",

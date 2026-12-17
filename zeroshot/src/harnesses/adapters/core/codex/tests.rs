@@ -1,6 +1,8 @@
 #![cfg(unix)]
 
 use openengine_cluster_testkit::fixture::run_size;
+#[path = "tests/app_server.rs"]
+mod app_server;
 #[path = "tests/cancellation.rs"]
 mod cancellation;
 #[path = "tests/correction.rs"]
@@ -54,111 +56,106 @@ const SCRIPT: &str = r#"#!/bin/sh
 set -eu
 prompt=$(cat)
 {
-  /usr/bin/printf '%s\n' '---'
+  printf '%s\n' '---'
   for argument in "$@"; do
-    /usr/bin/printf 'arg=%s\n' "$argument"
+    printf 'arg=%s\n' "$argument"
   done
-  /usr/bin/printf 'prompt=%s\n' "$prompt"
-  /usr/bin/printf 'codex_home=%s\n' "$CODEX_HOME"
-  /usr/bin/printf 'gateway_key=%s\n' "${GATEWAY_API_KEY-unset}"
-  /usr/bin/printf 'openrouter_key=%s\n' "${OPENROUTER_API_KEY-unset}"
-  /usr/bin/printf 'openai_key=%s\n' "${OPENAI_API_KEY-unset}"
-  /usr/bin/printf 'codex_key=%s\n' "${CODEX_API_KEY-unset}"
-  /usr/bin/printf 'bedrock_key=%s\n' "${AWS_BEARER_TOKEN_BEDROCK-unset}"
-  /usr/bin/printf 'aws_region=%s\n' "${AWS_REGION-unset}"
-  /usr/bin/printf 'foundry_key=%s\n' "${AZURE_FOUNDRY_API_KEY-unset}"
-  /usr/bin/printf 'path=%s\n' "${PATH-unset}"
-  /usr/bin/printf 'home=%s\n' "${HOME-unset}"
-  /usr/bin/printf 'scratch=%s\n' "$TMPDIR"
-  /usr/bin/printf 'ambient=%s\n' "${AMBIENT_SENTINEL-unset}"
+  printf 'prompt=%s\n' "$prompt"
+  printf 'codex_home=%s\n' "$CODEX_HOME"
+  printf 'gateway_key=%s\n' "${GATEWAY_API_KEY-unset}"
+  printf 'openrouter_key=%s\n' "${OPENROUTER_API_KEY-unset}"
+  printf 'openai_key=%s\n' "${OPENAI_API_KEY-unset}"
+  printf 'codex_key=%s\n' "${CODEX_API_KEY-unset}"
+  printf 'bedrock_key=%s\n' "${AWS_BEARER_TOKEN_BEDROCK-unset}"
+  printf 'aws_region=%s\n' "${AWS_REGION-unset}"
+  printf 'foundry_key=%s\n' "${AZURE_FOUNDRY_API_KEY-unset}"
+  printf 'path=%s\n' "${PATH-unset}"
+  printf 'home=%s\n' "${HOME-unset}"
+  printf 'scratch=%s\n' "$TMPDIR"
+  printf 'ambient=%s\n' "${AMBIENT_SENTINEL-unset}"
 } >> "$CAPTURE_PATH"
 
-schema_path=
-previous=
-for argument in "$@"; do
-  if [ "$previous" = "--output-schema" ]; then schema_path=$argument; fi
-  previous=$argument
-done
+schema_path=$CODEX_FIXTURE_SCHEMA
 test -n "$schema_path"
-/usr/bin/printf 'schema_path=%s\n' "$schema_path" >> "$CAPTURE_PATH"
-/usr/bin/printf 'schema=%s\n' "$(cat "$schema_path")" >> "$CAPTURE_PATH"
+printf 'schema_path=%s\n' "$schema_path" >> "$CAPTURE_PATH"
+printf 'schema=%s\n' "$(cat "$schema_path")" >> "$CAPTURE_PATH"
 
 resumed=false
 thread_id=${THREAD_ID-thread-123}
 for argument in "$@"; do
-  if [ "$argument" = "resume" ]; then
+  if [ "$CODEX_FIXTURE_RESUMED" = true ]; then
     resumed=true
   fi
 done
 
-/usr/bin/printf '{"type":"thread.started","thread_id":"%s"}\n' "$thread_id"
-/usr/bin/printf '%s\n' '{"type":"turn.started"}'
+printf '{"type":"thread.started","thread_id":"%s"}\n' "$thread_id"
+printf '%s\n' '{"type":"turn.started"}'
 if [ "${OPENROUTER_API_KEY-unset}" != unset ]; then
-  /usr/bin/printf '%s%s\n' \
+  printf '%s%s\n' \
     '{"type":"item.completed","item":{"type":"agent_message",' \
     '"text":"visible fake-openrouter-key"}}'
 fi
 if [ "${GATEWAY_API_KEY-unset}" != unset ]; then
-  /usr/bin/printf '%s%s\n' \
+  printf '%s%s\n' \
     '{"type":"item.completed","item":{"type":"agent_message",' \
     '"text":"visible fake-gateway-key"}}'
 fi
 if [ "${ALWAYS_MALFORMED-false}" = true ]; then
-  /usr/bin/printf '%s%s\n' \
+  printf '%s%s\n' \
     '{"type":"item.completed","item":{"type":"agent_message",' \
     '"text":"{\"response\":{\"answer\":\"wrong\"}}"}}'
 elif [ "${CORRECT_OUTPUT-false}" = true ] && [ "$resumed" = false ]; then
-  /usr/bin/printf '%s%s\n' \
+  printf '%s%s\n' \
     '{"type":"item.completed","item":{"type":"agent_message",' \
     '"text":"{\"response\":{\"answer\":\"wrong\"}}"}}'
 elif [ "$resumed" = true ]; then
-  /usr/bin/printf '%s%s\n' \
+  printf '%s%s\n' \
     '{"type":"item.completed","item":{"type":"agent_message",' \
     '"text":"{\"response\":{\"answer\":43}}"}}'
 else
-  /usr/bin/printf '%s%s\n' \
+  printf '%s%s\n' \
     '{"type":"item.completed","item":{"type":"agent_message",' \
     '"text":"{\"response\":{\"answer\":42}}"}}'
 fi
 
 if [ "${SLOW_RUN-false}" = true ]; then
-  /usr/bin/printf '%s\n' "$$" > "$PID_PATH"
-  /usr/bin/sleep 30
+  printf '%s\n' "$$" > "$PID_PATH"
+  sleep 30
 fi
-/usr/bin/printf '%s%s\n' \
+printf '%s%s\n' \
   '{"type":"turn.completed","usage":{"input_tokens":1,"cached_input_tokens":1,' \
   '"cache_write_input_tokens":3,"output_tokens":2}}'
 "#;
 
 const RESUMED_USAGE_SCRIPT: &str = r#"#!/bin/sh
 set -eu
-/usr/bin/cat > /dev/null
+cat > /dev/null
 resumed=false
 for argument in "$@"; do
-  if [ "$argument" = "resume" ]; then
+  if [ "$CODEX_FIXTURE_RESUMED" = true ]; then
     resumed=true
   fi
 done
-/usr/bin/printf '%s\n' '{"type":"thread.started","thread_id":"thread-usage"}'
+printf '%s\n' '{"type":"thread.started","thread_id":"thread-usage"}'
 if [ "${CORRECT_OUTPUT-false}" = true ] && [ "$resumed" = false ]; then
-  /usr/bin/printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"{\"response\":{\"answer\":\"wrong\"}}"}}'
+  printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"{\"response\":{\"answer\":\"wrong\"}}"}}'
 elif [ "$resumed" = true ]; then
-  /usr/bin/printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"{\"response\":{\"answer\":43}}"}}'
+  printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"{\"response\":{\"answer\":43}}"}}'
 else
-  /usr/bin/printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"{\"response\":{\"answer\":42}}"}}'
+  printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"{\"response\":{\"answer\":42}}"}}'
 fi
 if [ "$resumed" = true ]; then
-  /usr/bin/printf '%s\n' '{"type":"turn.completed","usage":{"input_tokens":30,"cached_input_tokens":2,"cache_write_input_tokens":4,"output_tokens":5}}'
+  printf '%s\n' '{"type":"turn.completed","usage":{"input_tokens":30,"cached_input_tokens":2,"cache_write_input_tokens":4,"output_tokens":5}}'
 else
-  /usr/bin/printf '%s\n' '{"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":1,"cache_write_input_tokens":3,"output_tokens":2}}'
+  printf '%s\n' '{"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":1,"cache_write_input_tokens":3,"output_tokens":2}}'
 fi
 "#;
 
 const SUCCESS_OUTPUT_SCRIPT: &str = r#"
-/usr/bin/printf '%s%s\n' \
+printf '%s%s\n' \
   '{"type":"item.completed","item":{"type":"agent_message",' \
   '"text":"{\"response\":{\"answer\":42}}"}}'
-/usr/bin/printf '%s\n' '{"type":"turn.completed"}'
+printf '%s\n' '{"type":"turn.completed"}'
 "#;
 
 fn script_with_success(prefix: &str) -> String {
@@ -197,7 +194,10 @@ fn scripted_adapter_with(
     name: &str,
     script: &str,
 ) -> Arc<NativeV2CodexAdapter> {
-    let executable = directory.write_executable(name, script);
+    let executable = directory.write_executable(
+        name,
+        &openengine_cluster_testkit::fixture::codex_app_server_script(script),
+    );
     let runtime_home = directory.child("runtime-home");
     fs::create_dir_all(&runtime_home).assert_value();
     adapter_with_configuration(directory, provider, executable, runtime_home)
@@ -437,10 +437,9 @@ fn assert_openrouter_capture(capture: &str) {
         "arg=model_providers.openrouter.base_url=\"https://openrouter.ai/api/v1\"",
         "arg=model_providers.openrouter.env_key=\"OPENROUTER_API_KEY\"",
         "arg=model_providers.openrouter.wire_api=\"responses\"",
-        "arg=--model\narg=openai/gpt-5.6-sol",
+        "arg=model=\"openai/gpt-5.6-sol\"",
         "arg=model_reasoning_effort=\"max\"",
-        "arg=--output-schema",
-        "arg=--dangerously-bypass-approvals-and-sandbox",
+        "arg=sandbox_mode=\"danger-full-access\"",
         "Authored instructions:\nExercise the Codex adapter.",
         "Input JSON:\n{\"task\":\"change the workspace\"}",
         "Runtime-owned response contract:\n{\"kind\":\"worker\",\"output\":{\"kind\":\"record\"",
@@ -570,11 +569,14 @@ async fn verifiers_and_workers_share_permission_defaults_and_preserve_authored_p
                 .assert_value();
             let arguments = fs::read_to_string(workspace.join("arguments")).assert_value();
             assert_eq!(
-                arguments.contains("--dangerously-bypass-approvals-and-sandbox"),
+                arguments.contains("sandbox_mode=\"danger-full-access\""),
                 policy == PermissionPolicy::Unset
             );
             assert!(!arguments.contains("--sandbox"));
-            assert!(!arguments.contains("approval_policy"));
+            assert_eq!(
+                arguments.contains("approval_policy=\"never\""),
+                policy == PermissionPolicy::Unset
+            );
             assert!(workspace.join("target/check-output").exists());
             let prompt = fs::read_to_string(workspace.join("prompt")).assert_value();
             assert_eq!(
@@ -683,6 +685,12 @@ async fn openai_node_instance_session_resumes_the_exact_thread() {
     ];
     let mut first_handle = start(&runtime, &admitted, 1, &values).await;
     let first = first_handle.completion().await.assert_value();
+    let first_capture = fs::read_to_string(&capture).assert_value();
+    let first_scratch = first_capture
+        .lines()
+        .find_map(|line| line.strip_prefix("scratch="))
+        .assert_value();
+    crate::native_v2_candidate::test_support::assert_removed_directories(&[first_scratch], 1);
     let mut second_handle = start(&runtime, &admitted, 2, &values).await;
     let second = second_handle.completion().await.assert_value();
     assert!(matches!(
@@ -695,9 +703,9 @@ async fn openai_node_instance_session_resumes_the_exact_thread() {
     ));
     let capture = fs::read_to_string(capture).assert_value();
     assert!(capture.contains("arg=model_provider=\"openai\""));
-    assert!(capture.contains("arg=--model\narg=gpt-5.6-sol"));
-    assert_eq!(capture.matches("arg=resume").count(), 1);
-    assert_eq!(capture.matches("arg=thread-123").count(), 1);
+    assert!(capture.contains("arg=model=\"gpt-5.6-sol\""));
+    assert_eq!(capture.matches("rpc=thread/resume").count(), 1);
+    assert_eq!(capture.matches("thread=thread-123").count(), 1);
     assert!(capture.contains("codex_key=fake-openai-key"));
     assert!(capture.contains("openrouter_key=unset"));
     let homes = capture
@@ -715,7 +723,11 @@ async fn openai_node_instance_session_resumes_the_exact_thread() {
         .lines()
         .filter_map(|line| line.strip_prefix("scratch="))
         .collect::<Vec<_>>();
-    crate::native_v2_candidate::test_support::assert_removed_directories(&scratches, 2);
+    assert_eq!(scratches.len(), 2);
+    // The session may reuse its cleaned scratch path; only Linux adds fresh short aliases.
+    for scratch in scratches {
+        crate::native_v2_candidate::test_support::assert_removed_directories(&[scratch], 1);
+    }
     runtime
         .close_run(&openengine_cluster_protocol::RunId::new("run-codex"))
         .await;

@@ -469,7 +469,7 @@ async fn failed_local_run_restarts_on_its_retained_workspace_with_fresh_connecti
     assert!(
         !first_successor_turn
             .lines()
-            .any(|line| line == "arg=resume"),
+            .any(|line| line == "rpc=thread/resume"),
         "successor reused a predecessor provider session"
     );
     let predecessor = fixture.private_snapshot(&failed_run_id);
@@ -544,7 +544,8 @@ async fn suspended_attempt_rewinds_to_a_checkpoint_with_current_files() {
     assert_eq!(
         fs::read_to_string(fixture.repository.join("local-session.args"))
             .assert_value()
-            .matches("mode=")
+            .lines()
+            .filter(|line| line.starts_with("mode="))
             .count(),
         3
     );
@@ -581,7 +582,8 @@ async fn suspended_attempt_exits_continues_once_and_preserves_vector_record_and_
     let calls = || {
         fs::read_to_string(fixture.repository.join("local-session.args"))
             .assert_value()
-            .matches("mode=")
+            .lines()
+            .filter(|line| line.starts_with("mode="))
             .count()
     };
     assert_eq!(calls(), 1);
@@ -684,7 +686,13 @@ async fn past_wait_is_host_owned_and_records_due_time_between_workers() {
     let run = fixture.submit_detached("finish").await;
     fixture.wait_succeeded(&run, "finish").await;
     let calls = fs::read_to_string(fixture.repository.join("local-session.args")).assert_value();
-    assert_eq!(calls.matches("mode=").count(), 2);
+    assert_eq!(
+        calls
+            .lines()
+            .filter(|line| line.starts_with("mode="))
+            .count(),
+        2
+    );
     let page = fixture.json(&["vectors", &run], "finish").await;
     assert_eq!(page["vectors"][0]["kind"], "wait");
     assert_eq!(page["vectors"][0]["node"], "wait");

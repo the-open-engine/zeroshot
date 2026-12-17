@@ -167,9 +167,14 @@ async fn postmortem_provider_without_answer_reports_redacted_cause_and_one_summa
     let fixture = LocalFixture::new().without_checkpoints();
     memory_runtime(&fixture, true, true);
     let codex = fixture.repository.parent().unwrap().join("bin/codex");
-    let original = fs::read_to_string(&codex).unwrap();
-    let (_, rest) = original.split_once('\n').unwrap();
-    fs::write(&codex, format!("#!/bin/sh\ncase \"${{ZEROSHOT_NODE_NAME-}}\" in active_memory_*) echo 'MODEL-CAUSE: unavailable account local-declared-key' >&2; exit 1;; esac\n{rest}")).unwrap();
+    let original = codex.with_file_name("codex-memory-protocol");
+    fs::rename(&codex, &original).unwrap();
+    let original = original.to_str().unwrap().replace('\'', "'\\''");
+    openengine_cluster_testkit::fixture::write_executable(
+        &codex,
+        format!("#!/bin/sh\ncase \"${{ZEROSHOT_NODE_NAME-}}\" in active_memory_*) echo 'MODEL-CAUSE: unavailable account local-declared-key' >&2; exit 1;; esac\nexec '{original}' \"$@\"\n"),
+        0o755,
+    ).unwrap();
     let result = fixture.run("Role diagnostics", "finish", false).await;
     assert_success(&result, "postmortem failure must preserve graph success");
     let stderr = String::from_utf8_lossy(&result.stderr);

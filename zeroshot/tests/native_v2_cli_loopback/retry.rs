@@ -52,8 +52,17 @@ impl RetryAllocator {
         let executable = root.path(&format!("{}-provider", lane.label()));
         std::fs::create_dir_all(&workspace).assert_value();
         std::fs::create_dir_all(&runtime_home).assert_value();
-        openengine_cluster_testkit::fixture::write_executable(&executable, lane.script(), 0o700)
-            .assert_value();
+        openengine_cluster_testkit::fixture::write_executable(
+            &executable,
+            &match lane {
+                RetryLane::Codex => {
+                    openengine_cluster_testkit::fixture::codex_app_server_script(lane.script())
+                }
+                RetryLane::Claude => lane.script().to_owned(),
+            },
+            0o700,
+        )
+        .assert_value();
         Self {
             lane,
             workspace,
@@ -292,7 +301,7 @@ printf 'RETRY=%s\nLOGS=%s\nSTATUS=%s\n' "$result" "$logs" "$status"
 const CODEX_RETRY_SCRIPT: &str = r#"#!/bin/sh
 set -eu
 # This fixture implements model turns only; configuration discovery is unsupported.
-if [ "${1-}" = app-server ]; then exit 1; fi
+if [ "${CODEX_FIXTURE_INSPECTION-}" = true ]; then exit 1; fi
 prompt=$(/usr/bin/cat)
 attempt=1
 if [ -e attempt.state ]; then attempt=$(( $(/usr/bin/cat attempt.state) + 1 )); fi

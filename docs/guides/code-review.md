@@ -46,9 +46,9 @@ runs 4N + 5 agent executions before retries. A crashed agent is retried once. An
 stops the run before publication. Each map processes at most eight review units concurrently.
 Finding problems is a successful review.
 
-A confirmed Claude usage quota refusal bypasses crash retries. Its failure context preserves
+A confirmed native usage quota refusal bypasses crash retries. Its failure context preserves
 reset information and guidance to [resume after usage becomes available](observe-and-control.md#restart-or-resume-a-failed-run).
-Codex's message-only usage failures retain crash retries; see the
+Codex confirms quota only from terminal app-server `usageLimitExceeded`; see the
 [native failure signals](../reference/cluster/graph.md).
 
 ## Prepare the runtime and credentials

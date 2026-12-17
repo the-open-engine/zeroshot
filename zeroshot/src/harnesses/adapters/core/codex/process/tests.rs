@@ -57,14 +57,14 @@ fn completed_turn_does_not_override_cancellation_cleanup_or_input_failure() {
         ),
         Err(NodeRunnerError::Cancelled)
     ));
-    assert!(matches!(
+    assert!(
         resolve_process_completion(
             Ok(completed_output()),
             Ok(completion(ProcessCleanupEvidence::Reaped, true)),
             false,
-        ),
-        Err(NodeRunnerError::Cancelled)
-    ));
+        )
+        .is_ok()
+    );
     assert!(
         resolve_input_failure(
             Ok(completed_output()),
@@ -108,11 +108,11 @@ fn completion(cleanup: ProcessCleanupEvidence, cancelled: bool) -> ProcessSessio
 }
 
 #[test]
-fn process_cancellation_wins_over_output_collection_failure() {
+fn external_cancellation_wins_over_output_collection_failure() {
     let resolved = resolve_process_completion(
         Err(NodeRunnerError::DurableOutputClosed),
         Ok(completion(ProcessCleanupEvidence::Reaped, true)),
-        false,
+        true,
     );
 
     assert!(matches!(resolved, Err(NodeRunnerError::Cancelled)));
@@ -171,23 +171,12 @@ fn clean_completion_does_not_replace_output_collection_failure() {
 #[test]
 fn parsing_after_an_emission_failure_retains_later_terminal_usage() {
     let mut decoder = CodexOutputDecoder::new();
-    let emissions = decoder.push(
-        concat!(
-            "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",",
-            "\"text\":\"done\"}}\n",
-        )
-        .as_bytes(),
-    );
+    decoder.set_thread("thread").assert_value();
+    decoder.set_turn("turn").assert_value();
+    let emissions = decoder.accept(&serde_json::json!({"method":"item/completed","params":{"threadId":"thread","turnId":"turn","item":{"type":"agentMessage","text":"done"}}})).assert_value();
     assert_eq!(emissions.len(), 1);
-
-    let suppressed = decoder.push(
-        concat!(
-            "{\"type\":\"turn.completed\",\"usage\":{",
-            "\"input_tokens\":17,\"cached_input_tokens\":4,",
-            "\"cache_write_input_tokens\":3,\"output_tokens\":9}}\n",
-        )
-        .as_bytes(),
-    );
+    decoder.accept(&serde_json::json!({"method":"thread/tokenUsage/updated","params":{"threadId":"thread","turnId":"turn","tokenUsage":{"total":{"inputTokens":17,"outputTokens":9,"cachedInputTokens":4,"cacheWriteInputTokens":3}}}})).assert_value();
+    let suppressed = decoder.accept(&serde_json::json!({"method":"turn/completed","params":{"threadId":"thread","turn":{"id":"turn","status":"completed"}}})).assert_value();
     assert_eq!(suppressed.len(), 1);
 
     let collected = finish_collection(decoder, Some(NodeRunnerError::DurableOutputClosed));
@@ -289,10 +278,7 @@ fn unconfirmed_cleanup_retains_redacted_native_input_and_process_causes() {
 
 #[test]
 fn successful_answer_text_is_never_previewed_as_a_cleanup_failure() {
-    let mut decoder = CodexOutputDecoder::new();
-    decoder.push(b"{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"private successful answer\"}}\n");
-    decoder.push(b"{\"type\":\"turn.completed\"}\n");
-    let output = Ok(decoder.finish());
+    let output = Ok(completed_output());
     let diagnostic = cleanup_failure_diagnostic(
         &output,
         &Ok(completion(ProcessCleanupEvidence::TimedOut, false)),

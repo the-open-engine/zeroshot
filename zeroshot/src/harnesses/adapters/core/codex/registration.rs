@@ -11,7 +11,7 @@ use crate::native_v2_capsule::provider_process::LocalHarnessEnvironment;
 
 pub(super) const CLI_VERSION: crate::harnesses::HarnessCliVersion =
     crate::harnesses::HarnessCliVersion {
-        minimum: [0, 155, 0],
+        minimum: [0, 178, 0],
         first_unsupported: None,
         arguments: &["--version"],
         parse: |reported| {

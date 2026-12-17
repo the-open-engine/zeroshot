@@ -29,7 +29,7 @@ is refused with the lane, executable, reported version, supported range and inst
 | Harness       | Minimum | First unsupported release | Basis                                                                     |
 | ------------- | ------- | ------------------------- | ------------------------------------------------------------------------- |
 | `claude`      | 2.1.310 | Open                      | Per-result usage and stopped-subagent fields                              |
-| `codex`       | 0.155.0 | Open                      | Verified adapter fixtures                                                 |
+| `codex`       | 0.178.0 | Open                      | Private stdio app-server turns and native typed failures                  |
 | `copilot`     | 1.0.70  | Open                      | Oldest CLI explicitly handled by the adapter                              |
 | `pi`          | 1.4.0   | Open                      | Tested hosted release                                                     |
 | `antigravity` | 1.5.20  | Open                      | Session settings and stream-json input in headless mode                   |
@@ -41,6 +41,24 @@ known incompatibility. Version preflight requires a stable numeric `MAJOR.MINOR.
 rejects prerelease builds such as `-alpha` or `-beta`. Claude retains its first-turn check using
 the same range declaration.
 Contained Claude launches disable the native auto-updater to preserve the image's exact tested pin.
+
+Codex is tested with the official CLI and bundled app-server at **0.178.0**. Install it with
+`npm install -g @openai/codex@0.178.0` and verify `codex --version`.
+Codex uses one private `codex app-server --listen stdio://` process per turn attempt. It
+initializes the protocol, starts or resumes the exact native thread, and correlates turn events
+by thread and turn ID. Native configuration, credentials and hooks retain their existing owner. API keys use the private
+login RPC with ephemeral native storage; saved user logins are preserved.
+Remote control is disabled for every owned child, including configuration inspection, without
+changing saved preferences. `--remote-control` is reserved by Zeroshot.
+Codex app-server cannot selectively skip user configuration or user/project rules. Zeroshot rejects
+`--ignore-user-config` and `--ignore-rules` in `harnessConfig.args` before launching a child;
+remove the named option from the reported node's configuration. Neither option is dropped or emulated.
+The adapter constrains output with `turn/start.outputSchema`; there is no exec fallback. On
+cancellation it requests `turn/interrupt`, then confirms contained descendant cleanup with the
+existing bounded kill fallback. Protocol records are bounded to 64 MiB and request exchanges
+have a 30-second deadline. Native cumulative token updates replace provisional observations;
+settlement records one reconciled delta. Durable live totals and status/watch visibility are
+tracked separately in #1404. See the [official app-server protocol](https://developers.openai.com/codex/app-server).
 
 Copilot independently requires numeric integer `protocolVersion: 3` at session connection. Passing
 version preflight does not establish RPC compatibility. Isolated, unauthenticated headless connections

@@ -701,7 +701,7 @@ Omitting it preserves existing behavior. Nodes sharing a lane can have different
 
 | Harness     | Carriers                                                                               | Example `harnessConfig`                                                          |
 | ----------- | -------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| Codex       | `args` for native `exec`/`exec resume` options                                         | `{"args":["--config","web_search=\"disabled\""]}`                                |
+| Codex       | `args` for native app-server configuration and permission options                      | `{"args":["--config","web_search=\"disabled\""]}`                                |
 | Claude Code | `args` for native print mode; one inline `--settings` JSON object is supported         | `{"args":["--tools","Read,Grep,Glob"]}`                                          |
 | Copilot     | `options` for native `session.create` / `session.resume` parameters                    | `{"options":{"availableTools":["view","grep"]}}`                                 |
 | Pi          | `args` for native JSON mode                                                            | `{"args":["--tools","read,grep"]}`                                               |
@@ -754,10 +754,10 @@ session launch and workspace selection, and `--pure` to load its managed plugins
 reserves `providers`, `agents`, `plugins` and `commands` and their singular aliases in node
 options. Native user and project configuration can still supply these settings.
 
-Codex `exec` subcommand tokens (`resume`, `fork`, `review`, `help`) are runtime-owned anywhere
+Codex command tokens (`exec`, `app-server`, `resume`, `fork`, `review`, `help`) are runtime-owned anywhere
 in `args`; if a native option needs one as a literal value, use its `--option=value` form.
-For Codex sandbox overrides, pass `["--config", "sandbox_mode=\"...\""]` instead of
-`--sandbox`, which Codex rejects on `codex exec resume`.
+Codex sandbox and approval shorthand options are translated to app-server configuration overrides;
+`--config` TOML values remain native.
 Codex prompt attachments (`--image`/`-i`) are also runtime-owned. Claude reserves `--from-pr`, `--teleport`, `--system-prompt-file`
 and `--append-system-prompt-file` to preserve session and prompt ownership.
 

@@ -2,13 +2,12 @@ use super::*;
 use crate::native_v2_contract::TokenUsageDelta;
 use crate::native_v2_runner::DurableNodeEvent;
 
-#[path = "process_start/duplex.rs"]
-mod duplex;
-
 const EARLY_EXIT_SCRIPT: &str = r#"#!/bin/sh
 set -eu
+# A native server receives initialize before any turn input. Exit before acknowledging it.
+IFS= read -r initialize
 exec 0<&-
-/usr/bin/printf '%s\n' 'early provider exit contains sentinel-secret' >&2
+printf '%s\n' 'early provider exit contains sentinel-secret' >&2
 exit 23
 "#;
 
@@ -132,14 +131,17 @@ async fn early_exit_preserves_stdin_or_exit_detail_and_redacted_stderr() {
     .await;
 
     assert_actionable_retry(&error, &logs);
-    assert!(logs.contains("provider process exited with status 23"));
+    assert!(
+        logs.contains("provider process exited with status 23"),
+        "{logs}"
+    );
     assert!(logs.contains("stderr: early provider exit contains [REDACTED]"));
     assert!(!logs.contains("sentinel-secret"));
     assert_eq!(usages, [None, None]);
 }
 
 #[tokio::test]
-async fn preterminal_thread_conflict_records_authoritative_turn_usage() {
+async fn delegated_thread_notifications_preserve_owned_turn_usage() {
     let directory = TestDirectory::new("codex-preterminal-thread-conflict-usage");
     let adapter = scripted_adapter_with(
         &directory,
@@ -158,33 +160,31 @@ printf '%s%s\n' \
   '"cached_input_tokens":13,"cache_write_input_tokens":5}}'
 "#,
     );
-    let (error, logs, usages) = failed_with_events(
-        adapter,
-        &["OPENAI_API_KEY"],
+    let (admitted, runtime) = failure_runtime(adapter, &["OPENAI_API_KEY"]).await;
+    let handle = start(
+        &runtime,
+        &admitted,
+        1,
         &[("OPENAI_API_KEY", "fake-openai-key".to_owned())],
     )
     .await;
-
-    assert_actionable_retry(&error, &logs);
-    assert!(logs.contains("Codex output contained conflicting thread IDs"));
-    assert_eq!(usages.len(), 2);
-    let first = usages.first().copied().flatten().assert_value();
-    assert_eq!(first.input_tokens.get(), 25);
-    assert_eq!(first.output_tokens.get(), 19);
-    assert_eq!(first.cache_read_input_tokens.assert_value().get(), 13);
-    assert_eq!(first.cache_creation_input_tokens.assert_value().get(), 5);
-    let second = usages.get(1).copied().flatten().assert_value();
-    assert_eq!(second.input_tokens.get(), 0);
-    assert_eq!(second.output_tokens.get(), 0);
-    assert_eq!(second.cache_read_input_tokens.assert_value().get(), 0);
-    assert_eq!(second.cache_creation_input_tokens.assert_value().get(), 0);
+    let (completion, logs, usages) = complete_with_events(handle).await;
+    assert!(matches!(
+        completion.assert_value().outcome,
+        WorkerOutcome::Verified { .. }
+    ));
+    assert!(!logs.contains("continuing once"));
+    assert_eq!(usages.len(), 1);
+    let usage = usages[0].assert_value();
+    assert_eq!(usage, token_usage(25, 19, Some(13), Some(5)));
 }
 
 #[tokio::test]
 async fn private_home_setup_failure_is_actionable_and_retried_once() {
     let directory = TestDirectory::new("codex-private-home-failure");
     let runtime_home = directory.write("runtime-home", "not a directory");
-    let adapter = adapter_with_paths(&directory, PathBuf::from("/bin/true"), runtime_home);
+    let executable = directory.write_executable("unused-codex", "#!/bin/sh\nexit 0\n");
+    let adapter = adapter_with_paths(&directory, executable, runtime_home);
     let (error, logs) = failed_with_openai_key(adapter).await;
 
     assert_actionable_retry(&error, &logs);

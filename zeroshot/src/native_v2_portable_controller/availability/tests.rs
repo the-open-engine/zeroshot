@@ -9,12 +9,14 @@ use openengine_cluster_server::identity::{
 use openengine_cluster_server::stdio::{NdjsonIo, serve_ndjson_until_shutdown};
 use std::io::Write;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// A live controller as other modules' tests see it: the run's held lease and its endpoint,
 /// answered by `backend` in place of a ledger and a runtime.
 pub(crate) struct ServedEndpoint {
     _lease: ControllerLease,
     serving: tokio::task::JoinHandle<()>,
+    connections: Arc<AtomicUsize>,
 }
 
 impl ServedEndpoint {
@@ -24,15 +26,23 @@ impl ServedEndpoint {
     ) -> Self {
         let lease = ControllerLease::acquire(paths.lease()).unwrap();
         let listener = super::super::transport::Listener::bind(&paths.socket()).unwrap();
+        let connections = Arc::new(AtomicUsize::new(0));
+        let accepted = connections.clone();
         let serving = tokio::spawn(async move {
             while let Ok(stream) = listener.accept().await {
+                accepted.fetch_add(1, Ordering::SeqCst);
                 tokio::spawn(serve_endpoint(stream, backend.clone()));
             }
         });
         Self {
             _lease: lease,
             serving,
+            connections,
         }
+    }
+
+    pub(crate) fn connections(&self) -> usize {
+        self.connections.load(Ordering::SeqCst)
     }
 }
 
@@ -281,4 +291,33 @@ async fn control_connection_needs_an_accepting_endpoint_but_no_status_reply() {
     );
     silent.abort();
     let _ = silent.await;
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn busy_windows_pipe_control_connection_keeps_its_existing_deadline() {
+    let fixture = Fixture::new();
+    let lease = ControllerLease::acquire(fixture.paths.lease()).unwrap();
+    fixture.ready(std::process::id(), &lease);
+    let listener = super::super::transport::Listener::bind(&fixture.paths.socket()).unwrap();
+    // Occupy the sole instance before accept creates another one.
+    let _occupied = connect_transport(&fixture.paths).await.unwrap();
+    assert!(
+        tokio::time::timeout(
+            PROBE_TIMEOUT + Duration::from_secs(1),
+            connect_controller(&fixture.paths, &fixture.id),
+        )
+        .await
+        .unwrap()
+        .is_none()
+    );
+    let pending = connect_controller(&fixture.paths, &fixture.id);
+    tokio::pin!(pending);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), &mut pending)
+            .await
+            .is_err()
+    );
+    let _accepted = listener.accept().await.unwrap();
+    assert!(pending.await.is_some());
 }

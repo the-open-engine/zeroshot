@@ -42,23 +42,7 @@ pub(crate) async fn check_controller_with_timeout(
     let mut timed_out = false;
     if ready.is_some() {
         let response = tokio::time::timeout(timeout, async {
-            #[cfg(not(windows))]
-            let transport = connect_transport(paths).await.ok()?;
-            #[cfg(windows)]
-            let transport = loop {
-                match connect_transport(paths).await {
-                    Ok(transport) => break transport,
-                    Err(super::PortableControllerError::Io(error))
-                        if error.raw_os_error()
-                            == Some(windows_sys::Win32::Foundation::ERROR_PIPE_BUSY as i32) =>
-                    {
-                        // Another client can occupy the sole instance until accept creates
-                        // the next one. Keep that transient gap inside this probe's deadline.
-                        tokio::time::sleep(Duration::from_millis(20)).await;
-                    }
-                    Err(_) => return None,
-                }
-            };
+            let transport = connect_available(paths).await?;
             let mut status = ClusterClient::new(transport.as_ref())
                 .run_status(RunStatusParams::new(id.clone()))
                 .await
@@ -108,10 +92,32 @@ pub(crate) async fn connect_controller(
     id: &RunId,
 ) -> Option<Arc<PortableControllerTransport>> {
     read_ready(paths).ok().filter(|ready| ready.run_id == *id)?;
-    tokio::time::timeout(PROBE_TIMEOUT, connect_transport(paths))
+    tokio::time::timeout(PROBE_TIMEOUT, connect_available(paths))
         .await
         .ok()?
-        .ok()
+}
+
+async fn connect_available(
+    paths: &PortableControllerPaths,
+) -> Option<Arc<PortableControllerTransport>> {
+    #[cfg(not(windows))]
+    let transport = connect_transport(paths).await.ok()?;
+    #[cfg(windows)]
+    let transport = loop {
+        match connect_transport(paths).await {
+            Ok(transport) => break transport,
+            Err(super::PortableControllerError::Io(error))
+                if error.raw_os_error()
+                    == Some(windows_sys::Win32::Foundation::ERROR_PIPE_BUSY as i32) =>
+            {
+                // Another client can occupy the sole instance until accept creates
+                // the next one. The caller's existing deadline bounds this transient gap.
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            Err(_) => return None,
+        }
+    };
+    Some(transport)
 }
 
 fn confirmed_absence(

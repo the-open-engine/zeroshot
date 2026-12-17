@@ -7,15 +7,13 @@ const response = JSON.stringify({ response: null });
 if (process.argv.includes('--version')) {
   console.log(
     {
-      codex: 'codex-cli 0.155.0',
+      codex: 'codex-cli 0.178.0',
       claude: '2.1.310 (Claude Code)',
       pi: '1.4.0',
       copilot: '1.0.70',
       antigravity: '1.5.20',
     }[harness]
   );
-} else if (harness === 'codex' && process.argv.includes('app-server')) {
-  require('./harness.cjs');
 } else if (harness === 'copilot') {
   let pending = Buffer.alloc(0);
   let session;
@@ -74,6 +72,7 @@ if (process.argv.includes('--version')) {
     }
   });
 } else {
+  let native;
   let started = false;
   const run = () => {
     if (started) return;
@@ -172,43 +171,43 @@ if (process.argv.includes('--version')) {
       } else {
         const item = {
           id,
-          type: 'command_execution',
+          type: 'commandExecution',
           command: input(id).command,
           status: 'in_progress',
         };
-        emit({ type: 'item.started', item });
-        emit({ type: 'item.started', item });
-        emit({ type: 'item.updated', item: { ...item, aggregated_output: 'ignored-cumulative' } });
+        native('item/started', { item });
+        native('item/started', { item });
+        native('item/updated', { item: { ...item, aggregatedOutput: 'ignored-cumulative' } });
         const complete = {
-          type: 'item.completed',
+          method: 'item/completed',
           item: {
             ...item,
-            aggregated_output: output(id),
+            aggregatedOutput: output(id),
             status: failed ? 'failed' : 'completed',
-            exit_code: failed ? 1 : 0,
+            exitCode: failed ? 1 : 0,
           },
         };
-        emit(complete);
-        emit(complete);
+        native(complete.method, { item: complete.item });
+        native(complete.method, { item: complete.item });
         const collab = {
           id: `collab-${id}`,
-          type: 'collab_tool_call',
+          type: 'collabAgentToolCall',
           tool: failed ? 'wait' : 'spawn_agent',
-          sender_thread_id: 'fixture-parent',
-          receiver_thread_ids: ['fixture-child'],
+          senderThreadId: 'fixture-parent',
+          receiverThreadIds: ['fixture-child'],
           prompt: failed ? null : `inspect-critical.rs ${credential}`,
-          agents_states: {},
+          agentsStates: {},
           status: 'in_progress',
         };
-        emit({ type: 'item.started', item: collab });
-        emit({ type: 'item.started', item: collab });
-        emit({ type: 'item.updated', item: { ...collab, prompt: 'ignored-cumulative' } });
+        native('item/started', { item: collab });
+        native('item/started', { item: collab });
+        native('item/updated', { item: { ...collab, prompt: 'ignored-cumulative' } });
         const collabComplete = {
-          type: 'item.completed',
+          method: 'item/completed',
           item: {
             ...collab,
             status: failed ? 'failed' : 'completed',
-            agents_states: {
+            agentsStates: {
               'fixture-child': {
                 status: failed ? 'errored' : 'completed',
                 message: `collab-result-${id} ${credential}`,
@@ -216,8 +215,8 @@ if (process.argv.includes('--version')) {
             },
           },
         };
-        emit(collabComplete);
-        emit(collabComplete);
+        native(collabComplete.method, { item: collabComplete.item });
+        native(collabComplete.method, { item: collabComplete.item });
       }
     }
     if (harness === 'claude') {
@@ -249,22 +248,27 @@ if (process.argv.includes('--version')) {
     } else {
       const search = {
         id: 'native-web',
-        type: 'web_search',
+        type: 'webSearch',
         query: 'first-query ...',
         action: { type: 'search', queries: ['first-query', `second-query ${credential}`] },
       };
-      for (const type of ['item.started', 'item.started', 'item.completed', 'item.completed']) {
-        emit({ type, item: search });
+      for (const type of ['item/started', 'item/started', 'item/completed', 'item/completed']) {
+        native(type, { item: search });
       }
-      emit({ type: 'thread.started', thread_id: 'fixture-session' });
-      emit({ type: 'item.completed', item: { type: 'agent_message', text: response } });
-      emit({ type: 'turn.completed' });
+      native('item/completed', { item: { type: 'agentMessage', id: 'answer', text: response } });
+      native('turn/completed', { turn: { id: 'fixture-turn', status: 'completed' } });
     }
     process.stdout.write('', () => process.exit(0));
   };
-  process.stdin.resume();
-  // Claude and Antigravity keep streaming stdin open; Pi/Codex consume the prompt through EOF.
-  process.stdin.once(['claude', 'antigravity'].includes(harness) ? 'data' : 'end', run);
+  if (harness === 'codex')
+    require('./harness.cjs').serve(({ event }) => {
+      native = event;
+      run();
+    });
+  else {
+    process.stdin.resume();
+    process.stdin.once(['claude', 'antigravity'].includes(harness) ? 'data' : 'end', run);
+  }
 }
 function input(id) {
   return {

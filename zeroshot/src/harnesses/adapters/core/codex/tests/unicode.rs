@@ -9,14 +9,14 @@ async fn decoded_unicode_is_redacted_from_agent_messages() {
         "codex-unicode",
         r#"#!/bin/sh
 set -eu
-/usr/bin/cat >/dev/null
-/usr/bin/printf '%s\n' '{"type":"thread.started","thread_id":"unicode-thread"}'
-/usr/bin/printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"visible \u0074oken-\uD83D-end"}}'
-/usr/bin/printf '%s' '{"type":"item.completed","item":{"type":"agent_message","text":"visible \u0074oken-'
-/usr/bin/printf '\377'
-/usr/bin/printf '%s\n' '-end"}}'
-/usr/bin/printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"{\"response\":{\"answer\":42}}"}}'
-/usr/bin/printf '%s\n' '{"type":"turn.completed"}'
+cat >/dev/null
+printf '%s\n' '{"type":"thread.started","thread_id":"unicode-thread"}'
+printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"visible \u0074oken-\uD83D-end"}}'
+printf '%s' '{"type":"item.completed","item":{"type":"agent_message","text":"visible \u0074oken-'
+printf '\377'
+printf '%s\n' '-end"}}'
+printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"{\"response\":{\"answer\":42}}"}}'
+printf '%s\n' '{"type":"turn.completed"}'
 "#,
     );
     let admitted = admitted(

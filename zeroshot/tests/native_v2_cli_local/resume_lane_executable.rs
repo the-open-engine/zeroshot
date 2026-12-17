@@ -210,7 +210,7 @@ async fn local_run_and_checkpoint_resume_refuse_old_or_unreadable_cli_before_dis
                 "lane codex/openai",
                 "codex",
                 version,
-                "0.155.0 or newer",
+                "0.178.0 or newer",
                 "npm install -g @openai/codex@latest",
             ] {
                 assert!(stderr.contains(expected), "missing {expected}: {stderr}");
@@ -262,7 +262,7 @@ async fn assert_late_version_is_not_admitted(resuming: bool) {
         format!(
             "#!/bin/sh\nif [ \"$*\" != --version ]; then printf turn >> {turns}; exit 91; fi\n\
              /bin/sleep {delay} &\nprintf '%s %s\\n' \"$$\" \"$!\" > {pids}.pending\nmv {pids}.pending {pids}\nwait\n\
-             printf 'codex-cli 0.155.0\\n'\n",
+             printf 'codex-cli 0.178.0\\n'\n",
             delay = preparation_budget + 1,
             turns = shell_literal(turns.to_str().assert_value()),
             pids = shell_literal(pids.to_str().assert_value()),
@@ -389,7 +389,7 @@ async fn controller_shutdown_cancels_version_probes_before_run_or_checkpoint_res
         &fixture.root.path("bin/codex"),
         format!(
             "#!/bin/sh\nif [ \"$*\" != --version ]; then printf turn >> {turns}; exit 91; fi\n\
-             printf 'codex-cli 0.155.0\\n'\n/bin/sleep 60 &\n\
+             printf 'codex-cli 0.178.0\\n'\n/bin/sleep 60 &\n\
              printf '%s %s %s %s\\n' \"{controller}\" \"$PPID\" \"$$\" \"$!\" > {pids}\nwait\n",
             turns = shell_literal(turns.to_str().assert_value()),
             pids = shell_literal(pids.to_str().assert_value()),

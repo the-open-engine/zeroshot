@@ -2,13 +2,16 @@ use super::*;
 
 const SLOW_CONFIGURATION: &str = r#"#!/bin/sh
 set -eu
-if [ "${1-}" = app-server ]; then
+test "${CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED-unset}" = 1
+test "${codex_internal_app_server_remote_control_disabled-unset}" = unset
+test "${Codex_Internal_App_Server_Remote_Control_Disabled-unset}" = unset
+if [ "${CODEX_FIXTURE_INSPECTION-false}" = true ]; then
   sleep 11
   while IFS= read -r request; do
     case "$request" in
       *'"method":"initialize"'*) printf '%s\n' '{"id":1,"result":{}}' ;;
       *'"method":"config/read"'*)
-        printf '%s\n' '{"id":2,"result":{"config":{"sandbox_mode":null,"approval_policy":null,"model_provider":"internal","model_providers":{"internal":{"env_key":"INTERNAL_GATEWAY_KEY","env_http_headers":{"X-Account":"INTERNAL_ACCOUNT"}}}},"origins":{},"layers":[]}}' ;;
+        printf '%s\n' '{"id":2,"result":{"config":{"sandbox_mode":null,"approval_policy":null,"model_provider":"internal","model_providers":{"internal":{"env_key":"INTERNAL_GATEWAY_KEY","env_http_headers":{"X-Account":"INTERNAL_ACCOUNT","X-Lower":"codex_internal_app_server_remote_control_disabled","X-Mixed":"Codex_Internal_App_Server_Remote_Control_Disabled"}}}},"origins":{},"layers":[]}}' ;;
       *'"method":"configRequirements/read"'*) printf '%s\n' '{"id":3,"result":{"requirements":null}}' ;;
     esac
   done
@@ -39,6 +42,14 @@ async fn slow_configuration_preserves_bypass_and_native_provider_environment() {
             "custom-provider-secret".to_owned(),
         ),
         ("INTERNAL_ACCOUNT".to_owned(), "custom-account".to_owned()),
+        (
+            "codex_internal_app_server_remote_control_disabled".to_owned(),
+            "0".to_owned(),
+        ),
+        (
+            "Codex_Internal_App_Server_Remote_Control_Disabled".to_owned(),
+            "0".to_owned(),
+        ),
     ]));
     let workspace = configuration.workspace.clone();
     // Use real native inspection, without the transcript fixture's injected permission policy.
@@ -53,7 +64,7 @@ async fn slow_configuration_preserves_bypass_and_native_provider_environment() {
     .await
     .assert_value();
     let arguments = fs::read_to_string(workspace.join("turn-arguments")).assert_value();
-    assert!(arguments.contains("--dangerously-bypass-approvals-and-sandbox"));
+    assert!(arguments.contains("sandbox_mode=\"danger-full-access\""));
     assert_eq!(
         fs::read_to_string(workspace.join("turn-environment")).assert_value(),
         "custom-provider-secret\ncustom-account\n"
@@ -188,8 +199,8 @@ async fn local_codex_turns_preserve_litellm_configuration_and_credentials() {
     let config_path = codex_home.join("config.toml");
     fs::write(&config_path, config).assert_value();
     let script = SCRIPT.replace(
-        "schema_path=\n",
-        "/usr/bin/cat \"$CODEX_HOME/config.toml\" >> \"$CONFIG_CAPTURE\"\nschema_path=\n",
+        "schema_path=$CODEX_FIXTURE_SCHEMA\n",
+        "cat \"$CODEX_HOME/config.toml\" >> \"$CONFIG_CAPTURE\"\nschema_path=$CODEX_FIXTURE_SCHEMA\n",
     );
     let adapter = scripted_adapter_with(&directory, CodexProvider::OpenAi, "codex-script", &script);
     let mut configuration = adapter.config.clone();
@@ -233,7 +244,7 @@ async fn local_codex_turns_preserve_litellm_configuration_and_credentials() {
         config.repeat(2)
     );
     let capture = fs::read_to_string(capture_path).assert_value();
-    assert_eq!(capture.matches("arg=resume\n").count(), 1);
+    assert_eq!(capture.matches("rpc=thread/resume\n").count(), 1);
     assert_eq!(capture.matches("openai_key=fake-litellm-key\n").count(), 2);
     assert_eq!(capture.matches("codex_key=fake-litellm-key\n").count(), 2);
     for forbidden in [
