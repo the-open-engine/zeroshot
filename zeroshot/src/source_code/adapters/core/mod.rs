@@ -514,18 +514,7 @@ fn github_ssh_alias(
 }
 
 pub(crate) fn valid_github_repository(value: &str) -> bool {
-    let Some((owner, name)) = value.split_once('/') else {
-        return false;
-    };
-    !owner.is_empty()
-        && !name.is_empty()
-        && !matches!(owner, "." | "..")
-        && !matches!(name, "." | "..")
-        && !name.contains('/')
-        && value.len() <= 256
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'/'))
+    openengine_cluster_protocol::valid_github_repository(value)
 }
 
 /// Legacy GitHub sources and generic transports share one immutable locator selection.

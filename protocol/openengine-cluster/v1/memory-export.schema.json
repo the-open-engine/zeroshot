@@ -1,0 +1,155 @@
+{
+  "$defs": {
+    "MemoryExportLesson": {
+      "properties": {
+        "created_at": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "graph_hash": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "node_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "recommendation": {
+          "type": "string"
+        },
+        "repository": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "repository_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "revision": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "scope": {
+          "$ref": "#/$defs/MemoryExportScope"
+        },
+        "title": {
+          "type": "string"
+        },
+        "updated_at": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "revision",
+        "scope",
+        "repository_id",
+        "repository",
+        "graph_hash",
+        "node_id",
+        "title",
+        "recommendation",
+        "created_at",
+        "updated_at"
+      ],
+      "type": "object"
+    },
+    "MemoryExportRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "graph_hash": {
+          "type": "string"
+        },
+        "repository": {
+          "type": "string"
+        },
+        "repository_id": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/MemoryExportScope"
+        }
+      },
+      "type": "object"
+    },
+    "MemoryExportResponse": {
+      "properties": {
+        "format_version": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "lessons": {
+          "items": {
+            "$ref": "#/$defs/MemoryExportLesson"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "format_version",
+        "lessons"
+      ],
+      "type": "object"
+    },
+    "MemoryExportScope": {
+      "enum": [
+        "repository",
+        "graph"
+      ],
+      "type": "string"
+    },
+    "TargetMemoryExportDiscovery": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "discovery": {
+      "$ref": "#/$defs/TargetMemoryExportDiscovery"
+    },
+    "request": {
+      "$ref": "#/$defs/MemoryExportRequest"
+    },
+    "response": {
+      "$ref": "#/$defs/MemoryExportResponse"
+    }
+  },
+  "required": [
+    "request",
+    "response",
+    "discovery"
+  ],
+  "title": "MemoryExportSchema",
+  "type": "object"
+}

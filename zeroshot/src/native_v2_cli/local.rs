@@ -1327,7 +1327,14 @@ async fn wait_for_controller(
             if &ready.run_id == run_id {
                 // Windows readiness can be visible while no named-pipe instance is currently
                 // available. Keep the connection in the existing bounded readiness loop.
-                if connect_transport(paths).await.is_ok() {
+                if matches!(
+                    tokio::time::timeout(
+                        deadline.saturating_duration_since(Instant::now()),
+                        connect_transport(paths),
+                    )
+                    .await,
+                    Ok(Ok(_))
+                ) {
                     return Ok(ControllerWait::Ready);
                 }
             }

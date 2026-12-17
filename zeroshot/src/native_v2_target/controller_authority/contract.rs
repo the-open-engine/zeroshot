@@ -237,7 +237,7 @@ pub(super) fn build_controller_descriptor(
     })
 }
 
-fn validate_controller_discovery(
+pub(super) fn validate_controller_discovery(
     wire: &TargetDiscoveryDocument,
     authentication: TargetAuthentication,
 ) -> Result<(), TargetAuthorityError> {

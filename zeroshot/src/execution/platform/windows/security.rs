@@ -183,16 +183,20 @@ pub(crate) fn protect(handle: HANDLE) -> io::Result<()> {
     install(handle, false)
 }
 
-/// SQLite and external tools create children with the token's default owner, which can be Administrators
-/// for an elevated user. Accept that owner only with an already private inherited ACL,
-/// then pin the owner and protected ACL to the current user. Callers verify the parent.
-pub(crate) fn protect_inherited(handle: HANDLE) -> io::Result<()> {
+/// SQLite and external tools create children with the token's default owner, which can be
+/// Administrators for an elevated user. Callers must first verify the private parent.
+pub(crate) fn validate_inherited(handle: HANDLE) -> io::Result<()> {
     let (descriptor, owner) = descriptor(handle)?;
     let sid = current_sid()?;
     if owner != sid && owner != token_sid(TokenOwner)? {
         return Err(denied());
     }
-    validate_acl(&descriptor, &sid)?;
+    validate_acl(&descriptor, &sid)
+}
+
+/// Pin a validated inherited child's owner and protected ACL to the current user.
+pub(crate) fn protect_inherited(handle: HANDLE) -> io::Result<()> {
+    validate_inherited(handle)?;
     install(handle, true)
 }
 

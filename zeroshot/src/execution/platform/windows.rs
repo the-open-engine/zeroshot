@@ -135,6 +135,11 @@ pub(crate) fn validate_private_file(file: &File) -> io::Result<()> {
     security::validate(file.as_raw_handle())
 }
 
+/// Validate an inherited child of an already verified private directory without repair.
+pub(crate) fn validate_private_inherited_file(file: &File) -> io::Result<()> {
+    security::validate_inherited(file.as_raw_handle())
+}
+
 fn open(
     path: &Path,
     rights: u32,

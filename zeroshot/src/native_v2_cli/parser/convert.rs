@@ -64,7 +64,12 @@ impl CliCommand {
     fn into_command(self) -> Result<NativeV2CliCommand, NativeV2CliError> {
         match self {
             Self::Effect { command } => Ok(NativeV2CliCommand::Effect(command)),
-            Self::Memory { command } => Ok(NativeV2CliCommand::Memory(command)),
+            Self::Memory { mut command } => {
+                if let super::super::MemoryCommand::List { target, .. } = &mut command {
+                    *target = validated_target(target.take())?;
+                }
+                Ok(NativeV2CliCommand::Memory(command))
+            }
             Self::Schema { command } => Ok(NativeV2CliCommand::Schema(command)),
             Self::Interface(command) => command.into_command(),
             Self::Target { command } => command.into_command(),

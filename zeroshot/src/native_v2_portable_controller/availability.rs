@@ -100,23 +100,7 @@ pub(crate) async fn connect_controller(
 async fn connect_available(
     paths: &PortableControllerPaths,
 ) -> Option<Arc<PortableControllerTransport>> {
-    #[cfg(not(windows))]
     let transport = connect_transport(paths).await.ok()?;
-    #[cfg(windows)]
-    let transport = loop {
-        match connect_transport(paths).await {
-            Ok(transport) => break transport,
-            Err(super::PortableControllerError::Io(error))
-                if error.raw_os_error()
-                    == Some(windows_sys::Win32::Foundation::ERROR_PIPE_BUSY as i32) =>
-            {
-                // Another client can occupy the sole instance until accept creates
-                // the next one. The caller's existing deadline bounds this transient gap.
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-            Err(_) => return None,
-        }
-    };
     Some(transport)
 }
 

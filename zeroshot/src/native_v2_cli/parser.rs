@@ -55,7 +55,7 @@ enum CliCommand {
         #[command(subcommand)]
         command: FileCliCommand,
     },
-    /// Initialize local Active Memory through the canonical skill.
+    /// Export Active Memory lessons or initialize local memory.
     Memory {
         #[command(subcommand)]
         command: super::MemoryCommand,

@@ -18,6 +18,7 @@ mod store;
 pub use model::*;
 pub use retrieval::*;
 pub use store::*;
+pub use store::export::export_memory;
 
 #[cfg(test)]
 mod tests;

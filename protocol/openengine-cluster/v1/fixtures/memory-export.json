@@ -1,0 +1,104 @@
+{
+  "discovery": {
+    "kind": "openengine.memory-export/v1"
+  },
+  "invalid_request_json": [
+    "[]",
+    "null",
+    "{\"scope\":null}",
+    "{\"scope\":\"graph\",\"scope\":\"graph\"}",
+    "{\"tenant\":\"other\"}",
+    "{\"repository\":\"https://github.com/a/b\"}",
+    "{\"repository\":\"owner/repo\",\"repository_id\":\"repo:opaque\"}",
+    "{\"graph_hash\":\"BAD\"}"
+  ],
+  "invalid_response_json": [
+    "[1,[]]",
+    "{\"format_version\":2,\"lessons\":[]}",
+    "{\"format_version\":1,\"lessons\":[],\"format_version\":1}",
+    "{\"format_version\":1,\"lessons\":[{\"graph_hash\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"id\":\"lesson-7\",\"node_id\":\"review\",\"recommendation\":\"Run the schema check after editing protocol types.\",\"repository\":null,\"repository_id\":null,\"revision\":3,\"scope\":\"graph\",\"title\":\"Verify generated files\",\"updated_at\":1797465600000}]}",
+    "{\"format_version\":1,\"lessons\":[{\"created_at\":null,\"graph_hash\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"id\":\"lesson-7\",\"node_id\":\"review\",\"recommendation\":\"Run the schema check after editing protocol types.\",\"repository\":\"https://secret@github.com/owner/repo\",\"repository_id\":\"repo:opaque\",\"revision\":3,\"scope\":\"graph\",\"title\":\"Verify generated files\",\"updated_at\":1797465600000}]}",
+    "{\"format_version\":1,\"lessons\":[{\"created_at\":null,\"graph_hash\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"id\":\"lesson-7\",\"node_id\":\"review\",\"recommendation\":\"Run the schema check after editing protocol types.\",\"repository\":null,\"repository_id\":null,\"revision\":3,\"scope\":\"repository\",\"title\":\"Verify generated files\",\"updated_at\":1797465600000}]}"
+  ],
+  "lesson_limit": 10000,
+  "request": {},
+  "request_limit_bytes": 8192,
+  "response": {
+    "format_version": 1,
+    "lessons": [
+      {
+        "created_at": null,
+        "graph_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "id": "lesson-7",
+        "node_id": "review",
+        "recommendation": "Run the schema check after editing protocol types.",
+        "repository": null,
+        "repository_id": null,
+        "revision": 3,
+        "scope": "graph",
+        "title": "Verify generated files",
+        "updated_at": 1797465600000
+      }
+    ]
+  },
+  "response_limit_bytes": 67108864,
+  "valid_cases": [
+    {
+      "request": {
+        "graph_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "repository_id": "repo:opaque"
+      },
+      "response": {
+        "format_version": 1,
+        "lessons": [
+          {
+            "created_at": null,
+            "graph_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "id": "lesson-7",
+            "node_id": "review",
+            "recommendation": "Run the schema check after editing protocol types.",
+            "repository": null,
+            "repository_id": "repo:opaque",
+            "revision": 3,
+            "scope": "graph",
+            "title": "Verify generated files",
+            "updated_at": 1797465600000
+          }
+        ]
+      }
+    },
+    {
+      "request": {
+        "repository_id": "repo:opaque",
+        "scope": "repository"
+      },
+      "response": {
+        "format_version": 1,
+        "lessons": [
+          {
+            "created_at": null,
+            "graph_hash": null,
+            "id": "lesson-7",
+            "node_id": null,
+            "recommendation": "Run the schema check after editing protocol types.",
+            "repository": null,
+            "repository_id": "repo:opaque",
+            "revision": 3,
+            "scope": "repository",
+            "title": "Verify generated files",
+            "updated_at": 1797465600000
+          }
+        ]
+      }
+    }
+  ],
+  "valid_requests": [
+    {
+      "repository": "owner/repo"
+    },
+    {
+      "graph_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "repository_id": "repo:opaque"
+    }
+  ]
+}

@@ -438,6 +438,14 @@ impl TargetControlAuthority for TargetHttpControlAuthority {
         TargetHttpControlAuthority::connection_delete(self, target, request).await
     }
 
+    async fn memory_export(
+        &self,
+        target: &TargetRecord,
+        request: openengine_cluster_protocol::MemoryExportRequest,
+    ) -> Result<openengine_cluster_protocol::MemoryExportResponse, TargetAuthorityError> {
+        TargetHttpControlAuthority::memory_export(self, target, request).await
+    }
+
     async fn profile_list(
         &self,
         target: &TargetRecord,

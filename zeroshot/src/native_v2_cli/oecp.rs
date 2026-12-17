@@ -261,6 +261,16 @@ where
             .await
     }
 
+    async fn memory_export(
+        &self,
+        target: Option<&str>,
+        request: openengine_cluster_protocol::MemoryExportRequest,
+    ) -> Result<openengine_cluster_protocol::MemoryExportResponse, NativeV2CliError> {
+        self.connector
+            .memory_export(require_named_target(target)?, request)
+            .await
+    }
+
     async fn profile_list(
         &self,
         target: Option<&str>,

@@ -125,6 +125,20 @@ async fn execute_management<B: NativeV2CliBackend, W: Write>(
         return profiles::execute_profile(command, backend, output).await;
     }
     match command {
+        NativeV2CliCommand::Memory(command) => {
+            let request = command.export_request()?;
+            let super::MemoryCommand::List { target, .. } = command else {
+                return Err(NativeV2CliError::ProcessCommand);
+            };
+            let result = backend
+                .memory_export(target.as_deref(), request.clone())
+                .await?;
+            result
+                .validate(&request)
+                .map_err(|error| NativeV2CliError::Target(error.into()))?;
+            write_json(output, &result)?;
+            Ok(CliOutcome::Completed)
+        }
         NativeV2CliCommand::TargetList { json } => {
             let targets = backend.target_list().await?;
             if json {

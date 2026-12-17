@@ -226,6 +226,7 @@ fn run_operation_is_local(command: &NativeV2CliCommand) -> Option<bool> {
 
 fn management_operation_is_local(command: &NativeV2CliCommand) -> Option<bool> {
     let local = match command {
+        NativeV2CliCommand::Memory(command) => command.is_local(),
         NativeV2CliCommand::ConnectionList(route)
         | NativeV2CliCommand::ConnectionDelete { route, .. } => route.target.is_none(),
         NativeV2CliCommand::ConnectionSet(command) => command.route.target.is_none(),

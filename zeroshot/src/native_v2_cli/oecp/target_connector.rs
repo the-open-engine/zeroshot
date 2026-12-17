@@ -20,6 +20,16 @@ use crate::native_v2_cli::{
 /// Named-target authority. The CLI does not interpret login credentials or runtime configuration.
 #[async_trait]
 pub trait TargetConnector: Send + Sync {
+    async fn memory_export(
+        &self,
+        _target: &str,
+        _request: openengine_cluster_protocol::MemoryExportRequest,
+    ) -> Result<openengine_cluster_protocol::MemoryExportResponse, NativeV2CliError> {
+        Err(NativeV2CliError::Target(
+            "target does not advertise openengine.memory-export/v1".into(),
+        ))
+    }
+
     type Transport: SubscriptionTransport + Send + Sync + 'static;
 
     async fn release_staged_uploads(

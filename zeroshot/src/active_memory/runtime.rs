@@ -604,7 +604,7 @@ pub fn repository_key(admitted: &AdmittedRun, workspace: &Path) -> String {
     repository_key_for_source(admitted.source.as_ref(), workspace)
 }
 
-pub(super) fn repository_key_for_source(
+pub(crate) fn repository_key_for_source(
     source: Option<&openengine_cluster_protocol::ResolvedSource>,
     workspace: &Path,
 ) -> String {
@@ -628,6 +628,24 @@ pub(super) fn repository_key_for_remote(
     remote: &openengine_cluster_protocol::GitRemoteUrl,
 ) -> String {
     identity_key(&remote_identity(remote))
+}
+
+/// Both native GitHub identity namespaces for one verified name, without run-history access.
+pub fn github_repository_keys(name: &str) -> Result<[String; 2], ActiveMemoryError> {
+    if !openengine_cluster_protocol::valid_memory_repository_name(name) {
+        return Err(ActiveMemoryError::Invalid(
+            "repository must be a GitHub owner/name".into(),
+        ));
+    }
+    let remote =
+        openengine_cluster_protocol::GitRemoteUrl::new(format!("https://github.com/{name}.git"))
+            .map_err(|_| ActiveMemoryError::Invalid("invalid GitHub repository".into()))?;
+    let repository = openengine_cluster_protocol::SourceRepositoryId::new(name)
+        .map_err(|_| ActiveMemoryError::Invalid("invalid GitHub repository".into()))?;
+    Ok([
+        repository_key_for_remote(&remote),
+        repository_key_for_repository(&repository),
+    ])
 }
 
 fn identity_key(identity: &str) -> String {
