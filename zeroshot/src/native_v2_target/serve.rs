@@ -119,7 +119,8 @@ async fn prepare_server_with_output(
     let server = match bootstrap_key {
         Some(key) => NativeV2TargetServer::new_private(target, direct_identity(), endpoint, key)?,
         None => {
-            let server = NativeV2TargetServer::new_direct(target, direct_identity(), endpoint)?;
+            let server = NativeV2TargetServer::new_direct(target, direct_identity(), endpoint)?
+                .with_memory_export()?;
             #[cfg(feature = "ui")]
             let server = with_ui(server, config, public_origin, &controller)?;
             server

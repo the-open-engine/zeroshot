@@ -12,12 +12,14 @@ mod environment;
 mod repository;
 mod workspaces;
 
+pub use crate::active_memory::export_memory;
 pub use crate::active_memory::{
-    ActiveMemoryBackend, ActiveMemoryError, Lesson, LessonDraft, LessonMutation, LessonScope,
-    LessonVersion, MemorySnapshot, MemoryPublication, MemoryPublicationControl, ScopeQuery,
-    MAX_STORE_BYTES, MAX_LESSONS, MAX_RECORD_BYTES, MAX_TOMBSTONES,
+    ActiveMemoryBackend, ActiveMemoryError, ActiveMemoryStore, Lesson, LessonDraft, LessonEvidence,
+    LessonMutation, LessonScope, LessonVersion, MemorySnapshot, MemoryPublication,
+    MemoryPublicationControl, ScopeQuery, MAX_STORE_BYTES, MAX_LESSONS, MAX_RECORD_BYTES,
+    MAX_TOMBSTONES,
 };
-pub use crate::active_memory::runtime::{repository_key, authored_graph_hash};
+pub use crate::active_memory::runtime::{repository_key, authored_graph_hash, github_repository_keys};
 
 pub use workspaces::{
     ConversationFiles, HostedRequestContinuation, HostedWakeAnswers, HostedWorkspace,
@@ -408,6 +410,30 @@ impl TargetControllerFactory for ProductionTargetControllerFactory {
     ) -> Result<TargetRunReceipt, TargetAuthorityError> {
         self.submit_with_files(controller, (request, None, None))
             .await
+    }
+
+    fn supports_memory_export(&self) -> bool {
+        self.config.memory_storage.is_some() && self.config.memory_backend.is_none()
+    }
+
+    async fn export_memory(
+        &self,
+        request: openengine_cluster_protocol::MemoryExportRequest,
+    ) -> Result<
+        openengine_cluster_protocol::MemoryExportResponse,
+        crate::active_memory::ActiveMemoryError,
+    > {
+        if self.config.memory_backend.is_some() {
+            return Err(crate::active_memory::ActiveMemoryError::Unavailable);
+        }
+        let path = self
+            .config
+            .memory_storage
+            .clone()
+            .ok_or(crate::active_memory::ActiveMemoryError::Unavailable)?;
+        tokio::task::spawn_blocking(move || export_memory(&path, &request))
+            .await
+            .map_err(|_| crate::active_memory::ActiveMemoryError::Unavailable)?
     }
 
     fn supports_profile_submissions(&self) -> bool {

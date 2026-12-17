@@ -596,7 +596,7 @@ impl NativeV2CliCommand {
         self.is_connection_operation()
             || self.is_profile_operation()
             || self.is_target_operation()
-            || matches!(self, Self::Delegation(_))
+            || matches!(self, Self::Delegation(_) | Self::Memory(_))
     }
 
     fn product_info(&self) -> Option<&str> {
@@ -794,6 +794,16 @@ impl DetachSignal for NeverDetach {
 
 #[async_trait]
 pub trait NativeV2CliBackend: Send + Sync {
+    async fn memory_export(
+        &self,
+        _target: Option<&str>,
+        _request: openengine_cluster_protocol::MemoryExportRequest,
+    ) -> Result<openengine_cluster_protocol::MemoryExportResponse, NativeV2CliError> {
+        Err(NativeV2CliError::Target(
+            "target does not advertise openengine.memory-export/v1".into(),
+        ))
+    }
+
     type Watch: CliSubscription<CliRunWatchEventNotification>;
     type Logs: CliSubscription<RunLogEventNotification>;
     type Attach: CliSubscription<RunAttachEventNotification>;

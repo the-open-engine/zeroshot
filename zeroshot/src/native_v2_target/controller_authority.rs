@@ -10,6 +10,7 @@ pub(super) mod files;
 mod history;
 mod hosted_runs;
 mod machine;
+mod memory;
 mod profiles;
 mod review;
 

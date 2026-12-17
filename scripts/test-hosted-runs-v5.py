@@ -16,6 +16,10 @@ ZEROSHOT_PACKAGE_DIR = Path(__file__).resolve().parent.parent / "zeroshot"
 SUITES = ("all", "cluster-and-lib", "integration-portable", "integration-local")
 
 ZEROSHOT_LIB_SELECTIONS = (
+    "active_memory::tests::export_tests::",
+    "active_memory::store::export::tests::",
+    "native_v2_target_authority::tests::memory_export::",
+    "native_v2_cli::execution::submission::named_source::tests::memory_export_",
     "native_v2_codex::",
     "native_v2_supervisor::tests::provider_quotas::",
     "active_memory::postmortem::tests::initialization::one_public_history_keeps_distinct_completion_positions_from_both_owners",
@@ -52,6 +56,7 @@ ZEROSHOT_LIB_SELECTIONS = (
 )
 
 ZEROSHOT_BIN_SELECTIONS = (
+    "native_v2_target::tests::hosted_authority::memory_export::",
     "native_v2_target::controller_authority::hosted_runs::stream_tests::",
     "native_v2_target::tests::hosted_authority::runtime_lanes::recovery::hosted_inbox_details_are_bound_to_the_requested_run_and_question",
     "native_v2_target::tests::contracts::runtime_recovery_",

@@ -74,7 +74,9 @@ where
     if matches!(command, NativeV2CliCommand::Update) {
         return super::super::update::execute(output).await.map(Some);
     }
-    if let NativeV2CliCommand::Memory(command) = command {
+    if let NativeV2CliCommand::Memory(command) = command
+        && command.is_local()
+    {
         let result = super::super::memory::execute(command).await?;
         write_json(output, &result)?;
         return Ok(Some(CliOutcome::Completed));

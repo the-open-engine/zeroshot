@@ -35,6 +35,8 @@ use super::private_access::{PrivateTargetAccess, TargetBootstrapKey};
 
 #[path = "transport_files.rs"]
 mod files;
+#[path = "transport_memory.rs"]
+mod memory;
 pub use files::TargetFilesMount;
 
 #[path = "transport_history.rs"]
@@ -70,6 +72,7 @@ struct DirectTaskResolutionRequest {
 /// by its host. Explicit direct access uses one static target identity and no Authorization.
 pub struct NativeV2TargetServer {
     files: Option<TargetFilesMount>,
+    memory_export_enabled: bool,
     target: Arc<NativeV2TargetAuthority>,
     access: TargetServerAccess,
     oecp_endpoint: String,
@@ -153,6 +156,7 @@ impl NativeV2TargetServer {
         validate_oecp_endpoint(&endpoint)?;
         Ok(Self {
             files: None,
+            memory_export_enabled: false,
             target,
             access,
             oecp_endpoint: endpoint,
@@ -316,6 +320,9 @@ impl NativeV2TargetServer {
     }
 
     async fn handle_post_http(&self, request: HttpRequest) -> HttpResponse {
+        if request.path == openengine_cluster_protocol::MEMORY_EXPORT_PATH {
+            return self.handle_memory_export(request).await;
+        }
         #[cfg(feature = "ui")]
         if profiles::is_profile_path(&request.path) {
             return self.handle_profile(request).await;
@@ -543,6 +550,7 @@ impl NativeV2TargetServer {
             .with_decision_models()
             .with_issue_references()
             .with_steering();
+        document.extensions.memory_export = self.memory_export_discovery();
         if self.files.is_some() {
             document.extensions.files = Some(openengine_cluster_protocol::TargetFilesDiscovery {
                 kind: openengine_cluster_protocol::TARGET_FILES_KIND.to_owned(),

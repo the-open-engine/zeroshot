@@ -26,6 +26,8 @@ pub enum ActiveMemoryError {
         expected: Option<u64>,
         actual: Option<u64>,
     },
+    #[error("ambiguous repository; use --repository-id with one of: {0}")]
+    AmbiguousRepository(String),
     #[error("active memory capacity exceeded")]
     Capacity,
     #[error("active memory storage is not a private, host-owned regular file or directory")]
@@ -292,21 +294,14 @@ impl LessonEvidence {
 }
 
 pub(crate) fn validate_key(name: &str, value: &str, max: usize) -> Result<(), ActiveMemoryError> {
-    validate_text(name, value, max)?;
-    if value.bytes().any(|b| b.is_ascii_whitespace())
-        || !value
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"_.:/@+-".contains(&b))
-        || matches!(value, "." | "..")
-    {
+    if !openengine_cluster_protocol::valid_memory_key(value, max) {
         return invalid(name);
     }
     Ok(())
 }
 
 fn validate_repository(value: &str) -> Result<(), ActiveMemoryError> {
-    validate_key("repository key", value, 256)?;
-    if value == "*" || value.contains("://") || value.contains('@') {
+    if !openengine_cluster_protocol::valid_memory_repository_id(value) {
         return invalid("repository key must be a credential-free identity, not a locator");
     }
     Ok(())

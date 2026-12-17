@@ -3,6 +3,7 @@
 //! Source selection is immutable before this boundary. HTTP submission is the only creation seam;
 //! OECP observes and controls runs already admitted to the target's ledger namespace.
 
+pub(crate) mod browser;
 mod operator_diagnostics;
 mod private_access;
 mod transport;
@@ -93,6 +94,21 @@ impl TargetAuthorityError {
 /// environment, exact source checkout, and private capsule allocator for this target process.
 #[async_trait]
 pub trait TargetControllerFactory: Send + Sync {
+    fn supports_memory_export(&self) -> bool {
+        false
+    }
+
+    /// The standalone listener exports only the host's explicitly configured store.
+    async fn export_memory(
+        &self,
+        _request: openengine_cluster_protocol::MemoryExportRequest,
+    ) -> Result<
+        openengine_cluster_protocol::MemoryExportResponse,
+        crate::active_memory::ActiveMemoryError,
+    > {
+        Err(crate::active_memory::ActiveMemoryError::Unavailable)
+    }
+
     /// Read the diagnostics recorded by this host for one run. The private HTTP route
     /// authenticates the operator before calling this method.
     fn operator_diagnostics(

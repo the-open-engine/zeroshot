@@ -205,6 +205,7 @@ pub async fn generate_artifacts() -> Vec<Artifact> {
     artifacts.extend(crate::agent_attach_artifacts::generate_agent_attach_goldens().await);
     artifacts.extend(crate::native_v2_observation_artifacts::artifacts());
     artifacts.extend(crate::target_files_artifacts::artifacts());
+    artifacts.extend(crate::memory_export_artifacts::artifacts());
     artifacts.push(json_artifact(
         format!("{ROOT}/resource-request.schema.json"),
         serde_json::to_value(schemars::schema_for!(

@@ -113,7 +113,7 @@ async fn malformed_memory_records_report_safe_causes_without_exposing_stored_val
         let body = body.to_string();
         let database = rusqlite::Connection::open(&store).unwrap();
         database.execute(
-            "INSERT OR REPLACE INTO active_memory_records(id,revision,deleted,kind,graph_hash,body) VALUES('malformed',1,0,'graph',?1,?2)",
+            "INSERT OR REPLACE INTO active_memory_records(id,revision,deleted,kind,graph_hash,body,timestamp_revision) VALUES('malformed',1,0,'graph',?1,?2,1)",
             rusqlite::params![graph_hash, body],
         ).unwrap();
         drop(database);
