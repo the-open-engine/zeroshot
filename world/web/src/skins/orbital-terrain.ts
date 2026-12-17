@@ -1,8 +1,9 @@
 /** Continuous geological canyon terrain renderer for the Orbital theme. */
+import type { ViewportLayer } from '../native-ground';
 import type { ScreenCamera } from '../skin-types.js';
 import { visibleTileBounds } from '../iso-kit.js';
 import { clamp01, clampByte, fastHash, fbm3, fbm3Grad, lerp, qnoise, qnoiseGrad, smoothstep, type NoiseGrad } from '../terrain-noise.js';
-import { fillTileFromCoarse, paintPaddedTerrain, sampleCoarseField } from '../terrain-surface.js';
+import { fillTileFromCoarse, finishTerrainTile, paintPaddedTerrain, sampleCoarseField } from '../terrain-surface.js';
 
 import { SUN_X, SUN_Y } from '../lighting/geometry';
 
@@ -98,14 +99,27 @@ function sampleCanyonCell(x: number, y: number, paths: CanyonPaths) {
   }
 }
 
-function paintCanyonDetails(tctx: CanvasRenderingContext2D, cam: ScreenCamera) {
-  const dScale = cam.scale * cam.dpr;
-  if (typeof Path2D === 'undefined' || dScale < 0.42) return;
+// Paths use map coordinates. Only a change in the visible cells needs a new set.
+let lastDetails: { bounds: ReturnType<typeof visibleTileBounds>; paths: CanyonPaths } | undefined;
+
+function canyonDetails(cam: ScreenCamera) {
   const b = visibleTileBounds(cam);
+  if (lastDetails) {
+    const prev = lastDetails.bounds;
+    if (b.x0 === prev.x0 && b.x1 === prev.x1 && b.y0 === prev.y0 && b.y1 === prev.y1) return lastDetails.paths;
+  }
   const paths: CanyonPaths = { fissures: new Path2D(), ridges: new Path2D(), hollows: new Path2D() };
   for (let y = b.y0; y <= b.y1; y++) {
     for (let x = b.x0; x <= b.x1; x++) sampleCanyonCell(x, y, paths);
   }
+  lastDetails = { bounds: b, paths };
+  return paths;
+}
+
+function paintCanyonDetails(tctx: CanvasRenderingContext2D, cam: ScreenCamera) {
+  const dScale = cam.scale * cam.dpr;
+  if (typeof Path2D === 'undefined' || dScale < 0.42) return;
+  const paths = canyonDetails(cam);
   const fade = smoothstep(0.42, 0.95, dScale);
   const zoomDamp = 1 / Math.max(1, Math.sqrt(dScale * 0.55));
   tctx.save();
@@ -115,6 +129,16 @@ function paintCanyonDetails(tctx: CanvasRenderingContext2D, cam: ScreenCamera) {
   tctx.strokeStyle = `rgba(22,13,10,${(0.32 * fade).toFixed(3)})`; tctx.stroke(paths.fissures);
   tctx.strokeStyle = `rgba(164,122,86,${(0.20 * fade).toFixed(3)})`; tctx.stroke(paths.ridges);
   tctx.restore();
+}
+
+export function drawNativeCanyon(ctx: CanvasRenderingContext2D, cam: ScreenCamera, view: ViewportLayer, interactive: boolean) {
+  // The canyon is anchored to world coordinates and independent of the replay's coastline.
+  const settled = view(ctx, cam, 'canyon', draw => draw({ kind: 'canyon' }), interactive);
+  if (!interactive) {
+    finishTerrainTile(ctx, cam, Math.round(cam.w * cam.dpr), Math.round(cam.h * cam.dpr), 0.12);
+    paintCanyonDetails(ctx, cam);
+  }
+  return settled;
 }
 
 /** Paint one native-resolution canyon tile using coarse-to-fine macro topography. */

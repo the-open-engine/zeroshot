@@ -247,5 +247,6 @@ const WORK_HOOKS = {
 
 export default Object.freeze({
   ...theme,
+  nativeTerrain: 'canyon' as const,
   hooks: Object.freeze({...feedbackHooks('orbital'), ...SC_GROUND_HOOKS, ...EXTRA_HOOKS, ...STRUCTURE_HOOKS, ...WORK_HOOKS, ...STARCRAFT_PIPELINE_HOOKS}),
 });

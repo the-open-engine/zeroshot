@@ -113,6 +113,7 @@ export interface TerrainCache {
   tiles: Map<string, HTMLCanvasElement>;
   createCanvas: () => HTMLCanvasElement;
   settledLevel?: number;
+  preview?: { canvas: HTMLCanvasElement; pose: string };
 }
 
 export interface TerrainPass {

@@ -19,16 +19,20 @@ float noiseAt(vec2 p) {
 }
 vec2 octave(vec2 p) { return mat2(.8,.6,-.6,.8)*p*2.03+vec2(17.3,-9.7); }
 float fbm(vec2 p) { return (2.*noiseAt(p)+noiseAt(octave(p)))/3.; }
-`;
-
-export const terrainMaterial = `
-vec3 meadow(vec2 w) {
-  vec2 p = w*.052+vec2(4.3,-7.1);
+vec3 fbm3Grad(vec2 p) {
   mat2 rot = mat2(.28,.96,-.96,.28);
   vec3 a = noiseGrad(p), b = noiseGrad(octave(p)), c = noiseGrad(rot*p*4.12+vec2(-23.1,31.4));
   float h = (4.*a.x+2.*b.x+c.x)/7.;
   vec2 grad = (4.*a.yz + 4.06*mat2(.8,-.6,.6,.8)*b.yz + 4.12*transpose(rot)*c.yz)/7.;
-  float lit = clamp(-dot(grad,vec2(${SUN_X},${SUN_Y}))*2.35,-1.,1.);
+  return vec3(h,grad);
+}
+`;
+
+export const terrainMaterial = `
+vec3 meadow(vec2 w) {
+  vec3 topo = fbm3Grad(w*.052+vec2(4.3,-7.1));
+  float h = topo.x;
+  float lit = clamp(-dot(topo.yz,vec2(${SUN_X},${SUN_Y}))*2.35,-1.,1.);
   float bio = noiseAt(w*.088+vec2(-11.4+(h-.5)*.65,6.2));
   float u = clamp(bio*.66+h*.42-.06,0.,1.)*2.;
   vec3 grass = mix(vec3(78,122,61),vec3(105,148,73),min(u,1.)) + max(u-1.,0.)*vec3(31,21,10);

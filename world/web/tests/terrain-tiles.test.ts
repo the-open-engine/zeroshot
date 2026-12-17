@@ -13,6 +13,7 @@ import { AOE_BASE_HOOKS, renderScene } from '../src/render-frame';
 import { buildSkinIsoKit } from '../src/skin-geometry';
 import { resolveSkin } from '../src/skin-contract';
 import worldSkin from '../src/skins/world';
+import orbital from '../src/skins/orbital';
 import { makeStubCtx, testGeometry, world } from './skin-fixture';
 
 function stubCanvas() {
@@ -136,6 +137,33 @@ test('camera input during playback reuses painted terrain, then restores detail 
   env.nowMs += 200;
   assert.equal(frame(), true);
   assert.ok(paints > 0);
+});
+
+test('Orbital without WebGL covers a fast zoom-out and restores detail without blocking the next gesture', () => {
+  const ctx = makeStubCtx(), env = testGeometry(ctx)._env, cache = createTerrainCache(stubCanvas);
+  Object.assign(env.cam, { x: 0, y: 0, w: 1024, h: 512, scale: 1, dpr: 1 });
+  let covered = false;
+  ctx.drawImage = (_image: HTMLCanvasElement, ...[x, y, w, h]: number[]) => {
+    if (x === 0 && y === 0 && w >= env.cam.w && h >= env.cam.h) covered = true;
+  };
+  const skin = resolveSkin(orbital, worldSkin.tokens, AOE_BASE_HOOKS);
+  const frame = () => renderScene(env, { terrainCache: cache, t: 0, skin, buildIsoKit: buildSkinIsoKit });
+  assert.equal(frame(), true);
+  env.state.lastMapInputMs = env.nowMs = 1000;
+  env.cam.scale = 0.125;
+  assert.equal(frame(), false);
+  assert.ok(covered, 'newly exposed ground has a backdrop even outside the old map tiles');
+  env.nowMs += 200;
+  assert.equal(frame(), false, 'the first frame after zoom must not rasterize the whole viewport');
+  for (let i = 0; i < 8 && !frame(); i++) env.nowMs += 16;
+  assert.equal(frame(), true, 'the full-density pass eventually finishes');
+  assert.equal(cache.settledLevel, tileLevel(env.cam.scale));
+
+  env.state.lastMapInputMs = env.nowMs;
+  env.cam.scale = 2;
+  assert.equal(frame(), false);
+  env.capture = true;
+  assert.equal(frame(), true, 'a capture taken mid-zoom needs full detail immediately');
 });
 
 test('coast geometry survives a camera zoom while the shader samples it at the new display density', () => {

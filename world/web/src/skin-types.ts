@@ -168,7 +168,7 @@ export interface SkinHooks<G = SkinGeometry> extends GroundHooks<G>, SettlementH
 }
 
 /** Terrain that also has a GPU shader. The skin's `drawTerrain` hook paints the same picture without one. */
-export type NativeTerrain = 'contours';
+export type NativeTerrain = 'contours' | 'canyon';
 
 export interface SkinDefinition {
   id?: string;
