@@ -1,6 +1,8 @@
 """Render metadata with the documentation dependencies installed by docs CI."""
 
 import json
+import sys
+import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 from html.parser import HTMLParser
@@ -8,6 +10,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from jinja2 import ChoiceLoader, DictLoader, Environment, FileSystemLoader
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import check_built_seo
 
 
 class HeadParser(HTMLParser):
@@ -172,6 +177,63 @@ class MetadataTests(unittest.TestCase):
             urls[0].findtext("s:lastmod", namespaces=namespace), "2026-10-04"
         )
         self.assertIsNone(urls[1].find("s:lastmod", namespace))
+
+    def test_built_seo_gate_catches_duplicates_leaks_and_missing_sitemap_entries(self):
+        def make_html(title, desc, canonical, h1="Heading"):
+            return (
+                f'<!doctype html><html><head><title>{title}</title>'
+                f'<meta name="description" content="{desc}">'
+                f'<link rel="canonical" href="{canonical}"></head>'
+                f'<body><h1>{h1}</h1></body></html>'
+            )
+
+        def write_site(root, pages, sitemap_urls):
+            for rel, content in pages.items():
+                path = root / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content, encoding="utf-8")
+            locs = "".join(f"<url><loc>{u}</loc></url>" for u in sitemap_urls)
+            (root / "sitemap.xml").write_text(
+                f'<?xml version="1.0" encoding="UTF-8"?>'
+                f'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{locs}</urlset>',
+                encoding="utf-8",
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            u1 = "https://zeroshot.sh/docs/"
+            u2 = "https://zeroshot.sh/docs/guide/"
+            write_site(
+                root,
+                {
+                    "index.html": make_html("zeroshot documentation", "Valid overview description for zeroshot docs.", u1),
+                    "guide/index.html": make_html("Build a graph | zeroshot docs", "Distinct description for the guide page.", u2),
+                },
+                [u1, u2],
+            )
+            self.assertEqual(check_built_seo.check_site(root), 2)
+
+            (root / "guide/index.html").write_text(
+                make_html("zeroshot documentation", "Distinct description for the guide page.", u2),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(AssertionError, "duplicate title"):
+                check_built_seo.check_site(root)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            u1 = "https://zeroshot.sh/docs/"
+            u_leak = "https://zeroshot.sh/docs/CLAUDE/"
+            write_site(
+                root,
+                {
+                    "index.html": make_html("zeroshot documentation", "Valid overview description for zeroshot docs.", u1),
+                    "CLAUDE/index.html": make_html("CLAUDE | zeroshot docs", "Leaked internal guidance file description.", u_leak),
+                },
+                [u1, u_leak],
+            )
+            with self.assertRaisesRegex(AssertionError, "leaked internal route"):
+                check_built_seo.check_site(root)
 
 
 if __name__ == "__main__":

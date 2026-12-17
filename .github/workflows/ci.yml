@@ -346,6 +346,7 @@ jobs:
         run: |
           python tests/docs/render_metadata.py
           python -m mkdocs build --strict
+          python tests/docs/check_built_seo.py site
           test -f site/guides/index.html
           test -f site/manifest.json
           grep -q 'id="zeroshot.Client"' site/reference/python/client/index.html
