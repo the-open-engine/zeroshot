@@ -58,7 +58,7 @@ export default defineConfig({
         // Keep the public skin entry points, let the hosted viewer fetch its shared code in one request,
         // and keep standalone-only modules out of the shared viewer chunk so embed.html never downloads them.
         manualChunks(id, { getModuleInfo }) {
-          if (/\/web\/src\/skins\/orbital(?:-ground|-structures|-terrain)?\.ts$/.test(id)) return 'orbital-art';
+          if (/\/web\/src\/skins\/orbital(?:-ground|-structures)?\.ts$/.test(id)) return 'orbital-art';
           if (id.endsWith('/web/src/skins/blueprint.ts')) return 'blueprint-art';
           // The video encoder loads only when a timelapse is exported.
           if (id.endsWith('/web/src/video-export.ts')) return 'video-export';

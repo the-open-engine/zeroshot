@@ -7,11 +7,16 @@ export type TerrainPainter = (ctx: CanvasRenderingContext2D, cam: ScreenCamera, 
 export const TILE_PX = 256;
 /** Cap synchronous CPU tile rasters per frame during active zoom/pan so custom skins stay responsive at high DPR. */
 export const INTERACTIVE_TILE_BUDGET = 3;
+// A 256px canyon tile takes about 4 ms to rasterize on a laptop. Leave room for actors and input.
+const REFINE_TILE_BUDGET = 2;
+const PREVIEW_LONG_EDGE = 192;
 
 interface TileOptions {
   bounds?: ViewRect;
   material?: string | ((tile: ScreenCamera) => string);
   interactive?: boolean;
+  /** For opaque, static terrain. Keep a low-density backdrop while refining after a gesture. */
+  progressive?: boolean;
 }
 
 export function createTerrainCache(createCanvas: () => HTMLCanvasElement): TerrainCache {
@@ -20,6 +25,7 @@ export function createTerrainCache(createCanvas: () => HTMLCanvasElement): Terra
 
 export function clearTerrainTiles(cache: TerrainCache) {
   cache.tiles.clear();
+  cache.preview = undefined;
   cache.settledLevel = undefined;
 }
 
@@ -42,6 +48,20 @@ function chooseTileLevel(scale: number, targetLevel: number, cache: TerrainCache
   const ratio = scale / cache.settledLevel;
   if (ratio >= 0.45 && ratio <= 4.5) return cache.settledLevel;
   return targetLevel;
+}
+
+// Cover newly exposed ground in one small raster, then reuse it across the full-density passes.
+function drawPreview(ctx: CanvasRenderingContext2D, cam: ScreenCamera, cache: TerrainCache, paint: TerrainPainter) {
+  const pose = [cam.x, cam.y, cam.scale, cam.w, cam.h].join(',');
+  const canvas = cache.preview?.canvas ?? cache.createCanvas();
+  const dpr = PREVIEW_LONG_EDGE / Math.max(cam.w, cam.h);
+  if (cache.preview?.pose !== pose) {
+    canvas.width = Math.max(1, Math.ceil(cam.w * dpr));
+    canvas.height = Math.max(1, Math.ceil(cam.h * dpr));
+    paint(canvas.getContext('2d')!, { ...cam, dpr }, canvas.width, canvas.height);
+    cache.preview = { canvas, pose };
+  }
+  ctx.drawImage(canvas, 0, 0, canvas.width * cam.dpr / dpr, canvas.height * cam.dpr / dpr);
 }
 
 function drawCachedUnderlay(
@@ -119,14 +139,17 @@ export function drawTerrainTiles(
     return true;
   }
   const limit = Math.max(48, 2 * (Math.ceil(cam.w * cam.dpr / stride) + 1) * (Math.ceil(cam.h * cam.dpr / stride) + 1));
+  const refining = options.progressive && (interactive || cache.preview !== undefined);
   const budget = { remaining: interactive ? INTERACTIVE_TILE_BUDGET : Infinity };
+  if (refining) budget.remaining = interactive ? 0 : REFINE_TILE_BUDGET;
   const edgeX = (i: number) => Math.round(cam.x * cam.dpr + i * stride);
   const edgeY = (j: number) => Math.round(cam.y * cam.dpr + j * stride);
   let missed = false;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  if (interactive) {
-    // Wipe previous frame pixels (including moved actors) so budget-deferred tiles never leave trails.
-    ctx.clearRect(0, 0, Math.ceil(cam.w * cam.dpr), Math.ceil(cam.h * cam.dpr));
+  if (interactive || refining) {
+    // Wipe previous actors even where full-density tiles have yet to arrive.
+    if (refining) drawPreview(ctx, cam, cache, paint);
+    else ctx.clearRect(0, 0, Math.ceil(cam.w * cam.dpr), Math.ceil(cam.h * cam.dpr));
     if (cache.settledLevel && cache.settledLevel !== level) {
       drawCachedUnderlay(ctx, cam, cache, { level: cache.settledLevel, bounds: options.bounds, material: options.material });
     }
@@ -145,6 +168,7 @@ export function drawTerrainTiles(
   while (cache.tiles.size > limit) cache.tiles.delete(cache.tiles.keys().next().value!);
   ctx.setTransform(scale, 0, 0, scale, cam.dpr * cam.x, cam.dpr * cam.y);
   const settled = level === targetLevel && !missed;
+  if (settled) cache.preview = undefined;
   if (settled && !interactive) cache.settledLevel = targetLevel;
   return settled;
 }

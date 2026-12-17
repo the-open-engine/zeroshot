@@ -3,6 +3,7 @@
  * ground and draw with it. A ground never declines to draw, so no caller keeps a second way to paint.
  */
 import { drawNativeContours, drawNativeTerrain, paintAoeTerrain, terrainMaterialKey } from '../aoe-terrain';
+import { drawNativeCanyon } from '../skins/orbital-terrain';
 import { drawAoeClearing, drawNativeTowns } from '../ground-patch';
 import { createRenderer, nativeViewport, releaseRenderer, rendererName, type GlRenderer } from '../native-ground';
 import type { SettlementClearing } from '../settlement-clearing';
@@ -35,8 +36,13 @@ export interface SkinTerrain {
   paintTile: TerrainPainter;
 }
 
-const drawSkinTiles: Ground['drawSkinTerrain'] = (env, cache, { coast, paintTile, interactive }) =>
-  drawTerrainTiles(env.ctx, env.cam, cache, paintTile, { material: tile => terrainMaterialKey(tile, coast, false), interactive });
+const drawSkinTiles: Ground['drawSkinTerrain'] = (env, cache, { coast, native, paintTile, interactive }) => {
+  if (native === 'canyon') {
+    const progressive = !env.capture && !env.cam.poseOwnedByExport && !env.state.tlRecording;
+    return drawTerrainTiles(env.ctx, env.cam, cache, paintTile, { material: native, interactive, progressive });
+  }
+  return drawTerrainTiles(env.ctx, env.cam, cache, paintTile, { material: tile => terrainMaterialKey(tile, coast, false), interactive });
+};
 
 const isLost = (...surfaces: (GlRenderer | null)[]) => surfaces.some(r => r?.gl.isContextLost());
 
@@ -64,9 +70,11 @@ function viewportGround(choice: GroundChoice, shared: GlRenderer, terrain: GlRen
     choice,
     tileShader: { kind: 'webgl', renderer: shared },
     drawTerrain: (env, _cache, coast, interactive) => drawNativeTerrain(env.ctx, env.cam, coast, terrainView, interactive),
-    drawSkinTerrain: (env, cache, skin) => skin.native === 'contours'
-      ? drawNativeContours(env.ctx, env.cam, skin.coast, terrainView, skin.interactive)
-      : drawSkinTiles(env, cache, skin),
+    drawSkinTerrain: (env, cache, skin) => {
+      if (skin.native === 'canyon') return drawNativeCanyon(env.ctx, env.cam, terrainView, skin.interactive);
+      if (skin.native === 'contours') return drawNativeContours(env.ctx, env.cam, skin.coast, terrainView, skin.interactive);
+      return drawSkinTiles(env, cache, skin);
+    },
     drawTowns: (env, world, clearings, interactive) => drawNativeTowns(env.ctx, env.cam, world, clearings, townView, interactive),
     lost: () => isLost(shared, terrain, towns),
     release: () => [shared, terrain, towns].forEach(releaseRenderer),

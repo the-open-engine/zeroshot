@@ -1,8 +1,9 @@
 /** Continuous geological canyon terrain renderer for the Orbital theme. */
+import type { ViewportLayer } from '../native-ground';
 import type { ScreenCamera } from '../skin-types.js';
 import { visibleTileBounds } from '../iso-kit.js';
 import { clamp01, clampByte, fastHash, fbm3, fbm3Grad, lerp, qnoise, qnoiseGrad, smoothstep, type NoiseGrad } from '../terrain-noise.js';
-import { fillTileFromCoarse, paintPaddedTerrain, sampleCoarseField } from '../terrain-surface.js';
+import { fillTileFromCoarse, finishTerrainTile, paintPaddedTerrain, sampleCoarseField } from '../terrain-surface.js';
 
 import { SUN_X, SUN_Y } from '../lighting/geometry';
 
@@ -115,6 +116,16 @@ function paintCanyonDetails(tctx: CanvasRenderingContext2D, cam: ScreenCamera) {
   tctx.strokeStyle = `rgba(22,13,10,${(0.32 * fade).toFixed(3)})`; tctx.stroke(paths.fissures);
   tctx.strokeStyle = `rgba(164,122,86,${(0.20 * fade).toFixed(3)})`; tctx.stroke(paths.ridges);
   tctx.restore();
+}
+
+export function drawNativeCanyon(ctx: CanvasRenderingContext2D, cam: ScreenCamera, view: ViewportLayer, interactive: boolean) {
+  // The canyon is anchored to world coordinates and independent of the replay's coastline.
+  const settled = view(ctx, cam, 'canyon', draw => draw({ kind: 'canyon' }), interactive);
+  if (!interactive) {
+    finishTerrainTile(ctx, cam, Math.round(cam.w * cam.dpr), Math.round(cam.h * cam.dpr), 0.12);
+    paintCanyonDetails(ctx, cam);
+  }
+  return settled;
 }
 
 /** Paint one native-resolution canyon tile using coarse-to-fine macro topography. */
