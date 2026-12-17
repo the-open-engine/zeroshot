@@ -484,10 +484,8 @@ fn explicit_worktree_owns_history_and_drill_down_even_when_feed_names_primary() 
         &["remote", "add", "origin", "git@forge.example:org/api.git"],
     );
     let linked = root.join("linked");
-    git(
-        &primary,
-        &["worktree", "add", "-b", "feature", linked.to_str().unwrap()],
-    );
+    // Git for Windows cannot create a worktree through a canonical verbatim path.
+    git(&primary, &["worktree", "add", "-b", "feature", "../linked"]);
     std::fs::create_dir(linked.join("feature-only")).unwrap();
     std::fs::write(linked.join("feature-only/app.rs"), "fn feature() {}\n").unwrap();
     git(&linked, &["add", "."]);
