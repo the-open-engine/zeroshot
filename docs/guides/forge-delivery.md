@@ -212,10 +212,14 @@ current PR head allow it. Approval inside the graph cannot satisfy a required Gi
 zeroshot accepts completed checks marked `success`, `skipped` or `neutral`. To require a scan,
 run `security` on every PR and have it fail if the scan fails or produces no result.
 
-**Trace a PR to a run.** Use [`zeroshot list` and `zeroshot status RUN_ID`](observe-and-control.md#inventory-and-current-status)
-on the target that ran the graph. Match the repository, PR number and head SHA to
-`repository`, `pullRequestId` and `headRevision` in `metadata.deliveryReceipt`. A confirmed
-`--ship` merge also records `mergeRevision`.
+**Trace a PR to a run.** Use [`zeroshot list`](observe-and-control.md#inventory-and-current-status)
+on the target that ran the graph. While delivery waits for CI or approval, follow progress with
+[`zeroshot logs RUN_ID`](observe-and-control.md#resume-event-and-log-streams). The receipt isn't
+available yet.
+
+Once the run finishes, check `zeroshot status RUN_ID` for `metadata.deliveryReceipt`. Match the
+repository, PR number and head SHA to `repository`, `pullRequestId` and `headRevision`. A
+confirmed `--ship` merge also records `mergeRevision`.
 
 ## Scope and limits
 
