@@ -25,6 +25,8 @@ ZEROSHOT_LIB_SELECTIONS = (
     "native_v2_cli::execution::incomplete_stream_tests::",
     "native_v2_cli::execution::failure_tests::",
     "native_v2_cli::execution::resume_due::tests::",
+    "native_v2_cli::local::inspection::tests::request_tests::force_uses_the_first_connection_without_a_status_read_or_reconnect",
+    "native_v2_portable_controller::availability::tests::",
     "native_v2_cli::local::local_contract_tests::stream_tests::",
     "native_v2_cli::local::backend::discard_tests::",
     "native_v2_cli::local::backend::tests::logical_vector_pages_seek_the_owning_range_and_reject_discarded_ids",

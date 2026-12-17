@@ -233,7 +233,8 @@ impl LocalCliBackend {
     }
 
     // Force-stop alone may recover a controller here after confirmed loss. Steer and suspend
-    // need a live controller and leave a lost run's recorded state unchanged.
+    // need a live controller and leave a lost run's recorded state unchanged. Return an
+    // uninitialized connection so private force-stop can send its first-frame request.
     async fn connect_run(
         &self,
         run_id: &RunId,
@@ -255,7 +256,7 @@ impl LocalCliBackend {
             return Ok(transport);
         }
         match check_controller(&paths, run_id).await {
-            ControllerAvailability::Responding(transport, _) => return Ok(transport),
+            ControllerAvailability::Responding(transport, _) => drop(transport),
             ControllerAvailability::Unavailable {
                 observation: observed,
                 ..
@@ -265,6 +266,17 @@ impl LocalCliBackend {
                         "controller is lost; recorded state is unchanged. Use `zeroshot resume RUN_ID` or `zeroshot force-stop RUN_ID` with the original run ID",
                     ));
                 }
+                let server = Arc::new(
+                    PortableRunController::confirm_loss(paths.clone(), run_id.clone())
+                        .await
+                        .map_err(local_error)?,
+                )
+                .bind()
+                .await
+                .map_err(local_error)?;
+                tokio::spawn(async move {
+                    let _ = server.serve().await;
+                });
             }
             _ => {
                 return Err(local_message(
@@ -272,18 +284,9 @@ impl LocalCliBackend {
                 ));
             }
         }
-        let server = Arc::new(
-            PortableRunController::confirm_loss(paths.clone(), run_id.clone())
-                .await
-                .map_err(local_error)?,
-        )
-        .bind()
-        .await
-        .map_err(local_error)?;
-        tokio::spawn(async move {
-            let _ = server.serve().await;
-        });
-        connect_transport(&paths).await.map_err(local_error)
+        connect_controller(&paths, run_id).await.ok_or_else(|| {
+            local_message("controller became unavailable before the control request")
+        })
     }
 
     fn existing_run_paths(
@@ -1165,8 +1168,7 @@ impl LocalCliBackend {
                 _ => {}
             }
         }
-        drop(self.connect_run(&params.run_id, true).await?);
-        let transport = connect_transport(&paths).await.map_err(local_error)?;
+        let transport = self.connect_run(&params.run_id, true).await?;
         let pid = read_ready(&paths)
             .ok()
             .filter(|ready| ready.run_id == params.run_id)
