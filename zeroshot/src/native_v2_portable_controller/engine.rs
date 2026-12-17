@@ -33,6 +33,7 @@ pub struct PortableRunEngine {
 
 pub struct PortableRunEngineBootstrap {
     pub wait_policy: crate::native_v2_wait::WaitPolicy,
+    pub(crate) request_grace: std::time::Duration,
     pub run_id: RunId,
     pub ledger: Arc<dyn RunLedger>,
     pub environment: RunEnvironment,
@@ -50,6 +51,7 @@ impl PortableRunEngine {
     pub fn start(bootstrap: PortableRunEngineBootstrap) -> Arc<Self> {
         let PortableRunEngineBootstrap {
             wait_policy,
+            request_grace,
             run_id,
             ledger,
             environment,
@@ -70,6 +72,7 @@ impl PortableRunEngine {
                 Arc::new(environment),
             )
             .with_wait_threshold(wait_policy.in_place_threshold)
+            .with_request_grace(request_grace)
             .with_wall_clock(wait_policy.wall_clock)
             .with_postmortem(postmortem)
             .with_file_publisher(runtime.file_publisher)
@@ -175,7 +178,9 @@ impl PortableRunEngine {
         }
     }
 
-    pub(crate) async fn branch_answer_turn(&self) -> tokio::sync::OwnedMutexGuard<()> {
+    pub(crate) async fn branch_answer_turn(
+        &self,
+    ) -> tokio::sync::OwnedMutexGuard<crate::native_v2_supervisor::AdmittedAnswers> {
         self.supervisor.branch_answer_turn().await
     }
 

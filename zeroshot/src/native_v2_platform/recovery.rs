@@ -19,6 +19,7 @@ struct LiveAnswer<'a> {
     public_answer: Option<&'a openengine_cluster_protocol::RequestAnswer>,
     answer_vector_id: Option<openengine_cluster_protocol::VectorId>,
     admission: Option<&'a dyn HostedLiveAnswerAdmission>,
+    admitted: &'a mut crate::native_v2_supervisor::AdmittedAnswers,
 }
 
 impl NativeV2PlatformController {
@@ -571,7 +572,7 @@ impl NativeV2PlatformController {
                 result => result,
             };
         };
-        let turn = engine.branch_answer_turn().await;
+        let mut turn = engine.branch_answer_turn().await;
         if let Some(receipt) = self
             .replay_committed_answer(params, admission.is_some())
             .await?
@@ -613,6 +614,7 @@ impl NativeV2PlatformController {
                         &engine,
                         &source,
                         LiveAnswer {
+                            admitted: &mut turn,
                             selection: &selection,
                             actor: answer_actor.as_ref(),
                             public_answer: public_answer.as_ref(),
@@ -696,6 +698,7 @@ impl NativeV2PlatformController {
             public_answer,
             answer_vector_id,
             admission,
+            admitted,
         } = answer;
         let run_id = &source.snapshot.run_id;
         let hold = crate::native_v2_request::selected(&source.snapshot, selection.request_id())
@@ -722,6 +725,21 @@ impl NativeV2PlatformController {
         .with_answer_vector_id(answer_vector_id);
         crate::native_v2_request::validate_resolution(&source.snapshot, run_id, &resolution)
             .map_err(NativeV2PlatformError::InvalidRequest)?;
+        if let Some(id) = selection.request_id() {
+            if admission.is_some()
+                && matches!(
+                    &resolution,
+                    openengine_cluster_protocol::RequestResolution::Answer { .. }
+                )
+            {
+                // Acceptance is durable at the host before the local ledger or file store.
+                admitted.insert(id.clone());
+            } else if admitted.contains(id) {
+                return Err(NativeV2PlatformError::InvalidRequest(
+                    "request already settled".into(),
+                ));
+            }
+        }
         let has_files = matches!((hold, &resolution),
             (openengine_cluster_protocol::RunSuspension::Request { request, .. },
              openengine_cluster_protocol::RequestResolution::Answer { answer, .. })
@@ -734,6 +752,9 @@ impl NativeV2PlatformController {
                 .answer_branch(&source.snapshot, &resolution)
                 .await
                 .map_err(NativeV2PlatformError::InvalidRequest)?;
+        }
+        if let Some(id) = selection.request_id() {
+            admitted.remove(id);
         }
         if matches!(
             resolution,

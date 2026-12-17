@@ -682,8 +682,11 @@ impl CapsuleAllocator for ProductionCapsuleAllocator {
     }
 
     fn supports_request_ask(&self) -> bool {
-        self.config.workspace_storage.is_none()
-            || (self.config.suspension.is_some() && self.config.request_ask)
+        self.config.supports_request_ask()
+    }
+
+    fn request_grace(&self) -> Duration {
+        self.config.request_grace()
     }
 
     fn suspension_policy(&self) -> Option<crate::native_v2_wait::WaitPolicy> {

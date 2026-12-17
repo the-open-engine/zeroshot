@@ -3,6 +3,14 @@ use openengine_cluster_protocol::{
     InboxListParams, RequestState, RunResumeFrom, RunVectorSummaryContent,
 };
 pub(super) fn ask_request() -> RunSubmitParams {
+    ask_with_timeout(1000)
+}
+
+fn ask_with_timeout(timeout_ms: u64) -> RunSubmitParams {
+    ask_with_output(timeout_ms, json!({}))
+}
+
+fn ask_with_output(timeout_ms: u64, fields: Value) -> RunSubmitParams {
     let mut request = wait_request();
     let mut graph = serde_json::to_value(&request.submission.graph).assert_value();
     let schema =
@@ -12,9 +20,9 @@ pub(super) fn ask_request() -> RunSubmitParams {
     let node = &mut graph["root"]["children"][0];
     node["worker"] = json!(crate::native_v2_request::ASK_WORKER_REF);
     node["input"] = schema;
-    node["output"] = json!({"kind":"record","fields":{}});
+    node["output"] = json!({"kind":"record","fields":fields});
     node["signals"] = json!({"decision":["approved","rejected"]});
-    node["timeoutMs"] = json!(1000);
+    node["timeoutMs"] = json!(timeout_ms);
     node["inputBindings"] = json!([{"target":["text"],"value":{"source":"state","path":["text"]}}]);
     let worker = graph["root"]["children"][1].clone();
     graph["root"]["children"][1] = json!({"kind":"choice","name":"timeout_route","state":graph["root"]["state"],"branches":[{"when":{"kind":"in","value":{"name":"wait","source":"error","field":null},"labels":["timeout"]},"node":{"kind":"succeed","name":"expired","output":{"kind":"null"},"bindings":[]}}],"otherwise":worker,"promotedStatePaths":[]});
@@ -122,6 +130,13 @@ async fn request_answer_at_deadline_is_timeout_and_before_it_is_accepted_once() 
             .await
             .assert_value();
         assert_eq!(list.requests.len(), usize::from(!expired));
+        let private = controller
+            .inbox_list_private(InboxListParams::default())
+            .await
+            .unwrap();
+        assert_eq!(private.requests.len(), 1);
+        assert_eq!(private.requests[0].request_id, request.id);
+        assert_eq!(private.requests[0].state == RequestState::Expired, expired);
         if let Some(row) = list.requests.first() {
             let value = serde_json::to_value(row).assert_value();
             assert_eq!(
@@ -392,4 +407,237 @@ async fn lost_answer_successor_restarts_at_the_original_request() {
         .force(RunForceParams::new(restart.successor_run_id))
         .await
         .assert_value();
+}
+
+const GRACE: Duration = Duration::from_secs(900);
+
+struct LiveQuestions {
+    controller: NativeV2PlatformController,
+    run: RunId,
+    runtime: Arc<FakeAllocator>,
+    store: Arc<SuspensionStore>,
+    questions: Vec<openengine_cluster_protocol::InboxEntry>,
+}
+
+impl LiveQuestions {
+    async fn start(submission: RunSubmitParams, count: usize) -> Self {
+        let (ledger, _, runtime) = runtime_parts(Arc::new(FakeDriver::new(Behavior::Complete)));
+        let mut allocator = SuspensionAllocator::new(runtime.clone());
+        allocator.store = Arc::new(SuspensionStore {
+            live_files: Some(Arc::new(live_files::ReplayedFile::default())),
+            ..Default::default()
+        });
+        tokio::time::pause();
+        let start = tokio::time::Instant::now();
+        allocator.policy.in_place_threshold = Some(GRACE);
+        allocator.policy.wall_clock = Arc::new(move || {
+            UnixTimestampMillis::new(1000 + u64::try_from(start.elapsed().as_millis()).unwrap())
+                .unwrap()
+        });
+        let store = allocator.store.clone();
+        let controller = NativeV2PlatformController::new_with_delivery_policy(
+            ledger,
+            Arc::new(allocator),
+            DeliveryPolicy::Optional,
+        )
+        .await
+        .unwrap();
+        let run = submit_test_request(&controller, submission)
+            .await
+            .unwrap()
+            .run_id;
+        // The allocator can finish on a blocking thread. Bound the wait in real time
+        // while keeping the simulated question clock still.
+        let issued = std::time::Instant::now();
+        while issued.elapsed() < Duration::from_secs(5) {
+            let questions = controller
+                .inbox_list(InboxListParams::default())
+                .await
+                .unwrap()
+                .requests;
+            if questions.len() == count {
+                let live = Self {
+                    controller,
+                    run,
+                    runtime,
+                    store,
+                    questions,
+                };
+                live.assert_running().await;
+                return live;
+            }
+            tokio::task::yield_now().await;
+        }
+        panic!("expected {count} questions in the live inbox");
+    }
+
+    async fn assert_running(&self) {
+        let status = self
+            .controller
+            .status(RunStatusParams::new(self.run.clone()))
+            .await
+            .unwrap();
+        assert!(
+            matches!(status.status, RunStatus::Running { .. }),
+            "{status:?}"
+        );
+        assert!(self.store.published.lock().unwrap().is_empty());
+    }
+
+    async fn assert_finished_in_place(&self) {
+        tokio::time::resume();
+        assert!(matches!(
+            terminal(&self.controller, &self.run).await,
+            TerminalResult::Succeeded { .. }
+        ));
+        assert_eq!(self.runtime.allocation_count(), 1);
+        assert!(self.store.published.lock().unwrap().is_empty());
+        assert!(
+            self.controller
+                .inbox_list(InboxListParams::default())
+                .await
+                .unwrap()
+                .requests
+                .is_empty()
+        );
+    }
+}
+
+#[tokio::test]
+async fn quick_answers_finish_single_and_mapped_questions_on_the_original_capsule() {
+    for (submission, count) in [
+        (ask_with_timeout(1_800_000), 1),
+        (branches::mapped_request(), 2),
+    ] {
+        let live = LiveQuestions::start(submission, count).await;
+        tokio::time::advance(GRACE - Duration::from_millis(1)).await;
+        for row in &live.questions {
+            let answer = branches::live_answer(&live.run, row.request_id.clone());
+            let receipt = live.controller.resume(answer).await.unwrap();
+            assert_eq!(receipt.current_part_id, live.run);
+        }
+        live.assert_finished_in_place().await;
+    }
+}
+
+#[tokio::test]
+async fn unanswered_question_suspends_once_at_grace_or_explicit_suspend_and_can_resume() {
+    for manual in [false, true] {
+        let live = LiveQuestions::start(ask_with_timeout(1_800_000), 1).await;
+        let id = live.questions[0].request_id.clone();
+        if manual {
+            live.controller
+                .suspend(RunSuspendParams::new(live.run.clone()))
+                .await
+                .unwrap();
+        } else {
+            tokio::time::advance(GRACE - Duration::from_millis(1)).await;
+            tokio::task::yield_now().await;
+            live.assert_running().await;
+            tokio::time::advance(Duration::from_millis(1)).await;
+        }
+        tokio::time::resume();
+        let status = suspended(&live.controller, &live.run).await;
+        assert!(matches!(status.status, RunStatus::Suspended {
+            suspension: RunSuspension::Request { ref request, .. }, ..
+        } if request.id == id && request.expires_at == live.questions[0].expires_at));
+        let published = live.store.published.lock().unwrap().clone();
+        assert_eq!(published.iter().filter(|v| v.id == id).count(), 1);
+        assert_eq!(
+            published
+                .iter()
+                .filter(|v| matches!(v.content, RunVectorContent::Suspension { .. }))
+                .count(),
+            1
+        );
+        let successor = live
+            .controller
+            .resume(branches::answer(&live.run, id))
+            .await
+            .unwrap()
+            .current_part_id;
+        assert_ne!(successor, live.run);
+        assert!(matches!(
+            terminal(&live.controller, &successor).await,
+            TerminalResult::Succeeded { .. }
+        ));
+        assert_eq!(live.runtime.allocation_count(), 2);
+    }
+}
+
+#[tokio::test]
+async fn short_deadline_suspends_for_host_expiry_even_before_the_first_scan() {
+    let live = LiveQuestions::start(ask_request(), 1).await;
+    tokio::time::advance(Duration::from_millis(999)).await;
+    live.assert_running().await;
+    tokio::time::advance(Duration::from_millis(1)).await;
+    tokio::time::resume();
+    let status = suspended(&live.controller, &live.run).await;
+    let id = &live.questions[0].request_id;
+    assert!(matches!(status.status, RunStatus::Suspended {
+        suspension: RunSuspension::Request { ref request, .. }, ..
+    } if &request.id == id));
+    let mut expiry = resume_params(&live.run);
+    expiry.from = Some(RunResumeFrom::Expiry {
+        request_id: Some(id.clone()),
+    });
+    let successor = expiry.successor_run_id.clone();
+    let error = live.controller.resume(expiry).await.unwrap_err();
+    assert!(error.to_string().contains("expired"), "{error}");
+    assert!(matches!(
+        terminal(&live.controller, &successor).await,
+        TerminalResult::Succeeded { .. }
+    ));
+}
+
+#[tokio::test]
+async fn accepted_file_answer_can_retry_across_its_deadline() {
+    struct Host(UnixTimestampMillis);
+    #[async_trait]
+    impl crate::native_v2_platform::HostedLiveAnswerAdmission for Host {
+        async fn accept(
+            &self,
+            _: &RunSuspension,
+        ) -> Result<UnixTimestampMillis, NativeV2PlatformError> {
+            Ok(self.0)
+        }
+    }
+    let submission = ask_with_output(
+        1000,
+        json!({"report":{"type":{"kind":"filepath"},"required":true}}),
+    );
+    let live = LiveQuestions::start(submission, 1).await;
+    let row = &live.questions[0];
+    let host = Arc::new(Host(row.created_at));
+    let mut answer = branches::live_answer(&live.run, row.request_id.clone());
+    if let Some(RunResumeFrom::Answer { output, .. }) = &mut answer.from {
+        *output = json!({"report":"report.csv"});
+    }
+    let initial = live
+        .controller
+        .apply_hosted_live_answer(&answer, host.clone())
+        .await
+        .unwrap_err();
+    assert!(initial.to_string().contains("pin failed"), "{initial}");
+    tokio::time::advance(GRACE).await;
+    tokio::task::yield_now().await;
+    live.assert_running().await;
+    let mut expiry = answer.clone();
+    expiry.from = Some(RunResumeFrom::Expiry {
+        request_id: Some(row.request_id.clone()),
+    });
+    assert!(live.controller.resume(expiry).await.is_err());
+    live.store.live_files.as_ref().unwrap().release.notify_one();
+    live.controller
+        .apply_hosted_live_answer(&answer, host)
+        .await
+        .unwrap();
+    live.assert_finished_in_place().await;
+    let detail = live
+        .controller
+        .hosted_request_detail(&live.run, &row.request_id)
+        .await
+        .unwrap();
+    assert_eq!(detail.state, RequestState::Answered);
+    assert_eq!(detail.answered_at, Some(row.created_at));
 }
