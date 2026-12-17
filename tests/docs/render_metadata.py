@@ -1,7 +1,6 @@
 """Render metadata with the documentation dependencies installed by docs CI."""
 
 import json
-import re
 import unittest
 import xml.etree.ElementTree as ET
 from fnmatch import fnmatch
@@ -9,7 +8,33 @@ from html.parser import HTMLParser
 from pathlib import Path
 from types import SimpleNamespace
 
+import yaml
 from jinja2 import ChoiceLoader, DictLoader, Environment, FileSystemLoader
+
+
+class _MkDocsYamlLoader(yaml.SafeLoader):
+    pass
+
+
+_MkDocsYamlLoader.add_constructor(None, lambda _loader, _node: None)
+
+
+def _load_mkdocs_config(text: str) -> dict:
+    return yaml.load(text, Loader=_MkDocsYamlLoader) or {}
+
+
+def _collect_nav_pages(node) -> set[str]:
+    pages: set[str] = set()
+    if isinstance(node, str):
+        if node.endswith(".md"):
+            pages.add(node)
+    elif isinstance(node, list):
+        for item in node:
+            pages.update(_collect_nav_pages(item))
+    elif isinstance(node, dict):
+        for value in node.values():
+            pages.update(_collect_nav_pages(value))
+    return pages
 
 
 class HeadParser(HTMLParser):
@@ -175,13 +200,31 @@ class MetadataTests(unittest.TestCase):
         )
         self.assertIsNone(urls[1].find("s:lastmod", namespace))
 
+    def test_nav_parser_ignores_comments_and_unquotes_paths(self):
+        parsed = _load_mkdocs_config(
+            "nav:\n"
+            "  - Docs:\n"
+            "      # - Commented: hidden/commented.md\n"
+            "      - Quoted: 'guides/quoted.md'\n"
+            "      - Plain: index.md\n"
+            "  - External: https://app.zeroshot.sh/docs\n"
+            "markdown_extensions:\n"
+            "  - pymdownx.superfences:\n"
+            "      custom_fences:\n"
+            "        - format: !!python/name:pymdownx.superfences.fence_code_format\n"
+        )
+        self.assertEqual(
+            _collect_nav_pages(parsed.get("nav")),
+            {"guides/quoted.md", "index.md"},
+        )
+
     def test_every_docs_markdown_file_is_either_in_nav_or_excluded(self):
         repo = Path(__file__).resolve().parents[2]
-        config = (repo / "mkdocs.yml").read_text(encoding="utf-8")
-        nav_pages = set(re.findall(r":\s+([^\s]+\.md)\b", config))
-        block = re.search(r"^exclude_docs:\s*\|\n((?:  [^\n]+\n)*)", config, re.M)
-        self.assertIsNotNone(block, "mkdocs.yml must declare exclude_docs")
-        excludes = [line.strip() for line in block.group(1).splitlines() if line.strip()]
+        config = _load_mkdocs_config((repo / "mkdocs.yml").read_text(encoding="utf-8"))
+        nav_pages = _collect_nav_pages(config.get("nav"))
+        exclude_raw = config.get("exclude_docs")
+        self.assertIsInstance(exclude_raw, str, "mkdocs.yml must declare exclude_docs")
+        excludes = [line.strip() for line in exclude_raw.splitlines() if line.strip()]
 
         def is_excluded(rel: str) -> bool:
             name = Path(rel).name
