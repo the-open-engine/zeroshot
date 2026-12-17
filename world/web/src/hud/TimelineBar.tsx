@@ -31,7 +31,7 @@ function statusInfo(state: AppState, span: TimelineSpan, minimal = false) {
   return {
     title: minimal ? 'Jump to latest' : 'Reset range and go to the end',
     content: minimal ? (
-      <span className="shrink-0">{dateLabel}</span>
+      <span className="shrink-0 text-[min(1em,3.6vw)]">{dateLabel}</span>
     ) : (
       <>
         <span className="hidden truncate font-semibold text-[var(--accent)] sm:inline">{state.releaseReplay?.release ? `Release ${state.releaseReplay.release.latestTag}` : 'Replay'}</span>
@@ -166,7 +166,8 @@ function TimelineStatusButton({
       className={cn(
         'inline-flex flex-none cursor-pointer items-center justify-center gap-1.5 rounded-full border',
         'whitespace-nowrap text-[11.5px] font-medium tabular-nums transition-colors',
-        minimal ? 'w-auto' : 'w-40 flex-initial',
+        // Size the date slot from the viewport, never from the current month or time.
+        minimal ? 'w-36 max-w-[44vw]' : 'w-40 flex-initial',
         cls,
       )}
     >

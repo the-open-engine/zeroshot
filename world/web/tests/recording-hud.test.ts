@@ -1,11 +1,35 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { drawTimelapseHud, recordingCounters, recordingHudTokens, RECORDING_HUD_DEFAULTS } from '../src/recording-hud';
+import { datePanel, drawTimelapseHud, recordingCounters, recordingHudTokens, RECORDING_HUD_DEFAULTS } from '../src/recording-hud';
 import { videoExclusionBoxes } from '../src/timelapse-hud';
 import { SC_TOKENS } from '../src/skins/orbital-theme';
 import { buildWorld } from '../src/layout/world';
+import { townIdOf } from '../src/repository-bindings';
 import { testState } from './state-fixture';
 import type { ResolvedSkin } from '../src/skin-types';
+
+test('the recorded progress rail stays fixed across dates and counter changes', () => {
+  const state = testState();
+  state.factories = [{ factory: 'demo', kind: 'repo', settlement: { totalLoc: 1234567, timeline: [
+    { at: '2024-01-01', total: 1, totalLoc: 1 }, { at: '2024-09-29', total: 2, totalLoc: 1234567 },
+  ] } }];
+  state.focusTownId = townIdOf(state.factories[0]);
+  state.tlLive = false;
+  const cam = { ...state.cam, w: 640, h: 360 };
+  const ctx = { measureText: (text: string) => ({ width: text.length * 8 }) } as unknown as CanvasRenderingContext2D;
+  for (const counters of [false, true]) {
+    state.recCounters = counters;
+    state.tlEpochMs = new Date(2024, 0, 2).getTime();
+    state.world = buildWorld(state, state.layoutCache);
+    const start = datePanel(ctx, state, cam)!;
+    state.tlEpochMs = Date.parse('2024-09-29');
+    state.world = buildWorld(state, state.layoutCache);
+    const end = datePanel(ctx, state, cam)!;
+    assert.notEqual(start.dateStr, end.dateStr);
+    if (counters) assert.notEqual(start.counters, end.counters);
+    assert.deepEqual([end.hx, end.hw, end.sW], [start.hx, start.hw, start.sW]);
+  }
+});
 
 // Every theme goes through the same token lookup. A non-default theme catches a HUD that ignores it.
 test('the HUD records the theme surface, ink, border, accent and font with optional replay counters', () => {

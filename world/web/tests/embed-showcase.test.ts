@@ -422,7 +422,7 @@ test('chrome=minimal renders a lightweight bottom playback bar without trim hand
   );
   assert.match(minimalHtml, /id="tl-play"/);
   assert.match(minimalHtml, /id="tl-track"/);
-  assert.match(minimalHtml, /id="tl-status"/);
+  assert.match(minimalHtml, /id="tl-status"[^>]*\sw-\d+\b/, 'reserve space for the date during playback');
   assert.doesNotMatch(minimalHtml, /id="tl-more-btn"/);
   assert.doesNotMatch(minimalHtml, /id="tl-in"/);
   assert.doesNotMatch(minimalHtml, /id="tl-out"/);
