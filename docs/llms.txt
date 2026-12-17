@@ -4,28 +4,41 @@
 
 ## Build your own graph
 
-An example team graph: changes that touch auth, payments or a migration get a security review first, then every change goes through acceptance and code review in parallel. Any "no" goes back to the worker with the reason.
+Suppose `GET /orders` starts including tax in `total`. The field is still a number, so every client test could pass while an app adds tax twice. This team checks the meaning of the change before opening a pull request.
 
 ```text
-worker ◄─────────── any "no" ────┐
-  ▼                              │
-risk check                       │
-  ├─ auth, payments, migration?  │
-  │    ▼                         │
-  │  security review ─────── no ─┤
-  ▼    ▼                         │
-acceptance + code review ─── no ─┘
-  ▼ both yes
-deliver
+                    Implement or repair
+                             |
+             +---------------+---------------+
+             v                               v
+    Review API behavior        Map: test web, iOS and Android
+             |                               |
+             +---------------+---------------+
+                             v
+                    All four checks pass? -- no --> repair
+                             | yes
+                             v
+                  Do clients need changes?
+                    /                  \
+                  no              yes or uncertain
+                   |                      |
+                   |               Ask a person -- revise --> repair
+                   |                      | approve
+                   +----------+-----------+
+                              v
+                     Open PR and wait for CI
 ```
 
-- Easiest start: ask your coding agent to use the `zeroshot-graph-design` skill, installed with the CLI. It reads the repository's build, test and CI setup, drafts a graph like this one, and saves it as a profile once you approve it.
-- To edit the built-in `software-change` graph, export it with `zeroshot template show software-change --delivery none --json > my-graph.json`. Run your version with `--graph my-graph.json`.
-- Choose each agent node's harness, model, effort, and instructions, which steps run in parallel, and where failures route. Codex can implement while Claude Code reviews.
-- Save the graph with its runtime settings as a profile (`--profile`), locally or for your organization on Zeroshot Platform, so everyone runs the same process. The browser UI (`zeroshot ui`) edits profiles and shows runs.
+- A reviewer checks the requested behavior and reports what changed for existing clients. In parallel, a `map` runs one test suite per client. The graph requires all four verdicts to pass.
+- A [decision node](https://zeroshot.sh/docs/current/reference/runtime-plan/#decision) classifies the review and test evidence. This graph sends `yes` and `uncertain` to [a person for approval](https://zeroshot.sh/docs/current/guides/ask-a-person/). A tie or a winning probability below the configured threshold produces `uncertain`. Required GitHub reviews still apply.
+- Before the PR opens, a failed verdict or a request to revise sends feedback to the worker. Every repair repeats all four checks. If a suite can't run, approval times out or the loop runs out of passes, this graph stops without opening a PR.
+
+To build a graph like this, ask your coding agent to use the `zeroshot-graph-design` skill installed with the CLI. It reads your repository's build, test and CI setup, drafts the graph and saves a profile after you approve it.
+
+- For a starting point with PR delivery, export the built-in graph with `zeroshot template show software-change --pr --json > my-graph.json`. Add the client tests, decision and approval steps to your copy. Use `--delivery none` instead of `--pr` to start without delivery.
+- Choose each agent's harness, model, effort and instructions. Codex can implement while Claude Code reviews. Pair your graph with its [runtime plan](https://zeroshot.sh/docs/current/reference/runtime-plan/) using `--graph my-graph.json --runtime-config runtime.json`.
+- Save the graph and runtime settings as a profile (`--profile`) locally or for your organization on zeroshot Platform. The browser UI (`zeroshot ui`) edits profiles and shows runs.
 - [Graph building blocks](https://zeroshot.sh/docs/current/concepts/graphs/) include parallel groups, loops, timed waits and [local scripts](https://zeroshot.sh/docs/current/reference/runtime-plan/#script).
-- [Decision nodes](https://zeroshot.sh/docs/current/reference/runtime-plan/#decision) use a model to classify evidence supplied by earlier steps. A tie or a winning probability below your threshold emits an uncertainty signal. You choose where it goes.
-- [Ask a person](https://zeroshot.sh/docs/current/guides/ask-a-person/) to approve a change or send it back for repair. The branch pauses until an answer or deadline. A graph approval is separate from a required GitHub review.
 
 ## Why teams use it
 

@@ -1,5 +1,6 @@
 /** WebGL2 surfaces that shade terrain and towns. `ground/` decides whether and how they are used. */
 import type { ViewRect } from './view-cull';
+import { canyonMaterial } from './canyon-shader';
 import { contourMaterial } from './contour-shader';
 import { townMaterial } from './ground-shader';
 import { pixelNoise, terrainMaterial } from './terrain-shader';
@@ -24,12 +25,14 @@ ${pixelNoise}
 ${terrainMaterial}
 ${townMaterial}
 ${contourMaterial}
+${canyonMaterial}
 void main() {
   vec2 pixel=vec2(gl_FragCoord.x,camera.w-gl_FragCoord.y);
   vec2 iso=(pixel-camera.xy)/camera.z;
   vec2 w=vec2(iso.y/32.+iso.x/64.,iso.y/32.-iso.x/64.);
   if (kind==3) { color=town(w); color.rgb*=color.a; }
   else if (kind==5) color=vec4(contours(w,camera.z)/255.,1.);
+  else if (kind==6) color=vec4(canyon(w,camera.z)/255.,1.);
   else color=vec4(ground(w,pixel,camera.z,kind)/255.,1.);
 }`;
 
@@ -112,10 +115,10 @@ function sizeSurface(canvas: HTMLCanvasElement | OffscreenCanvas, cam: ScreenCam
   gl.viewport(0, 0, cam.w, cam.h);
 }
 
-type GroundMaterial = { kind: 'land' | 'sea' } | { kind: 'coast'; grid: ScalarGrid }
+type GroundMaterial = { kind: 'land' | 'sea' | 'canyon' } | { kind: 'coast'; grid: ScalarGrid }
   | { kind: 'geography' | 'contours'; grid: ScalarGrid & { x: number; y: number; step: number } }
   | { kind: 'town'; grid: ScalarGrid; maturity: number; ruin: number };
-const kinds = { coast: 0, land: 1, sea: 2, town: 3, geography: 4, contours: 5 };
+const kinds = { coast: 0, land: 1, sea: 2, town: 3, geography: 4, contours: 5, canyon: 6 };
 
 function bindGrid(r: GlRenderer, grid: ScalarGrid, reusable: boolean) {
   const { gl, textures } = r;
