@@ -339,8 +339,11 @@ work. Get authorization before pushing or omitting any of it. A target that adve
 A stack submits several dependent tasks to Platform at once, for example the stack manifest the
 `zeroshot-plan` skill writes as `.zeroshot/plans/<id>.stack.json`. It is atomic and immutable: every
 run uses one repository, base branch and profile, and `needs` decides which runs must succeed before
-another starts without passing output between them. Submit one only when the user asks. The
-manifest's `delivery` is required; when it is still a placeholder, ask the user to choose:
+another starts without passing output between them. Submit one only when the user asks.
+
+Keep the delivery mode the user chose. If the manifest still has a placeholder, use the user's
+standing preference when available. Otherwise recommend `merge` first and ask the user to choose.
+Check the saved profile for the matching Git delivery node before submission.
 
 - `merge`: each run merges into the base branch before the runs that need it start. The profile
   needs exactly one Git merge delivery node, `merge@2` or `merge@3` (`--ship` templates use
