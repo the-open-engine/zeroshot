@@ -31,7 +31,8 @@ every rejection back through repair. <a href="https://zeroshot.sh/#one-graph">Mo
     ```
 
 2. [Run a first task](getting-started/first-run.md) with the built-in `software-change` graph.
-3. [Build a review loop](guides/review-loop.md): write your own graph and runtime plan.
+3. [Build a software factory](guides/software-factory.md): map your team's intake, review, testing, human gates and delivery into a graph.
+4. [Build a review loop](guides/review-loop.md): write a complete runnable graph and runtime plan.
 
 <!-- prettier-ignore-end -->
 

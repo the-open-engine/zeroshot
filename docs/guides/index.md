@@ -9,6 +9,7 @@ Choose a guide to plan work, build a workflow, review changes or operate runs.
 
 ## Author workflows
 
+- [Build a software factory](software-factory.md)
 - [Plan work before running it](planning.md)
 - [Build a review loop](review-loop.md)
 - [Ask a person](ask-a-person.md)

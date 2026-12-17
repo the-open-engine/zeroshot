@@ -61,6 +61,7 @@ nav:
   - Guides:
       - Overview: guides/index.md
       - Author workflows:
+          - Build a software factory: guides/software-factory.md
           - Plan work before running it: guides/planning.md
           - Build a review loop: guides/review-loop.md
           - Ask a person: guides/ask-a-person.md
