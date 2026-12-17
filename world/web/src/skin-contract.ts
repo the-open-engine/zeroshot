@@ -269,6 +269,7 @@ export function resolveSkin(skin: SkinDefinition | null, baseTokens: SkinTokens,
     mode: src.mode || 'light',
     tokens: mergeTokens(baseTokens, src.tokens),
     hooks: mergeHooks(baseHooks, src.hooks || {}),
+    ...(src.nativeTerrain && { nativeTerrain: src.nativeTerrain }),
   });
 }
 

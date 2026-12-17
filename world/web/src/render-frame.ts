@@ -18,10 +18,10 @@ import { collectExternalTargets, drawWorktreeSoftOverlaps } from './render-agent
 import { pushLiveCrew, pushLiveDrones, pushLiveExternalAgents } from './render-live-actors';
 import { pipelineCouriersFor } from './layers/pipeline/couriers';
 import { drawMainHealthAtmosphere, drawPipelineCourier } from './layers/pipeline/render';
-import { terrainMaterialKey } from './aoe-terrain.js';
 import {
   drawAoeTerrainPass,
   drawGroundLayers,
+  drawSkinTerrain,
   drawOrganicRoad,
   drawRegionalRoad,
   drawWorldTerrain,
@@ -33,7 +33,6 @@ import { drawStation } from './render-stations.js';
 import { pushTownWalls } from './render-town-walls.js';
 import { drawTownCenter, drawTownSelection } from './render-town.js';
 import { activeRelationFocus } from './road-focus.js';
-import { drawTerrainTiles } from './terrain-tiles.js';
 import { drawTreeSprite } from './tree-sprites.js';
 import { boundsInView, cameraViewRect, COMPOUND_PAD, NODE_PAD, pointInView, TREE_PAD, type ViewRect } from './view-cull.js';
 import { drawVillageGrounds, prepareVillageFrames, pushVillageActors, registerVillageHits } from './village-render.js';
@@ -355,7 +354,8 @@ function resolveVillageFrames(env: RenderEnv, shown: Compound[], view: ViewRect,
 export const INTERACTIVE_GROUND_WINDOW_MS = 95;
 
 function isInteractiveGround(env: RenderEnv) {
-  if (env.capture || env.cam.poseOwnedByExport || env.state.tlPlaying) return false;
+  // Playback keeps running when a gesture takes over the camera. Only captures need every frame at full density.
+  if (env.capture || env.cam.poseOwnedByExport || env.state.tlRecording) return false;
   const lastInput = env.state.lastMapInputMs || 0;
   return lastInput > 0 && env.nowMs - lastInput < INTERACTIVE_GROUND_WINDOW_MS;
 }
@@ -375,9 +375,9 @@ export function renderScene(
   const interactive = isInteractiveGround(env);
   if (skin && skin.id !== 'world' && skin.hooks?.drawTerrain && buildIsoKit) {
     const g = buildIsoKit(env);
-    const terrainSettled = drawTerrainTiles(env.ctx, env.cam, terrainCache, skinTerrainPainter(env, skin.hooks.drawTerrain, buildIsoKit), {
-      material: tile => terrainMaterialKey(tile, world?.coast, false),
-      interactive,
+    const terrainSettled = drawSkinTerrain(env, terrainCache, {
+      coast: world?.coast, native: skin.nativeTerrain, interactive,
+      paintTile: skinTerrainPainter(env, skin.hooks.drawTerrain, buildIsoKit),
     });
     env.hits.clear();
     drawMacroGround(env, macroAlpha, () => skin.hooks.drawGroundLayers(g, world, activeRelationFocus(env.state), t));

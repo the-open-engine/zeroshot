@@ -79,7 +79,7 @@ function takeTile(
   cache: TerrainCache,
   key: string,
   source: { tile: ScreenCamera; paint: TerrainPainter },
-  budget: { remaining: number; limit: number },
+  budget: { remaining: number },
 ) {
   let image = cache.tiles.get(key);
   if (image) {
@@ -92,7 +92,6 @@ function takeTile(
     source.paint(image.getContext('2d')!, source.tile, TILE_PX, TILE_PX);
   }
   cache.tiles.set(key, image);
-  while (cache.tiles.size > budget.limit) cache.tiles.delete(cache.tiles.keys().next().value!);
   return image;
 }
 
@@ -120,7 +119,7 @@ export function drawTerrainTiles(
     return true;
   }
   const limit = Math.max(48, 2 * (Math.ceil(cam.w * cam.dpr / stride) + 1) * (Math.ceil(cam.h * cam.dpr / stride) + 1));
-  const budget = { remaining: interactive ? INTERACTIVE_TILE_BUDGET : Infinity, limit };
+  const budget = { remaining: interactive ? INTERACTIVE_TILE_BUDGET : Infinity };
   const edgeX = (i: number) => Math.round(cam.x * cam.dpr + i * stride);
   const edgeY = (j: number) => Math.round(cam.y * cam.dpr + j * stride);
   let missed = false;
@@ -142,6 +141,8 @@ export function drawTerrainTiles(
       ctx.drawImage(image, x, y, edgeX(i + 1) - x, edgeY(j + 1) - y);
     }
   }
+  // Zooming in shrinks the limit. Touch every visible tile before evicting older entries.
+  while (cache.tiles.size > limit) cache.tiles.delete(cache.tiles.keys().next().value!);
   ctx.setTransform(scale, 0, 0, scale, cam.dpr * cam.x, cam.dpr * cam.y);
   const settled = level === targetLevel && !missed;
   if (settled && !interactive) cache.settledLevel = targetLevel;

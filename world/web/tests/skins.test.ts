@@ -37,6 +37,8 @@ test('unimplemented hooks and tokens inherit the base skin', () => {
   assert.equal(partial.hooks.drawTree(testGeometry(makeStubCtx()), {x: 0, y: 0, variant: 0}, 0), 'custom');
   assert.equal(partial.hooks.drawTownCenter(testGeometry(makeStubCtx()), world.compounds[0], 0), 'base:drawTownCenter');
   assert.equal(partial.tokens.minimap.bg, '#111');
+  assert.equal(partial.nativeTerrain, undefined, 'a skin that paints its own terrain is never shaded by another');
+  assert.equal(contract.resolveSkin(blueprint, worldSkin.tokens, baseHooks).nativeTerrain, 'contours');
   assert.equal(partial.tokens.minimap.viewport, worldSkin.tokens.minimap.viewport);
   assert.equal(partial.tokens.minimap.radarAlert, worldSkin.tokens.minimap.radarAlert);
   assert.equal(partial.tokens.minimap.radarFrame, worldSkin.tokens.minimap.radarFrame);

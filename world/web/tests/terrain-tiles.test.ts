@@ -9,7 +9,11 @@ import { buildTileRasterGeom, sampleCoarseField } from '../src/terrain-surface';
 import { createTerrainCache, drawTerrainTiles, INTERACTIVE_TILE_BUDGET, tileLevel } from '../src/terrain-tiles';
 import { boundsInView, cameraViewRect, pointInView, TREE_PAD } from '../src/view-cull';
 import { buildWorldCoast, landElevation, landElevationSlice, sliceCoastForBounds } from '../src/world-coast';
-import { makeStubCtx, world } from './skin-fixture';
+import { AOE_BASE_HOOKS, renderScene } from '../src/render-frame';
+import { buildSkinIsoKit } from '../src/skin-geometry';
+import { resolveSkin } from '../src/skin-contract';
+import worldSkin from '../src/skins/world';
+import { makeStubCtx, testGeometry, world } from './skin-fixture';
 
 function stubCanvas() {
   const ctx = makeStubCtx();
@@ -112,6 +116,28 @@ test('interactive zoom reprojects settled tiles with zero CPU paints and settles
   assert.ok(materialCalls <= cache.tiles.size + 16, `underlay must stay O(cache), got ${materialCalls} material calls`);
 });
 
+test('camera input during playback reuses painted terrain, then restores detail when input stops', () => {
+  const env = testGeometry(makeStubCtx())._env;
+  const cache = createTerrainCache(stubCanvas);
+  let paints = 0;
+  const skin = resolveSkin({
+    id: 'custom', hooks: { drawTerrain: () => { paints++; }, drawGroundLayers: () => {} },
+  }, worldSkin.tokens, AOE_BASE_HOOKS);
+  const frame = () => renderScene(env, { terrainCache: cache, t: 0, skin, buildIsoKit: buildSkinIsoKit });
+  Object.assign(env.cam, camera());
+  env.state.tlPlaying = true;
+  frame();
+  assert.ok(paints > 0);
+  paints = 0;
+  env.state.lastMapInputMs = env.nowMs = 1000;
+  env.cam.scale *= 2;
+  assert.equal(frame(), false, 'the player still owes a full resolution redraw');
+  assert.equal(paints, 0);
+  env.nowMs += 200;
+  assert.equal(frame(), true);
+  assert.ok(paints > 0);
+});
+
 test('coast geometry survives a camera zoom while the shader samples it at the new display density', () => {
   const coast = { lobes: [{ x: 0, y: 0, r: 14 }], roadSegs: [], minX: -14, maxX: 14, minY: -14, maxY: 14, key: 'island' };
   const grid = coastField(coast, camera())!;
@@ -207,6 +233,13 @@ test('a skin that shades inland elevation keeps it on tiles far from the shore',
   const slice = sliceCoastForBounds(island(20), inland, { flatInland: false });
   assert.ok(typeof slice === 'object');
   assert.equal(landElevationSlice(slice, 1, 1), landElevation(island(20), 1, 1));
+  const coast = island(20);
+  const heights = (flatInland?: boolean) => {
+    const grid = coastField(coast, camera(), flatInland)!;
+    return grid.data[(0 - grid.y) / grid.step * grid.width + (0 - grid.x) / grid.step];
+  };
+  assert.equal(heights(), 12, 'World only needs to know that this is land');
+  assert.ok(Math.abs(heights(false) - landElevation(island(20), 0, 0)) < 1e-4);
   const tile = { x: 128, y: 128, w: 256, h: 256, dpr: 1, scale: 4 };
   assert.equal(terrainMaterialKey(tile, island(20)), terrainMaterialKey(tile, island(58)));
   assert.notEqual(terrainMaterialKey(tile, island(20), false), terrainMaterialKey(tile, island(58), false));

@@ -492,5 +492,6 @@ const BP_HOOKS = Object.freeze<Partial<SkinHooks>>({
 
 export default Object.freeze({
   ...theme,
+  nativeTerrain: 'contours' as const,
   hooks: BP_HOOKS,
 });
