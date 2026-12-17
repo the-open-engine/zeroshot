@@ -21,7 +21,7 @@ class PageParser(HTMLParser):
         self.cur_title = ""
         self.description = ""
         self.canonicals = []
-        self.robots = ""
+        self.robots_values = []
         self.h1s = []
         self.cur_h1 = ""
 
@@ -37,7 +37,7 @@ class PageParser(HTMLParser):
             if name == "description":
                 self.description = (values.get("content") or "").strip()
             elif name == "robots":
-                self.robots = (values.get("content") or "").lower()
+                self.robots_values.append((values.get("content") or "").lower())
         elif tag == "link" and self.in_head:
             rel = (values.get("rel") or "").lower().split()
             if "canonical" in rel and values.get("href"):
@@ -73,7 +73,15 @@ def _sitemap_urls(site_dir: Path) -> set[str]:
         raise AssertionError(f"missing {sitemap}")
     root = ET.fromstring(sitemap.read_text(encoding="utf-8"))
     ns = {"s": "http://www.sitemaps.org/schemas/sitemap/0.9"}
-    return {el.text.strip() for el in root.findall(".//s:loc", ns) if el.text}
+    urls: set[str] = set()
+    for el in root.findall(".//s:loc", ns):
+        if not el.text:
+            continue
+        url = el.text.strip()
+        if url in urls:
+            raise AssertionError(f"sitemap.xml contains duplicate URL '{url}'")
+        urls.add(url)
+    return urls
 
 
 def check_site(site_dir: Path) -> int:
@@ -84,7 +92,7 @@ def check_site(site_dir: Path) -> int:
 
     seen_titles: dict[str, str] = {}
     seen_descs: dict[str, str] = {}
-    built_urls: set[str] = set()
+    seen_canonicals: dict[str, str] = {}
 
     for page in pages:
         rel = page.relative_to(site_dir).as_posix()
@@ -112,19 +120,23 @@ def check_site(site_dir: Path) -> int:
             raise AssertionError(f"{rel}: duplicate description (also on {seen_descs[desc]})")
         seen_descs[desc] = rel
 
-        if "noindex" in parsed.robots:
+        if any("noindex" in value for value in parsed.robots_values):
             raise AssertionError(f"{rel}: built docs page must not carry noindex")
         if len(parsed.canonicals) != 1:
             raise AssertionError(f"{rel}: expected 1 canonical URL, found {len(parsed.canonicals)}")
         canonical = parsed.canonicals[0]
+        if canonical in seen_canonicals:
+            raise AssertionError(
+                f"{rel}: duplicate canonical '{canonical}' (also on {seen_canonicals[canonical]})"
+            )
+        seen_canonicals[canonical] = rel
         if len(parsed.h1s) != 1:
             raise AssertionError(f"{rel}: expected 1 non-empty <h1>, found {len(parsed.h1s)}")
 
-        built_urls.add(canonical)
         if canonical not in sitemap_urls:
             raise AssertionError(f"{rel}: canonical {canonical} missing from sitemap.xml")
 
-    extra = sorted(sitemap_urls - built_urls)
+    extra = sorted(sitemap_urls - set(seen_canonicals))
     if extra:
         raise AssertionError(f"sitemap.xml contains URLs without matching built pages: {extra}")
     return len(pages)

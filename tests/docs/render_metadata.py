@@ -179,11 +179,11 @@ class MetadataTests(unittest.TestCase):
         self.assertIsNone(urls[1].find("s:lastmod", namespace))
 
     def test_built_seo_gate_catches_duplicates_leaks_and_missing_sitemap_entries(self):
-        def make_html(title, desc, canonical, h1="Heading"):
+        def make_html(title, desc, canonical, h1="Heading", extra_head=""):
             return (
                 f'<!doctype html><html><head><title>{title}</title>'
                 f'<meta name="description" content="{desc}">'
-                f'<link rel="canonical" href="{canonical}"></head>'
+                f'<link rel="canonical" href="{canonical}">{extra_head}</head>'
                 f'<body><h1>{h1}</h1></body></html>'
             )
 
@@ -219,6 +219,53 @@ class MetadataTests(unittest.TestCase):
             )
             with self.assertRaisesRegex(AssertionError, "duplicate title"):
                 check_built_seo.check_site(root)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            u1 = "https://zeroshot.sh/docs/"
+            write_site(
+                root,
+                {
+                    "index.html": make_html("zeroshot documentation", "Valid overview description for zeroshot docs.", u1),
+                    "guide/index.html": make_html("Build a graph | zeroshot docs", "Distinct description for the guide page.", u1),
+                },
+                [u1],
+            )
+            with self.assertRaisesRegex(AssertionError, "duplicate canonical"):
+                check_built_seo.check_site(root)
+
+            write_site(
+                root,
+                {
+                    "index.html": make_html("zeroshot documentation", "Valid overview description for zeroshot docs.", u1),
+                    "guide/index.html": make_html("Build a graph | zeroshot docs", "Distinct description for the guide page.", u1),
+                },
+                [u1, u1],
+            )
+            with self.assertRaisesRegex(AssertionError, "duplicate URL"):
+                check_built_seo.check_site(root)
+
+        for label, extra_head in (
+            ("noindex-first", '<meta name="robots" content="noindex"><meta name="robots" content="index">'),
+            ("index-first", '<meta name="robots" content="index"><meta name="robots" content="noindex">'),
+        ):
+            with self.subTest(robots_order=label), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                u1 = "https://zeroshot.sh/docs/"
+                write_site(
+                    root,
+                    {
+                        "index.html": make_html(
+                            "zeroshot documentation",
+                            "Valid overview description for zeroshot docs.",
+                            u1,
+                            extra_head=extra_head,
+                        ),
+                    },
+                    [u1],
+                )
+                with self.assertRaisesRegex(AssertionError, "noindex"):
+                    check_built_seo.check_site(root)
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

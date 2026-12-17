@@ -184,14 +184,24 @@ it('runs package generation checks for canonical remote skills and both client c
 });
 
 it('keeps ordinary documentation changes in the strict docs lane', () => {
-  assert.equal(classifyPath('docs/concepts/targets.md'), 'docs');
-  assert.deepEqual(selections(classifyPaths(['docs/concepts/targets.md'])), {
-    native: false,
-    python: false,
-    tooling: false,
-    npm: false,
-    docs: true,
-  });
+  for (const pathname of [
+    'docs/concepts/targets.md',
+    'tests/docs/check_built_seo.py',
+    'tests/docs/render_metadata.py',
+  ]) {
+    assert.equal(classifyPath(pathname), 'docs', pathname);
+    assert.deepEqual(
+      selections(classifyPaths([pathname])),
+      {
+        native: false,
+        python: false,
+        tooling: false,
+        npm: false,
+        docs: true,
+      },
+      pathname
+    );
+  }
 });
 
 it('runs strict docs alongside direct Python SDK changes', () => {
