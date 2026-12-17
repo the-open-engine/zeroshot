@@ -129,7 +129,10 @@ async fn cancelled_input_failure_records_one_incomplete_usage_event() {
     let mut output = handle.take_initial_output().assert_value();
     let pid = wait_for_pid(&pid_path).await;
 
+    // A delayed caller must cancel before the fixture fails the pending input.
+    tokio::time::sleep(Duration::from_secs(3)).await;
     handle.cancel();
+    directory.write("pid.release", "cancelled");
     let (usages, completion) = tokio::join!(
         async {
             let mut usages = Vec::new();

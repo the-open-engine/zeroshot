@@ -32,12 +32,14 @@ for line in sys.stdin:
         thread = {} if scenario == 'missing-thread' else {'id': 'foreign-thread' if scenario == 'changed-thread' and method == 'thread/resume' else 'native-thread'}
         emit({'id': request['id'], 'result': {'thread': thread}})
         if scenario == 'input-failure':
-            # Close the actual protocol pipe during the large turn request, keeping stdout alive
-            # until cancellation. A transcript child's broken pipe would instead exit the bridge.
+            # Hold the large turn request until the caller cancels. Failing input first can
+            # legitimately finish this attempt and start continuation before cancellation.
             assert sys.stdin.read(1)
-            os.close(sys.stdin.fileno())
             with open(os.environ['PID_PATH'], 'a') as receipt:
                 receipt.write(str(os.getpid()) + '\n')
+            while not pathlib.Path(os.environ['PID_PATH'] + '.release').exists():
+                time.sleep(.01)
+            os.close(sys.stdin.fileno())
             while True:
                 time.sleep(60)
         if scenario == 'large-prompt':
