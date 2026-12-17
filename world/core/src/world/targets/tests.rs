@@ -164,6 +164,109 @@ fn native_town_identity_routes_checkout_activity_and_rejects_foreign_ids() {
 }
 
 #[test]
+fn configured_separate_clone_lanes_keep_the_native_town_identity() {
+    use crate::world::expedition_route::{ExpeditionRoute, expeditions};
+    use crate::world::metadata::SnapshotMetadata;
+
+    let dir = tempfile::tempdir().unwrap();
+    let primary = dir.path().join("primary");
+    std::fs::create_dir(&primary).unwrap();
+    let root = git_repo(&primary);
+    git(
+        &primary,
+        &["remote", "add", "origin", "git@forge.example:org/api.git"],
+    );
+    for (n, (origin, matches)) in [
+        (Some("https://forge.example:443/org/api.git"), true),
+        (Some("ssh://git@forge.example:22/org/api"), true),
+        (Some("https://other.example/org/api.git"), false),
+        (Some("ssh://git@forge.example:2222/org/api.git"), false),
+        (Some("https://forge.example:8443/org/api.git"), false),
+        (Some("https://forge.example/fork/api.git"), false),
+        (None, false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let name = format!("lane-{n}");
+        git(dir.path(), &["clone", "-q", "primary", &name]);
+        let checkout = dir.path().join(name);
+        if let Some(origin) = origin {
+            git(&checkout, &["remote", "set-url", "origin", origin]);
+        } else {
+            git(&checkout, &["remote", "remove", "origin"]);
+        }
+        git(&checkout, &["checkout", "-qb", "lane"]);
+        let info = repo::git_tools::git_info(&checkout).unwrap();
+        assert_ne!(info.canonical_root, root);
+        let feeds = feed(
+            dir.path(),
+            json!([{
+                "name":"hosted", "repoId":"forge:repository:1", "webUrl":"https://forge.example/org/api",
+                "lanes":[{"lane":"main", "checkout":primary}, {"lane":"work", "checkout":checkout}]
+            }]),
+        );
+        let mut targets = Targets::load(std::slice::from_ref(&root), &feeds);
+        assert_eq!(targets.entries.len(), 1);
+        let run = json!({"runId":"live", "title":"Independent change", "cwd":checkout,
+            "status":{"phase":"running"}});
+        let metadata = SnapshotMetadata::from_entries(&targets.configs, &targets.entries);
+        let active = expeditions(
+            std::slice::from_ref(&run),
+            &Default::default(),
+            &metadata,
+            &mut targets.entries,
+            false,
+            &Default::default(),
+        );
+        assert_eq!(active.len(), usize::from(matches), "{origin:?}");
+        if !matches {
+            let route = ExpeditionRoute::resolve(&run, &targets.configs, &targets.entries);
+            assert_eq!(route.snapshot(&run)["repoId"], info.repo_id);
+            continue;
+        }
+        assert_eq!(active[0]["repoId"], "forge:repository:1");
+        assert_eq!(active[0]["attachedTo"], "hosted");
+        assert_eq!(active[0]["repoRoot"], info.canonical_root);
+        assert_eq!(active[0]["checkoutRoot"], info.checkout_root);
+        assert_eq!(active[0]["branch"], "lane");
+        assert_eq!(targets.entries[0]["repoRoot"], root);
+        let agents = crate::agents::attach_agents(
+            &[json!({"id":"claude:lane", "cwd":checkout})],
+            &mut targets.entries,
+            &targets.configs,
+            false,
+            &mut |_, _| panic!("lane must already be bound"),
+        );
+        assert_eq!(agents[0]["repoId"], "forge:repository:1");
+        assert_eq!(agents[0]["checkoutRoot"], info.checkout_root);
+
+        let mut identified = run.clone();
+        identified["repoId"] = json!("forge:other");
+        assert!(
+            ExpeditionRoute::resolve(&identified, &targets.configs, &targets.entries)
+                .target(&targets.entries)
+                .is_none()
+        );
+        for lanes in [
+            json!([]),
+            json!([{"lane":"work", "checkout":checkout, "workspace":true}]),
+        ] {
+            let mut entries = targets.entries.clone();
+            entries[0]["lanes"] = lanes;
+            let mut named = run.clone();
+            named["attachedTo"] = json!("hosted");
+            assert!(
+                ExpeditionRoute::resolve(&named, &[], &entries)
+                    .target(&entries)
+                    .is_none(),
+                "an alias or display name alone must not bind an independent clone"
+            );
+        }
+    }
+}
+
+#[test]
 fn repository_only_replay_uses_the_native_towns_remote_alias() {
     struct ReplayHost;
     impl Host for ReplayHost {

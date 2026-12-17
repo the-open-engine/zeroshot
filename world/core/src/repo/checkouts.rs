@@ -12,13 +12,32 @@ pub fn canonical_root(root: &str) -> String {
 }
 
 /// A bound checkout inherits its town's resolved identity without losing its own worktree.
+/// A separate clone needs both an explicit local lane and a matching remote alias.
 /// A display-name match alone cannot replace another repository's identity.
 pub(crate) fn bound_repository_id(info: &GitInfo, entry: Option<&Value>) -> String {
     entry
         .filter(|entry| {
-            entry["repoRoot"]
-                .as_str()
-                .is_some_and(|root| canonical_root(root) == info.canonical_root)
+            let root = entry["repoRoot"].as_str();
+            if root.is_some_and(|root| canonical_root(root) == info.canonical_root) {
+                return true;
+            }
+            let alias = root
+                .and_then(super::git_tools::repository_id)
+                .filter(|id| !id.starts_with("local:"))
+                .or_else(|| {
+                    entry["webUrl"]
+                        .as_str()
+                        .and_then(super::git_tools::remote_id)
+                });
+            alias.as_deref() == Some(info.repo_id.as_str())
+                && entry["lanes"].as_array().is_some_and(|lanes| {
+                    lanes.iter().any(|lane| {
+                        lane["workspace"] != true
+                            && lane["checkout"]
+                                .as_str()
+                                .is_some_and(|path| canonical_root(path) == info.canonical_root)
+                    })
+                })
         })
         .and_then(|entry| entry["repoId"].as_str())
         .filter(|id| !id.is_empty())

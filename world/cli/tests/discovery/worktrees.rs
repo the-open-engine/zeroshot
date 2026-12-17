@@ -185,6 +185,129 @@ fn repository_only_runs_keep_native_town_history_in_both_input_orders() {
 }
 
 #[test]
+fn configured_separate_clone_keeps_live_and_replay_activity_on_the_native_town() {
+    let f = Fixture::new();
+    git(
+        &f.cwd,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "base",
+        ],
+    );
+    git(
+        &f.cwd,
+        &["remote", "add", "origin", "git@forge.example:org/api.git"],
+    );
+    git(&f.root, &["clone", "-q", "current", "lane"]);
+    let lane = f.root.join("lane").canonicalize().unwrap();
+    git(
+        &lane,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://forge.example/org/api.git",
+        ],
+    );
+    git(&lane, &["checkout", "-qb", "lane"]);
+    git(
+        &lane,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "lane history",
+        ],
+    );
+    let now = time::OffsetDateTime::now_utc().unix_timestamp() * 1000;
+    let mut runs = Vec::new();
+    for (n, phase) in [(1, "running"), (2, "finished")] {
+        let id = format!("{now:012x}-0000-7000-8000-{n:012x}");
+        runs.push(json!({"runId":id, "title":"Independent change", "cwd":lane,
+            "atCursor":"terminal", "status":{"phase":phase}}));
+        write(
+            &f.home.join(format!("watch-{id}")),
+            json!({"recordedAt":now,
+            "status":{"phase":phase, "activeExecutions":[]}}),
+        );
+    }
+    write(&f.home.join("runs"), json!({"runs":runs}));
+    let feed = f.root.join("lanes.json");
+    write(
+        &feed,
+        json!({"version":1, "factories":[{
+            "name":"hosted", "repoId":"forge:repository:1", "webUrl":"https://forge.example/org/api",
+            "lanes":[{"lane":"main", "checkout":f.cwd}, {"lane":"work", "checkout":lane}]
+        }]}),
+    );
+    for args in [
+        [
+            f.cwd.to_str().unwrap(),
+            "--factory-feed",
+            feed.to_str().unwrap(),
+        ],
+        [
+            "--factory-feed",
+            feed.to_str().unwrap(),
+            f.cwd.to_str().unwrap(),
+        ],
+    ] {
+        let exported = f.snapshot(&args);
+        let server = f.server(&args);
+        let status = server.until(|s| s.get("loading").is_none() && s.get("hydrating").is_none());
+        for data in [&exported, &status] {
+            assert_eq!(data["factories"].as_array().unwrap().len(), 1);
+            assert_eq!(data["factories"][0]["checkoutRoot"], json!(f.cwd));
+            assert_eq!(data["factories"][0]["settlement"]["totalCommits"], 1);
+            assert_eq!(data["expeditions"].as_array().unwrap().len(), 1, "{data}");
+            assert_eq!(data["expeditionTimeline"].as_array().unwrap().len(), 2);
+            for activity in data["expeditions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .chain(data["expeditionTimeline"].as_array().unwrap())
+            {
+                assert_eq!(activity["repoId"], "forge:repository:1");
+                assert_eq!(activity["attachedTo"], "hosted");
+                assert_eq!(activity["repoRoot"], json!(lane));
+                assert_eq!(activity["checkoutRoot"], json!(lane));
+                assert_eq!(activity["branch"], "lane");
+            }
+            assert!(
+                data["expeditionTimeline"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|r| r["run"] == runs[1]["runId"] && r["ended"].is_string())
+            );
+        }
+    }
+    let calls = fs::read_to_string(f.home.join("watch-calls")).unwrap();
+    assert_eq!(
+        calls
+            .lines()
+            .filter(|id| *id == runs[1]["runId"].as_str().unwrap())
+            .count(),
+        1,
+        "completed lane replay must reuse its trace cache"
+    );
+}
+
+#[test]
 fn native_town_identity_reaches_local_runs_and_transcripts() {
     let f = Fixture::new();
     let wt = prepare(&f);
