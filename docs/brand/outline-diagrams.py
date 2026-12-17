@@ -12,7 +12,7 @@ from fontTools.ttLib import TTFont
 NS = 'http://www.w3.org/2000/svg'
 ET.register_namespace('', NS)
 ROOT = Path(__file__).resolve().parent
-FONTS = {'hand': 'reenie-beanie.ttf', 'body': 'spline-sans.ttf'}
+FONTS = {'hand': 'reenie-beanie.ttf', 'body': 'spline-sans.ttf', 'caveat': 'caveat.ttf'}
 
 
 def outline_label(element, fonts):
