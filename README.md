@@ -8,9 +8,9 @@
 
 Your software factory as a typed JSON directed cyclic graph. Wrap Claude Code, Codex, Copilot CLI, and other coding agents in a deterministic engine.
 
-[zeroshot.sh](https://zeroshot.sh/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot) · [Docs](https://zeroshot.sh/docs/) · [Graph mechanisms](https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#mechanisms) · [World](https://zeroshot.sh/world/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot) · [Research blog](https://zeroshot.sh/blog/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot) · [Platform](https://app.zeroshot.sh/docs) · [Discord](https://theopenengine.com/discord)
+[zeroshot.sh](https://zeroshot.sh/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot) · [Docs](https://zeroshot.sh/docs/) · [Graph mechanisms](https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#mechanisms) · [World](https://zeroshot.sh/world/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot) · [Research blog](https://zeroshot.sh/blog/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot) · [Platform](https://app.zeroshot.sh/docs) · [Discord](https://theopenengine.com/discord?from=readme)
 
-[![GitHub stars](https://img.shields.io/github/stars/the-open-engine/zeroshot?style=flat&color=c2240c&labelColor=26221c)](https://github.com/the-open-engine/zeroshot/stargazers) [![npm](https://img.shields.io/npm/v/@the-open-engine-company/zeroshot?style=flat&color=4a433a&labelColor=26221c)](https://www.npmjs.com/package/@the-open-engine-company/zeroshot) [![PyPI](https://img.shields.io/pypi/v/the-open-engine-zeroshot?style=flat&color=4a433a&labelColor=26221c)](https://pypi.org/project/the-open-engine-zeroshot/) [![license](https://img.shields.io/badge/license-MIT-4a433a?style=flat&labelColor=26221c)](LICENSE)
+[![GitHub stars](https://img.shields.io/github/stars/the-open-engine/zeroshot?style=flat&color=c2240c&labelColor=26221c)](https://github.com/the-open-engine/zeroshot/stargazers) [![npm](https://img.shields.io/npm/v/@the-open-engine-company/zeroshot?style=flat&color=4a433a&labelColor=26221c)](https://www.npmjs.com/package/@the-open-engine-company/zeroshot) [![PyPI](https://img.shields.io/pypi/v/the-open-engine-zeroshot?style=flat&color=4a433a&labelColor=26221c)](https://pypi.org/project/the-open-engine-zeroshot/) [![license](https://img.shields.io/badge/license-MIT-4a433a?style=flat&labelColor=26221c)](LICENSE) [![discord](https://img.shields.io/discord/1435269500634140884?style=flat&label=discord&color=4a433a&labelColor=26221c)](https://theopenengine.com/discord?from=readme)
 
 </div>
 
@@ -176,6 +176,9 @@ zeroshot it
 
 For a hand-written graph, follow the [review loop guide](docs/guides/review-loop.md).
 
+Want feedback on your graph? Post it in [Discord](https://theopenengine.com/discord?from=readme).
+If setup or a run fails, tell us in [Discord](https://theopenengine.com/discord?from=readme).
+
 ## Built-in graphs
 
 Run any built-in graph as is, or export its JSON as the start of your own with `zeroshot template show <name> --json`.
@@ -230,7 +233,7 @@ factories onto the map.
 
 ## Community
 
-[The Open Engine](https://theopenengine.com/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot) · [Discord](https://theopenengine.com/discord) · [X](https://x.com/OpenEngineHQ) · [LinkedIn](https://www.linkedin.com/company/the-open-engine-company/) · [Instagram](https://www.instagram.com/theopenengine/)
+[The Open Engine](https://theopenengine.com/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot) · [Discord](https://theopenengine.com/discord?from=readme) · [X](https://x.com/OpenEngineHQ) · [LinkedIn](https://www.linkedin.com/company/the-open-engine-company/) · [Instagram](https://www.instagram.com/theopenengine/)
 
 ## Contributing
 

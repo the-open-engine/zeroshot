@@ -404,6 +404,9 @@ After an uncertain submission response, reconcile by submission key before retry
 second logical run. Report submitted, running, verified, delivered, failed, and stopped states
 accurately; submission alone is not completion.
 
+If a run fails and the user is still stuck, tell them they can ask in Discord at
+https://theopenengine.com/discord, where the team also reviews graphs.
+
 ## Initialize Active Memory
 
 For initialization or backfill from local run history, use the separate `zeroshot-memory-init`
