@@ -14,7 +14,8 @@ interface Material { id: string; look: PatchLook; grid: ReturnType<typeof outlin
 const materials: Material[] = [];
 const knownMaterials = new WeakMap<SettlementClearing, { material: Material; maturity: number; ruin: number; neighbours: SettlementClearing[] }>();
 let materialId = 0;
-const surfaces = new WeakMap<CanvasRenderingContext2D, TerrainCache>();
+type TownSurfaces = Map<string, TerrainCache>;
+const surfaces = new WeakMap<CanvasRenderingContext2D, TownSurfaces>();
 
 const LOOK_STEP = { radius: 0.05, grade: 0.02 };
 
@@ -135,9 +136,23 @@ export function drawNativeTowns(
   }, interactive);
 }
 
+/** Keep only visible layers. Each needs its own cache so overlapping towns cannot evict one another. */
+export function drawTiledTowns(
+  ctx: CanvasRenderingContext2D, cam: ScreenCamera, world: World,
+  clearings: SettlementClearing[], shader: TileShader, budget?: TileBudget,
+) {
+  const visible: TownSurfaces = new Map();
+  let settled = true;
+  for (const comp of world.compounds) {
+    if (!drawAoeClearing(ctx, comp, clearings, cam, shader, budget, visible)) settled = false;
+  }
+  surfaces.set(ctx, visible);
+  return settled;
+}
+
 export function drawAoeClearing(
   ctx: CanvasRenderingContext2D, comp: Compound, allClearings: SettlementClearing[] = [],
-  cam?: ScreenCamera, shader: TileShader = CPU_SHADER, overlayBudget?: TileBudget,
+  cam?: ScreenCamera, shader: TileShader = CPU_SHADER, overlayBudget?: TileBudget, visible?: TownSurfaces,
 ) {
   const clearing = comp.clearing;
   if (!clearing || !comp.snap.founded) return true;
@@ -148,10 +163,13 @@ export function drawAoeClearing(
     return true;
   }
   const bounds = clearingBounds(clearing);
+  const rect = cameraViewRect(cam);
+  if (bounds.x1 <= rect.x0 || bounds.x0 >= rect.x1 || bounds.y1 <= rect.y0 || bounds.y0 >= rect.y1) return true;
   const near = nearClearings(clearing, allClearings);
   const material = materialFor(comp, clearing, near);
-  let cache = surfaces.get(ctx);
-  if (!cache) { cache = createTerrainCache(() => document.createElement('canvas')); surfaces.set(ctx, cache); }
+  const cache = surfaces.get(ctx)?.get(material.id) ?? createTerrainCache(() => document.createElement('canvas'));
+  if (visible) visible.set(material.id, cache);
+  else surfaces.set(ctx, new Map([[material.id, cache]]));
   const opts = { maturity: material.look.maturity, isFactory: material.look.kind === 'factory', ruin: material.look.ruin, others: material.near };
   return drawTerrainTiles(ctx, cam, cache, (target, tile) => {
     if (shader.kind === 'webgl') {

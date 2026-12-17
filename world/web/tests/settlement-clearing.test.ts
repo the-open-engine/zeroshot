@@ -286,6 +286,35 @@ test('a changed town paints immediately at display density and a held frame reus
   }
 });
 
+test('zooming out over more towns than one tile cache can hold settles and stops painting', () => {
+  const ctx = makeStubCtx(), env = testGeometry(ctx)._env;
+  Object.assign(env.cam, { x: 0, y: 0, w: 256, h: 256, dpr: 1, scale: 1 / 256 });
+  const town = buildCluster().compounds[0];
+  // Distinct towns share one screen tile at this scale. Each needs its own transparent layer.
+  const compounds = Array.from({ length: 52 }, (_, i) => ({
+    ...town, townId: String(i),
+    clearing: { ...town.clearing!, cx: 512 + 64 * (i % 8), cy: 64 * Math.floor(i / 8) },
+  }));
+  const world = { compounds } as World;
+  const ground = buildGround('tiles');
+  let paints = 0;
+  const g = globalThis as { document?: unknown };
+  g.document = { createElement: () => ({ getContext: () => ({
+    createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+    putImageData() { paints++; },
+  }) }) };
+  try {
+    assert.equal(ground.drawTowns(env, world, [], true), false);
+    const settle = () => ground.drawTowns(env, world, [], false);
+    for (let i = 0; i < compounds.length && !settle(); i++) env.nowMs += 16;
+    const complete = paints;
+    assert.equal(settle(), true);
+    assert.equal(paints, complete, 'a stationary frame reuses all town tiles');
+  } finally {
+    delete g.document;
+  }
+});
+
 const nativeDate = (day: number) => new Date(Date.UTC(2026, 0, 1 + day)).toISOString();
 
 function nativeRepo(name: string, commits: number, loc: number): Factory {

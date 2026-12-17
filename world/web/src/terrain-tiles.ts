@@ -144,7 +144,9 @@ export function drawTerrainTiles(
     if (!interactive) cache.settledLevel = targetLevel;
     return true;
   }
-  const limit = Math.max(48, 2 * (Math.ceil(cam.w * cam.dpr / stride) + 1) * (Math.ceil(cam.h * cam.dpr / stride) + 1));
+  const limit = options.bounds
+    ? 2 * (grid.i1 - grid.i0) * (grid.j1 - grid.j0)
+    : Math.max(48, 2 * (Math.ceil(cam.w * cam.dpr / stride) + 1) * (Math.ceil(cam.h * cam.dpr / stride) + 1));
   const refining = options.previewKey !== undefined;
   const budget = options.overlayBudget ?? { remaining: interactive ? INTERACTIVE_TILE_BUDGET : Infinity };
   if (refining && !options.overlayBudget) budget.remaining = interactive ? 0 : (options.refineBudget ?? REFINE_TILE_BUDGET);

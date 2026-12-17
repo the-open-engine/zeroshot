@@ -4,7 +4,7 @@
  */
 import { coastContentKey, drawNativeContours, drawNativeTerrain, paintAoeTerrain, terrainMaterialKey } from '../aoe-terrain';
 import { drawNativeCanyon } from '../skins/orbital-terrain';
-import { drawAoeClearing, drawNativeTowns } from '../ground-patch';
+import { drawNativeTowns, drawTiledTowns } from '../ground-patch';
 import { createRenderer, nativeViewport, releaseRenderer, rendererName, type GlRenderer } from '../native-ground';
 import type { SettlementClearing } from '../settlement-clearing';
 import type { NativeTerrain } from '../skin-types';
@@ -70,10 +70,7 @@ function tiledGround(choice: GroundChoice, shared: GlRenderer | null): Ground {
     drawTowns: (env, world, clearings, interactive = false) => {
       const progressive = canRefine(env, interactive || refiningTowns.has(env.ctx));
       const budget = progressive ? { remaining: interactive ? 0 : 1, interactive } : undefined;
-      let settled = true;
-      for (const comp of world.compounds) {
-        if (!drawAoeClearing(env.ctx, comp, clearings, env.cam, shader, budget)) settled = false;
-      }
+      const settled = drawTiledTowns(env.ctx, env.cam, world, clearings, shader, budget);
       if (settled) refiningTowns.delete(env.ctx);
       else refiningTowns.add(env.ctx);
       return settled;
