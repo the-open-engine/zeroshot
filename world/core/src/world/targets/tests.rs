@@ -164,6 +164,77 @@ fn native_town_identity_routes_checkout_activity_and_rejects_foreign_ids() {
 }
 
 #[test]
+fn repository_only_replay_uses_the_native_towns_remote_alias() {
+    struct ReplayHost;
+    impl Host for ReplayHost {
+        fn now(&self) -> time::OffsetDateTime {
+            time::OffsetDateTime::now_utc()
+        }
+        fn run(&self, _: &[String], _: Option<&Path>, _: u64, _: Option<&str>) -> host::CmdResult {
+            panic!("repository replay must not launch a command")
+        }
+        fn stream_lines(&self, _: &[String], _: u64, _: bool) -> Vec<String> {
+            vec![
+                json!({"recordedAt":self.now().unix_timestamp() * 1000,
+                "status":{"phase":"finished", "activeExecutions":[]}})
+                .to_string(),
+            ]
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = git_repo(dir.path());
+    git(
+        dir.path(),
+        &["remote", "add", "origin", "git@forge.example:org/api.git"],
+    );
+    let checkout = dir.path().join("selected");
+    git(
+        dir.path(),
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "selected",
+            checkout.to_str().unwrap(),
+        ],
+    );
+    let checkout = checkout.canonicalize().unwrap();
+    let feeds = feed(
+        dir.path(),
+        json!([{
+            "name":"hosted", "repoId":"forge:repository:1", "webUrl":"https://forge.example/org/api.git"
+        }]),
+    );
+    let mut targets = Targets::load(&[checkout.to_string_lossy().into_owned()], &feeds);
+    assert_eq!(targets.entries.len(), 1);
+    assert_eq!(targets.entries[0]["checkoutRoot"], json!(checkout));
+    let run = json!({"runId":"completed", "title":"Independent change", "atCursor":"terminal",
+        "source":{"repository":"org/api"}, "status":{"phase":"finished"}});
+    for _ in 0..2 {
+        let timeline = crate::traces::attach_with_scope(
+            &mut targets.entries,
+            &targets.configs,
+            std::slice::from_ref(&run),
+            crate::traces::RunContext {
+                host: &ReplayHost,
+                cache_dir: dir.path(),
+                repo_root: &repo::repo_root,
+            },
+            false,
+        );
+        assert_eq!(
+            timeline.len(),
+            1,
+            "completed repository-only runs must survive scoped replay"
+        );
+        assert_eq!(timeline[0]["repoRoot"], path);
+        assert_eq!(timeline[0]["repoId"], "forge:repository:1");
+        assert_eq!(timeline[0]["attachedTo"], "hosted");
+        assert!(timeline[0]["ended"].is_string());
+    }
+}
+
+#[test]
 fn parallel_lookups_keep_configured_order_and_isolate_missing_repos() {
     let dir = tempfile::tempdir().unwrap();
     let repo_dir = dir.path().join("present");

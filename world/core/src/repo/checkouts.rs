@@ -27,23 +27,35 @@ pub(crate) fn bound_repository_id(info: &GitInfo, entry: Option<&Value>) -> Stri
 }
 
 /// A run started from a repository instead of a local folder belongs to that repository's
-/// checkout on the map. `owner/name` must match the end of an entry's `repoId`; a bare name
-/// could be anyone's repository. Live and replay routing share this rule.
+/// checkout on the map. The remote alias remains usable when `repoId` is opaque, but
+/// must identify one town. A bare name could be anyone's repository.
 pub fn source_root(run: &Value, entries: &[Value]) -> Option<String> {
     let source = run["source"]["repository"].as_str()?.to_lowercase();
     if !source.contains('/') {
         return None;
     }
     let suffix = format!("/{source}");
-    entries
-        .iter()
-        .find(|e| {
-            e["repoId"]
+    let identity = run["repoId"].as_str().filter(|id| !id.is_empty());
+    let mut matching = entries.iter().filter(|e| {
+        if let Some(id) = identity {
+            return e["repoId"] == id;
+        }
+        e["repoId"]
+            .as_str()
+            .is_some_and(|id| id.to_lowercase().ends_with(&suffix))
+            || e["webUrl"]
                 .as_str()
+                .and_then(super::git_tools::remote_id)
                 .is_some_and(|id| id.to_lowercase().ends_with(&suffix))
-        })?
+    });
+    let entry = matching.next()?;
+    if matching.next().is_some() {
+        return None;
+    }
+    entry
         .get("repoRoot")?
         .as_str()
+        .filter(|root| !root.is_empty())
         .map(str::to_owned)
 }
 

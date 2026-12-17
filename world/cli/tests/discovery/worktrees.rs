@@ -105,6 +105,86 @@ fn linked_checkout_deduplicates_and_preserves_recorded_run_identity() {
 }
 
 #[test]
+fn repository_only_runs_keep_native_town_history_in_both_input_orders() {
+    let f = Fixture::new();
+    let wt = prepare(&f);
+    git(
+        &f.cwd,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "git@github.com:example/worktree-fixture.git",
+        ],
+    );
+    let now = time::OffsetDateTime::now_utc().unix_timestamp() * 1000;
+    let mut rows = Vec::new();
+    for (n, phase) in [(1, "running"), (2, "finished")] {
+        let id = format!("{now:012x}-0000-7000-8000-{n:012x}");
+        rows.push(
+            json!({"runId":id, "title":"Independent change", "atCursor":"terminal",
+            "source":{"repository":"example/worktree-fixture"}, "status":{"phase":phase}}),
+        );
+        write(
+            &f.home.join(format!("watch-{id}")),
+            json!({"recordedAt":now,
+            "status":{"phase":phase, "activeExecutions":[]}}),
+        );
+    }
+    write(&f.home.join("runs"), json!({"runs":rows}));
+    let feed = f.root.join("native.json");
+    write(
+        &feed,
+        json!({"version":1, "factories":[{"name":"hosted", "repoId":"forge:repository:1",
+        "webUrl":"https://github.com/example/worktree-fixture.git"}]}),
+    );
+    for args in [
+        [
+            wt.to_str().unwrap(),
+            "--factory-feed",
+            feed.to_str().unwrap(),
+        ],
+        [
+            "--factory-feed",
+            feed.to_str().unwrap(),
+            wt.to_str().unwrap(),
+        ],
+    ] {
+        let exported = f.snapshot(&args);
+        let server = f.server(&args);
+        let status = server.until(|s| s.get("loading").is_none() && s.get("hydrating").is_none());
+        for data in [&exported, &status] {
+            assert_eq!(data["factories"].as_array().unwrap().len(), 1);
+            assert_eq!(data["factories"][0]["checkoutRoot"], json!(wt));
+            assert_eq!(data["expeditions"].as_array().unwrap().len(), 1);
+            let timeline = data["expeditionTimeline"].as_array().unwrap();
+            assert_eq!(timeline.len(), 2, "{data}");
+            for run in timeline {
+                assert_eq!(run["repoId"], "forge:repository:1");
+                assert_eq!(run["repoRoot"], json!(f.cwd));
+                assert_eq!(run["attachedTo"], "hosted");
+            }
+            assert!(
+                timeline
+                    .iter()
+                    .any(|r| r["run"] == rows[1]["runId"] && r["ended"].is_string())
+            );
+            assert_eq!(data["expeditions"][0]["repoId"], "forge:repository:1");
+            assert!(data["expeditions"][0]["checkoutRoot"].is_null());
+        }
+    }
+    let calls = fs::read_to_string(f.home.join("watch-calls")).unwrap();
+    assert_eq!(
+        calls
+            .lines()
+            .filter(|id| *id == rows[1]["runId"].as_str().unwrap())
+            .count(),
+        1,
+        "completed replay must reuse its trace cache"
+    );
+}
+
+#[test]
 fn native_town_identity_reaches_local_runs_and_transcripts() {
     let f = Fixture::new();
     let wt = prepare(&f);
