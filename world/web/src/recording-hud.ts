@@ -58,12 +58,13 @@ export function datePanel(c: CanvasRenderingContext2D, state: AppState, cam: Cam
   if (!caption) return;
   const { scopeName, dateStr } = caption;
   const prog = Math.max(0, Math.min(1, (state.tlFrac - state.tlIn) / Math.max(0.001, state.tlOut - state.tlIn)));
-  c.font = `600 13px ${tok.hudFont}`;
-  const dW = c.measureText(dateStr).width;
+  // Keep the progress rail and label exclusion box fixed as the date and counts change.
+  const dateWidth = 128;
+  const countersWidth = state.recCounters ? 224 : 0;
   c.font = `500 12px ${tok.hudFont}`;
-  const sW = scopeName ? Math.min(c.measureText(scopeName + ' · ').width, Math.max(0, cam.w - dW - 64)) : 0;
+  const sW = scopeName ? Math.min(c.measureText(scopeName + ' · ').width, Math.max(0, cam.w - dateWidth - 64)) : 0;
   const counters = state.recCounters ? recordingCounters(state) : '';
-  const hw = Math.min(cam.w - 36, Math.max(132, sW + dW + 28, c.measureText(counters).width + 28));
+  const hw = Math.min(cam.w - 36, Math.max(sW + dateWidth, countersWidth) + 28);
   const hx = cam.w - hw - 18;
   const height = counters ? 53 : 34;
   const hy = cam.h - height - 18;
