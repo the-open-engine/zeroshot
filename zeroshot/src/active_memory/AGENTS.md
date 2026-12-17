@@ -6,6 +6,11 @@ identity. Respect each scope's recall and collection settings. Keep the native t
 available for steering when both memory scopes are off.
 [Lifecycle and storage](../../../docs/reference/active-memory.md)
 
+For Windows export regressions, recreate SQLite sidecars with an independent writer and compare
+security descriptors before and after reading. Clear inherited `PSModulePath` in Windows PowerShell
+ACL probes so a PowerShell 7 parent cannot redirect module loading.
+[Windows export tests](tests/export_tests/windows.rs)
+
 Use observed completions, tool receipts and source revisions for discoveries. Record a lesson as
 delivered only when a receipt confirms it. At maintenance, bind each
 decision to the frozen lesson revision and commit a specialist's complete batch set atomically.

@@ -280,3 +280,6 @@ fn oversized_node_input_is_visible_in_foreground_status_and_logs() {
     }
     assert!(!fixture.workspace.join("mutation.txt").exists());
 }
+
+#[path = "native_v2_cli_portable/memory_export.rs"]
+mod memory_export;

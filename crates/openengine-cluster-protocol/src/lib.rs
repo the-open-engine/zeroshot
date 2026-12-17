@@ -11,6 +11,8 @@ pub mod graph;
 mod graph_profile;
 pub mod lifecycle;
 pub mod logs;
+pub mod memory_export;
+pub use memory_export::*;
 pub mod native_v2_hosted;
 pub mod native_v2_observation;
 pub mod native_v2_run;

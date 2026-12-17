@@ -273,12 +273,11 @@ impl BrowserOrigin {
     }
 
     fn accepts(&self, headers: &HeaderMap) -> bool {
-        let host = exact_header(headers, header::HOST.as_str());
-        let origin = exact_header(headers, header::ORIGIN.as_str());
-        let site = exact_header(headers, "sec-fetch-site");
-        host == Ok(Some(self.authority.as_str()))
-            && origin.is_ok_and(|value| value.is_none_or(|value| value == self.origin))
-            && site.is_ok_and(|value| matches!(value, None | Some("same-origin" | "none")))
+        crate::native_v2_target_authority::browser::accepts_same_origin_headers(
+            &self.origin,
+            &self.authority,
+            |name| exact_header(headers, name),
+        )
     }
 }
 

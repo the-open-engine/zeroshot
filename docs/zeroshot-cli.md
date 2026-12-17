@@ -17,7 +17,7 @@ Commands:
   cleanup            Explicitly remove managed publications and discardable checkpoint lineages retained for at least 60 days. Logs, ledgers, library files and live local outputs are kept
   effect             Inspect and reconcile durable local script effects
   file               Manage files and named directory trees on the selected target. Bytes stream outside graph JSON
-  memory             Initialize local Active Memory through the canonical skill
+  memory             Export Active Memory lessons or initialize local memory
   acp                Serve one local Zeroshot profile as an experimental ACP agent over stdio
   world              Replay your repository's history on a local map (beta)
   ui                 Serve the local profile editor and live or recorded run history
@@ -362,15 +362,48 @@ Commands:
 ### `zeroshot memory`
 
 ```text
-Initialize local Active Memory through the canonical skill
+Export Active Memory lessons or initialize local memory
 
 Usage: zeroshot memory <COMMAND>
 
 Commands:
+  list  Export active lessons as one JSON snapshot. Defaults to JSON
   init  Initialize local Active Memory or resume its saved work
   help  Print this message or the help of the given subcommand(s)
 
 Options:
+  -h, --help
+          Print help
+```
+
+#### `zeroshot memory list`
+
+```text
+Export active lessons as one JSON snapshot. Defaults to JSON
+
+Usage: zeroshot memory list [OPTIONS]
+
+Options:
+      --json
+          Print JSON (also the default)
+
+      --target <NAME>
+          Named direct or hosted target; omitted selects local memory
+
+      --repository <OWNER/REPO>
+          GitHub owner/name; ambiguous identities require --repository-id
+
+      --repository-id <ID>
+          Exact opaque repository identity
+
+      --scope <SCOPE>
+          Limit to repository or graph lessons; omitted selects both
+
+          [possible values: repository, graph]
+
+      --graph-hash <HASH>
+          Lowercase SHA-256 of the compiled graph; implies graph scope
+
   -h, --help
           Print help
 ```
@@ -406,6 +439,7 @@ Print this message or the help of the given subcommand(s)
 Usage: zeroshot memory help [COMMAND]
 
 Commands:
+  list  Export active lessons as one JSON snapshot. Defaults to JSON
   init  Initialize local Active Memory or resume its saved work
   help  Print this message or the help of the given subcommand(s)
 ```
@@ -2431,7 +2465,7 @@ Commands:
   cleanup            Explicitly remove managed publications and discardable checkpoint lineages retained for at least 60 days. Logs, ledgers, library files and live local outputs are kept
   effect             Inspect and reconcile durable local script effects
   file               Manage files and named directory trees on the selected target. Bytes stream outside graph JSON
-  memory             Initialize local Active Memory through the canonical skill
+  memory             Export Active Memory lessons or initialize local memory
   acp                Serve one local Zeroshot profile as an experimental ACP agent over stdio
   world              Replay your repository's history on a local map (beta)
   ui                 Serve the local profile editor and live or recorded run history

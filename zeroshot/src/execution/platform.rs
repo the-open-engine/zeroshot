@@ -26,9 +26,11 @@ use windows as native;
 
 #[cfg(unix)]
 pub(crate) use native::retained_descriptor;
+#[cfg(unix)]
+pub(crate) use native::validate_private_file as validate_private_inherited_file;
 pub(crate) use native::validate_private_file;
 #[cfg(windows)]
-pub(crate) use native::private_inherited_file;
+pub(crate) use native::{private_inherited_file, validate_private_inherited_file};
 
 pub(crate) use native::{
     ControllerChild, FileIdentity, commit_file, controller_termination, create_private_directory,

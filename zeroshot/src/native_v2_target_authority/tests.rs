@@ -1427,3 +1427,6 @@ async fn obsolete_http_write_refuses_a_stalled_body_before_controller_or_submiss
     assert_eq!(factory.submissions.load(Ordering::SeqCst), 0);
     task.abort();
 }
+
+#[path = "tests/memory_export.rs"]
+mod memory_export;

@@ -27,6 +27,16 @@ use super::{TargetAuthorityError, TargetOecpAccess, TargetRecord};
 /// The external contract which hosting must implement before the native-v2 CLI can reach Platform.
 #[async_trait]
 pub trait TargetControlAuthority: Send + Sync {
+    async fn memory_export(
+        &self,
+        _target: &TargetRecord,
+        _request: openengine_cluster_protocol::MemoryExportRequest,
+    ) -> Result<openengine_cluster_protocol::MemoryExportResponse, TargetAuthorityError> {
+        Err(TargetAuthorityError::new(
+            "target does not advertise openengine.memory-export/v1",
+        ))
+    }
+
     async fn release_staged_uploads(
         &self,
         _target: &TargetRecord,

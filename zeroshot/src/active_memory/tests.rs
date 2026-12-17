@@ -147,7 +147,7 @@ fn retired_lessons_do_not_consume_live_lesson_capacity() {
     let transaction = connection.transaction().unwrap();
     for index in 0..=MAX_LESSONS {
         transaction.execute(
-            "INSERT INTO active_memory_records(id,revision,deleted,kind) VALUES(?1,1,1,'repository')",
+            "INSERT INTO active_memory_records(id,revision,deleted,kind,timestamp_revision) VALUES(?1,1,1,'repository',1)",
             [format!("retired-{index}")],
         ).unwrap();
     }
@@ -612,3 +612,5 @@ fn storage_rejects_symlinks_hardlinks_and_public_modes() {
         Err(ActiveMemoryError::UnsafeStorage)
     ));
 }
+
+mod export_tests;

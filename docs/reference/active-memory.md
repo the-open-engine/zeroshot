@@ -263,3 +263,83 @@ failed or partial reads must never masquerade as an empty lesson set.
 The native tool-call carrier also delivers [steers](../guides/observe-and-control.md#steer-a-run)
 with Active Memory off. When they share hook context on Codex or Hermes, steers arrive whole ahead
 of memory cards and have their own limits.
+
+## Memory export v1
+
+`zeroshot memory list --json [--target NAME] [--repository OWNER/REPO | --repository-id ID]`
+`[--scope repository|graph] [--graph-hash HASH]` uses a dedicated projection. Recall, publication,
+stored lesson bodies and discovery's overall version keep their existing contracts.
+
+The optional discovery marker is `extensions.memory_export = {"kind":"openengine.memory-export/v1"}`.
+The only route is same-origin `POST /native-v2/memory/export`, with `Content-Type: application/json`.
+Its JSON body is an object containing only optional string keys `repository`, `repository_id`,
+`scope`, `graph_hash`. Empty `{}` selects all authorized active lessons. Unknown/duplicate keys,
+null filters, invalid native identities, simultaneous name/ID and repository scope with a graph hash
+are invalid. The body limit is 8192 bytes, including whitespace; 8193 fails. No tenant, path,
+workspace or run selector is accepted. Standalone Direct access uses its fixed identity and the
+profile transport's strict Host, Origin, Sec-Fetch-Site and JSON checks, even without a UI.
+
+A successful response is HTTP 200, `Cache-Control: no-store`, without `Content-Range`. CLI stdout
+has the same one-document shape:
+
+```json
+{
+  "format_version": 1,
+  "lessons": [
+    {
+      "id": "lesson-7",
+      "revision": 3,
+      "scope": "graph",
+      "repository_id": null,
+      "repository": null,
+      "graph_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "node_id": "review",
+      "title": "Verify generated files",
+      "recommendation": "Run the schema check after editing protocol types.",
+      "created_at": null,
+      "updated_at": 1797465600000
+    }
+  ]
+}
+```
+
+Every shown field is required, including nulls. Repository scope requires `repository_id` and null
+`graph_hash`/`node_id`; graph scope requires a hash and node and permits a null repository identity.
+A nonnull `repository` must be a credential-free native GitHub owner/name of at most 255 UTF-8 bytes.
+Aliases never establish identity. `revision` is a native positive signed-64-bit-range integer;
+times are positive UTC Unix milliseconds or null. Titles and recommendations retain their native
+96/640-byte bounds. IDs sort in strict ascending byte order; duplicates and out-of-filter records
+invalidate the whole response. Additive response fields are compatible; incompatible formats need
+a new version. HTTP 206, malformed JSON, missing nullable fields and duplicate keys fail explicitly.
+
+Name resolution checks both runtime-derived GitHub keys against all retained associations,
+including tombstones, within the authorized snapshot and before scope/hash filters. Zero matches
+is empty, one selects that exact identity, and two fail with HTTP 409 `ambiguous_repository`, advising
+`--repository-id` and showing only safe candidate IDs. Exact repository association includes qualified
+graphs and excludes unqualified graphs. Omitted repository selectors include unqualified graphs.
+All scope/hash/repository filters intersect. Names preserve admitted spelling and never select
+other forges or local paths.
+
+The snapshot has at most 10,000 active lessons and at most 64 MiB of encoded UTF-8 JSON, including
+escaping and envelope. The dedicated response limit accommodates maximum valid projected records;
+no pagination, truncation or partial success is permitted. Errors use the target problem envelope
+and existing authentication status codes. Missing Platform schema/backend is an error; absence of an
+authorized organization namespace is empty. Export neither broadens task capabilities nor changes
+delegation permissions. Platform hosts implement their endpoint separately.
+
+Public Rust DTOs, validators, discovery marker and limits live in
+`openengine_cluster_protocol::memory_export` (also re-exported at the crate root). Generated schema
+and reusable positive/negative vectors are `protocol/openengine-cluster/v1/memory-export.schema.json`
+and `protocol/openengine-cluster/v1/fixtures/memory-export.json`.
+`zeroshot_engine::native_v2_hosting::{github_repository_keys, export_memory}` exposes exact native
+identity derivation and the read-only SQLite implementation. `ProductionTargetControllerFactory`
+uses its configured private SQLite path; remote backends are not implicitly exported.
+
+SQLite database schema 2 adds nullable `created_at`/`updated_at` independently of stored lesson-body
+schema 1. One transaction and host clock reading set both on insert; edits preserve creation time,
+set update time and increment revision. Migration preserves data, revisions, initialization receipts,
+tombstones and generation, retaining null historical times. Revision-bound timestamp guards reject
+older in-flight writers. Export reads supported schemas 1 and 2 without upgrading them, and checks
+decoded IDs, revisions and scopes against their stored columns in the same transaction.
+
+SQLite may create or update transient WAL coordination sidecars while listing; lesson data and schema stay unchanged. A read-only directory with an existing readable WAL/SHM pair is supported. If a checkpointed WAL database has no sidecars and its directory prevents SQLite from creating them, listing fails explicitly. It never repairs permissions or uses SQLite's immutable mode to bypass WAL coordination.

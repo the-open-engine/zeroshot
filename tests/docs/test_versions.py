@@ -253,6 +253,11 @@ class CanonicalTests(unittest.TestCase):
         configuration = (ROOT / "mkdocs.yml").read_text(encoding="utf-8")
         self.assertIn(f"\nsite_url: {versions.SITE_URL}\n", configuration)
 
+    def test_mkdocs_excludes_agent_guidance_files(self):
+        configuration = (ROOT / "mkdocs.yml").read_text(encoding="utf-8")
+        self.assertRegex(configuration, r"(?m)^exclude_docs:\s*\|\n(?:  [^\n]+\n)*  AGENTS\.md\n")
+        self.assertRegex(configuration, r"(?m)^exclude_docs:\s*\|\n(?:  [^\n]+\n)*  CLAUDE\.md\n")
+
 
 class PublicationTests(unittest.TestCase):
     def test_minor_updates_allow_forward_progress_and_identical_retries(self):

@@ -33,6 +33,8 @@ mod history_transport;
 mod lost_submission_reply;
 #[path = "hosted_authority/machine.rs"]
 mod machine;
+#[path = "hosted_authority/memory_export.rs"]
+mod memory_export;
 #[path = "hosted_authority/problem_errors.rs"]
 mod problem_errors;
 #[path = "hosted_authority/profile_imports.rs"]

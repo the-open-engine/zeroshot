@@ -120,6 +120,7 @@ fn assert_run_routing_follows_the_authored_target() {
 
 fn assert_management_routing_follows_the_authored_target() {
     assert_route_pairs(&[
+        (&["memory", "list"], &["memory", "list", "--target", "prod"]),
         (
             &["connection", "list"],
             &["connection", "list", "--target", "prod"],

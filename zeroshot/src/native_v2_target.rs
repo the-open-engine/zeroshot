@@ -403,6 +403,18 @@ where
             .map_err(|error| self.authority.redact_error(error).into_cli(&target))
     }
 
+    async fn memory_export(
+        &self,
+        name: &str,
+        request: openengine_cluster_protocol::MemoryExportRequest,
+    ) -> Result<openengine_cluster_protocol::MemoryExportResponse, NativeV2CliError> {
+        let target = self.target(name)?;
+        self.authority
+            .memory_export(&target, request)
+            .await
+            .map_err(|error| self.authority.redact_error(error).into_cli(&target))
+    }
+
     async fn profile_list(
         &self,
         name: &str,

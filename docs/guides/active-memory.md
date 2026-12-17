@@ -112,6 +112,52 @@ built-in undo for changed or retired lessons. To back up or move it, stop all ze
 using the store and copy the whole `active-memory/` directory, including SQLite journal files.
 Restore it while those processes are stopped.
 
+## Export lessons during a run
+
+`memory list` prints one JSON document containing active lessons, including lessons for unrelated
+graphs. It works while runs publish new lessons and needs no run history or model connection.
+
+```bash
+zeroshot memory list --json > lessons.json
+zeroshot memory list --repository owner/repo
+zeroshot memory list --target docker --repository owner/repo --scope repository
+zeroshot memory list --target platform --repository-id repo:YOUR_ID --scope graph
+zeroshot memory list --graph-hash aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+```
+
+JSON is the default; `--json` is explicit and optional. Omitting filters exports the whole authorized
+store, including graphs without a repository. `--repository` accepts a GitHub `owner/name` using the
+admitted spelling. It checks both native GitHub identity namespaces. If both are retained, even when
+one has only deleted lessons, the command fails and lists safe candidate IDs for `--repository-id`.
+An exact repository filter includes repository-qualified graph lessons and excludes unqualified
+graphs. Names are never matched by display labels, paths or other forges.
+
+`--scope repository|graph` defaults to both. `--graph-hash` accepts a 64-character lowercase SHA-256,
+implies graph scope and conflicts with `--scope repository`. All filters intersect. No matches,
+a missing local database or an absent authorized organization namespace returns
+`{"format_version":1,"lessons":[]}`. Unsupported target access, missing hosted schema/backend,
+unreadable storage and corrupt or oversized snapshots are errors, with a nonzero exit status.
+
+The result is a complete snapshot sorted by lesson ID, bounded to 10,000 active lessons and 64 MiB
+of UTF-8 JSON. It contains no evidence, deletion history or matching details. `repository_id` is the
+stored identity; `repository` is a verified owner/name when known, otherwise null. An export by name
+uses that name; local queries without trusted alias metadata return null. Older lessons can lack
+repository associations or creation/update times. Times, when known, are UTC Unix milliseconds.
+Edits advance each lesson's revision even within one millisecond. This is a snapshot, not a sync
+cursor or a restorable SQLite backup.
+
+Local listing opens an existing database read-only, validates schema and records in one WAL-aware
+transaction, and never initializes, migrates or repairs storage. SQLite may coordinate through
+transient WAL sidecars. If it cannot safely read the snapshot, export fails. A later normal writable
+open atomically upgrades old stores; historical timestamps remain null, and future writes record
+times. Older writers must be upgraded before writing the new schema.
+
+Named targets must advertise `openengine.memory-export/v1`; there is no local fallback. Standalone
+Direct targets expose their configured shared store under their fixed target identity. Private task
+listeners and generic hosted listeners refuse this route. Platform supplies its own authorized
+organization endpoint, with existing authentication and delegation permissions. The CLI refuses
+partial responses and cross-origin redirects. See the [shared HTTP contract](../reference/active-memory.md#memory-export-v1).
+
 ## Initialize from local history
 
 Ask your agent to use the `zeroshot-memory-init` skill to learn from completed local runs.
