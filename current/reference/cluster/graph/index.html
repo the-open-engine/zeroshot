@@ -3389,8 +3389,8 @@ restored checkpoint prerequisites.</p>
 </tr>
 <tr>
 <td>Codex</td>
-<td>No distinct signal in exec JSON: <code>error</code> and <code>turn.failed.error</code> expose only <code>message</code>; remains <code>crash</code>/<code>declared_failure</code>.</td>
-<td>Same message-only exec error; remains <code>crash</code>/<code>declared_failure</code>.</td>
+<td>Terminal app-server <code>codexErrorInfo: unauthorized</code>.</td>
+<td>Terminal app-server <code>codexErrorInfo: modelNotFound</code>.</td>
 </tr>
 <tr>
 <td>Copilot</td>
@@ -3437,12 +3437,12 @@ allowed status), and rejected limits followed by a successful result do not fail
 transient throttling without that confirmed rejection keeps its existing retry behavior.</p>
 <p>Antigravity's <code>AGY_ERROR</code> status <code>RESOURCE_EXHAUSTED</code> on a failed result is confirmed quota
 exhaustion too.</p>
-<p>Codex exec usage-limit failures remain <code>crash</code>/<code>declared_failure</code>: its native <code>error</code> and
-<code>turn.failed.error</code> expose only <code>message</code>, including in
-<a href="https://github.com/openai/codex/blob/rust-v0.166.0/codex-rs/exec/src/exec_events.rs">Codex 0.166.0</a>.
-That interface has no machine-readable quota class or reset timestamp. Zeroshot does not classify
-the message wording, so these failures retain continue-once and authored crash attempts. The
-provider's reset hint remains in its diagnostic.</p>
+<p>Codex app-server terminal <code>codexErrorInfo: usageLimitExceeded</code> confirms quota exhaustion and
+uses the same refusal and manual-resume guidance without adapter continuation or crash retries.
+Retry notifications, transient <code>rateLimitExceeded</code>, unknown kinds and message-only errors keep
+their existing semantics. Zeroshot never classifies model/tool text or error wording. Native
+reset hints stay redacted and unchanged; no date or timezone is inferred. Live account exhaustion
+has not been verified; quota coverage uses a terminal native protocol stub.</p>
 <p>Built-in graphs take their existing failure route for a confirmed quota refusal. Custom guards
 and loops retain control of recovery; there is no global abort, cooldown, waiting until reset, or
 automatic resumption. After usage becomes available,
@@ -3852,7 +3852,7 @@ potential contributors until actual outcomes settle the join.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-12-12">12 December 2026</time>
+    Last updated <time datetime="2026-12-17">17 December 2026</time>
   </span>
 
     

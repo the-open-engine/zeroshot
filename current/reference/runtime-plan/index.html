@@ -4330,7 +4330,7 @@ Omitting it preserves existing behavior. Nodes sharing a lane can have different
 <tbody>
 <tr>
 <td>Codex</td>
-<td><code>args</code> for native <code>exec</code>/<code>exec resume</code> options</td>
+<td><code>args</code> for native app-server configuration and permission options</td>
 <td><code>{"args":["--config","web_search=\"disabled\""]}</code></td>
 </tr>
 <tr>
@@ -4405,10 +4405,10 @@ For OpenCode, Zeroshot reserves <code>--standalone</code>, <code>--server</code>
 session launch and workspace selection, and <code>--pure</code> to load its managed plugins. It also
 reserves <code>providers</code>, <code>agents</code>, <code>plugins</code> and <code>commands</code> and their singular aliases in node
 options. Native user and project configuration can still supply these settings.</p>
-<p>Codex <code>exec</code> subcommand tokens (<code>resume</code>, <code>fork</code>, <code>review</code>, <code>help</code>) are runtime-owned anywhere
+<p>Codex command tokens (<code>exec</code>, <code>app-server</code>, <code>resume</code>, <code>fork</code>, <code>review</code>, <code>help</code>) are runtime-owned anywhere
 in <code>args</code>; if a native option needs one as a literal value, use its <code>--option=value</code> form.
-For Codex sandbox overrides, pass <code>["--config", "sandbox_mode=\"...\""]</code> instead of
-<code>--sandbox</code>, which Codex rejects on <code>codex exec resume</code>.
+Codex sandbox and approval shorthand options are translated to app-server configuration overrides;
+<code>--config</code> TOML values remain native.
 Codex prompt attachments (<code>--image</code>/<code>-i</code>) are also runtime-owned. Claude reserves <code>--from-pr</code>, <code>--teleport</code>, <code>--system-prompt-file</code>
 and <code>--append-system-prompt-file</code> to preserve session and prompt ownership.</p>
 <p>Generated review-loop reviewers and built-in auxiliary memory agents retain inherited <code>harnessConfig</code>,
@@ -4477,7 +4477,7 @@ Named targets require <code>openengine.request-ask/v1</code>. See <a href="../..
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-12-12">12 December 2026</time>
+    Last updated <time datetime="2026-12-17">17 December 2026</time>
   </span>
 
     

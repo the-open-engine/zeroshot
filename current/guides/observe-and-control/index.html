@@ -3706,11 +3706,11 @@ resolved freshly. Native conversation restoration continues an existing conversa
 including after a model change, with the existing fresh-session fallback when restoration fails.</p>
 <p><code>--restart</code> begins at the original graph entry, including after an answer, resume or rewind.
 It removes the superseded graph history and appends the new work under the same run ID.</p>
-<p>Confirmed Claude account/session quota exhaustion fails promptly as <code>refusal</code>, with the affected
+<p>Confirmed native quota exhaustion (including Claude account/session limits and Codex
+<code>usageLimitExceeded</code>) fails promptly as <code>refusal</code>, with the affected
 node, available reset information and manual-resume guidance in <code>status</code> and terminal failure
 context. Resume after provider usage becomes available; Zeroshot does not wait or resume
-automatically. A clock hint without a date or timezone stays as supplied. Codex's message-only
-usage-limit errors retain their existing crash retries; see the
+automatically. A clock hint without a date or timezone stays as supplied. Unclassified errors retain their existing crash retries; see the
 <a href="../../reference/cluster/graph/#graph-contract">native failure signals</a>.</p>
 <p>Recovery keeps the current workspace by default, including edits made after failure. Direct
 targets keep their exact retained remote workspace. Graph selection does not restore files.</p>
@@ -4021,7 +4021,7 @@ outcome, inspect the run vectors before sending the message again.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-12-16">16 December 2026</time>
+    Last updated <time datetime="2026-12-17">17 December 2026</time>
   </span>
 
     
