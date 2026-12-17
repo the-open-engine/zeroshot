@@ -10,6 +10,7 @@ site_dir: site
 strict: true
 exclude_docs: |
   AGENTS.md
+  CLAUDE.md
   brand/README.md
   requirements.lock
   requirements.txt
