@@ -1,0 +1,4010 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "anyOf": [
+    {
+      "$ref": "#/definitions/SnapshotData"
+    },
+    {
+      "$ref": "#/definitions/LoadingSnapshot"
+    }
+  ],
+  "definitions": {
+    "Activity": {
+      "additionalProperties": true,
+      "properties": {
+        "at": {
+          "default": "",
+          "type": "string"
+        },
+        "editPaths": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "folder": {
+          "type": "string"
+        },
+        "kind": {
+          "default": "",
+          "type": "string"
+        },
+        "step": {
+          "type": "string"
+        },
+        "text": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "kind",
+        "text"
+      ],
+      "type": "object"
+    },
+    "AgentOutcome": {
+      "additionalProperties": true,
+      "properties": {
+        "at": {
+          "default": "",
+          "type": "string"
+        },
+        "id": {
+          "default": "",
+          "type": "string"
+        },
+        "kind": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/AgentOutcomeKind"
+            }
+          ],
+          "default": "finished"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "at"
+      ],
+      "type": "object"
+    },
+    "AgentOutcomeKind": {
+      "enum": [
+        "finished",
+        "failed"
+      ],
+      "type": "string"
+    },
+    "BacklogItem": {
+      "additionalProperties": true,
+      "properties": {
+        "labels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "number": {
+          "default": 0,
+          "format": "int64",
+          "type": "integer"
+        },
+        "priority": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "priorityRank": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "title": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "number"
+      ],
+      "type": "object"
+    },
+    "BranchStatus": {
+      "additionalProperties": true,
+      "properties": {
+        "ahead": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "branch": {
+          "type": "string"
+        },
+        "checkoutRoot": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dirty": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "prStatus": {
+          "type": "string"
+        },
+        "pullRequests": {
+          "items": {
+            "$ref": "#/definitions/PullRequest"
+          },
+          "type": "array"
+        },
+        "unpushed": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "upstreamKnown": {
+          "type": "boolean"
+        },
+        "worktree": {
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "Category": {
+      "additionalProperties": true,
+      "properties": {
+        "bad": {
+          "default": 0,
+          "format": "int64",
+          "type": "integer"
+        },
+        "delivered": {
+          "default": 0,
+          "format": "int64",
+          "type": "integer"
+        },
+        "name": {
+          "default": "",
+          "type": "string"
+        },
+        "total": {
+          "default": 0,
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "total",
+        "delivered",
+        "bad"
+      ],
+      "type": "object"
+    },
+    "Change": {
+      "additionalProperties": true,
+      "properties": {
+        "appliedAt": {
+          "type": "string"
+        },
+        "appliedMs": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "at": {
+          "type": "string"
+        },
+        "proposal": {
+          "default": "",
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "resolvedAt": {
+          "type": "string"
+        },
+        "resolvedMs": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "proposal"
+      ],
+      "type": "object"
+    },
+    "Collision": {
+      "additionalProperties": true,
+      "properties": {
+        "agents": {
+          "items": {
+            "$ref": "#/definitions/CollisionAgent"
+          },
+          "type": "array"
+        },
+        "checkoutRoot": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "paths": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "repoId": {
+          "type": "string"
+        },
+        "repoRoot": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "settlement": {
+          "type": "string"
+        },
+        "severity": {
+          "$ref": "#/definitions/Severity"
+        }
+      },
+      "required": [
+        "id",
+        "severity",
+        "settlement",
+        "repoRoot",
+        "checkoutRoot",
+        "paths",
+        "agents"
+      ],
+      "type": "object"
+    },
+    "CollisionAgent": {
+      "additionalProperties": true,
+      "properties": {
+        "agentId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "checkoutRoot": {
+          "type": "string"
+        },
+        "harness": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "run": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "step": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "label",
+        "harness",
+        "agentId",
+        "run",
+        "step",
+        "checkoutRoot"
+      ],
+      "type": "object"
+    },
+    "ConnectionEdge": {
+      "additionalProperties": true,
+      "properties": {
+        "channel": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ConnectionEdgeChannel"
+            }
+          ],
+          "default": "reference"
+        },
+        "score": {
+          "default": 0.0,
+          "format": "double",
+          "type": "number"
+        },
+        "source": {
+          "default": "",
+          "type": "string"
+        },
+        "support": {
+          "default": 0,
+          "format": "int64",
+          "type": "integer"
+        },
+        "target": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "target",
+        "channel",
+        "score",
+        "support"
+      ],
+      "type": "object"
+    },
+    "ConnectionEdgeChannel": {
+      "enum": [
+        "reference",
+        "co_change"
+      ],
+      "type": "string"
+    },
+    "Connections": {
+      "additionalProperties": true,
+      "properties": {
+        "at": {
+          "default": 0,
+          "format": "int64",
+          "type": "integer"
+        },
+        "edges": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/ConnectionEdge"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "at",
+        "edges"
+      ],
+      "type": "object"
+    },
+    "CrewMember": {
+      "additionalProperties": true,
+      "properties": {
+        "active": {
+          "type": "boolean"
+        },
+        "executionId": {
+          "type": "string"
+        },
+        "folder": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "graphKind": {
+          "type": "string"
+        },
+        "health": {
+          "items": {
+            "$ref": "#/definitions/HealthSignal"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "lastSeen": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "type": "string"
+        },
+        "parallel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "recent": {
+          "items": {
+            "$ref": "#/definitions/Activity"
+          },
+          "type": "array"
+        },
+        "stage": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "started": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "step": {
+          "default": "",
+          "type": "string"
+        },
+        "workerId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "step"
+      ],
+      "type": "object"
+    },
+    "Diff": {
+      "additionalProperties": true,
+      "properties": {
+        "added": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "deleted": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "files": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "folderStats": {
+          "items": {
+            "$ref": "#/definitions/FolderStat"
+          },
+          "type": "array"
+        },
+        "folders": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "topFiles": {
+          "items": {
+            "$ref": "#/definitions/DiffTopFilesItem"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "DiffTopFilesItem": {
+      "additionalProperties": true,
+      "properties": {
+        "added": {
+          "default": 0,
+          "format": "int64",
+          "type": "integer"
+        },
+        "deleted": {
+          "default": 0,
+          "format": "int64",
+          "type": "integer"
+        },
+        "path": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "added",
+        "deleted"
+      ],
+      "type": "object"
+    },
+    "Expedition": {
+      "additionalProperties": true,
+      "properties": {
+        "ahead": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "attachedTo": {
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "canonicalRepoRoot": {
+          "type": "string"
+        },
+        "checkoutRoot": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "crew": {
+          "items": {
+            "$ref": "#/definitions/CrewMember"
+          },
+          "type": "array"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "dirty": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "ended": {
+          "type": "string"
+        },
+        "endedAt": {
+          "type": "string"
+        },
+        "endedMs": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "executions": {
+          "items": {
+            "$ref": "#/definitions/ExpeditionExecutionsItem"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "folder": {
+          "type": "string"
+        },
+        "folders": {
+          "items": {
+            "$ref": "#/definitions/Folder"
+          },
+          "type": "array"
+        },
+        "health": {
+          "items": {
+            "$ref": "#/definitions/HealthSignal"
+          },
+          "type": "array"
+        },
+        "outcome": {
+          "type": "string"
+        },
+        "prStatus": {
+          "type": "string"
+        },
+        "prUrl": {
+          "type": "string"
+        },
+        "pullRequests": {
+          "items": {
+            "$ref": "#/definitions/PullRequest"
+          },
+          "type": "array"
+        },
+        "recent": {
+          "items": {
+            "$ref": "#/definitions/Activity"
+          },
+          "type": "array"
+        },
+        "repoId": {
+          "type": "string"
+        },
+        "repoName": {
+          "type": "string"
+        },
+        "repoRoot": {
+          "type": "string"
+        },
+        "run": {
+          "default": "",
+          "type": "string"
+        },
+        "runDetails": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/RunDetails"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "settlement": {
+          "$ref": "#/definitions/Settlement"
+        },
+        "started": {
+          "type": "string"
+        },
+        "startedMs": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "state": {
+          "type": "string"
+        },
+        "steering": {
+          "$ref": "#/definitions/Steering"
+        },
+        "step": {
+          "type": "string"
+        },
+        "stepStarted": {
+          "type": "string"
+        },
+        "steps": {
+          "items": {
+            "items": [
+              {
+                "type": "string"
+              },
+              {
+                "format": "int64",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              {
+                "format": "int64",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            ],
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "title": {
+          "default": "",
+          "type": "string"
+        },
+        "unpushed": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "upstreamKnown": {
+          "type": "boolean"
+        },
+        "webUrl": {
+          "type": "string"
+        },
+        "worktree": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "run",
+        "title"
+      ],
+      "type": "object"
+    },
+    "ExpeditionExecutionsItem": {
+      "additionalProperties": true,
+      "properties": {
+        "execution": {
+          "default": "",
+          "type": "string"
+        },
+        "started": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "step": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "execution"
+      ],
+      "type": "object"
+    },
+    "ExternalAgent": {
+      "additionalProperties": true,
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "ahead": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "attachedTo": {
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "checkoutRoot": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "dirty": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "editTrail": {
+          "description": "Recent file edits, oldest first: `[atMs, linesAdded, linesRemoved, fileName]`, the name empty when unknown.",
+          "items": {
+            "items": [
+              {
+                "format": "int64",
+                "type": "integer"
+              },
+              {
+                "format": "int64",
+                "type": "integer"
+              },
+              {
+                "format": "int64",
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "maxItems": 4,
+            "minItems": 4,
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "ended": {
+          "type": "string"
+        },
+        "endedAt": {
+          "type": "string"
+        },
+        "endedMs": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "file": {
+          "type": "string"
+        },
+        "fileTrail": {
+          "items": {
+            "items": [
+              {
+                "format": "int64",
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "folder": {
+          "type": "string"
+        },
+        "harness": {
+          "type": "string"
+        },
+        "harnessStyle": {
+          "$ref": "#/definitions/HarnessStyle"
+        },
+        "harnessStyleTrail": {
+          "items": {
+            "items": [
+              {
+                "format": "int64",
+                "type": "integer"
+              },
+              {
+                "$ref": "#/definitions/HarnessStyle"
+              }
+            ],
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "health": {
+          "items": {
+            "$ref": "#/definitions/HealthSignal"
+          },
+          "type": "array"
+        },
+        "id": {
+          "default": "",
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "lastActive": {
+          "type": "string"
+        },
+        "linesAdded": {
+          "description": "Lines the session's counted edits added, from tool arguments alone.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "linesRemoved": {
+          "description": "Lines the session's counted edits removed, from tool arguments alone.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "live": {
+          "type": "boolean"
+        },
+        "managed": {
+          "type": "boolean"
+        },
+        "model": {
+          "type": "string"
+        },
+        "models": {
+          "items": {
+            "$ref": "#/definitions/ExternalAgentModelsItem"
+          },
+          "type": "array"
+        },
+        "observations": {
+          "items": {
+            "$ref": "#/definitions/ExternalAgentObservationsItem"
+          },
+          "type": "array"
+        },
+        "outcomes": {
+          "items": {
+            "$ref": "#/definitions/AgentOutcome"
+          },
+          "type": "array"
+        },
+        "parentId": {
+          "type": "string"
+        },
+        "pid": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "posture": {
+          "type": "string"
+        },
+        "prStatus": {
+          "type": "string"
+        },
+        "prUrl": {
+          "type": "string"
+        },
+        "pullRequests": {
+          "items": {
+            "$ref": "#/definitions/PullRequest"
+          },
+          "type": "array"
+        },
+        "queuedCount": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "recent": {
+          "items": {
+            "$ref": "#/definitions/Activity"
+          },
+          "type": "array"
+        },
+        "repoId": {
+          "type": "string"
+        },
+        "repoRoot": {
+          "type": "string"
+        },
+        "review": {
+          "$ref": "#/definitions/ExternalAgentReview"
+        },
+        "routedFrom": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "spans": {
+          "items": {
+            "items": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "started": {
+          "type": "string"
+        },
+        "startedAt": {
+          "type": "string"
+        },
+        "startedMs": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "state": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "steering": {
+          "$ref": "#/definitions/Steering"
+        },
+        "subagents": {
+          "items": {
+            "$ref": "#/definitions/ExternalAgentSubagentsItem"
+          },
+          "type": "array"
+        },
+        "title": {
+          "default": "",
+          "type": "string"
+        },
+        "unpushed": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "unread": {
+          "type": "boolean"
+        },
+        "upstreamKnown": {
+          "type": "boolean"
+        },
+        "webUrl": {
+          "type": "string"
+        },
+        "workPath": {
+          "type": "string"
+        },
+        "workTrail": {
+          "items": {
+            "items": [
+              {
+                "format": "int64",
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "worktree": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "title"
+      ],
+      "type": "object"
+    },
+    "ExternalAgentModelsItem": {
+      "additionalProperties": true,
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "modelId": {
+          "default": "",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "modelId"
+      ],
+      "type": "object"
+    },
+    "ExternalAgentObservationsItem": {
+      "additionalProperties": true,
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "atMs": {
+          "default": 0,
+          "format": "int64",
+          "type": "integer"
+        },
+        "attachedTo": {
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "checkoutRoot": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "folder": {
+          "type": "string"
+        },
+        "harnessStyle": {
+          "$ref": "#/definitions/HarnessStyle"
+        },
+        "health": {
+          "items": {
+            "$ref": "#/definitions/HealthSignal"
+          },
+          "type": "array"
+        },
+        "lastActive": {
+          "type": "string"
+        },
+        "managed": {
+          "type": "boolean"
+        },
+        "recent": {
+          "items": {
+            "$ref": "#/definitions/Activity"
+          },
+          "type": "array"
+        },
+        "repoId": {
+          "type": "string"
+        },
+        "repoRoot": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "steering": {
+          "$ref": "#/definitions/Steering"
+        },
+        "worktree": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "atMs"
+      ],
+      "type": "object"
+    },
+    "ExternalAgentReview": {
+      "additionalProperties": true,
+      "properties": {
+        "added": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "base": {
+          "type": "string"
+        },
+        "deleted": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "files": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "head": {
+          "type": "string"
+        },
+        "mergedHead": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "ExternalAgentSubagentsItem": {
+      "additionalProperties": true,
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "folder": {
+          "type": "string"
+        },
+        "id": {
+          "default": "",
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "Factory": {
+      "additionalProperties": true,
+      "properties": {
+        "active": {
+          "type": "boolean"
+        },
+        "ahead": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "alertTimeline": {
+          "items": {
+            "$ref": "#/definitions/WorkItem"
+          },
+          "type": "array"
+        },
+        "auto": {
+          "type": "boolean"
+        },
+        "baseBranch": {
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "branches": {
+          "items": {
+            "$ref": "#/definitions/BranchStatus"
+          },
+          "type": "array"
+        },
+        "canStart": {
+          "type": "boolean"
+        },
+        "categories": {
+          "items": {
+            "$ref": "#/definitions/Category"
+          },
+          "type": "array"
+        },
+        "changeTimeline": {
+          "items": {
+            "$ref": "#/definitions/Change"
+          },
+          "type": "array"
+        },
+        "changeUnderEvaluation": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "changes": {
+          "items": {
+            "$ref": "#/definitions/Change"
+          },
+          "type": "array"
+        },
+        "checkoutRoot": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "connections": {
+          "$ref": "#/definitions/Connections"
+        },
+        "deliveredLast24h": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "deliveredTotal": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "diff": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Diff"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dirty": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "epicTimeline": {
+          "items": {
+            "$ref": "#/definitions/WorkItem"
+          },
+          "type": "array"
+        },
+        "epics": {
+          "items": {
+            "$ref": "#/definitions/WorkItem"
+          },
+          "type": "array"
+        },
+        "error": {
+          "type": "string"
+        },
+        "factory": {
+          "default": "",
+          "type": "string"
+        },
+        "folders": {
+          "items": {
+            "$ref": "#/definitions/Folder"
+          },
+          "type": "array"
+        },
+        "graph": {
+          "$ref": "#/definitions/FlowNode"
+        },
+        "graphProfiles": {
+          "items": {
+            "$ref": "#/definitions/GraphProfile"
+          },
+          "type": "array"
+        },
+        "history": {
+          "items": {
+            "$ref": "#/definitions/WorkItem"
+          },
+          "type": "array"
+        },
+        "historyTotal": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "jobsLast24h": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "keptChanges": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "lanes": {
+          "items": {
+            "$ref": "#/definitions/Lane"
+          },
+          "type": "array"
+        },
+        "lastAgentActivityAt": {
+          "type": "string"
+        },
+        "lastDelivery": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lastRunFailed": {
+          "type": "boolean"
+        },
+        "ledgerTimeline": {
+          "items": {
+            "$ref": "#/definitions/WorkItem"
+          },
+          "type": "array"
+        },
+        "operations": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Operations"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ownerAlerts": {
+          "items": {
+            "$ref": "#/definitions/WorkItem"
+          },
+          "type": "array"
+        },
+        "paused": {
+          "type": "boolean"
+        },
+        "pipeline": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/RepoPipelineData"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "prStatus": {
+          "type": "string"
+        },
+        "pullRequests": {
+          "items": {
+            "$ref": "#/definitions/PullRequest"
+          },
+          "type": "array"
+        },
+        "queueTimeline": {
+          "items": {
+            "$ref": "#/definitions/WorkItem"
+          },
+          "type": "array"
+        },
+        "repoId": {
+          "type": "string"
+        },
+        "repoRoot": {
+          "type": "string"
+        },
+        "roster": {
+          "items": {
+            "$ref": "#/definitions/CrewMember"
+          },
+          "type": "array"
+        },
+        "runTimeline": {
+          "items": {
+            "$ref": "#/definitions/Run"
+          },
+          "type": "array"
+        },
+        "settlement": {
+          "$ref": "#/definitions/Settlement"
+        },
+        "stallConfig": {
+          "$ref": "#/definitions/FactoryStallConfig"
+        },
+        "stalled": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "targets": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "triggers": {
+          "$ref": "#/definitions/FactoryTriggers"
+        },
+        "unpushed": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "upstreamKnown": {
+          "type": "boolean"
+        },
+        "waiting": {
+          "items": {
+            "$ref": "#/definitions/WorkItem"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "webUrl": {
+          "type": "string"
+        },
+        "workSource": {
+          "type": "string"
+        },
+        "worktree": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "factory"
+      ],
+      "type": "object"
+    },
+    "FactoryStallConfig": {
+      "additionalProperties": true,
+      "properties": {
+        "hours": {
+          "default": 0.0,
+          "format": "double",
+          "type": "number"
+        },
+        "minJobs": {
+          "default": 0,
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "hours",
+        "minJobs"
+      ],
+      "type": "object"
+    },
+    "FactoryTriggers": {
+      "additionalProperties": true,
+      "properties": {
+        "lastTriggeredAt": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "FlowNode": {
+      "oneOf": [
+        {
+          "additionalProperties": true,
+          "properties": {
+            "kind": {
+              "const": "node",
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "name"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "items": {
+              "items": {
+                "$ref": "#/definitions/FlowNode"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "seq",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "items"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "branches": {
+              "items": {
+                "$ref": "#/definitions/FlowNode"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "par",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "branches"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "body": {
+              "$ref": "#/definitions/FlowNode"
+            },
+            "kind": {
+              "const": "loop",
+              "type": "string"
+            },
+            "max": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "body"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "alts": {
+              "items": {
+                "$ref": "#/definitions/FlowNode"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "branch",
+              "type": "string"
+            },
+            "main": {
+              "$ref": "#/definitions/FlowNode"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Folder": {
+      "additionalProperties": true,
+      "properties": {
+        "childHistory": {
+          "items": {
+            "$ref": "#/definitions/FolderChildSample"
+          },
+          "type": "array"
+        },
+        "children": {
+          "items": {
+            "$ref": "#/definitions/FolderChildrenItem"
+          },
+          "type": "array"
+        },
+        "commits": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "commits7d": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "files": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "loc": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "name": {
+          "default": "",
+          "type": "string"
+        },
+        "recentCommits": {
+          "items": {
+            "$ref": "#/definitions/FolderRecentCommitsItem"
+          },
+          "type": "array"
+        },
+        "stack": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "FolderChildSample": {
+      "additionalProperties": true,
+      "properties": {
+        "children": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/FolderChildrenItem"
+          },
+          "type": "array"
+        },
+        "total": {
+          "default": 0,
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "total",
+        "children"
+      ],
+      "type": "object"
+    },
+    "FolderChildrenItem": {
+      "additionalProperties": true,
+      "properties": {
+        "files": {
+          "default": 0,
+          "format": "int64",
+          "type": "integer"
+        },
+        "loc": {
+          "default": 0,
+          "format": "int64",
+          "type": "integer"
+        },
+        "name": {
+          "default": "",
+          "type": "string"
+        },
+        "path": {
+          "default": "",
+          "type": "string"
+        },
+        "stack": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "path",
+        "loc",
+        "files"
+      ],
+      "type": "object"
+    },
+    "FolderRecentCommitsItem": {
+      "additionalProperties": true,
+      "properties": {
+        "at": {
+          "default": "",
+          "type": "string"
+        },
+        "author": {
+          "default": "",
+          "type": "string"
+        },
+        "sha": {
+          "default": "",
+          "type": "string"
+        },
+        "subject": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "subject",
+        "author",
+        "sha"
+      ],
+      "type": "object"
+    },
+    "FolderStat": {
+      "additionalProperties": true,
+      "properties": {
+        "added": {
+          "default": 0,
+          "format": "int64",
+          "type": "integer"
+        },
+        "deleted": {
+          "default": 0,
+          "format": "int64",
+          "type": "integer"
+        },
+        "files": {
+          "default": 0,
+          "format": "int64",
+          "type": "integer"
+        },
+        "name": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "files",
+        "added",
+        "deleted"
+      ],
+      "type": "object"
+    },
+    "Frame": {
+      "additionalProperties": true,
+      "properties": {
+        "at": {
+          "default": "",
+          "type": "string"
+        },
+        "folderFiles": {
+          "additionalProperties": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "type": "object"
+        },
+        "folderLoc": {
+          "additionalProperties": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "type": "object"
+        },
+        "folders": {
+          "additionalProperties": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "type": "object"
+        },
+        "total": {
+          "default": 0,
+          "format": "int64",
+          "type": "integer"
+        },
+        "totalLoc": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "at",
+        "total"
+      ],
+      "type": "object"
+    },
+    "GraphEdge": {
+      "additionalProperties": true,
+      "properties": {
+        "from": {
+          "default": "",
+          "type": "string"
+        },
+        "loop": {
+          "type": "boolean"
+        },
+        "to": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "type": "object"
+    },
+    "GraphProfile": {
+      "additionalProperties": true,
+      "properties": {
+        "canStart": {
+          "type": "boolean"
+        },
+        "edges": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/GraphEdge"
+          },
+          "type": "array"
+        },
+        "factoryId": {
+          "type": "string"
+        },
+        "graphId": {
+          "default": "",
+          "type": "string"
+        },
+        "name": {
+          "default": "",
+          "type": "string"
+        },
+        "nodes": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/RunDetailsNodesItem"
+          },
+          "type": "array"
+        },
+        "topologyId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "graphId",
+        "nodes",
+        "edges"
+      ],
+      "type": "object"
+    },
+    "HarnessDescriptor": {
+      "additionalProperties": true,
+      "properties": {
+        "id": {
+          "default": "",
+          "type": "string"
+        },
+        "label": {
+          "default": "",
+          "type": "string"
+        },
+        "models": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "name": {
+          "default": "",
+          "type": "string"
+        },
+        "style": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/HarnessDescriptorStyle"
+            }
+          ],
+          "default": {
+            "cloak": "",
+            "color": "",
+            "glow": ""
+          }
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "label",
+        "style"
+      ],
+      "type": "object"
+    },
+    "HarnessDescriptorStyle": {
+      "additionalProperties": true,
+      "properties": {
+        "cloak": {
+          "default": "",
+          "type": "string"
+        },
+        "color": {
+          "default": "",
+          "type": "string"
+        },
+        "glow": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "required": [
+        "color",
+        "cloak",
+        "glow"
+      ],
+      "type": "object"
+    },
+    "HarnessIdentity": {
+      "additionalProperties": true,
+      "properties": {
+        "harness": {
+          "type": "string"
+        },
+        "harnessStyle": {
+          "$ref": "#/definitions/HarnessStyle"
+        },
+        "harnessStyleTrail": {
+          "items": {
+            "items": [
+              {
+                "format": "int64",
+                "type": "integer"
+              },
+              {
+                "$ref": "#/definitions/HarnessStyle"
+              }
+            ],
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "HarnessStyle": {
+      "additionalProperties": true,
+      "properties": {
+        "cloak": {
+          "default": "",
+          "type": "string"
+        },
+        "color": {
+          "default": "",
+          "type": "string"
+        },
+        "glow": {
+          "default": "",
+          "type": "string"
+        },
+        "name": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "color",
+        "cloak",
+        "glow"
+      ],
+      "type": "object"
+    },
+    "HealthKind": {
+      "enum": [
+        "rate-limited",
+        "retry-looping",
+        "context-pressure",
+        "quiet-stall"
+      ],
+      "type": "string"
+    },
+    "HealthSignal": {
+      "additionalProperties": true,
+      "properties": {
+        "detail": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/definitions/HealthKind"
+        },
+        "label": {
+          "type": "string"
+        },
+        "severity": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "severity",
+        "label",
+        "detail"
+      ],
+      "type": "object"
+    },
+    "HostConfig": {
+      "additionalProperties": true,
+      "properties": {
+        "localActions": {
+          "type": "boolean"
+        },
+        "toolbarLink": {
+          "$ref": "#/definitions/HostLink"
+        },
+        "village": {
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "HostLink": {
+      "additionalProperties": true,
+      "properties": {
+        "href": {
+          "default": "",
+          "type": "string"
+        },
+        "label": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "href"
+      ],
+      "type": "object"
+    },
+    "HostedRunAction": {
+      "enum": [
+        "steer",
+        "answer",
+        "stop",
+        "resume"
+      ],
+      "type": "string"
+    },
+    "Job": {
+      "additionalProperties": true,
+      "properties": {
+        "finished": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "finishedMs": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "id": {
+          "default": "",
+          "type": "string"
+        },
+        "runs": {
+          "items": {
+            "$ref": "#/definitions/Run"
+          },
+          "type": "array"
+        },
+        "scheduled": {
+          "type": "string"
+        },
+        "scheduledMs": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "started": {
+          "type": "string"
+        },
+        "startedMs": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "Lane": {
+      "additionalProperties": true,
+      "properties": {
+        "ahead": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "branch": {
+          "type": "string"
+        },
+        "checkout": {
+          "type": "string"
+        },
+        "checkoutRoot": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "checkpoints": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/LaneCheckpoints"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "crew": {
+          "items": {
+            "$ref": "#/definitions/CrewMember"
+          },
+          "type": "array"
+        },
+        "diff": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Diff"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dirty": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "ended": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "health": {
+          "items": {
+            "$ref": "#/definitions/HealthSignal"
+          },
+          "type": "array"
+        },
+        "job": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/LaneJob"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lane": {
+          "default": "",
+          "type": "string"
+        },
+        "prStatus": {
+          "type": "string"
+        },
+        "prUrl": {
+          "type": "string"
+        },
+        "pullRequests": {
+          "items": {
+            "$ref": "#/definitions/PullRequest"
+          },
+          "type": "array"
+        },
+        "recent": {
+          "items": {
+            "$ref": "#/definitions/Activity"
+          },
+          "type": "array"
+        },
+        "repoRoot": {
+          "type": "string"
+        },
+        "run": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "started": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "step": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "unpushed": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "upstreamKnown": {
+          "type": "boolean"
+        },
+        "worktree": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "lane",
+        "state"
+      ],
+      "type": "object"
+    },
+    "LaneCheckpoints": {
+      "additionalProperties": true,
+      "properties": {
+        "loopIteration": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "loopIterations": {
+          "items": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "visited": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "LaneJob": {
+      "additionalProperties": true,
+      "properties": {
+        "category": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "LoadingSnapshot": {
+      "additionalProperties": true,
+      "properties": {
+        "at": {
+          "default": "",
+          "type": "string"
+        },
+        "cached": {
+          "type": "boolean"
+        },
+        "collisions": {
+          "items": {
+            "$ref": "#/definitions/Collision"
+          },
+          "type": "array"
+        },
+        "defaultFocus": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "expeditionTimeline": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/Expedition"
+          },
+          "type": "array"
+        },
+        "expeditions": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/Expedition"
+          },
+          "type": "array"
+        },
+        "externalAgentTimeline": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/ExternalAgent"
+          },
+          "type": "array"
+        },
+        "externalAgents": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/ExternalAgent"
+          },
+          "type": "array"
+        },
+        "factories": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/Factory"
+          },
+          "type": "array"
+        },
+        "harnesses": {
+          "items": {
+            "$ref": "#/definitions/HarnessDescriptor"
+          },
+          "type": "array"
+        },
+        "hiddenTargets": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "host": {
+          "$ref": "#/definitions/HostConfig"
+        },
+        "hostRevision": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "hydrating": {
+          "type": "boolean"
+        },
+        "loading": {
+          "const": true
+        },
+        "markerDiagnostics": {
+          "$ref": "#/definitions/SnapshotDataMarkerDiagnostics"
+        },
+        "markers": {
+          "items": {
+            "$ref": "#/definitions/Marker"
+          },
+          "type": "array"
+        },
+        "relations": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/Relation"
+          },
+          "type": "array"
+        },
+        "runDiscovery": {
+          "$ref": "#/definitions/RunDiscovery"
+        },
+        "schemaVersion": {
+          "const": 1,
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "loading"
+      ],
+      "title": "LoadingSnapshot",
+      "type": "object"
+    },
+    "Marker": {
+      "additionalProperties": true,
+      "properties": {
+        "at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "attachedTo": {
+          "type": "string"
+        },
+        "id": {
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "kind": {
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "label": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "repo": {
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "repoId": {
+          "type": "string"
+        },
+        "severity": {
+          "$ref": "#/definitions/MarkerSeverity"
+        },
+        "source": {
+          "type": "string"
+        },
+        "until": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "repo",
+        "at"
+      ],
+      "type": "object"
+    },
+    "MarkerSeverity": {
+      "enum": [
+        "info",
+        "ok",
+        "warn",
+        "error"
+      ],
+      "type": "string"
+    },
+    "MergeQueueEntry": {
+      "additionalProperties": true,
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "head": {
+          "type": "string"
+        },
+        "position": {
+          "default": 0,
+          "format": "int64",
+          "type": "integer"
+        },
+        "prNumber": {
+          "default": 0,
+          "format": "int64",
+          "type": "integer"
+        },
+        "ribbonColor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "default": "",
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "position",
+        "state",
+        "prNumber"
+      ],
+      "type": "object"
+    },
+    "Operations": {
+      "additionalProperties": true,
+      "properties": {
+        "error": {
+          "type": "string"
+        },
+        "workflows": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/Workflow"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "workflows"
+      ],
+      "type": "object"
+    },
+    "PullRequest": {
+      "additionalProperties": true,
+      "properties": {
+        "branch": {
+          "default": "",
+          "type": "string"
+        },
+        "ci": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/PullRequestCi"
+            }
+          ],
+          "default": "running"
+        },
+        "head": {
+          "type": "string"
+        },
+        "number": {
+          "default": 0,
+          "format": "int64",
+          "type": "integer"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "url": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "required": [
+        "number",
+        "url",
+        "branch",
+        "ci"
+      ],
+      "type": "object"
+    },
+    "PullRequestCheck": {
+      "additionalProperties": true,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "PullRequestCi": {
+      "enum": [
+        "running",
+        "passing",
+        "failing",
+        "unknown"
+      ],
+      "type": "string"
+    },
+    "RecentFailure": {
+      "additionalProperties": true,
+      "properties": {
+        "ageHours": {
+          "default": 0.0,
+          "format": "double",
+          "type": "number"
+        },
+        "atMs": {
+          "default": 0,
+          "format": "int64",
+          "type": "integer"
+        },
+        "id": {
+          "default": "",
+          "type": "string"
+        },
+        "kind": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/RecentFailureKind"
+            }
+          ],
+          "default": "run"
+        },
+        "runId": {
+          "type": "string"
+        },
+        "title": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "kind",
+        "atMs",
+        "ageHours"
+      ],
+      "type": "object"
+    },
+    "RecentFailureKind": {
+      "enum": [
+        "run",
+        "rollback",
+        "ci"
+      ],
+      "type": "string"
+    },
+    "Relation": {
+      "additionalProperties": true,
+      "properties": {
+        "forward": {
+          "$ref": "#/definitions/RelationForward"
+        },
+        "from": {
+          "default": "",
+          "type": "string"
+        },
+        "fromRepoId": {
+          "type": "string"
+        },
+        "grade": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "mutual": {
+          "type": "boolean"
+        },
+        "reverse": {
+          "$ref": "#/definitions/RelationReverse"
+        },
+        "submodule": {
+          "type": "boolean"
+        },
+        "submodulePaths": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "to": {
+          "default": "",
+          "type": "string"
+        },
+        "toRepoId": {
+          "type": "string"
+        },
+        "toSlug": {
+          "type": "string"
+        },
+        "weight": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "type": "object"
+    },
+    "RelationForward": {
+      "additionalProperties": true,
+      "properties": {
+        "count": {
+          "default": 0,
+          "format": "int64",
+          "type": "integer"
+        },
+        "files": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "count",
+        "files"
+      ],
+      "type": "object"
+    },
+    "RelationReverse": {
+      "additionalProperties": true,
+      "properties": {
+        "count": {
+          "default": 0,
+          "format": "int64",
+          "type": "integer"
+        },
+        "files": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "count",
+        "files"
+      ],
+      "type": "object"
+    },
+    "ReleaseReplay": {
+      "additionalProperties": true,
+      "properties": {
+        "commits": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/ReleaseReplayCommitsItem"
+          },
+          "type": "array"
+        },
+        "folders": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/Folder"
+          },
+          "type": "array"
+        },
+        "latestCommit": {
+          "default": "",
+          "type": "string"
+        },
+        "latestTag": {
+          "default": "",
+          "type": "string"
+        },
+        "previousCommit": {
+          "default": "",
+          "type": "string"
+        },
+        "previousTag": {
+          "default": "",
+          "type": "string"
+        },
+        "settlement": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Settlement"
+            }
+          ],
+          "default": {}
+        }
+      },
+      "required": [
+        "previousTag",
+        "latestTag",
+        "previousCommit",
+        "latestCommit",
+        "commits",
+        "settlement",
+        "folders"
+      ],
+      "type": "object"
+    },
+    "ReleaseReplayCommitsItem": {
+      "additionalProperties": true,
+      "properties": {
+        "at": {
+          "default": "",
+          "type": "string"
+        },
+        "sha": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "required": [
+        "sha",
+        "at"
+      ],
+      "type": "object"
+    },
+    "RepoPipelineData": {
+      "additionalProperties": true,
+      "properties": {
+        "backlog": {
+          "$ref": "#/definitions/RepoPipelineDataBacklog"
+        },
+        "defaultBranch": {
+          "type": "string"
+        },
+        "mainCi": {
+          "$ref": "#/definitions/RepoPipelineDataMainCi"
+        },
+        "mergeQueue": {
+          "items": {
+            "$ref": "#/definitions/MergeQueueEntry"
+          },
+          "type": "array"
+        },
+        "pullRequests": {
+          "items": {
+            "$ref": "#/definitions/RichPullRequest"
+          },
+          "type": "array"
+        },
+        "recentFailures": {
+          "items": {
+            "$ref": "#/definitions/RecentFailure"
+          },
+          "type": "array"
+        },
+        "release": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/RepoRelease"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "RepoPipelineDataBacklog": {
+      "additionalProperties": true,
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/definitions/BacklogItem"
+          },
+          "type": "array"
+        },
+        "total": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "RepoPipelineDataMainCi": {
+      "enum": [
+        "running",
+        "passing",
+        "failing",
+        "unknown"
+      ],
+      "type": "string"
+    },
+    "RepoRelease": {
+      "additionalProperties": true,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "publishedAt": {
+          "type": "string"
+        },
+        "tag": {
+          "default": "",
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tag"
+      ],
+      "type": "object"
+    },
+    "RichPullRequest": {
+      "additionalProperties": true,
+      "properties": {
+        "branch": {
+          "default": "",
+          "type": "string"
+        },
+        "checks": {
+          "items": {
+            "$ref": "#/definitions/PullRequestCheck"
+          },
+          "type": "array"
+        },
+        "ci": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/RichPullRequestCi"
+            }
+          ],
+          "default": "running"
+        },
+        "head": {
+          "type": "string"
+        },
+        "isDraft": {
+          "type": "boolean"
+        },
+        "mergeState": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "number": {
+          "default": 0,
+          "format": "int64",
+          "type": "integer"
+        },
+        "reviewDecision": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "revision": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "url": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "required": [
+        "number",
+        "url",
+        "branch",
+        "ci"
+      ],
+      "type": "object"
+    },
+    "RichPullRequestCi": {
+      "enum": [
+        "running",
+        "passing",
+        "failing",
+        "unknown"
+      ],
+      "type": "string"
+    },
+    "Run": {
+      "additionalProperties": true,
+      "properties": {
+        "action": {
+          "$ref": "#/definitions/RunAction"
+        },
+        "category": {
+          "type": "string"
+        },
+        "ended": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "endedMs": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "finished": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "folders": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "default": "",
+          "type": "string"
+        },
+        "jobTitle": {
+          "type": "string"
+        },
+        "lane": {
+          "type": "string"
+        },
+        "outcome": {
+          "type": "string"
+        },
+        "started": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "startedMs": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "state": {
+          "type": "string"
+        },
+        "stepSpans": {
+          "items": {
+            "items": [
+              {
+                "type": "string"
+              },
+              {
+                "format": "int64",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              {
+                "format": "int64",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            ],
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "steps": {
+          "$ref": "#/definitions/RunSteps"
+        },
+        "title": {
+          "type": "string"
+        },
+        "trail": {
+          "items": {
+            "$ref": "#/definitions/RunTrailItem"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "RunAction": {
+      "additionalProperties": true,
+      "properties": {
+        "at": {
+          "default": "",
+          "type": "string"
+        },
+        "step": {
+          "default": "",
+          "type": "string"
+        },
+        "text": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "step",
+        "text"
+      ],
+      "type": "object"
+    },
+    "RunArtifact": {
+      "additionalProperties": true,
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "RunDetails": {
+      "additionalProperties": true,
+      "properties": {
+        "active": {
+          "items": {
+            "$ref": "#/definitions/RunDetailsActiveItem"
+          },
+          "type": "array"
+        },
+        "allowedActions": {
+          "items": {
+            "$ref": "#/definitions/HostedRunAction"
+          },
+          "type": "array"
+        },
+        "complete": {
+          "default": false,
+          "type": "boolean"
+        },
+        "delivery": {
+          "$ref": "#/definitions/RunDetailsDelivery"
+        },
+        "endedAt": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "executions": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/RunExecution"
+          },
+          "type": "array"
+        },
+        "factoryId": {
+          "type": "string"
+        },
+        "graphId": {
+          "type": "string"
+        },
+        "graphTruncated": {
+          "type": "boolean"
+        },
+        "hasRequest": {
+          "type": "boolean"
+        },
+        "issueNumber": {
+          "type": "string"
+        },
+        "nodes": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/RunDetailsNodesItem"
+          },
+          "type": "array"
+        },
+        "observations": {
+          "items": {
+            "$ref": "#/definitions/RunObservation"
+          },
+          "type": "array"
+        },
+        "phase": {
+          "type": "string"
+        },
+        "result": {
+          "$ref": "#/definitions/RunDetailsResult"
+        },
+        "source": {
+          "$ref": "#/definitions/RunSource"
+        },
+        "suspensionReason": {
+          "type": "string"
+        },
+        "topologyId": {
+          "type": "string"
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "unavailable": {
+          "type": "boolean"
+        },
+        "waitingReason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "nodes",
+        "executions",
+        "complete"
+      ],
+      "type": "object"
+    },
+    "RunDetailsActiveItem": {
+      "additionalProperties": true,
+      "properties": {
+        "executionId": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "node": {
+          "default": "",
+          "type": "string"
+        },
+        "workerId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "node"
+      ],
+      "type": "object"
+    },
+    "RunDetailsDelivery": {
+      "additionalProperties": true,
+      "properties": {
+        "links": {
+          "$ref": "#/definitions/RunDetailsDeliveryLinks"
+        },
+        "mode": {
+          "type": "string"
+        },
+        "pullRequestUrl": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "RunDetailsDeliveryLinks": {
+      "additionalProperties": true,
+      "properties": {
+        "url": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "RunDetailsNodesItem": {
+      "additionalProperties": true,
+      "properties": {
+        "kind": {
+          "default": "",
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "name": {
+          "default": "",
+          "type": "string"
+        },
+        "stage": {
+          "default": 0,
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "stage"
+      ],
+      "type": "object"
+    },
+    "RunDetailsResult": {
+      "additionalProperties": true,
+      "properties": {
+        "reason": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "RunDiscovery": {
+      "additionalProperties": true,
+      "properties": {
+        "reason": {
+          "$ref": "#/definitions/RunDiscoveryReason"
+        },
+        "since": {
+          "type": "string"
+        },
+        "state": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/RunDiscoveryState"
+            }
+          ],
+          "default": "checking"
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "type": "object"
+    },
+    "RunDiscoveryReason": {
+      "enum": [
+        "startup",
+        "spawn_failed",
+        "timeout",
+        "bad_output",
+        "exit_failed",
+        "definition_missing",
+        "overdue"
+      ],
+      "type": "string"
+    },
+    "RunDiscoveryState": {
+      "enum": [
+        "checking",
+        "ready",
+        "unavailable",
+        "incompatible",
+        "stale"
+      ],
+      "type": "string"
+    },
+    "RunExecution": {
+      "additionalProperties": true,
+      "properties": {
+        "attempt": {
+          "default": 0,
+          "format": "int64",
+          "type": "integer"
+        },
+        "endedAt": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "id": {
+          "default": "",
+          "type": "string"
+        },
+        "instance": {
+          "default": "",
+          "type": "string"
+        },
+        "mapIndices": {
+          "items": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "node": {
+          "default": "",
+          "type": "string"
+        },
+        "outcome": {
+          "$ref": "#/definitions/RunExecutionOutcome"
+        },
+        "startedAt": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "state": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/RunExecutionState"
+            }
+          ],
+          "default": "running"
+        }
+      },
+      "required": [
+        "id",
+        "node",
+        "instance",
+        "attempt",
+        "state"
+      ],
+      "type": "object"
+    },
+    "RunExecutionOutcome": {
+      "additionalProperties": true,
+      "properties": {
+        "artifacts": {
+          "items": {
+            "$ref": "#/definitions/RunArtifact"
+          },
+          "type": "array"
+        },
+        "artifactsTruncated": {
+          "type": "boolean"
+        },
+        "feedback": {
+          "type": "string"
+        },
+        "feedbackTruncated": {
+          "type": "boolean"
+        },
+        "output": {
+          "type": "string"
+        },
+        "outputTruncated": {
+          "type": "boolean"
+        },
+        "signals": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "RunExecutionState": {
+      "enum": [
+        "running",
+        "completed",
+        "voided"
+      ],
+      "type": "string"
+    },
+    "RunObservation": {
+      "additionalProperties": true,
+      "properties": {
+        "active": {
+          "items": {
+            "$ref": "#/definitions/RunDetailsActiveItem"
+          },
+          "type": "array"
+        },
+        "at": {
+          "default": 0,
+          "format": "int64",
+          "type": "integer"
+        },
+        "hasRequest": {
+          "type": "boolean"
+        },
+        "phase": {
+          "default": "",
+          "type": "string"
+        },
+        "suspensionReason": {
+          "type": "string"
+        },
+        "waitingReason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "phase"
+      ],
+      "type": "object"
+    },
+    "RunSource": {
+      "enum": [
+        "hosted"
+      ],
+      "type": "string"
+    },
+    "RunSteps": {
+      "anyOf": [
+        {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        {
+          "items": {
+            "items": [
+              {
+                "type": "string"
+              },
+              {
+                "format": "int64",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              {
+                "format": "int64",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            ],
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "type": "array"
+        }
+      ]
+    },
+    "RunTrailItem": {
+      "additionalProperties": true,
+      "properties": {
+        "at": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/RunTrailItemAt"
+            }
+          ],
+          "default": ""
+        },
+        "step": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "required": [
+        "step",
+        "at"
+      ],
+      "type": "object"
+    },
+    "RunTrailItemAt": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "format": "int64",
+          "type": "integer"
+        }
+      ]
+    },
+    "Settlement": {
+      "additionalProperties": true,
+      "properties": {
+        "commitDays": {
+          "items": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "firstAt": {
+          "type": "string"
+        },
+        "head": {
+          "type": "string"
+        },
+        "historicalFolders": {
+          "items": {
+            "$ref": "#/definitions/Folder"
+          },
+          "type": "array"
+        },
+        "historyComplete": {
+          "type": "boolean"
+        },
+        "lastAt": {
+          "type": "string"
+        },
+        "locComplete": {
+          "type": "boolean"
+        },
+        "ref": {
+          "type": "string"
+        },
+        "releaseReplay": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ReleaseReplay"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stack": {
+          "type": "string"
+        },
+        "stacks": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "timeline": {
+          "items": {
+            "$ref": "#/definitions/Frame"
+          },
+          "type": "array"
+        },
+        "totalCommits": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "totalLoc": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "Severity": {
+      "enum": [
+        "file",
+        "folder"
+      ],
+      "type": "string"
+    },
+    "SnapshotData": {
+      "additionalProperties": true,
+      "properties": {
+        "at": {
+          "default": "",
+          "type": "string"
+        },
+        "cached": {
+          "type": "boolean"
+        },
+        "collisions": {
+          "items": {
+            "$ref": "#/definitions/Collision"
+          },
+          "type": "array"
+        },
+        "defaultFocus": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "expeditionTimeline": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/Expedition"
+          },
+          "type": "array"
+        },
+        "expeditions": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/Expedition"
+          },
+          "type": "array"
+        },
+        "externalAgentTimeline": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/ExternalAgent"
+          },
+          "type": "array"
+        },
+        "externalAgents": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/ExternalAgent"
+          },
+          "type": "array"
+        },
+        "factories": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/Factory"
+          },
+          "type": "array"
+        },
+        "harnesses": {
+          "items": {
+            "$ref": "#/definitions/HarnessDescriptor"
+          },
+          "type": "array"
+        },
+        "hiddenTargets": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "host": {
+          "$ref": "#/definitions/HostConfig"
+        },
+        "hostRevision": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "hydrating": {
+          "type": "boolean"
+        },
+        "loading": {
+          "type": "boolean"
+        },
+        "markerDiagnostics": {
+          "$ref": "#/definitions/SnapshotDataMarkerDiagnostics"
+        },
+        "markers": {
+          "items": {
+            "$ref": "#/definitions/Marker"
+          },
+          "type": "array"
+        },
+        "relations": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/Relation"
+          },
+          "type": "array"
+        },
+        "runDiscovery": {
+          "$ref": "#/definitions/RunDiscovery"
+        },
+        "schemaVersion": {
+          "const": 1,
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "at",
+        "factories",
+        "expeditions",
+        "expeditionTimeline",
+        "externalAgents",
+        "externalAgentTimeline",
+        "relations"
+      ],
+      "title": "SnapshotData",
+      "type": "object"
+    },
+    "SnapshotDataMarkerDiagnostics": {
+      "additionalProperties": true,
+      "properties": {
+        "skipped": {
+          "default": 0,
+          "format": "int64",
+          "type": "integer"
+        },
+        "unmatched": {
+          "default": 0,
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "skipped",
+        "unmatched"
+      ],
+      "type": "object"
+    },
+    "Steering": {
+      "additionalProperties": true,
+      "properties": {
+        "canSend": {
+          "type": "boolean"
+        },
+        "canStop": {
+          "type": "boolean"
+        },
+        "permissionMode": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "WorkItem": {
+      "additionalProperties": true,
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "atMs": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "bad": {
+          "type": "boolean"
+        },
+        "category": {
+          "type": "string"
+        },
+        "closed": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "closedAt": {
+          "type": "string"
+        },
+        "closedMs": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "createdMs": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "delivered": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "link": {
+          "type": "string"
+        },
+        "milestone": {
+          "type": "string"
+        },
+        "number": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "open": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "priority": {
+          "type": "string"
+        },
+        "priorityRank": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "started": {
+          "type": "string"
+        },
+        "startedMs": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "status": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Workflow": {
+      "additionalProperties": true,
+      "properties": {
+        "active": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "jobs": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/Job"
+          },
+          "type": "array"
+        },
+        "name": {
+          "default": "",
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "jobs"
+      ],
+      "type": "object"
+    }
+  },
+  "description": "Snapshot v1, including the initial loading envelope. Marker defines one local JSONL line or POST /api/markers body. Unknown object fields are retained.",
+  "title": "WorldSnapshot"
+}
