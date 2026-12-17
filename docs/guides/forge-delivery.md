@@ -191,6 +191,32 @@ One static connection can hold both transport and API fields; inline run values 
 `GH_TOKEN`. An API field alone does not authorize a private clone or push. Agents receive only the
 connection fields their own bindings declare.
 
+## GitHub permissions and merge controls
+
+**Who gets the credentials?** On Platform, the coding agent can edit the checkout without a
+GitHub token. The source connection supplies Git credentials for clone and push. The
+[`git_delivery` node](../reference/runtime-plan.md#git_delivery) uses `GH_TOKEN` for GitHub API
+calls. It runs without a model. Keep GitHub credentials out of agent bindings. For local runs,
+see [the limits of credential isolation](../concepts/runtimes-and-connections.md#renewable-local-github-delivery-credentials).
+
+The [zeroshot GitHub App](https://api.github.com/apps/zeroshot-app) has write access to contents,
+issues and pull requests. Actions, checks, commit statuses, metadata, repository administration
+and organization administration are read-only. The App can read CI results but cannot change them.
+
+**Who merges?** With `software-change`, `--pr` opens or updates the PR, handles feedback and waits
+for CI. You merge it. With `--ship`, delivery also requests a merge once GitHub's rules for the
+current PR head allow it. Approval inside the graph cannot satisfy a required GitHub review.
+
+**Example.** On `main`, require one approving review and a check named `security`. A failed
+`security` check blocks `--ship`. Like [GitHub](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches#require-status-checks-before-merging),
+zeroshot accepts completed checks marked `success`, `skipped` or `neutral`. To require a scan,
+run `security` on every PR and have it fail if the scan fails or produces no result.
+
+**Trace a PR to a run.** Use [`zeroshot list` and `zeroshot status RUN_ID`](observe-and-control.md#inventory-and-current-status)
+on the target that ran the graph. Match the repository, PR number and head SHA to
+`repository`, `pullRequestId` and `headRevision` in `metadata.deliveryReceipt`. A confirmed
+`--ship` merge also records `mergeRevision`.
+
 ## Scope and limits
 
 `reviewResponses` contains replies to actual external review threads. Copy each thread's exact
