@@ -36,6 +36,7 @@ repository. Opening a PR also requires a clean checkout, a remote and
 [forge access](../guides/forge-delivery.md).
 
 [Run a first task](first-run.md) walks through the input, agent configuration and run command.
+If setup or a run fails, tell us in [Discord](https://theopenengine.com/discord).
 
 ### Windows
 

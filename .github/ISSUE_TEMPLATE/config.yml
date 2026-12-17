@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Questions and graph reviews
+    url: https://theopenengine.com/discord?from=github-issues
+    about: Ask questions or post your graph, and we'll review it.
