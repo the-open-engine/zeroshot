@@ -1,5 +1,6 @@
 /** WebGL2 surfaces that shade terrain and towns. `ground/` decides whether and how they are used. */
 import type { ViewRect } from './view-cull';
+import { contourMaterial } from './contour-shader';
 import { townMaterial } from './ground-shader';
 import { pixelNoise, terrainMaterial } from './terrain-shader';
 import { qnoise } from './terrain-noise';
@@ -22,11 +23,13 @@ out vec4 color;
 ${pixelNoise}
 ${terrainMaterial}
 ${townMaterial}
+${contourMaterial}
 void main() {
   vec2 pixel=vec2(gl_FragCoord.x,camera.w-gl_FragCoord.y);
   vec2 iso=(pixel-camera.xy)/camera.z;
   vec2 w=vec2(iso.y/32.+iso.x/64.,iso.y/32.-iso.x/64.);
   if (kind==3) { color=town(w); color.rgb*=color.a; }
+  else if (kind==5) color=vec4(contours(w,camera.z)/255.,1.);
   else color=vec4(ground(w,pixel,camera.z,kind)/255.,1.);
 }`;
 
@@ -110,9 +113,9 @@ function sizeSurface(canvas: HTMLCanvasElement | OffscreenCanvas, cam: ScreenCam
 }
 
 type GroundMaterial = { kind: 'land' | 'sea' } | { kind: 'coast'; grid: ScalarGrid }
-  | { kind: 'geography'; grid: ScalarGrid & { x: number; y: number; step: number } }
+  | { kind: 'geography' | 'contours'; grid: ScalarGrid & { x: number; y: number; step: number } }
   | { kind: 'town'; grid: ScalarGrid; maturity: number; ruin: number };
-const kinds = { coast: 0, land: 1, sea: 2, town: 3, geography: 4 };
+const kinds = { coast: 0, land: 1, sea: 2, town: 3, geography: 4, contours: 5 };
 
 function bindGrid(r: GlRenderer, grid: ScalarGrid, reusable: boolean) {
   const { gl, textures } = r;
@@ -138,7 +141,7 @@ function bindGrid(r: GlRenderer, grid: ScalarGrid, reusable: boolean) {
 function shade(r: GlRenderer, material: GroundMaterial) {
   const { gl } = r;
   if ('grid' in material) bindGrid(r, material.grid, material.kind !== 'coast');
-  if (material.kind === 'geography') gl.uniform3f(r.origin, material.grid.x, material.grid.y, material.grid.step);
+  if (material.kind === 'geography' || material.kind === 'contours') gl.uniform3f(r.origin, material.grid.x, material.grid.y, material.grid.step);
   if (material.kind === 'town') {
     gl.uniform2f(r.grade, material.maturity, material.ruin);
     gl.uniform1i(r.count, material.grid.height);

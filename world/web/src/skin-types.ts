@@ -167,6 +167,9 @@ export interface SkinHooks<G = SkinGeometry> extends GroundHooks<G>, SettlementH
   drawExternalBenchPad(g: G, item: NonNullable<Compound['extBench']>, t: number): void;
 }
 
+/** Terrain that also has a GPU shader. The skin's `drawTerrain` hook paints the same picture without one. */
+export type NativeTerrain = 'contours';
+
 export interface SkinDefinition {
   id?: string;
   name?: string;
@@ -174,6 +177,7 @@ export interface SkinDefinition {
   mode?: string;
   tokens?: Partial<SkinTokens>;
   hooks?: Partial<SkinHooks>;
+  nativeTerrain?: NativeTerrain;
 }
 
 export interface ResolvedSkin {
@@ -183,6 +187,7 @@ export interface ResolvedSkin {
   mode: string;
   tokens: SkinTokens;
   hooks: Readonly<SkinHooks>;
+  nativeTerrain?: NativeTerrain;
 }
 // Skins own the resolved theme on app state, so core world types never import skin hooks.
 declare module './world-app-types' { interface AppState { activeSkin?: ResolvedSkin } }
