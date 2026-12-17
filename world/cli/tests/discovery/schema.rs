@@ -191,6 +191,58 @@ fn factory_feed_json_file_renders_hosted_factories_without_local_paths() {
 }
 
 #[test]
+fn remote_only_feed_does_not_scan_or_clone_an_unselected_nearby_checkout() {
+    use super::*;
+    let mut f = Fixture::new();
+    let nearby = f.recent("nearby", 0);
+    super::worktrees::git(
+        &nearby,
+        &["remote", "add", "origin", "git@forge.example:org/api.git"],
+    );
+    f.cwd = f.root.join("outside-git");
+    fs::create_dir(&f.cwd).unwrap();
+    let feed = f.root.join("remote.json");
+    write(
+        &feed,
+        json!({"version":1, "factories":[{"name":"remote", "webUrl":"https://forge.example/org/api"}]}),
+    );
+    let git = f.home.join("bin/git");
+    fs::write(
+        &git,
+        "#!/bin/sh\necho git >> \"$HOME/git-calls\"\nexec /usr/bin/git \"$@\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).unwrap();
+    let args = ["--factory-feed", feed.to_str().unwrap()];
+    let exported = f.snapshot(&args);
+    let server = f.server(&args);
+    let status = server.until(|s| s.get("loading").is_none() && s.get("hydrating").is_none());
+    for data in [exported, status] {
+        assert_eq!(data["factories"].as_array().unwrap().len(), 1);
+        let town = &data["factories"][0];
+        assert_eq!(town["factory"], "remote");
+        assert!(town["repoRoot"].is_null());
+        assert!(town["checkoutRoot"].is_null());
+        assert!(town["settlement"].is_null());
+        assert_eq!(data["externalAgents"], json!([]));
+    }
+    assert!(
+        !f.home.join("git-calls").exists(),
+        "feed-only launch performed Git I/O"
+    );
+    assert_eq!(
+        server
+            .request_text(
+                "GET",
+                "/api/village?repo=remote&grouping=folders",
+                Value::Null
+            )
+            .0,
+        404
+    );
+}
+
+#[test]
 fn nested_extensions_survive_the_snapshot_contract() {
     let data: Value = serde_json::from_str(include_str!(
         "../../../core/tests/fixtures/snapshot-extensions.json"

@@ -703,6 +703,163 @@ fn world_hosted_repository_links_preserve_non_github_forges() {
 
 // The shared World replay gate runs world_ binary tests on Linux, macOS and Windows.
 #[test]
+fn world_hosted_repository_identity_groups_and_routes_activity() {
+    use zeroshot_world_cli::zeroshot_world_core::{
+        feeds::{FactoryFeedSet, FactoryFeedSource},
+        world::{WorldConfig, snapshot_once},
+    };
+    for (left, right, separate) in [
+        (
+            ("https://one.example", "org/api"),
+            ("https://two.example", "org/api"),
+            true,
+        ),
+        (
+            ("https://forge.example", "org/api"),
+            ("https://forge.example:443", "org/api.git"),
+            false,
+        ),
+        (
+            ("https://forge.example:8443", "org/api"),
+            ("https://forge.example:9443", "org/api"),
+            true,
+        ),
+        (
+            ("https://forge.example", "org/api"),
+            ("https://forge.example", "fork/api"),
+            true,
+        ),
+    ] {
+        for sources in [[left, right], [right, left]] {
+            let mut snapshot = HostedFactoriesSnapshot {
+                factories: Vec::new(),
+                profiles: BTreeMap::from([(
+                    ("org".into(), "identity".into()),
+                    leaf_profile("identity"),
+                )]),
+                executions: BTreeMap::new(),
+                errors: BTreeMap::new(),
+                succeeded_scopes: ["org".into()].into(),
+            };
+            for (n, (base, name)) in sources.into_iter().enumerate() {
+                let id = format!("factory-{n}");
+                snapshot.factories.push(HostedFactoryRecord {
+                    id: id.clone(),
+                    scope: "org".into(),
+                    name: id.clone(),
+                    configuration: HostedFactoryConfiguration {
+                        profile: HostedFactoryProfileRef {
+                            scope: RunProfileScope::Org,
+                            name: "identity".into(),
+                        },
+                        workspace: HostedFactoryWorkspace::Repository(
+                            HostedRepositoryWorkspace::Scoped {
+                                selection: HostedRepositorySelection {
+                                    repository: HostedRepositoryRef {
+                                        provider: "source.custom".into(),
+                                        base_url: base.into(),
+                                        name: name.into(),
+                                    },
+                                },
+                                branch: "main".into(),
+                            },
+                        ),
+                    },
+                });
+                snapshot.executions.insert(
+                    id.clone(),
+                    vec![HostedFactoryExecution {
+                        run_id: format!("run-{n}"),
+                        start_kind: None,
+                        trigger_name: None,
+                        resource_url: None,
+                        submitted_at: "2026-12-15T18:00:00Z".into(),
+                        duration_ms: None,
+                        status: json!({"phase":"running"}),
+                    }],
+                );
+                snapshot.errors.insert(id, vec![format!("warning-{n}")]);
+            }
+            let payload = project_hosted_factories(&snapshot);
+            assert_eq!(
+                payload.factories.len(),
+                if separate { 2 } else { 1 },
+                "{sources:?}"
+            );
+            for (n, (base, name)) in sources.into_iter().enumerate() {
+                let repo_id = zeroshot_world_cli::zeroshot_world_core::repo::git_tools::remote_id(
+                    &format!("{base}/{name}"),
+                )
+                .unwrap();
+                let town = payload
+                    .factories
+                    .iter()
+                    .find(|town| town.repo_id.as_deref() == Some(&repo_id))
+                    .unwrap();
+                let run_id = format!("run-{n}");
+                let run = payload
+                    .runs
+                    .iter()
+                    .find(|run| run["runId"] == run_id)
+                    .unwrap();
+                assert_eq!(run["repoId"], repo_id);
+                assert_eq!(run["attachedTo"], town.name);
+                assert_eq!(town.graph_profiles.len(), if separate { 1 } else { 2 });
+                assert!(
+                    town.graph_profiles
+                        .iter()
+                        .any(|graph| graph.factory_id.as_deref() == Some(&format!("factory-{n}")))
+                );
+                assert!(town.run_timeline.iter().any(|run| run.id == run_id));
+                let warnings = town.extra["warnings"].as_array().unwrap();
+                assert_eq!(warnings.len(), if separate { 1 } else { 2 });
+                assert!(
+                    warnings
+                        .iter()
+                        .any(|warning| warning.as_str().unwrap().contains(&format!("warning-{n}")))
+                );
+            }
+            if separate {
+                assert_ne!(payload.factories[0].name, payload.factories[1].name);
+            }
+            let dir = tempfile::tempdir().unwrap();
+            let feed = dir.path().join("hosted.json");
+            std::fs::write(&feed, serde_json::to_vec(&payload).unwrap()).unwrap();
+            let config =
+                WorldConfig::new(dir.path()).factory_feeds(FactoryFeedSet::from_sources(vec![
+                    FactoryFeedSource::File(feed),
+                ]));
+            let status = snapshot_once(&config, Some(vec![]));
+            assert_eq!(
+                status["factories"].as_array().unwrap().len(),
+                payload.factories.len()
+            );
+            for field in ["expeditions", "expeditionTimeline"] {
+                assert_eq!(status[field].as_array().unwrap().len(), 2, "{status}");
+                for run in status[field].as_array().unwrap() {
+                    let town = status["factories"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|town| town["repoId"] == run["repoId"])
+                        .unwrap();
+                    assert_eq!(run["attachedTo"], town["factory"]);
+                    assert!(town["repoRoot"].is_null());
+                    let factory = &run["runDetails"]["factoryId"];
+                    assert!(
+                        town["graphProfiles"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .any(|graph| graph["factoryId"] == *factory)
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn world_configuration_and_snapshot_versions_are_portable() {
     use zeroshot_world_cli::zeroshot_world_core::world::{
         WorldConfig, WorldSnapshot, WorldStore, snapshot_once,

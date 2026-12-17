@@ -20,7 +20,9 @@ pub(super) fn parse_remote(remote: &str) -> Option<Url> {
     }
 }
 
-fn remote_id(remote: &str) -> Option<String> {
+/// Credential-free repository alias shared by SSH and web remotes. Hosts and
+/// nondefault ports remain part of the identity; repository path case is retained.
+pub fn remote_id(remote: &str) -> Option<String> {
     let url = parse_remote(remote)?;
     if !matches!(url.scheme(), "https" | "http" | "git" | "ssh") {
         return None;

@@ -22,6 +22,7 @@ execFileSync(
     '--lib',
     '--',
     'render::remote::forge::tests',
+    'world::targets::tests',
   ],
   { cwd: resolve(import.meta.dirname, '../../..'), stdio: 'inherit' }
 );

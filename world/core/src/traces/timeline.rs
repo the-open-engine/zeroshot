@@ -121,7 +121,14 @@ impl Expeditions<'_> {
                 repo_root: root.clone(),
                 repo_id: root
                     .as_deref()
-                    .and_then(crate::repo::git_tools::repository_id),
+                    .and_then(|root| crate::repo::git_tools::git_info(Path::new(root)))
+                    .map(|info| {
+                        let entry = self
+                            .entries
+                            .iter()
+                            .find(|e| e["factory"].as_str() == target);
+                        crate::repo::checkouts::bound_repository_id(&info, entry)
+                    }),
                 repo_name: root
                     .as_deref()
                     .and_then(|p| Path::new(p).file_name()?.to_str())

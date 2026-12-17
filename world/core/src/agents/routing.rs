@@ -156,7 +156,7 @@ impl Route {
             json!({
                 "checkoutRoot": i.checkout_root,
                 "repoRoot": i.canonical_root,
-                "repoId": i.repo_id,
+                "repoId": crate::repo::checkouts::bound_repository_id(i, Some(entry)),
                 "repoName": basename(&i.canonical_root),
                 "branch": i.branch,
                 "worktree": i.is_worktree(),

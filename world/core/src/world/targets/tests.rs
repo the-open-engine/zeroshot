@@ -1,0 +1,500 @@
+use super::*;
+use crate::host::{Host, default_host, run_strings};
+use serde_json::json;
+use std::{path::Path, sync::Arc};
+use crate::world::{WorldConfig, snapshot_once, village_source_in};
+
+fn git(root: &Path, args: &[&str]) {
+    let mut command = run_strings(&[
+        "git",
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+    ]);
+    command.extend(args.iter().map(|s| s.to_string()));
+    let result = default_host().run(&command, Some(root), 10, None);
+    assert!(result.ok(), "{}", result.text());
+}
+
+fn feed(dir: &Path, factories: Value) -> FactoryFeedSet {
+    let path = dir.join("factory-feed.json");
+    std::fs::write(
+        &path,
+        json!({"version":1, "factories":factories}).to_string(),
+    )
+    .unwrap();
+    FactoryFeedSet::from_sources(vec![crate::feeds::FactoryFeedSource::File(path)])
+}
+
+fn git_repo(dir: &std::path::Path) -> String {
+    let run = |args: &[&str]| {
+        assert!(
+            default_host()
+                .run(&run_strings(args), Some(dir), 10, None)
+                .ok()
+        )
+    };
+    run(&["git", "init", "-q", "-b", "main"]);
+    run(&[
+        "git",
+        "-c",
+        "user.email=t@t",
+        "-c",
+        "user.name=t",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "init",
+    ]);
+    dir.canonicalize().unwrap().to_string_lossy().into_owned()
+}
+
+#[test]
+fn native_town_identity_routes_checkout_activity_and_rejects_foreign_ids() {
+    use crate::world::expedition_route::ExpeditionRoute;
+    let dir = tempfile::tempdir().unwrap();
+    let path = git_repo(dir.path());
+    let checkout = dir.path().join("selected");
+    git(
+        dir.path(),
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "selected",
+            checkout.to_str().unwrap(),
+        ],
+    );
+    let checkout = checkout
+        .canonicalize()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let feeds = feed(
+        dir.path(),
+        json!([{
+            "name":"hosted", "repoId":"forge:repository:1", "repoRoot":path,
+        }]),
+    );
+    let mut targets = Targets::load(std::slice::from_ref(&checkout), &feeds);
+    let local = json!({"runId":"local", "cwd":checkout});
+    let route = ExpeditionRoute::resolve(&local, &[], &targets.entries);
+    assert_eq!(route.snapshot(&local)["repoId"], "forge:repository:1");
+    assert!(route.target(&targets.entries).is_some());
+    let agents = crate::agents::attach_agents(
+        &[json!({"id":"claude:local", "cwd":checkout})],
+        &mut targets.entries,
+        &[],
+        false,
+        &mut |_, _| panic!("selected checkout must already be bound"),
+    );
+    assert_eq!(agents.len(), 1);
+    assert_eq!(agents[0]["repoId"], "forge:repository:1");
+    assert_eq!(agents[0]["checkoutRoot"], checkout);
+    assert_eq!(agents[0]["branch"], "selected");
+
+    let home = dir.path().join("home");
+    let project = crate::agents::project_dir(&checkout);
+    let transcript = home.join(format!(".claude/projects/{project}/local.jsonl"));
+    std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+    let now = time::OffsetDateTime::now_utc();
+    std::fs::write(
+        transcript,
+        json!({"type":"user", "cwd":checkout,
+        "timestamp":host::fmt_iso_secs(now - time::Duration::seconds(1)),
+        "message":{"content":"Update the selected checkout"}})
+        .to_string(),
+    )
+    .unwrap();
+    let config_dir = home.join("config");
+    let cache_dir = home.join("cache");
+    let history = crate::agents::history_with(
+        &targets.entries,
+        &[],
+        &[],
+        crate::agents::HistoryOptions {
+            home: &home,
+            config_dir: &config_dir,
+            cache_dir: &cache_dir,
+            now: now.unix_timestamp() as f64,
+            record_observations: false,
+            match_folder: &repo::match_folder,
+        },
+    );
+    assert_eq!(
+        history.len(),
+        1,
+        "selected checkout transcripts must be discoverable"
+    );
+    assert_eq!(history[0]["repoId"], "forge:repository:1");
+    assert_eq!(history[0]["checkoutRoot"], checkout);
+    assert_eq!(history[0]["branch"], "selected");
+
+    // Hosted runs carry their identity through projection; a familiar name cannot override it.
+    for id in ["forge:repository:1", "forge:repository:other"] {
+        let run = json!({"runId":"hosted", "repoId":id, "attachedTo":"hosted"});
+        let route = ExpeditionRoute::resolve(&run, &[], &targets.entries);
+        assert_eq!(route.snapshot(&run)["repoId"], id);
+        assert_eq!(
+            route.target(&targets.entries).is_some(),
+            id == "forge:repository:1"
+        );
+        assert!(
+            route.root.is_none(),
+            "hosted identity must not infer a local checkout"
+        );
+    }
+    // Even an explicit display-name binding to a different checkout cannot replace a Git ID.
+    let other = dir.path().join("other");
+    std::fs::create_dir(&other).unwrap();
+    let other = git_repo(&other);
+    let run = json!({"runId":"foreign-local", "attachedTo":"hosted", "cwd":other});
+    let route = ExpeditionRoute::resolve(&run, &[], &targets.entries);
+    assert_eq!(
+        route.snapshot(&run)["repoId"],
+        repo::git_tools::repository_id(&other).unwrap()
+    );
+    assert!(route.target(&targets.entries).is_none());
+}
+
+#[test]
+fn parallel_lookups_keep_configured_order_and_isolate_missing_repos() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo_dir = dir.path().join("present");
+    std::fs::create_dir_all(&repo_dir).unwrap();
+    let repo = git_repo(&repo_dir);
+    let missing = dir.path().join("missing-repo");
+    let paths = [missing.to_string_lossy().into_owned(), repo.clone()];
+    let targets = Targets::load(&paths, &FactoryFeedSet::none());
+    assert_eq!(targets.entries.len(), 2);
+    assert_eq!(targets.entries[0]["factory"], "missing-repo");
+    assert!(targets.entries[0]["error"].is_string());
+    let canonical = std::fs::canonicalize(&repo).unwrap();
+    assert_eq!(targets.entries[1]["repoRoot"], json!(canonical));
+    assert_eq!(targets.entries[1]["branch"], "main");
+}
+
+#[test]
+fn explicit_json_factory_feed_loads_hosted_factories_alongside_repos() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo_dir = dir.path().join("local-repo");
+    std::fs::create_dir_all(&repo_dir).unwrap();
+    let repo = git_repo(&repo_dir);
+    let feed_path = dir.path().join("platform.json");
+    std::fs::write(
+        &feed_path,
+        json!({
+            "version": 1,
+            "runs": [],
+            "factories": [{
+                "name": "platform-payments",
+                "workSource": "schedule",
+                "webUrl": "https://github.com/acme/payments",
+                "graphProfiles": [{
+                    "name": "PR Review",
+                    "graphId": "g-1",
+                    "factoryId": "fac-1",
+                    "nodes": [
+                        {"name": "worker", "kind": "agent", "stage": 0},
+                        {"name": "review", "kind": "agent", "stage": 1}
+                    ],
+                    "edges": [
+                        {"from": "worker", "to": "review"}
+                    ]
+                }]
+            }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let feeds =
+        FactoryFeedSet::from_sources(vec![crate::feeds::FactoryFeedSource::File(feed_path)]);
+    let targets = Targets::load(&[repo], &feeds);
+    assert_eq!(targets.entries.len(), 2);
+    assert_eq!(targets.entries[0]["factory"], "platform-payments");
+    assert_eq!(targets.entries[0]["kind"], "factory");
+    assert_eq!(
+        targets.entries[0]["webUrl"],
+        "https://github.com/acme/payments"
+    );
+    assert_eq!(targets.entries[0]["graphProfiles"][0]["factoryId"], "fac-1");
+    assert_eq!(targets.entries[1]["kind"], "repo");
+}
+
+#[test]
+fn ssh_checkout_and_https_factory_share_history_and_keep_both_factory_ids() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let checkout = root.join("api");
+    std::fs::create_dir(&checkout).unwrap();
+    let path = git_repo(&checkout);
+    git(
+        &checkout,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "git@Forge.Example:Group/Subgroup/api.git",
+        ],
+    );
+    std::fs::create_dir(checkout.join("src")).unwrap();
+    std::fs::write(checkout.join("src/app.rs"), "fn main() {}\n").unwrap();
+    git(&checkout, &["add", "."]);
+    git(&checkout, &["commit", "-qm", "local history"]);
+
+    for ids in [["one", "two"], ["two", "one"]] {
+        let profiles: Vec<_> = ids
+            .iter()
+            .map(|id| {
+                json!({
+                    "name":id, "graphId":format!("graph-{id}"), "factoryId":format!("factory-{id}"),
+                    "nodes":[{"name":"work", "kind":"agent", "stage":0}], "edges":[]
+                })
+            })
+            .collect();
+        let runs: Vec<_> = ids
+            .iter()
+            .map(|id| json!({"id":format!("run-{id}"), "executionSha":"hosted-revision"}))
+            .collect();
+        let feeds = feed(
+            &root,
+            json!([{"name":"Group/Subgroup/api", "webUrl":"https://forge.example/Group/Subgroup/api", "graphProfiles":profiles, "runTimeline":runs}]),
+        );
+        let selected = path.clone();
+        let config = WorldConfig::new(root.join("config"))
+            .paths(Arc::new(move || vec![selected.clone()]))
+            .factory_feeds(feeds);
+        let data = snapshot_once(&config, Some(vec![]));
+        assert!(data.get("loading").is_none() && data.get("hydrating").is_none());
+        assert_eq!(data["factories"].as_array().unwrap().len(), 1, "{data}");
+        let town = &data["factories"][0];
+        assert_eq!(town["repoId"], "forge.example/Group/Subgroup/api");
+        assert_eq!(town["repoRoot"], path);
+        assert_eq!(town["checkoutRoot"], path);
+        assert_eq!(town["settlement"]["totalCommits"], 2);
+        assert!(
+            !town["settlement"]["timeline"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(town["graphProfiles"], json!(profiles));
+        assert_eq!(town["runTimeline"], json!(runs));
+        let source = village_source_in(&data, town["repoId"].as_str(), None).unwrap();
+        assert_eq!(source.checkout, path);
+
+        let public = crate::world::WorldSnapshot::from_value(data)
+            .unwrap()
+            .into_public()
+            .to_value();
+        let public = public.to_string();
+        for private in [
+            path.as_str(),
+            "factory-one",
+            "factory-two",
+            "run-one",
+            "run-two",
+            "hosted-revision",
+            "local history",
+        ] {
+            assert!(
+                !public.contains(private),
+                "public snapshot leaked {private}"
+            );
+        }
+    }
+}
+
+#[test]
+fn remote_alias_matching_preserves_servers_ports_owners_and_missing_origins() {
+    for (origin, web, matches) in [
+        (
+            Some("git@Forge.Example:Group/Subgroup/api.git"),
+            "https://forge.example/Group/Subgroup/api",
+            true,
+        ),
+        (
+            Some("ssh://git@forge.example:22/Group/Subgroup/api"),
+            "https://forge.example:443/Group/Subgroup/api.git/",
+            true,
+        ),
+        (
+            Some("git@forge.example:Group/Subgroup/api"),
+            "https://other.example/Group/Subgroup/api",
+            false,
+        ),
+        (
+            Some("ssh://git@forge.example:2222/Group/Subgroup/api.git"),
+            "https://forge.example/Group/Subgroup/api",
+            false,
+        ),
+        (
+            Some("git@forge.example:Group/Subgroup/api.git"),
+            "https://forge.example:8443/Group/Subgroup/api",
+            false,
+        ),
+        (
+            Some("git@forge.example:Group/Subgroup/api.git"),
+            "https://forge.example/Fork/Subgroup/api",
+            false,
+        ),
+        (
+            Some("git@forge.example:Group/Subgroup/api.git"),
+            "https://forge.example/Group/Other/api",
+            false,
+        ),
+        (None, "https://forge.example/Group/Subgroup/api", false),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = git_repo(dir.path());
+        // An upstream remote without an origin is not an identity hint.
+        git(
+            dir.path(),
+            &[
+                "remote",
+                "add",
+                if origin.is_some() {
+                    "origin"
+                } else {
+                    "upstream"
+                },
+                origin.unwrap_or("git@forge.example:Group/Subgroup/api.git"),
+            ],
+        );
+        let feeds = feed(dir.path(), json!([{"name":"hosted", "webUrl":web}]));
+        let targets = Targets::load(&[path], &feeds);
+        assert_eq!(
+            targets.entries.len(),
+            if matches { 1 } else { 2 },
+            "{origin:?} {web}"
+        );
+    }
+}
+
+#[test]
+fn native_identity_is_retained_and_conflicting_aliases_never_select_a_checkout() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = git_repo(dir.path());
+    git(
+        dir.path(),
+        &["remote", "add", "origin", "git@forge.example:org/api.git"],
+    );
+    let first = json!({"name":"first", "repoId":"forge:repository:1", "webUrl":"https://forge.example/org/api"});
+    let second = json!({"name":"second", "repoId":"forge:repository:2", "webUrl":"https://forge.example/org/api"});
+    let feeds = feed(dir.path(), json!([first]));
+    let targets = Targets::load(std::slice::from_ref(&path), &feeds);
+    assert_eq!(targets.entries.len(), 1);
+    assert_eq!(targets.entries[0]["repoId"], "forge:repository:1");
+    assert_eq!(targets.entries[0]["checkoutRoot"], path);
+    for records in [json!([first, second]), json!([second, first])] {
+        let feeds = feed(dir.path(), records);
+        let targets = Targets::load(std::slice::from_ref(&path), &feeds);
+        assert_eq!(targets.entries.len(), 3);
+        assert!(targets.entries[0]["repoRoot"].is_null());
+        assert!(targets.entries[1]["repoRoot"].is_null());
+    }
+}
+
+#[test]
+fn explicit_worktree_owns_history_and_drill_down_even_when_feed_names_primary() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let primary = root.join("primary");
+    std::fs::create_dir(&primary).unwrap();
+    let path = git_repo(&primary);
+    git(
+        &primary,
+        &["remote", "add", "origin", "git@forge.example:org/api.git"],
+    );
+    let linked = root.join("linked");
+    git(
+        &primary,
+        &["worktree", "add", "-b", "feature", linked.to_str().unwrap()],
+    );
+    std::fs::create_dir(linked.join("feature-only")).unwrap();
+    std::fs::write(linked.join("feature-only/app.rs"), "fn feature() {}\n").unwrap();
+    git(&linked, &["add", "."]);
+    git(&linked, &["commit", "-qm", "feature history"]);
+    let head = repo::settlement::git_head(linked.to_str().unwrap(), "HEAD").unwrap();
+    for supplied_root in [Value::Null, json!(primary), json!(linked)] {
+        let mut record = json!({"name":"hosted", "webUrl":"https://forge.example/org/api"});
+        if !supplied_root.is_null() {
+            record["repoRoot"] = supplied_root;
+            record["checkoutRoot"] = json!(primary);
+        }
+        let feeds = feed(&root, json!([record]));
+        for selected in [
+            [linked.clone(), primary.clone()],
+            [primary.clone(), linked.clone()],
+        ] {
+            let feature_first = selected[0] == linked;
+            let config = WorldConfig::new(root.join("config"))
+                .paths(Arc::new(move || {
+                    selected
+                        .iter()
+                        .map(|p| p.to_str().unwrap().to_owned())
+                        .collect()
+                }))
+                .factory_feeds(feeds.clone());
+            for _ in 0..2 {
+                let data = snapshot_once(&config, Some(vec![]));
+                assert_eq!(data["factories"].as_array().unwrap().len(), 1);
+                let town = &data["factories"][0];
+                assert_eq!(town["repoRoot"], path);
+                assert_eq!(
+                    town["checkoutRoot"],
+                    json!(if feature_first { &linked } else { &primary })
+                );
+                assert_eq!(
+                    town["settlement"]["totalCommits"],
+                    if feature_first { 2 } else { 1 }
+                );
+                let source = village_source_in(&data, town["repoId"].as_str(), None).unwrap();
+                assert_eq!(
+                    source.checkout,
+                    if feature_first {
+                        linked.to_str().unwrap()
+                    } else {
+                        path.as_str()
+                    }
+                );
+                if feature_first {
+                    assert_eq!(town["settlement"]["head"], head);
+                    assert_eq!(town["folders"][0]["name"], "feature-only");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn independent_selected_clones_make_remote_alias_ambiguous() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths: Vec<_> = ["first", "second"]
+        .map(|name| {
+            let root = dir.path().join(name);
+            std::fs::create_dir(&root).unwrap();
+            let path = git_repo(&root);
+            git(
+                &root,
+                &["remote", "add", "origin", "git@forge.example:org/api.git"],
+            );
+            path
+        })
+        .into();
+    let feeds = feed(
+        dir.path(),
+        json!([{"name":"hosted", "webUrl":"https://forge.example/org/api"}]),
+    );
+    for paths in [paths.clone(), paths.into_iter().rev().collect()] {
+        let targets = Targets::load(&paths, &feeds);
+        assert_eq!(targets.entries.len(), 3);
+        assert!(targets.entries[0]["repoRoot"].is_null());
+    }
+}

@@ -11,6 +11,21 @@ pub fn canonical_root(root: &str) -> String {
     git_info(Path::new(root)).map_or_else(|| root.into(), |i| i.canonical_root)
 }
 
+/// A bound checkout inherits its town's resolved identity without losing its own worktree.
+/// A display-name match alone cannot replace another repository's identity.
+pub(crate) fn bound_repository_id(info: &GitInfo, entry: Option<&Value>) -> String {
+    entry
+        .filter(|entry| {
+            entry["repoRoot"]
+                .as_str()
+                .is_some_and(|root| canonical_root(root) == info.canonical_root)
+        })
+        .and_then(|entry| entry["repoId"].as_str())
+        .filter(|id| !id.is_empty())
+        .unwrap_or(&info.repo_id)
+        .to_owned()
+}
+
 /// A run started from a repository instead of a local folder belongs to that repository's
 /// checkout on the map. `owner/name` must match the end of an entry's `repoId`; a bare name
 /// could be anyone's repository. Live and replay routing share this rule.

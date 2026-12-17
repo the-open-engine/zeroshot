@@ -15,6 +15,7 @@ use zeroshot_world_cli::zeroshot_world_core::{
         FACTORY_FEED_VERSION, FactoryFeed, FactoryFeedEntry, FactoryFeedPayload,
         project_graph_profile,
     },
+    repo::git_tools::remote_id,
     world::schema,
 };
 
@@ -261,6 +262,7 @@ struct TownSpec {
 
 struct ExecutionContext<'a> {
     town_name: &'a str,
+    repo_id: Option<&'a str>,
     factory: &'a HostedFactoryRecord,
     profile: Option<&'a schema::GraphProfile>,
     observed_at_ms: i64,
@@ -493,6 +495,7 @@ fn project_execution(
         "runId": exec.run_id,
         "title": title,
         "attachedTo": ctx.town_name,
+        "repoId": ctx.repo_id,
         "started": exec.submitted_at,
         "startedMs": started_ms,
         "ended": ended_str,
@@ -525,13 +528,36 @@ pub(crate) fn project_hosted_factories_at(
     let mut town_warnings: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut runs = Vec::new();
 
-    for factory in &snapshot.factories {
-        history.touch_factory(&factory.id);
-        let town = town_for_workspace(&factory.configuration.workspace);
-        let entry = towns
+    let resolved: Vec<_> = snapshot
+        .factories
+        .iter()
+        .map(|factory| {
+            let town = town_for_workspace(&factory.configuration.workspace);
+            let id = town.web_url.as_deref().and_then(remote_id);
+            (town, id)
+        })
+        .collect();
+    let mut named_repositories: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for (town, id) in &resolved {
+        named_repositories
             .entry(town.name.clone())
+            .or_default()
+            .insert(id.clone().unwrap_or_else(|| town.name.clone()));
+    }
+
+    for (factory, (mut town, repo_id)) in snapshot.factories.iter().zip(resolved) {
+        history.touch_factory(&factory.id);
+        let key = repo_id.clone().unwrap_or_else(|| town.name.clone());
+        // Names are also bindings for configs and activity. Qualify collisions so
+        // same-name repositories on different servers cannot shadow each other.
+        if named_repositories[&town.name].len() > 1 {
+            town.name = key.clone();
+        }
+        let entry = towns
+            .entry(key.clone())
             .or_insert_with(|| FactoryFeedEntry {
                 name: town.name.clone(),
+                repo_id: repo_id.clone(),
                 web_url: town.web_url.clone(),
                 base_branch: town.base_branch.clone(),
                 work_source: Some("platform".into()),
@@ -545,7 +571,7 @@ pub(crate) fn project_hosted_factories_at(
         }
 
         if let Some(messages) = snapshot.errors.get(&factory.id) {
-            let bucket = town_warnings.entry(town.name.clone()).or_default();
+            let bucket = town_warnings.entry(key).or_default();
             for message in messages {
                 bucket.push(format!("{}: {message}", factory.name));
             }
@@ -558,7 +584,8 @@ pub(crate) fn project_hosted_factories_at(
 
         if let Some(execs) = snapshot.executions.get(&factory.id) {
             let ctx = ExecutionContext {
-                town_name: &town.name,
+                town_name: &entry.name,
+                repo_id: repo_id.as_deref(),
                 factory,
                 profile: projected_profile.as_ref(),
                 observed_at_ms,
