@@ -1,5 +1,5 @@
 /** Bounded light sprites with native vector rendering for close views. */
-import { LIGHTING, shadowHull, type LightingTheme, type ShadowSpec } from './geometry';
+import { LIGHTING, shadowHull, shadowOffset, type LightingTheme, type ShadowSpec } from './geometry';
 
 type Surface = HTMLCanvasElement | OffscreenCanvas;
 interface Sprite { canvas: Surface; left: number; top: number; width: number; height: number }
@@ -44,16 +44,39 @@ function trace(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D
   ctx.closePath();
 }
 
-function pixelScale(ctx: CanvasRenderingContext2D) {
-  const t = ctx.getTransform?.();
+function pixelScale(t: DOMMatrix | undefined) {
   return t ? Math.max(Math.hypot(t.a, t.b), Math.hypot(t.c, t.d)) : 1;
 }
 
-function shadowSprite(spec: ShadowSpec, theme: LightingTheme, resolution: number) {
+/** True when a box in drawing coordinates lands wholly outside the canvas. Surfaces without a transform always draw. */
+function offCanvas(ctx: CanvasRenderingContext2D, t: DOMMatrix | undefined, box: { x0: number; y0: number; x1: number; y1: number }) {
+  const canvas = ctx.canvas;
+  if (!t || !canvas) return false;
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const x of [box.x0, box.x1]) for (const y of [box.y0, box.y1]) {
+    const sx = t.a * x + t.c * y + t.e, sy = t.b * x + t.d * y + t.f;
+    minX = Math.min(minX, sx); maxX = Math.max(maxX, sx);
+    minY = Math.min(minY, sy); maxY = Math.max(maxY, sy);
+  }
+  return maxX < 0 || maxY < 0 || minX > canvas.width || minY > canvas.height;
+}
+
+const MAX_SPRITE_PX = 1024;
+const MIN_SHADOW_RESOLUTION = 1 / 8;
+
+/**
+ * Sprite pixels per drawing unit. The blur's deviation is half the softness, and one sample per deviation keeps a
+ * magnified penumbra smooth, so closer views reuse the same sprites instead of rasterising ever larger ones.
+ */
+function shadowResolution(scale: number, softness: number) {
+  return Math.max(1, 2 ** Math.ceil(Math.log2(Math.min(scale, 2 / softness))));
+}
+
+function shadowSprite(spec: ShadowSpec, theme: LightingTheme, target: number) {
   // Reuse nearby dimensions across large villages and continuously changing ruin heights.
   const rx = Math.round(spec.rx * 16) / 16, ry = Math.round(spec.ry * 16) / 16;
   const height = Math.round(spec.height / 2) * 2;
-  const key = `${theme}:${rx}:${ry}:${height}:${resolution}`;
+  const key = `${theme}:${rx}:${ry}:${height}:${target}`;
   const cached = shadows.get(key);
   if (cached) return cached;
   const style = LIGHTING[theme], pts = shadowHull(rx, ry, height);
@@ -62,7 +85,10 @@ function shadowSprite(spec: ShadowSpec, theme: LightingTheme, resolution: number
   const top = Math.floor(Math.min(...pts.map(p => p[1])) - pad);
   const width = Math.ceil(Math.max(...pts.map(p => p[0])) + pad - left);
   const heightPx = Math.ceil(Math.max(...pts.map(p => p[1])) + pad - top);
-  if (width * resolution > 1024 || heightPx * resolution > 1024) return;
+  // Wide footprints such as town walls get a coarser sprite rather than a live blur over the whole screen.
+  let resolution = target;
+  while (resolution > MIN_SHADOW_RESOLUTION && Math.max(width, heightPx) * resolution > MAX_SPRITE_PX) resolution /= 2;
+  if (Math.max(width, heightPx) * resolution > MAX_SPRITE_PX) return;
   const canvas = surface(Math.ceil(width * resolution), Math.ceil(heightPx * resolution));
   if (!canvas) return;
   const ctx = canvas.getContext('2d') as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
@@ -83,7 +109,9 @@ export interface GlowSpec { x: number; y: number; rx: number; ry: number; color:
 export function radialGlow(ctx: CanvasRenderingContext2D, spec: GlowSpec) {
   const { x, y, rx, ry, color, alpha = 0.25 } = spec;
   if (rx <= 0 || ry <= 0 || alpha <= 0) return;
-  if (2 * Math.max(rx, ry) * pixelScale(ctx) > 128) {
+  const t = ctx.getTransform?.();
+  if (offCanvas(ctx, t, { x0: x - rx, y0: y - ry, x1: x + rx, y1: y + ry })) return;
+  if (2 * Math.max(rx, ry) * pixelScale(t) > 128) {
     ctx.save();
     ctx.translate(x, y);
     ctx.scale(rx, ry);
@@ -119,8 +147,14 @@ export function groundShadow(ctx: CanvasRenderingContext2D, spec: ShadowSpec) {
   if (groups.has(ctx) || spec.height <= 0) return;
   const theme = themes.get(ctx) || 'world', style = LIGHTING[theme];
   const x = (spec.x - spec.y) * 32, y = (spec.x + spec.y) * 16 - (spec.groundZ || 0);
-  const scale = pixelScale(ctx);
-  const sprite = shadowSprite(spec, theme, Math.max(1, 2 ** Math.ceil(Math.log2(scale))));
+  const t = ctx.getTransform?.();
+  // A village lists every building, and most fall outside a close view. Skipping them also keeps their sprites out of the cache.
+  const [dx, dy] = shadowOffset(spec.height), span = spec.rx + spec.ry, pad = style.softness * 4 + 4;
+  const reachX = Math.max(span * 32 + Math.abs(dx) + pad, span * 36 + 3);
+  const reachY = Math.max(span * 16 + Math.abs(dy) + pad, span * 18 + 2);
+  if (offCanvas(ctx, t, { x0: x - reachX, y0: y - reachY, x1: x + reachX, y1: y + reachY })) return;
+  const scale = pixelScale(t);
+  const sprite = shadowSprite(spec, theme, shadowResolution(scale, style.softness));
   if (sprite) ctx.drawImage(sprite.canvas, x + sprite.left, y + sprite.top, sprite.width, sprite.height);
   else if (ctx.canvas && typeof document !== 'undefined') {
     ctx.save();

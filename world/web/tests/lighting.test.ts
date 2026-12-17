@@ -153,3 +153,61 @@ test('neighbour crate shadows precede filled selection and activity plates on ea
     assert.equal(marks.filter(m => m.kind === 'fill' && m.color === hot).length, 2, 'both activity plates retain their fill');
   } finally { globalThis.OffscreenCanvas = original; }
 });
+
+function camera(scale: number, e = 0, f = 0) {
+  const filtered: string[] = [];
+  const raw = {...context(), filter: 'none', canvas: {width: 800, height: 600}, gradients: 0,
+    getTransform: () => ({a: scale, b: 0, c: 0, d: scale, e, f}),
+    fill() { filtered.push(raw.filter); },
+    fillRect() { raw.gradients++; },
+  };
+  return {raw, filtered, ctx: raw as unknown as CanvasRenderingContext2D};
+}
+function withSurfaces(run: (made: Surface[]) => void) {
+  const original = globalThis.OffscreenCanvas;
+  const made: Surface[] = [];
+  globalThis.OffscreenCanvas = class extends Surface {
+    constructor(width: number, height: number) { super(width, height); made.push(this); }
+  } as unknown as typeof OffscreenCanvas;
+  try { run(made); } finally { globalThis.OffscreenCanvas = original; }
+}
+
+test('zooming in reuses one soft shadow sprite instead of rasterising larger ones or blurring live', () => withSurfaces(made => {
+  const spec = {x: 2, y: 1, rx: 0.7, ry: 0.45, height: 30};
+  const sprites = new Set<unknown>();
+  for (const scale of [3, 12, 40, 360]) {
+    const {raw, filtered, ctx} = camera(scale, 400 - (2 - 1) * 32 * scale, 300 - (2 + 1) * 16 * scale);
+    setLightingTheme(ctx, 'blueprint');
+    groundShadow(ctx, spec);
+    assert.equal(filtered.length, 0, `scale ${scale} must not fall back to a live blur`);
+    sprites.add(raw.draws[0][0]);
+  }
+  assert.equal(made.length, 1, 'one sprite serves every close zoom level');
+  assert.equal(sprites.size, 1);
+  assert.ok(made[0].width <= 1024 && made[0].height <= 1024);
+}));
+
+test('shadows and glows outside the canvas neither draw nor rasterise', () => withSurfaces(made => {
+  const {raw, ctx} = camera(4, -100000, 0);
+  setLightingTheme(ctx, 'blueprint');
+  groundShadow(ctx, {x: 3, y: 5, rx: 0.4, ry: 0.6, height: 24});
+  radialGlow(ctx, {x: 0, y: 0, rx: 40, ry: 20, color: '#ffcc33'});
+  assert.equal(raw.draws.length + raw.gradients, 0);
+  assert.equal(made.length, 0, 'an unseen building must not fill the sprite cache');
+  const edge = camera(4, -100, 0);
+  setLightingTheme(edge.ctx, 'blueprint');
+  groundShadow(edge.ctx, {x: 0.5, y: 0.5, rx: 0.4, ry: 0.6, height: 24});
+  assert.equal(edge.raw.draws.length, 1, 'a shadow overlapping the edge still casts');
+  assert.equal(edge.raw.gradients, 1, 'and keeps its contact glow');
+}));
+
+test('wide footprints get a coarser sprite rather than a full-screen live blur', () => withSurfaces(made => {
+  const {raw, filtered, ctx} = camera(2, 400, 300);
+  setLightingTheme(ctx, 'world');
+  groundShadow(ctx, {x: 0, y: 0, rx: 9, ry: 9, height: 10});
+  assert.equal(filtered.length, 0);
+  assert.equal(made.length, 1);
+  assert.ok(made[0].width <= 1024 && made[0].height <= 1024, `${made[0].width}x${made[0].height}`);
+  const [, , , width] = raw.draws[0] as number[];
+  assert.ok(width > 1024, 'the sprite still covers the whole footprint in drawing units');
+}));
