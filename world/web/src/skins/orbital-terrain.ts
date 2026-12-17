@@ -99,14 +99,27 @@ function sampleCanyonCell(x: number, y: number, paths: CanyonPaths) {
   }
 }
 
-function paintCanyonDetails(tctx: CanvasRenderingContext2D, cam: ScreenCamera) {
-  const dScale = cam.scale * cam.dpr;
-  if (typeof Path2D === 'undefined' || dScale < 0.42) return;
+// Paths use map coordinates. Only a change in the visible cells needs a new set.
+let lastDetails: { bounds: ReturnType<typeof visibleTileBounds>; paths: CanyonPaths } | undefined;
+
+function canyonDetails(cam: ScreenCamera) {
   const b = visibleTileBounds(cam);
+  if (lastDetails) {
+    const prev = lastDetails.bounds;
+    if (b.x0 === prev.x0 && b.x1 === prev.x1 && b.y0 === prev.y0 && b.y1 === prev.y1) return lastDetails.paths;
+  }
   const paths: CanyonPaths = { fissures: new Path2D(), ridges: new Path2D(), hollows: new Path2D() };
   for (let y = b.y0; y <= b.y1; y++) {
     for (let x = b.x0; x <= b.x1; x++) sampleCanyonCell(x, y, paths);
   }
+  lastDetails = { bounds: b, paths };
+  return paths;
+}
+
+function paintCanyonDetails(tctx: CanvasRenderingContext2D, cam: ScreenCamera) {
+  const dScale = cam.scale * cam.dpr;
+  if (typeof Path2D === 'undefined' || dScale < 0.42) return;
+  const paths = canyonDetails(cam);
   const fade = smoothstep(0.42, 0.95, dScale);
   const zoomDamp = 1 / Math.max(1, Math.sqrt(dScale * 0.55));
   tctx.save();
