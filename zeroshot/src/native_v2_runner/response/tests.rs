@@ -16,7 +16,7 @@ fn worker_contract() -> NodeResponseContract {
 }
 
 #[test]
-fn workspace_and_verifier_guidance_are_runtime_owned() {
+fn both_roles_get_shared_guidance_once_and_only_their_own_instructions() {
     let instructions = NodeInstructions::new("Assess a custom project's behavior.").assert_value();
     let input = json!({"task":"custom review"});
     let verifier = NodeResponseContract::Verifier {
@@ -24,33 +24,50 @@ fn workspace_and_verifier_guidance_are_runtime_owned() {
         signals: BTreeMap::new(),
         diagnostic: PayloadType::Null,
     };
-    let prompt = render_agent_prompt(&instructions, &input, &verifier).assert_value();
-    assert!(prompt.contains(instructions.as_str()));
-    assert!(!prompt.contains("Runtime-owned workspace setup guidance:"));
-    assert!(prompt.contains("Do not run setup or dependency-install commands"));
-    assert!(prompt.contains("rewrite the checkout or shared dependencies"));
-    assert!(prompt.contains("other nodes may run concurrently"));
-    assert!(prompt.contains("Do not modify reviewed material"));
-    assert!(prompt.contains("create artifacts"));
-    assert!(prompt.contains("missing prerequisites, incomplete builds and failed checks"));
-    assert!(prompt.contains("with command evidence"));
-    assert!(prompt.contains("Follow authored instructions when deciding the verdict"));
-    assert!(!prompt.contains("rejected"));
-    assert!(!prompt.contains("blocked"));
-    assert!(prompt.contains(&input.to_string()));
-    assert!(prompt.contains(&serde_json::to_string(&verifier).assert_value()));
-    let worker = render_agent_prompt(&instructions, &input, &worker_contract()).assert_value();
-    assert!(worker.contains("Runtime-owned workspace setup guidance:"));
-    assert!(worker.contains("manifest/lockfile dependencies in the checkout"));
-    assert!(worker.contains("Wait for setup to finish and check exit status"));
-    assert!(worker.contains("Homes are session-local"));
-    assert!(
-        worker.contains("Prepare required dependencies and candidate binaries in shared paths")
-    );
-    assert!(worker.contains("report the paths/settings fresh reviewers need"));
-    assert!(worker.contains("`$ZEROSHOT_TOOLS/bin`"));
-    assert!(worker.contains("`/tmp` (possibly `noexec`)"));
-    assert!(!worker.contains("Runtime-owned verifier guidance:"));
+    for contract in [verifier, worker_contract()] {
+        let native = render_agent_prompt(&instructions, &input, &contract).assert_value();
+        assert!(native.contains(&serde_json::to_string(&contract).assert_value()));
+        let schema = render_agent_prompt_with_schema(
+            &instructions,
+            &input,
+            &contract,
+            ProviderSchemaDialect::Standard,
+        )
+        .assert_value();
+        for prompt in [native, schema] {
+            assert!(prompt.contains(instructions.as_str()));
+            assert!(prompt.contains(&input.to_string()));
+            assert_eq!(prompt.matches("Check for compatible tools").count(), 1);
+            assert!(prompt.contains("`$ZEROSHOT_TOOLS/bin`"));
+            assert!(prompt.contains("supports concurrent access"));
+            assert!(prompt.contains("verified Git-ignored paths"));
+            assert!(prompt.contains("Check resource usage before heavy work"));
+            let is_verifier = matches!(contract, NodeResponseContract::Verifier { .. });
+            assert_eq!(
+                prompt.contains("Runtime-owned verifier guidance:"),
+                is_verifier
+            );
+            assert_eq!(
+                prompt.contains("Runtime-owned worker guidance:"),
+                !is_verifier
+            );
+            assert_eq!(prompt.contains("fix it and run the checks"), is_verifier);
+            assert_eq!(
+                prompt.contains("Use separate paths or service instances"),
+                is_verifier
+            );
+            assert_eq!(
+                prompt.contains("Keep reviewed material intact"),
+                is_verifier
+            );
+            assert_eq!(
+                prompt.contains("prerequisites downstream nodes need"),
+                !is_verifier
+            );
+            assert!(!prompt.contains("rejected"));
+            assert!(!prompt.contains("blocked"));
+        }
+    }
 }
 
 #[test]
@@ -187,14 +204,26 @@ fn native_schema_lanes_keep_the_contract_prompt_byte_for_byte() {
         "Execute this graph node using the shared workspace.\n",
         "Authored instructions:\n",
         "Change the workspace.\n",
-        "Runtime-owned workspace setup guidance:\n",
-        "Follow repository setup using manifest/lockfile dependencies in the checkout; ",
-        "do not use an ad hoc unpinned list. Wait for setup to finish and check exit ",
-        "status. Leave ignored dependencies there. Homes are session-local. Prepare required ",
-        "dependencies and candidate binaries in shared paths, and report the paths/settings fresh ",
-        "reviewers need. Put standalone tools under an executable user path: use ",
-        "`$ZEROSHOT_TOOLS/bin` when provided (shared by all nodes), otherwise `$HOME/.local/bin`. ",
-        "Do not install tools in `/tmp` (possibly `noexec`).\n",
+        "Runtime-owned workspace guidance:\n",
+        "Other nodes may run concurrently. Check for compatible tools, dependencies, build outputs, ",
+        "and images before downloading, installing, or rebuilding. Reuse them when they match the ",
+        "current inputs.\n\n",
+        "When available, use `$ZEROSHOT_TOOLS` for reusable files outside the workspace, including ",
+        "standalone libraries, SDKs, downloaded assets, and build caches. Put standalone executables ",
+        "in `$ZEROSHOT_TOOLS/bin`. Otherwise, use an executable user path such as `$HOME/.local/bin`. ",
+        "Avoid installing executables in `/tmp`, which may be `noexec`.\n\n",
+        "Use separate paths for different tool versions. Share writable caches only when the tool ",
+        "supports concurrent access. Keep reviewed material in the workspace. Store generated files ",
+        "needed after checkpoint restore in the workspace too, using verified Git-ignored paths in ",
+        "Git checkouts.\n\n",
+        "Check resource usage before heavy work and limit parallelism. If resources run low, remove ",
+        "your own obsolete, reproducible outputs and retry with lower resource settings. Preserve ",
+        "files and services other nodes need.\n",
+        "Runtime-owned worker guidance:\n",
+        "Follow the repository's documented setup using its manifests and lockfiles. Confirm ",
+        "setup succeeds and leave dependencies where the repository expects them. Prepare ",
+        "the builds and other prerequisites downstream nodes need. Provide their paths, ",
+        "relevant settings, and source state.\n",
         "Input JSON:\n",
         "{\"task\":\"change the workspace\"}\n",
         "Runtime-owned response contract:\n",
