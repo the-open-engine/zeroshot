@@ -390,3 +390,58 @@ async fn busy_windows_pipe_control_connection_keeps_its_existing_deadline() {
     let _accepted = listener.accept().await.unwrap();
     assert!(pending.await.is_some());
 }
+
+#[tokio::test]
+async fn availability_keeps_longer_deadline_while_accept_is_delayed() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+
+    let fixture = Fixture::new();
+    let lease = ControllerLease::acquire(fixture.paths.lease()).unwrap();
+    fixture.ready(std::process::id(), &lease);
+    let listener = super::super::transport::Listener::bind(&fixture.paths.socket()).unwrap();
+    // Windows has no free pipe instance until accept advances past this connection.
+    #[cfg(windows)]
+    let _occupied = connect_transport(&fixture.paths).await.unwrap();
+    let status = serde_json::json!({
+        "runId": fixture.id,
+        "title": "Busy controller",
+        "size": "host",
+        "atCursor": crate::v2_run_ledger::INITIAL_CURSOR,
+        "status": {"phase": "admitted"}
+    });
+    let serving = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        #[cfg(windows)]
+        let _occupied = listener.accept().await.unwrap();
+        let mut stream = tokio::io::BufReader::new(listener.accept().await.unwrap());
+        for method in ["initialize", openengine_cluster_protocol::RUN_STATUS_METHOD] {
+            let mut line = String::new();
+            stream.read_line(&mut line).await.unwrap();
+            let request: serde_json::Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(request["method"], method);
+            let result = if method == "initialize" {
+                serde_json::to_value(openengine_cluster_protocol::InitializeResult::new(
+                    Default::default(),
+                    openengine_cluster_protocol::ClusterStatus::empty(),
+                ))
+                .unwrap()
+            } else {
+                status.clone()
+            };
+            let response =
+                serde_json::json!({"jsonrpc":"2.0", "id":request["id"], "result":result});
+            stream
+                .get_mut()
+                .write_all(format!("{response}\n").as_bytes())
+                .await
+                .unwrap();
+        }
+    });
+    let observed =
+        check_controller_with_timeout(&fixture.paths, &fixture.id, Duration::from_secs(3)).await;
+    let ControllerAvailability::Responding(_, status) = observed else {
+        panic!("contention beyond one second must retain the caller's three-second budget");
+    };
+    assert_eq!(status.run_id, fixture.id);
+    serving.await.unwrap();
+}

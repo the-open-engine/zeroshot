@@ -157,9 +157,18 @@ pub(crate) async fn connect_answer_transport(
     use tokio::io::AsyncWriteExt;
     require_absolute(input_root)?;
     let ready = read_ready(paths)?;
-    let mut stream = super::transport::connect(&ready.socket)
-        .await
-        .map_err(PortableControllerError::Io)?;
+    let mut stream = tokio::time::timeout(
+        Duration::from_secs(1),
+        super::transport::connect(&ready.socket),
+    )
+    .await
+    .map_err(|_| {
+        PortableControllerError::Io(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "controller answer connection timed out",
+        ))
+    })?
+    .map_err(PortableControllerError::Io)?;
     let preface =
         serde_json::json!({"kind":"zeroshot.local-input-context/v1", "inputRoot":input_root});
     let mut bytes = serde_json::to_vec(&preface).map_err(|_| PortableControllerError::Bootstrap)?;
