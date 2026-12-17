@@ -294,6 +294,16 @@ fn write_process_error(error: &ProcessError) {
         }
     } else {
         eprintln!("zeroshot: {error}");
+        if let Some(help) = human_help(error) {
+            eprintln!("{help}");
+        }
+    }
+}
+
+fn human_help(error: &ProcessError) -> Option<&'static str> {
+    match error {
+        ProcessError::Cli(error) => error.human_help(),
+        _ => None,
     }
 }
 
