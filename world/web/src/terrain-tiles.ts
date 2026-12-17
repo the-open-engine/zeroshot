@@ -15,9 +15,14 @@ interface TileOptions {
   bounds?: ViewRect;
   material?: string | ((tile: ScreenCamera) => string);
   interactive?: boolean;
-  /** For opaque, static terrain. Keep a low-density backdrop while refining after a gesture. */
-  progressive?: boolean;
+  /** Content identity for the preview while full-resolution tiles are pending. */
+  previewKey?: string;
+  /** Transparent town layers share a paint allowance and must never erase the map below. */
+  overlayBudget?: TileBudget;
+  refineBudget?: number;
 }
+
+export interface TileBudget { remaining: number; interactive: boolean }
 
 export function createTerrainCache(createCanvas: () => HTMLCanvasElement): TerrainCache {
   return { tiles: new Map(), createCanvas };
@@ -51,14 +56,15 @@ function chooseTileLevel(scale: number, targetLevel: number, cache: TerrainCache
 }
 
 // Cover newly exposed ground in one small raster, then reuse it across the full-density passes.
-function drawPreview(ctx: CanvasRenderingContext2D, cam: ScreenCamera, cache: TerrainCache, paint: TerrainPainter) {
-  const pose = [cam.x, cam.y, cam.scale, cam.w, cam.h].join(',');
+function drawPreview(ctx: CanvasRenderingContext2D, cam: ScreenCamera, cache: TerrainCache, paint: TerrainPainter, options: TileOptions) {
+  const pose = [cam.x, cam.y, cam.scale, cam.w, cam.h, options.previewKey].join(',');
   const canvas = cache.preview?.canvas ?? cache.createCanvas();
-  const dpr = PREVIEW_LONG_EDGE / Math.max(cam.w, cam.h);
+  const dpr = (options.overlayBudget ? 112 : PREVIEW_LONG_EDGE) / Math.max(cam.w, cam.h);
   if (cache.preview?.pose !== pose) {
     canvas.width = Math.max(1, Math.ceil(cam.w * dpr));
     canvas.height = Math.max(1, Math.ceil(cam.h * dpr));
-    paint(canvas.getContext('2d')!, { ...cam, dpr }, canvas.width, canvas.height);
+    const tile = { x: cam.x * dpr, y: cam.y * dpr, scale: cam.scale * dpr, dpr: 1, w: canvas.width, h: canvas.height };
+    paint(canvas.getContext('2d')!, tile, tile.w, tile.h);
     cache.preview = { canvas, pose };
   }
   ctx.drawImage(canvas, 0, 0, canvas.width * cam.dpr / dpr, canvas.height * cam.dpr / dpr);
@@ -129,7 +135,7 @@ export function drawTerrainTiles(
 ): boolean {
   const scale = cam.scale * cam.dpr;
   const targetLevel = tileLevel(scale);
-  const interactive = Boolean(options.interactive);
+  const interactive = options.overlayBudget?.interactive ?? Boolean(options.interactive);
   const level = chooseTileLevel(scale, targetLevel, cache, interactive);
   const span = TILE_PX / level;
   const stride = TILE_PX * (scale / level);
@@ -139,16 +145,17 @@ export function drawTerrainTiles(
     return true;
   }
   const limit = Math.max(48, 2 * (Math.ceil(cam.w * cam.dpr / stride) + 1) * (Math.ceil(cam.h * cam.dpr / stride) + 1));
-  const refining = options.progressive && (interactive || cache.preview !== undefined);
-  const budget = { remaining: interactive ? INTERACTIVE_TILE_BUDGET : Infinity };
-  if (refining) budget.remaining = interactive ? 0 : REFINE_TILE_BUDGET;
+  const refining = options.previewKey !== undefined;
+  const budget = options.overlayBudget ?? { remaining: interactive ? INTERACTIVE_TILE_BUDGET : Infinity };
+  if (refining && !options.overlayBudget) budget.remaining = interactive ? 0 : (options.refineBudget ?? REFINE_TILE_BUDGET);
   const edgeX = (i: number) => Math.round(cam.x * cam.dpr + i * stride);
   const edgeY = (j: number) => Math.round(cam.y * cam.dpr + j * stride);
   let missed = false;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  if (interactive || refining) {
+  if (options.overlayBudget) ctx.beginPath();
+  else if (interactive || refining) {
     // Wipe previous actors even where full-density tiles have yet to arrive.
-    if (refining) drawPreview(ctx, cam, cache, paint);
+    if (refining) drawPreview(ctx, cam, cache, paint, options);
     else ctx.clearRect(0, 0, Math.ceil(cam.w * cam.dpr), Math.ceil(cam.h * cam.dpr));
     if (cache.settledLevel && cache.settledLevel !== level) {
       drawCachedUnderlay(ctx, cam, cache, { level: cache.settledLevel, bounds: options.bounds, material: options.material });
@@ -159,10 +166,21 @@ export function drawTerrainTiles(
       const tile = { x: -i * TILE_PX, y: -j * TILE_PX, w: TILE_PX, h: TILE_PX, dpr: 1, scale: level };
       const material = typeof options.material === 'function' ? options.material(tile) : options.material ?? '';
       const image = takeTile(cache, `${level}:${i}:${j}:${material}`, { tile, paint }, budget);
-      if (!image) { missed = true; continue; }
       const x = edgeX(i), y = edgeY(j);
+      if (!image) {
+        missed = true;
+        if (options.overlayBudget) ctx.rect(x, y, edgeX(i + 1) - x, edgeY(j + 1) - y);
+        continue;
+      }
       ctx.drawImage(image, x, y, edgeX(i + 1) - x, edgeY(j + 1) - y);
     }
+  }
+  if (missed && options.overlayBudget) {
+    // Apply the translucent preview only in holes, never twice over the same ground.
+    ctx.save();
+    ctx.clip();
+    drawPreview(ctx, cam, cache, paint, options);
+    ctx.restore();
   }
   // Zooming in shrinks the limit. Touch every visible tile before evicting older entries.
   while (cache.tiles.size > limit) cache.tiles.delete(cache.tiles.keys().next().value!);

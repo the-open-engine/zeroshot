@@ -2,7 +2,7 @@
  * The one place that decides how skins draw their terrain and the World skin its town ground. Frames ask for the current
  * ground and draw with it. A ground never declines to draw, so no caller keeps a second way to paint.
  */
-import { drawNativeContours, drawNativeTerrain, paintAoeTerrain, terrainMaterialKey } from '../aoe-terrain';
+import { coastContentKey, drawNativeContours, drawNativeTerrain, paintAoeTerrain, terrainMaterialKey } from '../aoe-terrain';
 import { drawNativeCanyon } from '../skins/orbital-terrain';
 import { drawAoeClearing, drawNativeTowns } from '../ground-patch';
 import { createRenderer, nativeViewport, releaseRenderer, rendererName, type GlRenderer } from '../native-ground';
@@ -36,28 +36,47 @@ export interface SkinTerrain {
   paintTile: TerrainPainter;
 }
 
+function canRefine(env: RenderEnv, active: boolean) {
+  return (active || env.state.tlPlaying) && !env.capture && !env.cam.poseOwnedByExport && !env.state.tlRecording;
+}
+
 const drawSkinTiles: Ground['drawSkinTerrain'] = (env, cache, { coast, native, paintTile, interactive }) => {
-  if (native === 'canyon') {
-    const progressive = !env.capture && !env.cam.poseOwnedByExport && !env.state.tlRecording;
-    return drawTerrainTiles(env.ctx, env.cam, cache, paintTile, { material: native, interactive, progressive });
-  }
-  return drawTerrainTiles(env.ctx, env.cam, cache, paintTile, { material: tile => terrainMaterialKey(tile, coast, false), interactive });
+  const progressive = native && canRefine(env, interactive || !!cache.preview);
+  const canyon = native === 'canyon';
+  return drawTerrainTiles(env.ctx, env.cam, cache, paintTile, {
+    material: canyon ? 'canyon' : tile => terrainMaterialKey(tile, coast, false),
+    previewKey: progressive ? (canyon ? 'canyon' : coastContentKey(coast)) : undefined,
+    interactive,
+  });
 };
 
 const isLost = (...surfaces: (GlRenderer | null)[]) => surfaces.some(r => r?.gl.isContextLost());
 
 function tiledGround(choice: GroundChoice, shared: GlRenderer | null): Ground {
+  const refiningTowns = new WeakSet<CanvasRenderingContext2D>();
   const shader: TileShader = shared ? { kind: 'webgl', renderer: shared } : CPU_SHADER;
   return {
     choice,
     tileShader: shader,
     drawTerrain: (env, cache, coast, interactive) => drawTerrainTiles(env.ctx, env.cam, cache,
       (ctx, cam, w, h) => paintAoeTerrain(ctx, cam, w, h, { coast, shader }),
-      { material: tile => terrainMaterialKey(tile, coast), interactive }),
+      {
+        material: tile => terrainMaterialKey(tile, coast), interactive,
+        previewKey: canRefine(env, !!interactive || !!cache.preview) ? coastContentKey(coast) : undefined,
+        // World also paints a town tile on the same frame.
+        refineBudget: 1,
+      }),
     drawSkinTerrain: drawSkinTiles,
-    drawTowns: (env, world, clearings) => {
-      for (const comp of world.compounds) drawAoeClearing(env.ctx, comp, clearings, env.cam, shader);
-      return true;
+    drawTowns: (env, world, clearings, interactive = false) => {
+      const progressive = canRefine(env, interactive || refiningTowns.has(env.ctx));
+      const budget = progressive ? { remaining: interactive ? 0 : 1, interactive } : undefined;
+      let settled = true;
+      for (const comp of world.compounds) {
+        if (!drawAoeClearing(env.ctx, comp, clearings, env.cam, shader, budget)) settled = false;
+      }
+      if (settled) refiningTowns.delete(env.ctx);
+      else refiningTowns.add(env.ctx);
+      return settled;
     },
     lost: () => isLost(shared),
     release: () => releaseRenderer(shared),

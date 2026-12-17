@@ -7,7 +7,7 @@ import { sampleAoeGroundPoint, WOOD_PAD, type AoeTileSampleOpts } from './cleari
 import type { SettlementClearing } from './settlement-clearing.js';
 import type { Compound, TerrainCache, World } from './world-types.js';
 import type { ScreenCamera } from './skin-types.js';
-import { createTerrainCache, drawTerrainTiles } from './terrain-tiles.js';
+import { createTerrainCache, drawTerrainTiles, type TileBudget } from './terrain-tiles.js';
 import { cameraViewRect } from './view-cull.js';
 
 interface Material { id: string; look: PatchLook; grid: ReturnType<typeof outlineGrid>; clearing: SettlementClearing; near: SettlementClearing[] }
@@ -135,14 +135,17 @@ export function drawNativeTowns(
   }, interactive);
 }
 
-export function drawAoeClearing(ctx: CanvasRenderingContext2D, comp: Compound, allClearings: SettlementClearing[] = [], cam?: ScreenCamera, shader: TileShader = CPU_SHADER) {
+export function drawAoeClearing(
+  ctx: CanvasRenderingContext2D, comp: Compound, allClearings: SettlementClearing[] = [],
+  cam?: ScreenCamera, shader: TileShader = CPU_SHADER, overlayBudget?: TileBudget,
+) {
   const clearing = comp.clearing;
-  if (!clearing || !comp.snap.founded) return;
+  if (!clearing || !comp.snap.founded) return true;
   const [cx, cy] = P(clearing.cx, clearing.cy);
   if (!cam || typeof document === 'undefined') {
     ctx.fillStyle = (comp.ruin || 0) >= 0.45 ? 'rgba(146,160,140,.18)' : 'rgba(178,214,108,.18)';
     ctx.fillRect(cx - 16, cy - 8, 32, 16);
-    return;
+    return true;
   }
   const bounds = clearingBounds(clearing);
   const near = nearClearings(clearing, allClearings);
@@ -150,9 +153,9 @@ export function drawAoeClearing(ctx: CanvasRenderingContext2D, comp: Compound, a
   let cache = surfaces.get(ctx);
   if (!cache) { cache = createTerrainCache(() => document.createElement('canvas')); surfaces.set(ctx, cache); }
   const opts = { maturity: material.look.maturity, isFactory: material.look.kind === 'factory', ruin: material.look.ruin, others: material.near };
-  drawTerrainTiles(ctx, cam, cache, (target, tile) => {
+  return drawTerrainTiles(ctx, cam, cache, (target, tile) => {
     if (shader.kind === 'webgl') {
       paintNativeGround(target, tile, { kind: 'town', grid: material.grid, maturity: opts.maturity + (opts.isFactory ? 0.12 : 0), ruin: opts.ruin }, shader.renderer);
     } else paintClearingTile(target, tile, material.clearing, opts);
-  }, { bounds, material: material.id });
+  }, { bounds, material: material.id, overlayBudget, previewKey: overlayBudget && material.id });
 }
