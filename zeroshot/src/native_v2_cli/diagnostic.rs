@@ -12,6 +12,8 @@ pub const ERROR_FORMAT_ENV: &str = "ZEROSHOT_ERROR_FORMAT";
 pub const JSON_ERROR_FORMAT: &str = "json";
 const ERROR_SCHEMA: &str = "zeroshot.error/v1";
 const CONNECTION_SET_HELP_COMMAND: &str = "zeroshot connection set --help";
+/// Printed after a failed run's plain-text error. JSON error output never includes it.
+const FAILED_RUN_HELP: &str = "Stuck? Ask in Discord: https://theopenengine.com/discord";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -66,6 +68,12 @@ impl NativeV2CliDiagnostic {
 }
 
 impl NativeV2CliError {
+    /// A line for people reading the plain-text error, printed after it.
+    #[must_use]
+    pub fn human_help(&self) -> Option<&'static str> {
+        matches!(self, Self::RunFailed(_)).then_some(FAILED_RUN_HELP)
+    }
+
     #[must_use]
     pub fn diagnostic(&self) -> NativeV2CliDiagnostic {
         if matches!(self, Self::HistoryReset) {

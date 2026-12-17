@@ -154,6 +154,7 @@ A run ends when the graph reaches a terminal node, when you run `zeroshot force-
 when the engine or target fails. A failed foreground run exits with status 1 and prints its latest
 error records, then the `zeroshot logs` command that shows the rest.
 [Observe and control runs](../guides/observe-and-control.md) covers resuming a failed run.
+If setup or a run fails, tell us in [Discord](https://theopenengine.com/discord).
 
 ## Next
 
