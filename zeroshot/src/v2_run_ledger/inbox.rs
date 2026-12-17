@@ -81,13 +81,22 @@ fn open_holds(snapshot: &RunSnapshot) -> impl Iterator<Item = &RunSuspension> {
 }
 
 pub fn entries(snapshot: &RunSnapshot, root: &RunId, now: UnixTimestampMillis) -> Vec<InboxEntry> {
-    open_holds(snapshot)
-        .filter_map(|hold| {
-            let mut row = entry(snapshot.run_id.clone(), hold, now)?;
-            row.run_id = root.clone();
-            (row.state == RequestState::Pending).then_some(row)
-        })
+    unsettled_entries(snapshot, root, now)
+        .filter(|row| row.state == RequestState::Pending)
         .collect()
+}
+
+/// The task host must see unresolved deadlines even if its first scan was late.
+pub(crate) fn unsettled_entries<'a>(
+    snapshot: &'a RunSnapshot,
+    root: &'a RunId,
+    now: UnixTimestampMillis,
+) -> impl Iterator<Item = InboxEntry> + 'a {
+    open_holds(snapshot).filter_map(move |hold| {
+        let mut row = entry(snapshot.run_id.clone(), hold, now)?;
+        row.run_id = root.clone();
+        Some(row)
+    })
 }
 
 #[cfg(test)]

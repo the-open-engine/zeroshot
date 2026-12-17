@@ -190,6 +190,9 @@ impl CapsuleAllocator for SuspensionAllocator {
     fn supports_request_ask(&self) -> bool {
         true
     }
+    fn request_grace(&self) -> Duration {
+        self.policy.in_place_threshold.unwrap_or_default()
+    }
     fn suspension_policy(&self) -> Option<crate::native_v2_wait::WaitPolicy> {
         Some(self.policy.clone())
     }

@@ -625,7 +625,13 @@ async fn owned_storage_is_opt_in_and_returns_the_successors_exact_vector_record(
             .supports_run_suspension()
     );
     let mut config = fixture.config.as_ref().clone();
-    config.suspension = Some(crate::native_v2_wait::WaitPolicy::default());
+    let grace = std::time::Duration::from_secs(900);
+    config.suspension = Some(crate::native_v2_wait::WaitPolicy {
+        in_place_threshold: Some(grace),
+        ..Default::default()
+    });
+    assert!(config.request_grace().is_zero());
+    config.request_ask = true;
     assert!(ProductionTargetControllerFactory::new(config.clone()).supports_run_suspension());
     fixture.allocator =
         ProductionCapsuleAllocator::new(Arc::new(config), fixture.diagnostics.clone())
@@ -635,6 +641,7 @@ async fn owned_storage_is_opt_in_and_returns_the_successors_exact_vector_record(
                 portable_filesystem,
             );
     assert!(fixture.allocator.suspension_policy().is_some());
+    assert_eq!(fixture.allocator.request_grace(), grace);
     let capsule = fixture.allocate().await.assert_value();
     assert_eq!(capsule.vector_seed[0], vector);
     assert!(

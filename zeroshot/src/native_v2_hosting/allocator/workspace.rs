@@ -278,7 +278,10 @@ impl ProductionCapsuleAllocator {
             Some(files) => files
                 .checkpoint_input_roots(
                     &request.state.file_input_owner,
-                    crate::native_v2_request::has_live_file_answers(&request.admitted.graph.root),
+                    crate::native_v2_request::needs_live_file_inputs(
+                        &request.admitted.graph.root,
+                        !self.request_grace().is_zero(),
+                    ),
                 )
                 .map_err(|_| CapsuleAllocationUnavailable::Runtime)?,
             None => Vec::new(),
@@ -501,7 +504,10 @@ impl ProductionCapsuleAllocator {
             Some(files) => files
                 .checkpoint_input_roots(
                     owner,
-                    crate::native_v2_request::has_live_file_answers(&stored.admitted.graph.root),
+                    crate::native_v2_request::needs_live_file_inputs(
+                        &stored.admitted.graph.root,
+                        !self.request_grace().is_zero(),
+                    ),
                 )
                 .map_err(|_| CapsuleAllocationUnavailable::Runtime)?,
             None => Vec::new(),

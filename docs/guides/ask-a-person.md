@@ -4,10 +4,14 @@ description: 'Ask a person, find pending requests and continue a graph with a va
 
 # Ask a person
 
-A request pauses its branch until a person answers. Other parallel branches and active map
-items continue. When every remaining branch is blocked, the controller saves their progress
-and suspends. Answering a question continues the same run on its retained workspace.
-Further answers can advance their branches while the run is active.
+A request pauses its branch until someone answers or the deadline passes. Other parallel
+branches and active map items continue. A host can keep the run active for a while after
+each question so a quick answer continues on the same machine. This doesn't change the deadline.
+Check the inbox for new questions even when the run is still running.
+
+When every remaining branch is waiting and the host no longer needs to keep the run active,
+the controller saves progress and suspends. An answer then continues the run on its retained
+workspace.
 
 Keep using the original run ID. Use `--request-id` to address a particular question, including
 parallel questions and repeated instances of one map node. Retry an answer with the same run ID,

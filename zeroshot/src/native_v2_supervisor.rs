@@ -204,7 +204,7 @@ pub struct NativeV2Supervisor {
     conversations_initialized: Arc<Mutex<bool>>,
     conversation_notices: Arc<Mutex<BTreeSet<(NodeName, &'static str)>>>,
     drive_turn: Arc<Mutex<()>>,
-    branch_turn: Arc<Mutex<()>>,
+    branch_turn: Arc<Mutex<AdmittedAnswers>>,
     branch_changed: Arc<tokio::sync::Notify>,
     suspend_turn: Arc<Mutex<()>>,
     steering_closed: Arc<Mutex<bool>>,
@@ -212,6 +212,7 @@ pub struct NativeV2Supervisor {
     suspend_signal: watch::Sender<bool>,
     wall_clock: crate::native_v2_wait::WallClock,
     wait_threshold: Option<Duration>,
+    request_grace: Duration,
 }
 
 impl NativeV2Supervisor {
@@ -249,6 +250,7 @@ impl NativeV2Supervisor {
             suspend_signal: watch::channel(false).0,
             wall_clock: Arc::new(crate::native_v2_runner::current_timestamp),
             wait_threshold: None,
+            request_grace: Duration::ZERO,
         }
     }
 
@@ -346,6 +348,12 @@ impl NativeV2Supervisor {
     #[must_use]
     pub fn with_wait_threshold(mut self, threshold: Option<Duration>) -> Self {
         self.wait_threshold = threshold;
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn with_request_grace(mut self, grace: Duration) -> Self {
+        self.request_grace = grace;
         self
     }
 
@@ -1008,6 +1016,9 @@ pub(crate) use runtime::{
 pub use environment::{RunEnvironment, RunEnvironmentError};
 pub(crate) use environment::{ConnectionResolutionError, DynamicConnectionPlan, RunConnectionResolver};
 use runtime::*;
+
+// While a host retries an accepted answer, the original capsule still owns its delivery.
+pub(crate) type AdmittedAnswers = BTreeSet<openengine_cluster_protocol::VectorId>;
 
 mod branches;
 pub(crate) use branches::branch_answer_events;

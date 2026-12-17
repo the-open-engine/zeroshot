@@ -26,6 +26,13 @@ pub fn input_schema() -> Result<PayloadType, ContractValueError> {
 }
 
 pub(crate) fn has_live_file_answers(root: &openengine_cluster_protocol::GraphNode) -> bool {
+    needs_live_file_inputs(root, false)
+}
+
+pub(crate) fn needs_live_file_inputs(
+    root: &openengine_cluster_protocol::GraphNode,
+    include_serial: bool,
+) -> bool {
     use openengine_cluster_protocol::GraphNode;
     fn has_filepath(schema: &PayloadType) -> bool {
         match schema {
@@ -42,18 +49,18 @@ pub(crate) fn has_live_file_answers(root: &openengine_cluster_protocol::GraphNod
             | PayloadType::Enum { .. } => false,
         }
     }
-    fn visit(node: &GraphNode, parallel: bool) -> bool {
+    fn visit(node: &GraphNode, live: bool) -> bool {
         if let GraphNode::Verifier(verifier) = node {
-            return parallel
+            return live
                 && verifier.worker.as_str() == ASK_WORKER_REF
                 && has_filepath(&verifier.output);
         }
-        let parallel = parallel || matches!(node, GraphNode::Par(_) | GraphNode::Map(_));
+        let live = live || matches!(node, GraphNode::Par(_) | GraphNode::Map(_));
         openengine_cluster_server::graph_verifier::graph_node_children(node)
             .into_iter()
-            .any(|child| visit(child, parallel))
+            .any(|child| visit(child, live))
     }
-    visit(root, false)
+    visit(root, include_serial)
 }
 
 pub fn valid_output(output: &PayloadType) -> bool {

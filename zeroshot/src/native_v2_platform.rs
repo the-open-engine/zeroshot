@@ -684,6 +684,7 @@ impl NativeV2PlatformController {
         let mut runtimes = self.runtimes.lock().await;
         let engine = PortableRunEngine::start(PortableRunEngineBootstrap {
             wait_policy: self.allocator.suspension_policy().unwrap_or_default(),
+            request_grace: self.allocator.request_grace(),
             run_id: run_id.clone(),
             ledger: self.ledger.clone(),
             environment: environment.as_ref().clone(),
