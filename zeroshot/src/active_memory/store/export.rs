@@ -48,72 +48,10 @@ fn read_snapshot(
          ORDER BY id COLLATE BINARY"))?;
     let mut rows = statement.query([])?;
     while let Some(row) = rows.next()? {
-        let id: String = row.get(0)?;
-        let revision: u64 = row.get(1)?;
-        let kind: String = row.get(2)?;
-        let repo: Option<String> = row.get(3)?;
-        let hash: Option<String> = row.get(4)?;
-        let node: Option<String> = row.get(5)?;
-        let body: Option<String> = row.get(6)?;
-        let timestamp_revision: u64 = row.get(9)?;
-        let deleted: u32 = row.get(10)?;
-        if !matches!(deleted, 0 | 1)
-            || (deleted == 1) != body.is_none()
-            || timestamp_revision != revision
-            || !matches!(kind.as_str(), "repository" | "graph")
-        {
-            return Err(ActiveMemoryError::Invalid(
-                "invalid stored lesson columns".into(),
-            ));
-        }
-        let lesson = body.as_deref().map(decode_lesson).transpose()?;
-        if let Some(lesson) = &lesson {
-            let columns = scope_columns(&lesson.scope);
-            if lesson.id != id
-                || lesson.revision != revision
-                || columns
-                    != (
-                        kind.as_str(),
-                        repo.as_deref(),
-                        hash.as_deref(),
-                        node.as_deref(),
-                    )
-            {
-                return Err(ActiveMemoryError::Invalid(
-                    "stored lesson columns disagree with body".into(),
-                ));
-            }
-        }
-        let projected = MemoryExportLesson {
-            id,
-            revision,
-            scope: if kind == "repository" {
-                MemoryExportScope::Repository
-            } else {
-                MemoryExportScope::Graph
-            },
-            repository: request
-                .repository
-                .as_ref()
-                .filter(|_| repository.is_some() && repo == repository)
-                .cloned(),
-            repository_id: repo,
-            graph_hash: hash,
-            node_id: node,
-            title: lesson
-                .as_ref()
-                .map_or_else(|| "retired".into(), |lesson| lesson.title.clone()),
-            recommendation: lesson
-                .as_ref()
-                .map_or_else(|| "retired".into(), |lesson| lesson.recommendation.clone()),
-            created_at: row.get(7)?,
-            updated_at: row.get(8)?,
+        let Some(projected) = project_lesson(row, request, &repository)? else {
+            continue;
         };
-        projected
-            .validate()
-            .map_err(|error| ActiveMemoryError::Invalid(error.into()))?;
-        if deleted == 0
-            && (request.repository.is_none() || repository.is_some())
+        if (request.repository.is_none() || repository.is_some())
             && repository
                 .as_ref()
                 .is_none_or(|id| projected.repository_id.as_ref() == Some(id))
@@ -126,6 +64,79 @@ fn read_snapshot(
         .validate(request)
         .map_err(|error| ActiveMemoryError::Invalid(error.into()))?;
     Ok(result)
+}
+
+fn project_lesson(
+    row: &rusqlite::Row<'_>,
+    request: &MemoryExportRequest,
+    repository: &Option<String>,
+) -> Result<Option<MemoryExportLesson>, ActiveMemoryError> {
+    let id: String = row.get(0)?;
+    let revision: u64 = row.get(1)?;
+    let kind: String = row.get(2)?;
+    let repo: Option<String> = row.get(3)?;
+    let hash: Option<String> = row.get(4)?;
+    let node: Option<String> = row.get(5)?;
+    let body: Option<String> = row.get(6)?;
+    let timestamp_revision: u64 = row.get(9)?;
+    let deleted: u32 = row.get(10)?;
+    if !matches!(deleted, 0 | 1)
+        || (deleted == 1) != body.is_none()
+        || timestamp_revision != revision
+        || !matches!(kind.as_str(), "repository" | "graph")
+    {
+        return Err(ActiveMemoryError::Invalid(
+            "invalid stored lesson columns".into(),
+        ));
+    }
+    let lesson = body.as_deref().map(decode_lesson).transpose()?;
+    if let Some(lesson) = &lesson {
+        let columns = scope_columns(&lesson.scope);
+        if lesson.id != id
+            || lesson.revision != revision
+            || columns
+                != (
+                    kind.as_str(),
+                    repo.as_deref(),
+                    hash.as_deref(),
+                    node.as_deref(),
+                )
+        {
+            return Err(ActiveMemoryError::Invalid(
+                "stored lesson columns disagree with body".into(),
+            ));
+        }
+    }
+    let projected = MemoryExportLesson {
+        id,
+        revision,
+        scope: if kind == "repository" {
+            MemoryExportScope::Repository
+        } else {
+            MemoryExportScope::Graph
+        },
+        repository: request
+            .repository
+            .as_ref()
+            .filter(|_| repository.is_some() && &repo == repository)
+            .cloned(),
+        repository_id: repo,
+        graph_hash: hash,
+        node_id: node,
+        title: lesson
+            .as_ref()
+            .map_or_else(|| "retired".into(), |lesson| lesson.title.clone()),
+        recommendation: lesson
+            .as_ref()
+            .map_or_else(|| "retired".into(), |lesson| lesson.recommendation.clone()),
+        created_at: row.get(7)?,
+        updated_at: row.get(8)?,
+    };
+    // Validate retained rows before omitting tombstones from the export.
+    projected
+        .validate()
+        .map_err(|error| ActiveMemoryError::Invalid(error.into()))?;
+    Ok((deleted == 0).then_some(projected))
 }
 
 fn validate_schema(connection: &Connection, version: u32) -> Result<(), ActiveMemoryError> {
