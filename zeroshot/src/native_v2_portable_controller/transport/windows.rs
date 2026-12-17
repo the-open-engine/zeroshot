@@ -1,6 +1,7 @@
 use std::io;
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient, NamedPipeServer, ServerOptions};
 use tokio::sync::Mutex;
@@ -30,7 +31,23 @@ pub(crate) fn peer_pid(stream: &NamedPipeServer) -> io::Result<u32> {
 }
 
 pub(crate) async fn connect(path: &Path) -> io::Result<Client> {
-    let client = ClientOptions::new().open(path)?;
+    // Every connection, including the live-answer context connection, can arrive
+    // before accept creates the next pipe instance. Never retry requests or ACL failures.
+    let client = tokio::time::timeout(Duration::from_secs(1), async {
+        loop {
+            match ClientOptions::new().open(path) {
+                Err(error)
+                    if error.raw_os_error()
+                        == Some(windows_sys::Win32::Foundation::ERROR_PIPE_BUSY as i32) =>
+                {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                result => return result,
+            }
+        }
+    })
+    .await
+    .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "controller pipe remained busy"))??;
     validate(client.as_raw_handle())?;
     Ok(client)
 }
