@@ -1,8 +1,10 @@
 """Render metadata with the documentation dependencies installed by docs CI."""
 
 import json
+import re
 import unittest
 import xml.etree.ElementTree as ET
+from fnmatch import fnmatch
 from html.parser import HTMLParser
 from pathlib import Path
 from types import SimpleNamespace
@@ -172,6 +174,43 @@ class MetadataTests(unittest.TestCase):
             urls[0].findtext("s:lastmod", namespaces=namespace), "2026-10-04"
         )
         self.assertIsNone(urls[1].find("s:lastmod", namespace))
+
+    def test_every_docs_markdown_file_is_either_in_nav_or_excluded(self):
+        repo = Path(__file__).resolve().parents[2]
+        config = (repo / "mkdocs.yml").read_text(encoding="utf-8")
+        nav_pages = set(re.findall(r":\s+([^\s]+\.md)\b", config))
+        block = re.search(r"^exclude_docs:\s*\|\n((?:  [^\n]+\n)*)", config, re.M)
+        self.assertIsNotNone(block, "mkdocs.yml must declare exclude_docs")
+        excludes = [line.strip() for line in block.group(1).splitlines() if line.strip()]
+
+        def is_excluded(rel: str) -> bool:
+            name = Path(rel).name
+            return any(
+                rel == pattern
+                or name == pattern
+                or (pattern.endswith("/") and rel.startswith(pattern))
+                or fnmatch(rel, pattern)
+                or fnmatch(name, pattern)
+                for pattern in excludes
+            )
+
+        internal_in_nav = sorted(
+            page for page in nav_pages if Path(page).name in {"AGENTS.md", "CLAUDE.md", "README.md"}
+        )
+        self.assertEqual(internal_in_nav, [], f"Internal files must not appear in nav: {internal_in_nav}")
+
+        docs_dir = repo / "docs"
+        stray = sorted(
+            path.relative_to(docs_dir).as_posix()
+            for path in docs_dir.rglob("*.md")
+            if path.relative_to(docs_dir).as_posix() not in nav_pages
+            and not is_excluded(path.relative_to(docs_dir).as_posix())
+        )
+        self.assertEqual(
+            stray,
+            [],
+            f"Markdown files in docs/ must be listed in mkdocs.yml nav or exclude_docs: {stray}",
+        )
 
 
 if __name__ == "__main__":
