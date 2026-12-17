@@ -69,30 +69,6 @@ The same arctic flight game built in one Codex session versus a three-reviewer (
   </a>
 </p>
 
-## World (beta)
-
-Instead of supervising individual agents, watch autonomous software factories work across all your
-projects on one open-source map where each village is a repo.
-[Explore our live map on zeroshot.sh/world](https://zeroshot.sh/world/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot).
-
-<p align="center">
-  <a href="https://zeroshot.sh/world/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot">
-    <img src="docs/assets/zeroshot-world-preview.webp" alt="Open-source Blueprint map on zeroshot.sh/world showing The Open Engine's 10 repositories as connected villages." width="840" />
-  </a>
-</p>
-
-Run it locally on your own repositories with no account or API keys, or save a 15-second MP4 with
-`zeroshot world render`.
-
-```bash
-zeroshot world
-zeroshot world --all
-```
-
-See the [World documentation](docs/world/index.md) for [MP4 export](docs/world/render.md) and
-options, and [Factory feeds](docs/world/factory-feeds.md) to stream live Platform or custom
-factories onto the map.
-
 ## Your factory is a JSON file
 
 A zeroshot factory is a [typed JSON directed cyclic graph](docs/reference/cluster/graph.md)
@@ -209,6 +185,30 @@ Run any built-in graph as is, or export its JSON as the start of your own with `
 
 The local CLI keeps run history on your machine and sends no telemetry. Agents and scripts use
 their own tools and network settings. [Network access](docs/reference/installation.md#network-access)
+
+## World (beta)
+
+Instead of supervising individual agents, watch autonomous software factories work across all your
+projects on one open-source map where each repo is a town.
+[Explore our live map on zeroshot.sh/world](https://zeroshot.sh/world/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot).
+
+<p align="center">
+  <a href="https://zeroshot.sh/world/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot">
+    <img src="docs/assets/zeroshot-world-preview.webp" alt="Open-source Blueprint map on zeroshot.sh/world showing The Open Engine's 10 repositories as connected towns." width="840" />
+  </a>
+</p>
+
+Run it locally on your own repositories with no account or API keys, or save a 15-second MP4 with
+`zeroshot world render`.
+
+```bash
+zeroshot world
+zeroshot world --all
+```
+
+See the [World documentation](docs/world/index.md) for [MP4 export](docs/world/render.md) and
+options, and [Factory feeds](docs/world/factory-feeds.md) to stream live Platform or custom
+factories onto the map.
 
 ## Community
 
