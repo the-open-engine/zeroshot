@@ -27,6 +27,7 @@ pub(super) struct ExpeditionRoute<'a> {
     cwd: Option<&'a str>,
     pub root: Option<String>,
     attached: Option<String>,
+    repo_id: Option<String>,
     /// Routed by `source.repository` alone: the run has no local checkout of its own.
     remote: bool,
 }
@@ -54,19 +55,38 @@ impl<'a> ExpeditionRoute<'a> {
             cwd.unwrap_or_default(),
             entries,
         );
+        let repo_id = run["repoId"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned)
+            .or_else(|| {
+                let info = root
+                    .as_deref()
+                    .and_then(|r| repo::git_tools::git_info(Path::new(r)))?;
+                let entry = entries
+                    .iter()
+                    .find(|e| e["factory"].as_str() == attached.as_deref());
+                Some(repo::checkouts::bound_repository_id(&info, entry))
+            });
         Self {
             cwd,
             root,
             attached,
+            repo_id,
             remote,
         }
     }
 
     pub fn target<'e>(&self, entries: &'e [Value]) -> Option<&'e Value> {
         let name = self.attached.as_deref()?;
-        entries
-            .iter()
-            .find(|item| item.get("error").is_none() && item["factory"] == name)
+        entries.iter().find(|item| {
+            item.get("error").is_none()
+                && item["factory"] == name
+                && self
+                    .repo_id
+                    .as_ref()
+                    .is_none_or(|id| item["repoId"].is_null() || item["repoId"] == *id)
+        })
     }
 
     pub fn snapshot(&self, run: &Value) -> Value {
@@ -94,10 +114,7 @@ impl<'a> ExpeditionRoute<'a> {
                     .or_else(|| Some(host::fmt_iso_secs(host::run_start(id)))),
                 cwd: self.cwd.map(str::to_owned),
                 repo_root: self.root.clone(),
-                repo_id: self
-                    .root
-                    .as_deref()
-                    .and_then(repo::git_tools::repository_id),
+                repo_id: self.repo_id.clone(),
                 repo_name: repo_name.map(str::to_owned),
                 pr_url: schema::field(&run["prUrl"]),
                 steering: Some(Steering {
@@ -124,6 +141,22 @@ fn attached_to(
     cwd: &str,
     entries: &[Value],
 ) -> Option<String> {
+    if let Some(id) = run["repoId"].as_str().filter(|id| !id.is_empty()) {
+        let mut matching = entries.iter().filter(|item| item["repoId"] == id);
+        let first = matching.next()?;
+        return if matching.next().is_none() {
+            Some(text(first, "factory").to_owned())
+        } else {
+            let mut named = entries
+                .iter()
+                .filter(|item| item["repoId"] == id && item["factory"] == run["attachedTo"]);
+            let first = named.next()?;
+            named
+                .next()
+                .is_none()
+                .then(|| text(first, "factory").to_owned())
+        };
+    }
     if let Some(explicit) = run["attachedTo"].as_str().filter(|s| !s.is_empty())
         && entries.iter().any(|item| item["factory"] == explicit)
     {
@@ -147,7 +180,7 @@ fn attached_to(
         .filter(|s| !s.is_empty())
     {
         let needle = repo_slug.to_ascii_lowercase();
-        if let Some(found) = entries.iter().find(|item| {
+        let mut matching = entries.iter().filter(|item| {
             item["factory"]
                 .as_str()
                 .is_some_and(|f| f.eq_ignore_ascii_case(&needle))
@@ -155,7 +188,11 @@ fn attached_to(
                     .as_str()
                     .and_then(|u| repo::git_tools::normalize_slug(u, None))
                     .is_some_and(|slug| slug.trim_end_matches('/').eq_ignore_ascii_case(&needle))
-        }) {
+        });
+        // A hostless slug cannot choose between servers; a known checkout can.
+        if let Some(found) = matching.next()
+            && matching.next().is_none()
+        {
             return Some(text(found, "factory").to_owned());
         }
     }

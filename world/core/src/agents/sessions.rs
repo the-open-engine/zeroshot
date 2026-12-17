@@ -207,9 +207,20 @@ pub(super) fn message_files(
     let (home, descriptor) = location;
     let mut roots: BTreeSet<_> = entries
         .iter()
-        .filter_map(|e| e["repoRoot"].as_str())
+        .flat_map(|e| {
+            [
+                e["repoRoot"].as_str(),
+                crate::repo::checkouts::working_root(e),
+            ]
+        })
+        .flatten()
         .filter(|s| !s.is_empty())
         .map(PathBuf::from)
+        .collect();
+    let own: BTreeSet<_> = roots
+        .iter()
+        .filter_map(|p| p.to_str())
+        .map(parsing::project_dir)
         .collect();
     roots.extend(
         roots
@@ -230,11 +241,6 @@ pub(super) fn message_files(
         .map(parsing::project_dir)
         .collect();
     let beside = beside_roots(home, &roots);
-    let own: BTreeSet<_> = entries
-        .iter()
-        .filter_map(|e| e["repoRoot"].as_str())
-        .map(parsing::project_dir)
-        .collect();
     let locations = descriptor.transcript.scoped_paths(home, |cwd| {
         all_projects || wanted.contains(cwd) || beside.iter().any(|p| cwd.contains(p.as_str()))
     });

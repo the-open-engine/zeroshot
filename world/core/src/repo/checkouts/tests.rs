@@ -1,6 +1,57 @@
 use super::*;
 
 #[test]
+fn repository_source_aliases_require_one_identity_and_never_infer_a_checkout() {
+    let run = json!({"source":{"repository":"Group/Subgroup/api"}});
+    let selected = json!({"repoId":"forge:repository:1", "repoRoot":"/selected",
+        "webUrl":"https://forge.example:443/Group/Subgroup/api.git/"});
+    assert_eq!(
+        source_root(&run, std::slice::from_ref(&selected)).as_deref(),
+        Some("/selected")
+    );
+    assert_eq!(
+        source_root(
+            &json!({"source":{"repository":"api"}}),
+            std::slice::from_ref(&selected)
+        ),
+        None
+    );
+    assert_eq!(
+        source_root(
+            &json!({"repoId":"forge:other", "source":run["source"]}),
+            std::slice::from_ref(&selected)
+        ),
+        None
+    );
+    for other in [
+        json!({"repoId":"forge:repository:2", "repoRoot":"/other", "webUrl":"https://other.example/Group/Subgroup/api"}),
+        json!({"repoId":"forge:repository:2", "webUrl":"https://forge.example:8443/Group/Subgroup/api"}),
+        json!({"repoId":"forge:repository:2", "webUrl":selected["webUrl"]}),
+        json!({"repoId":selected["repoId"], "repoRoot":"/other", "webUrl":selected["webUrl"]}),
+    ] {
+        for entries in [[selected.clone(), other.clone()], [other, selected.clone()]] {
+            assert_eq!(
+                source_root(&run, &entries),
+                None,
+                "ambiguous repository source must not select a path"
+            );
+            let identified = json!({"repoId":"forge:repository:1", "source":run["source"]});
+            assert_eq!(
+                source_root(&identified, &entries).as_deref(),
+                (entries[0]["repoId"] != entries[1]["repoId"]).then_some("/selected")
+            );
+        }
+    }
+    let remote = json!({"repoId":"forge:repository:1", "webUrl":selected["webUrl"]});
+    assert_eq!(source_root(&run, &[remote]), None);
+    let fork = json!({"repoId":"forge:repository:2", "repoRoot":"/fork", "webUrl":"https://forge.example/Fork/Subgroup/api"});
+    assert_eq!(
+        source_root(&run, &[selected, fork]).as_deref(),
+        Some("/selected")
+    );
+}
+
+#[test]
 fn registered_skips_worktrees_inside_protected_user_folders() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().canonicalize().unwrap();

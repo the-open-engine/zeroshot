@@ -85,6 +85,7 @@ fn unique_name(root: &str, entries: &[Value]) -> String {
 /// Branch facts for one repo. Each costs git subprocesses, so `Targets::load` gathers them in parallel.
 pub(super) struct RepoHead {
     root: String,
+    id: Option<String>,
     checkout: Option<String>,
     base: String,
     branch: Option<String>,
@@ -97,6 +98,7 @@ pub(super) fn repo_head(root: String) -> RepoHead {
         .and_then(|path| repo::git_tools::git_info(Path::new(path)))
         .and_then(|i| i.branch);
     RepoHead {
+        id: repo::git_tools::repository_id(&root),
         checkout,
         base: repo::default_branch(&root),
         branch,
@@ -108,6 +110,10 @@ impl RepoHead {
     pub(super) fn root(&self) -> &str {
         &self.root
     }
+
+    pub(super) fn id(&self) -> Option<&str> {
+        self.id.as_deref()
+    }
 }
 
 pub(super) fn repo_report(root: &str, entries: &[Value], auto: bool) -> Value {
@@ -117,6 +123,7 @@ pub(super) fn repo_report(root: &str, entries: &[Value], auto: bool) -> Value {
 pub(super) fn head_report(head: &RepoHead, entries: &[Value], auto: bool) -> Value {
     let RepoHead {
         root,
+        id,
         checkout,
         base,
         branch,
@@ -138,7 +145,7 @@ pub(super) fn head_report(head: &RepoHead, entries: &[Value], auto: bool) -> Val
         delivered_total: Some(0),
         categories: Some(vec![]),
         repo_root: Some(root.clone()),
-        repo_id: repo::git_tools::repository_id(root),
+        repo_id: id.clone(),
         checkout_root: Some(checkout.clone()),
         folders: Some(vec![]),
         kept_changes: Some(0),

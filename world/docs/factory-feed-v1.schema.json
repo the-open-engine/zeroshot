@@ -389,6 +389,10 @@
             "$ref": "#/definitions/WorkItem"
           }
         },
+        "repoId": {
+          "description": "Provider-verified repository identity, when available. Otherwise World\nderives a credential-free alias from the selected checkout or web URL.",
+          "type": "string"
+        },
         "repoRoot": {
           "type": "string"
         },

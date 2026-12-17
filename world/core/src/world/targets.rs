@@ -1,6 +1,6 @@
 //! Load configured Git repositories and provider-agnostic `factory-feed-v1` feeds in parallel.
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::entries::{self, rows};
 use super::schema::{self, Factory};
@@ -11,7 +11,7 @@ use crate::{
     host, repo,
 };
 
-fn factory_report(binding: &FactoryBinding, entry: &FactoryFeedEntry) -> Value {
+fn factory_report(binding: &FactoryBinding, entry: &FactoryFeedEntry) -> (Value, Option<String>) {
     let root = binding
         .lanes
         .first()
@@ -24,11 +24,19 @@ fn factory_report(binding: &FactoryBinding, entry: &FactoryFeedEntry) -> Value {
                 .map(host::expand_tilde)
                 .and_then(|path| repo::repo_root(&path))
         });
+    let alias = entry
+        .web_url
+        .as_deref()
+        .and_then(repo::git_tools::remote_id);
     let mut record = Factory {
         factory: entry.name.clone(),
         kind: Some("factory".into()),
         repo_root: root.clone(),
-        repo_id: root.as_deref().and_then(repo::git_tools::repository_id),
+        repo_id: entry.repo_id.clone().or_else(|| {
+            root.as_deref()
+                .and_then(repo::git_tools::repository_id)
+                .or_else(|| alias.clone())
+        }),
         base_branch: Some(binding.base_branch.clone()),
         web_url: entry.web_url.clone(),
         targets: Some(entry.targets.clone()),
@@ -65,7 +73,7 @@ fn factory_report(binding: &FactoryBinding, entry: &FactoryFeedEntry) -> Value {
     if let Some(error) = &entry.error {
         record.error = Some(error.clone());
     }
-    schema::value(record)
+    (schema::value(record), alias)
 }
 
 fn complete_factory(report: &mut Value, binding: &FactoryBinding) {
@@ -84,6 +92,7 @@ pub(super) struct Targets {
     pub(super) entries: Vec<Value>,
     pub(super) configs: Vec<FactoryBinding>,
     factory_indices: Vec<usize>,
+    factory_aliases: BTreeMap<usize, String>,
     pub(super) feed_runs: Option<Vec<Value>>,
 }
 
@@ -115,8 +124,22 @@ impl Targets {
         for (label, result) in feed_results {
             targets.ingest_feed(&label, result);
         }
+        let mut selected = BTreeSet::new();
         for path in paths {
-            targets.add_repo(path, heads.get(path).and_then(Option::as_ref));
+            let head = heads.get(path).and_then(Option::as_ref);
+            if let Some(head) = head
+                && !selected.insert(head.root())
+            {
+                continue;
+            }
+            // A remote alias cannot select between two independent local clones.
+            let unambiguous = head.is_some_and(|head| {
+                heads
+                    .values()
+                    .flatten()
+                    .all(|other| other.id() != head.id() || other.root() == head.root())
+            });
+            targets.add_repo(path, head, unambiguous);
         }
         targets
     }
@@ -140,8 +163,12 @@ impl Targets {
                         continue;
                     }
                     let binding = entry.binding();
+                    let (report, alias) = factory_report(&binding, &entry);
+                    if let Some(alias) = alias {
+                        self.factory_aliases.insert(self.entries.len(), alias);
+                    }
                     self.factory_indices.push(self.entries.len());
-                    self.entries.push(factory_report(&binding, &entry));
+                    self.entries.push(report);
                     self.configs.push(binding);
                 }
             }
@@ -152,7 +179,7 @@ impl Targets {
         }
     }
 
-    fn add_repo(&mut self, path: &str, head: Option<&entries::RepoHead>) {
+    fn add_repo(&mut self, path: &str, head: Option<&entries::RepoHead>, unambiguous: bool) {
         let Some(head) = head else {
             self.entries.push(entries::error_entry(
                 path,
@@ -160,9 +187,42 @@ impl Targets {
             ));
             return;
         };
-        if !self.entries.iter().any(|e| e["repoRoot"] == head.root()) {
-            self.entries
-                .push(entries::head_report(head, &self.entries, false));
+        let local = entries::head_report(head, &self.entries, false);
+        // Preserve explicit bindings when several factories or checkouts could
+        // own an alias. In particular, two native IDs at one URL must not choose
+        // a checkout by iteration order.
+        let rooted = self.entries.iter().position(|e| {
+            e["repoRoot"]
+                .as_str()
+                .is_some_and(|root| repo::checkouts::canonical_root(root) == head.root())
+        });
+        let matching: Vec<_> = self
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(index, e)| {
+                e["error"].is_null()
+                    && local["repoId"].as_str().is_some_and(|id| {
+                        !id.starts_with("local:")
+                            && (e["repoId"] == id
+                                || self.factory_aliases.get(index).map(String::as_str) == Some(id))
+                    })
+            })
+            .map(|(i, _)| i)
+            .collect();
+        let selected = rooted.or_else(|| match matching.as_slice() {
+            [index] if unambiguous && self.entries[*index]["repoRoot"].is_null() => Some(*index),
+            _ => None,
+        });
+        if let Some(index) = selected {
+            let entry = &mut self.entries[index];
+            // The first explicit checkout wins, including a linked worktree.
+            // Hosted execution revisions and factory/run metadata stay intact.
+            for key in ["repoRoot", "checkoutRoot", "branch", "worktree"] {
+                entry[key] = local[key].clone();
+            }
+        } else {
+            self.entries.push(local);
         }
     }
 
@@ -238,98 +298,4 @@ fn repo_heads<'scope, 'env>(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::host::{Host, default_host, run_strings};
-    use serde_json::json;
-
-    fn git_repo(dir: &std::path::Path) -> String {
-        let run = |args: &[&str]| {
-            assert!(
-                default_host()
-                    .run(&run_strings(args), Some(dir), 10, None)
-                    .ok()
-            )
-        };
-        run(&["git", "init", "-q", "-b", "main"]);
-        run(&[
-            "git",
-            "-c",
-            "user.email=t@t",
-            "-c",
-            "user.name=t",
-            "-c",
-            "commit.gpgsign=false",
-            "commit",
-            "-q",
-            "--allow-empty",
-            "-m",
-            "init",
-        ]);
-        dir.to_string_lossy().into_owned()
-    }
-
-    #[test]
-    fn parallel_lookups_keep_configured_order_and_isolate_missing_repos() {
-        let dir = tempfile::tempdir().unwrap();
-        let repo_dir = dir.path().join("present");
-        std::fs::create_dir_all(&repo_dir).unwrap();
-        let repo = git_repo(&repo_dir);
-        let missing = dir.path().join("missing-repo");
-        let paths = [missing.to_string_lossy().into_owned(), repo.clone()];
-        let targets = Targets::load(&paths, &FactoryFeedSet::none());
-        assert_eq!(targets.entries.len(), 2);
-        assert_eq!(targets.entries[0]["factory"], "missing-repo");
-        assert!(targets.entries[0]["error"].is_string());
-        let canonical = std::fs::canonicalize(&repo).unwrap();
-        assert_eq!(targets.entries[1]["repoRoot"], json!(canonical));
-        assert_eq!(targets.entries[1]["branch"], "main");
-    }
-
-    #[test]
-    fn explicit_json_factory_feed_loads_hosted_factories_alongside_repos() {
-        let dir = tempfile::tempdir().unwrap();
-        let repo_dir = dir.path().join("local-repo");
-        std::fs::create_dir_all(&repo_dir).unwrap();
-        let repo = git_repo(&repo_dir);
-        let feed_path = dir.path().join("platform.json");
-        std::fs::write(
-            &feed_path,
-            json!({
-                "version": 1,
-                "runs": [],
-                "factories": [{
-                    "name": "platform-payments",
-                    "workSource": "schedule",
-                    "webUrl": "https://github.com/acme/payments",
-                    "graphProfiles": [{
-                        "name": "PR Review",
-                        "graphId": "g-1",
-                        "factoryId": "fac-1",
-                        "nodes": [
-                            {"name": "worker", "kind": "agent", "stage": 0},
-                            {"name": "review", "kind": "agent", "stage": 1}
-                        ],
-                        "edges": [
-                            {"from": "worker", "to": "review"}
-                        ]
-                    }]
-                }]
-            })
-            .to_string(),
-        )
-        .unwrap();
-        let feeds =
-            FactoryFeedSet::from_sources(vec![crate::feeds::FactoryFeedSource::File(feed_path)]);
-        let targets = Targets::load(&[repo], &feeds);
-        assert_eq!(targets.entries.len(), 2);
-        assert_eq!(targets.entries[0]["factory"], "platform-payments");
-        assert_eq!(targets.entries[0]["kind"], "factory");
-        assert_eq!(
-            targets.entries[0]["webUrl"],
-            "https://github.com/acme/payments"
-        );
-        assert_eq!(targets.entries[0]["graphProfiles"][0]["factoryId"], "fac-1");
-        assert_eq!(targets.entries[1]["kind"], "repo");
-    }
-}
+mod tests;

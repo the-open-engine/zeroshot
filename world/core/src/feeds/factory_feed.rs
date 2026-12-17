@@ -73,6 +73,11 @@ pub struct FactoryFeedPayload {
 #[serde(rename_all = "camelCase")]
 pub struct FactoryFeedEntry {
     pub name: String,
+    /// Provider-verified repository identity, when available. Otherwise World
+    /// derives a credential-free alias from the selected checkout or web URL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(transform = schema::non_null)]
+    pub repo_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(transform = schema::non_null)]
     pub title_prefix: Option<String>,

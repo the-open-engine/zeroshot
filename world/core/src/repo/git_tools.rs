@@ -9,6 +9,7 @@ use parking_lot::Mutex;
 use regex::Regex;
 
 mod identity;
+pub use identity::remote_id;
 
 use super::cache::Cache;
 use crate::host::{Host, default_host, expand_tilde, run_strings};
