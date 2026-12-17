@@ -455,47 +455,5 @@ fn export_refuses_overflow_instead_of_returning_a_partial_snapshot() {
 }
 
 #[cfg(windows)]
-#[test]
-fn export_validates_windows_acls_without_repairing_them() {
-    fn sddl(path: &Path) -> Vec<u8> {
-        let output = std::process::Command::new("powershell.exe")
-            .args(["-NoProfile", "-NonInteractive", "-Command",
-                "$ErrorActionPreference='Stop'; (Get-Acl -LiteralPath $env:ZS_MEMORY_ACL_PATH).Sddl"])
-            .env("ZS_MEMORY_ACL_PATH", path)
-            .output().unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        output.stdout
-    }
-    let root = private_root();
-    let path = root.path().join("lessons.sqlite3");
-    let mut store = ActiveMemoryStore::open(&path).unwrap();
-    store.apply_batch(&[create(draft("a"))]).unwrap();
-    let before = sddl(&path);
-    let parent_before = sddl(root.path());
-    assert_eq!(export(&path).lessons.len(), 1);
-    assert_eq!(sddl(&path), before);
-    assert_eq!(sddl(root.path()), parent_before);
-    // An extra Everyone read grant makes the file unsafe, though still readable by this user.
-    let output = std::process::Command::new("icacls.exe")
-        .arg(&path)
-        .args(["/grant", "*S-1-1-0:(R)"])
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let unsafe_acl = sddl(&path);
-    assert_ne!(unsafe_acl, before);
-    assert!(matches!(
-        export_memory(&path, &Default::default()),
-        Err(ActiveMemoryError::UnsafeStorage)
-    ));
-    assert_eq!(sddl(&path), unsafe_acl);
-    assert_eq!(sddl(root.path()), parent_before);
-}
+#[path = "export_tests/windows.rs"]
+mod windows;

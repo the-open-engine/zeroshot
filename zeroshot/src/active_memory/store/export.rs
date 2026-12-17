@@ -260,7 +260,9 @@ fn check_readonly_sidecar(
         check_private(&metadata, false)?;
         match open(path) {
             Ok(file) => {
-                return crate::execution::platform::validate_private_file(&file)
+                // SQLite may recreate this child with the token's default owner on Windows.
+                // The parent is already verified private; validate without normalizing its ACL.
+                return crate::execution::platform::validate_private_inherited_file(&file)
                     .map_err(|_| ActiveMemoryError::UnsafeStorage);
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
