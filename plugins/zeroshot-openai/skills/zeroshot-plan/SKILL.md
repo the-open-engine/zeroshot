@@ -236,11 +236,17 @@ supported CLI workflow and are not available through the remote plugin.
   Acceptance criteria, Constraints, Decided approach and Decisions sections as written, the task a
   single run would get; use the profile's own input field if it has no `task`. `needs` lists the
   `depends_on` ids that are in this stack and is omitted when there are none; a dependency outside
-  the stack must be built and merged before the stack is submitted. Take the repository and base
-  branch from the checkout and ask for the Platform profile and deadline. Leave `delivery` to the
-  user and keep the placeholder until they choose: `merge` merges each plan into the base branch
-  before the plans that need it start; `stacked_pull_requests` builds the plans in one line, in
-  dependency order with ties broken by id, and opens one pull request per plan against the branch of
-  the plan before it, merging nothing. Check the file with `zeroshot stack validate` when the CLI is
-  installed (the placeholder fails until `delivery` is chosen) and leave submission to the
-  `zeroshot` skill.
+  the stack must be built and merged before the stack is submitted.
+
+  Take the repository and base branch from the checkout. Honor the user's stated delivery
+  preference, including standing instructions. If delivery is undecided, recommend `merge`
+  first and explain that each run merges into the base branch before dependent runs start.
+  Ask the user to choose and keep the placeholder until they do. For a user who wants to
+  review open PRs before merging, offer `stacked_pull_requests`. It opens one PR per run
+  against the preceding branch, in dependency order with ties broken by ID, and merges nothing.
+
+  Check the Platform profile against the chosen delivery mode. Use exactly one Git delivery
+  node, `merge@2` or `merge@3` for `merge` and `pr@2` for `stacked_pull_requests`. Ask for
+  any missing profile or deadline. Check the file with `zeroshot stack validate` when the
+  CLI is installed. Validation rejects the delivery placeholder and does not inspect the hosted
+  profile. Leave submission to the `zeroshot` skill.

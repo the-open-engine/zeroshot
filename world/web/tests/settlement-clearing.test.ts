@@ -10,7 +10,8 @@ import { clearingFraction, computeSettlementClearings, FOREST_CORRIDOR_HALF, typ
 import type { Compound, World } from '../src/world-types';
 import { landElevation, sampleCoastTileRgb } from '../src/world-coast';
 import type { Factory } from '../src/factory-types';
-import { makeStubCtx } from './skin-fixture';
+import { makeStubCtx, testGeometry } from './skin-fixture';
+import { buildGround } from '../src/ground/index';
 import { testState } from './state-fixture';
 
 function busyFactory(name: string, now: number, ruinAgeDays = 0): Factory {
@@ -266,6 +267,49 @@ test('a changed town paints immediately at display density and a held frame reus
     const changed = frame();
     assert.ok(changed.every(image => !first.includes(image)));
     assert.deepEqual(frame(), changed);
+
+    // A fast zoom must not erase terrain under the transparent town or repaint the whole town at once.
+    const env = testGeometry(ctx)._env;
+    Object.assign(env.cam, { scale: 5, dpr: 1, w: 620, h: 280, x: cam.x * 5, y: cam.y * 5 });
+    const ground = buildGround('tiles');
+    const world = { compounds: [town] } as World;
+    ctx.clearRect = () => assert.fail('a town must preserve the ground below it');
+    let images = 0;
+    ctx.drawImage = () => { images++; };
+    assert.equal(ground.drawTowns(env, world, [], true), false);
+    assert.ok(images > 0, 'a preview covers the town until full resolution tiles arrive');
+    assert.equal(ground.drawTowns(env, world, [], false), false);
+    env.capture = true;
+    assert.equal(ground.drawTowns(env, world, [], false), true);
+  } finally {
+    delete g.document;
+  }
+});
+
+test('zooming out over more towns than one tile cache can hold settles and stops painting', () => {
+  const ctx = makeStubCtx(), env = testGeometry(ctx)._env;
+  Object.assign(env.cam, { x: 0, y: 0, w: 256, h: 256, dpr: 1, scale: 1 / 256 });
+  const town = buildCluster().compounds[0];
+  // Distinct towns share one screen tile at this scale. Each needs its own transparent layer.
+  const compounds = Array.from({ length: 52 }, (_, i) => ({
+    ...town, townId: String(i),
+    clearing: { ...town.clearing!, cx: 512 + 64 * (i % 8), cy: 64 * Math.floor(i / 8) },
+  }));
+  const world = { compounds } as World;
+  const ground = buildGround('tiles');
+  let paints = 0;
+  const g = globalThis as { document?: unknown };
+  g.document = { createElement: () => ({ getContext: () => ({
+    createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+    putImageData() { paints++; },
+  }) }) };
+  try {
+    assert.equal(ground.drawTowns(env, world, [], true), false);
+    const settle = () => ground.drawTowns(env, world, [], false);
+    for (let i = 0; i < compounds.length && !settle(); i++) env.nowMs += 16;
+    const complete = paints;
+    assert.equal(settle(), true);
+    assert.equal(paints, complete, 'a stationary frame reuses all town tiles');
   } finally {
     delete g.document;
   }

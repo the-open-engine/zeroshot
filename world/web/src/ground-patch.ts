@@ -7,14 +7,15 @@ import { sampleAoeGroundPoint, WOOD_PAD, type AoeTileSampleOpts } from './cleari
 import type { SettlementClearing } from './settlement-clearing.js';
 import type { Compound, TerrainCache, World } from './world-types.js';
 import type { ScreenCamera } from './skin-types.js';
-import { createTerrainCache, drawTerrainTiles } from './terrain-tiles.js';
+import { createTerrainCache, drawTerrainTiles, type TileBudget } from './terrain-tiles.js';
 import { cameraViewRect } from './view-cull.js';
 
 interface Material { id: string; look: PatchLook; grid: ReturnType<typeof outlineGrid>; clearing: SettlementClearing; near: SettlementClearing[] }
 const materials: Material[] = [];
 const knownMaterials = new WeakMap<SettlementClearing, { material: Material; maturity: number; ruin: number; neighbours: SettlementClearing[] }>();
 let materialId = 0;
-const surfaces = new WeakMap<CanvasRenderingContext2D, TerrainCache>();
+type TownSurfaces = Map<string, TerrainCache>;
+const surfaces = new WeakMap<CanvasRenderingContext2D, TownSurfaces>();
 
 const LOOK_STEP = { radius: 0.05, grade: 0.02 };
 
@@ -135,24 +136,44 @@ export function drawNativeTowns(
   }, interactive);
 }
 
-export function drawAoeClearing(ctx: CanvasRenderingContext2D, comp: Compound, allClearings: SettlementClearing[] = [], cam?: ScreenCamera, shader: TileShader = CPU_SHADER) {
+/** Keep only visible layers. Each needs its own cache so overlapping towns cannot evict one another. */
+export function drawTiledTowns(
+  ctx: CanvasRenderingContext2D, cam: ScreenCamera, world: World,
+  clearings: SettlementClearing[], shader: TileShader, budget?: TileBudget,
+) {
+  const visible: TownSurfaces = new Map();
+  let settled = true;
+  for (const comp of world.compounds) {
+    if (!drawAoeClearing(ctx, comp, clearings, cam, shader, budget, visible)) settled = false;
+  }
+  surfaces.set(ctx, visible);
+  return settled;
+}
+
+export function drawAoeClearing(
+  ctx: CanvasRenderingContext2D, comp: Compound, allClearings: SettlementClearing[] = [],
+  cam?: ScreenCamera, shader: TileShader = CPU_SHADER, overlayBudget?: TileBudget, visible?: TownSurfaces,
+) {
   const clearing = comp.clearing;
-  if (!clearing || !comp.snap.founded) return;
+  if (!clearing || !comp.snap.founded) return true;
   const [cx, cy] = P(clearing.cx, clearing.cy);
   if (!cam || typeof document === 'undefined') {
     ctx.fillStyle = (comp.ruin || 0) >= 0.45 ? 'rgba(146,160,140,.18)' : 'rgba(178,214,108,.18)';
     ctx.fillRect(cx - 16, cy - 8, 32, 16);
-    return;
+    return true;
   }
   const bounds = clearingBounds(clearing);
+  const rect = cameraViewRect(cam);
+  if (bounds.x1 <= rect.x0 || bounds.x0 >= rect.x1 || bounds.y1 <= rect.y0 || bounds.y0 >= rect.y1) return true;
   const near = nearClearings(clearing, allClearings);
   const material = materialFor(comp, clearing, near);
-  let cache = surfaces.get(ctx);
-  if (!cache) { cache = createTerrainCache(() => document.createElement('canvas')); surfaces.set(ctx, cache); }
+  const cache = surfaces.get(ctx)?.get(material.id) ?? createTerrainCache(() => document.createElement('canvas'));
+  if (visible) visible.set(material.id, cache);
+  else surfaces.set(ctx, new Map([[material.id, cache]]));
   const opts = { maturity: material.look.maturity, isFactory: material.look.kind === 'factory', ruin: material.look.ruin, others: material.near };
-  drawTerrainTiles(ctx, cam, cache, (target, tile) => {
+  return drawTerrainTiles(ctx, cam, cache, (target, tile) => {
     if (shader.kind === 'webgl') {
       paintNativeGround(target, tile, { kind: 'town', grid: material.grid, maturity: opts.maturity + (opts.isFactory ? 0.12 : 0), ruin: opts.ruin }, shader.renderer);
     } else paintClearingTile(target, tile, material.clearing, opts);
-  }, { bounds, material: material.id });
+  }, { bounds, material: material.id, overlayBudget, previewKey: overlayBudget && material.id });
 }

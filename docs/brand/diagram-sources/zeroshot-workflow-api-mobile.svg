@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="430" height="825" viewBox="0 0 430 825" role="img" aria-labelledby="title desc">
+<title id="title">Checking an API change across three clients</title>
+<desc id="desc">A worker changes GET /orders. A contract review and tests for web, iOS and Android must all pass. If clients need changes or the decision is uncertain, a person must approve. Failed checks and requested changes go back to the worker. Otherwise Git delivery opens a PR and waits for CI.</desc>
+<defs>
+<style>
+  svg { --paper:#faf7f1; --ink:#26221c; --red:#c2240c; --green:#24723a; --shade:#f0eadf }
+  .paper { fill:var(--paper) }
+  .shade { fill:var(--shade) }
+  .ink { fill:var(--ink) }
+  .red { fill:var(--red) }
+  .green { fill:var(--green) }
+  .box,.wire,.back,.tick { fill:none; stroke:var(--ink); stroke-width:2.5; stroke-linecap:round; stroke-linejoin:round }
+  .wire { marker-end:url(#next) }
+  .back { stroke:var(--red); stroke-dasharray:8 7 }
+  .tick { stroke:var(--green); stroke-width:4 }
+  @media (prefers-color-scheme:dark) {
+    svg { --paper:#171411; --ink:#faf7f1; --red:#ff8067; --green:#82d79b; --shade:#302a23 }
+  }
+</style>
+<marker id="next" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="7" markerHeight="7" orient="auto"><path class="box" d="M2 2L10 6 2 10" style="stroke-width:1.6"/></marker>
+<marker id="again" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="7" markerHeight="7" orient="auto"><path d="M2 2L10 6 2 10" fill="none" stroke="var(--red)" stroke-linecap="round" stroke-width="1.6"/></marker>
+</defs>
+<rect class="paper" width="430" height="825" rx="14"/>
+<!-- Implementation and independent checks -->
+<path class="box" d="M116 32 L316 31 315 100 117 99Z"/>
+<text x="216" y="60" font-size="24" text-anchor="middle" data-font="caveat" class="ink">implement or repair</text>
+<text x="216" y="86" font-size="23" text-anchor="middle" data-font="caveat" class="ink">GET /orders</text>
+<path class="box" d="M1 21L3 14 17 0 22 5 8 19 1 21M3 14L8 19M14 3L19 8" transform="translate(82 30)"/>
+<path class="box" d="M216 100V127"/>
+<path class="wire" d="M216 127H125V180"/>
+<path class="wire" d="M216 127H315V151"/>
+<path class="box" d="M52 183 L199 182 198 262 53 261Z"/>
+<text x="125" y="216" font-size="24" text-anchor="middle" data-font="caveat" class="ink">review the</text>
+<text x="125" y="243" font-size="25" text-anchor="middle" data-font="caveat" class="ink">API contract</text>
+<text x="315" y="177" font-size="24" text-anchor="middle" data-font="caveat" class="ink">test each client</text>
+<path class="box" d="M241 188 L388 187 387 218 242 217Z"/>
+<text x="315" y="210" font-size="22" text-anchor="middle" data-font="caveat" class="ink">web</text>
+<path class="box" d="M241 223 L388 222 387 253 242 252Z"/>
+<text x="315" y="245" font-size="22" text-anchor="middle" data-font="caveat" class="ink">iOS</text>
+<path class="box" d="M241 258 L388 257 387 288 242 287Z"/>
+<text x="315" y="280" font-size="22" text-anchor="middle" data-font="caveat" class="ink">Android</text>
+<path class="box" d="M125 262V304H315V288"/>
+<path class="wire" d="M216 304V327"/>
+<!-- All four verdicts must pass before the compatibility decision -->
+<path class="shade" d="M120 383 L216 329 312 383 217 437Z"/>
+<path class="box" d="M120 383 L216 329 312 383 217 437Z"/>
+<text x="216" y="378" font-size="24" text-anchor="middle" data-font="caveat" class="ink">all four</text>
+<text x="216" y="402" font-size="25" text-anchor="middle" data-font="caveat" class="ink">pass?</text>
+<path class="wire" d="M217 437V475"/>
+<text x="241" y="463" font-size="23" text-anchor="middle" data-font="caveat" class="green">yes</text>
+<path class="shade" d="M113 536 L216 477 319 536 217 595Z"/>
+<path class="box" d="M113 536 L216 477 319 536 217 595Z"/>
+<text x="216" y="532" font-size="25" text-anchor="middle" data-font="caveat" class="ink">clients need</text>
+<text x="216" y="556" font-size="25" text-anchor="middle" data-font="caveat" class="ink">changes?</text>
+<!-- Only a compatible change can skip human approval -->
+<path class="wire" d="M319 536H399V772H319"/>
+<text x="358" y="523" font-size="23" text-anchor="middle" data-font="caveat" class="ink">no</text>
+<path class="wire" d="M217 595V649"/>
+<text x="300" y="627" font-size="22" text-anchor="middle" data-font="caveat" class="ink">yes or uncertain</text>
+<path class="box" d="M117 652 L315 651 314 707 118 706Z"/>
+<path class="box" d="M6 6a5 5 0 1 0 10 0a5 5 0 1 0 -10 0M1 22C1 10 21 10 21 22Z" transform="translate(133 668)"/>
+<text x="232" y="687" font-size="25" text-anchor="middle" data-font="caveat" class="ink">ask a person</text>
+<path class="wire" d="M216 707V744"/>
+<text x="266" y="733" font-size="22" text-anchor="middle" data-font="caveat" class="green">approve</text>
+<path class="box" d="M115 747 L317 746 316 807 116 806Z"/>
+<text x="216" y="771" font-size="25" text-anchor="middle" data-font="caveat" class="ink">open PR</text>
+<text x="216" y="795" font-size="22" text-anchor="middle" data-font="caveat" class="ink">wait for CI</text>
+<!-- Failed checks and change requests share a repair path -->
+<path class="back" d="M120 383H22"/>
+<text x="73" y="371" font-size="23" text-anchor="middle" data-font="caveat" class="red">no</text>
+<path class="back" d="M117 679H22V65H113" marker-end="url(#again)"/>
+<text x="68" y="664" font-size="23" text-anchor="middle" data-font="caveat" class="red">revise</text>
+</svg>

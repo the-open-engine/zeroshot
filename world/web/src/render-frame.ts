@@ -356,6 +356,7 @@ export const INTERACTIVE_GROUND_WINDOW_MS = 95;
 function isInteractiveGround(env: RenderEnv) {
   // Playback keeps running when a gesture takes over the camera. Only captures need every frame at full density.
   if (env.capture || env.cam.poseOwnedByExport || env.state.tlRecording) return false;
+  if (env.cam.wheelEasing || env.cam.panVelocity) return true;
   const lastInput = env.state.lastMapInputMs || 0;
   return lastInput > 0 && env.nowMs - lastInput < INTERACTIVE_GROUND_WINDOW_MS;
 }

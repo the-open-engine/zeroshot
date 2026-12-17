@@ -50,6 +50,8 @@ run again.
 
 </details>
 
+[See a custom graph for a potentially breaking API change ↓](#design-your-own-graph-and-plan-work)
+
 ### Benchmarks
 
 | Benchmark                                                                                                                             | Graph                                | Result                                                                                                                                                                                 |
@@ -142,10 +144,26 @@ The [CLI quick start](docs/getting-started/first-run.md) shows the equivalent ta
 
 ### Design your own graph and plan work
 
+**What if all the tests pass but a client breaks?** Suppose `GET /orders` starts including tax
+in `total`. The field is still a number. A client that adds tax itself now counts it twice.
+
+<p align="center">
+  <picture>
+    <source media="(max-width: 640px)" srcset="docs/assets/zeroshot-workflow-api-mobile.svg" />
+    <img src="docs/assets/zeroshot-workflow-api.svg" alt="An API review and three client test suites must pass. If clients need changes or the verdict is uncertain, a person must approve. Failed checks and revision requests repeat the loop. Delivery opens a PR and waits for CI." width="840" />
+  </picture>
+</p>
+
+The reviewer checks the new API behavior while `map` runs one test suite per client. Once all four
+checks pass, a [decision node](docs/reference/runtime-plan.md#decision) uses the evidence to answer
+“Do clients need changes?” This graph [asks a person](docs/guides/ask-a-person.md) to approve the
+change if the answer is yes, the model returns a tie or the winning probability falls below the
+team’s threshold. Every repair repeats all four checks.
+
 Ask your agent to design a graph for your repository, or draft a plan with acceptance criteria first:
 
 ```text
-design a zeroshot graph for this repo
+design a zeroshot graph for this repo that checks API changes against each client
 ```
 
 ```text
