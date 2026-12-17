@@ -1,6 +1,6 @@
 # Zeroshot
 
-> zeroshot is the open-source engine for building software factories for coding agents. Its workflow engine orchestrates coding agents through your team's development and QA process. You define the process as a graph: which agents implement, which independent agents review or test the result, where rejected work goes for repair, and where a run stops. The engine runs the graph's order, routing and bounds in code, so no agent can skip a step; model output cannot add an edge or raise a bound. It is a native CLI (`zeroshot`) for Linux, macOS, and Windows. Each node can use its own harness and model. MIT licensed.
+> zeroshot is the open-source engine for building software factories for coding agents. Its workflow engine orchestrates coding agents through your team's development and QA process. You define the process as a graph: which agents implement, which independent agents review or test the result, where rejected work goes for repair, and where a run stops. The engine runs the graph's order, routing and bounds in code, so no agent can skip a step; model output cannot add an edge or raise a bound. It is a native CLI (`zeroshot`) for Linux, macOS, and Windows. Each agent node can use its own harness and model. MIT licensed.
 
 ## Build your own graph
 
@@ -20,10 +20,12 @@ deliver
 ```
 
 - Easiest start: ask your coding agent to use the `zeroshot-graph-design` skill, installed with the CLI. It reads the repository's build, test and CI setup, drafts a graph like this one, and saves it as a profile once you approve it.
-- Or start from the built-in `software-change` graph (implementation, then acceptance and code review in parallel, then bounded repair): `zeroshot template show software-change --delivery none` prints it as an editable `GraphSpec`; run your version with `--graph my-graph.json`.
-- Choose each node's harness, model, effort, and instructions, which steps run in parallel, and where failures route. Codex can implement while Claude Code reviews.
+- To edit the built-in `software-change` graph, export it with `zeroshot template show software-change --delivery none --json > my-graph.json`. Run your version with `--graph my-graph.json`.
+- Choose each agent node's harness, model, effort, and instructions, which steps run in parallel, and where failures route. Codex can implement while Claude Code reviews.
 - Save the graph with its runtime settings as a profile (`--profile`), locally or for your organization on Zeroshot Platform, so everyone runs the same process. The browser UI (`zeroshot ui`) edits profiles and shows runs.
-- Steps can also be scripts, people or timed waits, over a list of items or in parallel: [What a graph is made of](https://zeroshot.sh/docs/current/concepts/graphs/)
+- [Graph building blocks](https://zeroshot.sh/docs/current/concepts/graphs/) include parallel groups, loops, timed waits and [local scripts](https://zeroshot.sh/docs/current/reference/runtime-plan/#script).
+- [Decision nodes](https://zeroshot.sh/docs/current/reference/runtime-plan/#decision) use a model to classify evidence supplied by earlier steps. A tie or a winning probability below your threshold emits an uncertainty signal. You choose where it goes.
+- [Ask a person](https://zeroshot.sh/docs/current/guides/ask-a-person/) to approve a change or send it back for repair. The branch pauses until an answer or deadline. A graph approval is separate from a required GitHub review.
 
 ## Why teams use it
 
@@ -35,9 +37,12 @@ deliver
 ## Also included
 
 - Delivery: `software-change` opens a pull request by default and addresses visible review feedback and required CI without merging. That needs a committed Git checkout with an HTTPS or SSH remote and authenticated forge access. `--delivery none` keeps the change local, `--push` pushes the run branch without a pull request, and `--ship` follows the repository's merge policy through to a merged revision.
-- Execution targets: local, a self-hosted Docker target, or Zeroshot Platform (shared team queue, durable run history). Failed runs with a recoverable workspace can resume from a checkpoint.
+- [Execution targets](https://zeroshot.sh/docs/current/concepts/targets/): run locally or self-host on Docker or Kubernetes without a Platform account. Zeroshot Platform adds a shared team queue and run history. Failed runs with a recoverable workspace can resume from a checkpoint.
+- [Local delivery validation](https://zeroshot.sh/docs/current/concepts/delivery-validation/): run your own executable on the exact candidate before pushing or requesting a merge. Repository rules still apply.
+- [Active Memory](https://zeroshot.sh/docs/current/guides/active-memory/): a postmortem reviews evidence from a run and saves relevant lessons for later runs.
+- [Stacks](https://zeroshot.sh/docs/current/guides/stacks/): submit dependent runs on a hosted target for a GitHub.com repository. Merge in dependency order or open a chain of pull requests.
 - Every run records its events in a durable SQLite ledger.
-- An `auto-research` graph runs ten bounded experiment iterations with independent review of evidence, method, and progress.
+- An `auto-research` graph runs ten experiment iterations by default with independent review of evidence, method, and progress.
 - Experimental: expose a graph as an ACP agent with `zeroshot acp`.
 
 ## When to use it
@@ -78,6 +83,7 @@ The CLI is free and open source (MIT). Model calls go through your own harness l
 - [Install](https://zeroshot.sh/docs/current/getting-started/install/): CLI and agent-skill installation
 - [First run](https://zeroshot.sh/docs/current/getting-started/first-run/): input, runtime config, and inspecting a run
 - [Execution](https://zeroshot.sh/docs/current/concepts/execution/): built-in graphs and delivery behavior
+- [PR review](https://zeroshot.sh/docs/current/guides/review/) can reproduce changes. [In-depth code review](https://zeroshot.sh/docs/current/guides/code-review/) uses static analysis. Both post a comment. A successful run can still report findings.
 - [Harness adapters](https://zeroshot.sh/docs/current/project/harness-adapters/): available harness/provider pairs and contribution requirements
 - [Runtimes and connections](https://zeroshot.sh/docs/current/concepts/runtimes-and-connections/): runtime configuration and credentials
 - [Graph contract](https://zeroshot.sh/docs/current/reference/cluster/graph/): authoring custom graphs
@@ -88,7 +94,9 @@ The CLI is free and open source (MIT). Model calls go through your own harness l
 - [Start runs from a scheduler](https://zeroshot.sh/docs/current/guides/schedulers/): validate, detach, find runs again, move onto a changed profile
 - [World (beta)](https://zeroshot.sh/docs/current/world/): interactive repository history map (`zeroshot world`), [MP4 video export](https://zeroshot.sh/docs/current/world/render/) (`zeroshot world render`), [Factory Feed v1](https://zeroshot.sh/docs/current/world/factory-feeds/), and [embedding/public snapshots](https://zeroshot.sh/docs/current/world/embedding/)
 - [CLI reference](https://zeroshot.sh/docs/current/zeroshot-cli/)
-- [Zeroshot Platform docs](https://app.zeroshot.sh/docs): organizations, GitHub App, connections, profiles, and Factories that start runs on a schedule, from new issues and pull requests, or from Slack, Teams or the API
+- [Platform guide for agents](https://app.zeroshot.sh/llms.txt): organization profiles, SSO, GitHub commands, credential restrictions and allowed network hosts
+- [Plugins](https://zeroshot.sh/docs/current/guides/plugins/) connect ChatGPT, Codex or Claude to Platform through [remote MCP](https://app.zeroshot.sh/docs/mcp) without installing the zeroshot CLI.
+- [Product and pricing](https://zeroshot.sh/llms.txt)
 
 ## Optional
 

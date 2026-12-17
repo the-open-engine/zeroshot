@@ -206,7 +206,8 @@ it('llms.txt links only to pages an agent can read without JavaScript', () => {
   );
   assert.ok(links.length > 0, `${LLMS} must link the docs`);
   for (const url of links) {
-    if (url === 'https://zeroshot.sh/docs/llms.txt') continue;
+    if (url === 'https://zeroshot.sh/llms.txt' || url === 'https://zeroshot.sh/docs/llms.txt')
+      continue;
     const page = url.match(/^https:\/\/zeroshot\.sh\/docs\/current\/(.*)$/);
     assert.ok(
       page,
@@ -219,6 +220,13 @@ it('llms.txt links only to pages an agent can read without JavaScript', () => {
       sources.some((source) => fs.existsSync(path.join(root, source))),
       `${LLMS} links ${url}, but the docs have no ${sources.join(' or ')}`
     );
+  }
+});
+
+it('llms.txt points agents to the product and Platform indexes', () => {
+  const index = read(LLMS);
+  for (const host of ['zeroshot.sh', 'app.zeroshot.sh']) {
+    assert.ok(index.includes(`(https://${host}/llms.txt)`), `missing agent index for ${host}`);
   }
 });
 
