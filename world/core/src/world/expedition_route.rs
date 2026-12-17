@@ -180,7 +180,7 @@ fn attached_to(
         .filter(|s| !s.is_empty())
     {
         let needle = repo_slug.to_ascii_lowercase();
-        if let Some(found) = entries.iter().find(|item| {
+        let mut matching = entries.iter().filter(|item| {
             item["factory"]
                 .as_str()
                 .is_some_and(|f| f.eq_ignore_ascii_case(&needle))
@@ -188,7 +188,11 @@ fn attached_to(
                     .as_str()
                     .and_then(|u| repo::git_tools::normalize_slug(u, None))
                     .is_some_and(|slug| slug.trim_end_matches('/').eq_ignore_ascii_case(&needle))
-        }) {
+        });
+        // A hostless slug cannot choose between servers; a known checkout can.
+        if let Some(found) = matching.next()
+            && matching.next().is_none()
+        {
             return Some(text(found, "factory").to_owned());
         }
     }

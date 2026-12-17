@@ -164,6 +164,74 @@ fn native_town_identity_routes_checkout_activity_and_rejects_foreign_ids() {
 }
 
 #[test]
+fn ambiguous_repository_slugs_use_the_checkout_and_never_the_first_host() {
+    use crate::world::expedition_route::{ExpeditionRoute, expeditions};
+    use crate::world::metadata::SnapshotMetadata;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = git_repo(dir.path());
+    git(
+        dir.path(),
+        &["remote", "add", "origin", "git@forge.example:org/api.git"],
+    );
+    for other_url in [
+        "https://other.example/org/api.git",
+        "https://forge.example:8443/org/api.git",
+    ] {
+        let selected = json!({"name":"selected-host", "repoId":"forge:selected",
+            "webUrl":"https://forge.example/org/api.git"});
+        let other = json!({"name":"other-host", "repoId":"forge:other", "webUrl":other_url});
+        let mut observed = Vec::new();
+        for checkout in [true, false] {
+            for reverse in [false, true] {
+                let factories = if reverse {
+                    json!([selected, other])
+                } else {
+                    json!([other, selected])
+                };
+                let feeds = feed(dir.path(), factories);
+                let paths = if checkout { vec![path.clone()] } else { vec![] };
+                let mut targets = Targets::load(&paths, &feeds);
+                assert_eq!(targets.entries.len(), 2);
+                let mut run = json!({"runId":"live", "title":"Independent change",
+                    "source":{"repository":"org/api"}, "status":{"phase":"running"}});
+                if checkout {
+                    run["cwd"] = json!(path);
+                }
+                let metadata = SnapshotMetadata::from_entries(&targets.configs, &targets.entries);
+                let live = expeditions(
+                    std::slice::from_ref(&run),
+                    &Default::default(),
+                    &metadata,
+                    &mut targets.entries,
+                    false,
+                    &Default::default(),
+                );
+                observed.push(live.len());
+                if checkout && let Some(activity) = live.first() {
+                    assert_eq!(activity["attachedTo"], "selected-host");
+                    assert_eq!(activity["repoId"], "forge:selected");
+                    assert_eq!(activity["checkoutRoot"], path);
+                }
+                if !checkout {
+                    // A unique slug still supports remote-only display without inferring a path.
+                    let entry = targets
+                        .entries
+                        .iter()
+                        .find(|e| e["factory"] == "selected-host")
+                        .unwrap();
+                    let entries = std::slice::from_ref(entry);
+                    let route = ExpeditionRoute::resolve(&run, &[], entries);
+                    assert_eq!(route.target(entries).unwrap()["factory"], "selected-host");
+                    assert!(route.root.is_none());
+                }
+            }
+        }
+        assert_eq!(observed, [1, 1, 0, 0], "{other_url}");
+    }
+}
+
+#[test]
 fn configured_separate_clone_lanes_keep_the_native_town_identity() {
     use crate::world::expedition_route::{ExpeditionRoute, expeditions};
     use crate::world::metadata::SnapshotMetadata;

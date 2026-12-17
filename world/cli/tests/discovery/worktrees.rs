@@ -185,6 +185,66 @@ fn repository_only_runs_keep_native_town_history_in_both_input_orders() {
 }
 
 #[test]
+fn ambiguous_repository_slugs_keep_checkout_activity_in_both_feed_orders() {
+    let mut f = Fixture::new();
+    let checkout = f.cwd.clone();
+    git(
+        &checkout,
+        &["remote", "add", "origin", "git@forge.example:org/api.git"],
+    );
+    f.cwd = f.root.join("outside-git");
+    fs::create_dir(&f.cwd).unwrap();
+    let now = time::OffsetDateTime::now_utc().unix_timestamp() * 1000;
+    let id = format!("{now:012x}-0000-7000-8000-000000000003");
+    write(
+        &f.home.join(format!("watch-{id}")),
+        json!({"recordedAt":now, "status":{"phase":"running", "activeExecutions":[]}}),
+    );
+    let feed = f.root.join("hosts.json");
+    let selected = json!({"name":"selected-host", "repoId":"forge:selected",
+        "webUrl":"https://forge.example/org/api.git"});
+    let other = json!({"name":"other-host", "repoId":"forge:other",
+        "webUrl":"https://other.example/org/api.git"});
+    for has_checkout in [true, false] {
+        let mut run = json!({"runId":id, "title":"Independent change",
+            "source":{"repository":"org/api"}, "status":{"phase":"running"}});
+        if has_checkout {
+            run["cwd"] = json!(checkout);
+        }
+        write(&f.home.join("runs"), json!({"runs":[run]}));
+        for reverse in [false, true] {
+            let factories = if reverse {
+                json!([selected, other])
+            } else {
+                json!([other, selected])
+            };
+            write(&feed, json!({"version":1, "factories":factories}));
+            let mut args = vec!["--factory-feed", feed.to_str().unwrap()];
+            if has_checkout {
+                args.push(checkout.to_str().unwrap());
+            }
+            let exported = f.snapshot(&args);
+            let server = f.server(&args);
+            let status =
+                server.until(|s| s.get("loading").is_none() && s.get("hydrating").is_none());
+            for data in [&exported, &status] {
+                assert_eq!(data["factories"].as_array().unwrap().len(), 2);
+                for field in ["expeditions", "expeditionTimeline"] {
+                    let activity = data[field].as_array().unwrap();
+                    assert_eq!(activity.len(), usize::from(has_checkout), "{field}: {data}");
+                    if let Some(run) = activity.first() {
+                        assert_eq!(run["run"], id);
+                        assert_eq!(run["attachedTo"], "selected-host");
+                        assert_eq!(run["repoId"], "forge:selected");
+                        assert_eq!(run["checkoutRoot"], json!(checkout));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn configured_separate_clone_keeps_live_and_replay_activity_on_the_native_town() {
     let f = Fixture::new();
     git(
