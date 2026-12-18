@@ -226,118 +226,120 @@ fn mixed_history_markers(timeline: bool, terminal: &str) {
 fn replacement_history(timeline: bool) {
     for marker in ["part", "revision", "both"] {
         for phase in ["status", "state"] {
-            for history in ["omitted", "empty", "started"] {
-                for warm in [false, true] {
-                    let dir = tempfile::tempdir().unwrap();
-                    let factory = PartialFactoryFeed::new("demo", None);
-                    let config = WorldConfig::new(dir.path())
-                        .factory_feeds(FactoryFeedSet::none().with_feed(factory.clone()));
-                    let mut summary = json!({"runId":"same","attachedTo":"demo","state":"failed","outcome":"failed","status":{"phase":"finished","terminalResult":{"status":"failed"}},
-                        "started":"1970-01-01T00:00:00.010Z","startedMs":10,"ended":"1970-01-01T00:00:00.020Z","endedMs":20,"steps":[["old",10,20]],
-                        "step":"old","stepStarted":"1970-01-01T00:00:00.010Z","active":{"old":"1970-01-01T00:00:00.010Z"},"executions":[{"execution":"old","step":"old","started":"1970-01-01T00:00:00.010Z"}],"recent":[{"at":"1970-01-01T00:00:00.010Z","kind":"tool","step":"old","text":"old action"}],"logDiagnostic":"old diagnostic",
-                        "runDetails":{"nodes":[],"executions":[{"id":"old","node":"old","state":"completed","startedAt":10,"endedAt":20}],"complete":true,"startedAt":10,"endedAt":20,"delivery":{"url":"https://example.invalid/pull/7"}}});
-                    let mut inline =
-                        json!({"id":"same","started":"1970-01-01T00:00:00.030Z","startedMs":30});
-                    if phase == "status" {
-                        inline["status"] = json!({"phase":"running"});
+            for (history, warm) in [
+                ("omitted", false),
+                ("omitted", true),
+                ("empty", false),
+                ("empty", true),
+                ("started", false),
+                ("started", true),
+            ] {
+                let dir = tempfile::tempdir().unwrap();
+                let factory = PartialFactoryFeed::new("demo", None);
+                let config = WorldConfig::new(dir.path())
+                    .factory_feeds(FactoryFeedSet::none().with_feed(factory.clone()));
+                let mut summary = json!({"runId":"same","attachedTo":"demo","state":"failed","outcome":"failed","status":{"phase":"finished","terminalResult":{"status":"failed"}},
+                    "started":"1970-01-01T00:00:00.010Z","startedMs":10,"ended":"1970-01-01T00:00:00.020Z","endedMs":20,"steps":[["old",10,20]],
+                    "step":"old","stepStarted":"1970-01-01T00:00:00.010Z","active":{"old":"1970-01-01T00:00:00.010Z"},"executions":[{"execution":"old","step":"old","started":"1970-01-01T00:00:00.010Z"}],"recent":[{"at":"1970-01-01T00:00:00.010Z","kind":"tool","step":"old","text":"old action"}],"logDiagnostic":"old diagnostic",
+                    "runDetails":{"nodes":[],"executions":[{"id":"old","node":"old","state":"completed","startedAt":10,"endedAt":20}],"complete":true,"startedAt":10,"endedAt":20,"delivery":{"url":"https://example.invalid/pull/7"}}});
+                let mut inline =
+                    json!({"id":"same","started":"1970-01-01T00:00:00.030Z","startedMs":30});
+                if phase == "status" {
+                    inline["status"] = json!({"phase":"running"});
+                } else {
+                    inline["state"] = json!("running");
+                }
+                for (field, alias) in [("part", "currentPartId"), ("revision", "historyRevision")] {
+                    if marker == field || marker == "both" {
+                        summary[alias] = json!("old");
+                        inline[alias] = json!("fresh");
+                    }
+                }
+                if history != "omitted" {
+                    inline["runDetails"] = json!({"nodes":[],"executions":[],"complete":false});
+                    if history == "started" {
+                        inline["runDetails"]["startedAt"] = json!(30);
+                        inline["runDetails"]["executions"] =
+                            json!([{"id":"new","node":"new","state":"running","startedAt":30}]);
+                        inline["step"] = json!("new");
+                        inline["stepStarted"] = json!("1970-01-01T00:00:00.030Z");
+                        inline["executions"] = json!([{"execution":"new","step":"new","started":"1970-01-01T00:00:00.030Z"}]);
+                        inline["active"] = json!({"new":"1970-01-01T00:00:00.030Z"});
+                        inline["recent"] = json!([{"at":"1970-01-01T00:00:00.030Z","kind":"tool","step":"new","text":"new action"}]);
+                    }
+                }
+                let path = if timeline {
+                    "/factories/0/runTimeline/0"
+                } else {
+                    "/factories/0/operations/workflows/0/jobs/0/runs/0"
+                };
+                let mut payload = json!({"version":1,"runs":[summary],"factories":[{"name":"demo","lanes":[{"lane":"hosted","run":"same","state":"running"}]}]});
+                if warm {
+                    *factory.payload.lock() = payload.clone();
+                    let snapshot = snapshot_once(&config, None);
+                    assert_eq!(snapshot["factories"][0]["lanes"][0]["state"], "failed");
+                }
+                if timeline {
+                    payload["factories"][0]["runTimeline"] = json!([inline]);
+                } else {
+                    payload["factories"][0]["operations"] = json!({"workflows":[{"name":"nightly","jobs":[{"id":"job","runs":[inline]}]}]});
+                }
+                *factory.payload.lock() = payload;
+                for poll in 0..2 {
+                    let snapshot = snapshot_once(&config, None);
+                    let run = snapshot.pointer(path).unwrap();
+                    let details = &run["runDetails"];
+                    let context = format!("{marker}, {phase}, {history}, warm={warm}, poll={poll}");
+                    assert_eq!(run["state"], "running", "{context}");
+                    assert_eq!(
+                        snapshot["factories"][0]["lanes"][0]["state"], "running",
+                        "{context}"
+                    );
+                    assert_eq!(details["phase"], "running", "{context}");
+                    assert_eq!(details["complete"], false, "{context}");
+                    assert!(details["result"].is_null(), "{context}");
+                    assert!(details["delivery"].is_null(), "{context}");
+                    assert!(details["endedAt"].is_null(), "{context}");
+                    assert!(run["outcome"].is_null(), "{context}");
+                    assert!(run["ended"].is_null(), "{context}: {run}");
+                    assert!(run["endedMs"].is_null(), "{context}");
+                    assert_eq!(run["startedMs"], 30, "{context}");
+                    let expected = if history == "started" {
+                        json!([["new", 30, null]])
                     } else {
-                        inline["state"] = json!("running");
-                    }
-                    for (field, alias) in
-                        [("part", "currentPartId"), ("revision", "historyRevision")]
-                    {
-                        if marker == field || marker == "both" {
-                            summary[alias] = json!("old");
-                            inline[alias] = json!("fresh");
-                        }
-                    }
-                    if history != "omitted" {
-                        inline["runDetails"] = json!({"nodes":[],"executions":[],"complete":false});
-                        if history == "started" {
-                            inline["runDetails"]["startedAt"] = json!(30);
-                            inline["runDetails"]["executions"] =
-                                json!([{"id":"new","node":"new","state":"running","startedAt":30}]);
-                            inline["step"] = json!("new");
-                            inline["stepStarted"] = json!("1970-01-01T00:00:00.030Z");
-                            inline["executions"] = json!([{"execution":"new","step":"new","started":"1970-01-01T00:00:00.030Z"}]);
-                            inline["active"] = json!({"new":"1970-01-01T00:00:00.030Z"});
-                            inline["recent"] = json!([{"at":"1970-01-01T00:00:00.030Z","kind":"tool","step":"new","text":"new action"}]);
-                        }
-                    }
-                    let path = if timeline {
-                        "/factories/0/runTimeline/0"
-                    } else {
-                        "/factories/0/operations/workflows/0/jobs/0/runs/0"
+                        json!([])
                     };
-                    let mut payload = json!({"version":1,"runs":[summary],"factories":[{"name":"demo","lanes":[{"lane":"hosted","run":"same","state":"running"}]}]});
-                    if warm {
-                        *factory.payload.lock() = payload.clone();
-                        let snapshot = snapshot_once(&config, None);
-                        assert_eq!(snapshot["factories"][0]["lanes"][0]["state"], "failed");
-                    }
-                    if timeline {
-                        payload["factories"][0]["runTimeline"] = json!([inline]);
+                    assert_eq!(run["steps"], expected, "{context}");
+                    assert_eq!(
+                        details["executions"].as_array().unwrap().len(),
+                        usize::from(history == "started"),
+                        "{context}"
+                    );
+                    let expedition = snapshot["expeditionTimeline"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|expedition| expedition["run"] == run["id"])
+                        .unwrap();
+                    if history == "started" {
+                        assert_eq!(expedition["step"], "new", "{context}");
+                        assert_eq!(
+                            expedition["stepStarted"], "1970-01-01T00:00:00.030Z",
+                            "{context}"
+                        );
+                        assert_eq!(expedition["executions"][0]["step"], "new", "{context}");
+                        assert_eq!(
+                            expedition["executions"][0]["started"], "1970-01-01T00:00:00.030Z",
+                            "{context}"
+                        );
+                        assert_eq!(expedition["recent"][0]["text"], "new action", "{context}");
                     } else {
-                        payload["factories"][0]["operations"] = json!({"workflows":[{"name":"nightly","jobs":[{"id":"job","runs":[inline]}]}]});
+                        assert!(expedition["step"].is_null(), "{context}");
+                        assert!(expedition["stepStarted"].is_null(), "{context}");
+                        assert!(expedition["executions"].is_null(), "{context}");
+                        assert_eq!(expedition["recent"], json!([]), "{context}");
                     }
-                    *factory.payload.lock() = payload;
-                    for poll in 0..2 {
-                        let snapshot = snapshot_once(&config, None);
-                        let run = snapshot.pointer(path).unwrap();
-                        let details = &run["runDetails"];
-                        let context =
-                            format!("{marker}, {phase}, {history}, warm={warm}, poll={poll}");
-                        assert_eq!(run["state"], "running", "{context}");
-                        assert_eq!(
-                            snapshot["factories"][0]["lanes"][0]["state"], "running",
-                            "{context}"
-                        );
-                        assert_eq!(details["phase"], "running", "{context}");
-                        assert_eq!(details["complete"], false, "{context}");
-                        assert!(details["result"].is_null(), "{context}");
-                        assert!(details["delivery"].is_null(), "{context}");
-                        assert!(details["endedAt"].is_null(), "{context}");
-                        assert!(run["outcome"].is_null(), "{context}");
-                        assert!(run["ended"].is_null(), "{context}: {run}");
-                        assert!(run["endedMs"].is_null(), "{context}");
-                        assert_eq!(run["startedMs"], 30, "{context}");
-                        let expected = if history == "started" {
-                            json!([["new", 30, null]])
-                        } else {
-                            json!([])
-                        };
-                        assert_eq!(run["steps"], expected, "{context}");
-                        assert_eq!(
-                            details["executions"].as_array().unwrap().len(),
-                            usize::from(history == "started"),
-                            "{context}"
-                        );
-                        let expedition = snapshot["expeditionTimeline"]
-                            .as_array()
-                            .unwrap()
-                            .iter()
-                            .find(|expedition| expedition["run"] == run["id"])
-                            .unwrap();
-                        if history == "started" {
-                            assert_eq!(expedition["step"], "new", "{context}");
-                            assert_eq!(
-                                expedition["stepStarted"], "1970-01-01T00:00:00.030Z",
-                                "{context}"
-                            );
-                            assert_eq!(expedition["executions"][0]["step"], "new", "{context}");
-                            assert_eq!(
-                                expedition["executions"][0]["started"], "1970-01-01T00:00:00.030Z",
-                                "{context}"
-                            );
-                            assert_eq!(expedition["recent"][0]["text"], "new action", "{context}");
-                        } else {
-                            assert!(expedition["step"].is_null(), "{context}");
-                            assert!(expedition["stepStarted"].is_null(), "{context}");
-                            assert!(expedition["executions"].is_null(), "{context}");
-                            assert_eq!(expedition["recent"], json!([]), "{context}");
-                        }
-                        assert_eq!(expedition["steps"], expected, "{context}");
-                    }
+                    assert_eq!(expedition["steps"], expected, "{context}");
                 }
             }
         }
