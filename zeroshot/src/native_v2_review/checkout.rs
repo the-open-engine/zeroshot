@@ -20,10 +20,26 @@ struct CheckoutScope {
 pub(crate) fn checkout_references(
     admitted: &AdmittedRun,
 ) -> Result<Vec<String>, ReviewResolveError> {
-    use crate::source_code_provider::adapters::core;
     let Some(source) = &admitted.source else {
         return Ok(Vec::new());
     };
+    checkout_references_for(
+        source,
+        &admitted.graph.root,
+        &admitted.runtime,
+        &admitted.initial_input,
+    )
+}
+
+/// Hosts can validate the selected source against the review before queueing a run.
+/// Returns the same extra Git refs the runner will fetch at checkout.
+pub fn checkout_references_for(
+    source: &ResolvedSource,
+    root: &openengine_cluster_protocol::GraphNode,
+    runtime: &openengine_cluster_protocol::RuntimePlan,
+    initial_input: &serde_json::Value,
+) -> Result<Vec<String>, ReviewResolveError> {
+    use crate::source_code_provider::adapters::core;
     if let Some(comparison) = &source.comparison {
         let forge = core::source_forge(source).ok_or(ReviewResolveError::Identity)?;
         let destination = core::comment_destination_for(&comparison.url, &forge)
@@ -51,13 +67,18 @@ pub(crate) fn checkout_references(
     }
     // Resource-aware requests carry their Git comparison on the source. A publication
     // connection may point at a different installation or at an issue tracker.
-    if crate::native_v2_admission::named_comment(&admitted.runtime)
+    if crate::native_v2_admission::named_comment(runtime)
         .map_err(|_| ReviewResolveError::Identity)?
     {
         return Ok(Vec::new());
     }
-    let Some(input) = crate::native_v2_admission::admitted_comment_input(admitted)
-        .map_err(|_| ReviewResolveError::Identity)?
+    let forge = source
+        .remote
+        .as_ref()
+        .and_then(|remote| remote.forge.as_ref());
+    let Some(input) =
+        crate::native_v2_admission::resolve_comment_input_at(root, initial_input, forge)
+            .map_err(|_| ReviewResolveError::Identity)?
     else {
         return Ok(Vec::new());
     };
