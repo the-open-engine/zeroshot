@@ -940,7 +940,11 @@ async fn explicit_checkout_pins_fork_and_issue_without_adding_graph_fields() {
             &network,
             ResourceOptions {
                 checkout: true,
-                pull_request_task: is_pr.then_some("Fix retries"),
+                authored: Some(&if is_pr {
+                    json!({"task":"Fix retries"})
+                } else {
+                    json!({})
+                }),
             },
         )
         .await

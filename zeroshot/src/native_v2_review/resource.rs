@@ -10,8 +10,8 @@ pub use openengine_cluster_protocol::{PreparedResource, ResourceKind, ResourceRe
 pub struct ResourceOptions<'a> {
     /// Resolve the repository issue's default branch or the exact PR comparison.
     pub checkout: bool,
-    /// User-authored task for a PR instead of the default review instruction.
-    pub pull_request_task: Option<&'a str>,
+    /// Complete a form with these user inputs. None retains the projection-only CLI behavior.
+    pub authored: Option<&'a Value>,
 }
 
 /// Verified adapter output. `context` holds native facts shared across graph projections.
@@ -54,6 +54,64 @@ fn input_fields(
 
 pub fn validate_input_schema(input: &PayloadType) -> Result<(), String> {
     input_fields(input).map(|_| ())
+}
+
+/// Return the portion of the graph's input record a linked form must collect.
+pub fn remaining_input(input: &PayloadType, kind: ResourceKind) -> Result<PayloadType, String> {
+    let mut remaining = std::collections::BTreeMap::new();
+    for (name, field) in input_fields(input)? {
+        match name.as_str() {
+            "context" if kind == ResourceKind::Issue => validate_issue_context(&field.value_type)?,
+            "issueNumber" if kind == ResourceKind::PullRequest && field.required => {
+                return Err("issueNumber requires an issue URL".into());
+            }
+            "url" | "context" | "issueNumber" => {}
+            "task" if kind == ResourceKind::Issue => {}
+            _ => {
+                remaining.insert(name.clone(), field.clone());
+            }
+        }
+    }
+    Ok(PayloadType::Record { fields: remaining })
+}
+
+// Issue readers supply an empty review scope and no linked PR issues.
+fn validate_issue_context(context: &PayloadType) -> Result<(), String> {
+    if let PayloadType::Record { fields } = context {
+        for (key, field) in fields {
+            let unavailable = match key.as_str() {
+                "reviewScope" => field
+                    .value_type
+                    .validate_value(&serde_json::json!({}))
+                    .is_err(),
+                "linkedIssues" | "linkedIssuesStatus" => field.required,
+                _ => false,
+            };
+            if unavailable {
+                return Err(format!("context.{key} requires a pull request URL"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn form_input(
+    input: &PayloadType,
+    kind: ResourceKind,
+    authored: &Value,
+) -> Result<Map<String, Value>, String> {
+    crate::native_v2_files::inputs::validate_input(&remaining_input(input, kind)?, authored)?;
+    if authored
+        .get("task")
+        .and_then(Value::as_str)
+        .is_some_and(|text| text.trim().is_empty())
+    {
+        return Err("pull request task must not be blank".into());
+    }
+    authored
+        .as_object()
+        .cloned()
+        .ok_or_else(|| "expected a record input".into())
 }
 
 pub(crate) fn field_type<'a>(record: &'a PayloadType, name: &str) -> Option<&'a PayloadType> {
@@ -131,11 +189,30 @@ impl ResourceSnapshot {
         Ok(())
     }
 
+    fn task_text(&self, instruction: Option<&str>) -> Result<String, String> {
+        if let Some(text) = &self.task {
+            return Ok(text.clone());
+        }
+        let title = self.context["title"]
+            .as_str()
+            .ok_or("resource title missing")?;
+        let body = self.context["body"]
+            .as_str()
+            .ok_or("resource body missing")?;
+        match self.kind {
+            ResourceKind::Issue => crate::issue_tracker::read::github_task(title, body, &self.url),
+            ResourceKind::PullRequest => {
+                crate::issue_tracker::read::pull_request_task(title, body, &self.url, instruction)
+            }
+        }
+        .map_err(|e| e.to_string())
+    }
+
     pub fn project(self, input: &PayloadType) -> Result<PreparedResource, String> {
         self.project_with(input, ResourceOptions::default())
     }
 
-    fn project_with(
+    pub fn project_with(
         mut self,
         input: &PayloadType,
         options: ResourceOptions<'_>,
@@ -146,7 +223,10 @@ impl ResourceSnapshot {
         {
             self.bind_comparison()?;
         }
-        let mut projected = Map::new();
+        let mut projected = match options.authored {
+            Some(authored) => form_input(input, self.kind, authored)?,
+            None => Map::new(),
+        };
         if requests_context(input, "linkedIssues")
             && !requests_context(input, "linkedIssuesStatus")
             && self
@@ -167,31 +247,16 @@ impl ResourceSnapshot {
                 "issueNumber" if field.required => {
                     return Err("issueNumber requires an issue URL".into());
                 }
-                "task" => Value::String(match &self.task {
-                    Some(text) => text.clone(),
-                    None => {
-                        let title = self.context["title"]
-                            .as_str()
-                            .ok_or("resource title missing")?;
-                        let body = self.context["body"]
-                            .as_str()
-                            .ok_or("resource body missing")?;
-                        match self.kind {
-                            ResourceKind::Issue => {
-                                crate::issue_tracker::read::github_task(title, body, &self.url)
-                            }
-                            ResourceKind::PullRequest => {
-                                crate::issue_tracker::read::pull_request_task(
-                                    title,
-                                    body,
-                                    &self.url,
-                                    options.pull_request_task,
-                                )
-                            }
-                        }
-                        .map_err(|e| e.to_string())?
+                "task" => {
+                    let instruction = projected.get(name).and_then(Value::as_str);
+                    if self.kind == ResourceKind::PullRequest
+                        && options.authored.is_some()
+                        && instruction.is_none()
+                    {
+                        continue;
                     }
-                }),
+                    Value::String(self.task_text(instruction)?)
+                }
                 _ => continue,
             };
             field
