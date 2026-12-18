@@ -254,7 +254,7 @@ fn merge_run_timeline(mut existing: Vec<Value>, local_rows: Vec<Value>) -> Vec<V
         if !id.is_empty()
             && let Some(slot) = existing.iter_mut().find(|cur| string(&cur["id"]) == id)
         {
-            *slot = row;
+            super::records::extend(slot, row);
         } else {
             existing.push(row);
         }
@@ -274,13 +274,18 @@ fn attach_factory_timelines(
         let Some(cfg) = configs.iter().find(|c| entry["factory"] == c.name) else {
             continue;
         };
-        let existing = entry["runTimeline"].as_array().cloned().unwrap_or_default();
-        let merged = if cfg.title_prefix.is_empty() {
-            existing
-        } else {
-            let local_rows = factory::runs(entry, cfg, active_runs, traces, now);
-            merge_run_timeline(existing, local_rows)
-        };
+        let mut existing = entry["runTimeline"].as_array().cloned().unwrap_or_default();
+        for row in &mut existing {
+            if let Some(trace) = traces.get(string(&row["id"])) {
+                for field in ["started", "ended", "outcome", "steps"] {
+                    row[field] = trace[field].clone();
+                }
+                row["state"] = factory::state(trace);
+                copy_run_evidence(row, trace);
+            }
+        }
+        let local_rows = factory::runs(entry, cfg, active_runs, traces, now);
+        let merged = merge_run_timeline(existing, local_rows);
         claimed.extend(
             merged
                 .iter()
@@ -466,7 +471,7 @@ mod tests {
     fn merge_run_timeline_preserves_hosted_runs_and_updates_matching_local_ids() {
         let existing = vec![
             json!({"id": "hosted-1", "title": "Platform nightly", "state": "running"}),
-            json!({"id": "local-1", "title": "Stale local", "state": "running"}),
+            json!({"id": "local-1", "title": "Stale local", "state": "running", "providerTag":"retained"}),
         ];
         let local_rows = vec![
             json!({"id": "local-1", "title": "Traced local", "state": "succeeded"}),
@@ -476,6 +481,7 @@ mod tests {
         assert_eq!(merged.len(), 3);
         assert_eq!(merged[0]["id"], "hosted-1");
         assert_eq!(merged[1]["title"], "Traced local");
+        assert_eq!(merged[1]["providerTag"], "retained");
         assert_eq!(merged[2]["id"], "local-2");
     }
 

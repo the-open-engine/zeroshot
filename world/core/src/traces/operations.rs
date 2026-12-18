@@ -22,6 +22,7 @@ fn enrich(group: &mut Value, traces: &Map<String, Value>, claimed: &mut BTreeSet
                         "steps": tr["steps"],
                     }),
                 );
+                r["state"] = state(tr);
                 copy_run_evidence(r, tr);
             }
         }

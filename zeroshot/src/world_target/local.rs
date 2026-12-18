@@ -23,7 +23,9 @@ struct LogTail {
 pub struct NativeRunFeed {
     backend: LocalCliBackend,
     runtime: tokio::runtime::Handle,
-    logs: std::sync::Mutex<std::collections::BTreeMap<String, LogTail>>,
+    logs: std::sync::Mutex<
+        std::collections::BTreeMap<String, std::sync::Arc<std::sync::Mutex<LogTail>>>,
+    >,
 }
 
 impl NativeRunFeed {
@@ -103,8 +105,14 @@ impl RunFeed for NativeRunFeed {
         self.history_read(id, after, false)
     }
     fn logs(&self, id: &str, _cursor: &str) -> Result<Vec<Value>> {
-        let mut tails = self.logs.lock().unwrap_or_else(|e| e.into_inner());
-        let tail = tails.entry(id.to_owned()).or_default();
+        let tail = self
+            .logs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(id.to_owned())
+            .or_default()
+            .clone();
+        let mut tail = tail.lock().unwrap_or_else(|e| e.into_inner());
         self.runtime.block_on(async {
             let mut params = RunLogsParams::new(RunId::new(id));
             params.from_cursor = tail.after.clone();

@@ -661,7 +661,17 @@ fn ssh_checkout_and_https_factory_share_history_and_keep_both_factory_ids() {
                 .is_empty()
         );
         assert_eq!(town["graphProfiles"], json!(profiles));
-        assert_eq!(town["runTimeline"], json!(scoped_runs));
+        let projected_runs = town["runTimeline"].as_array().unwrap();
+        assert_eq!(projected_runs.len(), scoped_runs.len());
+        for (actual, expected) in projected_runs.iter().zip(&scoped_runs) {
+            assert_eq!(actual["id"], expected["id"]);
+            assert_eq!(actual["executionSha"], expected["executionSha"]);
+            assert_eq!(actual["origin"]["source"], source);
+            assert_eq!(
+                actual["runDetails"],
+                json!({"nodes":[],"executions":[],"complete":false})
+            );
+        }
         let source = village_source_in(&data, town["repoId"].as_str(), None).unwrap();
         assert_eq!(source.checkout, path);
 

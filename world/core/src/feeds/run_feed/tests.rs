@@ -260,15 +260,17 @@ fn injected_runs_retain_retry_evidence_and_recover_without_duplicates() {
     assert!(!public.contains("after_delivery") && !public.contains("parentRunId"));
 }
 
-fn claimed_local_runs_keep_canonical_evidence(workflow: bool) {
-    struct ClaimedFactory(bool);
+fn claimed_local_runs_keep_canonical_evidence(route: &'static str) {
+    struct ClaimedFactory(&'static str, String);
     impl FactoryFeed for ClaimedFactory {
         fn snapshot(&self) -> Result<FactoryFeedPayload> {
             let mut factory = json!({"name":"demo"});
-            if self.0 {
+            if self.0 == "workflow" {
                 factory["operations"] = json!({"workflows":[{"name":"nightly","jobs":[]}]});
-            } else {
+            } else if self.0 == "prefix" {
                 factory["titlePrefix"] = json!("nightly");
+            } else {
+                factory["runTimeline"] = json!([{"id":self.1,"state":"running","title":"Feed title", "providerTag":"retained", "jobTitle":"Provider job", "origin":{"source":"local"}}]);
             }
             Ok(serde_json::from_value(json!({"version":1,"factories":[factory]})).unwrap())
         }
@@ -284,9 +286,12 @@ fn claimed_local_runs_keep_canonical_evidence(workflow: bool) {
         .factory_feeds(FactoryFeedSet::none().with_feed(Arc::new(Town)))
         .run_feeds(feeds.clone());
     let claimed = WorldConfig::new(dir.path())
-        .factory_feeds(FactoryFeedSet::none().with_feed(Arc::new(ClaimedFactory(workflow))))
+        .factory_feeds(FactoryFeedSet::none().with_feed(Arc::new(ClaimedFactory(
+            route,
+            fixture.data["runId"].as_str().unwrap().into(),
+        ))))
         .run_feeds(feeds);
-    let path = if workflow {
+    let path = if route == "workflow" {
         "/factories/0/operations/workflows/0/jobs/0/runs/0"
     } else {
         "/factories/0/runTimeline/0"
@@ -310,7 +315,13 @@ fn claimed_local_runs_keep_canonical_evidence(workflow: bool) {
             assert_eq!(row[key], expected[key], "{key}, stage {stage}");
         }
         assert_eq!(row["runDetails"]["complete"], false);
+        if route == "reference" {
+            assert_eq!(row["providerTag"], "retained");
+            assert_eq!(row["title"], "Feed title");
+            assert_eq!(row["jobTitle"], "Provider job");
+        }
         if stage == 1 {
+            assert_eq!(row["state"], "failed");
             assert_eq!(row["outcome"], "failed");
             assert_eq!(row["runDetails"]["result"]["status"], "failed");
             assert_eq!(row["runDetails"]["executions"].as_array().unwrap().len(), 7);
@@ -337,12 +348,17 @@ fn claimed_local_runs_keep_canonical_evidence(workflow: bool) {
 
 #[test]
 fn workflow_claims_preserve_canonical_local_execution_evidence() {
-    claimed_local_runs_keep_canonical_evidence(true);
+    claimed_local_runs_keep_canonical_evidence("workflow");
 }
 
 #[test]
 fn title_prefix_claims_preserve_canonical_local_execution_evidence() {
-    claimed_local_runs_keep_canonical_evidence(false);
+    claimed_local_runs_keep_canonical_evidence("prefix");
+}
+
+#[test]
+fn existing_timeline_references_preserve_canonical_local_execution_evidence() {
+    claimed_local_runs_keep_canonical_evidence("reference");
 }
 
 #[test]
@@ -357,9 +373,9 @@ fn supplied_history_uses_the_same_reader_without_local_probes() {
         "delivery":{"url":"https://example.invalid/pull/1"}}}),
         }]
     };
-    let first = feeds.read(supplied(false,json!([{"id":"try-1","node":"worker","instance":"1","attempt":1,"state":"running","startedAt":10}])),false, &|_| true);
+    let first = feeds.read(supplied(false,json!([{"id":"try-1","node":"worker","instance":"1","attempt":1,"state":"running","startedAt":10}])),vec![], &|_| true);
     let second = feeds.read(supplied(false,json!([{"id":"try-1","node":"worker","instance":"1","attempt":1,"state":"completed","endedAt":20},
-        {"id":"try-2","node":"worker","instance":"1","attempt":2,"state":"running","startedAt":30}])),false, &|_| true);
+        {"id":"try-2","node":"worker","instance":"1","attempt":2,"state":"running","startedAt":30}])),vec![], &|_| true);
     assert_eq!(first.contributions[0].id, second.contributions[0].id);
     let run = &second.contributions[0].record;
     assert_eq!(run["runDetails"]["executions"].as_array().unwrap().len(), 2);
@@ -374,7 +390,7 @@ fn supplied_history_uses_the_same_reader_without_local_probes() {
             id: "same".into(),
             record: json!({}),
         }],
-        false,
+        vec![],
         &|_| true,
     );
     assert_eq!(
@@ -514,20 +530,21 @@ fn cli_adapter_and_injected_reader_project_the_same_execution_history() {
     }
     let fixture = Fixture::new();
     fixture.stage.store(1, Ordering::SeqCst);
-    let direct = RunFeedSet::new(vec![fixture.clone()]).read(vec![], true, &|_| true);
-    let cli = RunFeedSet::new(vec![Arc::new(CliRunFeed::new(
+    let direct_feeds = RunFeedSet::new(vec![fixture.clone()]);
+    let direct = direct_feeds.read(vec![], direct_feeds.list(true), &|_| true);
+    let cli_feeds = RunFeedSet::new(vec![Arc::new(CliRunFeed::new(
         Arc::new(Cli(fixture)),
         RunTarget::Local,
-    ))])
-    .read(vec![], true, &|_| true);
+    ))]);
+    let cli = cli_feeds.read(vec![], cli_feeds.list(true), &|_| true);
     assert_eq!(direct.contributions[0].record, cli.contributions[0].record);
 }
 
 #[test]
 fn source_namespaces_and_parent_links_stay_stable_across_refreshes() {
     let feeds = RunFeedSet::new(vec![Fixture::named("first"), Fixture::named("second")]);
-    let first = feeds.read(vec![], true, &|_| true);
-    let next = feeds.read(vec![], true, &|_| true);
+    let first = feeds.read(vec![], feeds.list(true), &|_| true);
+    let next = feeds.read(vec![], feeds.list(true), &|_| true);
     assert_eq!(first.contributions.len(), 2);
     assert_ne!(
         first.contributions[0].record["runId"],
@@ -606,11 +623,65 @@ fn snapshot_details(feeds: &RunFeedSet, details: Value) -> Value {
             id: "same".into(),
             record: json!({"runDetails":details}),
         }],
-        false,
+        vec![],
         &|_| true,
     );
     assert_eq!(read.contributions.len(), 1);
     read.contributions[0].record["runDetails"].clone()
+}
+
+#[test]
+fn supplied_history_replacement_does_not_borrow_an_earlier_interval() {
+    for changed in ["part", "revision"] {
+        for in_report in [false, true] {
+            let read = |feeds: &RunFeedSet, mut details: Value| {
+                let mut report = json!({"runDetails":details});
+                if in_report {
+                    details = report["runDetails"].clone();
+                    let fields = details.as_object_mut().unwrap();
+                    report["currentPartId"] = fields.remove("part").unwrap();
+                    report["historyRevision"] = fields.remove("revision").unwrap();
+                    report["runDetails"] = details;
+                }
+                let rows = feeds.read(
+                    vec![RunContribution {
+                        source: "fixture:history".into(),
+                        id: "same".into(),
+                        record: report,
+                    }],
+                    vec![],
+                    &|_| true,
+                );
+                rows.contributions[0].record["runDetails"].clone()
+            };
+            let feeds = RunFeedSet::default();
+            let initial = json!({"part":"p1","revision":"r1","graphId":"old-graph","nodes":[{"name":"old-worker"}],
+                "phase":"running","complete":true,"observations":[{"at":10,"phase":"running"}],
+                "executions":[{"id":"try1","node":"worker","state":"running","startedAt":10}]});
+            read(&feeds, initial);
+            let same_history = read(
+                &feeds,
+                json!({"part":"p1","revision":"r1","complete":true,"executions":[{"id":"try1","node":"worker","state":"completed","endedAt":20}]}),
+            );
+            assert_eq!(same_history["executions"][0]["startedAt"], 10);
+            assert_eq!(same_history["complete"], true);
+            let mut replacement = json!({"part":"p1","revision":"r1","graphId":"replacement-graph","nodes":[{"name":"new-worker"}],
+                "phase":"finished","complete":true,"observations":[{"at":20,"phase":"finished"}],
+                "executions":[{"id":"try1","node":"worker","state":"completed","endedAt":20}]});
+            replacement[changed] = json!("replacement");
+            let cold = read(&RunFeedSet::default(), replacement.clone());
+            let warm = read(&feeds, replacement.clone());
+            assert_eq!(warm, cold, "{changed}, report markers: {in_report}");
+            assert_eq!(warm["complete"], false);
+            assert!(warm["executions"][0]["startedAt"].is_null());
+            assert_eq!(warm["observations"].as_array().unwrap().len(), 1);
+            assert_eq!(read(&feeds, replacement), cold);
+            // Sparse snapshots within a history retain its compatibility markers.
+            let sparse = snapshot_details(&feeds, json!({"complete":false,"executions":[]}));
+            assert_eq!(sparse["part"], cold["part"]);
+            assert_eq!(sparse["revision"], cold["revision"]);
+        }
+    }
 }
 
 #[test]
@@ -1153,3 +1224,7 @@ fn cli_history_reset_preserves_diagnostic_and_reloads_without_removed_cursor() {
         assert_eq!(feed.logs("run", "status/reloaded").unwrap(), surviving);
     }
 }
+
+mod delivery;
+
+mod supplied;

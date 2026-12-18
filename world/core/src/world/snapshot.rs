@@ -188,12 +188,15 @@ fn merge_runs(mut local: Vec<Value>, feed: Vec<Value>) -> Vec<Value> {
 
 struct LoadedRuns {
     all: Vec<Value>,
-    traceable: Vec<Value>,
     discovery: Option<Value>,
 }
 
 /// Resolve each contribution through its own reader. Supplied snapshots never probe local history.
-fn read_runs(options: &mut SnapshotOptions, targets: &mut Targets) -> LoadedRuns {
+fn read_runs(
+    options: &mut SnapshotOptions,
+    targets: &mut Targets,
+    listings: feeds::RunListings,
+) -> LoadedRuns {
     profile("list_runs", || {
         let supplied = std::mem::take(&mut targets.feed_runs);
         let claimed = entries::claimed_run_ids(&targets.entries);
@@ -213,32 +216,17 @@ fn read_runs(options: &mut SnapshotOptions, targets: &mut Targets) -> LoadedRuns
                 .target(&targets.entries)
                 .is_some()
         };
-        let read = options
-            .run_feeds
-            .read(supplied, options.runs.is_none(), &include);
+        let read = options.run_feeds.read(supplied, listings, &include);
         for (source, message) in read.diagnostics {
             targets.entries.push(entries::error_entry(&source, message));
         }
         let local = options.runs.take().unwrap_or_default();
-        let readers = options.run_feeds.cache_keys();
-        let traceable = merge_runs(
-            local.clone(),
-            read.contributions
-                .iter()
-                .filter(|run| readers.contains(&run.source))
-                .map(|run| run.record.clone())
-                .collect(),
-        );
         let all = merge_runs(
             local,
             read.contributions.into_iter().map(|r| r.record).collect(),
         );
         let discovery = read.discovery;
-        LoadedRuns {
-            traceable,
-            all,
-            discovery,
-        }
+        LoadedRuns { all, discovery }
     })
 }
 
@@ -269,6 +257,10 @@ pub(super) fn assemble(
     mut options: SnapshotOptions,
     local_ready: Option<&LocalReady<'_>>,
 ) -> (Value, SnapshotMetadata) {
+    if let Some(runs) = options.runs.as_deref() {
+        options.run_feeds.remember_local(runs);
+    }
+    let listings = options.run_feeds.list(options.runs.is_none());
     let mut targets = profile("targets.load", || {
         Targets::load_with(
             paths,
@@ -292,7 +284,7 @@ pub(super) fn assemble(
     targets.local();
     let mut metadata = SnapshotMetadata::from_entries(&targets.configs, &targets.entries);
     publish_progress(&mut data, &targets.entries, &metadata, local_ready);
-    let runs = read_runs(&mut options, &mut targets);
+    let runs = read_runs(&mut options, &mut targets, listings);
     if let Some(discovery) = runs.discovery {
         data["runDiscovery"] = discovery;
     }
@@ -318,8 +310,7 @@ pub(super) fn assemble(
             publish(entries, &mut data);
         }
     });
-    let (run_history, timeline) =
-        discover_history(&mut targets, &history, &runs.traceable, &options);
+    let (run_history, timeline) = discover_history(&mut targets, &history, &runs.all, &options);
     data["expeditionTimeline"] =
         Value::Array(merge_expedition_timeline(timeline, feed_timeline.clone()));
     publish(&targets.entries, &mut data);

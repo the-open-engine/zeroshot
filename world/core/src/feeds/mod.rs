@@ -8,6 +8,7 @@ mod run_feed;
 mod run_target;
 #[cfg(test)]
 pub(crate) use run_feed::public_run_id;
+pub(crate) use run_feed::{RunListings, factory_references};
 pub use run_feed::{CliRunFeed, RunFeed, RunFeedSet, RunContribution};
 pub use run_target::RunTarget;
 pub mod zeroshot_logs;

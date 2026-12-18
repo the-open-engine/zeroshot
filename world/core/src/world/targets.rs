@@ -219,7 +219,8 @@ impl Targets {
                 let public_ids =
                     self.run_feeds
                         .supplied_public_ids(&source, &payload.runs, &payload.factories);
-                self.supplied_runs.extend(public_ids.values().cloned());
+                self.supplied_runs
+                    .extend(public_ids.iter().flat_map(|ids| ids.values().cloned()));
                 if !payload.runs.is_empty() {
                     self.feed_runs
                         .extend(
@@ -233,7 +234,24 @@ impl Targets {
                                 }),
                         );
                 }
-                for mut entry in payload.factories {
+                for (mut entry, public_ids) in payload.factories.into_iter().zip(public_ids) {
+                    for run in feeds::factory_references(&entry)
+                        .filter(|run| public_ids.contains_key(&run.id))
+                    {
+                        let mut record = schema::value(run);
+                        if let Some(record) = record.as_object_mut() {
+                            record.remove("id");
+                        }
+                        record["runId"] = serde_json::json!(run.id);
+                        if record["attachedTo"].is_null() {
+                            record["attachedTo"] = serde_json::json!(entry.name);
+                        }
+                        self.feed_runs.push(feeds::RunContribution {
+                            source: source.clone(),
+                            id: run.id.clone(),
+                            record,
+                        });
+                    }
                     scope_run_references(&mut entry, &public_ids);
                     if let Some(error) = entry.error.as_deref() {
                         let name = if entry.name.is_empty() {
