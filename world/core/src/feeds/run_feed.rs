@@ -498,6 +498,26 @@ fn read_run(
 
 /// Exact intervals require both ends. An absent start or end remains unknown.
 fn project_evidence(run: &mut Value) {
+    // Retained feedback cannot finish work that the current reader says is still live.
+    if run["runDetails"]["unavailable"] == true
+        && let Some(phase) = crate::host::phase(run).or_else(|| {
+            run["state"]
+                .as_str()
+                .filter(|phase| crate::host::ACTIVE_PHASES.contains(phase))
+        })
+        && phase != "finished"
+    {
+        run["runDetails"]["phase"] = serde_json::json!(phase);
+        for field in ["result", "endedAt"] {
+            run["runDetails"][field] = Value::Null;
+        }
+        for field in ["outcome", "ended", "endedMs", "endedAt", "finished"] {
+            run[field] = Value::Null;
+        }
+        if run["status"].is_object() {
+            run["status"]["terminalResult"] = Value::Null;
+        }
+    }
     let details = run["runDetails"].clone();
     // Compatible merged history can finish after the listing or summary was read.
     let finished = details["phase"] == "finished";

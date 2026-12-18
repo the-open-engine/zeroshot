@@ -1225,6 +1225,119 @@ fn cli_history_reset_preserves_diagnostic_and_reloads_without_removed_cursor() {
     }
 }
 
+fn unavailable_history_does_not_finish_resumed_run(fail_status: bool) {
+    struct Resuming {
+        fixture: Arc<Fixture>,
+        stage: AtomicUsize,
+        fail_status: bool,
+    }
+    impl RunFeed for Resuming {
+        fn source(&self) -> &str {
+            "local"
+        }
+        fn list(&self) -> Listing {
+            Listing {
+                runs: Some(vec![
+                    json!({"runId":"resumed","title":"Repair","attachedTo":"demo",
+                "state":if self.stage.load(Ordering::SeqCst)==0 {"failed"} else {"running"}}),
+                ]),
+                outcome: DiscoveryOutcome::Ready,
+            }
+        }
+        fn status(&self, _: &str) -> Result<Value> {
+            let stage = self.stage.load(Ordering::SeqCst);
+            if stage == 1 && self.fail_status {
+                return Err(WorldError::External("status offline".into()));
+            }
+            Ok(
+                json!({"currentPartId":if stage==0 {"old"} else {"new"},"historyRevision":if stage==0 {"old"} else {"new"},"atCursor":stage.to_string(),
+                "status":{"phase":if stage==0 {"finished"} else {"running"},"activeExecutions":[],"terminalResult":if stage==0 {json!({"status":"failed"})} else {Value::Null}}}),
+            )
+        }
+        fn definition(&self, _: &str) -> Result<Value> {
+            let stage = self.stage.load(Ordering::SeqCst);
+            if stage == 1 {
+                return Err(WorldError::External("history offline".into()));
+            }
+            let mut definition = self.fixture.data["definition"].clone();
+            definition["currentPartId"] = json!(if stage == 0 { "old" } else { "new" });
+            definition["historyRevision"] = definition["currentPartId"].clone();
+            Ok(definition)
+        }
+        fn history(&self, _: &str, _: Option<&str>) -> Result<Value> {
+            let events = super::super::items(&self.fixture.data["events"]);
+            let events = if self.stage.load(Ordering::SeqCst) == 0 {
+                events
+            } else {
+                &events[..2]
+            };
+            Ok(
+                json!({"events":events,"nextCursor":events.last().unwrap()["cursor"],"complete":true}),
+            )
+        }
+        fn logs(&self, _: &str, _: &str) -> Result<Vec<Value>> {
+            Ok(vec![])
+        }
+        fn checkpoints(&self, _: &str) -> Result<Value> {
+            Ok(json!({"checkpoints":[]}))
+        }
+    }
+    let fixture = Arc::new(Resuming {
+        fixture: Fixture::new(),
+        stage: AtomicUsize::new(0),
+        fail_status,
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let config = WorldConfig::new(dir.path())
+        .factory_feeds(FactoryFeedSet::none().with_feed(Arc::new(Town)))
+        .run_feeds(RunFeedSet::new(vec![fixture.clone()]));
+    let before = snapshot_once(&config, None);
+    let old = &before["expeditionTimeline"][0];
+    assert_eq!(old["state"], "failed");
+    assert!(old["endedMs"].is_i64());
+    fixture.stage.store(1, Ordering::SeqCst);
+    for _ in 0..2 {
+        let snapshot = snapshot_once(&config, None);
+        let run = &snapshot["expeditionTimeline"][0];
+        assert_eq!(run["run"], old["run"]);
+        assert_eq!(run["runDetails"]["unavailable"], true);
+        assert_eq!(run["runDetails"]["complete"], false);
+        assert_eq!(
+            run["runDetails"]["executions"],
+            old["runDetails"]["executions"]
+        );
+        assert_eq!(run["state"], "running");
+        assert_eq!(run["runDetails"]["phase"], "running");
+        assert!(run["runDetails"]["result"].is_null());
+        assert!(run["runDetails"]["endedAt"].is_null());
+        for field in ["ended", "endedMs", "endedAt", "outcome"] {
+            assert!(run[field].is_null(), "{field}: {run}");
+        }
+        assert_eq!(snapshot["expeditions"].as_array().unwrap().len(), 1);
+    }
+    fixture.stage.store(2, Ordering::SeqCst);
+    let recovered = snapshot_once(&config, None);
+    let run = &recovered["expeditionTimeline"][0];
+    assert_eq!(run["run"], old["run"]);
+    assert_eq!(run["state"], "running");
+    assert_eq!(run["runDetails"]["unavailable"], false);
+    assert_eq!(run["runDetails"]["complete"], true);
+    assert_eq!(run["runDetails"]["executions"].as_array().unwrap().len(), 1);
+    assert_eq!(run["runDetails"]["executions"][0]["state"], "running");
+    assert!(run["endedMs"].is_null());
+    assert!(run["runDetails"]["endedAt"].is_null());
+}
+
+#[test]
+fn unavailable_replacement_history_keeps_resumed_run_live_and_recovers() {
+    unavailable_history_does_not_finish_resumed_run(false);
+}
+
+#[test]
+fn unavailable_status_keeps_resumed_listing_live_and_recovers() {
+    unavailable_history_does_not_finish_resumed_run(true);
+}
+
 mod delivery;
 
 mod supplied;
