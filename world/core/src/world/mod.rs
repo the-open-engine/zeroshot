@@ -1,10 +1,12 @@
 //! World snapshot assembly and configuration shared by the browser and desktop launchers.
 pub mod collisions;
+mod compatibility;
 mod config;
 mod discovery;
 mod entries;
 mod expedition_route;
 pub mod health;
+pub mod identity;
 mod last_map;
 mod metadata;
 pub mod schema;

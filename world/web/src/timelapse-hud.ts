@@ -1,4 +1,5 @@
 /** What a planned timelapse clip shows over the map besides its date: commits landing, which town a close shot is on, and the closing totals. */
+import { factoryLabel } from './factory-types.js';
 import type { Camera } from './camera.js';
 import { clipTotals, rangeLength, settleFloaters, type ClipTotals } from './clip-feedback.js';
 import type { Floater, RangeTotals } from './replay-types.js';
@@ -206,7 +207,7 @@ function closeFraming(state: AppState) {
   const shot = state.shot;
   const hud = shot?.hud;
   const place = shot?.place && state.world?.compounds.find(comp => comp.townId === shot.place!.townId);
-  const label = shot?.placeLabel || place?.f.factory;
+  const label = shot?.placeLabel || factoryLabel(place?.f);
   const shown = shot?.place?.shown ?? (shot?.placeLabel ? 1 : 0);
   if (!label || shown <= 0) return;
   return { label: hud?.place !== false ? label : undefined, locator: !!place && hud?.locator !== false, shown };

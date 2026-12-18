@@ -1,3 +1,4 @@
+import { factoryLabel, factoryTargetLabels } from './factory-types.js';
 import { baseName } from './village-grouping.js';
 /** Canonical, state-driven tooltip content resolver shared by canvas hits and map label pills. */
 import { type TownId, factoryById } from './repository-bindings.js';
@@ -81,7 +82,7 @@ function factoryStatusText(state: AppState, f: Factory, epochMs: number | null) 
 }
 
 function compoundFactoryTooltip(state: AppState, comp: Compound): TooltipContent {
-  if (comp.f.error) return { title: comp.f.factory, sub: short(comp.f.error, 48) };
+  if (comp.f.error) return { title: factoryLabel(comp.f), sub: short(comp.f.error, 48) };
   const locStr = comp.snap.totalLoc > 0 ? `${fmtLoc(comp.snap.totalLoc)} lines` : null;
   const ageStr = fmtAgeDays(comp.ageDays);
   const sub = [
@@ -89,16 +90,16 @@ function compoundFactoryTooltip(state: AppState, comp: Compound): TooltipContent
     locStr,
     ageStr ? `last commit ${ageStr}` : null,
   ].filter(Boolean).join(' · ') || undefined;
-  return { title: comp.f.factory, sub };
+  return { title: factoryLabel(comp.f), sub };
 }
 
 function metaFactoryTooltip(state: AppState, meta: NonNullable<AppState['world']>['metas'][number]): TooltipContent {
-  const targets = (meta.f.targets || []).join(', ');
+  const targets = factoryTargetLabels(meta.f, state.factories).join(', ');
   const sub = [
     factoryStatusText(state, meta.f, meta.epochMs),
     targets ? `targets ${targets}` : null,
   ].filter(Boolean).join(' · ') || undefined;
-  return { title: meta.f.factory, sub };
+  return { title: factoryLabel(meta.f), sub };
 }
 
 function resolveFactoryTooltip(state: AppState, hit: Selection): TooltipContent | null {

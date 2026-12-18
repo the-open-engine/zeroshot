@@ -23,6 +23,9 @@ pub struct SnapshotData {
     pub relations: Vec<Relation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(transform = non_null)]
+    pub workspaces: Option<Vec<WorkspaceState>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(transform = non_null)]
     pub harnesses: Option<Vec<HarnessDescriptor>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(transform = non_null)]

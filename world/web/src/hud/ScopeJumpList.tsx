@@ -1,4 +1,5 @@
 /** Default jump-list view inside the scope switcher popover, with collapsed discovered/hidden disclosure. */
+import { factoryLabel } from '../factory-types.js';
 import { type TownId, factoryById } from '../repository-bindings.js';
 import { ChevronDown, ChevronRight, Plus, Search, SlidersHorizontal } from 'lucide-react';
 import * as React from 'react';
@@ -49,7 +50,7 @@ function ScopeGroup({ title, townIds }: { title: string | null; townIds: TownId[
                 : 'bg-transparent text-[var(--ink)] hover:bg-[var(--inset)]',
             )}
           >
-            <span className="label flex-1 min-w-0 truncate">{f.factory}</span>
+            <span className="label flex-1 min-w-0 truncate">{factoryLabel(f)}</span>
             {metaText && (
               <span className={cn('shrink-0 font-mono text-[11px] tabular-nums text-[var(--muted)]', META_TONE[metaCls])}>
                 {metaText}
@@ -108,7 +109,7 @@ function ScopeMoreSection({
   onToggle: () => void;
 }) {
   const { state, actions } = useHud();
-  const match = (townId: TownId) => !trimmed || (factoryById(state.factories, townId)?.factory || '').toLowerCase().includes(trimmed);
+  const match = (townId: TownId) => !trimmed || factoryLabel(factoryById(state.factories, townId)).toLowerCase().includes(trimmed);
   const items = sortScopeTowns(state, [...discovered, ...hidden].filter(match));
   if (!items.length) return null;
   const showRows = Boolean(trimmed) || expanded;
@@ -138,7 +139,7 @@ function ScopeMoreSection({
             key={townId}
             className="flex w-full items-center gap-1.5 rounded-[var(--r-sm)] px-2.5 py-1 text-[12px] text-[var(--muted)] transition-colors hover:bg-[var(--inset)] hover:text-[var(--ink)]"
           >
-            <span className="min-w-0 flex-1 truncate">{f.factory}</span>
+            <span className="min-w-0 flex-1 truncate">{factoryLabel(f)}</span>
             <button
               type="button"
               data-scope-show={settlementIdentity(f)}
@@ -189,7 +190,7 @@ function ScopeFooter({ onAdd, onEdit }: { onAdd: () => void; onEdit: () => void 
 }
 
 function buildJumpModel(state: ReturnType<typeof useHud>['state'], vis: TownId[], trimmed: string) {
-  const matches = (townId: TownId) => (factoryById(state.factories, townId)?.factory || '').toLowerCase().includes(trimmed);
+  const matches = (townId: TownId) => factoryLabel(factoryById(state.factories, townId)).toLowerCase().includes(trimmed);
   const matched = trimmed ? vis.filter(matches) : vis;
   const facRows = sortScopeTowns(state, matched.filter((townId) => !isRepo(factoryById(state.factories, townId))));
   const repoRows = sortScopeTowns(state, matched.filter((townId) => isRepo(factoryById(state.factories, townId))));

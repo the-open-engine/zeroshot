@@ -1,3 +1,4 @@
+import { factoryLabel } from './factory-types.js';
 import { treeGrouping } from './village-layouts/tree';
 import { baseName } from './village-grouping.js';
 /** Real multi-building cluster identification & roof-cutaway interior model (zero DOM side effects). */
@@ -341,7 +342,7 @@ function processRootOnlyCompound(ctx: BuildContext, focused: boolean) {
     x: ctx.comp.cx, y: ctx.comp.cy, rx, ry, tall: 24, roofH: 12, shape: 'box', roofStyle: 'hip',
     arch: 'foundry', tier: 1, townStyle: ctx.comp.archStyle, seed: ctx.comp.appearanceSeed, chimney: false,
     stories: 1, masonry: 0.6, fresh: false, roof: '#8e5242', isMain: true, peakZ: 36,
-    module: { path: ctx.comp.f.factory, label: ctx.comp.f.factory, loc: 0 },
+    module: { path: ctx.comp.f.factory, label: factoryLabel(ctx.comp.f), loc: 0 },
   };
   openBuildingShell(ctx, {
     key: `${ctx.comp.f.factory}:0`, sub, ward: resolved.root, tile: resolved.tile, cx: ctx.comp.cx, cy: ctx.comp.cy, rx, ry, cutaway, depth: 0,

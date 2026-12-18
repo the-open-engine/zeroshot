@@ -1,4 +1,5 @@
 /** Searchable settlement scope switcher popover with repo visibility selection and Add repo. */
+import { factoryLabel } from '../factory-types.js';
 import { factoryById } from '../repository-bindings.js';
 import { ChevronDown } from 'lucide-react';
 import * as React from 'react';
@@ -43,7 +44,7 @@ function ScopeTriggerButton({
 
 function focusedTownName(state: ReturnType<typeof useHud>['state']) {
   const f = state.focusTownId !== '' ? factoryById(state.factories, state.focusTownId) : null;
-  return f && isVisible(state, f) ? f.factory : null;
+  return f && isVisible(state, f) ? factoryLabel(f) : null;
 }
 
 export function ScopeSwitcher() {

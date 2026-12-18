@@ -1,4 +1,5 @@
 /** Checkbox selection mode inside the scope popover for choosing which repos and factories appear on the map. */
+import { factoryLabel } from '../factory-types.js';
 import { type TownId, factoryById, townIdOf } from '../repository-bindings.js';
 import { Check, Plus, Search, X } from 'lucide-react';
 import * as React from 'react';
@@ -38,7 +39,7 @@ function EditRow({
         role="checkbox"
         aria-checked={shown}
         data-scope-edit-item={settlementIdentity(f)}
-        title={pathTip || f.factory}
+        title={pathTip || factoryLabel(f)}
         onClick={() => void actions.setSettlementVisible(townId, !shown)}
         className="flex min-w-0 flex-1 items-center gap-2 border-0 bg-transparent px-2 py-1.5 text-left text-[12.5px] leading-[1.3] cursor-pointer"
       >
@@ -54,14 +55,14 @@ function EditRow({
           {shown && <Check className="h-3 w-3 stroke-[2.75]" />}
         </span>
         <span className={cn('min-w-0 flex-1 truncate', shown ? 'text-[var(--ink)]' : 'text-[var(--muted)]')}>
-          {f.factory}
+          {factoryLabel(f)}
         </span>
       </button>
       {configured && state.targetsEditable && (
         <button
           type="button"
           title="Remove from saved targets"
-          aria-label={`Remove ${f.factory}`}
+          aria-label={`Remove ${factoryLabel(f)}`}
           onClick={(ev) => {
             ev.stopPropagation();
             void actions.removeTarget(townId);
@@ -107,7 +108,7 @@ function partitionForEdit(state: ReturnType<typeof useHud>['state'], needle: str
       if (!f) return false;
       if (!needle) return true;
       return (
-        (f.factory || '').toLowerCase().includes(needle) ||
+        (factoryLabel(f) || '').toLowerCase().includes(needle) ||
         (f.repoRoot || '').toLowerCase().includes(needle)
       );
     });

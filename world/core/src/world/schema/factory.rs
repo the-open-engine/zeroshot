@@ -6,6 +6,7 @@ record! { Factory {
         factory: String,
     }
     optional {
+        display_name: String,
         auto: bool,
         last_agent_activity_at: String,
         repo_id: String,

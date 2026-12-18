@@ -63,6 +63,7 @@ mod pipeline;
 mod public;
 mod snapshot;
 mod support;
+mod workspace;
 pub use activity::*;
 pub use agents::*;
 pub use details::*;
@@ -70,6 +71,7 @@ pub use factory::*;
 pub use pipeline::*;
 pub use snapshot::*;
 pub use support::*;
+pub use workspace::*;
 
 pub type WorldSnapshot = SnapshotData;
 pub type FactoryEntry = Factory;

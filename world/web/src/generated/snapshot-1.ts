@@ -1,12 +1,14 @@
 // Generated from Rust by cargo run -p zeroshot-world-core --example snapshot_contract. Do not edit.
+import type { ExternalAgentReview } from './snapshot-2';
+import type { ExternalAgentSubagentsItem } from './snapshot-2';
 import type { Folder } from './snapshot-2';
 import type { FolderStat } from './snapshot-2';
 import type { HarnessStyle } from './snapshot-2';
 import type { HealthSignal } from './snapshot-2';
 import type { PullRequest } from './snapshot-3';
 import type { RunDetails } from './snapshot-3';
-import type { Settlement } from './snapshot-3';
-import type { Severity } from './snapshot-3';
+import type { Settlement } from './snapshot-4';
+import type { Severity } from './snapshot-4';
 import type { Steering } from './snapshot-4';
 
 export type Activity = {
@@ -25,6 +27,18 @@ export type AgentOutcome = {
 };
 
 export type AgentOutcomeKind = "finished" | "failed";
+
+export type ArtifactRecord = {
+  execution?: EntityId;
+  id: (EntityId);
+  kind?: string;
+  name?: string;
+  path?: string;
+  repository?: EntityId;
+  run?: EntityId;
+  session?: EntityId;
+  url?: string;
+};
 
 export type BacklogItem = {
   labels?: Array<string>;
@@ -137,6 +151,21 @@ export type DiffTopFilesItem = {
   path: string;
 };
 
+export type EntityId = {
+  id: string;
+  source: string;
+};
+
+export type EntityKind = "repository" | "factory" | "graph" | "run" | "execution" | "session" | "artifact" | "work";
+
+export type ExecutionRecord = {
+  id: (EntityId);
+  node: string;
+  parent?: EntityId;
+  run: (EntityId);
+  state?: string;
+};
+
 export type Expedition = {
   ahead?: (number | null);
   attachedTo?: string;
@@ -161,6 +190,7 @@ export type Expedition = {
   repoId?: string;
   repoName?: string;
   repoRoot?: string;
+  revision?: string;
   run: string;
   runDetails?: (RunDetails | null);
   settlement?: Settlement;
@@ -270,22 +300,4 @@ export type ExternalAgentObservationsItem = {
   state?: string;
   steering?: Steering;
   worktree?: boolean;
-};
-
-export type ExternalAgentReview = {
-  added?: number;
-  base?: string;
-  deleted?: number;
-  files?: number;
-  head?: string;
-  mergedHead?: string;
-  url?: string;
-};
-
-export type ExternalAgentSubagentsItem = {
-  action?: string;
-  file?: string;
-  folder?: string;
-  id: string;
-  label?: string;
 };

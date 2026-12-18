@@ -1,0 +1,320 @@
+{
+  "scope": {
+    "id": "authorized",
+    "sources": [
+      "native",
+      "other"
+    ]
+  },
+  "repositories": [
+    {
+      "id": {
+        "source": "native",
+        "id": "repo-1"
+      },
+      "label": "First"
+    },
+    {
+      "id": {
+        "source": "native",
+        "id": "repo-2"
+      },
+      "label": "Second"
+    },
+    {
+      "id": {
+        "source": "native",
+        "id": "bare"
+      },
+      "label": "Bare"
+    }
+  ],
+  "factories": [
+    {
+      "id": {
+        "source": "native",
+        "id": "shared"
+      },
+      "label": "Shared"
+    },
+    {
+      "id": {
+        "source": "native",
+        "id": "second-factory"
+      },
+      "label": "Second factory"
+    }
+  ],
+  "eligibility": [
+    {
+      "factory": {
+        "source": "native",
+        "id": "shared"
+      },
+      "repository": {
+        "source": "native",
+        "id": "repo-1"
+      }
+    },
+    {
+      "factory": {
+        "source": "native",
+        "id": "shared"
+      },
+      "repository": {
+        "source": "native",
+        "id": "repo-2"
+      }
+    },
+    {
+      "factory": {
+        "source": "native",
+        "id": "second-factory"
+      },
+      "repository": {
+        "source": "native",
+        "id": "repo-1"
+      }
+    }
+  ],
+  "graphs": [
+    {
+      "id": {
+        "source": "native",
+        "id": "graph-v1"
+      },
+      "version": "1",
+      "factory": {
+        "source": "native",
+        "id": "shared"
+      },
+      "nodes": [
+        {
+          "name": "build",
+          "kind": "worker",
+          "stage": 0
+        }
+      ],
+      "edges": []
+    }
+  ],
+  "runs": [
+    {
+      "id": {
+        "source": "native",
+        "id": "same-run"
+      },
+      "title": "Managed",
+      "factory": {
+        "source": "native",
+        "id": "shared"
+      },
+      "repository": {
+        "source": "native",
+        "id": "repo-2"
+      },
+      "graph": {
+        "source": "native",
+        "id": "graph-v1"
+      },
+      "checkoutRoot": "/synthetic/checkouts/second",
+      "revision": "admitted-revision",
+      "state": "completed"
+    },
+    {
+      "id": {
+        "source": "native",
+        "id": "adhoc"
+      },
+      "title": "Ad hoc",
+      "repository": {
+        "source": "native",
+        "id": "repo-1"
+      },
+      "checkoutRoot": "/synthetic/checkouts/first",
+      "revision": "adhoc-revision",
+      "state": "running"
+    },
+    {
+      "id": {
+        "source": "other",
+        "id": "same-run"
+      },
+      "title": "Other source",
+      "state": "completed"
+    }
+  ],
+  "executions": [
+    {
+      "id": {
+        "source": "native",
+        "id": "parent"
+      },
+      "run": {
+        "source": "native",
+        "id": "same-run"
+      },
+      "node": "prepare"
+    },
+    {
+      "id": {
+        "source": "native",
+        "id": "left"
+      },
+      "run": {
+        "source": "native",
+        "id": "same-run"
+      },
+      "node": "build",
+      "parent": {
+        "source": "native",
+        "id": "parent"
+      }
+    },
+    {
+      "id": {
+        "source": "native",
+        "id": "right"
+      },
+      "run": {
+        "source": "native",
+        "id": "same-run"
+      },
+      "node": "build",
+      "parent": {
+        "source": "native",
+        "id": "parent"
+      }
+    }
+  ],
+  "sessions": [
+    {
+      "id": {
+        "source": "native",
+        "id": "standalone"
+      },
+      "title": "Outside a run",
+      "repository": {
+        "source": "native",
+        "id": "repo-1"
+      },
+      "started": "2026-01-01T00:00:00Z",
+      "state": "working",
+      "live": true,
+      "spans": [
+        [
+          1767225600000,
+          1767225660000
+        ]
+      ],
+      "observations": [
+        {
+          "atMs": 1767225600000,
+          "state": "working",
+          "file": "src/lib.rs",
+          "action": "Editing"
+        }
+      ]
+    },
+    {
+      "id": {
+        "source": "native",
+        "id": "session"
+      },
+      "title": "Managed session",
+      "run": {
+        "source": "native",
+        "id": "same-run"
+      },
+      "execution": {
+        "source": "native",
+        "id": "left"
+      },
+      "managed": true,
+      "started": "2026-01-01T00:00:00Z",
+      "ended": "2026-01-01T00:01:00Z",
+      "live": false,
+      "spans": [
+        [
+          1767225600000,
+          1767225660000
+        ]
+      ],
+      "observations": [
+        {
+          "atMs": 1767225600000,
+          "state": "working"
+        }
+      ],
+      "repository": {
+        "source": "native",
+        "id": "repo-2"
+      }
+    }
+  ],
+  "artifacts": [
+    {
+      "id": {
+        "source": "native",
+        "id": "artifact"
+      },
+      "name": "Report",
+      "run": {
+        "source": "native",
+        "id": "same-run"
+      },
+      "execution": {
+        "source": "native",
+        "id": "left"
+      },
+      "session": {
+        "source": "native",
+        "id": "session"
+      },
+      "repository": {
+        "source": "native",
+        "id": "repo-2"
+      }
+    }
+  ],
+  "work": [
+    {
+      "id": {
+        "source": "native",
+        "id": "work"
+      },
+      "title": "Managed work",
+      "factory": {
+        "source": "native",
+        "id": "shared"
+      },
+      "repository": {
+        "source": "native",
+        "id": "repo-2"
+      },
+      "runs": [
+        {
+          "source": "native",
+          "id": "same-run"
+        }
+      ]
+    }
+  ],
+  "repositoryRelations": [
+    {
+      "kind": "reference",
+      "from": {
+        "source": "native",
+        "id": "repo-1"
+      },
+      "to": {
+        "source": "native",
+        "id": "repo-2"
+      }
+    }
+  ],
+  "aliases": [],
+  "future": {
+    "retained": true
+  }
+}

@@ -1,4 +1,5 @@
 /** Headless CLI render driver activated by `?render=<token>`. */
+import { factoryLabel } from './factory-types.js';
 import { forEachScopedActivity } from './activity-model.js';
 import type { RenderLoop, WorldApp } from './app-types.js';
 import { FIT_ALL_MAX_SCALE, FOCUS_MAX_SCALE, boundsToCamera, type Bounds, type CameraPose } from './camera.js';
@@ -80,7 +81,7 @@ function folderBounds(comp: Compound, district: Compound['districts'][number]) {
   return {
     comp,
     bounds: { x1: district.x - r, y1: district.y - r, x2: district.x + r, y2: district.y + r, topZ: 48 },
-    label: `${comp.f.factory}/${district.name}`,
+    label: `${factoryLabel(comp.f)}/${district.name}`,
   };
 }
 
@@ -134,7 +135,7 @@ function applyRelease(app: WorldApp, release: boolean | string) {
     : state.factories.find(f => f.settlement?.releaseReplay) ?? state.factories[0];
   if (!target) throw new Error(`Unknown release repository: ${String(release)}`);
   if (!target.settlement?.releaseReplay) {
-    throw new Error(`Repository ${target.factory} has no release replay (needs at least two Git tags).`);
+    throw new Error(`Repository ${factoryLabel(target)} has no release replay (needs at least two Git tags).`);
   }
   app.snapshots.showRelease(townIdOf(target));
 }
@@ -276,7 +277,7 @@ function buildPlanReport(
   keyframes?: PlannedShotKey[],
 ) {
   const span = timelineSpan(state);
-  const repositories = state.factories.map(f => ({ name: f.factory, townId: townIdOf(f), repoId: f.repoId }));
+  const repositories = state.factories.map(f => ({ name: factoryLabel(f), townId: townIdOf(f), repoId: f.repoId }));
   return {
     config: job,
     frames,

@@ -60,6 +60,10 @@ pub struct FactoryFeedPayload {
     pub runs: Vec<Value>,
     #[serde(default)]
     pub factories: Vec<FactoryFeedEntry>,
+    /// Explicit authorized views. When present, these replace the v1 compatibility rows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(transform = schema::non_null)]
+    pub workspaces: Option<Vec<schema::WorkspaceState>>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -320,6 +324,20 @@ fn parse_payload(raw: &str) -> Result<FactoryFeedPayload> {
             "unsupported factory-feed schema version {} (expected {FACTORY_FEED_VERSION})",
             payload.version
         )));
+    }
+    for view in payload.workspaces.iter().flatten() {
+        if view.scope.id.trim().is_empty()
+            || view.scope.sources.is_empty()
+            || view
+                .scope
+                .sources
+                .iter()
+                .any(|source| source.trim().is_empty())
+        {
+            return Err(WorldError::External(
+                "invalid workspace scope: an ID and authorized sources are required".into(),
+            ));
+        }
     }
     for entry in &payload.factories {
         if entry.name.trim().is_empty() && entry.error.is_none() {

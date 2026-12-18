@@ -13,7 +13,7 @@ export function readSnapshot(input: unknown): WorldSnapshot {
   if (!Array.isArray(targets)) {
     throw new Error('Expected a list of world targets');
   }
-  for (const key of ['markers', 'expeditions', 'expeditionTimeline', 'externalAgents', 'externalAgentTimeline', 'relations']) {
+  for (const key of ['markers', 'expeditions', 'expeditionTimeline', 'externalAgents', 'externalAgentTimeline', 'relations', 'workspaces']) {
     if (value[key] !== undefined && !Array.isArray(value[key])) throw new Error(`Expected an array for ${key}`);
   }
   return value as WorldSnapshot;

@@ -39,7 +39,6 @@ function evolvedFrom(profiles: GraphProfile[], nodes: RunDetails['nodes']) {
 export type ProfileMatcher = (details: RunDetails) => GraphProfile | undefined;
 
 export function profileMatcher(profiles: GraphProfile[]): ProfileMatcher {
-  const factories = lookup(profiles, 'factoryId');
   const graphs = lookup(profiles, 'graphId');
   const topologies = lookup(profiles, 'topologyId');
   // A hosted factory names its own runs; only checkout profiles can have evolved.
@@ -48,8 +47,8 @@ export function profileMatcher(profiles: GraphProfile[]): ProfileMatcher {
     !d.graphId || d.graphId === p.graphId || (!!d.topologyId && d.topologyId === p.topologyId);
   return d => {
     if (d.factoryId != null) {
-      const profile = factories.get(d.factoryId);
-      return profile && sameGraph(d, profile) ? profile : undefined;
+      const versions = profiles.filter(p => p.factoryId === d.factoryId && sameGraph(d, p));
+      return versions.length === 1 ? versions[0] : undefined;
     }
     // Without its own graph id the details may describe an earlier part of the run.
     if (!d.graphId) return undefined;
