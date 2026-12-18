@@ -87,10 +87,7 @@ type Execution = StoryStep & {
     loop: string;
     number: number;
     scope: string;
-    place?: string;
     item?: string;
-    /** The round as a later part counts it, when the step's retry ran there. */
-    later?: { number: number; scope: string };
   };
   /**
    * Innermost par or map whose members run side by side, keyed by its map position and pass;
@@ -105,7 +102,7 @@ export function projectStory(
   handoffs: readonly RunHandoff[] = [],
   /** The latest ledger time at the replay position, which bounds a running step. */
   at?: number,
-  /** Structural visits, whose identities record each loop round. */
+  /** Reducer visits with explicit enclosing loop iterations. */
   controls: readonly ControlVisit[] = []
 ): StoryEntry[] {
   const executions = foldAttempts(document, invocations, controls, at);
@@ -152,9 +149,7 @@ export function projectStory(
         round: execution.round.number,
         loop: humanize(execution.round.loop),
         item: execution.round.item,
-        place:
-          execution.round.place &&
-          `${execution.round.loop}${execution.round.place}#${execution.round.number}`,
+        place: key,
       };
       if (round) entries.push(round);
     }
@@ -214,60 +209,87 @@ function foldAttempts(
   controls: readonly ControlVisit[],
   at?: number
 ): Execution[] {
-  return loopRounds(collectAttempts(document, invocations, controls, at));
-}
-
-/**
- * Without a recorded round, a node's visit count stands in, and it is the node's own: a step that
- * skips round 1 is still in round 2. A loop only moves forward, so each execution's round is at
- * least the round of the same loop's work recorded before it, in the same item and outer round.
- */
-function loopRounds(executions: Execution[]): Execution[] {
-  const current = new Map<string, number>();
-  for (const execution of executions) {
-    if (!execution.round) continue;
-    const { loop, number, scope, later } = execution.round;
-    const round = Math.max(number, current.get(loop + scope) ?? 1);
-    current.set(loop + scope, round);
-    execution.round = { ...execution.round, number: round };
-    // A retry that ran in a later part holds that part's later work in its round as well.
-    if (later)
-      current.set(loop + later.scope, Math.max(later.number, current.get(loop + later.scope) ?? 1));
+  const scopes = new Map<string, string>();
+  const canonical = (key: string): string => {
+    const parent = scopes.get(key);
+    return parent === undefined ? key : canonical(parent);
+  };
+  // A definition boundary resets lifecycle state. Only an explicitly restored execution proves
+  // that its enclosing loop instances continued across it; a restart has no such link.
+  for (const invocation of invocations) {
+    if (!invocation.restoredIn?.length) continue;
+    const ancestors = pathTo(document.graph.root, invocation.node).slice(0, -1);
+    const rounds = recordedRounds(ancestors, invocation, controls);
+    if (!rounds) continue;
+    ancestors
+      .filter((node) => node.kind === 'loop')
+      .forEach((loop, position) => {
+        const key = roundScope(ancestors, loop, invocation, rounds.slice(0, position));
+        for (const partId of invocation.restoredIn!) {
+          const restored = roundScope(
+            ancestors,
+            loop,
+            { ...invocation, partId },
+            rounds.slice(0, position)
+          );
+          if (canonical(restored) !== canonical(key))
+            scopes.set(canonical(restored), canonical(key));
+        }
+      });
   }
-  return executions;
+  return collectAttempts(document, invocations, controls, canonical, at);
 }
 
-/**
- * The loop round an execution ran in, as recorded: every structural visit's identity carries the
- * rounds of its enclosing loops, so the nearest structural ancestor's latest visit before the
- * execution names them. A step that is the loop's whole body has none, and falls back to its visit.
- */
+/** The recorded path covering entry, including the leaf when it is the whole loop body. */
+function recordedRounds(
+  ancestors: GraphNode[],
+  invocation: Invocation,
+  controls: readonly ControlVisit[]
+): number[] | undefined {
+  const depth = ancestors.filter((node) => node.kind === 'loop').length;
+  const candidates = [...ancestors, { kind: 'step', name: invocation.node }];
+  const visits = candidates.flatMap((node) => {
+    const visit = latestVisit(candidates, node, invocation, controls);
+    // An open visit may just be the last record before control projection stopped. The leaf's
+    // queue/completion or an enclosing visit must actually cover this execution's entry.
+    return visit?.loopIterations?.length === depth && visit.updated >= invocation.start
+      ? [visit]
+      : [];
+  });
+  return visits.reduce<ControlVisit | undefined>(
+    (a, b) => (a && a.start > b.start ? a : b),
+    undefined
+  )?.loopIterations;
+}
+
+function roundScope(
+  ancestors: GraphNode[],
+  loop: GraphNode,
+  invocation: Invocation,
+  outer: number[]
+): string {
+  return JSON.stringify([
+    invocation.partId,
+    loop.name,
+    mapPrefix(ancestors, loop, invocation),
+    outer,
+  ]);
+}
+
+/** Round identity comes only from reducer facts, never a node's visit or attempt count. */
 function recordedRound(
   ancestors: GraphNode[],
   loop: GraphNode,
   invocation: Invocation,
-  controls: readonly ControlVisit[]
+  controls: readonly ControlVisit[],
+  canonical: (key: string) => string
 ): Execution['round'] {
   const loops = ancestors.filter((node) => node.kind === 'loop');
   const position = loops.indexOf(loop);
-  const prefix = mapPrefix(ancestors, loop, invocation);
-  const fallback = {
-    loop: loop.name,
-    number: invocation.visit,
-    scope: JSON.stringify([invocation.partId, prefix]),
-  };
-  const nearest = ancestors.at(-1);
-  if (!nearest || ancestors.indexOf(nearest) <= ancestors.indexOf(loop)) return fallback;
-  const visit = latestVisit(ancestors, nearest, invocation, controls);
-  const rounds = visit && loopIterations(visit.visitId);
-  if (!rounds || rounds.length !== loops.length) return fallback;
-  return {
-    loop: loop.name,
-    number: rounds[position],
-    scope: JSON.stringify([fallback.scope, rounds.slice(0, position)]),
-    // The engine's visit IDs number rounds across the whole run, so the place leaves the part out.
-    place: JSON.stringify([prefix, rounds.slice(0, position)]),
-  };
+  const rounds = recordedRounds(ancestors, invocation, controls);
+  if (!rounds) return undefined;
+  const scope = canonical(roundScope(ancestors, loop, invocation, rounds.slice(0, position)));
+  return { loop: loop.name, number: rounds[position], scope };
 }
 
 /** The latest structural visit of `group` in the execution's map item before it started. */
@@ -302,22 +324,11 @@ function recordedPass(
   return latestVisit(ancestors, group, invocation, controls)?.visitId;
 }
 
-/** A structural visit's identity is `[node, mapIndices, loopIterations]`. */
-function loopIterations(visitId: string): number[] | undefined {
-  try {
-    const rounds: unknown = JSON.parse(visitId)?.[2];
-    return Array.isArray(rounds) && rounds.every((round) => Number.isInteger(round) && round > 0)
-      ? rounds
-      : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 function collectAttempts(
   document: Document,
   invocations: readonly Invocation[],
   controls: readonly ControlVisit[],
+  canonical: (key: string) => string,
   at?: number
 ): Execution[] {
   const executions = new Map<string, Invocation[]>();
@@ -356,13 +367,12 @@ function collectAttempts(
         attempts,
         durationMs: duration(attempts, latest, at),
         start: Math.min(...attempts.map((invocation) => invocation.start)),
-        round: loop && {
-          ...recordedRound(ancestors, loop, first, controls)!,
-          item: loopItem(document, ancestors, loop, first),
-          ...(latest.partId !== first.partId
-            ? { later: recordedRound(ancestors, loop, latest, controls) }
-            : {}),
-        },
+        round:
+          loop &&
+          (() => {
+            const round = recordedRound(ancestors, loop, first, controls, canonical);
+            return round && { ...round, item: loopItem(document, ancestors, loop, first) };
+          })(),
         together: concurrent && {
           // One pass over the group, as recorded; a member's own visit count stands in without one.
           key: JSON.stringify([
