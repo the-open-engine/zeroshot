@@ -181,14 +181,74 @@ pub struct RunFeedSet {
 #[derive(Default)]
 struct SourceRunIds {
     supplied: std::collections::BTreeSet<String>,
-    factories: std::collections::BTreeMap<(String, Option<String>), FactoryRunIds>,
+    factories: Vec<FactoryRunIds>,
 }
 
 #[derive(Default)]
 struct FactoryRunIds {
+    name: String,
+    repo_id: Option<String>,
+    aliases: std::collections::BTreeSet<String>,
     local: std::collections::BTreeSet<String>,
     hosted: std::collections::BTreeSet<String>,
     references: std::collections::BTreeSet<String>,
+}
+
+impl FactoryRunIds {
+    // Retain provider IDs and checkout/URL aliases across sparse metadata reads.
+    fn for_entry<'a>(
+        factories: &'a mut Vec<Self>,
+        entry: &super::FactoryFeedEntry,
+    ) -> Option<&'a mut Self> {
+        let binding = entry.binding();
+        let aliases: std::collections::BTreeSet<_> = [
+            binding
+                .repository_root(entry)
+                .as_deref()
+                .and_then(crate::repo::git_tools::repository_id),
+            entry
+                .web_url
+                .as_deref()
+                .and_then(crate::repo::git_tools::remote_id),
+            binding.repo_id,
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let matching: Vec<_> = factories
+            .iter()
+            .enumerate()
+            .filter(|(_, known)| {
+                known.name == entry.name
+                    && entry
+                        .repo_id
+                        .as_ref()
+                        .is_none_or(|id| known.repo_id.as_ref().is_none_or(|known| known == id))
+                    && (aliases.is_empty()
+                        || known.aliases.is_empty()
+                        || !known.aliases.is_disjoint(&aliases))
+            })
+            .map(|(index, _)| index)
+            .collect();
+        let index = match matching.as_slice() {
+            [index] => *index,
+            [] => {
+                factories.push(Self {
+                    name: entry.name.clone(),
+                    ..Self::default()
+                });
+                factories.len() - 1
+            }
+            // A missing binding cannot authorize reads from a colliding local ID.
+            _ => return None,
+        };
+        let known = &mut factories[index];
+        known.aliases.extend(aliases);
+        if entry.repo_id.is_some() {
+            known.repo_id = entry.repo_id.clone();
+        }
+        Some(known)
+    }
 }
 
 pub(crate) fn factory_references(
@@ -274,10 +334,10 @@ impl RunFeedSet {
         factories
             .iter()
             .map(|entry| {
-                let references = ids
-                    .factories
-                    .entry((entry.name.clone(), entry.binding().repo_id))
-                    .or_default();
+                let mut unassigned = FactoryRunIds::default();
+                let references = FactoryRunIds::for_entry(&mut ids.factories, entry);
+                let identified = references.is_some();
+                let references = references.unwrap_or(&mut unassigned);
                 for run in factory_references(entry).filter(|run| !run.id.is_empty()) {
                     references.references.insert(run.id.clone());
                     if let Some(source) = run
@@ -307,7 +367,8 @@ impl RunFeedSet {
                         })
                         .filter_map(|lane| lane.run.as_ref().and_then(Option::as_ref))
                         .filter(|id| {
-                            local.contains(*id)
+                            identified
+                                && local.contains(*id)
                                 && !ids.supplied.contains(*id)
                                 && !references.hosted.contains(*id)
                         })
@@ -323,7 +384,9 @@ impl RunFeedSet {
                     )
                     .filter(|id| {
                         !references.local.contains(*id)
-                            && (ids.supplied.contains(*id) || references.references.contains(*id))
+                            && (!identified
+                                || ids.supplied.contains(*id)
+                                || references.references.contains(*id))
                     })
                     .map(|id| (id.clone(), public_run_id(source, id)))
                     .collect()

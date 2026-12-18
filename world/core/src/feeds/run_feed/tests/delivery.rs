@@ -289,6 +289,112 @@ fn mixed_factory_references_keep_local_and_hosted_namespaces_separate() {
     }
 }
 
+fn hosted_provenance_survives_optional_repository_metadata(timeline: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let checkout = dir.path().canonicalize().unwrap();
+    let factory = partial_reference(timeline, Some(&checkout), Some("hosted:test"));
+    factory.payload.lock()["factories"][0]["repoId"] = json!("forge:hosted");
+    factory.payload.lock()["factories"][0]["webUrl"] = json!("https://example.invalid/acme/repo");
+    let reader = Reader::new(vec![
+        json!({"runId":"same","title":"Unrelated local run","attachedTo":"elsewhere"}),
+    ]);
+    reader.phase.store(1, Ordering::SeqCst);
+    let config = WorldConfig::new(dir.path().join("config"))
+        .factory_feeds(FactoryFeedSet::none().with_feed(factory.clone()))
+        .run_feeds(RunFeedSet::new(vec![reader.clone()]));
+    let expected = public_run_id("factory:demo", "same");
+    for stage in 0..6 {
+        reader.calls.lock().unwrap().clear();
+        let snapshot = snapshot_once(&config, None);
+        let entry = &snapshot["factories"][0];
+        let row = if timeline {
+            &entry["runTimeline"][0]
+        } else {
+            &entry["operations"]["workflows"][0]["jobs"][0]["runs"][0]
+        };
+        assert_eq!(row["id"], expected, "stage {stage}");
+        assert_eq!(row["state"], "running");
+        assert_eq!(entry["lanes"][0]["run"], expected);
+        assert_eq!(entry["lanes"][0]["state"], "running");
+        assert!(entry["lanes"][0]["checkpoints"].is_null());
+        assert!(
+            reader
+                .calls
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|(method, _)| method == "list")
+        );
+        let mut payload = factory.payload.lock();
+        let entry = &mut payload["factories"][0];
+        let row = if timeline {
+            &mut entry["runTimeline"][0]
+        } else {
+            &mut entry["operations"]["workflows"][0]["jobs"][0]["runs"][0]
+        };
+        row.as_object_mut().unwrap().remove("origin");
+        if stage == 2 {
+            entry["repoId"] = json!("forge:hosted");
+        } else if stage > 0 {
+            entry.as_object_mut().unwrap().remove("repoId");
+        }
+        if stage == 3 {
+            entry.as_object_mut().unwrap().remove("webUrl");
+        }
+    }
+}
+
+#[test]
+fn hosted_timeline_provenance_survives_optional_repository_metadata() {
+    hosted_provenance_survives_optional_repository_metadata(true);
+}
+
+#[test]
+fn hosted_operation_provenance_survives_optional_repository_metadata() {
+    hosted_provenance_survives_optional_repository_metadata(false);
+}
+
+#[test]
+fn ambiguous_factory_aliases_do_not_authorize_local_reads() {
+    let feeds = RunFeedSet::default();
+    feeds.remember_local(&[json!({"runId":"same"})]);
+    let mut entries: Vec<FactoryFeedEntry> = serde_json::from_value(json!([
+        {"name":"same","repoId":"forge:one","webUrl":"https://example.invalid/acme/repo",
+         "lanes":[{"lane":"lane","run":"same","checkout":"/synthetic"}],
+         "runTimeline":[{"id":"same","origin":{"source":"local"}}]},
+        {"name":"same","repoId":"forge:two","webUrl":"https://example.invalid/acme/repo",
+         "lanes":[{"lane":"lane","run":"same","checkout":"/synthetic"}],
+         "runTimeline":[{"id":"same","origin":{"source":"hosted:test"}}]}
+    ]))
+    .unwrap();
+    let expected = public_run_id("factory:alias", "same");
+    let initial = feeds.supplied_public_ids("factory:alias", &[], &entries);
+    assert!(!initial[0].contains_key("same"));
+    assert_eq!(initial[1]["same"], expected);
+    let original = entries.clone();
+    for _ in 0..2 {
+        entries.reverse();
+        for entry in &mut entries {
+            entry.repo_id = None;
+            entry.run_timeline[0].extra.remove("origin");
+        }
+        let ambiguous = feeds.supplied_public_ids("factory:alias", &[], &entries);
+        assert!(
+            ambiguous
+                .iter()
+                .all(|ids| ids.get("same") == Some(&expected))
+        );
+    }
+    entries = original;
+    entries.reverse();
+    for entry in &mut entries {
+        entry.run_timeline[0].extra.remove("origin");
+    }
+    let restored = feeds.supplied_public_ids("factory:alias", &[], &entries);
+    assert_eq!(restored[0]["same"], expected);
+    assert!(!restored[1].contains_key("same"));
+}
+
 fn check_mixed_ownership(
     timeline: bool,
     origin: Option<&str>,
@@ -309,10 +415,9 @@ fn check_mixed_ownership(
             payload["factories"][0]["repoId"] = json!("forge:one");
             hosted["repoId"] = json!("forge:two");
         }
-        hosted["lanes"][0]
-            .as_object_mut()
-            .unwrap()
-            .remove("checkout");
+        let hosted_checkout = dir.path().join("hosted");
+        std::fs::create_dir(&hosted_checkout).unwrap();
+        hosted["lanes"][0]["checkout"] = json!(hosted_checkout);
         let run = if timeline {
             &mut hosted["runTimeline"][0]
         } else {
@@ -331,7 +436,7 @@ fn check_mixed_ownership(
         .factory_feeds(FactoryFeedSet::none().with_feed(factory.clone()))
         .run_feeds(RunFeedSet::new(vec![reader.clone()]));
     let local_url = "https://one.example/acme/repo";
-    for stage in 0..5 {
+    for stage in 0..8 {
         reader.calls.lock().unwrap().clear();
         let snapshot = snapshot_once(&config, None);
         let entries = snapshot["factories"].as_array().unwrap();
@@ -353,7 +458,7 @@ fn check_mixed_ownership(
                 .iter()
                 .any(|(method, id)| method == "checkpoints" && id == "same")
         );
-        if stage < 4 {
+        if stage < 7 {
             let hosted = entries
                 .iter()
                 .find(|entry| entry["webUrl"] != local_url)
@@ -378,16 +483,35 @@ fn check_mixed_ownership(
         };
         match stage {
             0 => {
+                for entry in entries {
+                    let run = if timeline {
+                        &mut entry["runTimeline"][0]
+                    } else {
+                        &mut entry["operations"]["workflows"][0]["jobs"][0]["runs"][0]
+                    };
+                    run.as_object_mut().unwrap().remove("origin");
+                }
+            }
+            1 => {
+                for entry in entries {
+                    entry.as_object_mut().unwrap().remove("repoId");
+                }
+            }
+            2 if !derived => {
+                entries[local]["repoId"] = json!("forge:one");
+                entries[1 - local]["repoId"] = json!("forge:two");
+            }
+            3 => {
                 entries[local].as_object_mut().unwrap().remove(reference);
             }
-            1 => entries.reverse(),
-            2 => {
+            4 => entries.reverse(),
+            5 => {
                 entries[1 - local]
                     .as_object_mut()
                     .unwrap()
                     .remove(reference);
             }
-            3 => entries.retain(|entry| entry["webUrl"] == local_url),
+            6 => entries.retain(|entry| entry["webUrl"] == local_url),
             _ => {}
         }
     }
