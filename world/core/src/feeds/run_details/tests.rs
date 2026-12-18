@@ -176,6 +176,79 @@ fn failures_retain_evidence_back_off_and_recover_without_duplicate_results() {
 }
 
 #[test]
+fn caught_up_partial_reload_publishes_completions_and_preserves_known_starts() {
+    let mut host = Fixture::new();
+    let reference = |node, execution| json!({"runId":"admission","node":node,"execution":execution,"nodeInstance":execution});
+    let worker = reference("worker", 1);
+    let reviewer = reference("architecture_review", 2);
+    let parallel = reference("interaction_review", 3);
+    host.data["events"] = json!([
+        {"cursor":"start","recordedAt":10,"event":{"kind":"node_started","reference":worker,"attempt":1}},
+        {"cursor":"review-start","recordedAt":11,"event":{"kind":"node_started","reference":reviewer,"attempt":1}},
+        {"cursor":"review-end","recordedAt":12,"event":{"kind":"node_completed","completion":{"reference":reviewer,"outcome":{"status":"verifier","signals":{"verdict":"rejected"}}}}},
+        {"cursor":"worker-end","recordedAt":20,"event":{"kind":"node_completed","completion":{"reference":worker,"outcome":{"status":"verified"}}}},
+        {"cursor":"parallel-end","recordedAt":30,"event":{"kind":"node_completed","completion":{"reference":parallel,"outcome":{"status":"verified"}}}},
+        {"cursor":"terminal","recordedAt":40,"event":{"kind":"terminal"}}
+    ]);
+    host.available = 3;
+    let before = read(&host.report(), None, &host, 32);
+    host.available = 6;
+    host.failed = true;
+    let failed = read(&host.report(), Some(&before), &host, 32);
+    assert_eq!(failed["unavailable"], true);
+    host.failed = false;
+    host.seconds += 16;
+    host.data["events"].as_array_mut().unwrap().remove(0);
+    host.available = 5;
+    let mut report = host.report();
+    report["status"]["metadata"] = json!({});
+    let mut recovered = read(&report, Some(&failed), &host, 32);
+    for _ in 0..2 {
+        assert!(recovered.get("pendingHistory").is_none(), "{recovered}");
+        assert_ne!(recovered["reload"], true);
+        assert_eq!(recovered["caughtUp"], true);
+        assert_eq!(recovered["complete"], false);
+        assert_eq!(recovered["unavailable"], false);
+        assert_eq!(recovered["delivery"], failed["delivery"]);
+        let rows = items(&recovered["executions"]);
+        let worker = rows.iter().find(|r| r["node"] == "worker").unwrap();
+        assert_eq!(worker["state"], "completed");
+        assert_eq!(worker["startedAt"], 10);
+        assert_eq!(worker["endedAt"], 20);
+        let parallel = rows
+            .iter()
+            .find(|r| r["node"] == "interaction_review")
+            .unwrap();
+        assert!(parallel["startedAt"].is_null());
+        assert_eq!(parallel["endedAt"], 30);
+        assert_eq!(
+            rows.iter()
+                .find(|r| r["node"] == "architecture_review")
+                .unwrap()["outcome"],
+            before["executions"][1]["outcome"]
+        );
+        host.calls.lock().clear();
+        recovered = read(&report, Some(&recovered), &host, 32);
+        assert!(
+            host.calls.lock().is_empty(),
+            "an unchanged partial history is already caught up"
+        );
+    }
+    host.data["definition"]["historyRevision"] = json!("replacement");
+    let mut report = host.report();
+    report["historyRevision"] = json!("replacement");
+    let replacement = read(&report, Some(&recovered), &host, 32);
+    assert!(
+        items(&replacement["executions"])
+            .iter()
+            .find(|r| r["node"] == "worker")
+            .unwrap()["startedAt"]
+            .is_null(),
+        "another revision must not borrow the old start"
+    );
+}
+
+#[test]
 fn repeated_page_failures_and_partial_reloads_keep_all_retained_verdicts() {
     let mut host = Fixture::new();
     let before = read(&host.report(), None, &host, 1);
@@ -341,4 +414,67 @@ fn prompt_edits_keep_the_admitted_topology_and_structural_edits_do_not() {
         details["topologyId"].as_str(),
         declared(&graph).topology_id.as_deref()
     );
+}
+
+#[test]
+fn repeated_events_and_missing_starts_preserve_only_observed_intervals() {
+    let mut details = json!({"executions":[]});
+    let reference = json!({"runId":"admission", "node":"worker", "execution":1, "nodeInstance":1});
+    let started = json!({"recordedAt":1000, "event":{"kind":"node_started","reference":reference,"attempt":1}});
+    apply_event(&mut details, &started);
+    apply_event(&mut details, &started);
+    assert_eq!(
+        items(&details["executions"]).len(),
+        1,
+        "overlapping history pages must deduplicate"
+    );
+    let missing = json!({"runId":"admission", "node":"parallel", "execution":2, "nodeInstance":2});
+    apply_event(
+        &mut details,
+        &json!({"recordedAt":2000,"event":{"kind":"node_completed","completion":{"reference":missing,"outcome":{"status":"verified"}}}}),
+    );
+    assert_eq!(
+        items(&details["executions"]).len(),
+        2,
+        "completion evidence survives a missing start"
+    );
+    assert!(details["executions"][1]["startedAt"].is_null());
+    assert_eq!(details["executions"][1]["endedAt"], 2000);
+    assert!(
+        details["executions"][0]["endedAt"].is_null(),
+        "another execution's end cannot close the missing interval"
+    );
+}
+
+#[test]
+fn terminal_result_does_not_prove_history_coverage_or_erase_delivery() {
+    let mut host = Fixture::new();
+    host.available = items(&host.data["events"]).len();
+    let delivered = read(&host.report(), None, &host, 32);
+    let mut failed = host.report();
+    failed["status"]["terminalResult"] = json!({"status":"failed","reason":"after_delivery"});
+    failed["status"]["metadata"] = json!({});
+    let next = read(&failed, Some(&delivered), &host, 32);
+    assert_eq!(next["result"]["status"], "failed");
+    assert_eq!(next["delivery"], delivered["delivery"]);
+    host.data["events"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|envelope| {
+            envelope["event"]["kind"] != "node_completed"
+                || envelope["event"]["completion"]["reference"]["execution"] != 7
+        });
+    host.available = items(&host.data["events"]).len();
+    let missing_end = read(&failed, None, &host, 32);
+    assert_eq!(missing_end["complete"], false);
+    assert!(items(&missing_end["executions"]).last().unwrap()["endedAt"].is_null());
+    host.data["definition"]["phase"] = json!("finished");
+    host.data["definition"]["history"] =
+        json!({"complete":false,"limitations":["missing_interval"]});
+    let partial = read(&failed, None, &host, 32);
+    assert_eq!(
+        partial["complete"], false,
+        "catching up to the head cannot repair a retained-history gap"
+    );
+    assert_eq!(partial["result"]["status"], "failed");
 }

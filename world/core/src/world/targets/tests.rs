@@ -1,5 +1,5 @@
 use super::*;
-use crate::host::{Host, default_host, run_strings};
+use crate::host::{self, Host, default_host, run_strings};
 use serde_json::json;
 use std::{path::Path, sync::Arc};
 use crate::world::{WorldConfig, snapshot_once, village_source_in};
@@ -331,11 +331,9 @@ fn ambiguous_repository_slugs_use_the_checkout_and_never_the_first_host() {
                 let metadata = SnapshotMetadata::from_entries(&targets.configs, &targets.entries);
                 let live = expeditions(
                     std::slice::from_ref(&run),
-                    &Default::default(),
                     &metadata,
                     &mut targets.entries,
                     false,
-                    &Default::default(),
                 );
                 observed.push(live.len());
                 if checkout && let Some(activity) = live.first() {
@@ -411,11 +409,9 @@ fn configured_separate_clone_lanes_keep_the_native_town_identity() {
         let metadata = SnapshotMetadata::from_entries(&targets.configs, &targets.entries);
         let active = expeditions(
             std::slice::from_ref(&run),
-            &Default::default(),
             &metadata,
             &mut targets.entries,
             false,
-            &Default::default(),
         );
         assert_eq!(active.len(), usize::from(matches), "{origin:?}");
         if !matches {
@@ -638,6 +634,14 @@ fn ssh_checkout_and_https_factory_share_history_and_keep_both_factory_ids() {
             &root,
             json!([{"name":"Group/Subgroup/api", "webUrl":"https://forge.example/Group/Subgroup/api", "graphProfiles":profiles, "runTimeline":runs}]),
         );
+        let source = format!("factory:{}", feeds.cache_keys()[0]);
+        let mut scoped_runs = runs.clone();
+        for run in &mut scoped_runs {
+            run["id"] = json!(crate::feeds::public_run_id(
+                &source,
+                run["id"].as_str().unwrap()
+            ));
+        }
         let selected = path.clone();
         let config = WorldConfig::new(root.join("config"))
             .paths(Arc::new(move || vec![selected.clone()]))
@@ -657,7 +661,17 @@ fn ssh_checkout_and_https_factory_share_history_and_keep_both_factory_ids() {
                 .is_empty()
         );
         assert_eq!(town["graphProfiles"], json!(profiles));
-        assert_eq!(town["runTimeline"], json!(runs));
+        let projected_runs = town["runTimeline"].as_array().unwrap();
+        assert_eq!(projected_runs.len(), scoped_runs.len());
+        for (actual, expected) in projected_runs.iter().zip(&scoped_runs) {
+            assert_eq!(actual["id"], expected["id"]);
+            assert_eq!(actual["executionSha"], expected["executionSha"]);
+            assert_eq!(actual["origin"]["source"], source);
+            assert_eq!(
+                actual["runDetails"],
+                json!({"nodes":[],"executions":[],"complete":false})
+            );
+        }
         let source = village_source_in(&data, town["repoId"].as_str(), None).unwrap();
         assert_eq!(source.checkout, path);
 

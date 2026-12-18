@@ -1,6 +1,6 @@
 //! Explicit routing for zeroshot reads. Local has no CLI flag, named targets do.
 use crate::host::{CmdResult, Host};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use time::OffsetDateTime;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -11,18 +11,6 @@ pub enum RunTarget {
 }
 
 impl RunTarget {
-    pub(crate) fn cache_dir(&self, local: PathBuf) -> PathBuf {
-        match self {
-            Self::Local => local,
-            Self::Named(name) => {
-                use sha2::{Digest, Sha256};
-                local
-                    .join("targets")
-                    .join(format!("{:x}", Sha256::digest(name.as_bytes())))
-            }
-        }
-    }
-
     pub(crate) fn on<'a>(&'a self, host: &'a dyn Host) -> TargetHost<'a> {
         TargetHost { target: self, host }
     }
@@ -64,5 +52,10 @@ impl Host for TargetHost<'_> {
     fn stream_lines(&self, command: &[String], timeout: u64, group: bool) -> Vec<String> {
         self.host
             .stream_lines(&self.command(command), timeout, group)
+    }
+
+    fn stream_result(&self, command: &[String], timeout: u64, group: bool) -> CmdResult {
+        self.host
+            .stream_result(&self.command(command), timeout, group)
     }
 }

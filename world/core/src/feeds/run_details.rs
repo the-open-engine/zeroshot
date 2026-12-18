@@ -1,6 +1,9 @@
 //! Bounded, cursor-aware projections of the admitted graph and retained node results.
 //! Called by background observers and complete assembly, never by HTTP handlers.
-use super::{items, zeroshot_logs::query};
+use super::{items, RunFeed};
+#[cfg(test)]
+use super::run_feed::HostRunFeed;
+#[cfg(test)]
 use crate::host::Host;
 use serde_json::{Value, json};
 
@@ -69,8 +72,8 @@ fn issue_number(source: &Value) -> Option<String> {
         .then(|| number.to_string())
 }
 
-fn definition(id: &str, host: &dyn Host) -> Option<Value> {
-    let source = query(host, &["zeroshot", "history", id, "--definition"], 1)?;
+fn definition(id: &str, feed: &(impl RunFeed + ?Sized)) -> Option<Value> {
+    let source = feed.definition(id).ok()?;
     let root = source["graph"].get("root")?;
     let mut nodes = Vec::new();
     let mut graph_truncated = false;
@@ -85,7 +88,8 @@ fn definition(id: &str, host: &dyn Host) -> Option<Value> {
     let mut details = json!({"nodes":nodes, "graphTruncated":graph_truncated, "executions":[],
         "complete":false, "graphId":profiles::graph_id(&source["graph"]),
         "issueNumber":issue_number(&source),
-        "part":source["currentPartId"], "revision":source["historyRevision"]});
+        "part":source["currentPartId"], "revision":source["historyRevision"],
+        "startedAt":source["createdAt"], "historyIncomplete":(source["phase"] == "finished" && source.pointer("/history/complete") == Some(&json!(false))) || source.pointer("/observation/state").and_then(Value::as_str) == Some("incomplete")});
     if let Some(topology) = topology {
         details["topologyId"] = json!(topology);
     }
@@ -182,15 +186,36 @@ fn apply_event(details: &mut Value, envelope: &Value) {
         &event["reference"]
     };
     let key = execution_key(reference);
+    if matches!(kind, "node_completed" | "execution_voided")
+        && !items(&details["executions"])
+            .iter()
+            .any(|row| row["id"] == key)
+    {
+        details["historyIncomplete"] = json!(true);
+    }
     let Some(rows) = details["executions"].as_array_mut() else {
         return;
     };
     match kind {
-        "node_started" => rows.push(json!({"id":key, "node":reference["node"],
+        "node_started" => {
+            let start = json!({"id":key, "node":reference["node"],
             "instance":reference["nodeInstance"].to_string(), "attempt":event["attempt"],
             "mapIndices":event["occurrence"]["mapIndices"],
-            "startedAt":envelope["recordedAt"], "state":"running"})),
+            "startedAt":envelope["recordedAt"], "state":"running"});
+            if let Some(row) = rows.iter_mut().find(|row| row["id"] == key) {
+                if row["startedAt"].is_null() {
+                    for field in ["startedAt", "attempt", "mapIndices"] {
+                        row[field] = start[field].clone();
+                    }
+                }
+            } else {
+                rows.push(start);
+            }
+        }
         "node_completed" | "execution_voided" => {
+            if !rows.iter().any(|row| row["id"] == key) {
+                rows.push(json!({"id":key, "node":reference["node"], "instance":reference["nodeInstance"].to_string(), "attempt":0}));
+            }
             if let Some(row) = rows.iter_mut().find(|r| r["id"] == key) {
                 row["state"] = json!(if kind == "execution_voided" {
                     "voided"
@@ -209,13 +234,9 @@ fn apply_event(details: &mut Value, envelope: &Value) {
     }
 }
 
-fn page(id: &str, details: &mut Value, host: &dyn Host) -> Option<bool> {
-    let mut args = vec!["zeroshot", "history", id];
+fn page(id: &str, details: &mut Value, feed: &(impl RunFeed + ?Sized)) -> Option<bool> {
     let after = details["cursor"].as_str();
-    if let Some(after) = after {
-        args.extend(["--after", after]);
-    }
-    let page = query(host, &args, 1)?;
+    let page = feed.history(id, after).ok()?;
     let events = page["events"].as_array()?;
     let cursor = page["nextCursor"].as_str()?;
     if after == Some(cursor) && page["complete"] != true {
@@ -225,14 +246,39 @@ fn page(id: &str, details: &mut Value, host: &dyn Host) -> Option<bool> {
         apply_event(details, event);
     }
     details["cursor"] = json!(cursor);
-    details["complete"] = json!(page["complete"] == true);
+    if page.pointer("/observation/state").and_then(Value::as_str) == Some("incomplete") {
+        details["historyIncomplete"] = json!(true);
+    }
+    details["caughtUp"] = json!(page["complete"] == true);
+    details["complete"] = json!(
+        page["complete"] == true
+            && details["historyIncomplete"] != true
+            && page.pointer("/observation/state").and_then(Value::as_str) != Some("incomplete")
+            && details["truncated"] != true
+    );
     details["unavailable"] = json!(false);
     Some(page["complete"] == true)
 }
 
 /// Live reads consume one page per tick; one-shot assembly drains a bounded history.
+#[cfg(test)]
 pub(crate) fn read(report: &Value, prior: Option<&Value>, host: &dyn Host, pages: usize) -> Value {
-    let mut details = history(report, prior, host, pages);
+    read_with_feed(report, prior, &HostRunFeed(host), pages)
+}
+
+pub(crate) fn read_with_feed(
+    report: &Value,
+    prior: Option<&Value>,
+    feed: &(impl RunFeed + ?Sized),
+    pages: usize,
+) -> Value {
+    let mut details = history(report, prior, feed, pages);
+    if items(&details["executions"]).iter().any(|row| {
+        row["startedAt"].is_null()
+            || (report["status"]["phase"] == "finished" && row["endedAt"].is_null())
+    }) {
+        details["complete"] = json!(false);
+    }
     // A delayed replacement can retain old feedback, never its association to live work.
     if changed_part(report, &details)
         && let Some(object) = details.as_object_mut()
@@ -245,7 +291,12 @@ pub(crate) fn read(report: &Value, prior: Option<&Value>, host: &dyn Host, pages
     details["phase"] = report["status"]["phase"].clone();
     details["active"] = report["status"]["activeExecutions"].clone();
     details["result"] = report["status"]["terminalResult"].clone();
-    details["delivery"] = report["status"]["metadata"]["deliveryReceipt"].clone();
+    if let Some(delivery) = report
+        .pointer("/status/metadata/deliveryReceipt")
+        .filter(|v| !v.is_null())
+    {
+        details["delivery"] = delivery.clone();
+    }
     details
 }
 
@@ -255,33 +306,39 @@ fn changed_part(report: &Value, prior: &Value) -> bool {
         .any(|(from, to)| report.get(from).is_some_and(|v| v != &prior[to]))
 }
 
-fn failed(details: &mut Value, host: &dyn Host) {
+fn failed(details: &mut Value, feed: &(impl RunFeed + ?Sized)) {
+    details["complete"] = json!(false);
     details["unavailable"] = json!(true);
     details["reload"] = json!(true);
-    details["retryAfter"] = json!(host.time() + 15.0);
+    details["retryAfter"] =
+        json!((feed.now().unix_timestamp_nanos() as f64 / 1_000_000_000.0) + 15.0);
 }
 
-fn delayed(report: &Value, prior: &Value, host: &dyn Host) -> bool {
+fn delayed(report: &Value, prior: &Value, feed: &(impl RunFeed + ?Sized)) -> bool {
     !changed_part(report, prior)
         && prior["retryAfter"]
             .as_f64()
-            .is_some_and(|at| host.time() < at)
+            .is_some_and(|at| (feed.now().unix_timestamp_nanos() as f64 / 1_000_000_000.0) < at)
 }
 
-// A reload is staged separately so a failed or incomplete replacement cannot erase
-// verdicts already shown. Staging uses the same execution/feedback bounds as live data.
-fn retain_until_ready(prior: Option<&Value>, details: Value, host: &dyn Host) -> Value {
+// A reload is staged until caught up. Evidence coverage can remain incomplete.
+// Staging uses the same execution/feedback bounds as live data.
+fn retain_until_ready(
+    prior: Option<&Value>,
+    mut details: Value,
+    feed: &(impl RunFeed + ?Sized),
+) -> Value {
     if let Some(prior) = prior {
         if details["unavailable"] == true {
             let mut retained = prior.clone();
             if let Some(object) = retained.as_object_mut() {
                 object.remove("pendingHistory");
             }
-            failed(&mut retained, host);
+            failed(&mut retained, feed);
             return retained;
         }
         if (prior["reload"] == true || prior["pendingHistory"].is_object())
-            && details["complete"] != true
+            && details["caughtUp"] != true
         {
             let mut retained = prior.clone();
             retained["pendingHistory"] = details;
@@ -289,14 +346,29 @@ fn retain_until_ready(prior: Option<&Value>, details: Value, host: &dyn Host) ->
             retained["unavailable"] = json!(false);
             return retained;
         }
+        if (prior["reload"] == true || prior["pendingHistory"].is_object())
+            && let Some(rows) = details["executions"].as_array_mut()
+        {
+            rows.sort_by_key(|row| {
+                row["startedAt"]
+                    .as_i64()
+                    .or_else(|| row["endedAt"].as_i64())
+                    .unwrap_or(i64::MAX)
+            });
+        }
     }
     details
 }
 
-fn history(report: &Value, prior: Option<&Value>, host: &dyn Host, pages: usize) -> Value {
+fn history(
+    report: &Value,
+    prior: Option<&Value>,
+    feed: &(impl RunFeed + ?Sized),
+    pages: usize,
+) -> Value {
     let id = report["runId"].as_str().unwrap_or_default();
     let prior = prior.filter(|p| p.is_object());
-    if let Some(prior) = prior.filter(|p| delayed(report, p, host)) {
+    if let Some(prior) = prior.filter(|p| delayed(report, p, feed)) {
         return prior.clone();
     }
     let mut details = prior
@@ -304,26 +376,47 @@ fn history(report: &Value, prior: Option<&Value>, host: &dyn Host, pages: usize)
         .filter(|p| p.is_object() && !changed_part(report, p))
         .or_else(|| prior.filter(|p| p["reload"] != true && !changed_part(report, p)))
         .cloned()
-        .or_else(|| definition(id, host))
+        .or_else(|| {
+            definition(id, feed).map(|mut fresh| {
+                // A transient read failure cannot revoke evidence from the same history.
+                if let Some(prior) = prior.filter(|p| {
+                    !changed_part(report, p)
+                        && ["part", "revision", "graphId"]
+                            .iter()
+                            .all(|key| p[*key] == fresh[*key])
+                }) {
+                    fresh["executions"] = json!(items(&prior["executions"]));
+                    for field in ["startedAt", "endedAt", "delivery"] {
+                        if fresh[field].is_null() && !prior[field].is_null() {
+                            fresh[field] = prior[field].clone();
+                        }
+                    }
+                    if prior["truncated"] == true {
+                        fresh["truncated"] = json!(true);
+                    }
+                }
+                fresh
+            })
+        })
         .unwrap_or_else(|| json!({"nodes":[], "executions":[], "complete":false}));
-    let available = details["nodes"].as_array().is_some_and(|a| !a.is_empty());
-    let unchanged = details["statusCursor"] == report["atCursor"] && details["complete"] == true;
+    let available = details["graphId"].is_string();
+    let unchanged = details["statusCursor"] == report["atCursor"] && details["caughtUp"] == true;
     if available && !unchanged {
         for _ in 0..pages {
-            match page(id, &mut details, host) {
+            match page(id, &mut details, feed) {
                 Some(false) => continue,
                 Some(true) => break,
                 None => {
-                    failed(&mut details, host);
+                    failed(&mut details, feed);
                     break;
                 }
             }
         }
     }
     if !available {
-        failed(&mut details, host);
+        failed(&mut details, feed);
     }
-    retain_until_ready(prior, details, host)
+    retain_until_ready(prior, details, feed)
 }
 
 #[cfg(test)]

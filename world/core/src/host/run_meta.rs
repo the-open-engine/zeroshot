@@ -11,20 +11,6 @@ pub const ACTIVE_PHASES: &[&str] = &["running", "starting", "finalizing", "queue
 
 static ZEROSHOT_BIN: OnceLock<String> = OnceLock::new();
 
-/// Use the same native CLI for history reads, even when it is outside PATH.
-pub fn use_current_executable() -> std::io::Result<()> {
-    let executable = std::env::current_exe()?;
-    let name = executable.into_os_string().into_string().map_err(|_| {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "Non-UTF-8 executable path",
-        )
-    })?;
-    ZEROSHOT_BIN
-        .set(name)
-        .map_err(|_| std::io::Error::other("History reader already configured"))
-}
-
 pub(super) fn zeroshot_bin() -> &'static str {
     ZEROSHOT_BIN.get_or_init(resolve_zeroshot_bin).as_str()
 }

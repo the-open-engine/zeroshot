@@ -2,9 +2,12 @@
 pub mod collisions;
 mod compatibility;
 mod config;
+mod repositories;
+pub use repositories::{GitRepositories, RepositoryHead, RepositoryReader};
 mod discovery;
 mod entries;
 mod expedition_route;
+pub(crate) use expedition_route::ExpeditionRoute;
 pub mod health;
 pub mod identity;
 mod last_map;

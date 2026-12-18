@@ -9,6 +9,40 @@ pub(crate) fn string(value: &Value) -> &str {
     value.as_str().unwrap_or_default()
 }
 
+/// Explicit bindings must identify one owner before titles can assign its history.
+/// Legacy unbound runs may use a title only when it matches one entry.
+pub(crate) fn title_owner(
+    run: &Value,
+    entries: &[Value],
+    matches: impl Fn(&Value) -> bool,
+) -> Option<usize> {
+    let id = string(&run["repoId"]);
+    let name = string(&run["attachedTo"]);
+    let slug = string(&run["source"]["repository"]);
+    let bound = !id.is_empty() || !name.is_empty() || !slug.is_empty();
+    let owners: Vec<_> = entries
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| {
+            (id.is_empty() || entry["repoId"] == id)
+                && (name.is_empty() || entry["factory"] == name)
+                && (!id.is_empty()
+                    || slug.is_empty()
+                    || entry["webUrl"]
+                        .as_str()
+                        .and_then(|url| crate::repo::git_tools::normalize_slug(url, None))
+                        .is_some_and(|owner| {
+                            owner.trim_end_matches('/').eq_ignore_ascii_case(slug)
+                        }))
+                && (bound || matches(entry))
+        })
+        .collect();
+    let [(index, entry)] = owners.as_slice() else {
+        return None;
+    };
+    matches(entry).then_some(*index)
+}
+
 pub(crate) fn truth(value: &Value) -> bool {
     match value {
         Value::Null => false,
@@ -35,6 +69,23 @@ pub(crate) fn cut(s: &str, limit: usize) -> String {
 pub(crate) fn extend(record: &mut Value, patch: Value) {
     if let (Some(map), Value::Object(fields)) = (record.as_object_mut(), patch) {
         map.extend(fields);
+    }
+}
+
+/// Keep canonical execution evidence when placing a run in another timeline.
+pub(super) fn copy_run_evidence(record: &mut Value, run: &Value) {
+    for key in [
+        "runDetails",
+        "origin",
+        "parentRunId",
+        "parent",
+        "revision",
+        "startedMs",
+        "endedMs",
+    ] {
+        if let Some(value) = run.get(key) {
+            record[key] = value.clone();
+        }
     }
 }
 

@@ -83,8 +83,10 @@ export function runRepairing(details: RunDetails) {
 
 export function projectRunDetails(details: RunDetails | null | undefined, at: number): RunDetails | null {
   if (!details) return null;
-  const finished = details.endedAt != null && details.endedAt <= at;
-  const executions = details.executions.filter(e => e.startedAt != null && e.startedAt <= at).map(e =>
+  const finished = details.endedAt != null ? details.endedAt <= at
+    : details.observations?.findLast(row => row.at <= at)?.phase === 'finished';
+  const executions = details.executions.filter(e => e.startedAt != null ? e.startedAt <= at
+    : e.endedAt != null && e.endedAt <= at).map(e =>
     e.endedAt == null || e.endedAt > at ? { ...e, state: 'running' as const, endedAt: undefined, outcome: undefined } : e);
   const result = { ...details, executions, allowedActions: undefined, hasRequest: undefined,
     waitingReason: undefined, suspensionReason: undefined, active: executions.filter(e => e.state === 'running').map(e => ({ node: e.node })),

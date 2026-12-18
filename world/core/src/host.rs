@@ -24,7 +24,7 @@ pub use process::{
 pub use run_meta::{
     ACTIVE_PHASES, CmdResult, expand_tilde, fmt_iso_secs, home_dir, is_active,
     is_protected_under_home, is_protected_user_path, phase, protected_user_folder, run_start,
-    run_strings, same_lexical_path, terminal, use_current_executable,
+    run_strings, same_lexical_path, terminal,
 };
 pub(crate) use subprocess::read_pipeline;
 pub use subprocess::{
@@ -69,6 +69,17 @@ pub trait Host: Send + Sync {
     fn stream_lines(&self, command: &[String], timeout_ms: u64, kill_group: bool) -> Vec<String> {
         stream_subprocess_lines(command, Duration::from_millis(timeout_ms), kill_group)
     }
+
+    /// Bounded stream poll including diagnostics and the child's exit status.
+    fn stream_result(&self, command: &[String], timeout_ms: u64, kill_group: bool) -> CmdResult {
+        CmdResult {
+            code: 0,
+            out: self
+                .stream_lines(command, timeout_ms, kill_group)
+                .join("\n"),
+            err: String::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -103,6 +114,10 @@ impl Host for SystemHost {
         stdin: Option<&str>,
     ) -> CmdResult {
         run_subprocess_env(command, cwd, None, timeout_secs, stdin)
+    }
+
+    fn stream_result(&self, command: &[String], timeout_ms: u64, kill_group: bool) -> CmdResult {
+        subprocess::stream_subprocess_result(command, Duration::from_millis(timeout_ms), kill_group)
     }
 }
 

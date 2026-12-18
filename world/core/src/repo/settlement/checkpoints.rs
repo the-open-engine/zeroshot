@@ -44,11 +44,7 @@ pub fn checkpoint_summary(run_id: &str, host: &dyn Host) -> Value {
         .then(|| serde_json::from_str(&result.out).ok())
         .flatten()
         .unwrap_or(Value::Null);
-    let items = payload["checkpoints"]
-        .as_array()
-        .filter(|rows| !rows.is_empty())
-        .or_else(|| payload["items"].as_array());
-    let value = summary(items.map(Vec::as_slice).unwrap_or_default());
+    let value = checkpoint_summary_payload(&payload);
     SUMMARIES.put(key, (now, value.clone()));
     value
 }
@@ -56,4 +52,12 @@ pub fn checkpoint_summary(run_id: &str, host: &dyn Host) -> Value {
 /// The existing vector API carries one Python-compatible summary, including for an empty run.
 pub fn run_checkpoints(run_id: &str, host: &dyn Host) -> Vec<Value> {
     vec![checkpoint_summary(run_id, host)]
+}
+
+pub fn checkpoint_summary_payload(payload: &Value) -> Value {
+    let items = payload["checkpoints"]
+        .as_array()
+        .filter(|rows| !rows.is_empty())
+        .or_else(|| payload["items"].as_array());
+    summary(items.map(Vec::as_slice).unwrap_or_default())
 }

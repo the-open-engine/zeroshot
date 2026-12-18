@@ -62,6 +62,59 @@ test('replay reveals results at recorded completion times and hides future deliv
   assert.equal(projectRunDetails(details, 100)!.delivery?.links?.url, details.delivery.links.url);
 });
 
+test('hosted replay reveals terminal facts at the finished observation when duration is unknown', () => {
+  const run: Expedition = { run: 'hosted', title: 'Delivery followed by failure', state: 'failed', outcome: 'failed',
+    startedMs: 10, runDetails: { nodes: [], executions: [], complete: false, source: 'hosted', phase: 'finished',
+      observations: [{ at: 10, phase: 'running', active: [{ node: 'worker' }] }, { at: 30, phase: 'finished', active: [] }],
+      result: { status: 'failed', reason: 'after_delivery' }, delivery: { url: 'https://example.invalid/pull/1' } } };
+  for (const at of [9, 10, 29]) {
+    const before = projectExpedition(run, at);
+    assert.equal(before.runDetails?.result, undefined);
+    assert.equal(before.runDetails?.delivery, undefined);
+    assert.equal(before.outcome, undefined);
+  }
+  for (const at of [30, 31]) {
+    const finished = projectExpedition(run, at);
+    assert.equal(finished.runDetails?.phase, 'finished');
+    assert.equal(finished.runDetails?.result?.status, 'failed');
+    assert.deepEqual(finished.runDetails?.delivery, run.runDetails!.delivery);
+    assert.equal(finished.outcome, 'failed');
+    assert.equal(finished.runDetails?.endedAt, undefined, 'an observation does not establish an exact end');
+    assert.equal(finished.endedMs, undefined);
+    assert.equal(finished.runDetails?.complete, false);
+  }
+  const unobserved = projectRunDetails({ ...run.runDetails!, observations: undefined }, 31)!;
+  assert.equal(unobserved.result, undefined, 'the latest phase cannot reveal a future result');
+  assert.equal(unobserved.delivery, undefined);
+});
+
+test('completion-only replay reveals outcomes at the observed end without inventing starts', () => {
+  for (const source of [undefined, 'hosted'] as const) {
+    const details: RunDetails = { nodes: [{ name: 'worker', kind: 'step', stage: 0 }], complete: false, source,
+      phase: 'finished', endedAt: 30, result: { status: 'failed' }, executions: [
+        { id: 'worker', node: 'worker', instance: '1', attempt: 1, state: 'completed', endedAt: 20,
+          outcome: { status: 'verifier', signals: { verdict: 'accepted' } } },
+        { id: 'unknown', node: 'unknown', instance: '2', attempt: 1, state: 'completed' },
+      ] };
+    for (const at of [0, 19]) {
+      const before = projectRunDetails(details, at)!;
+      assert.equal(before.executions.length, 0);
+      assert.equal(runNodeState(before, 'worker'), 'pending');
+    }
+    for (const at of [20, 29, 30, 31]) {
+      const projected = projectRunDetails(details, at)!;
+      assert.equal(projected.executions.length, 1);
+      assert.equal(runNodeState(projected, 'worker'), 'completed');
+      assert.deepEqual(projected.executions[0].outcome, details.executions[0].outcome);
+      assert.equal(projected.executions[0].startedAt, undefined);
+      assert.equal(projected.executions[0].endedAt, 20);
+      assert.equal(projected.complete, false);
+      assert.deepEqual(projected.active, []);
+      assert.equal(projected.result?.status, at >= 30 ? 'failed' : undefined);
+    }
+  }
+});
+
 test('replay labels use recorded reviews after an initially observed repair worker', () => {
   const details = repair();
   details.executions[3] = { ...details.executions[3], state: 'completed', endedAt: 50 };

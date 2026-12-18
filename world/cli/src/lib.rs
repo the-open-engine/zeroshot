@@ -117,6 +117,40 @@ pub async fn replay_with_feeds(
     port: Option<u16>,
     feeds: FactoryFeedSet,
 ) -> Result<()> {
+    replay_with_readers(ReplayConfig {
+        path,
+        all,
+        include_agents,
+        no_open,
+        port,
+        feeds,
+        run_feeds: zeroshot_world_core::feeds::RunFeedSet::new(vec![Arc::new(
+            zeroshot_world_core::feeds::CliRunFeed::default(),
+        )]),
+    })
+    .await
+}
+
+pub struct ReplayConfig {
+    pub path: Option<PathBuf>,
+    pub all: bool,
+    pub include_agents: bool,
+    pub no_open: bool,
+    pub port: Option<u16>,
+    pub feeds: FactoryFeedSet,
+    pub run_feeds: zeroshot_world_core::feeds::RunFeedSet,
+}
+
+pub async fn replay_with_readers(config: ReplayConfig) -> Result<()> {
+    let ReplayConfig {
+        path,
+        all,
+        include_agents,
+        no_open,
+        port,
+        feeds,
+        run_feeds,
+    } = config;
     let has_feeds = !feeds.is_empty();
     let sources: Paths = if all {
         Arc::new(discover_paths)
@@ -138,14 +172,14 @@ pub async fn replay_with_feeds(
             "Pass a Git checkout, --all, --target, or --factory-feed.".into(),
         ));
     };
-    host::use_current_executable()?;
     let store = WorldStore::new(
         WorldConfig::new(default_config_dir())
             .paths(sources)
             .unlisted(all)
             .include_agents(include_agents)
             .focus((!all && !has_feeds).then_some(0))
-            .factory_feeds(feeds),
+            .factory_feeds(feeds)
+            .run_feeds(run_feeds),
     );
     let started = server::start_loopback(Arc::clone(&store), port).await;
     serve(

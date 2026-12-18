@@ -38,7 +38,8 @@ fn publishes_local_then_recent_then_older_history_and_keeps_json_complete() {
             include_agents: true,
             focus: Some(0),
             runs: Some(vec![]),
-            target: crate::feeds::RunTarget::default(),
+            repositories: std::sync::Arc::new(super::super::GitRepositories),
+            run_feeds: crate::feeds::RunFeedSet::default(),
             factory_feeds: crate::feeds::FactoryFeedSet::none(),
             previous_workspaces: vec![],
         },
@@ -133,6 +134,110 @@ fn merge_runs_keeps_local_and_feed_runs_without_duplicating_run_ids() {
 }
 
 #[test]
+fn publishes_repository_while_run_listing_is_blocked() {
+    use crate::{
+        error::Result,
+        feeds::{DiscoveryOutcome, Listing, RunFeed, RunFeedSet},
+    };
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    };
+    use std::time::Duration;
+
+    struct Blocked {
+        entered: mpsc::Sender<()>,
+        release: Mutex<mpsc::Receiver<()>>,
+        calls: AtomicUsize,
+    }
+    impl RunFeed for Blocked {
+        fn source(&self) -> &str {
+            "local"
+        }
+        fn list(&self) -> Listing {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            self.entered.send(()).unwrap();
+            self.release
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(15))
+                .unwrap();
+            Listing {
+                runs: Some(vec![]),
+                outcome: DiscoveryOutcome::Ready,
+            }
+        }
+        fn status(&self, _: &str) -> Result<Value> {
+            unreachable!()
+        }
+        fn definition(&self, _: &str) -> Result<Value> {
+            unreachable!()
+        }
+        fn history(&self, _: &str, _: Option<&str>) -> Result<Value> {
+            unreachable!()
+        }
+        fn logs(&self, _: &str, _: &str) -> Result<Vec<Value>> {
+            unreachable!()
+        }
+        fn checkpoints(&self, _: &str) -> Result<Value> {
+            unreachable!()
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    git(dir.path(), &["init", "-q", "-b", "main"], None);
+    std::fs::create_dir(dir.path().join("src")).unwrap();
+    let paths = [dir.path().to_string_lossy().into_owned()];
+    let (entered, waiting) = mpsc::channel();
+    let (release, receiver) = mpsc::channel();
+    let (publish, published) = mpsc::channel();
+    let reader = Arc::new(Blocked {
+        entered,
+        release: Mutex::new(receiver),
+        calls: AtomicUsize::new(0),
+    });
+    std::thread::scope(|scope| {
+        let worker = scope.spawn(|| {
+            assemble(
+                &paths,
+                SnapshotOptions {
+                    config_dir: dir.path().join("config"),
+                    unlisted: false,
+                    include_agents: false,
+                    focus: None,
+                    runs: None,
+                    repositories: Arc::new(super::super::GitRepositories),
+                    run_feeds: RunFeedSet::new(vec![reader.clone()]),
+                    factory_feeds: crate::feeds::FactoryFeedSet::none(),
+                    previous_workspaces: vec![],
+                },
+                Some(&|snapshot, _| {
+                    let _ = publish.send(snapshot);
+                }),
+            )
+        });
+        waiting.recv_timeout(Duration::from_secs(5)).unwrap();
+        let first = published.recv_timeout(Duration::from_secs(2));
+        // Always release and join, including on the old implementation's failing control.
+        release.send(()).unwrap();
+        let (snapshot, _) = worker.join().unwrap();
+        let first = first.expect("run listing blocked the initial repository map");
+        assert_ne!(first["loading"], true);
+        assert_eq!(first["hydrating"], true);
+        assert_eq!(first["factories"][0]["folders"][0]["name"], "src");
+        assert_eq!(
+            snapshot["factories"][0]["folders"],
+            first["factories"][0]["folders"]
+        );
+        assert_eq!(
+            snapshot["factories"][0]["settlement"]["historyComplete"],
+            true
+        );
+        assert_eq!(reader.calls.load(Ordering::SeqCst), 1);
+    });
+}
+
+#[test]
 fn custom_hosted_feed_preserves_run_timeline_and_active_run_details() {
     use crate::feeds::{
         FACTORY_FEED_VERSION, FactoryFeed, FactoryFeedEntry, FactoryFeedPayload, FactoryFeedSet,
@@ -204,7 +309,8 @@ fn custom_hosted_feed_preserves_run_timeline_and_active_run_details() {
             include_agents: false,
             focus: None,
             runs: Some(vec![]),
-            target: crate::feeds::RunTarget::default(),
+            repositories: std::sync::Arc::new(super::super::GitRepositories),
+            run_feeds: crate::feeds::RunFeedSet::default(),
             factory_feeds: feeds,
             previous_workspaces: vec![],
         },
@@ -213,7 +319,10 @@ fn custom_hosted_feed_preserves_run_timeline_and_active_run_details() {
     let factory = &snapshot["factories"][0];
     assert_eq!(factory["factory"], "acme/payments");
     assert_eq!(factory["runTimeline"].as_array().unwrap().len(), 1);
-    assert_eq!(factory["runTimeline"][0]["id"], "hosted-done-1");
+    assert_eq!(
+        factory["runTimeline"][0]["id"],
+        crate::feeds::public_run_id("factory:target:platform", "hosted-done-1")
+    );
     assert_eq!(factory["runTimeline"][0]["started"], "2026-12-15T09:00:00Z");
     assert_eq!(
         factory["runTimeline"][0]["steps"],
@@ -221,7 +330,7 @@ fn custom_hosted_feed_preserves_run_timeline_and_active_run_details() {
     );
     let expeditions = snapshot["expeditions"].as_array().unwrap();
     assert_eq!(expeditions.len(), 1);
-    assert_eq!(expeditions[0]["run"], "hosted-live-1");
+    assert_eq!(expeditions[0]["origin"]["id"], "hosted-live-1");
     assert_eq!(expeditions[0]["attachedTo"], "acme/payments");
     assert_eq!(expeditions[0]["runDetails"]["factoryId"], "fac-1");
 }

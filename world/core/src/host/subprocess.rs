@@ -11,7 +11,7 @@ use std::{
 #[cfg(test)]
 use super::spawn_check;
 use super::{
-    process::{configure_new_session, kill_process_group_hard, spawn_scan, wait_child_bytes},
+    process::{configure_new_session, spawn_scan, wait_child_bytes},
     run_meta::{self, CmdResult},
     spawn,
 };
@@ -158,30 +158,57 @@ pub fn run_subprocess_bytes(
 pub fn stream_subprocess_lines(
     command: &[String],
     timeout: Duration,
-    _kill_group: bool,
+    kill_group: bool,
 ) -> Vec<String> {
+    stream_subprocess_result(command, timeout, kill_group)
+        .out
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+pub(super) fn stream_subprocess_result(
+    command: &[String],
+    timeout: Duration,
+    _kill_group: bool,
+) -> CmdResult {
     let Ok(mut cmd) = build_command(command, None) else {
-        return Vec::new();
+        return CmdResult::fail("empty command");
     };
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    let Ok(mut child) = spawn_scan(&mut cmd) else {
-        return Vec::new();
+        .stderr(Stdio::piped());
+    let mut child = match spawn_scan(&mut cmd) {
+        Ok(child) => child,
+        Err(error) => return CmdResult::fail(format!("OSError: {error}")),
     };
     let (tx, rx) = mpsc::channel();
     if let Some(stdout) = child.stdout.take() {
+        let tx = tx.clone();
         std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                if tx.send(line).is_err() {
+                if tx.send((false, line)).is_err() {
                     break;
                 }
             }
         });
     }
+    if let Some(stderr) = child.stderr.take() {
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                if tx.send((true, line)).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+    drop(tx);
     let deadline = Instant::now() + timeout;
     let idle = Duration::from_millis(180);
     let mut lines = Vec::new();
+    let mut errors = Vec::new();
+    let mut closed = false;
     while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
         let wait = if !lines.is_empty() && timeout >= Duration::from_millis(750) {
             remaining.min(idle)
@@ -189,12 +216,34 @@ pub fn stream_subprocess_lines(
             remaining
         };
         match rx.recv_timeout(wait) {
-            Ok(line) => lines.push(line),
-            Err(_) => break,
+            Ok((true, line)) => errors.push(line),
+            Ok((false, line)) => lines.push(line),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                closed = true;
+                break;
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => break,
         }
     }
-    if child.try_wait().ok().flatten().is_none() {
-        kill_process_group_hard(&mut child);
+    // Pipe EOF can arrive just before the OS publishes the child's exit status.
+    let remaining = if closed {
+        deadline.saturating_duration_since(Instant::now())
+    } else {
+        Duration::ZERO
+    };
+    let (code, _, _, timed_out) = wait_child_bytes(child, remaining, true);
+    // A live subscription is deliberately stopped at the poll boundary.
+    let code = if timed_out { 0 } else { code };
+    for (stderr, line) in rx.try_iter() {
+        if stderr {
+            errors.push(line);
+        } else {
+            lines.push(line);
+        }
     }
-    lines
+    CmdResult {
+        code,
+        out: lines.join("\n"),
+        err: errors.join("\n"),
+    }
 }

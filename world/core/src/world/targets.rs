@@ -8,22 +8,11 @@ use super::snapshot::profile;
 use crate::{
     error::WorldError,
     feeds::{self, FactoryBinding, FactoryFeedEntry, FactoryFeedPayload, FactoryFeedSet},
-    host, repo,
+    repo,
 };
 
 fn factory_report(binding: &FactoryBinding, entry: &FactoryFeedEntry) -> (Value, Option<String>) {
-    let root = binding
-        .lanes
-        .first()
-        .filter(|_| binding.lanes.iter().any(|l| !l.workspace))
-        .and_then(|lane| repo::repo_root(&lane.checkout))
-        .or_else(|| {
-            entry
-                .repo_root
-                .as_deref()
-                .map(host::expand_tilde)
-                .and_then(|path| repo::repo_root(&path))
-        });
+    let root = binding.repository_root(entry);
     let alias = entry
         .web_url
         .as_deref()
@@ -32,11 +21,7 @@ fn factory_report(binding: &FactoryBinding, entry: &FactoryFeedEntry) -> (Value,
         factory: entry.name.clone(),
         kind: Some("factory".into()),
         repo_root: root.clone(),
-        repo_id: entry.repo_id.clone().or_else(|| {
-            root.as_deref()
-                .and_then(repo::git_tools::repository_id)
-                .or_else(|| alias.clone())
-        }),
+        repo_id: binding.repo_id.clone(),
         base_branch: Some(binding.base_branch.clone()),
         web_url: entry.web_url.clone(),
         targets: Some(entry.targets.clone()),
@@ -76,44 +61,106 @@ fn factory_report(binding: &FactoryBinding, entry: &FactoryFeedEntry) -> (Value,
     (schema::value(record), alias)
 }
 
-fn complete_factory(report: &mut Value, binding: &FactoryBinding) {
+fn complete_factory(
+    report: &mut Value,
+    binding: &FactoryBinding,
+    feed: Option<&dyn feeds::RunFeed>,
+    supplied_runs: &BTreeSet<String>,
+) {
     let names = entries::folder_names(report);
     let members = rows(&report["roster"]).to_vec();
     report["lanes"] = rows(&report["lanes"])
         .iter()
         .filter(|lane| lane.is_object())
         .cloned()
-        .map(|lane| entries::hydrate_lane(binding, &members, lane, &names))
+        .map(|lane| {
+            let feed = feed.filter(|_| {
+                !lane["run"]
+                    .as_str()
+                    .is_some_and(|id| supplied_runs.contains(id))
+            });
+            entries::hydrate_lane_with_feed((binding, feed), &members, lane, &names)
+        })
         .collect();
 }
 
-#[derive(Default)]
 pub(super) struct Targets {
+    repositories: std::sync::Arc<dyn super::RepositoryReader>,
+    pub(super) run_feeds: feeds::RunFeedSet,
     pub(super) entries: Vec<Value>,
     pub(super) configs: Vec<FactoryBinding>,
     factory_indices: Vec<usize>,
     factory_aliases: BTreeMap<usize, String>,
-    pub(super) feed_runs: Option<Vec<Value>>,
+    pub(super) feed_runs: Vec<feeds::RunContribution>,
+    supplied_runs: BTreeSet<String>,
     pub(super) workspaces: Vec<schema::WorkspaceState>,
 }
 
+impl Default for Targets {
+    fn default() -> Self {
+        Self {
+            repositories: std::sync::Arc::new(super::GitRepositories),
+            run_feeds: feeds::RunFeedSet::default(),
+            entries: vec![],
+            configs: vec![],
+            factory_indices: vec![],
+            factory_aliases: BTreeMap::new(),
+            feed_runs: vec![],
+            supplied_runs: BTreeSet::new(),
+            workspaces: vec![],
+        }
+    }
+}
+
 impl Targets {
+    #[cfg(test)]
     pub(super) fn load(paths: &[String], feeds: &FactoryFeedSet) -> Self {
+        Self::load_with(
+            paths,
+            feeds,
+            std::sync::Arc::new(super::GitRepositories),
+            feeds::RunFeedSet::default(),
+            |_| {},
+        )
+    }
+
+    pub(super) fn load_with(
+        paths: &[String],
+        feeds: &FactoryFeedSet,
+        repositories: std::sync::Arc<dyn super::RepositoryReader>,
+        run_feeds: feeds::RunFeedSet,
+        before_feeds: impl FnOnce(&mut Self),
+    ) -> Self {
+        let mut targets = Self {
+            repositories: repositories.clone(),
+            run_feeds,
+            ..Self::default()
+        };
         let (feed_results, heads) = std::thread::scope(|s| {
             let feed_handle = s.spawn(|| {
                 feeds
                     .feeds()
                     .iter()
                     .map(|feed| {
-                        let out = profile("factory_feed_snapshot", || feed.snapshot());
-                        (feed.label(), out)
+                        let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            profile("factory_feed_snapshot", || feed.snapshot())
+                        }))
+                        .unwrap_or_else(|_| {
+                            Err(WorldError::External(
+                                "factory feed snapshot panicked".into(),
+                            ))
+                        });
+                        ((format!("factory:{}", feed.cache_key()), feed.label()), out)
                     })
                     .collect::<Vec<_>>()
             });
-            let heads = profile("repo_heads", || repo_heads(s, paths));
+            let heads = profile("repo_heads", || repo_heads(s, paths, repositories.as_ref()));
+            targets.add_repos(paths, &heads);
+            before_feeds(&mut targets);
+            targets.entries.clear();
             let feed_results = feed_handle.join().unwrap_or_else(|_| {
                 vec![(
-                    "factory-feed".into(),
+                    ("factory-feed".into(), "factory-feed".into()),
                     Err(WorldError::External(
                         "factory feed snapshot panicked".into(),
                     )),
@@ -121,13 +168,21 @@ impl Targets {
             });
             (feed_results, heads)
         });
-        let mut targets = Self::default();
-        for (label, result) in feed_results {
-            targets.ingest_feed(&label, result);
+        for (source, result) in feed_results {
+            targets.ingest_feed(source, result);
         }
+        targets.add_repos(paths, &heads);
+        targets
+    }
+
+    fn add_repos(
+        &mut self,
+        paths: &[String],
+        heads: &BTreeMap<String, Result<entries::RepoHead, String>>,
+    ) {
         let mut selected = BTreeSet::new();
         for path in paths {
-            let head = heads.get(path).and_then(Option::as_ref);
+            let head = heads.get(path).and_then(|r| r.as_ref().ok());
             if let Some(head) = head
                 && !selected.insert(head.root())
             {
@@ -137,37 +192,78 @@ impl Targets {
             let unambiguous = head.is_some_and(|head| {
                 heads
                     .values()
-                    .flatten()
+                    .filter_map(|r| r.as_ref().ok())
                     .all(|other| other.id() != head.id() || other.root() == head.root())
             });
-            targets.add_repo(path, head, unambiguous);
+            if let Some(Err(error)) = heads.get(path) {
+                self.entries.push(entries::error_entry(path, error));
+            } else {
+                self.add_repo(path, head, unambiguous);
+            }
         }
-        targets
     }
 
-    fn ingest_feed(&mut self, label: &str, result: crate::error::Result<FactoryFeedPayload>) {
+    fn ingest_feed(
+        &mut self,
+        (source, label): (String, String),
+        result: crate::error::Result<FactoryFeedPayload>,
+    ) {
         match result {
             Ok(payload) => {
                 if let Some(views) = payload.workspaces {
                     super::identity::merge_views(&mut self.workspaces, views);
                     return;
                 }
+                let public_ids =
+                    self.run_feeds
+                        .supplied_public_ids(&source, &payload.runs, &payload.factories);
+                self.supplied_runs
+                    .extend(public_ids.iter().flat_map(|ids| ids.values().cloned()));
                 if !payload.runs.is_empty() {
                     self.feed_runs
-                        .get_or_insert_with(Vec::new)
-                        .extend(payload.runs);
+                        .extend(
+                            payload
+                                .runs
+                                .into_iter()
+                                .map(|record| feeds::RunContribution {
+                                    source: source.clone(),
+                                    id: record["runId"].as_str().unwrap_or_default().into(),
+                                    record,
+                                }),
+                        );
                 }
-                for entry in payload.factories {
+                for (mut entry, public_ids) in payload.factories.into_iter().zip(public_ids) {
+                    let binding = entry.binding();
+                    for run in feeds::factory_references(&entry)
+                        .filter(|run| public_ids.contains_key(&run.id))
+                    {
+                        let mut record = schema::value(run);
+                        if let Some(record) = record.as_object_mut() {
+                            record.remove("id");
+                        }
+                        record["runId"] = serde_json::json!(run.id);
+                        if record["attachedTo"].is_null() {
+                            record["attachedTo"] = serde_json::json!(entry.name);
+                        }
+                        if record["repoId"].is_null() {
+                            record["repoId"] = serde_json::json!(binding.repo_id);
+                        }
+                        self.feed_runs.push(feeds::RunContribution {
+                            source: source.clone(),
+                            id: run.id.clone(),
+                            record,
+                        });
+                    }
+                    scope_run_references(&mut entry, &public_ids);
                     if let Some(error) = entry.error.as_deref() {
                         let name = if entry.name.is_empty() {
-                            label
+                            label.as_str()
                         } else {
                             entry.name.as_str()
                         };
                         self.entries.push(entries::error_entry(name, error));
                         continue;
                     }
-                    let binding = entry.binding();
                     let (report, alias) = factory_report(&binding, &entry);
                     if let Some(alias) = alias {
                         self.factory_aliases.insert(self.entries.len(), alias);
@@ -179,7 +275,7 @@ impl Targets {
             }
             Err(err) => {
                 self.entries
-                    .push(entries::error_entry(label, err.to_string()));
+                    .push(entries::error_entry(&label, err.to_string()));
             }
         }
     }
@@ -232,9 +328,10 @@ impl Targets {
     }
 
     pub(super) fn local(&mut self) {
+        let repositories = self.repositories.as_ref();
         std::thread::scope(|s| {
             for entry in &mut self.entries {
-                s.spawn(move || entries::load_local_settlement(entry));
+                s.spawn(move || repositories.local(entry));
             }
         });
     }
@@ -243,6 +340,9 @@ impl Targets {
         if start == self.entries.len() {
             return;
         }
+        let repositories = self.repositories.as_ref();
+        let feed = self.run_feeds.local();
+        let supplied_runs = &self.supplied_runs;
         let factory_map: BTreeMap<usize, &FactoryBinding> = self
             .factory_indices
             .iter()
@@ -257,19 +357,11 @@ impl Targets {
                 let send = send.clone();
                 let binding = factory_map.get(&idx).copied();
                 s.spawn(move || {
-                    feeds::run_details::profiles::discover(&mut entry);
-                    if let Some(root) = entries::history_root(&entry).map(str::to_owned) {
-                        let state =
-                            repo::settlement::repo_settlement_progressive(&root, &mut |state| {
-                                entries::apply_settlement(&mut entry, &state);
-                                let _ = send.send((idx, entry.clone()));
-                            });
-                        if let Some(state) = state {
-                            entries::apply_settlement(&mut entry, &state);
-                        }
-                    }
+                    repositories.complete(&mut entry, &mut |entry| {
+                        let _ = send.send((idx, entry.clone()));
+                    });
                     if let Some(cfg) = binding {
-                        complete_factory(&mut entry, cfg);
+                        complete_factory(&mut entry, cfg, feed, supplied_runs);
                     }
                     let _ = send.send((idx, entry));
                 });
@@ -283,22 +375,53 @@ impl Targets {
     }
 }
 
+fn scope_run_references(entry: &mut FactoryFeedEntry, public_ids: &BTreeMap<String, String>) {
+    let rename = |id: &mut String| {
+        if let Some(public) = public_ids.get(id) {
+            *id = public.clone();
+        }
+    };
+    for run in &mut entry.run_timeline {
+        rename(&mut run.id);
+    }
+    for lane in &mut entry.lanes {
+        if let Some(Some(id)) = &mut lane.run {
+            rename(id);
+        }
+    }
+    if let Some(operations) = &mut entry.operations {
+        for workflow in &mut operations.workflows {
+            for job in &mut workflow.jobs {
+                for run in job.runs.iter_mut().flatten() {
+                    rename(&mut run.id);
+                }
+            }
+        }
+    }
+}
+
 /// Resolve every repo target's root and branches in parallel, keyed by its configured path.
 fn repo_heads<'scope, 'env>(
     s: &'scope std::thread::Scope<'scope, 'env>,
     paths: &'env [String],
-) -> BTreeMap<String, Option<entries::RepoHead>> {
+    repositories: &'env dyn super::RepositoryReader,
+) -> BTreeMap<String, Result<entries::RepoHead, String>> {
     let handles: Vec<_> = paths
         .iter()
         .map(|p| {
-            let head =
-                s.spawn(move || repo::repo_root(&host::expand_tilde(p)).map(entries::repo_head));
+            let head = s.spawn(move || repositories.head(p).map_err(|e| e.to_string()));
             (p.clone(), head)
         })
         .collect();
     handles
         .into_iter()
-        .map(|(p, head)| (p, head.join().ok().flatten()))
+        .map(|(p, head)| {
+            (
+                p,
+                head.join()
+                    .unwrap_or_else(|_| Err("repository read panicked".into())),
+            )
+        })
         .collect()
 }
 

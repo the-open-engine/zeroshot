@@ -31,7 +31,8 @@ pub(super) struct SnapshotOptions {
     pub include_agents: bool,
     pub focus: Option<usize>,
     pub runs: Option<Vec<Value>>,
-    pub target: feeds::RunTarget,
+    pub repositories: std::sync::Arc<dyn super::RepositoryReader>,
+    pub run_feeds: feeds::RunFeedSet,
     pub factory_feeds: feeds::FactoryFeedSet,
     pub previous_workspaces: Vec<super::schema::WorkspaceState>,
 }
@@ -138,14 +139,29 @@ fn discover_history(
         }
         history.index_activity(&mut targets.entries, &targets.configs);
     }
+    let claimed = entries::claimed_run_ids(&targets.entries);
+    let scoped: Vec<_> = runs
+        .iter()
+        .filter(|run| {
+            options.unlisted
+                || claimed.contains(entries::text(run, "runId"))
+                || traces::matches_any_workflow(entries::text(run, "title"), &targets.entries)
+                || targets.configs.iter().any(|cfg| {
+                    !cfg.title_prefix.is_empty()
+                        && entries::text(run, "title").starts_with(&cfg.title_prefix)
+                })
+                || super::expedition_route::ExpeditionRoute::resolve(
+                    run,
+                    &targets.configs,
+                    &targets.entries,
+                )
+                .target(&targets.entries)
+                .is_some()
+        })
+        .cloned()
+        .collect();
     let run_history = profile("read_run_timelines", || {
-        traces::RunHistory::load(
-            &targets.entries,
-            &targets.configs,
-            runs,
-            options.unlisted,
-            &options.target,
-        )
+        traces::RunHistory::from_evidence(&scoped, &targets.entries, &targets.configs)
     });
     let mut timeline = run_history.apply(&mut targets.entries, &targets.configs);
     if options.unlisted {
@@ -172,70 +188,70 @@ fn merge_runs(mut local: Vec<Value>, feed: Vec<Value>) -> Vec<Value> {
 
 struct LoadedRuns {
     all: Vec<Value>,
-    traceable: Vec<Value>,
-    traceable_ids: std::collections::BTreeSet<String>,
     discovery: Option<Value>,
 }
 
-fn run_ids(runs: &[Value]) -> std::collections::BTreeSet<String> {
-    runs.iter()
-        .filter_map(|r| r["runId"].as_str())
-        .filter(|id| !id.is_empty())
-        .map(str::to_owned)
-        .collect()
-}
-
-/// Runs for a complete snapshot, and run discovery health when this read listed them itself.
-///
-/// Feed-only runs stay in `all` (for live expedition and lane display) while `traceable`
-/// holds only locally discovered runs so feed-only runs never spawn local `zeroshot watch`
-/// or overwrite feed-supplied `runTimeline` records.
-fn read_runs(options: &mut SnapshotOptions, targets: &mut Targets) -> LoadedRuns {
+/// Resolve each contribution through its own reader. Supplied snapshots never probe local history.
+fn read_runs(
+    options: &mut SnapshotOptions,
+    targets: &mut Targets,
+    listings: feeds::RunListings,
+) -> LoadedRuns {
     profile("list_runs", || {
-        let (local, discovery) = if let Some(runs) = options.runs.take() {
-            (runs, None)
-        } else {
-            let listing = feeds::discover_runs(host::default_host(), &options.target);
-            let health = feeds::run_discovery::health(listing.outcome, OffsetDateTime::now_utc());
-            (
-                listing.runs.unwrap_or_default(),
-                Some(super::schema::value(health)),
-            )
+        let supplied = std::mem::take(&mut targets.feed_runs);
+        let claimed = entries::claimed_run_ids(&targets.entries);
+        let include = |run: &Value| {
+            options.unlisted
+                || claimed.contains(entries::text(run, "runId"))
+                || traces::matches_any_workflow(entries::text(run, "title"), &targets.entries)
+                || targets.configs.iter().any(|cfg| {
+                    !cfg.title_prefix.is_empty()
+                        && entries::text(run, "title").starts_with(&cfg.title_prefix)
+                })
+                || super::expedition_route::ExpeditionRoute::resolve(
+                    run,
+                    &targets.configs,
+                    &targets.entries,
+                )
+                .target(&targets.entries)
+                .is_some()
         };
-        let traceable_ids = run_ids(&local);
-        let all = match targets.feed_runs.take() {
-            Some(feed_runs) => merge_runs(local.clone(), feed_runs),
-            None => local.clone(),
-        };
-        LoadedRuns {
-            all,
-            traceable: local,
-            traceable_ids,
-            discovery,
+        let read = options.run_feeds.read(supplied, listings, &include);
+        for (source, message) in read.diagnostics {
+            targets.entries.push(entries::error_entry(&source, message));
         }
+        let local = options.runs.take().unwrap_or_default();
+        let all = merge_runs(
+            local,
+            read.contributions.into_iter().map(|r| r.record).collect(),
+        );
+        let discovery = read.discovery;
+        LoadedRuns { all, discovery }
     })
 }
 
-fn merge_expedition_timeline(mut local: Vec<Value>, feed: Vec<Value>) -> Vec<Value> {
-    let mut seen: std::collections::BTreeSet<String> = local
+// Supplied projections include their reader's repository binding and current activity.
+// History contributes other runs without replacing those authoritative projections.
+fn merge_expedition_timeline(mut supplied: Vec<Value>, history: Vec<Value>) -> Vec<Value> {
+    let mut seen: std::collections::BTreeSet<String> = supplied
         .iter()
         .filter_map(|r| r["run"].as_str())
         .filter(|id| !id.is_empty())
         .map(str::to_owned)
         .collect();
-    for item in feed {
+    for item in history {
         let id = item["run"].as_str().unwrap_or_default();
         if id.is_empty() || seen.insert(id.to_owned()) {
-            local.push(item);
+            supplied.push(item);
         }
     }
-    local.sort_by_cached_key(|r| {
+    supplied.sort_by_cached_key(|r| {
         r["startedMs"]
             .as_i64()
             .or_else(|| crate::traces::timestamps::parse_ms(&r["started"]))
             .unwrap_or_default()
     });
-    local
+    supplied
 }
 
 pub(super) fn assemble(
@@ -243,8 +259,35 @@ pub(super) fn assemble(
     mut options: SnapshotOptions,
     local_ready: Option<&LocalReady<'_>>,
 ) -> (Value, SnapshotMetadata) {
+    if let Some(runs) = options.runs.as_deref() {
+        options.run_feeds.remember_local(runs);
+    }
+    let mut data = empty_snapshot(options.focus, &options.config_dir);
+    let mut listings = Vec::new();
     let mut targets = profile("targets.load", || {
-        Targets::load(paths, &options.factory_feeds)
+        Targets::load_with(
+            paths,
+            &options.factory_feeds,
+            options.repositories.clone(),
+            options.run_feeds.clone(),
+            |repositories| {
+                if options.runs.is_none()
+                    && !options.run_feeds.is_empty()
+                    && local_ready.is_some()
+                    && !repositories.entries.is_empty()
+                {
+                    repositories.local();
+                    let metadata = SnapshotMetadata::from_entries(
+                        &repositories.configs,
+                        &repositories.entries,
+                    );
+                    publish_progress(&mut data, &repositories.entries, &metadata, local_ready);
+                }
+                // Listings still precede factory reference scoping, but cannot hold
+                // the first repository map behind a quiet or unavailable run source.
+                listings = options.run_feeds.list(options.runs.is_none());
+            },
+        )
     });
     let previous = std::mem::take(&mut options.previous_workspaces);
     super::identity::merge_views(&mut options.previous_workspaces, previous);
@@ -257,11 +300,10 @@ pub(super) fn assemble(
             view.retain_history(previous);
         }
     }
-    let mut data = empty_snapshot(options.focus, &options.config_dir);
     targets.local();
     let mut metadata = SnapshotMetadata::from_entries(&targets.configs, &targets.entries);
     publish_progress(&mut data, &targets.entries, &metadata, local_ready);
-    let runs = read_runs(&mut options, &mut targets);
+    let runs = read_runs(&mut options, &mut targets, listings);
     if let Some(discovery) = runs.discovery {
         data["runDiscovery"] = discovery;
     }
@@ -270,19 +312,12 @@ pub(super) fn assemble(
     });
     data["expeditions"] = json!(profile("expeditions", || entries::expeditions(
         &runs.all,
-        &runs.traceable_ids,
         &metadata,
         &mut targets.entries,
         options.unlisted,
-        &options.target
     )));
     metadata.update_entries(&targets.entries);
-    let feed_timeline = entries::feed_expedition_timeline(
-        &runs.all,
-        &runs.traceable_ids,
-        &metadata,
-        &targets.entries,
-    );
+    let feed_timeline = entries::feed_expedition_timeline(&runs.all, &metadata, &targets.entries);
     publish_progress(&mut data, &targets.entries, &metadata, local_ready);
     let mut publish = |entries: &[Value], data: &mut Value| {
         metadata.update_entries(entries);
@@ -294,14 +329,13 @@ pub(super) fn assemble(
             publish(entries, &mut data);
         }
     });
-    let (run_history, timeline) =
-        discover_history(&mut targets, &history, &runs.traceable, &options);
+    let (run_history, timeline) = discover_history(&mut targets, &history, &runs.all, &options);
     data["expeditionTimeline"] =
-        Value::Array(merge_expedition_timeline(timeline, feed_timeline.clone()));
+        Value::Array(merge_expedition_timeline(feed_timeline.clone(), timeline));
     publish(&targets.entries, &mut data);
     targets.complete(completed, &mut |entries| publish(entries, &mut data));
     let (exp_tl, ext_tl, relations) = enrich_parallel(&mut targets, history, &run_history);
-    data["expeditionTimeline"] = Value::Array(merge_expedition_timeline(exp_tl, feed_timeline));
+    data["expeditionTimeline"] = Value::Array(merge_expedition_timeline(feed_timeline, exp_tl));
     data["externalAgentTimeline"] = Value::Array(ext_tl);
     data["relations"] = Value::Array(relations);
     entries::apply_lane_states(&mut targets.entries, &runs.all);
@@ -323,8 +357,9 @@ pub fn snapshot_once(config: &super::WorldConfig, all_runs: Option<Vec<Value>>) 
             include_agents: config.include_agents,
             focus: config.focus,
             runs: all_runs,
-            target: feeds::RunTarget::default(),
             factory_feeds: config.factory_feeds.clone(),
+            repositories: config.repositories.clone(),
+            run_feeds: config.run_feeds.clone(),
             previous_workspaces: vec![],
         },
         None,
@@ -358,8 +393,9 @@ pub fn snapshot_public_once(config: &super::WorldConfig) -> Value {
             include_agents: false,
             focus: config.focus,
             runs: Some(Vec::new()),
-            target: feeds::RunTarget::default(),
             factory_feeds: feeds::FactoryFeedSet::none(),
+            repositories: config.repositories.clone(),
+            run_feeds: feeds::RunFeedSet::default(),
             previous_workspaces: vec![],
         },
         None,

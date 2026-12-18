@@ -1,4 +1,4 @@
-use super::records::{array, cut, first, string, truth};
+use super::records::{array, copy_run_evidence, cut, first, string, title_owner, truth};
 use crate::world::schema::{self, Run};
 use crate::{feeds::FactoryBinding, traces::timestamps::parse_ms};
 use regex::Regex;
@@ -20,6 +20,9 @@ pub(super) fn run_title(run: &Value) -> String {
 }
 
 pub(super) fn state(trace: &Value) -> Value {
+    if let Some(state) = trace.get("state").filter(|v| v.is_string()) {
+        return state.clone();
+    }
     if trace["ended"].is_null() {
         json!("running")
     } else {
@@ -118,7 +121,7 @@ impl Factory<'_> {
             .rev()
             .find(|l| l["run"] == run["runId"]);
         let (title, cat, folders) = self.meta(run, tr, live);
-        schema::value(Run {
+        let mut item = schema::value(Run {
             id: string(&run["runId"]).into(),
             lane: self.lane(run).map(str::to_owned),
             title: Some(run_title(run)),
@@ -131,14 +134,28 @@ impl Factory<'_> {
             folders: schema::field(&folders),
             steps: schema::field(&tr["steps"]),
             ..Default::default()
-        })
+        });
+        copy_run_evidence(&mut item, run);
+        item
     }
+}
+
+pub(crate) fn prefix_owner(
+    run: &Value,
+    entries: &[Value],
+    configs: &[FactoryBinding],
+) -> Option<usize> {
+    title_owner(run, entries, |entry| {
+        FactoryBinding::for_entry(configs, entry).is_some_and(|cfg| {
+            !cfg.title_prefix.is_empty() && string(&run["title"]).starts_with(&cfg.title_prefix)
+        })
+    })
 }
 
 pub(super) fn runs(
     entry: &Value,
     cfg: &FactoryBinding,
-    all: &[Value],
+    all: &[&Value],
     traces: &Map<String, Value>,
     _now: i64,
 ) -> Vec<Value> {
@@ -156,7 +173,6 @@ pub(super) fn runs(
     };
     let mut out: Vec<_> = all
         .iter()
-        .filter(|r| string(&r["title"]).starts_with(&cfg.title_prefix))
         .filter_map(|r| Some(ctx.item(r, traces.get(string(&r["runId"]))?)))
         .collect();
     out.sort_by_cached_key(|r| parse_ms(&r["started"]).unwrap_or_default());

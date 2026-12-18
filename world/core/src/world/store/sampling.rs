@@ -39,8 +39,9 @@ impl WorldStore {
                 include_agents: self.include_agents,
                 focus: self.focus,
                 runs: None,
-                target: crate::feeds::RunTarget::default(),
                 factory_feeds: self.factory_feeds.clone(),
+                repositories: self.repositories.clone(),
+                run_feeds: self.run_feeds.clone(),
                 previous_workspaces: admitted_workspaces.clone(),
             };
             let local = |data, _: &crate::world::metadata::SnapshotMetadata| self.replace(data);

@@ -345,14 +345,20 @@ async fn serve_world(options: WorldCommandOptions) -> Result<(), ProcessError> {
             );
             feeds.push(Arc::new(hosted_feed));
         }
-        zeroshot_world_cli::replay_with_feeds(
-            options.path,
-            options.all,
-            options.include_agents,
-            options.no_open,
-            options.port,
+        zeroshot_world_cli::replay_with_readers(zeroshot_world_cli::ReplayConfig {
+            path: options.path,
+            all: options.all,
+            include_agents: options.include_agents,
+            no_open: options.no_open,
+            port: options.port,
             feeds,
-        )
+            run_feeds: zeroshot_world_cli::zeroshot_world_core::feeds::RunFeedSet::new(vec![
+                Arc::new(world_target::NativeRunFeed::new(
+                    LocalCliBackend::production()?,
+                    tokio::runtime::Handle::current(),
+                )),
+            ]),
+        })
         .await
         .map_err(|error| NativeV2CliError::Local(error.to_string()))?;
         Ok(())

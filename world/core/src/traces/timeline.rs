@@ -1,12 +1,11 @@
 use super::{
     cache::directory as cache_dir,
-    records::{first, string},
+    records::{copy_run_evidence, first, string},
 };
 use super::{
     factory, operations,
     run_traces::{Retention, trace_runs_shared},
 };
-use crate::world::schema::{self, Expedition};
 use crate::{
     feeds::FactoryBinding,
     host::{Host, default_host},
@@ -51,21 +50,23 @@ impl Expeditions<'_> {
     fn target(&self, title: &str, cwd: &str, root: Option<&str>) -> Option<&str> {
         let title = title.to_lowercase();
         let cwd = cwd.to_lowercase();
-        self.configs
+        let mut matching = self
+            .configs
             .iter()
-            .find(|c| matches_config(c, &title, &cwd, root, self.ctx))
-            .map(|c| c.name.as_str())
-            .or_else(|| {
-                root.and_then(|r| {
-                    let canonical = crate::repo::checkouts::canonical_root(r);
-                    self.entries
-                        .iter()
-                        .rev()
-                        .find(|e| e["repoRoot"] == r || e["repoRoot"] == canonical)?
-                        .get("factory")?
-                        .as_str()
-                })
-            })
+            .filter(|c| matches_config(c, &title, &cwd, root, self.ctx));
+        if let Some(first) = matching.next()
+            && matching.next().is_none()
+        {
+            return Some(&first.name);
+        }
+        let root = root?;
+        let canonical = crate::repo::checkouts::canonical_root(root);
+        let mut matching = self
+            .entries
+            .iter()
+            .filter(|entry| entry["repoRoot"] == root || entry["repoRoot"] == canonical);
+        let first = matching.next()?;
+        matching.next().is_none().then(|| string(&first["factory"]))
     }
     fn source_root(&self, run: &Value) -> Option<String> {
         crate::repo::checkouts::source_root(run, self.entries)
@@ -95,50 +96,42 @@ impl Expeditions<'_> {
         format!("{target}:{}", root.unwrap_or_default())
     }
     fn item(&self, run: &Value, tr: &Value) -> Option<Value> {
-        let cwd = first(&[&run["workspace"]["localDirectory"], &run["cwd"]]);
-        let safe_cwd = cwd
+        let bound = [
+            &run["repoId"],
+            &run["attachedTo"],
+            &run["source"]["repository"],
+        ]
+        .iter()
+        .any(|value| !string(value).is_empty());
+        let supplied = run["origin"]["source"]
             .as_str()
-            .filter(|p| !crate::host::is_protected_user_path(&crate::host::expand_tilde(p)));
-        let root = safe_cwd
-            .and_then(|p| (self.ctx.repo_root)(Path::new(p)))
-            .or_else(|| self.source_root(run));
-        let target = self.target(string(&run["title"]), string(cwd), root.as_deref());
-        if !tr["ended"].is_null()
-            && target.is_none()
-            && !root.as_ref().is_some_and(|r| Path::new(r).exists())
-        {
+            .is_some_and(|source| source != "local");
+        let mut routed = run.clone();
+        // Legacy local recordings may have only a title. Supplied bindings must
+        // pass the same ownership validation as live reads.
+        if !bound && !supplied {
+            let (cwd, root) = self.location(run);
+            if let Some(target) = self.target(string(&run["title"]), cwd, root.as_deref()) {
+                routed["attachedTo"] = Value::from(target);
+            }
+        }
+        let route = crate::world::ExpeditionRoute::resolve(&routed, self.configs, self.entries);
+        let unavailable = !tr["ended"].is_null()
+            && run["origin"]["source"] != "local"
+            && !route
+                .root
+                .as_ref()
+                .is_some_and(|root| Path::new(root).exists());
+        if route.target(self.entries).is_none() && (bound || supplied || unavailable) {
             return None;
         }
-        Some(crate::repo::checkouts::with_identity(
-            schema::value(Expedition {
-                run: string(&run["runId"]).into(),
-                title: factory::run_title(run),
-                started: schema::field(&tr["started"]),
-                ended: schema::field(&tr["ended"]),
-                state: schema::field(&factory::state(tr)),
-                outcome: schema::field(&tr["outcome"]),
-                cwd: schema::field(cwd),
-                repo_root: root.clone(),
-                repo_id: root
-                    .as_deref()
-                    .and_then(|root| crate::repo::git_tools::git_info(Path::new(root)))
-                    .map(|info| {
-                        let entry = self
-                            .entries
-                            .iter()
-                            .find(|e| e["factory"].as_str() == target);
-                        crate::repo::checkouts::bound_repository_id(&info, entry)
-                    }),
-                repo_name: root
-                    .as_deref()
-                    .and_then(|p| Path::new(p).file_name()?.to_str())
-                    .map(str::to_owned),
-                attached_to: target.map(str::to_owned),
-                steps: schema::field(&tr["steps"]),
-                ..Default::default()
-            }),
-            safe_cwd,
-        ))
+        let mut item = route.snapshot(&routed);
+        for field in ["started", "ended", "outcome", "steps"] {
+            item[field] = tr[field].clone();
+        }
+        item["state"] = factory::state(tr);
+        copy_run_evidence(&mut item, run);
+        Some(item)
     }
 }
 
@@ -248,7 +241,7 @@ fn merge_run_timeline(mut existing: Vec<Value>, local_rows: Vec<Value>) -> Vec<V
         if !id.is_empty()
             && let Some(slot) = existing.iter_mut().find(|cur| string(&cur["id"]) == id)
         {
-            *slot = row;
+            super::records::extend(slot, row);
         } else {
             existing.push(row);
         }
@@ -264,17 +257,34 @@ fn attach_factory_timelines(
     now: i64,
     claimed: &mut BTreeSet<String>,
 ) {
-    for entry in entries {
-        let Some(cfg) = configs.iter().find(|c| entry["factory"] == c.name) else {
+    let owners: Vec<_> = active_runs
+        .iter()
+        .map(|run| factory::prefix_owner(run, entries, configs))
+        .collect();
+    for (index, entry) in entries.iter_mut().enumerate() {
+        let cfg = FactoryBinding::for_entry(configs, entry);
+        if cfg.is_none() && !entry["runTimeline"].is_array() {
             continue;
-        };
-        let existing = entry["runTimeline"].as_array().cloned().unwrap_or_default();
-        let merged = if cfg.title_prefix.is_empty() {
-            existing
-        } else {
-            let local_rows = factory::runs(entry, cfg, active_runs, traces, now);
-            merge_run_timeline(existing, local_rows)
-        };
+        }
+        let mut existing = entry["runTimeline"].as_array().cloned().unwrap_or_default();
+        for row in &mut existing {
+            if let Some(trace) = traces.get(string(&row["id"])) {
+                for field in ["started", "ended", "outcome", "steps"] {
+                    row[field] = trace[field].clone();
+                }
+                row["state"] = factory::state(trace);
+                copy_run_evidence(row, trace);
+            }
+        }
+        let owned: Vec<_> = active_runs
+            .iter()
+            .zip(&owners)
+            .filter_map(|(run, owner)| (*owner == Some(index)).then_some(run))
+            .collect();
+        let local_rows = cfg
+            .map(|cfg| factory::runs(entry, cfg, &owned, traces, now))
+            .unwrap_or_default();
+        let merged = merge_run_timeline(existing, local_rows);
         claimed.extend(
             merged
                 .iter()
@@ -287,24 +297,49 @@ fn attach_factory_timelines(
 }
 
 impl RunHistory {
-    pub(crate) fn load(
+    pub(crate) fn from_evidence(
+        runs: &[Value],
         entries: &[Value],
         configs: &[FactoryBinding],
-        runs: &[Value],
-        unlisted: bool,
-        target: &crate::feeds::RunTarget,
     ) -> Self {
-        prepare(
+        let traces = runs
+            .iter()
+            .filter_map(|run| {
+                let id = run["runId"].as_str()?;
+                let mut trace = run.clone();
+                trace["phase"] = run["status"]["phase"].clone();
+                Some((id.to_owned(), trace))
+            })
+            .collect();
+        let ctx = RunContext {
+            host: default_host(),
+            cache_dir: &cache_dir(),
+            repo_root: &repo_root,
+        };
+        let exp = Expeditions {
             entries,
             configs,
+            ctx: &ctx,
+        };
+        let prefixes: Vec<_> = configs
+            .iter()
+            .map(|c| c.title_prefix.as_str())
+            .filter(|p| !p.is_empty())
+            .collect();
+        let workflows = workflow_names(entries);
+        let keep = Retention {
+            prefixes: &prefixes,
+            place: &|run| exp.place(run, &workflows),
+        };
+        let runs = super::run_traces::selected(runs, &keep, &traces, default_host().time())
+            .into_iter()
+            .cloned()
+            .collect();
+        Self {
             runs,
-            &RunContext {
-                host: &target.on(default_host()),
-                cache_dir: &target.cache_dir(cache_dir()),
-                repo_root: &repo_root,
-            },
-            unlisted,
-        )
+            traces,
+            now: (default_host().time() * 1000.0) as i64,
+        }
     }
 
     pub(crate) fn apply(&self, entries: &mut [Value], configs: &[FactoryBinding]) -> Vec<Value> {
@@ -435,7 +470,7 @@ mod tests {
     fn merge_run_timeline_preserves_hosted_runs_and_updates_matching_local_ids() {
         let existing = vec![
             json!({"id": "hosted-1", "title": "Platform nightly", "state": "running"}),
-            json!({"id": "local-1", "title": "Stale local", "state": "running"}),
+            json!({"id": "local-1", "title": "Stale local", "state": "running", "providerTag":"retained"}),
         ];
         let local_rows = vec![
             json!({"id": "local-1", "title": "Traced local", "state": "succeeded"}),
@@ -445,6 +480,7 @@ mod tests {
         assert_eq!(merged.len(), 3);
         assert_eq!(merged[0]["id"], "hosted-1");
         assert_eq!(merged[1]["title"], "Traced local");
+        assert_eq!(merged[1]["providerTag"], "retained");
         assert_eq!(merged[2]["id"], "local-2");
     }
 

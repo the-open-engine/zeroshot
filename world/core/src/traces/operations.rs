@@ -1,7 +1,7 @@
 use super::factory::state;
-use super::records::{array, cut, extend, first, string};
+use super::records::{array, copy_run_evidence, cut, extend, first, string, title_owner};
 use serde_json::{Map, Value, json};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
 fn enrich(group: &mut Value, traces: &Map<String, Value>, claimed: &mut BTreeSet<String>) {
     let Some(jobs) = group["jobs"].as_array_mut() else {
@@ -21,7 +21,9 @@ fn enrich(group: &mut Value, traces: &Map<String, Value>, claimed: &mut BTreeSet
                         "outcome": tr["outcome"],
                         "steps": tr["steps"],
                     }),
-                )
+                );
+                r["state"] = state(tr);
+                copy_run_evidence(r, tr);
             }
         }
         job["runs"] = json!(runs)
@@ -37,8 +39,20 @@ pub(super) fn matches_workflow(title: &str, name: &str) -> bool {
         || title.contains(&format!(" {w} job "))
 }
 
+pub(crate) fn matches_any_workflow(title: &str, entries: &[Value]) -> bool {
+    let low = title.to_lowercase();
+    entries
+        .iter()
+        .flat_map(|entry| array(&entry["operations"]["workflows"]))
+        .filter_map(|group| group["name"].as_str())
+        .filter(|name| !name.is_empty())
+        .any(|name| matches_workflow(&low, name))
+}
+
 fn historical(id: &str, title: &str, tr: &Value) -> Value {
     let st = state(tr);
+    let mut run = json!({"id":id, "title":title, "state":st, "steps":tr["steps"], "started":tr["started"], "ended":tr["ended"], "outcome":tr["outcome"]});
+    copy_run_evidence(&mut run, tr);
     json!({
         "id": format!("run-{}", cut(id, 8)),
         "state": st,
@@ -46,11 +60,11 @@ fn historical(id: &str, title: &str, tr: &Value) -> Value {
         "scheduled": tr["started"],
         "started": tr["started"],
         "finished": tr["ended"],
-        "runs": [{"id":id, "title":title, "state":st, "steps":tr["steps"], "started":tr["started"], "ended":tr["ended"], "outcome":tr["outcome"]}],
+        "runs": [run],
     })
 }
 
-type Groups = HashMap<String, (usize, usize)>;
+type Groups = Vec<(String, usize, usize)>;
 fn owners(
     entries: &mut [Value],
     traces: &Map<String, Value>,
@@ -65,7 +79,7 @@ fn owners(
             continue;
         };
         for (j, g) in groups.iter_mut().enumerate() {
-            owners.insert(string(&g["name"]).into(), (i, j));
+            owners.push((string(&g["name"]).into(), i, j));
             enrich(g, traces, claimed)
         }
     }
@@ -77,10 +91,13 @@ pub(super) fn backfill(
     runs: &[Value],
     traces: &Map<String, Value>,
 ) -> BTreeSet<String> {
-    let mut claimed = BTreeSet::new();
-    let groups = owners(entries, traces, &mut claimed);
-    let mut names: Vec<_> = groups.keys().collect();
-    names.sort_by_key(|n| std::cmp::Reverse(n.chars().count()));
+    let mut claimed = entries
+        .iter()
+        .flat_map(|entry| array(&entry["runTimeline"]))
+        .filter_map(|run| run["id"].as_str().map(str::to_owned))
+        .collect();
+    let mut groups = owners(entries, traces, &mut claimed);
+    groups.sort_by_key(|(name, _, _)| std::cmp::Reverse(name.chars().count()));
     for r in runs {
         let id = string(&r["runId"]);
         let Some(tr) = traces.get(id).filter(|_| !claimed.contains(id)) else {
@@ -88,11 +105,20 @@ pub(super) fn backfill(
         };
         let title = string(&r["title"]);
         let low = title.to_lowercase();
-        let Some(name) = names.iter().copied().find(|n| matches_workflow(&low, n)) else {
+        let Some(owner) = title_owner(r, entries, |entry| {
+            array(&entry["operations"]["workflows"])
+                .iter()
+                .any(|group| matches_workflow(&low, string(&group["name"])))
+        }) else {
             continue;
         };
-        let (i, j) = groups[name];
-        let jobs = &mut entries[i]["operations"]["workflows"][j]["jobs"];
+        let Some((name, i, j)) = groups
+            .iter()
+            .find(|(name, i, _)| *i == owner && matches_workflow(&low, name))
+        else {
+            continue;
+        };
+        let jobs = &mut entries[*i]["operations"]["workflows"][*j]["jobs"];
         if !jobs.is_array() {
             *jobs = json!([])
         }
@@ -105,7 +131,7 @@ pub(super) fn backfill(
         }
         claimed.insert(id.into());
     }
-    for (i, j) in groups.values() {
+    for (_, i, j) in &groups {
         if let Some(jobs) = entries[*i]["operations"]["workflows"][*j]["jobs"].as_array_mut() {
             jobs.sort_by(|a, b| job_time(b).cmp(job_time(a)))
         }

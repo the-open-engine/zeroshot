@@ -35,7 +35,7 @@ impl SnapshotMetadata {
 
     /// Called only during background/one-shot assembly, including lanes without active runs.
     pub fn discover(&mut self, entries: &[Value], runs: &[Value], unlisted: bool) {
-        let claimed = entries::claimed_run_ids(entries);
+        let claimed = entries::assigned_run_ids(entries);
         let mut roots: BTreeSet<_> = self
             .configs
             .iter()
@@ -44,7 +44,7 @@ impl SnapshotMetadata {
             .collect();
         roots.extend(
             runs.iter()
-                .filter(|run| eligible_expedition(run, &self.configs, &claimed))
+                .filter(|run| eligible_expedition(run, &self.configs, &claimed, entries))
                 .map(|run| ExpeditionRoute::resolve(run, &self.configs, entries))
                 .filter(|route| unlisted || route.target(entries).is_some())
                 .filter_map(|route| route.root),

@@ -80,34 +80,54 @@ pub(crate) fn run_status(id: &str, timeout: u64, host: &dyn Host) -> Option<Valu
     query(host, &["zeroshot", "status", id], timeout).filter(Value::is_object)
 }
 
-fn records(host: &dyn Host, args: &[String], millis: u64, group: bool) -> Vec<Value> {
-    host.stream_lines(args, millis, group)
-        .iter()
-        .filter_map(|s| serde_json::from_str(s).ok())
-        .filter(Value::is_object)
-        .collect()
+pub(crate) struct LogReadError {
+    pub reset: bool,
+    pub message: String,
 }
 
-pub(crate) fn logs_with_host(id: &str, cursor: &str, host: &dyn Host) -> Vec<Value> {
-    let after = cursor
-        .rsplit_once(':')
-        .and_then(|(stem, n)| {
-            Some(format!(
-                "{stem}:{}",
-                n.parse::<u64>().ok()?.saturating_sub(60)
-            ))
-        })
-        .unwrap_or_else(|| cursor.to_owned());
-    records(
-        host,
-        &run_strings(&["zeroshot", "logs", id, "--after", &after]),
-        4000,
-        true,
-    )
+pub(crate) fn logs_after(
+    id: &str,
+    after: Option<&str>,
+    host: &dyn Host,
+) -> Result<Vec<Value>, LogReadError> {
+    let mut args = run_strings(&["zeroshot", "logs", id]);
+    if let Some(after) = after {
+        args.extend(run_strings(&["--after", after]));
+    }
+    let done = host.stream_result(&args, 750, true);
+    let rows: Vec<Value> = done
+        .out
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .filter(Value::is_object)
+        .collect();
+    let reset = done.err.contains("HISTORY_RESET")
+        || done.err.contains("history.reset")
+        || done.err.contains("run history was rewound;")
+        || rows.iter().any(|row| {
+            ["reason", "code", "kind"].iter().any(|field| {
+                matches!(
+                    row[*field].as_str(),
+                    Some("HISTORY_RESET" | "history.reset" | "history_reset")
+                )
+            })
+        });
+    if reset || !done.ok() {
+        let diagnostic = compact(&done.err);
+        return Err(LogReadError {
+            reset,
+            message: if reset {
+                format!("HISTORY_RESET: {diagnostic}")
+            } else {
+                format!("log read failed ({}): {diagnostic}", done.code)
+            },
+        });
+    }
+    Ok(rows)
 }
 
 pub fn stream_logs(run_id: &str, cursor: &str) -> Vec<Value> {
-    logs_with_host(run_id, cursor, default_host())
+    logs_after(run_id, Some(cursor), default_host()).unwrap_or_default()
 }
 
 pub(crate) fn execution_name<'a>(execs: &'a [Value], record: &Value) -> Option<&'a str> {
@@ -115,14 +135,15 @@ pub(crate) fn execution_name<'a>(execs: &'a [Value], record: &Value) -> Option<&
     execs.iter().find(|e| e.get("execution") == Some(id))?["node"].as_str()
 }
 
-fn active_payload(run_id: &str, host: &dyn Host, with_details: bool) -> Option<Value> {
+fn active_payload(run_id: &str, host: &dyn Host) -> Option<Value> {
     let mut report = run_status(run_id, 60, host)?;
     report["runId"] = json!(run_id);
-    let details = with_details.then(|| super::run_details::read(&report, None, host, 32));
+    let payload = activity_from_report(&report, &super::run_feed::HostRunFeed(host));
+    Some(payload)
+}
+
+pub(crate) fn activity_from_report(report: &Value, feed: &(impl super::RunFeed + ?Sized)) -> Value {
     let execs = items(&report["status"]["activeExecutions"]);
-    if execs.is_empty() && !with_details {
-        return None;
-    }
     let mut active = Map::new();
     let mut names = Vec::new();
     for e in execs {
@@ -133,9 +154,16 @@ fn active_payload(run_id: &str, host: &dyn Host, with_details: bool) -> Option<V
         active.insert(name.into(), json!(iso_ms(e["startedAt"].as_i64())));
     }
     let started = iso_ms(execs.iter().filter_map(|e| e["startedAt"].as_i64()).min());
+    let mut log_diagnostic = None;
     let recent: Vec<_> = report["atCursor"]
         .as_str()
-        .map(|cursor| logs_with_host(run_id, cursor, host))
+        .map(|cursor| {
+            feed.logs(report["runId"].as_str().unwrap_or_default(), cursor)
+                .unwrap_or_else(|error| {
+                    log_diagnostic = Some(error.to_string());
+                    vec![]
+                })
+        })
         .unwrap_or_default()
         .iter()
         .filter_map(|r| {
@@ -148,16 +176,12 @@ fn active_payload(run_id: &str, host: &dyn Host, with_details: bool) -> Option<V
         .collect();
     let executions = crate::world::health::execution_activity(execs, &Value::Null, &recent);
     let mut payload = json!({"active":active,"step":names.join(" + "),"stepStarted":started,"recent":recent,"executions":executions});
-    if let Some(details) = details {
-        payload["runDetails"] = details;
+    if let Some(diagnostic) = log_diagnostic {
+        payload["logDiagnostic"] = json!(diagnostic);
     }
-    Some(payload)
+    payload
 }
 
 pub fn activity(run_id: &str, host: Option<&dyn Host>) -> Value {
-    active_payload(run_id, host.unwrap_or(default_host()), false).unwrap_or_else(|| json!({}))
-}
-
-pub(crate) fn run_activity(run_id: &str, host: &dyn Host) -> Value {
-    active_payload(run_id, host, true).unwrap_or_else(|| json!({}))
+    active_payload(run_id, host.unwrap_or(default_host())).unwrap_or_else(|| json!({}))
 }

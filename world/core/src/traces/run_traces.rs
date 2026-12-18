@@ -150,7 +150,7 @@ pub struct Retention<'a> {
     pub place: &'a dyn Fn(&Value) -> String,
 }
 
-fn selected<'a>(
+pub(super) fn selected<'a>(
     runs: &'a [Value],
     keep: &Retention<'_>,
     traces: &Map<String, Value>,

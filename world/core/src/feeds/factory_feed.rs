@@ -41,7 +41,8 @@ pub trait FactoryFeed: Send + Sync {
         "factory-feed".into()
     }
 
-    /// Stable identifier used in startup preview cache keys.
+    /// Stable source identifier for run identity and startup preview cache keys.
+    /// Override when the display label can change or is shared by several feeds.
     fn cache_key(&self) -> String {
         format!("custom:{}", self.label())
     }
@@ -179,12 +180,43 @@ pub struct LaneBinding {
 #[serde(rename_all = "camelCase")]
 pub struct FactoryBinding {
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo_id: Option<String>,
     #[serde(default)]
     pub title_prefix: String,
     #[serde(default)]
     pub base_branch: String,
     #[serde(default)]
     pub lanes: Vec<LaneBinding>,
+}
+
+impl FactoryBinding {
+    pub(crate) fn repository_root(&self, entry: &FactoryFeedEntry) -> Option<String> {
+        self.lanes
+            .first()
+            .filter(|_| self.lanes.iter().any(|lane| !lane.workspace))
+            .and_then(|lane| crate::repo::repo_root(&lane.checkout))
+            .or_else(|| {
+                entry
+                    .repo_root
+                    .as_deref()
+                    .map(expand_tilde)
+                    .and_then(|path| crate::repo::repo_root(&path))
+            })
+    }
+
+    /// Preserve the entry/configuration association when display names collide.
+    pub(crate) fn for_entry<'a>(configs: &'a [Self], entry: &Value) -> Option<&'a Self> {
+        let mut matching = configs.iter().filter(|cfg| {
+            entry["factory"] == cfg.name && cfg.repo_id.as_deref() == entry["repoId"].as_str()
+        });
+        if let Some(first) = matching.next() {
+            return matching.next().is_none().then_some(first);
+        }
+        let mut named = configs.iter().filter(|cfg| entry["factory"] == cfg.name);
+        let first = named.next()?;
+        (first.repo_id.is_none() && named.next().is_none()).then_some(first)
+    }
 }
 
 impl FactoryFeedEntry {
@@ -205,8 +237,9 @@ impl FactoryFeedEntry {
                 })
             })
             .collect();
-        FactoryBinding {
+        let mut binding = FactoryBinding {
             name: self.name.clone(),
+            repo_id: self.repo_id.clone(),
             title_prefix: self.title_prefix.clone().unwrap_or_default(),
             base_branch: self
                 .base_branch
@@ -214,7 +247,19 @@ impl FactoryFeedEntry {
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| "main".into()),
             lanes,
-        }
+        };
+        binding.repo_id = binding.repo_id.clone().or_else(|| {
+            binding
+                .repository_root(self)
+                .as_deref()
+                .and_then(crate::repo::git_tools::repository_id)
+                .or_else(|| {
+                    self.web_url
+                        .as_deref()
+                        .and_then(crate::repo::git_tools::remote_id)
+                })
+        });
+        binding
     }
 }
 

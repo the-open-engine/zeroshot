@@ -53,6 +53,9 @@ struct Cli {
     /// Write a versioned JSON readiness record on stdout and serve without opening a browser
     #[arg(long, conflicts_with_all = ["json", "open"])]
     ready_json: bool,
+    /// Include local coding-agent transcripts
+    #[arg(long)]
+    include_agents: bool,
     /// Open the map in a browser (automatic in a local interactive terminal)
     #[arg(long, overrides_with = "no_open")]
     open: bool,
@@ -183,9 +186,12 @@ async fn run(cli: Cli) -> Result<ExitCode> {
     let config = WorldConfig::new(default_config_dir())
         .paths(paths)
         .unlisted(unlisted)
-        .include_agents(true)
+        .include_agents(cli.include_agents)
         .focus(focus)
-        .factory_feeds(factory_feeds);
+        .factory_feeds(factory_feeds)
+        .run_feeds(zeroshot_world_core::feeds::RunFeedSet::new(vec![Arc::new(
+            zeroshot_world_core::feeds::CliRunFeed::default(),
+        )]));
     if cli.json {
         return Ok(print_snapshot(&config, cli.public, cli.include_village));
     }
