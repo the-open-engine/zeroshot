@@ -374,6 +374,20 @@ pub(super) fn lane_owns_run(lane: &Value, run: &Value) -> bool {
 }
 
 pub(super) fn claimed_run_ids(entries: &[Value]) -> std::collections::BTreeSet<String> {
+    let mut claimed = assigned_run_ids(entries);
+    claimed.extend(
+        entries
+            .iter()
+            .flat_map(|entry| rows(&entry["runTimeline"]))
+            .map(|run| text(run, "id"))
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned),
+    );
+    claimed
+}
+
+/// Lane and operation assignments have their own live presentation; timeline references do not.
+pub(super) fn assigned_run_ids(entries: &[Value]) -> std::collections::BTreeSet<String> {
     let mut claimed = feeds::claimed_operation_ids(entries);
     for lane in entries.iter().flat_map(|entry| rows(&entry["lanes"])) {
         let id = text(lane, "run");

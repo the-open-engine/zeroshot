@@ -1,5 +1,5 @@
 //! One attachment rule for complete snapshots and lightweight live run discovery.
-use super::entries::{claimed_run_ids, discoverable_root, ensure_repo_entry, text};
+use super::entries::{assigned_run_ids, discoverable_root, ensure_repo_entry, text};
 use super::schema::{self, Expedition, Steering};
 use crate::{feeds::FactoryBinding, host, repo};
 use serde_json::{Value, json};
@@ -228,7 +228,7 @@ pub(super) fn expeditions(
     entries: &mut Vec<Value>,
     unlisted: bool,
 ) -> Vec<Value> {
-    let claimed = claimed_run_ids(entries);
+    let claimed = assigned_run_ids(entries);
     let active: Vec<&Value> = runs
         .iter()
         .filter(|run| eligible_expedition(run, &metadata.configs, &claimed, entries))

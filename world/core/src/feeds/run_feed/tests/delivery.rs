@@ -312,8 +312,12 @@ fn matched_factory_provenance(timeline: bool, reverse: bool) {
             entries.reverse();
         }
     }
-    let reader = Reader::new(vec![json!({"runId":"same","attachedTo":"demo"})]);
-    reader.phase.store(1, Ordering::SeqCst);
+    let mut reader = Fixture::new();
+    // Native listings need not carry attachment, checkout or workflow metadata.
+    Arc::get_mut(&mut reader).unwrap().data["listing"] = json!([
+        {"runId":"same","title":"Local recorded run","status":{"phase":"finished"}}
+    ]);
+    reader.stage.store(1, Ordering::SeqCst);
     let config = WorldConfig::new(dir.path().join("config"))
         .factory_feeds(FactoryFeedSet::none().with_feed(feed.clone()))
         .run_feeds(RunFeedSet::new(vec![reader]));
@@ -342,6 +346,14 @@ fn matched_factory_provenance(timeline: bool, reverse: bool) {
             if hosted {
                 assert_eq!(row["runDetails"]["complete"], false);
                 assert_eq!(row["runDetails"]["executions"][0]["id"], "hosted-attempt");
+            } else {
+                assert_eq!(row["runDetails"]["result"]["status"], "failed");
+                assert!(
+                    !row["runDetails"]["executions"]
+                        .as_array()
+                        .unwrap()
+                        .is_empty()
+                );
             }
         }
     }

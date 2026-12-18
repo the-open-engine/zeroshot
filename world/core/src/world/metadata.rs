@@ -35,7 +35,7 @@ impl SnapshotMetadata {
 
     /// Called only during background/one-shot assembly, including lanes without active runs.
     pub fn discover(&mut self, entries: &[Value], runs: &[Value], unlisted: bool) {
-        let claimed = entries::claimed_run_ids(entries);
+        let claimed = entries::assigned_run_ids(entries);
         let mut roots: BTreeSet<_> = self
             .configs
             .iter()
