@@ -31,6 +31,7 @@ execFileSync(
     'feeds::run_details::tests',
     'render::remote::forge::tests',
     'world::targets::tests',
+    'world::snapshot::tests::publishes_repository_while_run_listing_is_blocked',
     'world::identity::tests',
     'world::identity::conflicts_tests',
     'relations_tests::repository_identity',

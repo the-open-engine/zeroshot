@@ -546,6 +546,18 @@ struct SnapshotRunFeed {
     runs: Vec<Value>,
 }
 
+fn supplied_details(report: &Value) -> Value {
+    let mut details = report["runDetails"].clone();
+    if details.is_object() {
+        for (field, alias) in [("part", "currentPartId"), ("revision", "historyRevision")] {
+            if details[field].is_null() && !report[alias].is_null() {
+                details[field] = report[alias].clone();
+            }
+        }
+    }
+    details
+}
+
 impl RunFeed for SnapshotRunFeed {
     fn source(&self) -> &str {
         &self.source
@@ -559,6 +571,8 @@ impl RunFeed for SnapshotRunFeed {
     fn status(&self, id: &str) -> Result<Value> {
         let mut rows = self.runs.iter().filter(|run| run["runId"] == id);
         let mut report = required(rows.next().cloned())?;
+        // Normalize report-level markers before this contribution becomes prior evidence.
+        report["runDetails"] = supplied_details(&report);
         for row in rows {
             // Summaries and inline records can contribute different intervals in one poll.
             if row["runDetails"].is_object()
@@ -578,7 +592,7 @@ impl RunFeed for SnapshotRunFeed {
         Ok(report)
     }
     fn details(&self, report: &Value, prior: Option<&Value>) -> Value {
-        let mut current = report["runDetails"].clone();
+        let mut current = supplied_details(report);
         let identity = [("part", "currentPartId"), ("revision", "historyRevision")];
         let prior = prior.filter(|prior| {
             identity.iter().all(|(field, report_field)| {

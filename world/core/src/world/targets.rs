@@ -135,6 +135,7 @@ impl Targets {
             feeds,
             std::sync::Arc::new(super::GitRepositories),
             feeds::RunFeedSet::default(),
+            |_| {},
         )
     }
 
@@ -143,7 +144,13 @@ impl Targets {
         feeds: &FactoryFeedSet,
         repositories: std::sync::Arc<dyn super::RepositoryReader>,
         run_feeds: feeds::RunFeedSet,
+        before_feeds: impl FnOnce(&mut Self),
     ) -> Self {
+        let mut targets = Self {
+            repositories: repositories.clone(),
+            run_feeds,
+            ..Self::default()
+        };
         let (feed_results, heads) = std::thread::scope(|s| {
             let feed_handle = s.spawn(|| {
                 feeds
@@ -163,6 +170,9 @@ impl Targets {
                     .collect::<Vec<_>>()
             });
             let heads = profile("repo_heads", || repo_heads(s, paths, repositories.as_ref()));
+            targets.add_repos(paths, &heads);
+            before_feeds(&mut targets);
+            targets.entries.clear();
             let feed_results = feed_handle.join().unwrap_or_else(|_| {
                 vec![(
                     ("factory-feed".into(), "factory-feed".into()),
@@ -173,14 +183,18 @@ impl Targets {
             });
             (feed_results, heads)
         });
-        let mut targets = Self {
-            repositories,
-            run_feeds,
-            ..Self::default()
-        };
         for (source, result) in feed_results {
             targets.ingest_feed(source, result);
         }
+        targets.add_repos(paths, &heads);
+        targets
+    }
+
+    fn add_repos(
+        &mut self,
+        paths: &[String],
+        heads: &BTreeMap<String, Result<entries::RepoHead, String>>,
+    ) {
         let mut selected = BTreeSet::new();
         for path in paths {
             let head = heads.get(path).and_then(|r| r.as_ref().ok());
@@ -197,12 +211,11 @@ impl Targets {
                     .all(|other| other.id() != head.id() || other.root() == head.root())
             });
             if let Some(Err(error)) = heads.get(path) {
-                targets.entries.push(entries::error_entry(path, error));
+                self.entries.push(entries::error_entry(path, error));
             } else {
-                targets.add_repo(path, head, unambiguous);
+                self.add_repo(path, head, unambiguous);
             }
         }
-        targets
     }
 
     fn ingest_feed(

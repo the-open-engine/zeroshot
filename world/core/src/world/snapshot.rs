@@ -260,13 +260,31 @@ pub(super) fn assemble(
     if let Some(runs) = options.runs.as_deref() {
         options.run_feeds.remember_local(runs);
     }
-    let listings = options.run_feeds.list(options.runs.is_none());
+    let mut data = empty_snapshot(options.focus, &options.config_dir);
+    let mut listings = Vec::new();
     let mut targets = profile("targets.load", || {
         Targets::load_with(
             paths,
             &options.factory_feeds,
             options.repositories.clone(),
             options.run_feeds.clone(),
+            |repositories| {
+                if options.runs.is_none()
+                    && !options.run_feeds.is_empty()
+                    && local_ready.is_some()
+                    && !repositories.entries.is_empty()
+                {
+                    repositories.local();
+                    let metadata = SnapshotMetadata::from_entries(
+                        &repositories.configs,
+                        &repositories.entries,
+                    );
+                    publish_progress(&mut data, &repositories.entries, &metadata, local_ready);
+                }
+                // Listings still precede factory reference scoping, but cannot hold
+                // the first repository map behind a quiet or unavailable run source.
+                listings = options.run_feeds.list(options.runs.is_none());
+            },
         )
     });
     let previous = std::mem::take(&mut options.previous_workspaces);
@@ -280,7 +298,6 @@ pub(super) fn assemble(
             view.retain_history(previous);
         }
     }
-    let mut data = empty_snapshot(options.focus, &options.config_dir);
     targets.local();
     let mut metadata = SnapshotMetadata::from_entries(&targets.configs, &targets.entries);
     publish_progress(&mut data, &targets.entries, &metadata, local_ready);
