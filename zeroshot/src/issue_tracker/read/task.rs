@@ -89,10 +89,15 @@ pub(crate) fn pull_request_task(
     title: &str,
     body: &str,
     url: &str,
+    instruction: Option<&str>,
 ) -> Result<String, IssueReadError> {
     validate_text(title, body)?;
+    let task = match instruction.map(str::trim).filter(|text| !text.is_empty()) {
+        Some(text) => format!("{text}\n\nPull request {url}."),
+        None => format!("Review pull request {url}."),
+    };
     let text = format!(
-        "Review pull request {url}. The title and description below are quoted from the forge.\n\n# {}\n\n{body}",
+        "{task} The title and description below are quoted from the forge.\n\n# {}\n\n{body}",
         one_line(title)
     );
     if encoded(&text) > MAX_TASK_JSON_BYTES {

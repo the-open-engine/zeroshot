@@ -910,3 +910,60 @@ async fn report_only_pull_request_reads_survive_a_deleted_fork() {
         );
     }
 }
+
+#[tokio::test]
+async fn explicit_checkout_pins_fork_and_issue_without_adding_graph_fields() {
+    use crate::native_v2_review::resource::{
+        ResourceNetwork, ResourceOptions, ResourceRequest, resolve_connection_with,
+    };
+    let connection = serde_json::from_value(json!({
+        "GH_TOKEN":"token", "RESOURCE_PROVIDER":"source.github", "RESOURCE_BASE_URL":"https://git.example"
+    })).unwrap();
+    for (path, is_pr) in [("pull", true), ("issues", false)] {
+        let url = format!("https://git.example/acme/app/{path}/12");
+        let fixture = Fixture::with_body(json!({
+            "number":12, "html_url":url, "title":"Retry", "body":"Problem description",
+            "default_branch":"trunk", "clone_url":"https://git.example/acme/app.git", "sha":"c".repeat(40),
+            "base":{"ref":"trunk","sha":"a".repeat(40),"repo":{
+                "full_name":"acme/app","clone_url":"https://git.example/acme/app.git"}},
+            "head":{"ref":"fix","sha":"b".repeat(40),"repo":{
+                "full_name":"fork/app","html_url":"https://git.example/fork/app"}}
+        })).await;
+        let request: ResourceRequest = serde_json::from_value(json!({"url":url,
+            "input":{"kind":"record","fields":{"task":{"required":true,"type":{"kind":"string"}}}}
+        }))
+        .unwrap();
+        let network = ResourceNetwork::from_snapshot(&fixture.environment);
+        let prepared = resolve_connection_with(
+            &request,
+            &connection,
+            &network,
+            ResourceOptions {
+                checkout: true,
+                authored: Some(&if is_pr {
+                    json!({"task":"Fix retries"})
+                } else {
+                    json!({})
+                }),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(prepared.initial_input.as_object().unwrap().len(), 1);
+        let task = prepared.initial_input["task"].as_str().unwrap();
+        assert!(task.contains("Problem description"));
+        let source = prepared.source.unwrap();
+        assert_eq!(source.branch.as_str(), "trunk");
+        if is_pr {
+            assert!(task.starts_with("Fix retries"));
+            assert_eq!(source.revision.as_str(), "b".repeat(40));
+            let comparison = source.comparison.unwrap();
+            assert_eq!(comparison.head_repository.as_str(), "fork/app");
+            assert_eq!(comparison.head_branch.as_str(), "fix");
+            assert_eq!(comparison.base_revision.as_str(), "a".repeat(40));
+        } else {
+            assert_eq!(source.revision.as_str(), "c".repeat(40));
+            assert!(source.comparison.is_none());
+        }
+    }
+}

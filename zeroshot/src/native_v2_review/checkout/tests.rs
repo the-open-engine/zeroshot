@@ -76,6 +76,13 @@ fn review_checkout_uses_the_publishers_bound_caller_paths_and_exact_source() {
     admitted.source = Some(source);
     admitted.source.as_mut().unwrap().revision =
         SourceRevisionId::new("c".repeat(40)).assert_value();
+    let preflight = checkout_references_for(
+        admitted.source.as_ref().unwrap(),
+        &admitted.graph.root,
+        &admitted.runtime,
+        &admitted.initial_input,
+    );
+    assert!(matches!(preflight, Err(ReviewResolveError::Identity)));
     assert!(matches!(
         checkout_references(&admitted),
         Err(ReviewResolveError::Identity)

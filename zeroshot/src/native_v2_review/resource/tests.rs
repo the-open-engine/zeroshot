@@ -326,3 +326,135 @@ fn resource_origins_require_a_supported_installation_and_scope_jira_site_tokens(
     assert!(routes(Some("source.forgejo"), None).is_err());
     assert!(routes(Some("source.unknown"), Some(site)).is_err());
 }
+
+#[test]
+fn linked_form_collects_only_fields_not_provided_by_the_resource() {
+    let schema = record(&[
+        ("task", PayloadType::String, true),
+        ("url", PayloadType::String, true),
+        ("issueNumber", PayloadType::String, false),
+        (
+            "context",
+            record(&[("title", PayloadType::String, true)]),
+            true,
+        ),
+        ("count", PayloadType::Integer, true),
+    ]);
+    let resolve = |kind, authored: Value| {
+        let mut resource = snapshot();
+        resource.kind = kind;
+        if kind == ResourceKind::Issue {
+            resource.url = "https://github.com/acme/project/issues/17".into();
+        }
+        resource
+            .project_with(
+                &schema,
+                ResourceOptions {
+                    authored: Some(&authored),
+                    ..Default::default()
+                },
+            )
+            .map(|prepared| prepared.initial_input)
+    };
+    let pr = ResourceKind::PullRequest;
+    let issue = ResourceKind::Issue;
+    let input = resolve(pr, json!({"task":"Fix retries","count":2})).unwrap();
+    assert_eq!(input["context"], json!({"title":"Fix"}));
+    assert_eq!(input["count"], 2);
+    assert!(input.get("issueNumber").is_none());
+    assert!(input["task"].as_str().unwrap().starts_with("Fix retries"));
+    for invalid in [
+        json!({"count":2}),
+        json!({"task":"  ","count":2}),
+        json!({"task":"Fix","count":"2"}),
+        json!({"task":"Fix","count":2,"issueNumber":"1"}),
+        json!({"task":"Fix","count":2,"url":"other"}),
+    ] {
+        assert!(resolve(pr, invalid).is_err());
+    }
+    let input = resolve(issue, json!({"count":2})).unwrap();
+    assert_eq!(input["issueNumber"], input["url"]);
+    assert!(input["task"].as_str().unwrap().contains("Review me"));
+    assert!(resolve(issue, json!({"count":2,"task":"Override"})).is_err());
+}
+
+#[test]
+fn optional_pr_task_is_omitted_only_for_forms() {
+    let schema = record(&[("task", PayloadType::String, false)]);
+    for authored in [json!({}), json!({"task":""}), json!({"task":"  "})] {
+        let input = snapshot()
+            .project_with(
+                &schema,
+                ResourceOptions {
+                    authored: Some(&authored),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .initial_input;
+        assert_eq!(input, json!({}));
+    }
+    let legacy = snapshot().project(&schema).unwrap();
+    assert!(
+        legacy.initial_input["task"]
+            .as_str()
+            .unwrap()
+            .starts_with("Review pull request")
+    );
+}
+
+#[test]
+fn forms_reject_required_facts_unavailable_for_the_link_kind() {
+    let issue = record(&[("issueNumber", PayloadType::String, true)]);
+    assert!(remaining_input(&issue, ResourceKind::PullRequest).is_err());
+    let context = record(&[(
+        "reviewScope",
+        record(&[("headBranch", PayloadType::String, true)]),
+        true,
+    )]);
+    let review = record(&[("context", context, true)]);
+    assert!(remaining_input(&review, ResourceKind::Issue).is_err());
+    assert!(remaining_input(&review, ResourceKind::PullRequest).is_ok());
+}
+
+#[test]
+fn form_validation_preserves_file_selections_and_typed_scalars() {
+    let schema = record(&[
+        ("url", PayloadType::String, true),
+        ("attachment", PayloadType::Filepath, true),
+        (
+            "priority",
+            serde_json::from_value(json!({"kind":"enum","values":["high","low"]})).unwrap(),
+            true,
+        ),
+        ("marker", PayloadType::Null, true),
+        ("enabled", PayloadType::Boolean, true),
+        ("amount", PayloadType::Number, true),
+    ]);
+    let mut authored = json!({
+        "attachment":{"kind":"target","selection":{
+            "address":{"scope":{"kind":"user"},"path":"input file"},"member":""
+        }},
+        "priority":"high","marker":null,"enabled":false,"amount":1.25
+    });
+    let submit = |value: &Value| {
+        snapshot().project_with(
+            &schema,
+            ResourceOptions {
+                authored: Some(value),
+                ..Default::default()
+            },
+        )
+    };
+    let mut result = submit(&authored).unwrap().initial_input;
+    assert_eq!(
+        result.as_object_mut().unwrap().remove("url").unwrap(),
+        snapshot().url
+    );
+    assert_eq!(result, authored);
+    authored["priority"] = json!("unknown");
+    assert!(submit(&authored).is_err());
+    authored["priority"] = json!("low");
+    authored["attachment"] = json!({"kind":"target"});
+    assert!(submit(&authored).is_err());
+}

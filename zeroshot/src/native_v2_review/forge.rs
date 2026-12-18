@@ -24,6 +24,15 @@ pub(crate) async fn read(
     base: &SourceForgeBaseUrl,
     access: (&str, &ForgeNetwork),
 ) -> Result<ResourceSnapshot, String> {
+    read_with_checkout((request, false), provider, base, access).await
+}
+
+pub(super) async fn read_with_checkout(
+    (request, checkout): (&ResourceRequest, bool),
+    provider: &str,
+    base: &SourceForgeBaseUrl,
+    access: (&str, &ForgeNetwork),
+) -> Result<ResourceSnapshot, String> {
     let (url, _) = super::resource::resource_url(&request.url)?;
     let destination = core::discussion_at(&url, provider, base).map_err(|e| e.to_string())?;
     let forge = SourceForgeIdentity {
@@ -32,15 +41,13 @@ pub(crate) async fn read(
         base_url: Some(base.clone()),
     };
     let api = IssueApi::new(&forge, access.1.clone())?;
+    let resolve_source = checkout || requests_context(&request.input, "reviewScope");
     let mut snapshot = match destination.kind {
         SourceDiscussionKind::Issue => {
             let d = crate::native_v2_issue_delivery::destination::classify(&url, &forge)
                 .map_err(|e| e.to_string())?;
             let mut issue = issue::read(&api, &forge, &d, access.0).await?;
-            if requests_context(&request.input, "reviewScope")
-                || request.branch.is_some()
-                || request.revision.is_some()
-            {
+            if resolve_source || request.branch.is_some() || request.revision.is_some() {
                 issue.source =
                     pull::issue_source(&api, (&forge, &destination), request, access.0).await?;
             }
@@ -50,16 +57,8 @@ pub(crate) async fn read(
             if request.branch.is_some() || request.revision.is_some() {
                 return Err(super::ReviewResolveError::PullRequestOverrides.to_string());
             }
-            let mut snapshot = pull::read(
-                &api,
-                &forge,
-                (
-                    &destination,
-                    requests_context(&request.input, "reviewScope"),
-                ),
-                access.0,
-            )
-            .await?;
+            let mut snapshot =
+                pull::read(&api, &forge, (&destination, resolve_source), access.0).await?;
             if requests_context(&request.input, "linkedIssues")
                 || requests_context(&request.input, "linkedIssuesStatus")
             {
