@@ -1,4 +1,5 @@
 import type { HistoryEvent, RunDetail } from './run-history';
+import { isRunPosition } from './history-v5';
 import { useEffect, useMemo, useState } from 'react';
 import { findNode, type GraphNode } from './domain';
 import type { Viewport } from '@xyflow/react';
@@ -35,7 +36,7 @@ function validView(value: RunViewState) {
     typeof value.inspector === 'boolean' &&
     typeof value.following === 'boolean' &&
     typeof value.cursor === 'string' &&
-    /^(?:[0-9a-f-]{36}@)?v2:[0-9]+$/.test(value.cursor) &&
+    (isRunPosition(value.cursor) || /^(?:[0-9a-f-]{36}@)?v2:[0-9]+$/.test(value.cursor)) &&
     (value.layout === undefined || ['graph', 'story'].includes(value.layout))
   );
 }

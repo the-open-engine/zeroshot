@@ -143,6 +143,18 @@ def run_compiled(executable: str, *arguments: str) -> None:
 
 
 def run_cluster_and_lib() -> None:
+    # The viewer consumes the same public reducer fixture as the native timeline tests.
+    ui = ZEROSHOT_PACKAGE_DIR.parent / "ui"
+    subprocess.run(
+        [
+            "node",
+            str(ui / "node_modules/tsx/dist/cli.mjs"),
+            "--test",
+            str(ui / "src/loop-rounds.test.ts"),
+        ],
+        cwd=ui.parent,
+        check=True,
+    )
     run("-p", "openengine-cluster-protocol")
     run(
         "-p",

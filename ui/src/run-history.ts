@@ -233,6 +233,8 @@ export function finishRunHistory(
 export type NodeState = 'idle' | 'running' | 'suspended' | 'succeeded' | 'failed' | 'skipped';
 export type Invocation = {
   partId?: string;
+  /** Definition occurrences that explicitly restored this same execution. */
+  restoredIn?: string[];
   /** The original step represented by this part’s checkpoint prerequisite. */
   originalId?: string;
   id: ExecutionId;
@@ -861,6 +863,8 @@ function restoreExecution(
   )
     return;
   projection.byId.set(id, restored);
+  if (projection.partId && projection.partId !== restored.partId)
+    (restored.restoredIn ??= []).push(projection.partId);
   projection.references.set(id, reference);
   projection.latestVisit.set(JSON.stringify([restored.node, restored.mapIndices]), restored);
   if (event.active) {
@@ -951,6 +955,7 @@ function linkOriginal(work: Invocation, projection: HistoryProjection, execution
   const original = projection.origins.get(earlier) ?? earlier;
   projection.origins.set(work, original);
   work.originalId = original.id;
+  if (projection.partId) (original.restoredIn ??= []).push(projection.partId);
   work.request = original.request;
 }
 

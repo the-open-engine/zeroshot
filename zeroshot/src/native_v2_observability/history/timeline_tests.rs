@@ -450,3 +450,6 @@ fn pages_refuse_removed_positions_and_ledgers_shorter_than_the_selected_boundary
         assert!(timeline.page(request(0, "v2:2"), page).is_none());
     }
 }
+
+#[path = "rounds_tests.rs"]
+mod rounds;

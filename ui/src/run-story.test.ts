@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import type { Document, GraphNode } from './domain';
+import { pathTo, type Document, type GraphNode } from './domain';
 import { requestStatus } from './PersonRequestView';
 import {
   executionDecision,
@@ -65,12 +65,55 @@ const say = (reference: Reference, line: string) =>
     line,
   }) satisfies HistoryEvent['event'];
 
-function story(doc: Document, values: HistoryEvent['event'][], open = true) {
-  const history = values.map((event, index) => ({ cursor: `v2:${index + 1}`, event }));
-  const { invocations, terminal, handoffs } = projectHistory(doc, history, history.length - 1);
+function priorReference(event: HistoryEvent['event']): Reference | undefined {
+  if (event.kind !== 'prior_execution') return undefined;
+  const { execution } = event as unknown as {
+    execution: { execution: string; node_instance: string; occurrence: { node: string } };
+  };
   return {
-    entries: projectStory(doc, invocations, handoffs),
-    outcome: projectOutcome(doc, invocations, terminal, open),
+    node: execution.occurrence.node,
+    execution: execution.execution,
+    nodeInstance: execution.node_instance,
+  };
+}
+
+function story(
+  doc: Document,
+  values: HistoryEvent['event'][],
+  open = true,
+  rounds: [Reference, number[]][] = []
+) {
+  const history = values.map((event, index) => ({ cursor: `v2:${index + 1}`, event }));
+  const control = history.flatMap(({ cursor, event }) => {
+    const path = rounds.find(
+      ([reference]) =>
+        reference.execution ===
+        (event.kind === 'node_started'
+          ? event.reference?.execution
+          : priorReference(event)?.execution)
+    );
+    return path
+      ? [
+          {
+            cursor,
+            node: path[0].node,
+            mapIndices: event.occurrence?.mapIndices ?? [],
+            visitId: `opaque-${path[0].execution}`,
+            loopIterations: path[1],
+            state: 'completed' as const,
+          },
+        ]
+      : [];
+  });
+  const { invocations, terminal, handoffs, allControls } = projectHistory(
+    doc,
+    history,
+    history.length - 1,
+    control
+  );
+  return {
+    entries: projectStory(doc, invocations, handoffs, undefined, allControls),
+    outcome: projectOutcome(doc, invocations, terminal, open, {}, undefined, allControls),
   };
 }
 /** "!" marks what the list shows in rust or with an attempt count: a failed or retried step. */
@@ -108,27 +151,40 @@ test('a delivery repair reads as one chronological story with rounds, judging no
       'delivery_repair',
     ].map((node) => ref(node)),
     [acceptance2, code2, deliver2] = ['acceptance', 'code', 'deliver'].map((node) => ref(node));
-  const { entries, outcome } = story(doc, [
-    start(worker),
-    say(worker, 'Added the missing tenant boundary check.'),
-    complete(worker),
-    start(acceptance1),
-    start(code1),
-    signal(code1, 'verdict', 'accepted'),
-    signal(acceptance1, 'verdict', 'accepted'),
-    start(deliver1),
-    say(deliver1, 'The formatting check rejected the new fixture.'),
-    signal(deliver1, 'delivery', 'ci_failed'),
-    start(repair),
-    complete(repair),
-    start(acceptance2),
-    start(code2),
-    signal(acceptance2, 'verdict', 'accepted'),
-    signal(code2, 'verdict', 'accepted'),
-    start(deliver2),
-    signal(deliver2, 'delivery', 'merged'),
-    { kind: 'terminal', result: { status: 'succeeded', output: null } },
-  ]);
+  const { entries, outcome } = story(
+    doc,
+    [
+      start(worker),
+      say(worker, 'Added the missing tenant boundary check.'),
+      complete(worker),
+      start(acceptance1),
+      start(code1),
+      signal(code1, 'verdict', 'accepted'),
+      signal(acceptance1, 'verdict', 'accepted'),
+      start(deliver1),
+      say(deliver1, 'The formatting check rejected the new fixture.'),
+      signal(deliver1, 'delivery', 'ci_failed'),
+      start(repair),
+      complete(repair),
+      start(acceptance2),
+      start(code2),
+      signal(acceptance2, 'verdict', 'accepted'),
+      signal(code2, 'verdict', 'accepted'),
+      start(deliver2),
+      signal(deliver2, 'delivery', 'merged'),
+      { kind: 'terminal', result: { status: 'succeeded', output: null } },
+    ],
+    true,
+    [
+      [acceptance1, [1]],
+      [code1, [1]],
+      [deliver1, [1]],
+      [repair, [1]],
+      [acceptance2, [2]],
+      [code2, [2]],
+      [deliver2, [2]],
+    ]
+  );
   assert.deepEqual(read(entries), [
     '  Worker',
     '— Round 1 · Change loop',
@@ -203,16 +259,21 @@ test('the outcome names the round of running work, and token totals over partial
   doc.runtime.nodes = { plan: { kind: 'agent' }, fix: { kind: 'agent' } };
   const plan = ref('plan'),
     fix = ref('fix');
-  const { outcome } = story(doc, [
-    start(plan),
-    {
-      kind: 'token_usage_observed',
-      execution: plan.execution,
-      usage: { inputTokens: 1_000, outputTokens: 500 },
-    },
-    complete(plan),
-    start(fix),
-  ]);
+  const { outcome } = story(
+    doc,
+    [
+      start(plan),
+      {
+        kind: 'token_usage_observed',
+        execution: plan.execution,
+        usage: { inputTokens: 1_000, outputTokens: 500 },
+      },
+      complete(plan),
+      start(fix),
+    ],
+    true,
+    [[fix, [1]]]
+  );
   assert.deepEqual(outcome, {
     text: 'Running Fix (round 1)',
     state: 'running',
@@ -356,14 +417,23 @@ test('a request that expired reads as unanswered and is flagged', () => {
 test('a step that first runs in a later round is filed under that round, not under its own count', () => {
   const doc = document(seq('run', loop('rounds', step('review'), step('deliver'))));
   const [review1, review2, deliver] = ['review', 'review', 'deliver'].map((node) => ref(node));
-  const { entries } = story(doc, [
-    start(review1),
-    signal(review1, 'verdict', 'rejected'),
-    start(review2),
-    signal(review2, 'verdict', 'accepted'),
-    start(deliver),
-    complete(deliver),
-  ]);
+  const { entries } = story(
+    doc,
+    [
+      start(review1),
+      signal(review1, 'verdict', 'rejected'),
+      start(review2),
+      signal(review2, 'verdict', 'accepted'),
+      start(deliver),
+      complete(deliver),
+    ],
+    true,
+    [
+      [review1, [1]],
+      [review2, [2]],
+      [deliver, [2]],
+    ]
+  );
   assert.deepEqual(read(entries), [
     '— Round 1 · Rounds',
     '  Review: Rejected',
@@ -513,7 +583,18 @@ function continuedRound(doc: Document, usage?: Record<string, number>) {
     start(ship),
   ];
   if (usage) events.push({ kind: 'token_usage_observed', execution: ship.execution, usage });
-  return story(doc, events);
+  return story(
+    doc,
+    events,
+    true,
+    events.flatMap((event) => {
+      const reference = event.reference ?? priorReference(event);
+      return reference &&
+        pathTo(doc.graph.root, reference.node).some((node) => node.kind === 'loop')
+        ? [[reference, [1]] as [Reference, number[]]]
+        : [];
+    })
+  );
 }
 
 test('work after a handoff in the middle of a round repeats the round heading', () => {
@@ -731,7 +812,8 @@ function storyWithRounds(
             cursor: `v2:${index + 1}`,
             node: rounds[0],
             mapIndices: rounds[1],
-            visitId: JSON.stringify(rounds),
+            visitId: `opaque-${index}`,
+            loopIterations: rounds[2],
             state: 'entered' as const,
           },
         ]
@@ -812,7 +894,7 @@ test('one recorded parallel pass stays together when a member skipped earlier ro
     { event: start(lint1), rounds: ['checks', [], [1]] },
     { event: complete(lint1) },
     { event: start(lint2), rounds: ['checks', [], [2]] },
-    { event: start(fuzz) },
+    { event: start(fuzz), rounds: ['fuzz', [], [2]] },
   ]);
   assert.deepEqual(read(entries), [
     '— Round 1 · Rounds',
@@ -857,8 +939,15 @@ test('a loop that ran out of rounds says so beside its count, whatever it was re
     updated: 0,
     visit: 1,
   });
+  const paths = invocations.map((invocation, index) => ({
+    ...ended(invocation.node, invocation.mapIndices, ''),
+    visitId: `opaque-${index}`,
+    start: invocation.start,
+    updated: invocation.start,
+    loopIterations: [[1], [2], [1], [1], [2]][index],
+  }));
   const facts = (controls: ReturnType<typeof ended>[]) =>
-    projectOutcome(doc, invocations, terminal, false, {}, undefined, controls).facts;
+    projectOutcome(doc, invocations, terminal, false, {}, undefined, [...controls, ...paths]).facts;
   // One host never became ready; the loop that repeats a set number of times just ran them all.
   assert.deepEqual(
     facts([
@@ -889,22 +978,37 @@ test('a round names an item only when the loop itself ran for that item', () => 
   const [fix0, fix1] = ['fix', 'fix'].map((node) => ref(node));
   assert.deepEqual(
     rounds(
-      story(perItem, [start(fix0, 1, [0]), complete(fix0), start(fix1, 1, [1]), complete(fix1)])
-        .entries
+      story(
+        perItem,
+        [start(fix0, 1, [0]), complete(fix0), start(fix1, 1, [1]), complete(fix1)],
+        true,
+        [
+          [fix0, [1]],
+          [fix1, [1]],
+        ]
+      ).entries
     ),
     ['1 · Item 1', '1 · Item 2']
   );
   // One round covers every item: it is nobody's in particular.
   const perRound = document(seq('run', loop('passes', map('files', step('tidy'))), step('sum')));
   const [tidy0, tidy1, sum] = ['tidy', 'tidy', 'sum'].map((node) => ref(node));
-  const { entries } = story(perRound, [
-    start(tidy0, 1, [0]),
-    start(tidy1, 1, [1]),
-    complete(tidy0),
-    complete(tidy1),
-    start(sum),
-    complete(sum),
-  ]);
+  const { entries } = story(
+    perRound,
+    [
+      start(tidy0, 1, [0]),
+      start(tidy1, 1, [1]),
+      complete(tidy0),
+      complete(tidy1),
+      start(sum),
+      complete(sum),
+    ],
+    true,
+    [
+      [tidy0, [1]],
+      [tidy1, [1]],
+    ]
+  );
   assert.deepEqual(rounds(entries), ['1']);
   // The step after the loop ran in no round.
   const last = entries.at(-1)!;
@@ -1092,7 +1196,7 @@ const roundsOf = (entries: ReturnType<typeof projectStory>) =>
         ),
     ]);
 
-test('a retry in a later part stays in the round its step started in', () => {
+test('a retry in old history stays attached without fabricating a loop round', () => {
   const doc = document(seq('run', loop('rounds', step('lint'), step('build'), step('deploy'))));
   const lint = ['1', '3'].map((execution) => ref('lint', execution, 'lint'));
   const [one, two, again] = ['2', '4', '5'].map((execution) => ref('build', execution, 'build'));
@@ -1125,14 +1229,14 @@ test('a retry in a later part stays in the round its step started in', () => {
     ),
   ];
   const { invocations, handoffs } = projectHistory(doc, history, history.length - 1);
-  // The retried build stays beside the lint of its round, not in a second round 2 of its own.
-  // What the next part runs after the retry is in that round too, although it ran for the first
-  // time: without the engine's numbering, the retry is what says how far the loop had come.
-  assert.deepEqual(roundsOf(projectStory(doc, invocations, handoffs)), [
-    [1, ['Lint 1', 'Build 1']],
-    [2, ['Lint 1', 'Build 1,2']],
-    [2, ['Deploy 1']],
-  ]);
+  const entries = projectStory(doc, invocations, handoffs);
+  assert.deepEqual(roundsOf(entries), []);
+  const work = entries.flatMap((entry) => (entry.kind === 'work' ? entry.steps : []));
+  assert.equal(work.length, 5);
+  assert.equal(
+    work.find((step) => step.node === 'build' && step.attempts.length === 2)?.attempts.length,
+    2
+  );
 });
 
 test('a part read on its own keeps a retried step with the group it ran in', () => {
@@ -1165,7 +1269,8 @@ test('a part read on its own keeps a retried step with the group it ran in', () 
     cursor: 'next@v2:7',
     node,
     mapIndices: [],
-    visitId: JSON.stringify([node, [], [2]]),
+    visitId: `opaque-${node}`,
+    loopIterations: [2],
     state: 'entered' as const,
   }));
   const { invocations, handoffs, allControls } = projectHistory(
