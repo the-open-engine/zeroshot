@@ -1,6 +1,77 @@
 use super::*;
 
 #[test]
+fn session_refresh_unions_spans_without_inflating_recorded_work() {
+    let start = 1767225600000_i64;
+    let spans = |minutes: &[(i64, i64)]| {
+        minutes
+            .iter()
+            .map(|(from, to)| (start + from * 60_000, start + to * 60_000))
+            .collect::<Vec<_>>()
+    };
+    for reverse in [false, true] {
+        let mut previous = fixture();
+        previous.sessions[0].spans = Some(spans(&[(0, 1), (5, 6)]));
+        let unrelated = previous.sessions[1].spans.clone();
+        for (incoming, expected, minutes) in [
+            (Some(vec![(0, 2)]), vec![(0, 2), (5, 6)], 3),
+            (Some(vec![(1, 4), (3, 5)]), vec![(0, 6)], 6),
+            (
+                Some(vec![(8, 10), (1, 2), (0, 6), (8, 9)]),
+                vec![(0, 6), (8, 10)],
+                8,
+            ),
+            (None, vec![(0, 6), (8, 10)], 8),
+            (Some(vec![]), vec![(0, 6), (8, 10)], 8),
+        ] {
+            let mut current = fixture();
+            current.sessions[0].spans = incoming.map(|mut ranges| {
+                if reverse {
+                    ranges.reverse();
+                }
+                spans(&ranges)
+            });
+            current.retain_history(&previous);
+            for _ in 0..2 {
+                let session = current
+                    .sessions
+                    .iter()
+                    .find(|s| s.id.id == "standalone")
+                    .unwrap();
+                assert_eq!(session.spans, Some(spans(&expected)));
+                let data = snapshot(std::slice::from_ref(&current));
+                let row = data["externalAgentTimeline"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|s| s["title"] == "Outside a run")
+                    .unwrap();
+                assert_eq!(row["spans"], json!(spans(&expected)));
+                let worked: i64 = row["spans"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|s| s[1].as_i64().unwrap() - s[0].as_i64().unwrap())
+                    .sum();
+                assert_eq!(worked, minutes * 60_000);
+                assert_eq!(
+                    current
+                        .sessions
+                        .iter()
+                        .find(|s| s.id.id == "session")
+                        .unwrap()
+                        .spans,
+                    unrelated
+                );
+                let saved: WorkspaceState = serde_json::from_value(json!(current)).unwrap();
+                current.retain_history(&saved);
+            }
+            previous = current;
+        }
+    }
+}
+
+#[test]
 fn explicit_session_end_terminates_replay_without_a_stopped_observation() {
     for observations in [
         None,

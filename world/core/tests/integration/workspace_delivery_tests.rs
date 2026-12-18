@@ -96,7 +96,10 @@ fn native_session_activity_reaches_live_and_replay_rows() {
     assert_eq!(ended["startedMs"], standalone["startedMs"]);
     assert_eq!(ended["endedMs"], 1767225720000_i64);
     assert_eq!(ended["attachedTo"], standalone["attachedTo"]);
-    assert_eq!(ended["spans"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        ended["spans"],
+        json!([[1767225600000_i64, 1767225720000_i64]])
+    );
     assert_eq!(ended["observations"].as_array().unwrap().len(), 2);
 }
 

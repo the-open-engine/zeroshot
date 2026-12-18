@@ -159,10 +159,17 @@ impl WorkspaceState {
                 admitted.action = new.action.clone().or(admitted.action);
                 admitted.last_active = new.last_active.clone().or(admitted.last_active);
                 if let Some(spans) = &new.spans {
-                    let all = admitted.spans.get_or_insert_default();
-                    all.extend(spans);
-                    all.sort();
-                    all.dedup();
+                    admitted.spans.get_or_insert_default().extend(spans);
+                }
+                if let Some(spans) = &mut admitted.spans {
+                    spans.sort_unstable();
+                    spans.dedup_by(|later, earlier| {
+                        if later.0 > earlier.1 {
+                            return false;
+                        }
+                        earlier.1 = earlier.1.max(later.1);
+                        true
+                    });
                 }
                 if let Some(observations) = &new.observations {
                     let all = admitted.observations.get_or_insert_default();
