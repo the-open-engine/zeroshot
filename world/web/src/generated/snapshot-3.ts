@@ -1,9 +1,73 @@
 // Generated from Rust by cargo run -p zeroshot-world-core --example snapshot_contract. Do not edit.
 import type { BacklogItem } from './snapshot-1';
+import type { Collision } from './snapshot-1';
+import type { EntityId } from './snapshot-1';
+import type { Expedition } from './snapshot-1';
+import type { ExternalAgent } from './snapshot-1';
+import type { Factory } from './snapshot-2';
 import type { Folder } from './snapshot-2';
-import type { Frame } from './snapshot-2';
+import type { HarnessDescriptor } from './snapshot-2';
+import type { HostConfig } from './snapshot-2';
 import type { HostedRunAction } from './snapshot-2';
+import type { RunExecution } from './snapshot-4';
+import type { RunObservation } from './snapshot-4';
+import type { RunSource } from './snapshot-4';
+import type { RunSteps } from './snapshot-4';
+import type { RunTrailItem } from './snapshot-4';
+import type { Settlement } from './snapshot-4';
+import type { SnapshotDataMarkerDiagnostics } from './snapshot-4';
 import type { Workflow } from './snapshot-4';
+import type { WorkspaceState } from './snapshot-4';
+
+export type LoadingSnapshot = {
+  at?: string;
+  cached?: boolean;
+  collisions?: Array<Collision>;
+  defaultFocus?: number;
+  expeditionTimeline?: Array<Expedition>;
+  expeditions?: Array<Expedition>;
+  externalAgentTimeline?: Array<ExternalAgent>;
+  externalAgents?: Array<ExternalAgent>;
+  factories?: Array<Factory>;
+  harnesses?: Array<HarnessDescriptor>;
+  hiddenTargets?: Array<string>;
+  host?: HostConfig;
+  hostRevision?: number;
+  hydrating?: boolean;
+  loading: true;
+  markerDiagnostics?: SnapshotDataMarkerDiagnostics;
+  markers?: Array<Marker>;
+  relations?: Array<Relation>;
+  runDiscovery?: RunDiscovery;
+  schemaVersion: 1;
+  workspaces?: Array<WorkspaceState>;
+};
+
+export type ManagedWork = {
+  factory?: EntityId;
+  id: (EntityId);
+  repository?: EntityId;
+  runs?: Array<EntityId>;
+  status?: string;
+  title: string;
+};
+
+export type Marker = {
+  at: string;
+  attachedTo?: string;
+  id: string;
+  kind: string;
+  label?: (string | null);
+  path?: string;
+  repo: string;
+  repoId?: string;
+  severity?: MarkerSeverity;
+  source?: string;
+  until?: (string | null);
+  url?: (string | null);
+};
+
+export type MarkerSeverity = "info" | "ok" | "warn" | "error";
 
 export type MergeQueueEntry = {
   branch?: string;
@@ -114,6 +178,20 @@ export type RepoRelease = {
   publishedAt?: string;
   tag: string;
   url?: string;
+};
+
+export type RepositoryLink = {
+  from: (EntityId);
+  kind: string;
+  to: (EntityId);
+};
+
+export type RepositoryRecord = {
+  checkoutRoot?: (string | null);
+  id: (EntityId);
+  label: string;
+  repoRoot?: string;
+  webUrl?: string;
 };
 
 export type RichPullRequest = {
@@ -229,67 +307,3 @@ export type RunDiscovery = {
 export type RunDiscoveryReason = "startup" | "spawn_failed" | "timeout" | "bad_output" | "exit_failed" | "definition_missing" | "overdue";
 
 export type RunDiscoveryState = "checking" | "ready" | "unavailable" | "incompatible" | "stale";
-
-export type RunExecution = {
-  attempt: number;
-  endedAt?: number;
-  id: string;
-  instance: string;
-  mapIndices?: Array<number>;
-  node: string;
-  outcome?: RunExecutionOutcome;
-  startedAt?: number;
-  state: (RunExecutionState);
-};
-
-export type RunExecutionOutcome = {
-  artifacts?: Array<RunArtifact>;
-  artifactsTruncated?: boolean;
-  feedback?: string;
-  feedbackTruncated?: boolean;
-  output?: string;
-  outputTruncated?: boolean;
-  signals?: Record<string, string>;
-  status?: string;
-};
-
-export type RunExecutionState = "running" | "completed" | "voided";
-
-export type RunObservation = {
-  active?: Array<RunDetailsActiveItem>;
-  at: number;
-  hasRequest?: boolean;
-  phase: string;
-  suspensionReason?: string;
-  waitingReason?: string;
-};
-
-export type RunSource = "hosted";
-
-export type RunSteps = (Array<string> | Array<[string, (number | null), (number | null)]>);
-
-export type RunTrailItem = {
-  at: (RunTrailItemAt);
-  step: string;
-};
-
-export type RunTrailItemAt = (string | number);
-
-export type Settlement = {
-  commitDays?: Array<number>;
-  firstAt?: string;
-  head?: string;
-  historicalFolders?: Array<Folder>;
-  historyComplete?: boolean;
-  lastAt?: string;
-  locComplete?: boolean;
-  ref?: string;
-  releaseReplay?: (ReleaseReplay | null);
-  stack?: string;
-  stacks?: Array<string>;
-  timeline?: Array<Frame>;
-  totalCommits?: number;
-  totalLoc?: number;
-};
-
-export type Severity = "file" | "folder";

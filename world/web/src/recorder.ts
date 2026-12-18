@@ -1,4 +1,5 @@
 /** Studio-grade composited in-browser timelapse video recorder. */
+import { factoryLabel } from './factory-types.js';
 import { factoryById } from './repository-bindings.js';
 import { drawReplayCaptions, usesReplayCaptions } from './replay-captions';
 import { drawTimelapseHud } from './recording-hud';
@@ -97,7 +98,7 @@ function openMediaRecorder(rec: Capture, canvas: HTMLCanvasElement, mimeInfo: No
 function captureMeta(state: AppState, span: NonNullable<ReturnType<typeof timelineSpan>>) {
   const epStart = span.minT + (span.maxT - span.minT) * state.tlIn;
   const epEnd = span.minT + (span.maxT - span.minT) * state.tlOut;
-  const scopeName = state.releaseReplay?.factory.factory || factoryById(state.factories, state.focusTownId)?.factory || 'world';
+  const scopeName = factoryLabel(state.releaseReplay?.factory || factoryById(state.factories, state.focusTownId)) || 'world';
   const release = state.releaseReplay?.release;
   const name = release ? `${scopeName}-${release.previousTag}-to-${release.latestTag}` : scopeName;
   return { scopeSlug: name.replace(/[^a-z0-9_-]+/gi, '-').slice(0, 160).toLowerCase(), startSlug: fmtIsoDay(epStart), endSlug: fmtIsoDay(epEnd) };

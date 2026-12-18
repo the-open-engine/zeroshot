@@ -40,6 +40,7 @@ fn publishes_local_then_recent_then_older_history_and_keeps_json_complete() {
             runs: Some(vec![]),
             target: crate::feeds::RunTarget::default(),
             factory_feeds: crate::feeds::FactoryFeedSet::none(),
+            previous_workspaces: vec![],
         },
         Some(&|value, _| stages.borrow_mut().push(value)),
     );
@@ -205,6 +206,7 @@ fn custom_hosted_feed_preserves_run_timeline_and_active_run_details() {
             runs: Some(vec![]),
             target: crate::feeds::RunTarget::default(),
             factory_feeds: feeds,
+            previous_workspaces: vec![],
         },
         None,
     );

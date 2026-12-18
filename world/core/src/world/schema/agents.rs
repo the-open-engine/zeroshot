@@ -8,6 +8,7 @@ record! { Expedition {
     }
     optional {
         canonical_repo_root: String,
+        revision: String,
         state: String,
         outcome: String,
         crew: Vec<CrewMember>,

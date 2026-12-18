@@ -1,4 +1,5 @@
 /** Only current requests belong on the live map. Past outcomes stay in history. */
+import { factoryLabel } from './factory-types.js';
 import { parentTownIdOf, townIdOf, type TownId } from './repository-bindings.js';
 import type { Expedition, ExternalAgent, Factory } from './factory-types';
 import { workTitle, type RunDetails } from './run-details';
@@ -56,7 +57,7 @@ function agentTitle(agent: ExternalAgent) {
 
 function repoLabel(factories: Factory[], townId: TownId, fallback?: string) {
   const match = townId !== '' && factories.find(f => townIdOf(f) === townId);
-  return (match && match.factory) || fallback || '';
+  return (match && factoryLabel(match)) || fallback || '';
 }
 
 function waitingAgents(state: AppState) {

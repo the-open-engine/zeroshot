@@ -1,3 +1,4 @@
+import { factoryLabel } from './factory-types.js';
 import { townIdOf, type TownId, factoryById } from './repository-bindings.js';
 import type { WorldApp } from './app-types';
 import { layers } from './layers/registry';
@@ -21,7 +22,7 @@ export function jumpPaletteTarget(app: WorldApp, hit: Selection & { townId: Town
 
 function settlementRows(app: WorldApp, townId: TownId): SearchEntry[] {
   const f = factoryById(app.state.factories, townId);
-  return [{ id: `repo:${f.factory}`, section: 'Settlements', label: f.factory,
+  return [{ id: `repo:${f.factory}`, section: 'Settlements', label: factoryLabel(f),
     detail: `${f.settlement?.totalCommits ?? 0} commits`, keywords: `${f.repoRoot || ''} ${f.branch || ''}`,
     run: () => jumpPaletteTarget(app, { kind: 'factory', townId }) }];
 }
@@ -30,7 +31,7 @@ function folderRows(app: WorldApp, townId: TownId): SearchEntry[] {
   const f = factoryById(app.state.factories, townId);
   return (f.folders || []).map(folder => ({
     id: `folder:${f.factory}:${folder.name}`, section: 'Districts / Folders', label: folder.name,
-    detail: f.factory, keywords: `${f.repoRoot || ''} ${folder.stack || ''}`,
+    detail: factoryLabel(f), keywords: `${f.repoRoot || ''} ${folder.stack || ''}`,
     run: () => jumpPaletteTarget(app, { kind: 'folder', townId, folder }),
   }));
 }

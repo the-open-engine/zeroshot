@@ -1,4 +1,5 @@
 /** A release is a pinned Git range, never a date filter over the live snapshot. */
+import { factoryLabel } from './factory-types.js';
 import { attachedTownId, factoryTownId } from './repository-bindings.js';
 import type { Factory, ReleaseView } from './factory-types';
 import type { WorldSnapshot } from './types';
@@ -8,7 +9,7 @@ export function releaseView(factory: Factory): ReleaseView {
   if (!release) return { release: null, factory };
   return { release, factory: {
     // Projection changes history and activity, never the fields that identify this town.
-    factory: factory.factory, kind: factory.kind, auto: factory.auto, repoId: factory.repoId,
+    factory: factory.factory, displayName: factory.displayName, kind: factory.kind, auto: factory.auto, repoId: factory.repoId,
     repoRoot: factory.repoRoot, webUrl: factory.webUrl,
     // The village endpoint serves current checkout history; range districts come from this pinned settlement.
     folders: release.folders, settlement: { ...release.settlement, head: undefined },
@@ -30,6 +31,6 @@ function weekSessions(source: WorldSnapshot, view: ReleaseView) {
 }
 
 export function releaseLabel(view: ReleaseView) {
-  if (!view.release) return view.factory.factory;
-  return `${view.factory.factory} · ${view.release.previousTag} → ${view.release.latestTag}`;
+  if (!view.release) return factoryLabel(view.factory);
+  return `${factoryLabel(view.factory)} · ${view.release.previousTag} → ${view.release.latestTag}`;
 }

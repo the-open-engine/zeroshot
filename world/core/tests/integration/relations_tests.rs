@@ -11,6 +11,64 @@ use zeroshot_world_core::repo::{
     relations::{SAMPLE_FILES, normalize_slug},
 };
 
+#[test]
+fn repository_identity_references_include_managed_repositories_and_reject_ambiguous_slugs() {
+    use repo::relations::{RelationDetector, RepoDescriptor, Signals};
+    struct References;
+    impl RelationDetector for References {
+        fn kind(&self) -> &'static str {
+            "reference"
+        }
+        fn scan(&self, repo: &RepoDescriptor, _: &[String]) -> Signals {
+            if repo.name == "consumer" {
+                [
+                    ("org/shared".into(), vec!["README.md".into()]),
+                    ("org/unique".into(), vec!["README.md".into()]),
+                ]
+                .into()
+            } else {
+                Signals::new()
+            }
+        }
+    }
+    let dir = tempdir().unwrap();
+    let consumer = init(
+        dir.path(),
+        "consumer",
+        "https://one.example/org/consumer",
+        &[("README.md", "fixture")],
+    );
+    let shared = init(
+        dir.path(),
+        "shared",
+        "https://one.example/org/shared",
+        &[("README.md", "fixture")],
+    );
+    let unique = init(
+        dir.path(),
+        "unique",
+        "https://one.example/org/unique",
+        &[("README.md", "fixture")],
+    );
+    let mut managed = entry(&consumer);
+    managed["targets"] = json!(["eligible"]);
+    let mut entries = vec![managed, entry(&shared), entry(&unique)];
+    assert_eq!(repo::relations::discover(&entries, &[&References]).len(), 2);
+    let collision = init(
+        dir.path(),
+        "other-shared",
+        "https://two.example/org/shared",
+        &[("README.md", "fixture")],
+    );
+    entries.push(entry(&collision));
+    for entries in [entries.clone(), entries.into_iter().rev().collect()] {
+        let relations = repo::relations::discover(&entries, &[&References]);
+        assert_eq!(relations.len(), 1);
+        assert_eq!(relations[0]["to"], "unique");
+        assert_eq!(relations[0]["toRepoId"], "one.example/org/unique");
+    }
+}
+
 fn commit(dir: &Path) {
     git(dir, &["commit", "-qm", "fixture"]);
 }

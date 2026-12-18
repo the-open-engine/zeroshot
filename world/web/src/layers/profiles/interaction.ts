@@ -1,3 +1,4 @@
+import { factoryLabel } from '../../factory-types.js';
 import { outputLabel } from './output';
 /** The compound is always open. Its sign names the profile at town zoom and inspects work up close. */
 import { LABEL_CONFIG } from '../../constants';
@@ -117,7 +118,7 @@ export const profileInteraction: Pick<Layer<ProfileFactory>, 'selections' | 'lab
   targets(app) {
     return (app.state.world?.compounds ?? []).flatMap(town => (town.profiles ?? []).map(item => ({
       id: `profile:${item.key}`, section: 'Graph profiles', label: item.name,
-      detail: [town.f.factory, runCount(item)].filter(Boolean).join(' · '),
+      detail: [factoryLabel(town.f), runCount(item)].filter(Boolean).join(' · '),
       keywords: 'zeroshot graph profiles factory factories assembly line floor', active: item.active,
       run() {
         app.hud.actions.openInspect(selection(item));

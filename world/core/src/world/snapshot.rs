@@ -33,6 +33,7 @@ pub(super) struct SnapshotOptions {
     pub runs: Option<Vec<Value>>,
     pub target: feeds::RunTarget,
     pub factory_feeds: feeds::FactoryFeedSet,
+    pub previous_workspaces: Vec<super::schema::WorkspaceState>,
 }
 
 pub(super) fn profile<T>(name: &str, f: impl FnOnce() -> T) -> T {
@@ -245,6 +246,17 @@ pub(super) fn assemble(
     let mut targets = profile("targets.load", || {
         Targets::load(paths, &options.factory_feeds)
     });
+    let previous = std::mem::take(&mut options.previous_workspaces);
+    super::identity::merge_views(&mut options.previous_workspaces, previous);
+    for view in &mut targets.workspaces {
+        if let Some(previous) = options
+            .previous_workspaces
+            .iter()
+            .find(|old| view.same_scope(old))
+        {
+            view.retain_history(previous);
+        }
+    }
     let mut data = empty_snapshot(options.focus, &options.config_dir);
     targets.local();
     let mut metadata = SnapshotMetadata::from_entries(&targets.configs, &targets.entries);
@@ -295,6 +307,7 @@ pub(super) fn assemble(
     entries::apply_lane_states(&mut targets.entries, &runs.all);
     metadata.update_entries(&targets.entries);
     data["factories"] = Value::Array(targets.entries);
+    super::compatibility::append(&mut data, &targets.workspaces);
     if let Some(data) = data.as_object_mut() {
         data.remove("hydrating");
     }
@@ -312,6 +325,7 @@ pub fn snapshot_once(config: &super::WorldConfig, all_runs: Option<Vec<Value>>) 
             runs: all_runs,
             target: feeds::RunTarget::default(),
             factory_feeds: config.factory_feeds.clone(),
+            previous_workspaces: vec![],
         },
         None,
     )
@@ -346,6 +360,7 @@ pub fn snapshot_public_once(config: &super::WorldConfig) -> Value {
             runs: Some(Vec::new()),
             target: feeds::RunTarget::default(),
             factory_feeds: feeds::FactoryFeedSet::none(),
+            previous_workspaces: vec![],
         },
         None,
     )

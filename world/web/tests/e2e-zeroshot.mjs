@@ -19,10 +19,13 @@ execFileSync(
     'target',
     '-p',
     'zeroshot-world-core',
-    '--lib',
     '--',
     'render::remote::forge::tests',
     'world::targets::tests',
+    'world::identity::tests',
+    'world::identity::conflicts_tests',
+    'relations_tests::repository_identity',
+    'workspace_identity_tests',
   ],
   { cwd: resolve(import.meta.dirname, '../../..'), stdio: 'inherit' }
 );

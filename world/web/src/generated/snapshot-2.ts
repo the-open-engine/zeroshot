@@ -3,22 +3,35 @@ import type { Activity } from './snapshot-1';
 import type { BranchStatus } from './snapshot-1';
 import type { Category } from './snapshot-1';
 import type { Change } from './snapshot-1';
-import type { Collision } from './snapshot-1';
 import type { Connections } from './snapshot-1';
 import type { CrewMember } from './snapshot-1';
 import type { Diff } from './snapshot-1';
-import type { Expedition } from './snapshot-1';
-import type { ExternalAgent } from './snapshot-1';
+import type { EntityId } from './snapshot-1';
 import type { Operations } from './snapshot-3';
 import type { PullRequest } from './snapshot-3';
-import type { Relation } from './snapshot-3';
 import type { RepoPipelineData } from './snapshot-3';
 import type { Run } from './snapshot-3';
 import type { RunDetailsNodesItem } from './snapshot-3';
-import type { RunDiscovery } from './snapshot-3';
-import type { Settlement } from './snapshot-3';
-import type { SnapshotDataMarkerDiagnostics } from './snapshot-4';
+import type { Settlement } from './snapshot-4';
 import type { WorkItem } from './snapshot-4';
+
+export type ExternalAgentReview = {
+  added?: number;
+  base?: string;
+  deleted?: number;
+  files?: number;
+  head?: string;
+  mergedHead?: string;
+  url?: string;
+};
+
+export type ExternalAgentSubagentsItem = {
+  action?: string;
+  file?: string;
+  folder?: string;
+  id: string;
+  label?: string;
+};
 
 export type Factory = {
   active?: boolean;
@@ -39,6 +52,7 @@ export type Factory = {
   deliveredTotal?: number;
   diff?: (Diff | null);
   dirty?: (boolean | null);
+  displayName?: string;
   epicTimeline?: Array<WorkItem>;
   epics?: Array<WorkItem>;
   error?: string;
@@ -78,6 +92,16 @@ export type Factory = {
   webUrl?: string;
   workSource?: string;
   worktree?: boolean;
+};
+
+export type FactoryRecord = {
+  id: (EntityId);
+  label: string;
+};
+
+export type FactoryRepositoryLink = {
+  factory: (EntityId);
+  repository: (EntityId);
 };
 
 export type FactoryStallConfig = {
@@ -171,6 +195,15 @@ export type GraphProfile = {
   name: string;
   nodes: Array<RunDetailsNodesItem>;
   topologyId?: string;
+};
+
+export type GraphVersion = {
+  edges: Array<GraphEdge>;
+  factory?: EntityId;
+  flow?: FlowNode;
+  id: (EntityId);
+  nodes: Array<RunDetailsNodesItem>;
+  version: string;
 };
 
 export type HarnessDescriptor = {
@@ -274,43 +307,3 @@ export type LaneJob = {
   kind?: string;
   title?: string;
 };
-
-export type LoadingSnapshot = {
-  at?: string;
-  cached?: boolean;
-  collisions?: Array<Collision>;
-  defaultFocus?: number;
-  expeditionTimeline?: Array<Expedition>;
-  expeditions?: Array<Expedition>;
-  externalAgentTimeline?: Array<ExternalAgent>;
-  externalAgents?: Array<ExternalAgent>;
-  factories?: Array<Factory>;
-  harnesses?: Array<HarnessDescriptor>;
-  hiddenTargets?: Array<string>;
-  host?: HostConfig;
-  hostRevision?: number;
-  hydrating?: boolean;
-  loading: true;
-  markerDiagnostics?: SnapshotDataMarkerDiagnostics;
-  markers?: Array<Marker>;
-  relations?: Array<Relation>;
-  runDiscovery?: RunDiscovery;
-  schemaVersion: 1;
-};
-
-export type Marker = {
-  at: string;
-  attachedTo?: string;
-  id: string;
-  kind: string;
-  label?: (string | null);
-  path?: string;
-  repo: string;
-  repoId?: string;
-  severity?: MarkerSeverity;
-  source?: string;
-  until?: (string | null);
-  url?: (string | null);
-};
-
-export type MarkerSeverity = "info" | "ok" | "warn" | "error";

@@ -1,3 +1,4 @@
+import { factoryLabel, factoryTargetLabels } from './factory-types.js';
 import { grouping, baseName } from './village-grouping.js';
 /** Single source of truth for world hitbox registration across World and custom themes. */
 import { type TownId } from './repository-bindings.js';
@@ -212,7 +213,7 @@ function addCompoundHits(env: RenderEnv, comp: Compound, refNow: number) {
   const { townId, f, cx, cy, maturity } = comp;
   const [hsx, hsy] = toScreen(cam, cx, cy, Math.round((comp.peakZ || townApexZ(maturity)) * 0.42));
   const ageStr = fmtAgeDays(comp.ageDays);
-  hits.addPoint({ x: hsx, y: hsy, r: Math.max(townMinHitRadius(cam.scale), (24 + townCoreR(maturity) * 18) * cam.scale), kind: 'factory', townId, label: f.factory, sub: [overall(state, f, comp.epochMs)[0], ageStr ? `last commit ${ageStr}` : null].filter(Boolean).join(' · ') });
+  hits.addPoint({ x: hsx, y: hsy, r: Math.max(townMinHitRadius(cam.scale), (24 + townCoreR(maturity) * 18) * cam.scale), kind: 'factory', townId, label: factoryLabel(f), sub: [overall(state, f, comp.epochMs)[0], ageStr ? `last commit ${ageStr}` : null].filter(Boolean).join(' · ') });
   const vFrame = state.villageFrames?.get(townId);
   for (const d of comp.districts) {
     if (skipDistrictHit(vFrame, d, cam.scale)) continue;
@@ -240,7 +241,7 @@ function addMetaHits(env: RenderEnv, meta: MetaTower, refNow: number) {
     hits.addPoint({ x: wsx, y: wsy, r: 14 * cam.scale, kind: 'worker', townId, k: 0, j, step: m.step, label: m.step, sub: wSub });
   });
   const [mx, my] = toScreen(cam, x, y, tall * 0.8);
-  hits.addPoint({ x: mx, y: my, r: 32 * cam.scale, kind: 'factory', townId, label: f.factory, sub: `${overall(state, f, meta.epochMs)[0]} · targets ${(f.targets || []).join(', ')}` });
+  hits.addPoint({ x: mx, y: my, r: 32 * cam.scale, kind: 'factory', townId, label: factoryLabel(f), sub: `${overall(state, f, meta.epochMs)[0]} · targets ${factoryTargetLabels(f, state.factories).join(', ')}` });
   (meta.metaSeats || []).forEach(s => addRestingSeatHit(env, s, refNow));
 }
 

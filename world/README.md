@@ -85,3 +85,23 @@ zeroshot world --factory-feed /path/to/factory-adapter
 The Rust crates here form a separate Cargo workspace to keep the renderer and its test suite
 independent of normal CLI builds. The parent CLI links the launcher library in `cli/`, which
 uses the replay engine in `core/`. Refresh both lockfiles when changing a shared dependency.
+
+Factory Feed v1 can also supply `workspaces`, an array of typed authorized views, instead of
+legacy factory rows. Each view lists its authorized sources and separate repositories,
+factories, eligibility links, immutable graph versions, runs, executions, sessions, artifacts
+and managed work. An entity identity is `{ "source": "provider", "id": "external-id" }`;
+IDs retain their original bytes. Only explicit verified aliases join source namespaces within
+the same scope. Labels, repository eligibility and repository references never establish
+execution parentage. Each run supplies its own checkout, revision and admitted graph version.
+
+The [snapshot schema](docs/snapshot-v1.schema.json), [feed schema](docs/factory-feed-v1.schema.json)
+and [generated consumer fixture](web/src/generated/workspace-fixture.ts) describe this additive
+contract. A graph version needs a distinct immutable ID; replacing a factory's graph does not
+replace versions referenced by historical runs. Live refreshes retain admitted run history,
+while missing or conflicting references produce no visible edge. The renderer receives one
+v1 compatibility projection with opaque routing keys and separate display labels. Existing v1
+snapshots remain readable, and public export removes native workspace state and activity.
+When overlapping views contain different additive fields, `extensionObservations` preserves
+their original workspace and scope metadata while entity claims still share one scope.
+Refreshes retain canonical identities as same-key alias claims, so later competing mappings
+stay unresolved. Feed failures preserve admission history while the snapshot reports current errors.

@@ -17,6 +17,9 @@ impl WorldStore {
 
     pub(super) fn refresh_loop(&self) {
         let mut first = true;
+        // Error snapshots and absent views are presentation state, not a reset
+        // of admission history. Keep the last published state of each scope.
+        let mut admitted_workspaces = crate::world::identity::read_views(&self.cache.read().data);
         let mut signal = self.signal.lock();
         while !signal.stopping {
             let generation = signal.generation;
@@ -38,11 +41,22 @@ impl WorldStore {
                 runs: None,
                 target: crate::feeds::RunTarget::default(),
                 factory_feeds: self.factory_feeds.clone(),
+                previous_workspaces: admitted_workspaces.clone(),
             };
             let local = |data, _: &crate::world::metadata::SnapshotMetadata| self.replace(data);
             let (data, _) = snapshot::assemble(&paths, options, first.then_some(&local));
             self.publish_history(data);
             let published = Arc::clone(&self.cache.read().data);
+            for view in crate::world::identity::read_views(&published) {
+                if let Some(previous) = admitted_workspaces
+                    .iter_mut()
+                    .find(|old| old.same_scope(&view))
+                {
+                    *previous = view;
+                } else {
+                    admitted_workspaces.push(view);
+                }
+            }
             self.last_map.save(&published);
             first = false;
             signal = self.signal.lock();

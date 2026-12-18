@@ -6,6 +6,7 @@ impl SnapshotData {
     /// and heavy checkout-only data while preserving settlements, folders, and
     /// cross-repository relation edges.
     pub fn sanitize_public(&mut self) {
+        self.workspaces = None;
         self.expeditions.clear();
         self.expedition_timeline.clear();
         self.external_agents.clear();

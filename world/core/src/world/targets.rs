@@ -94,6 +94,7 @@ pub(super) struct Targets {
     factory_indices: Vec<usize>,
     factory_aliases: BTreeMap<usize, String>,
     pub(super) feed_runs: Option<Vec<Value>>,
+    pub(super) workspaces: Vec<schema::WorkspaceState>,
 }
 
 impl Targets {
@@ -147,6 +148,10 @@ impl Targets {
     fn ingest_feed(&mut self, label: &str, result: crate::error::Result<FactoryFeedPayload>) {
         match result {
             Ok(payload) => {
+                if let Some(views) = payload.workspaces {
+                    super::identity::merge_views(&mut self.workspaces, views);
+                    return;
+                }
                 if !payload.runs.is_empty() {
                     self.feed_runs
                         .get_or_insert_with(Vec::new)

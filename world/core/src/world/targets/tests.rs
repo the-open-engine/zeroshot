@@ -4,6 +4,136 @@ use serde_json::json;
 use std::{path::Path, sync::Arc};
 use crate::world::{WorldConfig, snapshot_once, village_source_in};
 
+#[test]
+fn typed_workspace_keeps_shared_factories_and_exact_run_associations() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace: Value =
+        serde_json::from_str(include_str!("../../../tests/fixtures/workspace-state.json")).unwrap();
+    let path = dir.path().join("native.json");
+    std::fs::write(
+        &path,
+        json!({"version":1, "workspaces":[workspace]}).to_string(),
+    )
+    .unwrap();
+    let config = WorldConfig::new(dir.path()).factory_feeds(FactoryFeedSet::from_sources(vec![
+        crate::feeds::FactoryFeedSource::File(path),
+    ]));
+    let data = snapshot_once(&config, Some(vec![]));
+    let rows = data["factories"].as_array().unwrap();
+    assert_eq!(rows.iter().filter(|r| r["kind"] == "factory").count(), 2);
+    assert_eq!(rows.iter().filter(|r| r["kind"] == "repo").count(), 3);
+    assert_eq!(data["expeditionTimeline"].as_array().unwrap().len(), 3);
+    let runs = data["expeditionTimeline"].as_array().unwrap();
+    let managed = runs.iter().find(|r| r["title"] == "Managed").unwrap();
+    assert_eq!(managed["checkoutRoot"], "/synthetic/checkouts/second");
+    assert_eq!(managed["revision"], "admitted-revision");
+    let first = rows.iter().find(|r| r["displayName"] == "First").unwrap();
+    let second = rows.iter().find(|r| r["displayName"] == "Second").unwrap();
+    assert_eq!(managed["attachedTo"], second["factory"]);
+    assert_ne!(managed["attachedTo"], first["factory"]);
+    let shared = rows.iter().find(|r| r["displayName"] == "Shared").unwrap();
+    assert_eq!(shared["targets"].as_array().unwrap().len(), 2);
+    assert_eq!(shared["runTimeline"].as_array().unwrap().len(), 1);
+    assert_eq!(shared["history"].as_array().unwrap().len(), 1);
+    assert_eq!(data["externalAgentTimeline"].as_array().unwrap().len(), 2);
+    assert_eq!(data["workspaces"][0]["runs"].as_array().unwrap().len(), 3);
+}
+
+#[test]
+fn typed_workspace_replays_selected_checkout_and_bare_repository_without_activity() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("main");
+    std::fs::create_dir(&main).unwrap();
+    let canonical = git_repo(&main);
+    std::fs::create_dir(main.join("src")).unwrap();
+    std::fs::write(main.join("src/main.rs"), "fn main() {}\n").unwrap();
+    git(&main, &["add", "."]);
+    git(&main, &["commit", "-qm", "Main"]);
+    // Relative destinations also work with canonical Windows paths.
+    git(&main, &["worktree", "add", "-b", "selected", "../selected"]);
+    let selected = dir.path().join("selected");
+    std::fs::create_dir(selected.join("selected_only")).unwrap();
+    std::fs::write(
+        selected.join("selected_only/lib.rs"),
+        "pub fn selected() {}\n",
+    )
+    .unwrap();
+    git(&selected, &["add", "."]);
+    git(&selected, &["commit", "-qm", "Selected"]);
+    git(dir.path(), &["clone", "--bare", "main", "bare.git"]);
+    let bare = dir.path().join("bare.git").canonicalize().unwrap();
+    let selected = selected.canonicalize().unwrap();
+    let path = dir.path().join("native.json");
+    std::fs::write(&path, json!({"version":1,"workspaces":[{
+        "scope":{"id":"local","sources":["git"]},
+        "repositories":[
+            {"id":{"source":"git","id":"main"},"label":"Main", "repoRoot":canonical,"checkoutRoot":selected},
+            {"id":{"source":"git","id":"bare"},"label":"Bare", "repoRoot":bare,"checkoutRoot":null}
+        ]
+    }]}).to_string()).unwrap();
+    let config = WorldConfig::new(dir.path()).factory_feeds(FactoryFeedSet::from_sources(vec![
+        crate::feeds::FactoryFeedSource::File(path),
+    ]));
+    for _ in 0..2 {
+        let data = snapshot_once(&config, Some(vec![]));
+        let rows = data["factories"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        let main = rows.iter().find(|r| r["displayName"] == "Main").unwrap();
+        let bare = rows.iter().find(|r| r["displayName"] == "Bare").unwrap();
+        assert_eq!(main["checkoutRoot"], json!(selected));
+        assert!(
+            main["folders"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f["name"] == "selected_only")
+        );
+        assert_ne!(main["settlement"]["head"], bare["settlement"]["head"]);
+        assert_eq!(bare["checkoutRoot"], Value::Null);
+        assert!(bare["settlement"]["totalCommits"].as_i64().unwrap() >= 2);
+        assert!(data["expeditionTimeline"].as_array().unwrap().is_empty());
+        assert!(data["externalAgentTimeline"].as_array().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn legacy_routing_does_not_guess_from_labels_titles_or_path_substrings() {
+    use crate::world::expedition_route::ExpeditionRoute;
+    let configs = vec![crate::feeds::FactoryBinding {
+        name: "same".into(),
+        ..Default::default()
+    }];
+    let entries = vec![json!({"factory":"same", "repoId":"native:one"})];
+    for run in [
+        json!({"runId":"title", "title":"same needs review"}),
+        json!({"runId":"path", "cwd":"/synthetic/same-unrelated"}),
+        json!({"runId":"slug", "source":{"repository":"same"}}),
+    ] {
+        assert!(
+            ExpeditionRoute::resolve(&run, &configs, &entries)
+                .target(&entries)
+                .is_none()
+        );
+    }
+    let duplicate_labels = vec![
+        entries[0].clone(),
+        json!({"factory":"same", "repoId":"native:two"}),
+    ];
+    let run = json!({"runId":"explicit", "attachedTo":"same"});
+    assert!(
+        ExpeditionRoute::resolve(&run, &[], &duplicate_labels)
+            .target(&duplicate_labels)
+            .is_none()
+    );
+    let run = json!({"runId":"verified", "attachedTo":"same", "repoId":"native:two"});
+    assert_eq!(
+        ExpeditionRoute::resolve(&run, &[], &duplicate_labels)
+            .target(&duplicate_labels)
+            .unwrap()["repoId"],
+        "native:two"
+    );
+}
+
 fn git(root: &Path, args: &[&str]) {
     let mut command = run_strings(&[
         "git",

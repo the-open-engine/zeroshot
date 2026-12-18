@@ -1,4 +1,5 @@
 /** Pure row metadata formatting, sorting, and stable identity helpers for the settlement scope switcher. */
+import { factoryLabel } from '../factory-types.js';
 import { type TownId, factoryById } from '../repository-bindings.js';
 import type { Factory } from '../factory-types';
 import { isActive } from '../selectors';
@@ -27,7 +28,7 @@ export function sortScopeTowns(state: AppState, indices: TownId[]): TownId[] {
     const fb = factoryById(state.factories, b);
     const diff = rowPriority(state, fa) - rowPriority(state, fb);
     if (diff !== 0) return diff;
-    return (fa?.factory || '').localeCompare(fb?.factory || '', undefined, { sensitivity: 'base' });
+    return factoryLabel(fa).localeCompare(factoryLabel(fb), undefined, { sensitivity: 'base' });
   });
 }
 

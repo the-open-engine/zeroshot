@@ -4,6 +4,15 @@ import type { Factory as WireFactory, Folder as WireFolder, ReleaseReplay } from
 export type Factory = Omit<WireFactory, 'lanes' | 'folders'> & {
   layoutDefinition?: import('./village-layouts').VillageLayout;
   folders?: Folder[]; layoutView?: import('./village-types').LayoutTree; layoutTree?: import('./village-types').LayoutTree; layoutParents?: Map<string, string>; lanes?: import('./activity-types').Lane[]; _projectedEpochMs?: number };
+
+/** Native display labels are independent of the v1 renderer's routing key. */
+export function factoryLabel(factory: Pick<Factory, 'factory' | 'displayName'> | undefined) {
+  return factory?.displayName ?? factory?.factory ?? '';
+}
+
+export function factoryTargetLabels(factory: Pick<Factory, 'targets'>, factories: Factory[]) {
+  return (factory.targets ?? []).map(id => factoryLabel(factories.find(f => f.factory === id)) || id);
+}
 /** Usable local checkout, separate from the settlement's canonical repository identity. */
 export function workingCheckout(value?: { checkoutRoot?: string | null; repoRoot?: string }) {
   return value?.checkoutRoot === undefined ? value?.repoRoot : value.checkoutRoot || undefined;

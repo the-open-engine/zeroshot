@@ -1,4 +1,5 @@
 /** Canvas recording overlay. Optional tokens inherit safe defaults for older drop-in skins. */
+import { factoryLabel } from './factory-types.js';
 import { factoryById } from './repository-bindings.js';
 import { stepsStateAt } from './projection';
 import type { Expedition } from './factory-types';
@@ -44,7 +45,7 @@ function hudCaption(state: AppState) {
   const span = timelineSpan(state);
   if (!span) return null;
   const ep = state.tlLive ? span.fullMaxT : replayEpoch(state, span)!;
-  const scopeName = state.releaseReplay ? releaseLabel(state.releaseReplay) : factoryById(state.factories, state.focusTownId)?.factory || null;
+  const scopeName = state.releaseReplay ? releaseLabel(state.releaseReplay) : factoryLabel(factoryById(state.factories, state.focusTownId)) || null;
   const dateStr = (span.maxT - span.minT) <= 2 * 86400000 ? fmtEpochLabel(ep, span) : fmtDate(ep);
   return { scopeName, dateStr };
 }

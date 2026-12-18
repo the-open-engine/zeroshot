@@ -71,7 +71,7 @@ fn repos(entries: &[Value]) -> Vec<RepoDescriptor> {
     let mut seen = BTreeSet::new();
     let candidates: Vec<_> = entries
         .iter()
-        .filter(|e| !populated(&e["error"]) && !populated(&e["targets"]))
+        .filter(|e| !populated(&e["error"]))
         .filter_map(|entry| {
             let root = entry["repoRoot"].as_str()?;
             let name = entry["factory"].as_str()?;
@@ -187,7 +187,13 @@ pub fn discover(entries: &[Value], detectors: &[&dyn RelationDetector]) -> Vec<V
         let others: Vec<_> = slugs.iter().filter(|s| **s != r.slug).cloned().collect();
         detectors
             .iter()
-            .map(|d| (d.kind(), d.scan(r, &others)))
+            .map(|d| {
+                let mut signals = d.scan(r, &others);
+                // Hostless owner/repo evidence cannot choose between native
+                // repositories on different servers (or independent clones).
+                signals.retain(|slug, _| repos.iter().filter(|r| r.slug == *slug).count() == 1);
+                (d.kind(), signals)
+            })
             .collect()
     });
     let scanned: Vec<_> = repos

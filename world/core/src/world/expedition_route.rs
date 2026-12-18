@@ -48,13 +48,7 @@ impl<'a> ExpeditionRoute<'a> {
         // Runs started from a repository report no local folder; replay uses the same rule.
         let root = local.or_else(|| repo::checkouts::source_root(run, entries));
         let remote = remote && root.is_some();
-        let attached = attached_to(
-            configs,
-            run,
-            root.as_deref(),
-            cwd.unwrap_or_default(),
-            entries,
-        );
+        let attached = attached_to(configs, run, root.as_deref(), entries);
         let repo_id = run["repoId"]
             .as_str()
             .filter(|id| !id.is_empty())
@@ -79,14 +73,16 @@ impl<'a> ExpeditionRoute<'a> {
 
     pub fn target<'e>(&self, entries: &'e [Value]) -> Option<&'e Value> {
         let name = self.attached.as_deref()?;
-        entries.iter().find(|item| {
+        let mut matching = entries.iter().filter(|item| {
             item.get("error").is_none()
                 && item["factory"] == name
                 && self
                     .repo_id
                     .as_ref()
                     .is_none_or(|id| item["repoId"].is_null() || item["repoId"] == *id)
-        })
+        });
+        let first = matching.next()?;
+        matching.next().is_none().then_some(first)
     }
 
     pub fn snapshot(&self, run: &Value) -> Value {
@@ -138,7 +134,6 @@ fn attached_to(
     configs: &[FactoryBinding],
     run: &Value,
     root: Option<&str>,
-    cwd: &str,
     entries: &[Value],
 ) -> Option<String> {
     if let Some(id) = run["repoId"].as_str().filter(|id| !id.is_empty()) {
@@ -157,20 +152,23 @@ fn attached_to(
                 .then(|| text(first, "factory").to_owned())
         };
     }
-    if let Some(explicit) = run["attachedTo"].as_str().filter(|s| !s.is_empty())
-        && entries.iter().any(|item| item["factory"] == explicit)
-    {
-        return Some(explicit.to_owned());
+    if let Some(explicit) = run["attachedTo"].as_str().filter(|s| !s.is_empty()) {
+        let mut matching = entries.iter().filter(|item| item["factory"] == explicit);
+        if matching.next().is_some() {
+            return matching.next().is_none().then(|| explicit.to_owned());
+        }
     }
-    let title = text(run, "title").to_lowercase();
-    let cwd = cwd.to_lowercase();
-    for cfg in configs {
-        let name = cfg.name.to_lowercase();
-        let matches_lane = cfg.lanes.iter().any(|lane| {
-            cwd.contains(&lane.checkout.to_string_lossy().to_lowercase())
-                || root.is_some_and(|root| repo::repo_root(&lane.checkout).as_deref() == Some(root))
-        });
-        if title.contains(&name) || cwd.contains(&name) || matches_lane {
+    let mut lanes = configs.iter().filter(|cfg| {
+        cfg.lanes.iter().any(|lane| {
+            !lane.workspace
+                && root.is_some_and(|root| repo::repo_root(&lane.checkout).as_deref() == Some(root))
+        })
+    });
+    if let Some(cfg) = lanes.next()
+        && lanes.next().is_none()
+    {
+        let mut matching = entries.iter().filter(|item| item["factory"] == cfg.name);
+        if matching.next().is_some() && matching.next().is_none() {
             return Some(cfg.name.clone());
         }
     }
@@ -181,13 +179,10 @@ fn attached_to(
     {
         let needle = repo_slug.to_ascii_lowercase();
         let mut matching = entries.iter().filter(|item| {
-            item["factory"]
+            item["webUrl"]
                 .as_str()
-                .is_some_and(|f| f.eq_ignore_ascii_case(&needle))
-                || item["webUrl"]
-                    .as_str()
-                    .and_then(|u| repo::git_tools::normalize_slug(u, None))
-                    .is_some_and(|slug| slug.trim_end_matches('/').eq_ignore_ascii_case(&needle))
+                .and_then(|u| repo::git_tools::normalize_slug(u, None))
+                .is_some_and(|slug| slug.trim_end_matches('/').eq_ignore_ascii_case(&needle))
         });
         // A hostless slug cannot choose between servers; a known checkout can.
         if let Some(found) = matching.next()
@@ -198,10 +193,14 @@ fn attached_to(
     }
     let root = root?;
     let canonical = repo::checkouts::canonical_root(root);
-    entries
+    let mut matching = entries
         .iter()
-        .find(|item| item["repoRoot"] == root || item["repoRoot"] == canonical)
-        .map(|item| text(item, "factory").to_owned())
+        .filter(|item| item["repoRoot"] == root || item["repoRoot"] == canonical);
+    let first = matching.next()?;
+    matching
+        .next()
+        .is_none()
+        .then(|| text(first, "factory").to_owned())
 }
 
 fn expedition(
@@ -334,7 +333,7 @@ mod tests {
             let run = json!({"source": {"repository": slug}});
             let entries = vec![json!({"factory":"display-name", "webUrl":url})];
             assert_eq!(
-                attached_to(&[], &run, None, "", &entries).as_deref(),
+                attached_to(&[], &run, None, &entries).as_deref(),
                 Some("display-name"),
                 "{url}"
             );

@@ -1,4 +1,5 @@
 /** Priority-culled canvas overlay labels (shared structured descriptors for DOM + recorder). */
+import { factoryLabel } from './factory-types.js';
 import { type TownId } from './repository-bindings.js';
 import { isFailedOperationState } from './activity-types.js';
 import { settlementLabel } from './branch-labels';
@@ -112,13 +113,13 @@ function collectTownMainLabel(ctx: LabelContext, comp: Compound, townPinned: boo
   const prHtml = townPrHtml(ctx.state, comp, townPinned, tier);
   ctx.add({
     id: `f-${townId}`,
-    html: `${isFac ? COG_SVG : ''}<span class="label-name">${esc(f.factory)}</span>${subHtml}${age.html}${prHtml}`,
+    html: `${isFac ? COG_SVG : ''}<span class="label-name">${esc(factoryLabel(f))}</span>${subHtml}${age.html}${prHtml}`,
     cls: townCls(ctx, comp, townPinned, tone, isRuin),
     x: bx, y: by0 - 24, wx: cx, wy: cy, prio: townPinned ? LABEL_CONFIG.prio.pinned : LABEL_CONFIG.prio.town,
-    selection: { kind: 'factory', townId, label: f.factory, sub: subText },
+    selection: { kind: 'factory', townId, label: factoryLabel(f), sub: subText },
     onclick: () => { ctx.actions.focusOn(townId); ctx.actions.openInspect({ kind: 'factory', townId }); },
     ondblclick: () => focusTopDistrict(ctx, comp),
-    rec: { kind: 'town', title: f.factory, sub: subText, age: age.label, isRuin, isFac },
+    rec: { kind: 'town', title: factoryLabel(f), sub: subText, age: age.label, isRuin, isFac },
   });
 }
 
@@ -161,11 +162,11 @@ function collectSingleMetaLabel(ctx: LabelContext, m: MetaTower) {
   const [mx, my] = toScreen(ctx.cam, m.x, m.y, m.depth >= 2 ? 96 + (m.depth - 2) * 10 : 70);
   const subHtml = word !== 'idle' ? ` <span class="sub">${word}</span>` : '';
   ctx.add({
-    id: `mt-${m.townId}`, html: `${esc(m.f.factory)}${subHtml}`,
+    id: `mt-${m.townId}`, html: `${esc(factoryLabel(m.f))}${subHtml}`,
     cls: `wl wl-meta${failed ? ' failed' : ''}`, x: mx, y: my, prio: metaLabelPrio(pinned, m.on, failed),
     selection: { kind: 'factory', townId: m.townId },
     onclick: () => { ctx.actions.focusOn(m.townId); ctx.actions.openInspect({ kind: 'factory', townId: m.townId }); },
-    rec: m.on ? { kind: 'badge', title: `${m.f.factory} · ${word}` } : null,
+    rec: m.on ? { kind: 'badge', title: `${factoryLabel(m.f)} · ${word}` } : null,
   });
 }
 
