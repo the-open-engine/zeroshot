@@ -195,13 +195,9 @@ struct FactoryRunIds {
 }
 
 impl FactoryRunIds {
-    // Retain provider IDs and checkout/URL aliases across sparse metadata reads.
-    fn for_entry<'a>(
-        factories: &'a mut Vec<Self>,
-        entry: &super::FactoryFeedEntry,
-    ) -> Option<&'a mut Self> {
+    fn from_entry(entry: &super::FactoryFeedEntry) -> Self {
         let binding = entry.binding();
-        let aliases: std::collections::BTreeSet<_> = [
+        let aliases = [
             binding
                 .repository_root(entry)
                 .as_deref()
@@ -215,21 +211,48 @@ impl FactoryRunIds {
         .into_iter()
         .flatten()
         .collect();
-        let matching: Vec<_> = factories
+        Self {
+            name: entry.name.clone(),
+            repo_id: entry.repo_id.clone(),
+            aliases,
+            ..Self::default()
+        }
+    }
+
+    fn compatible(&self, entry: &Self) -> bool {
+        entry
+            .repo_id
+            .as_ref()
+            .is_none_or(|id| self.repo_id.as_ref().is_none_or(|known| known == id))
+            && (entry.aliases.is_empty()
+                || self.aliases.is_empty()
+                || !self.aliases.is_disjoint(&entry.aliases))
+    }
+
+    // Retain provenance through sparse metadata and unambiguous display renames.
+    fn for_entry<'a>(
+        factories: &'a mut Vec<Self>,
+        entry: &Self,
+        current: &[Self],
+    ) -> Option<&'a mut Self> {
+        let mut matching: Vec<_> = factories
             .iter()
             .enumerate()
-            .filter(|(_, known)| {
-                known.name == entry.name
-                    && entry
-                        .repo_id
-                        .as_ref()
-                        .is_none_or(|id| known.repo_id.as_ref().is_none_or(|known| known == id))
-                    && (aliases.is_empty()
-                        || known.aliases.is_empty()
-                        || !known.aliases.is_disjoint(&aliases))
-            })
+            .filter(|(_, known)| known.compatible(entry))
             .map(|(index, _)| index)
             .collect();
+        let named = matching.iter().any(|&i| factories[i].name == entry.name);
+        matching.retain(|&i| {
+            let known = &factories[i];
+            if named {
+                return known.name == entry.name;
+            }
+            // Factories still reported separately must keep separate provenance.
+            !known.aliases.is_disjoint(&entry.aliases)
+                && !current
+                    .iter()
+                    .any(|other| other.name == known.name && known.compatible(other))
+        });
         let index = match matching.as_slice() {
             [index] => *index,
             [] => {
@@ -243,7 +266,8 @@ impl FactoryRunIds {
             _ => return None,
         };
         let known = &mut factories[index];
-        known.aliases.extend(aliases);
+        known.name = entry.name.clone();
+        known.aliases.extend(entry.aliases.iter().cloned());
         if entry.repo_id.is_some() {
             known.repo_id = entry.repo_id.clone();
         }
@@ -331,11 +355,13 @@ impl RunFeedSet {
                 .filter(|id| !id.is_empty())
                 .map(str::to_owned),
         );
+        let bindings: Vec<_> = factories.iter().map(FactoryRunIds::from_entry).collect();
         factories
             .iter()
-            .map(|entry| {
+            .zip(&bindings)
+            .map(|(entry, binding)| {
                 let mut unassigned = FactoryRunIds::default();
-                let references = FactoryRunIds::for_entry(&mut ids.factories, entry);
+                let references = FactoryRunIds::for_entry(&mut ids.factories, binding, &bindings);
                 let identified = references.is_some();
                 let references = references.unwrap_or(&mut unassigned);
                 for run in factory_references(entry).filter(|run| !run.id.is_empty()) {

@@ -354,6 +354,118 @@ fn hosted_operation_provenance_survives_optional_repository_metadata() {
     hosted_provenance_survives_optional_repository_metadata(false);
 }
 
+fn check_factory_rename(timeline: bool, sibling: bool, hosted_first: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let checkout = dir.path().canonicalize().unwrap();
+    let feed = partial_reference(timeline, Some(&checkout), Some("hosted:test"));
+    {
+        let mut payload = feed.payload.lock();
+        let hosted = &mut payload["factories"][0];
+        hosted["repoId"] = json!("forge:shared");
+        hosted["webUrl"] = json!("https://example.invalid/acme/repo");
+        hosted["name"] = json!("hosted-factory");
+        if sibling {
+            let mut local = hosted.clone();
+            local["name"] = json!("local-factory");
+            let row = if timeline {
+                &mut local["runTimeline"][0]
+            } else {
+                &mut local["operations"]["workflows"][0]["jobs"][0]["runs"][0]
+            };
+            row["origin"] = json!({"source":"local","id":"same"});
+            payload["factories"].as_array_mut().unwrap().push(local);
+        }
+        if !hosted_first {
+            payload["factories"].as_array_mut().unwrap().reverse();
+        }
+    }
+    let reader = Reader::new(vec![
+        json!({"runId":"same","title":"Unrelated local run","attachedTo":"local-factory"}),
+    ]);
+    reader.phase.store(1, Ordering::SeqCst);
+    let config = WorldConfig::new(dir.path().join("config"))
+        .factory_feeds(FactoryFeedSet::none().with_feed(feed.clone()))
+        .run_feeds(RunFeedSet::new(vec![reader.clone()]));
+    for name in [
+        "hosted-factory",
+        "hosted-factory",
+        "renamed-hosted",
+        "renamed-hosted",
+        "hosted-factory",
+        "hosted-factory",
+    ] {
+        {
+            let mut payload = feed.payload.lock();
+            let entries = payload["factories"].as_array_mut().unwrap();
+            let hosted = entries
+                .iter_mut()
+                .find(|entry| entry["name"] != "local-factory")
+                .unwrap();
+            hosted["name"] = json!(name);
+        }
+        reader.calls.lock().unwrap().clear();
+        let snapshot = snapshot_once(&config, None);
+        for entry in snapshot["factories"].as_array().unwrap() {
+            let local = entry["factory"] == "local-factory";
+            let expected = if local {
+                "same".to_owned()
+            } else {
+                public_run_id("factory:demo", "same")
+            };
+            let row = if timeline {
+                &entry["runTimeline"][0]
+            } else {
+                &entry["operations"]["workflows"][0]["jobs"][0]["runs"][0]
+            };
+            assert_eq!(row["id"], expected, "factory {name}, sibling {sibling}");
+            assert_eq!(entry["lanes"][0]["run"], expected);
+            let state = if local { "failed" } else { "running" };
+            assert_eq!(entry["lanes"][0]["state"], state);
+            assert_eq!(row["state"], state);
+        }
+        if !sibling {
+            assert!(
+                reader
+                    .calls
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .all(|(method, _)| method == "list"),
+                "hosted factory {name} probed the colliding local run"
+            );
+        }
+        let mut payload = feed.payload.lock();
+        let entries = payload["factories"].as_array_mut().unwrap();
+        for entry in entries.iter_mut() {
+            let row = if timeline {
+                &mut entry["runTimeline"][0]
+            } else {
+                &mut entry["operations"]["workflows"][0]["jobs"][0]["runs"][0]
+            };
+            row.as_object_mut().unwrap().remove("origin");
+        }
+        entries.reverse();
+    }
+}
+
+fn hosted_provenance_survives_factory_renames(timeline: bool) {
+    for sibling in [false, true] {
+        for hosted_first in [false, true] {
+            check_factory_rename(timeline, sibling, hosted_first);
+        }
+    }
+}
+
+#[test]
+fn hosted_timeline_provenance_survives_factory_renames() {
+    hosted_provenance_survives_factory_renames(true);
+}
+
+#[test]
+fn hosted_operation_provenance_survives_factory_renames() {
+    hosted_provenance_survives_factory_renames(false);
+}
+
 #[test]
 fn ambiguous_factory_aliases_do_not_authorize_local_reads() {
     let feeds = RunFeedSet::default();
