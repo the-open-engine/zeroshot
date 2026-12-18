@@ -66,43 +66,37 @@ pub fn folder(text: Option<&str>, _: Option<&str>, names: &[String]) -> Option<S
         .cloned()
 }
 
-/// Seed a temporary Codex database using the same platform SQLite library as the reader.
+/// Seed a temporary Codex database using the same bundled SQLite library as the reader.
 pub fn seed_threads(dir: &Path, sql: &str) {
-    use std::ffi::{CString, c_char, c_int, c_void};
-    type Callback =
-        unsafe extern "C" fn(*mut c_void, c_int, *mut *mut c_char, *mut *mut c_char) -> c_int;
-    #[cfg_attr(target_os = "windows", link(name = "winsqlite3"))]
-    #[cfg_attr(not(target_os = "windows"), link(name = "sqlite3"))]
-    unsafe extern "C" {
-        fn sqlite3_open(path: *const c_char, db: *mut *mut c_void) -> c_int;
-        fn sqlite3_exec(
-            db: *mut c_void,
-            sql: *const c_char,
-            cb: Option<Callback>,
-            arg: *mut c_void,
-            err: *mut *mut c_char,
-        ) -> c_int;
-        fn sqlite3_close(db: *mut c_void) -> c_int;
+    rusqlite::Connection::open(dir.join("state_5.sqlite"))
+        .unwrap()
+        .execute_batch(sql)
+        .unwrap();
+}
+
+#[test]
+fn seeded_threads_are_readable_with_bundled_sqlite() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("session-数据库");
+    fs::create_dir(&dir).unwrap();
+    seed_threads(
+        &dir,
+        "CREATE TABLE threads (id TEXT, title TEXT);
+         INSERT INTO threads VALUES ('first', 'Session title');
+         INSERT INTO threads VALUES ('engine', sqlite_version());",
+    );
+    let db = rusqlite::Connection::open_with_flags(
+        dir.join("state_5.sqlite"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    for (id, title) in [("first", "Session title"), ("engine", rusqlite::version())] {
+        assert_eq!(
+            db.query_row("SELECT title FROM threads WHERE id = ?", [id], |row| {
+                row.get::<_, String>(0)
+            })
+            .unwrap(),
+            title
+        );
     }
-    let path = CString::new(dir.join("state_5.sqlite").to_str().unwrap()).unwrap();
-    let sql = CString::new(sql).unwrap();
-    let mut db = std::ptr::null_mut();
-    // SAFETY: the strings outlive the calls, and this fixture owns the connection until close.
-    let result = unsafe {
-        let status = sqlite3_open(path.as_ptr(), &mut db);
-        let result = if status == 0 {
-            sqlite3_exec(
-                db,
-                sql.as_ptr(),
-                None,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-            )
-        } else {
-            status
-        };
-        sqlite3_close(db);
-        result
-    };
-    assert_eq!(result, 0, "failed to seed Codex threads");
 }

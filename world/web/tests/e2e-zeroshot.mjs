@@ -20,6 +20,7 @@ execFileSync(
     '-p',
     'zeroshot-world-core',
     '--',
+    'common::seeded_threads_are_readable_with_bundled_sqlite',
     'render::remote::forge::tests',
     'world::targets::tests',
     'world::identity::tests',
