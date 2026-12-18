@@ -10,7 +10,7 @@
       
       
       
-        <link rel="canonical" href="https://zeroshot.sh/docs/current/reference/active-memory/">
+        <link rel="canonical" href="https://zeroshot.sh/docs/v18.3/reference/active-memory/">
       
       
         <link rel="prev" href="../execution/">
@@ -2243,6 +2243,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#memory-export-v1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Memory export v1
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -3119,6 +3130,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#memory-export-v1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Memory export v1
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -3378,6 +3400,74 @@ failed or partial reads must never masquerade as an empty lesson set.</p>
 <p>The native tool-call carrier also delivers <a href="../../guides/observe-and-control/#steer-a-run">steers</a>
 with Active Memory off. When they share hook context on Codex or Hermes, steers arrive whole ahead
 of memory cards and have their own limits.</p>
+<h2 id="memory-export-v1">Memory export v1<a class="headerlink" href="#memory-export-v1" title="Permanent link">&para;</a></h2>
+<p><code>zeroshot memory list --json [--target NAME] [--repository OWNER/REPO | --repository-id ID]</code>
+<code>[--scope repository|graph] [--graph-hash HASH]</code> uses a dedicated projection. Recall, publication,
+stored lesson bodies and discovery's overall version keep their existing contracts.</p>
+<p>The optional discovery marker is <code>extensions.memory_export = {"kind":"openengine.memory-export/v1"}</code>.
+The only route is same-origin <code>POST /native-v2/memory/export</code>, with <code>Content-Type: application/json</code>.
+Its JSON body is an object containing only optional string keys <code>repository</code>, <code>repository_id</code>,
+<code>scope</code>, <code>graph_hash</code>. Empty <code>{}</code> selects all authorized active lessons. Unknown/duplicate keys,
+null filters, invalid native identities, simultaneous name/ID and repository scope with a graph hash
+are invalid. The body limit is 8192 bytes, including whitespace; 8193 fails. No tenant, path,
+workspace or run selector is accepted. Standalone Direct access uses its fixed identity and the
+profile transport's strict Host, Origin, Sec-Fetch-Site and JSON checks, even without a UI.</p>
+<p>A successful response is HTTP 200, <code>Cache-Control: no-store</code>, without <code>Content-Range</code>. CLI stdout
+has the same one-document shape:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="p">{</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="w">  </span><span class="nt">"format_version"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="w">  </span><span class="nt">"lessons"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="w">    </span><span class="p">{</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="w">      </span><span class="nt">"id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"lesson-7"</span><span class="p">,</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="w">      </span><span class="nt">"revision"</span><span class="p">:</span><span class="w"> </span><span class="mi">3</span><span class="p">,</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="w">      </span><span class="nt">"scope"</span><span class="p">:</span><span class="w"> </span><span class="s2">"graph"</span><span class="p">,</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="w">      </span><span class="nt">"repository_id"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="w">      </span><span class="nt">"repository"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span>
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a><span class="w">      </span><span class="nt">"graph_hash"</span><span class="p">:</span><span class="w"> </span><span class="s2">"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"</span><span class="p">,</span>
+<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="w">      </span><span class="nt">"node_id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"review"</span><span class="p">,</span>
+<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a><span class="w">      </span><span class="nt">"title"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Verify generated files"</span><span class="p">,</span>
+<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a><span class="w">      </span><span class="nt">"recommendation"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Run the schema check after editing protocol types."</span><span class="p">,</span>
+<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a><span class="w">      </span><span class="nt">"created_at"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span>
+<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a><span class="w">      </span><span class="nt">"updated_at"</span><span class="p">:</span><span class="w"> </span><span class="mi">1797465600000</span>
+<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a><span class="w">    </span><span class="p">}</span>
+<a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a><span class="w">  </span><span class="p">]</span>
+<a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a><span class="p">}</span>
+</code></pre></div>
+<p>Every shown field is required, including nulls. Repository scope requires <code>repository_id</code> and null
+<code>graph_hash</code>/<code>node_id</code>; graph scope requires a hash and node and permits a null repository identity.
+A nonnull <code>repository</code> must be a credential-free native GitHub owner/name of at most 255 UTF-8 bytes.
+Aliases never establish identity. <code>revision</code> is a native positive signed-64-bit-range integer;
+times are positive UTC Unix milliseconds or null. Titles and recommendations retain their native
+96/640-byte bounds. IDs sort in strict ascending byte order; duplicates and out-of-filter records
+invalidate the whole response. Additive response fields are compatible; incompatible formats need
+a new version. HTTP 206, malformed JSON, missing nullable fields and duplicate keys fail explicitly.</p>
+<p>Name resolution checks both runtime-derived GitHub keys against all retained associations,
+including tombstones, within the authorized snapshot and before scope/hash filters. Zero matches
+is empty, one selects that exact identity, and two fail with HTTP 409 <code>ambiguous_repository</code>, advising
+<code>--repository-id</code> and showing only safe candidate IDs. Exact repository association includes qualified
+graphs and excludes unqualified graphs. Omitted repository selectors include unqualified graphs.
+All scope/hash/repository filters intersect. Names preserve admitted spelling and never select
+other forges or local paths.</p>
+<p>The snapshot has at most 10,000 active lessons and at most 64 MiB of encoded UTF-8 JSON, including
+escaping and envelope. The dedicated response limit accommodates maximum valid projected records;
+no pagination, truncation or partial success is permitted. Errors use the target problem envelope
+and existing authentication status codes. Missing Platform schema/backend is an error; absence of an
+authorized organization namespace is empty. Export neither broadens task capabilities nor changes
+delegation permissions. Platform hosts implement their endpoint separately.</p>
+<p>Public Rust DTOs, validators, discovery marker and limits live in
+<code>openengine_cluster_protocol::memory_export</code> (also re-exported at the crate root). Generated schema
+and reusable positive/negative vectors are <code>protocol/openengine-cluster/v1/memory-export.schema.json</code>
+and <code>protocol/openengine-cluster/v1/fixtures/memory-export.json</code>.
+<code>zeroshot_engine::native_v2_hosting::{github_repository_keys, export_memory}</code> exposes exact native
+identity derivation and the read-only SQLite implementation. <code>ProductionTargetControllerFactory</code>
+uses its configured private SQLite path; remote backends are not implicitly exported.</p>
+<p>SQLite database schema 2 adds nullable <code>created_at</code>/<code>updated_at</code> independently of stored lesson-body
+schema 1. One transaction and host clock reading set both on insert; edits preserve creation time,
+set update time and increment revision. Migration preserves data, revisions, initialization receipts,
+tombstones and generation, retaining null historical times. Revision-bound timestamp guards reject
+older in-flight writers. Export reads supported schemas 1 and 2 without upgrading them, and checks
+decoded IDs, revisions and scopes against their stored columns in the same transaction.</p>
+<p>SQLite may create or update transient WAL coordination sidecars while listing; lesson data and schema stay unchanged. A read-only directory with an existing readable WAL/SHM pair is supported. If a checkpointed WAL database has no sidecars and its directory prevents SQLite from creating them, listing fails explicitly. It never repairs permissions or uses SQLite's immutable mode to bypass WAL coordination.</p>
 
 
 
@@ -3398,7 +3488,7 @@ of memory cards and have their own limits.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-12-09">9 December 2026</time>
+    Last updated <time datetime="2026-12-17">17 December 2026</time>
   </span>
 
     

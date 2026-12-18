@@ -10,7 +10,7 @@
       
       
       
-        <link rel="canonical" href="https://zeroshot.sh/docs/current/guides/active-memory/">
+        <link rel="canonical" href="https://zeroshot.sh/docs/v18.3/guides/active-memory/">
       
       
         <link rel="prev" href="../file-workflows/">
@@ -1215,6 +1215,17 @@
     <span class="md-ellipsis">
       
         Storage and backups
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#export-lessons-during-a-run" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Export lessons during a run
       
     </span>
   </a>
@@ -3079,6 +3090,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#export-lessons-during-a-run" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Export lessons during a run
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#initialize-from-local-history" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3223,6 +3245,43 @@ Local and target stores do not synchronize automatically. ACP integration is not
 built-in undo for changed or retired lessons. To back up or move it, stop all zeroshot processes
 using the store and copy the whole <code>active-memory/</code> directory, including SQLite journal files.
 Restore it while those processes are stopped.</p>
+<h2 id="export-lessons-during-a-run">Export lessons during a run<a class="headerlink" href="#export-lessons-during-a-run" title="Permanent link">&para;</a></h2>
+<p><code>memory list</code> prints one JSON document containing active lessons, including lessons for unrelated
+graphs. It works while runs publish new lessons and needs no run history or model connection.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>zeroshot<span class="w"> </span>memory<span class="w"> </span>list<span class="w"> </span>--json<span class="w"> </span>&gt;<span class="w"> </span>lessons.json
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>zeroshot<span class="w"> </span>memory<span class="w"> </span>list<span class="w"> </span>--repository<span class="w"> </span>owner/repo
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>zeroshot<span class="w"> </span>memory<span class="w"> </span>list<span class="w"> </span>--target<span class="w"> </span>docker<span class="w"> </span>--repository<span class="w"> </span>owner/repo<span class="w"> </span>--scope<span class="w"> </span>repository
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>zeroshot<span class="w"> </span>memory<span class="w"> </span>list<span class="w"> </span>--target<span class="w"> </span>platform<span class="w"> </span>--repository-id<span class="w"> </span>repo:YOUR_ID<span class="w"> </span>--scope<span class="w"> </span>graph
+<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a>zeroshot<span class="w"> </span>memory<span class="w"> </span>list<span class="w"> </span>--graph-hash<span class="w"> </span>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+</code></pre></div>
+<p>JSON is the default; <code>--json</code> is explicit and optional. Omitting filters exports the whole authorized
+store, including graphs without a repository. <code>--repository</code> accepts a GitHub <code>owner/name</code> using the
+admitted spelling. It checks both native GitHub identity namespaces. If both are retained, even when
+one has only deleted lessons, the command fails and lists safe candidate IDs for <code>--repository-id</code>.
+An exact repository filter includes repository-qualified graph lessons and excludes unqualified
+graphs. Names are never matched by display labels, paths or other forges.</p>
+<p><code>--scope repository|graph</code> defaults to both. <code>--graph-hash</code> accepts a 64-character lowercase SHA-256,
+implies graph scope and conflicts with <code>--scope repository</code>. All filters intersect. No matches,
+a missing local database or an absent authorized organization namespace returns
+<code>{"format_version":1,"lessons":[]}</code>. Unsupported target access, missing hosted schema/backend,
+unreadable storage and corrupt or oversized snapshots are errors, with a nonzero exit status.</p>
+<p>The result is a complete snapshot sorted by lesson ID, bounded to 10,000 active lessons and 64 MiB
+of UTF-8 JSON. It contains no evidence, deletion history or matching details. <code>repository_id</code> is the
+stored identity; <code>repository</code> is a verified owner/name when known, otherwise null. An export by name
+uses that name; local queries without trusted alias metadata return null. Older lessons can lack
+repository associations or creation/update times. Times, when known, are UTC Unix milliseconds.
+Edits advance each lesson's revision even within one millisecond. This is a snapshot, not a sync
+cursor or a restorable SQLite backup.</p>
+<p>Local listing opens an existing database read-only, validates schema and records in one WAL-aware
+transaction, and never initializes, migrates or repairs storage. SQLite may coordinate through
+transient WAL sidecars. If it cannot safely read the snapshot, export fails. A later normal writable
+open atomically upgrades old stores; historical timestamps remain null, and future writes record
+times. Older writers must be upgraded before writing the new schema.</p>
+<p>Named targets must advertise <code>openengine.memory-export/v1</code>; there is no local fallback. Standalone
+Direct targets expose their configured shared store under their fixed target identity. Private task
+listeners and generic hosted listeners refuse this route. Platform supplies its own authorized
+organization endpoint, with existing authentication and delegation permissions. The CLI refuses
+partial responses and cross-origin redirects. See the <a href="../../reference/active-memory/#memory-export-v1">shared HTTP contract</a>.</p>
 <h2 id="initialize-from-local-history">Initialize from local history<a class="headerlink" href="#initialize-from-local-history" title="Permanent link">&para;</a></h2>
 <p>Ask your agent to use the <code>zeroshot-memory-init</code> skill to learn from completed local runs.
 <code>zeroshot update</code> installs managed skills by default. See
@@ -3232,8 +3291,8 @@ require their recorded checkouts to stay stable through final review and publica
 contribute graph lessons even after a managed folder is deleted.
 Docker and Platform history are outside this workflow.</p>
 <p>The skill uses this resumable command:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="go">zeroshot memory init --directory /path/to/session</span>
-<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="go">zeroshot memory init --directory /path/to/session --ignore-repos owner/repo,other-repo --ignore-graphs autoresearch,GRAPH_HASH</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="go">zeroshot memory init --directory /path/to/session</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="go">zeroshot memory init --directory /path/to/session --ignore-repos owner/repo,other-repo --ignore-graphs autoresearch,GRAPH_HASH</span>
 </code></pre></div>
 <p>Choose a session directory outside checkouts. Ignore values must match inventory aliases exactly;
 saved exclusions apply when resuming. The inventory lists excluded runs and their reasons.
@@ -3268,7 +3327,7 @@ have their own limits and arrive ahead of memory cards when they share a deliver
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-12-12">12 December 2026</time>
+    Last updated <time datetime="2026-12-17">17 December 2026</time>
   </span>
 
     

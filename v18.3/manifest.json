@@ -1,8 +1,8 @@
 {
   "docsVersion": "v18.3",
-  "productVersion": "18.3.2",
-  "publisherCommit": "eece6441bd7ecc349e97e3131824d16d3f3433f8",
-  "pythonSdkVersion": "18.3.2.post1",
+  "productVersion": "18.3.3",
+  "publisherCommit": "913d1d3024c5daa41d261e44908d0d1886505842",
+  "pythonSdkVersion": "18.3.3.post1",
   "routes": {
     "cli": "zeroshot-cli/",
     "clusterApi": "reference/cluster/api/",
@@ -24,5 +24,5 @@
     "world": "world/"
   },
   "schemaVersion": 2,
-  "sourceCommit": "eece6441bd7ecc349e97e3131824d16d3f3433f8"
+  "sourceCommit": "b3e1ffb1d6381242cba90280f6d9dc90fb87221d"
 }
