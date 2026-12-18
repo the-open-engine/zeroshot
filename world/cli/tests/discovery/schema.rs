@@ -170,7 +170,9 @@ fn factory_feed_json_file_renders_hosted_factories_without_local_paths() {
     assert_eq!(entry["webUrl"], "https://github.com/acme/payments");
     assert_eq!(entry["graphProfiles"][0]["factoryId"], "fac_01test");
     assert_eq!(entry["graphProfiles"][0]["name"], "PR Review Factory");
-    assert_eq!(entry["runTimeline"][0]["id"], "hosted-run-1");
+    let run = entry["runTimeline"][0]["id"].as_str().unwrap();
+    assert!(run.starts_with("run:") && run.ends_with(":hosted-run-1"));
+    assert_eq!(entry["lanes"][0]["run"], run);
     assert_eq!(entry["lanes"][0]["crew"][0]["step"], "worker");
     assert_eq!(entry["lanes"][0]["crew"][0]["active"], true);
     assert_eq!(entry["lanes"][0]["checkpoints"]["count"], 2);
@@ -184,10 +186,8 @@ fn factory_feed_json_file_renders_hosted_factories_without_local_paths() {
     validate(&env_data);
     assert_eq!(env_data["factories"].as_array().unwrap().len(), 1);
     assert_eq!(env_data["factories"][0]["factory"], "platform-payments");
-    assert_eq!(
-        env_data["factories"][0]["runTimeline"][0]["id"],
-        "hosted-run-1"
-    );
+    assert_eq!(env_data["factories"][0]["runTimeline"][0]["id"], run);
+    assert_eq!(env_data["factories"][0]["lanes"][0]["run"], run);
 }
 
 #[test]

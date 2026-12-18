@@ -1,0 +1,542 @@
+//! Read-only run providers. Embedders supply native readers; standalone launchers opt into CLI reads.
+use crate::{
+    error::{Result, WorldError},
+    host::{Host, SystemHost, run_strings},
+};
+use super::{Listing, RunTarget, run_discovery, zeroshot_logs};
+use serde_json::Value;
+use std::sync::Arc;
+use time::OffsetDateTime;
+
+pub trait RunFeed: Send + Sync {
+    /// Stable source namespace, also used to isolate retained evidence.
+    fn source(&self) -> &str;
+    fn public_id(&self, id: &str) -> String {
+        public_run_id(self.source(), id)
+    }
+    fn now(&self) -> OffsetDateTime {
+        OffsetDateTime::now_utc()
+    }
+    fn list(&self) -> Listing;
+    fn details(&self, report: &Value, prior: Option<&Value>) -> Value {
+        super::run_details::read_with_feed(report, prior, self, 32)
+    }
+    fn activity(&self, report: &Value) -> Value {
+        super::zeroshot_logs::activity_from_report(report, self)
+    }
+    fn status(&self, id: &str) -> Result<Value>;
+    fn definition(&self, id: &str) -> Result<Value>;
+    fn history(&self, id: &str, after: Option<&str>) -> Result<Value>;
+    fn logs(&self, id: &str, cursor: &str) -> Result<Vec<Value>>;
+    fn checkpoints(&self, id: &str) -> Result<Value>;
+}
+
+pub(crate) fn public_run_id(source: &str, id: &str) -> String {
+    if source == "local" {
+        return id.to_owned();
+    }
+    use sha2::{Digest, Sha256};
+    format!("run:{:x}:{id}", Sha256::digest(source.as_bytes()))
+}
+
+/// Explicit subprocess adapter. No assembly code constructs one implicitly.
+pub struct CliRunFeed {
+    host: Arc<dyn Host>,
+    target: RunTarget,
+    logs: parking_lot::Mutex<std::collections::BTreeMap<String, Vec<Value>>>,
+}
+
+impl Default for CliRunFeed {
+    fn default() -> Self {
+        Self::new(Arc::new(SystemHost::default()), RunTarget::Local)
+    }
+}
+
+impl CliRunFeed {
+    pub fn new(host: Arc<dyn Host>, target: RunTarget) -> Self {
+        Self {
+            host,
+            target,
+            logs: Default::default(),
+        }
+    }
+}
+
+/// Borrowed adapter for existing standalone read helpers and their fixtures.
+pub(crate) struct HostRunFeed<'a>(pub &'a dyn Host);
+
+fn required(value: Option<Value>) -> Result<Value> {
+    value.ok_or_else(|| WorldError::External("run read unavailable".into()))
+}
+
+impl RunFeed for HostRunFeed<'_> {
+    fn source(&self) -> &str {
+        "local"
+    }
+    fn now(&self) -> OffsetDateTime {
+        self.0.now()
+    }
+    fn list(&self) -> Listing {
+        run_discovery::discover(self.0, 60)
+    }
+    fn status(&self, id: &str) -> Result<Value> {
+        required(zeroshot_logs::run_status(id, 60, self.0))
+    }
+    fn definition(&self, id: &str) -> Result<Value> {
+        required(zeroshot_logs::query(
+            self.0,
+            &["zeroshot", "history", id, "--definition"],
+            1,
+        ))
+    }
+    fn history(&self, id: &str, after: Option<&str>) -> Result<Value> {
+        let mut args = vec!["zeroshot", "history", id];
+        if let Some(after) = after {
+            args.extend(["--after", after]);
+        }
+        required(zeroshot_logs::query(self.0, &args, 1))
+    }
+    fn logs(&self, id: &str, _cursor: &str) -> Result<Vec<Value>> {
+        let mut rows = zeroshot_logs::logs_after(id, None, self.0)
+            .map_err(|error| WorldError::External(error.message))?;
+        rows.drain(..rows.len().saturating_sub(60));
+        Ok(rows)
+    }
+    fn checkpoints(&self, id: &str) -> Result<Value> {
+        let done = self.0.run(
+            &run_strings(&["zeroshot", "checkpoints", id]),
+            None,
+            10,
+            None,
+        );
+        required(
+            done.ok()
+                .then(|| serde_json::from_str(&done.out).ok())
+                .flatten(),
+        )
+    }
+}
+
+impl RunFeed for CliRunFeed {
+    fn source(&self) -> &str {
+        match &self.target {
+            RunTarget::Local => "local",
+            RunTarget::Named(name) => name,
+        }
+    }
+    fn now(&self) -> OffsetDateTime {
+        self.host.now()
+    }
+    fn list(&self) -> Listing {
+        HostRunFeed(&self.target.on(self.host.as_ref())).list()
+    }
+    fn status(&self, id: &str) -> Result<Value> {
+        HostRunFeed(&self.target.on(self.host.as_ref())).status(id)
+    }
+    fn definition(&self, id: &str) -> Result<Value> {
+        HostRunFeed(&self.target.on(self.host.as_ref())).definition(id)
+    }
+    fn history(&self, id: &str, after: Option<&str>) -> Result<Value> {
+        HostRunFeed(&self.target.on(self.host.as_ref())).history(id, after)
+    }
+    fn logs(&self, id: &str, _cursor: &str) -> Result<Vec<Value>> {
+        let mut logs = self.logs.lock();
+        let tail = logs.entry(id.to_owned()).or_default();
+        let after = tail.last().and_then(|row| row["cursor"].as_str());
+        let rows = zeroshot_logs::logs_after(id, after, &self.target.on(self.host.as_ref()))
+            .map_err(|error| {
+                if error.reset {
+                    tail.clear();
+                }
+                WorldError::External(error.message)
+            })?;
+        tail.extend(rows.into_iter().filter(|row| row["record"].is_object()));
+        tail.drain(..tail.len().saturating_sub(60));
+        Ok(tail.clone())
+    }
+    fn checkpoints(&self, id: &str) -> Result<Value> {
+        HostRunFeed(&self.target.on(self.host.as_ref())).checkpoints(id)
+    }
+}
+
+/// One provider's contribution. A label is never used to join source namespaces.
+#[derive(Clone, Debug)]
+pub struct RunContribution {
+    pub source: String,
+    pub id: String,
+    pub record: Value,
+}
+
+#[derive(Clone, Default)]
+pub struct RunFeedSet {
+    feeds: Vec<Arc<dyn RunFeed>>,
+    retained: Arc<parking_lot::Mutex<std::collections::BTreeMap<(String, String), Value>>>,
+    supplied_ids: Arc<
+        parking_lot::Mutex<std::collections::BTreeMap<String, std::collections::BTreeSet<String>>>,
+    >,
+}
+
+pub(crate) struct RunRead {
+    pub contributions: Vec<RunContribution>,
+    pub diagnostics: Vec<(String, String)>,
+    pub discovery: Option<Value>,
+}
+
+impl RunFeedSet {
+    pub fn new(feeds: Vec<Arc<dyn RunFeed>>) -> Self {
+        Self {
+            feeds,
+            ..Self::default()
+        }
+    }
+    pub fn is_empty(&self) -> bool {
+        self.feeds.is_empty()
+    }
+    pub(crate) fn local(&self) -> Option<&dyn RunFeed> {
+        self.feeds
+            .iter()
+            .find(|f| f.source() == "local")
+            .map(AsRef::as_ref)
+    }
+    pub(crate) fn cache_keys(&self) -> Vec<String> {
+        self.feeds.iter().map(|f| f.source().to_owned()).collect()
+    }
+
+    /// Optional run summaries cannot revoke a source's known identities or provenance.
+    pub(crate) fn supplied_public_ids(
+        &self,
+        source: &str,
+        runs: &[Value],
+        factories: &[super::FactoryFeedEntry],
+    ) -> std::collections::BTreeMap<String, String> {
+        let mut supplied = self.supplied_ids.lock();
+        let ids = supplied.entry(source.to_owned()).or_default();
+        let summaries = runs.iter().filter_map(|run| run["runId"].as_str());
+        let timeline = factories
+            .iter()
+            .flat_map(|entry| &entry.run_timeline)
+            .map(|run| run.id.as_str());
+        let operations = factories
+            .iter()
+            .filter_map(|entry| entry.operations.as_ref())
+            .flat_map(|operations| &operations.workflows)
+            .flat_map(|workflow| &workflow.jobs)
+            .flat_map(|job| job.runs.iter().flatten())
+            .map(|run| run.id.as_str());
+        ids.extend(
+            summaries
+                .chain(timeline)
+                .chain(operations)
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned),
+        );
+        ids.iter()
+            .map(|id| (id.clone(), public_run_id(source, id)))
+            .collect()
+    }
+
+    pub(crate) fn read(
+        &self,
+        supplied: Vec<RunContribution>,
+        configured: bool,
+        include: &dyn Fn(&Value) -> bool,
+    ) -> RunRead {
+        let mut out = RunRead {
+            contributions: vec![],
+            diagnostics: vec![],
+            discovery: None,
+        };
+        let mut retained = self.retained.lock();
+        let mut groups: std::collections::BTreeMap<String, Vec<Value>> = Default::default();
+        for mut run in supplied {
+            if !run.id.is_empty() && run.record.is_object() {
+                run.record["runId"] = serde_json::json!(run.id);
+            }
+            groups.entry(run.source).or_default().push(run.record);
+        }
+        let supplied: Vec<_> = groups
+            .into_iter()
+            .map(|(source, runs)| SnapshotRunFeed { source, runs })
+            .collect();
+        let configured = self.feeds.iter().filter(|_| configured).map(AsRef::as_ref);
+        let feeds = configured.chain(supplied.iter().map(|feed| feed as &dyn RunFeed));
+        let mut all_seen = std::collections::BTreeSet::new();
+        for feed in feeds {
+            let listing = feed.list();
+            let health = super::run_discovery::health(listing.outcome, feed.now());
+            // A failed provider must not turn an unrelated good read into an empty world.
+            if out.discovery.is_none()
+                || health.state != crate::world::schema::RunDiscoveryState::Ready
+            {
+                out.discovery = Some(crate::world::schema::value(health));
+            }
+            let Some(runs) = listing.runs else {
+                out.diagnostics
+                    .push((feed.source().into(), "run listing unavailable".into()));
+                continue;
+            };
+            let mut seen = std::collections::BTreeSet::new();
+            for mut run in runs {
+                let Some(id) = run["runId"]
+                    .as_str()
+                    .filter(|id| !id.is_empty())
+                    .map(str::to_owned)
+                else {
+                    out.diagnostics
+                        .push((feed.source().into(), "malformed run record".into()));
+                    continue;
+                };
+                if !seen.insert(id.clone()) {
+                    continue;
+                }
+                let mut public = run.clone();
+                public["runId"] = serde_json::json!(feed.public_id(&id));
+                if !include(&public) {
+                    continue;
+                }
+                let key = (feed.source().to_owned(), id.clone());
+                if !all_seen.insert(key.clone()) {
+                    continue;
+                }
+                let prior = retained.get(&key);
+                match feed.status(&id) {
+                    Ok(mut report) if report.is_object() => {
+                        report["runId"] = serde_json::json!(id);
+                        let details =
+                            feed.details(&report, prior.and_then(|r| r.get("runDetails")));
+                        if details["unavailable"] == true {
+                            out.diagnostics.push((
+                                feed.source().into(),
+                                format!("history unavailable for run {id}"),
+                            ));
+                        }
+                        if let (Some(row), Some(status)) = (run.as_object_mut(), report.as_object())
+                        {
+                            row.extend(status.clone());
+                        }
+                        let activity = feed.activity(&report);
+                        if let Some(diagnostic) = activity["logDiagnostic"].as_str() {
+                            out.diagnostics.push((
+                                feed.source().into(),
+                                format!("logs unavailable for run {id}: {diagnostic}"),
+                            ));
+                        }
+                        if let (Some(row), Some(activity)) =
+                            (run.as_object_mut(), activity.as_object())
+                        {
+                            row.extend(activity.clone());
+                        }
+                        run["runDetails"] = details;
+                    }
+                    _ => {
+                        out.diagnostics.push((
+                            feed.source().into(),
+                            format!("status unavailable for run {id}"),
+                        ));
+                        if let Some(prior) = prior {
+                            run["runDetails"] = prior["runDetails"].clone();
+                        }
+                        if !run["runDetails"].is_object() {
+                            run["runDetails"] =
+                                serde_json::json!({"nodes":[],"executions":[],"complete":false});
+                        }
+                        run["runDetails"]["unavailable"] = serde_json::json!(true);
+                        run["runDetails"]["complete"] = serde_json::json!(false);
+                    }
+                }
+                if let Some(prior) = prior {
+                    for field in ["parentRunId", "parent"] {
+                        if run[field].is_null() && !prior[field].is_null() {
+                            run[field] = prior[field].clone();
+                        }
+                    }
+                }
+                run["origin"] = serde_json::json!({"source":feed.source(), "id":id});
+                project_evidence(&mut run);
+                if serde_json::from_value::<crate::world::schema::Expedition>(run.clone()).is_err()
+                {
+                    out.diagnostics
+                        .push((feed.source().into(), format!("malformed run record {id}")));
+                    continue;
+                }
+                retained.insert(key, run.clone());
+                run["runId"] = serde_json::json!(feed.public_id(&id));
+                if let Some(parent) = run["parentRunId"].as_str() {
+                    run["parentRunId"] = serde_json::json!(feed.public_id(parent));
+                }
+                out.contributions.push(RunContribution {
+                    source: feed.source().into(),
+                    id,
+                    record: run,
+                });
+            }
+        }
+        out
+    }
+}
+
+/// Exact intervals require both ends. An absent start or end remains unknown.
+fn project_evidence(run: &mut Value) {
+    let details = run["runDetails"].clone();
+    let steps: Vec<_> = super::items(&details["executions"])
+        .iter()
+        .map(|row| serde_json::json!([row["node"], row["startedAt"], row["endedAt"]]))
+        .collect();
+    if !steps.is_empty() || run["steps"].is_null() {
+        run["steps"] = serde_json::json!(steps);
+    }
+    if let Some(at) = details["startedAt"].as_i64() {
+        run["startedMs"] = serde_json::json!(at);
+        run["started"] = serde_json::json!(crate::cache_io::iso_ms(Some(at)));
+    }
+    if let Some(at) = details["endedAt"].as_i64() {
+        run["endedMs"] = serde_json::json!(at);
+        run["ended"] = serde_json::json!(crate::cache_io::iso_ms(Some(at)));
+    }
+    if let Some(phase) = run.pointer("/status/phase").and_then(Value::as_str) {
+        run["state"] = serde_json::json!(if phase == "finished" {
+            run.pointer("/status/terminalResult/status")
+                .and_then(Value::as_str)
+                .unwrap_or("finished")
+        } else {
+            phase
+        });
+    }
+    if !details["result"]["status"].is_null() {
+        run["outcome"] = details["result"]["status"].clone();
+    }
+}
+
+/// Self-contained hosted/file contributions never fall back to a local reader.
+struct SnapshotRunFeed {
+    source: String,
+    runs: Vec<Value>,
+}
+
+impl RunFeed for SnapshotRunFeed {
+    fn source(&self) -> &str {
+        &self.source
+    }
+    fn list(&self) -> Listing {
+        Listing {
+            runs: Some(self.runs.clone()),
+            outcome: super::DiscoveryOutcome::Ready,
+        }
+    }
+    fn status(&self, id: &str) -> Result<Value> {
+        required(self.runs.iter().find(|r| r["runId"] == id).cloned())
+    }
+    fn details(&self, report: &Value, prior: Option<&Value>) -> Value {
+        let mut current = report["runDetails"].clone();
+        if !current.is_object() {
+            current = prior
+                .cloned()
+                .unwrap_or_else(|| serde_json::json!({"nodes":[],"executions":[]}));
+            current["complete"] = serde_json::json!(false);
+        }
+        if let Some(prior) = prior {
+            merge_admitted_graph(&mut current, prior);
+            for field in ["result", "phase", "delivery", "startedAt", "endedAt"] {
+                if current[field].is_null() && !prior[field].is_null() {
+                    current[field] = prior[field].clone();
+                }
+            }
+        }
+        for field in ["observations", "executions"] {
+            let mut rows = prior
+                .map(|prior| super::items(&prior[field]).to_vec())
+                .unwrap_or_default();
+            for row in super::items(&current[field]) {
+                if field == "executions"
+                    && let Some(old) = rows.iter_mut().find(|old| old["id"] == row["id"])
+                {
+                    merge_execution(old, row);
+                } else if !rows.contains(row) {
+                    rows.push(row.clone());
+                }
+            }
+            rows.sort_by_key(|r| {
+                if field == "observations" {
+                    r["at"].as_i64().unwrap_or(i64::MAX)
+                } else {
+                    r["startedAt"]
+                        .as_i64()
+                        .or_else(|| r["endedAt"].as_i64())
+                        .unwrap_or(i64::MAX)
+                }
+            });
+            if !rows.is_empty() {
+                current[field] = Value::Array(rows);
+            }
+        }
+        let finished =
+            current["phase"] == "finished" || crate::host::phase(report) == Some("finished");
+        if super::items(&current["executions"]).iter().any(|row| {
+            !row["startedAt"].is_i64()
+                || ((execution_finished(row) || finished) && !row["endedAt"].is_i64())
+        }) {
+            current["complete"] = serde_json::json!(false);
+        }
+        current
+    }
+    fn activity(&self, report: &Value) -> Value {
+        report.clone()
+    }
+    fn definition(&self, _: &str) -> Result<Value> {
+        required(None)
+    }
+    fn history(&self, _: &str, _: Option<&str>) -> Result<Value> {
+        required(None)
+    }
+    fn logs(&self, _: &str, _: &str) -> Result<Vec<Value>> {
+        Ok(vec![])
+    }
+    fn checkpoints(&self, _: &str) -> Result<Value> {
+        required(None)
+    }
+}
+
+fn merge_admitted_graph(current: &mut Value, prior: &Value) {
+    let admitted = prior["graphId"].as_str().is_some_and(|id| !id.is_empty());
+    let same_graph = current["graphId"] == prior["graphId"];
+    for field in ["graphId", "nodes", "topologyId"] {
+        let known = match field {
+            "nodes" => !super::items(&prior[field]).is_empty(),
+            _ => prior[field].as_str().is_some_and(|id| !id.is_empty()),
+        };
+        // Missing graph evidence may be filled, but another catalog graph cannot
+        // replace an admitted definition or provide its missing nodes.
+        if admitted && (known || !same_graph) {
+            if let Some(value) = prior.get(field) {
+                current[field] = value.clone();
+            } else if let Some(current) = current.as_object_mut() {
+                current.remove(field);
+            }
+        } else if current[field].is_null() && !prior[field].is_null() {
+            current[field] = prior[field].clone();
+        }
+    }
+}
+
+fn execution_finished(row: &Value) -> bool {
+    row["endedAt"].is_i64() || matches!(row["state"].as_str(), Some("completed" | "voided"))
+}
+
+fn merge_execution(old: &mut Value, new: &Value) {
+    let stale_start = execution_finished(old) && !execution_finished(new);
+    if let (Some(old), Some(new)) = (old.as_object_mut(), new.as_object()) {
+        for (key, value) in new {
+            if value.is_null()
+                || (stale_start
+                    && (matches!(key.as_str(), "state" | "outcome" | "endedAt")
+                        || old.get(key).is_some_and(|value| !value.is_null())))
+            {
+                continue;
+            }
+            old.insert(key.clone(), value.clone());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

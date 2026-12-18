@@ -1,6 +1,9 @@
 //! Adapter bridging a configured hosted Zeroshot target into World's provider-agnostic
 //! `FactoryFeed` interface.
 
+mod local;
+pub use local::NativeRunFeed;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
@@ -46,7 +49,6 @@ pub(crate) struct ObservationLog {
 
 struct ObservationSample<'a> {
     phase: &'a str,
-    started_ms: Option<i64>,
     ended_ms: Option<i64>,
     observed_at_ms: i64,
     active: &'a [schema::RunDetailsActiveItem],
@@ -81,19 +83,6 @@ impl ObservationLog {
         let entry = bucket.runs.entry(run_id.to_owned()).or_default();
         if sample.phase == "finished" {
             let end_at = sample.ended_ms.unwrap_or(sample.observed_at_ms);
-            if entry.is_empty()
-                && let Some(start) = sample.started_ms
-                && start < end_at
-            {
-                append_observation(
-                    entry,
-                    schema::RunObservation {
-                        at: start,
-                        phase: "running".into(),
-                        ..Default::default()
-                    },
-                );
-            }
             append_observation(
                 entry,
                 schema::RunObservation {
@@ -104,13 +93,10 @@ impl ObservationLog {
                 },
             );
         } else {
-            let at = sample.started_ms.map_or(sample.observed_at_ms, |start| {
-                sample.observed_at_ms.max(start)
-            });
             append_observation(
                 entry,
                 schema::RunObservation {
-                    at,
+                    at: sample.observed_at_ms,
                     phase: sample.phase.to_owned(),
                     active: Some(sample.active.to_vec()),
                     suspension_reason: sample.suspension_reason.map(str::to_owned),
@@ -179,21 +165,14 @@ fn same_observation_state(a: &schema::RunObservation, b: &schema::RunObservation
         && same_active_items(a.active.as_deref(), b.active.as_deref())
 }
 
-fn append_observation(
-    history: &mut Vec<schema::RunObservation>,
-    mut current: schema::RunObservation,
-) {
+fn append_observation(history: &mut Vec<schema::RunObservation>, current: schema::RunObservation) {
     if let Some(prev) = history.last() {
         if same_observation_state(prev, &current) {
             return;
         }
-        if prev.at == current.at {
-            history.pop();
-        } else if prev.at > current.at {
-            current.at = prev.at.saturating_add(1);
-        }
     }
     history.push(current);
+    history.sort_by_key(|sample| sample.at);
     if history.len() > MAX_OBSERVATIONS_PER_RUN {
         let drop_count = history.len() - MAX_OBSERVATIONS_PER_RUN;
         history.drain(..drop_count);
@@ -264,7 +243,6 @@ struct ExecutionContext<'a> {
     town_name: &'a str,
     repo_id: Option<&'a str>,
     factory: &'a HostedFactoryRecord,
-    profile: Option<&'a schema::GraphProfile>,
     observed_at_ms: i64,
 }
 
@@ -434,7 +412,7 @@ fn project_execution(
     let is_finished = phase == "finished";
     let ended_dt = match (started_dt, exec.duration_ms, is_finished) {
         (Some(start), Some(ms), true) => Some(start + Duration::milliseconds(ms.max(0))),
-        (Some(start), None, true) => Some(start),
+        (Some(_), None, true) => None,
         _ => None,
     };
     let ended_str = ended_dt.and_then(|dt| dt.format(&Rfc3339).ok());
@@ -444,7 +422,6 @@ fn project_execution(
         .flatten();
     let sample = ObservationSample {
         phase,
-        started_ms,
         ended_ms,
         observed_at_ms: ctx.observed_at_ms,
         active: &active,
@@ -464,11 +441,11 @@ fn project_execution(
     };
 
     let details = schema::RunDetails {
-        nodes: ctx.profile.map(|p| p.nodes.clone()).unwrap_or_default(),
+        nodes: Vec::new(),
         executions: Vec::new(),
-        complete: is_finished,
-        graph_id: ctx.profile.map(|p| p.graph_id.clone()),
-        topology_id: ctx.profile.and_then(|p| p.topology_id.clone()),
+        complete: false,
+        graph_id: None,
+        topology_id: None,
         factory_id: Some(ctx.factory.id.clone()),
         source: Some(schema::RunSource::Hosted),
         observations: (!observations.is_empty()).then_some(observations),
@@ -587,7 +564,6 @@ pub(crate) fn project_hosted_factories_at(
                 town_name: &entry.name,
                 repo_id: repo_id.as_deref(),
                 factory,
-                profile: projected_profile.as_ref(),
                 observed_at_ms,
             };
             let mut seen_in_factory = BTreeSet::new();

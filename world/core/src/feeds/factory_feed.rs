@@ -41,7 +41,8 @@ pub trait FactoryFeed: Send + Sync {
         "factory-feed".into()
     }
 
-    /// Stable identifier used in startup preview cache keys.
+    /// Stable source identifier for run identity and startup preview cache keys.
+    /// Override when the display label can change or is shared by several feeds.
     fn cache_key(&self) -> String {
         format!("custom:{}", self.label())
     }

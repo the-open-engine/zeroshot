@@ -83,12 +83,13 @@ fn unique_name(root: &str, entries: &[Value]) -> String {
 }
 
 /// Branch facts for one repo. Each costs git subprocesses, so `Targets::load` gathers them in parallel.
-pub(super) struct RepoHead {
-    root: String,
-    id: Option<String>,
-    checkout: Option<String>,
-    base: String,
-    branch: Option<String>,
+#[derive(Clone, Debug)]
+pub struct RepoHead {
+    pub root: String,
+    pub id: Option<String>,
+    pub checkout: Option<String>,
+    pub base: String,
+    pub branch: Option<String>,
 }
 
 pub(super) fn repo_head(root: String) -> RepoHead {
@@ -309,7 +310,12 @@ pub(super) fn crew(members: &[Value], lane: &Value, seen: &Value, names: &[Strin
         .collect()
 }
 
-fn local_lane_telemetry(config: &FactoryBinding, lane: &mut Value, names: &[String]) -> Value {
+fn local_lane_telemetry(
+    config: &FactoryBinding,
+    lane: &mut Value,
+    names: &[String],
+    feed: Option<&dyn feeds::RunFeed>,
+) -> Value {
     let Some(id) = lane["run"]
         .as_str()
         .filter(|id| !id.is_empty())
@@ -320,7 +326,14 @@ fn local_lane_telemetry(config: &FactoryBinding, lane: &mut Value, names: &[Stri
     if lane["state"] != "running" {
         return Value::Null;
     }
-    let seen = feeds::activity(&id, Some(host::default_host()));
+    let seen = feed
+        .and_then(|feed| {
+            feed.status(&id).ok().map(|mut report| {
+                report["runId"] = json!(id);
+                feeds::zeroshot_logs::activity_from_report(&report, feed)
+            })
+        })
+        .unwrap_or(Value::Null);
     for key in ["step", "stepStarted"] {
         if let Some(value) = seen.get(key) {
             lane[key] = value.clone();
@@ -335,20 +348,12 @@ fn local_lane_telemetry(config: &FactoryBinding, lane: &mut Value, names: &[Stri
     {
         lane["diff"] = diff;
     }
-    if let Some(checkpoints) = repo::run_checkpoints(&id, host::default_host())
-        .into_iter()
-        .next()
-    {
-        let has_local = checkpoints["count"].as_u64().unwrap_or(0) > 0
-            || checkpoints["visited"]
-                .as_array()
-                .is_some_and(|v| !v.is_empty());
+    if let Some(payload) = feed.and_then(|feed| feed.checkpoints(&id).ok()) {
+        let checkpoints = repo::settlement::checkpoint_summary_payload(&payload);
+        let has_local = checkpoints["count"].as_u64().unwrap_or(0) > 0;
         if has_local || lane["checkpoints"].is_null() {
             lane["checkpoints"] = checkpoints;
         }
-    } else if lane["checkpoints"].is_null() {
-        lane["checkpoints"] =
-            json!({"count": 0, "loopIteration": 0, "loopIterations": [], "visited": []});
     }
     seen
 }
@@ -404,12 +409,23 @@ fn has_local_activity(seen: &Value) -> bool {
 /// Hosted/remote lanes (with no existing local checkout directory) are authoritative
 /// from the feed: World never spawns local `zeroshot` or `git` subprocesses for them.
 /// Local lanes augment checkout identity, diffs, and live run telemetry when available.
+#[cfg(test)]
 pub(super) fn hydrate_lane(
     config: &FactoryBinding,
+    members: &[Value],
+    lane: Value,
+    names: &[String],
+) -> Value {
+    hydrate_lane_with_feed((config, None), members, lane, names)
+}
+
+pub(super) fn hydrate_lane_with_feed(
+    source: (&FactoryBinding, Option<&dyn feeds::RunFeed>),
     members: &[Value],
     mut lane: Value,
     names: &[String],
 ) -> Value {
+    let (config, feed) = source;
     let has_supplied_crew = lane["crew"].as_array().is_some_and(|rows| !rows.is_empty());
     let local_checkout = lane["checkout"]
         .as_str()
@@ -422,7 +438,7 @@ pub(super) fn hydrate_lane(
         }
         return lane;
     };
-    let seen = local_lane_telemetry(config, &mut lane, names);
+    let seen = local_lane_telemetry(config, &mut lane, names, feed);
     if let Some(info) = repo::git_tools::git_info(&checkout) {
         if let (Some(row), Value::Object(fields)) =
             (lane.as_object_mut(), repo::checkouts::identity(&info))

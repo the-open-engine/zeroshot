@@ -46,6 +46,17 @@ let config = WorldConfig::new("/app/world-config")
 let store = WorldStore::new(config);
 ```
 
+`WorldConfig::repositories` accepts a `RepositoryReader`; its default reads Git checkouts.
+`WorldConfig::run_feeds` accepts a `RunFeedSet` of read-only `RunFeed` implementations, keyed by
+source and stable run ID. The integrated CLI supplies its native local reader. Standalone
+embedders can explicitly supply `CliRunFeed` to use an installed CLI. Without a run reader,
+the core reads only supplied factory-feed history and never probes local runs for it.
+The standalone launcher also requires `--include-agents` to scan coding-agent transcripts.
+
+Replay keeps admitted graph identity, observed execution attempts, parent links and delivery
+receipts when supplied. A terminal result and a delivery are separate facts. Missing worker
+intervals remain unknown, and catching up to an incomplete history does not make it complete.
+
 ## Check the player
 
 ```sh

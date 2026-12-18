@@ -276,7 +276,9 @@ fn scan_paths(
     }
     let (snap, _) = world::snapshot_typed(
         &config
-            .include_agents(true)
+            .run_feeds(zeroshot_world_core::feeds::RunFeedSet::new(vec![
+                std::sync::Arc::new(zeroshot_world_core::feeds::CliRunFeed::default()),
+            ]))
             .factory_feeds(zeroshot_world_cli::factory_feeds_from_cli(&[])?),
         None,
     )?;

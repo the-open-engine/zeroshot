@@ -1,10 +1,7 @@
 //! One attachment rule for complete snapshots and lightweight live run discovery.
 use super::entries::{claimed_run_ids, discoverable_root, ensure_repo_entry, text};
 use super::schema::{self, Expedition, Steering};
-use crate::{
-    feeds::{self, FactoryBinding},
-    host, repo,
-};
+use crate::{feeds::FactoryBinding, host, repo};
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, path::Path};
 
@@ -99,7 +96,7 @@ impl<'a> ExpeditionRoute<'a> {
         let safe_cwd = self
             .cwd
             .filter(|s| !host::is_protected_user_path(&host::expand_tilde(s)));
-        repo::checkouts::with_identity(
+        let mut snapshot = repo::checkouts::with_identity(
             schema::value(Expedition {
                 run: id.into(),
                 title,
@@ -126,7 +123,20 @@ impl<'a> ExpeditionRoute<'a> {
                 ..Default::default()
             }),
             safe_cwd,
-        )
+        );
+        for key in [
+            "origin",
+            "parentRunId",
+            "parent",
+            "revision",
+            "state",
+            "outcome",
+        ] {
+            if let Some(value) = run.get(key) {
+                snapshot[key] = value.clone();
+            }
+        }
+        snapshot
     }
 }
 
@@ -205,34 +215,24 @@ fn attached_to(
 
 fn expedition(
     run: &Value,
-    traceable_ids: &BTreeSet<String>,
     metadata: &super::metadata::SnapshotMetadata,
     entries: &[Value],
     unlisted: bool,
-    target: &feeds::RunTarget,
 ) -> Option<Value> {
-    let id = text(run, "runId");
     let route = ExpeditionRoute::resolve(run, &metadata.configs, entries);
     if !unlisted && route.target(entries).is_none() {
         return None;
     }
     let mut exp = route.snapshot(run);
-    if traceable_ids.contains(id) {
-        let seen = feeds::zeroshot_logs::run_activity(id, &target.on(host::default_host()));
-        metadata.project_expedition(&mut exp, &seen);
-    } else {
-        metadata.project_expedition(&mut exp, run);
-    }
+    metadata.project_expedition(&mut exp, run);
     Some(exp)
 }
 
 pub(super) fn expeditions(
     runs: &[Value],
-    traceable_ids: &BTreeSet<String>,
     metadata: &super::metadata::SnapshotMetadata,
     entries: &mut Vec<Value>,
     unlisted: bool,
-    target: &feeds::RunTarget,
 ) -> Vec<Value> {
     let claimed = claimed_run_ids(entries);
     let active: Vec<&Value> = runs
@@ -243,18 +243,7 @@ pub(super) fn expeditions(
     let mut found: Vec<Value> = std::thread::scope(|s| {
         let handles: Vec<_> = active
             .into_iter()
-            .map(|run| {
-                s.spawn(move || {
-                    expedition(
-                        run,
-                        traceable_ids,
-                        metadata,
-                        snapshot_entries,
-                        unlisted,
-                        target,
-                    )
-                })
-            })
+            .map(|run| s.spawn(move || expedition(run, metadata, snapshot_entries, unlisted)))
             .collect();
         handles
             .into_iter()
@@ -280,14 +269,13 @@ pub(super) fn expeditions(
 /// hosted factory executions appear in both live and replay Foundry views without local tracing.
 pub(super) fn feed_expedition_timeline(
     runs: &[Value],
-    traceable_ids: &BTreeSet<String>,
     metadata: &super::metadata::SnapshotMetadata,
     entries: &[Value],
 ) -> Vec<Value> {
     let mut out = Vec::new();
     for run in runs {
         let id = text(run, "runId");
-        if id.is_empty() || traceable_ids.contains(id) {
+        if id.is_empty() || run["origin"]["source"] == "local" {
             continue;
         }
         let route = ExpeditionRoute::resolve(run, &metadata.configs, entries);

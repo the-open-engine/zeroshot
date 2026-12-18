@@ -1,4 +1,4 @@
-use super::records::{array, cut, first, string, truth};
+use super::records::{array, copy_run_evidence, cut, first, string, truth};
 use crate::world::schema::{self, Run};
 use crate::{feeds::FactoryBinding, traces::timestamps::parse_ms};
 use regex::Regex;
@@ -20,6 +20,9 @@ pub(super) fn run_title(run: &Value) -> String {
 }
 
 pub(super) fn state(trace: &Value) -> Value {
+    if let Some(state) = trace.get("state").filter(|v| v.is_string()) {
+        return state.clone();
+    }
     if trace["ended"].is_null() {
         json!("running")
     } else {
@@ -118,7 +121,7 @@ impl Factory<'_> {
             .rev()
             .find(|l| l["run"] == run["runId"]);
         let (title, cat, folders) = self.meta(run, tr, live);
-        schema::value(Run {
+        let mut item = schema::value(Run {
             id: string(&run["runId"]).into(),
             lane: self.lane(run).map(str::to_owned),
             title: Some(run_title(run)),
@@ -131,7 +134,9 @@ impl Factory<'_> {
             folders: schema::field(&folders),
             steps: schema::field(&tr["steps"]),
             ..Default::default()
-        })
+        });
+        copy_run_evidence(&mut item, run);
+        item
     }
 }
 

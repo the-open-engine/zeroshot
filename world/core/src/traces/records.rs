@@ -38,6 +38,23 @@ pub(crate) fn extend(record: &mut Value, patch: Value) {
     }
 }
 
+/// Keep canonical execution evidence when placing a run in another timeline.
+pub(super) fn copy_run_evidence(record: &mut Value, run: &Value) {
+    for key in [
+        "runDetails",
+        "origin",
+        "parentRunId",
+        "parent",
+        "revision",
+        "startedMs",
+        "endedMs",
+    ] {
+        if let Some(value) = run.get(key) {
+            record[key] = value.clone();
+        }
+    }
+}
+
 /// Format structured tool arguments and notes as display text.
 pub(crate) fn display(value: &Value) -> String {
     match value {

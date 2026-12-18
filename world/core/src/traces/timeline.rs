@@ -1,6 +1,6 @@
 use super::{
     cache::directory as cache_dir,
-    records::{first, string},
+    records::{copy_run_evidence, first, string},
 };
 use super::{
     factory, operations,
@@ -102,14 +102,18 @@ impl Expeditions<'_> {
         let root = safe_cwd
             .and_then(|p| (self.ctx.repo_root)(Path::new(p)))
             .or_else(|| self.source_root(run));
-        let target = self.target(string(&run["title"]), string(cwd), root.as_deref());
+        let target = run["attachedTo"]
+            .as_str()
+            .filter(|name| self.entries.iter().any(|entry| entry["factory"] == *name))
+            .or_else(|| self.target(string(&run["title"]), string(cwd), root.as_deref()));
         if !tr["ended"].is_null()
             && target.is_none()
             && !root.as_ref().is_some_and(|r| Path::new(r).exists())
+            && run["origin"]["source"] != "local"
         {
             return None;
         }
-        Some(crate::repo::checkouts::with_identity(
+        let mut item = crate::repo::checkouts::with_identity(
             schema::value(Expedition {
                 run: string(&run["runId"]).into(),
                 title: factory::run_title(run),
@@ -138,7 +142,9 @@ impl Expeditions<'_> {
                 ..Default::default()
             }),
             safe_cwd,
-        ))
+        );
+        copy_run_evidence(&mut item, run);
+        Some(item)
     }
 }
 
@@ -287,24 +293,49 @@ fn attach_factory_timelines(
 }
 
 impl RunHistory {
-    pub(crate) fn load(
+    pub(crate) fn from_evidence(
+        runs: &[Value],
         entries: &[Value],
         configs: &[FactoryBinding],
-        runs: &[Value],
-        unlisted: bool,
-        target: &crate::feeds::RunTarget,
     ) -> Self {
-        prepare(
+        let traces = runs
+            .iter()
+            .filter_map(|run| {
+                let id = run["runId"].as_str()?;
+                let mut trace = run.clone();
+                trace["phase"] = run["status"]["phase"].clone();
+                Some((id.to_owned(), trace))
+            })
+            .collect();
+        let ctx = RunContext {
+            host: default_host(),
+            cache_dir: &cache_dir(),
+            repo_root: &repo_root,
+        };
+        let exp = Expeditions {
             entries,
             configs,
+            ctx: &ctx,
+        };
+        let prefixes: Vec<_> = configs
+            .iter()
+            .map(|c| c.title_prefix.as_str())
+            .filter(|p| !p.is_empty())
+            .collect();
+        let workflows = workflow_names(entries);
+        let keep = Retention {
+            prefixes: &prefixes,
+            place: &|run| exp.place(run, &workflows),
+        };
+        let runs = super::run_traces::selected(runs, &keep, &traces, default_host().time())
+            .into_iter()
+            .cloned()
+            .collect();
+        Self {
             runs,
-            &RunContext {
-                host: &target.on(default_host()),
-                cache_dir: &target.cache_dir(cache_dir()),
-                repo_root: &repo_root,
-            },
-            unlisted,
-        )
+            traces,
+            now: (default_host().time() * 1000.0) as i64,
+        }
     }
 
     pub(crate) fn apply(&self, entries: &mut [Value], configs: &[FactoryBinding]) -> Vec<Value> {

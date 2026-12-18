@@ -246,20 +246,34 @@ fn groups_hosted_factories_by_repo_and_projects_foundries_and_observations() {
             .as_array()
             .unwrap()
             .len(),
-        2
+        1
     );
     assert_eq!(
         payload.runs[1]["runDetails"]["observations"][0]["phase"],
-        "running"
-    );
-    assert_eq!(
-        payload.runs[1]["runDetails"]["observations"][1]["phase"],
         "finished"
     );
+    assert_eq!(payload.runs[1]["runDetails"]["complete"], false);
+    assert!(payload.runs[1]["runDetails"]["graphId"].is_null());
     assert_eq!(
         payload.runs[1]["runDetails"]["delivery"]["url"],
         "https://github.com/acme/demo/pull/42"
     );
+    let mut unknown_end = snapshot;
+    for executions in unknown_end.executions.values_mut() {
+        for execution in executions {
+            execution.duration_ms = None;
+        }
+    }
+    let payload = project_hosted_factories(&unknown_end);
+    let run = payload
+        .runs
+        .iter()
+        .find(|run| run["runId"] == "run-done")
+        .unwrap();
+    assert!(run["endedMs"].is_null());
+    assert!(run["ended"].is_null());
+    assert!(run["runDetails"]["endedAt"].is_null());
+    assert_eq!(run["runDetails"]["complete"], false);
 }
 
 #[test]
@@ -961,4 +975,172 @@ fn world_repository_web_urls_are_portable() {
             "{remote}"
         );
     }
+}
+
+#[test]
+fn world_native_recorded_reads_do_not_launch_a_nested_cli() {
+    use std::{path::PathBuf, sync::Arc};
+    use zeroshot_engine::{
+        native_v2_admission::NativeV2Admission,
+        native_v2_cli::local::LocalCliBackend,
+        v2_run_ledger::{CreateRun, RunEvent, RunLedger, sqlite::SqliteRunLedger},
+    };
+    use zeroshot_world_cli::zeroshot_world_core::{
+        feeds::{RunFeed, RunFeedSet},
+        world::{WorldConfig, snapshot_once},
+    };
+    let marker = "ZEROSHOT_WORLD_NATIVE_FIXTURE";
+    if std::env::var_os(marker).is_none() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "world_target::tests::world_native_recorded_reads_do_not_launch_a_nested_cli",
+                "--nocapture",
+            ])
+            .env(marker, &root)
+            .env(
+                "ZEROSHOT_BIN",
+                root.join(if cfg!(windows) { "spy.cmd" } else { "spy" }),
+            )
+            .env_remove("ZEROSHOT_EXECUTION_REF")
+            .env_remove("ZEROSHOT_STEERING_CAPABILITY")
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert!(
+            !root.join("processes").exists(),
+            "integrated reads launched the process spy"
+        );
+        return;
+    }
+    let root = PathBuf::from(std::env::var_os(marker).unwrap());
+    let spy = PathBuf::from(std::env::var_os("ZEROSHOT_BIN").unwrap());
+    #[cfg(unix)]
+    openengine_cluster_testkit::fixture::write_executable(
+        &spy,
+        format!(
+            "#!/bin/sh\nprintf called >> '{}'\nexit 97\n",
+            root.join("processes").display()
+        )
+        .as_bytes(),
+        0o700,
+    )
+    .unwrap();
+    #[cfg(windows)]
+    std::fs::write(
+        &spy,
+        format!(
+            "@echo off\r\necho called>>\"{}\"\r\nexit /b 97\r\n",
+            root.join("processes").display()
+        ),
+    )
+    .unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let id = openengine_cluster_protocol::RunId::new(uuid::Uuid::now_v7().to_string());
+    let storage = root.join("state/runs").join(id.as_str());
+    std::fs::create_dir_all(&storage).unwrap();
+    let ledger_path = storage.join("runs.sqlite3");
+    runtime.block_on(async {
+        let profile = leaf_profile("recorded");
+        let mut graph = serde_json::to_value(profile.graph).unwrap();
+        graph["root"]["children"].as_array_mut().unwrap().push(json!({"kind":"succeed","name":"done","output":{"kind":"null"},"bindings":[]}));
+        let mut runtime = serde_json::to_value(profile.runtime).unwrap();
+        runtime["size"] = json!("host");
+        runtime["activeMemory"] = json!({"repository":false,"graph":false});
+        runtime["globalAgents"] = json!({"postmortem":{"enabled":false}});
+        let submission = serde_json::from_value(json!({"title":"Recorded fixture","graph":graph,"runtime":runtime,
+            "initialInput":{"task":"synthetic"},"submissionKey":"recorded-world"})).unwrap();
+        let admitted = NativeV2Admission.admit(submission).await.unwrap();
+        let ledger = SqliteRunLedger::open(&ledger_path).unwrap();
+        ledger.create_or_get(CreateRun {run_id:id.clone(),submission_key:openengine_cluster_protocol::IdempotencyKey::new("recorded-world").unwrap(),
+            submission_digest:openengine_cluster_protocol::Sha256Digest::new("a".repeat(64)).unwrap(),admitted}).await.unwrap();
+        let reference = json!({"runId":id,"node":"worker","nodeInstance":1,"execution":1});
+        let mut events = vec![RunEvent::RunStarted,
+            serde_json::from_value(json!({"kind":"node_started","reference":reference,"occurrence":{"node":"worker","mapIndices":[]},"attempt":1,"input":{}})).unwrap()];
+        events.extend((0..125).map(|i| RunEvent::SafeLog {execution:Some(zeroshot_engine::native_v2_contract::ExecutionId::new(1).unwrap()),
+            timestamp:openengine_cluster_protocol::UnixTimestampMillis::MIN,stream:zeroshot_engine::v2_run_ledger::SafeLogStream::Output,
+            line:zeroshot_engine::v2_run_ledger::SafeLogLine::new(format!("line {i}")).unwrap(),diagnostic:None}));
+        events.push(serde_json::from_value(json!({"kind":"node_completed","completion":{"reference":reference,"outcome":{"status":"verified","output":{},"artifacts":[]}}})).unwrap());
+        events.push(serde_json::from_value(json!({"kind":"terminal","result":{"status":"failed","reason":"after_delivery"}})).unwrap());
+        ledger.append(&id, events).await.unwrap();
+    });
+    let before = std::fs::read(&ledger_path).unwrap();
+    let feed = super::NativeRunFeed::new(
+        LocalCliBackend::new(root.join("state"), spy, root.clone(), "git".into()),
+        runtime.handle().clone(),
+    );
+    let listed = feed.list().runs.unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0]["runId"], id.as_str());
+    let report = feed.status(id.as_str()).unwrap();
+    assert_eq!(report["status"]["terminalResult"]["status"], "failed");
+    assert_eq!(feed.definition(id.as_str()).unwrap()["runId"], id.as_str());
+    assert!(
+        !feed.history(id.as_str(), None).unwrap()["events"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let logs = feed
+        .logs(id.as_str(), report["atCursor"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(logs.len(), 60);
+    assert_eq!(logs.last().unwrap()["record"]["message"], "line 124");
+    assert_eq!(
+        feed.logs(id.as_str(), report["atCursor"].as_str().unwrap())
+            .unwrap(),
+        logs
+    );
+    let config = WorldConfig::new(root.join("config"))
+        .run_feeds(RunFeedSet::new(vec![Arc::new(feed)]))
+        .unlisted(true);
+    let data = snapshot_once(&config, None);
+    assert_eq!(data["expeditionTimeline"][0]["run"], id.as_str());
+    assert_eq!(
+        data["expeditionTimeline"][0]["runDetails"]["executions"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        data["expeditionTimeline"][0]["runDetails"]["complete"],
+        true
+    );
+    assert_eq!(
+        std::fs::read(&ledger_path).unwrap(),
+        before,
+        "reads changed the recorded ledger"
+    );
+    assert!(!root.join("processes").exists());
+}
+
+#[test]
+fn world_distinct_observations_keep_their_recorded_timestamps() {
+    use super::{append_observation, schema::RunObservation};
+    let mut observations = Vec::new();
+    for (at, phase) in [(100, "running"), (100, "suspended"), (90, "finished")] {
+        append_observation(
+            &mut observations,
+            RunObservation {
+                at,
+                phase: phase.into(),
+                ..Default::default()
+            },
+        );
+    }
+    assert_eq!(
+        observations
+            .iter()
+            .map(|row| (row.at, row.phase.as_str()))
+            .collect::<Vec<_>>(),
+        [(90, "finished"), (100, "running"), (100, "suspended")]
+    );
 }

@@ -126,9 +126,12 @@ fn repository_only_runs_keep_native_town_history_in_both_input_orders() {
             "source":{"repository":"example/worktree-fixture"}, "status":{"phase":phase}}),
         );
         write(
-            &f.home.join(format!("watch-{id}")),
-            json!({"recordedAt":now,
-            "status":{"phase":phase, "activeExecutions":[]}}),
+            &f.home.join(format!("terminal-{id}")),
+            if phase == "finished" {
+                json!([{"recordedAt":now,"event":{"kind":"terminal","result":{"status":"succeeded","output":null}}}])
+            } else {
+                json!([])
+            },
         );
     }
     write(&f.home.join("runs"), json!({"runs":rows}));
@@ -173,14 +176,14 @@ fn repository_only_runs_keep_native_town_history_in_both_input_orders() {
             assert!(data["expeditions"][0]["checkoutRoot"].is_null());
         }
     }
-    let calls = fs::read_to_string(f.home.join("watch-calls")).unwrap();
+    let calls = fs::read_to_string(f.home.join("history-calls")).unwrap();
     assert_eq!(
         calls
             .lines()
             .filter(|id| *id == rows[1]["runId"].as_str().unwrap())
             .count(),
-        1,
-        "completed replay must reuse its trace cache"
+        4,
+        "each reader reuses completed history across refreshes"
     );
 }
 
@@ -196,10 +199,7 @@ fn ambiguous_repository_slugs_keep_checkout_activity_in_both_feed_orders() {
     fs::create_dir(&f.cwd).unwrap();
     let now = time::OffsetDateTime::now_utc().unix_timestamp() * 1000;
     let id = format!("{now:012x}-0000-7000-8000-000000000003");
-    write(
-        &f.home.join(format!("watch-{id}")),
-        json!({"recordedAt":now, "status":{"phase":"running", "activeExecutions":[]}}),
-    );
+    write(&f.home.join(format!("terminal-{id}")), json!([]));
     let feed = f.root.join("hosts.json");
     let selected = json!({"name":"selected-host", "repoId":"forge:selected",
         "webUrl":"https://forge.example/org/api.git"});
@@ -300,9 +300,12 @@ fn configured_separate_clone_keeps_live_and_replay_activity_on_the_native_town()
         runs.push(json!({"runId":id, "title":"Independent change", "cwd":lane,
             "atCursor":"terminal", "status":{"phase":phase}}));
         write(
-            &f.home.join(format!("watch-{id}")),
-            json!({"recordedAt":now,
-            "status":{"phase":phase, "activeExecutions":[]}}),
+            &f.home.join(format!("terminal-{id}")),
+            if phase == "finished" {
+                json!([{"recordedAt":now,"event":{"kind":"terminal","result":{"status":"succeeded","output":null}}}])
+            } else {
+                json!([])
+            },
         );
     }
     write(&f.home.join("runs"), json!({"runs":runs}));
@@ -356,14 +359,14 @@ fn configured_separate_clone_keeps_live_and_replay_activity_on_the_native_town()
             );
         }
     }
-    let calls = fs::read_to_string(f.home.join("watch-calls")).unwrap();
+    let calls = fs::read_to_string(f.home.join("history-calls")).unwrap();
     assert_eq!(
         calls
             .lines()
             .filter(|id| *id == runs[1]["runId"].as_str().unwrap())
             .count(),
-        1,
-        "completed lane replay must reuse its trace cache"
+        4,
+        "each reader reuses completed lane history across refreshes"
     );
 }
 
@@ -476,9 +479,16 @@ fn ssh_checkout_and_https_feed_publish_one_town_and_drill_into_selected_worktree
             assert_eq!(town["settlement"]["totalCommits"], 3);
             assert_eq!(town["graphProfiles"][0]["factoryId"], "factory-one");
             assert_eq!(town["graphProfiles"][1]["factoryId"], "factory-two");
-            assert_eq!(town["runTimeline"][0]["id"], "hosted-one");
-            assert_eq!(town["runTimeline"][1]["id"], "hosted-two");
             assert_eq!(data["expeditions"].as_array().unwrap().len(), 2);
+            for (index, raw) in ["hosted-one", "hosted-two"].into_iter().enumerate() {
+                let run = data["expeditions"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|run| run["origin"]["id"] == raw)
+                    .unwrap();
+                assert_eq!(town["runTimeline"][index]["id"], run["run"]);
+            }
             assert_eq!(
                 data["expeditions"][0]["runDetails"]["executionSha"],
                 "hosted-sha"
@@ -500,7 +510,7 @@ fn ssh_checkout_and_https_feed_publish_one_town_and_drill_into_selected_worktree
         );
     }
     assert!(
-        !f.home.join("watch-calls").exists(),
+        !f.home.join("history-calls").exists(),
         "feed runs must never request local transcripts"
     );
 }

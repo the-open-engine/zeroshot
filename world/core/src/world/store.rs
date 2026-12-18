@@ -43,6 +43,8 @@ pub struct WorldStore {
     focus: Option<usize>,
     config_dir: PathBuf,
     factory_feeds: crate::feeds::FactoryFeedSet,
+    repositories: Arc<dyn super::RepositoryReader>,
+    run_feeds: crate::feeds::RunFeedSet,
     cache: RwLock<Cached>,
     /// The last contract error logged, so a broken record is reported once, not every refresh.
     rejected: Mutex<String>,
@@ -64,6 +66,8 @@ impl WorldStore {
             focus,
             config_dir,
             factory_feeds,
+            run_feeds,
+            repositories,
         } = config;
         let mut initial = snapshot::empty_snapshot(focus, &config_dir);
         initial["loading"] = json!(true);
@@ -74,6 +78,8 @@ impl WorldStore {
             focus,
             config_dir,
             factory_feeds,
+            run_feeds,
+            repositories,
             cache: RwLock::new(Cached::new(initial.clone()).unwrap_or_else(|_| Cached {
                 data: Arc::new(initial.clone()),
                 body: Bytes::from_static(br#"{"schemaVersion":1,"loading":true}"#),
@@ -102,8 +108,9 @@ impl WorldStore {
     fn map_key(&self, paths: &[String]) -> String {
         // When several checkouts share an identity the first one selects the replay HEAD.
         let feeds = self.factory_feeds.cache_keys();
+        let runs = self.run_feeds.cache_keys();
         format!(
-            "checkout:{paths:?}|{}|{:?}|agents={}|feeds={feeds:?}",
+            "checkout:{paths:?}|{}|{:?}|agents={}|feeds={feeds:?}|runs={runs:?}",
             self.unlisted, self.focus, self.include_agents
         )
     }

@@ -9,6 +9,12 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 // Run discovery and adapter regressions before both full replay and platform smoke paths.
 execFileSync(
+  process.execPath,
+  ['--import', 'tsx', '--test', 'tests/run-details.test.ts'],
+  { cwd: resolve(import.meta.dirname, '..'), stdio: 'inherit' }
+);
+
+execFileSync(
   'cargo',
   [
     'test',
@@ -21,6 +27,8 @@ execFileSync(
     'zeroshot-world-core',
     '--',
     'common::seeded_threads_are_readable_with_bundled_sqlite',
+    'feeds::run_feed::tests',
+    'feeds::run_details::tests',
     'render::remote::forge::tests',
     'world::targets::tests',
     'world::identity::tests',

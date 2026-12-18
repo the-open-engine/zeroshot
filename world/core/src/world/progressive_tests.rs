@@ -38,7 +38,8 @@ fn publishes_local_then_recent_then_older_history_and_keeps_json_complete() {
             include_agents: true,
             focus: Some(0),
             runs: Some(vec![]),
-            target: crate::feeds::RunTarget::default(),
+            repositories: std::sync::Arc::new(super::super::GitRepositories),
+            run_feeds: crate::feeds::RunFeedSet::default(),
             factory_feeds: crate::feeds::FactoryFeedSet::none(),
             previous_workspaces: vec![],
         },
@@ -204,7 +205,8 @@ fn custom_hosted_feed_preserves_run_timeline_and_active_run_details() {
             include_agents: false,
             focus: None,
             runs: Some(vec![]),
-            target: crate::feeds::RunTarget::default(),
+            repositories: std::sync::Arc::new(super::super::GitRepositories),
+            run_feeds: crate::feeds::RunFeedSet::default(),
             factory_feeds: feeds,
             previous_workspaces: vec![],
         },
@@ -213,7 +215,10 @@ fn custom_hosted_feed_preserves_run_timeline_and_active_run_details() {
     let factory = &snapshot["factories"][0];
     assert_eq!(factory["factory"], "acme/payments");
     assert_eq!(factory["runTimeline"].as_array().unwrap().len(), 1);
-    assert_eq!(factory["runTimeline"][0]["id"], "hosted-done-1");
+    assert_eq!(
+        factory["runTimeline"][0]["id"],
+        crate::feeds::public_run_id("factory:target:platform", "hosted-done-1")
+    );
     assert_eq!(factory["runTimeline"][0]["started"], "2026-12-15T09:00:00Z");
     assert_eq!(
         factory["runTimeline"][0]["steps"],
@@ -221,7 +226,7 @@ fn custom_hosted_feed_preserves_run_timeline_and_active_run_details() {
     );
     let expeditions = snapshot["expeditions"].as_array().unwrap();
     assert_eq!(expeditions.len(), 1);
-    assert_eq!(expeditions[0]["run"], "hosted-live-1");
+    assert_eq!(expeditions[0]["origin"]["id"], "hosted-live-1");
     assert_eq!(expeditions[0]["attachedTo"], "acme/payments");
     assert_eq!(expeditions[0]["runDetails"]["factoryId"], "fac-1");
 }

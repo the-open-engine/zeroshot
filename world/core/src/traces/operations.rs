@@ -1,5 +1,5 @@
 use super::factory::state;
-use super::records::{array, cut, extend, first, string};
+use super::records::{array, copy_run_evidence, cut, extend, first, string};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeSet, HashMap};
 
@@ -21,7 +21,8 @@ fn enrich(group: &mut Value, traces: &Map<String, Value>, claimed: &mut BTreeSet
                         "outcome": tr["outcome"],
                         "steps": tr["steps"],
                     }),
-                )
+                );
+                copy_run_evidence(r, tr);
             }
         }
         job["runs"] = json!(runs)
@@ -37,8 +38,20 @@ pub(super) fn matches_workflow(title: &str, name: &str) -> bool {
         || title.contains(&format!(" {w} job "))
 }
 
+pub(crate) fn matches_any_workflow(title: &str, entries: &[Value]) -> bool {
+    let low = title.to_lowercase();
+    entries
+        .iter()
+        .flat_map(|entry| array(&entry["operations"]["workflows"]))
+        .filter_map(|group| group["name"].as_str())
+        .filter(|name| !name.is_empty())
+        .any(|name| matches_workflow(&low, name))
+}
+
 fn historical(id: &str, title: &str, tr: &Value) -> Value {
     let st = state(tr);
+    let mut run = json!({"id":id, "title":title, "state":st, "steps":tr["steps"], "started":tr["started"], "ended":tr["ended"], "outcome":tr["outcome"]});
+    copy_run_evidence(&mut run, tr);
     json!({
         "id": format!("run-{}", cut(id, 8)),
         "state": st,
@@ -46,7 +59,7 @@ fn historical(id: &str, title: &str, tr: &Value) -> Value {
         "scheduled": tr["started"],
         "started": tr["started"],
         "finished": tr["ended"],
-        "runs": [{"id":id, "title":title, "state":st, "steps":tr["steps"], "started":tr["started"], "ended":tr["ended"], "outcome":tr["outcome"]}],
+        "runs": [run],
     })
 }
 

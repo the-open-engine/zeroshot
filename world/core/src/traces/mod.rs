@@ -8,6 +8,7 @@ mod run_traces;
 mod timeline;
 pub(crate) mod timestamps;
 
+pub(crate) use operations::matches_any_workflow;
 pub use run_traces::{Retention, run_actions, trace_runs, trace_runs_shared};
 pub(crate) use timeline::RunHistory;
 pub use timeline::{

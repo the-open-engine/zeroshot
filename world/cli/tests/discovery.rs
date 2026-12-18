@@ -39,16 +39,14 @@ impl Fixture {
                 "[ ! -f \"$HOME/open-files\" ] || /bin/cat \"$HOME/open-files\"",
             ),
             ("tmux", "exit 1"),
-            (
-                "zeroshot",
-                r#"if [ "$1" = list ]; then /bin/cat "$HOME/runs"; elif [ "$1" = watch ]; then echo "$2" >> "$HOME/watch-calls"; [ ! -f "$HOME/watch-$2" ] || /bin/cat "$HOME/watch-$2"; fi"#,
-            ),
+            ("zeroshot", r#"exec python3 "$HOME/bin/run-reader.py" "$@""#),
         ] {
             let path = bin.join(name);
             fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
             fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
         }
         fs::write(home.join("runs"), "{\"runs\":[]}").unwrap();
+        fs::write(bin.join("run-reader.py"), include_str!("run-reader.py")).unwrap();
         let cwd = repo(&root, "current");
         let env = BTreeMap::from([
             ("HOME".into(), home.to_str().unwrap().into()),
@@ -80,7 +78,11 @@ impl Fixture {
         root
     }
     fn snapshot(&self, paths: &[&str]) -> Value {
-        let mut cmd = vec![env!("CARGO_BIN_EXE_zeroshot-world").into(), "--json".into()];
+        let mut cmd = vec![
+            env!("CARGO_BIN_EXE_zeroshot-world").into(),
+            "--json".into(),
+            "--include-agents".into(),
+        ];
         cmd.extend(paths.iter().map(|p| p.to_string()));
         let result = host::run_subprocess_env(&cmd, Some(&self.cwd), Some(&self.env), 30, None);
         assert!(result.ok(), "{}", result.text());
@@ -95,6 +97,7 @@ impl Fixture {
         cmd.extend([
             env!("CARGO_BIN_EXE_zeroshot-world").into(),
             "--no-open".into(),
+            "--include-agents".into(),
             "--port".into(),
             "0".into(),
         ]);
@@ -354,17 +357,17 @@ fn old_runs_completed_recently_appear_in_json_and_server_without_retracing() {
     for (id, root, ended) in runs {
         rows.push(json!({"runId":id, "cwd":root, "title":"Code", "atCursor":"terminal", "status":{"phase":"finished"}}));
         write(
-            &f.home.join(format!("watch-{id}")),
-            json!({"recordedAt":ended, "status":{"phase":"finished", "activeExecutions":[]}}),
+            &f.home.join(format!("terminal-{id}")),
+            json!([{"recordedAt":ended,"event":{"kind":"terminal","result":{"status":"succeeded","output":null}}}]),
         );
     }
     write(&f.home.join("runs"), json!({"runs":rows}));
     let scoped = f.snapshot(&["."]);
     assert_eq!(scoped["expeditionTimeline"], json!([]));
-    let calls = f.home.join("watch-calls");
+    let calls = f.home.join("history-calls");
     assert!(
         !calls.exists(),
-        "explicit scope must reject unrelated runs before watch"
+        "explicit scope must reject unrelated runs before reading history"
     );
     let data = f.snapshot(&[]);
     assert!(contains(&data, &recent));
@@ -383,10 +386,13 @@ fn old_runs_completed_recently_appear_in_json_and_server_without_retracing() {
     let live = server.until(|s| contains(s, &recent) && s.get("hydrating").is_none());
     assert_eq!(live["expeditionTimeline"], data["expeditionTimeline"]);
     assert!(!contains(&live, &expired));
+    let reread = fs::read_to_string(&calls).unwrap();
+    assert_eq!(reread.lines().count(), watched.lines().count() * 2);
+    std::thread::sleep(Duration::from_millis(400));
     assert_eq!(
         fs::read_to_string(calls).unwrap(),
-        watched,
-        "recent and expired terminal traces should both be cached"
+        reread,
+        "unchanged readers reuse terminal history"
     );
 }
 

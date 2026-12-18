@@ -2,6 +2,8 @@
 pub mod collisions;
 mod compatibility;
 mod config;
+mod repositories;
+pub use repositories::{GitRepositories, RepositoryHead, RepositoryReader};
 mod discovery;
 mod entries;
 mod expedition_route;
