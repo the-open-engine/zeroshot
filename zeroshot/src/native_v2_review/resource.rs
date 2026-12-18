@@ -5,6 +5,15 @@ pub use crate::source_code_provider::adapters::core::network::ForgeNetwork as Re
 pub use crate::issue_tracker::installation::{ResourceOrigins, resource_origins};
 pub use openengine_cluster_protocol::{PreparedResource, ResourceKind, ResourceRequest};
 
+/// Optional host choices independent of a graph's declared input fields.
+#[derive(Clone, Copy, Default)]
+pub struct ResourceOptions<'a> {
+    /// Resolve the repository issue's default branch or the exact PR comparison.
+    pub checkout: bool,
+    /// User-authored task for a PR instead of the default review instruction.
+    pub pull_request_task: Option<&'a str>,
+}
+
 /// Verified adapter output. `context` holds native facts shared across graph projections.
 pub struct ResourceSnapshot {
     pub url: String,
@@ -122,9 +131,19 @@ impl ResourceSnapshot {
         Ok(())
     }
 
-    pub fn project(mut self, input: &PayloadType) -> Result<PreparedResource, String> {
+    pub fn project(self, input: &PayloadType) -> Result<PreparedResource, String> {
+        self.project_with(input, ResourceOptions::default())
+    }
+
+    fn project_with(
+        mut self,
+        input: &PayloadType,
+        options: ResourceOptions<'_>,
+    ) -> Result<PreparedResource, String> {
         let fields = input_fields(input)?;
-        if self.kind == ResourceKind::PullRequest && requests_context(input, "reviewScope") {
+        if self.kind == ResourceKind::PullRequest
+            && (options.checkout || requests_context(input, "reviewScope"))
+        {
             self.bind_comparison()?;
         }
         let mut projected = Map::new();
@@ -163,7 +182,10 @@ impl ResourceSnapshot {
                             }
                             ResourceKind::PullRequest => {
                                 crate::issue_tracker::read::pull_request_task(
-                                    title, body, &self.url,
+                                    title,
+                                    body,
+                                    &self.url,
+                                    options.pull_request_task,
                                 )
                             }
                         }
@@ -286,6 +308,16 @@ pub async fn resolve_connection(
     connection: &openengine_cluster_protocol::StaticConnectionValues,
     network: &ResourceNetwork,
 ) -> Result<PreparedResource, String> {
+    resolve_connection_with(request, connection, network, ResourceOptions::default()).await
+}
+
+/// Resolve an embedded host's checkout and task alongside the declared input projection.
+pub async fn resolve_connection_with(
+    request: &ResourceRequest,
+    connection: &openengine_cluster_protocol::StaticConnectionValues,
+    network: &ResourceNetwork,
+    options: ResourceOptions<'_>,
+) -> Result<PreparedResource, String> {
     input_fields(&request.input)?;
     let get = |name: &str| {
         connection
@@ -336,9 +368,15 @@ pub async fn resolve_connection(
             .map_err(|e| e.to_string())?
             .ok_or("unsupported forge resource provider")?;
         let token = get(field).ok_or_else(|| format!("forge read connection requires {field}"))?;
-        super::forge::read(&request, provider, base, (token, network)).await?
+        super::forge::read_with_checkout(
+            (&request, options.checkout),
+            provider,
+            base,
+            (token, network),
+        )
+        .await?
     };
-    snapshot.project(&request.input)
+    snapshot.project_with(&request.input, options)
 }
 
 #[cfg(test)]
