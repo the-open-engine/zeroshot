@@ -466,6 +466,202 @@ fn hosted_operation_provenance_survives_factory_renames() {
     hosted_provenance_survives_factory_renames(false);
 }
 
+fn transition_run(entry: &mut Value, timeline: bool) -> &mut Value {
+    if timeline {
+        &mut entry["runTimeline"][0]
+    } else {
+        &mut entry["operations"]["workflows"][0]["jobs"][0]["runs"][0]
+    }
+}
+
+fn check_reference_transition(timeline: bool, case: &str, reverse: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let checkout = dir.path().canonicalize().unwrap();
+    let feed = partial_reference(timeline, Some(&checkout), Some("hosted:test"));
+    let mut hosted = feed.payload.lock()["factories"][0].clone();
+    hosted["name"] = json!("hosted-factory");
+    hosted["repoId"] = json!("forge:shared");
+    hosted["webUrl"] = json!("https://example.invalid/acme/repo");
+    let mut local = hosted.clone();
+    local["name"] = json!("local-factory");
+    local["lanes"][0]["run"] = json!("other");
+    transition_run(&mut local, timeline)["id"] = json!("other");
+    transition_run(&mut local, timeline)["origin"] = json!({"source":"local","id":"other"});
+    let reader = Reader::new(vec![
+        json!({"runId":"same","title":"Unrelated local failure","attachedTo":"elsewhere"}),
+        json!({"runId":"other","title":"Local failure","attachedTo":"local-factory"}),
+    ]);
+    reader.phase.store(1, Ordering::SeqCst);
+    let config = WorldConfig::new(dir.path().join("config"))
+        .factory_feeds(FactoryFeedSet::none().with_feed(feed.clone()))
+        .run_feeds(RunFeedSet::new(vec![reader.clone()]));
+    for stage in 0..6 {
+        let mut entries = vec![hosted.clone()];
+        if case != "insert" || (2..4).contains(&stage) {
+            entries.push(local.clone());
+        }
+        if stage > 0 {
+            for entry in &mut entries {
+                transition_run(entry, timeline)
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("origin");
+            }
+        }
+        if (2..4).contains(&stage) {
+            entries[0]["name"] = json!(if case == "swap" {
+                "local-factory"
+            } else {
+                "renamed-hosted"
+            });
+            if case != "insert" {
+                entries[1]["name"] = json!(if case == "swap" {
+                    "hosted-factory"
+                } else {
+                    "renamed-local"
+                });
+            }
+        }
+        if reverse {
+            entries.reverse();
+        }
+        feed.payload.lock()["factories"] = json!(entries);
+        reader.calls.lock().unwrap().clear();
+        let snapshot = snapshot_once(&config, None);
+        for input in &entries {
+            let entry = snapshot["factories"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|entry| entry["factory"] == input["name"])
+                .unwrap();
+            let is_local = input["lanes"][0]["run"] == "other";
+            let expected = if is_local {
+                "other".to_owned()
+            } else {
+                public_run_id("factory:demo", "same")
+            };
+            let state = if is_local { "failed" } else { "running" };
+            let row = if timeline {
+                &entry["runTimeline"][0]
+            } else {
+                &entry["operations"]["workflows"][0]["jobs"][0]["runs"][0]
+            };
+            assert_eq!(
+                row["id"], expected,
+                "{case}, stage {stage}, reverse {reverse}"
+            );
+            assert_eq!(row["state"], state);
+            assert_eq!(entry["lanes"][0]["run"], expected);
+            assert_eq!(entry["lanes"][0]["state"], state);
+            assert_eq!(entry["lanes"][0]["checkpoints"].is_object(), is_local);
+        }
+        assert!(
+            reader
+                .calls
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|(method, id)| method == "list" || id == "other"),
+            "{case} probed the colliding hosted-only ID"
+        );
+    }
+}
+
+fn reference_transition(timeline: bool, case: &str) {
+    for reverse in [false, true] {
+        check_reference_transition(timeline, case, reverse);
+    }
+}
+
+#[test]
+fn timeline_provenance_survives_sibling_insertion() {
+    reference_transition(true, "insert");
+}
+
+#[test]
+fn operation_provenance_survives_sibling_insertion() {
+    reference_transition(false, "insert");
+}
+
+#[test]
+fn timeline_provenance_survives_factory_name_swap() {
+    reference_transition(true, "swap");
+}
+
+#[test]
+fn operation_provenance_survives_factory_name_swap() {
+    reference_transition(false, "swap");
+}
+
+#[test]
+fn timeline_provenance_survives_simultaneous_renames() {
+    reference_transition(true, "rename");
+}
+
+#[test]
+fn operation_provenance_survives_simultaneous_renames() {
+    reference_transition(false, "rename");
+}
+
+fn check_split_references(timeline: bool, reverse: bool) {
+    let feeds = RunFeedSet::default();
+    feeds.remember_local(&[json!({"runId":"local"}), json!({"runId":"hosted"})]);
+    let mut original = json!({"name":"original","repoId":"forge:shared","runTimeline":[
+        {"id":"local","origin":{"source":"local"}},
+        {"id":"hosted","origin":{"source":"hosted:test"}}
+    ]});
+    if !timeline {
+        let runs = original
+            .as_object_mut()
+            .unwrap()
+            .remove("runTimeline")
+            .unwrap();
+        original["operations"] =
+            json!({"workflows":[{"name":"nightly","jobs":[{"id":"job","runs":runs}]}]});
+    }
+    let initial: FactoryFeedEntry = serde_json::from_value(original.clone()).unwrap();
+    let expected = public_run_id("factory:split", "hosted");
+    let first = feeds.supplied_public_ids("factory:split", &[], &[initial]);
+    assert!(!first[0].contains_key("local"));
+    assert_eq!(first[0]["hosted"], expected);
+    let mut entries: Vec<FactoryFeedEntry> = ["local", "hosted"]
+        .into_iter()
+        .map(|id| {
+            let mut entry = original.clone();
+            entry["name"] = json!(id);
+            let runs = if timeline {
+                &mut entry["runTimeline"]
+            } else {
+                &mut entry["operations"]["workflows"][0]["jobs"][0]["runs"]
+            };
+            *runs = json!([{"id":id}]);
+            serde_json::from_value(entry).unwrap()
+        })
+        .collect();
+    if reverse {
+        entries.reverse();
+    }
+    for _ in 0..2 {
+        let mapped = feeds.supplied_public_ids("factory:split", &[], &entries);
+        for (entry, ids) in entries.iter().zip(mapped) {
+            if entry.name == "local" {
+                assert!(!ids.contains_key("local"));
+            } else {
+                assert_eq!(ids["hosted"], expected);
+            }
+        }
+        entries.reverse();
+    }
+}
+
+#[test]
+fn provenance_survives_factory_splits() {
+    for (timeline, reverse) in [(true, false), (true, true), (false, false), (false, true)] {
+        check_split_references(timeline, reverse);
+    }
+}
+
 #[test]
 fn ambiguous_factory_aliases_do_not_authorize_local_reads() {
     let feeds = RunFeedSet::default();

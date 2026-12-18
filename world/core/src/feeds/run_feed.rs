@@ -189,6 +189,7 @@ struct FactoryRunIds {
     name: String,
     repo_id: Option<String>,
     aliases: std::collections::BTreeSet<String>,
+    run_ids: std::collections::BTreeSet<String>,
     local: std::collections::BTreeSet<String>,
     hosted: std::collections::BTreeSet<String>,
     references: std::collections::BTreeSet<String>,
@@ -215,6 +216,17 @@ impl FactoryRunIds {
             name: entry.name.clone(),
             repo_id: entry.repo_id.clone(),
             aliases,
+            run_ids: factory_references(entry)
+                .map(|run| &run.id)
+                .chain(
+                    entry
+                        .lanes
+                        .iter()
+                        .filter_map(|lane| lane.run.as_ref().and_then(Option::as_ref)),
+                )
+                .filter(|id| !id.is_empty())
+                .cloned()
+                .collect(),
             ..Self::default()
         }
     }
@@ -229,49 +241,87 @@ impl FactoryRunIds {
                 || !self.aliases.is_disjoint(&entry.aliases))
     }
 
-    // Retain provenance through sparse metadata and unambiguous display renames.
-    fn for_entry<'a>(
-        factories: &'a mut Vec<Self>,
-        entry: &Self,
-        current: &[Self],
-    ) -> Option<&'a mut Self> {
+    fn candidates(factories: &[Self], entry: &Self) -> Vec<usize> {
         let mut matching: Vec<_> = factories
             .iter()
             .enumerate()
-            .filter(|(_, known)| known.compatible(entry))
+            .filter(|(_, known)| {
+                known.compatible(entry) && !known.run_ids.is_disjoint(&entry.run_ids)
+            })
             .map(|(index, _)| index)
             .collect();
         let named = matching.iter().any(|&i| factories[i].name == entry.name);
-        matching.retain(|&i| {
-            let known = &factories[i];
-            if named {
-                return known.name == entry.name;
+        matching.retain(|&i| !named || factories[i].name == entry.name);
+        matching
+    }
+
+    // Keep unambiguous run ownership when factories regroup their references.
+    fn provenance(factories: &[Self], entry: &Self) -> Self {
+        let mut retained = Self::default();
+        for id in &entry.run_ids {
+            let mut matching = factories.iter().filter(|known| known.compatible(entry));
+            let local = matching.clone().any(|known| known.local.contains(id));
+            let hosted = matching.any(|known| known.hosted.contains(id));
+            if local && !hosted {
+                retained.local.insert(id.clone());
             }
-            // Factories still reported separately must keep separate provenance.
-            !known.aliases.is_disjoint(&entry.aliases)
-                && !current
-                    .iter()
-                    .any(|other| other.name == known.name && known.compatible(other))
-        });
-        let index = match matching.as_slice() {
-            [index] => *index,
-            [] => {
-                factories.push(Self {
-                    name: entry.name.clone(),
-                    ..Self::default()
-                });
-                factories.len() - 1
+            if hosted && !local {
+                retained.hosted.insert(id.clone());
             }
-            // A missing binding cannot authorize reads from a colliding local ID.
-            _ => return None,
-        };
-        let known = &mut factories[index];
-        known.name = entry.name.clone();
-        known.aliases.extend(entry.aliases.iter().cloned());
-        if entry.repo_id.is_some() {
-            known.repo_id = entry.repo_id.clone();
         }
-        Some(known)
+        retained
+    }
+
+    // Match the complete snapshot before updating any retained ownership.
+    fn associate(factories: &mut Vec<Self>, current: &[Self]) -> Vec<Option<usize>> {
+        let mut candidates: Vec<_> = current
+            .iter()
+            .map(|entry| Self::candidates(factories, entry))
+            .collect();
+        let new: Vec<_> = candidates.iter().map(Vec::is_empty).collect();
+        let mut matched = vec![None; current.len()];
+        loop {
+            let unique: Vec<_> = candidates
+                .iter()
+                .enumerate()
+                .filter_map(|(i, choices)| {
+                    let [index] = choices.as_slice() else {
+                        return None;
+                    };
+                    (candidates
+                        .iter()
+                        .filter(|other| other.len() == 1 && other[0] == *index)
+                        .count()
+                        == 1)
+                        .then_some((i, *index))
+                })
+                .collect();
+            if unique.is_empty() {
+                break;
+            }
+            for (i, index) in unique {
+                matched[i] = Some(index);
+                for choices in &mut candidates {
+                    choices.retain(|&candidate| candidate != index);
+                }
+            }
+        }
+        for (i, entry) in current.iter().enumerate() {
+            if new[i] && !entry.run_ids.is_empty() {
+                matched[i] = Some(factories.len());
+                factories.push(Self::default());
+            }
+            if let Some(index) = matched[i] {
+                let known = &mut factories[index];
+                known.name = entry.name.clone();
+                known.aliases.extend(entry.aliases.iter().cloned());
+                known.run_ids.extend(entry.run_ids.iter().cloned());
+                if entry.repo_id.is_some() {
+                    known.repo_id = entry.repo_id.clone();
+                }
+            }
+        }
+        matched
     }
 }
 
@@ -356,14 +406,22 @@ impl RunFeedSet {
                 .map(str::to_owned),
         );
         let bindings: Vec<_> = factories.iter().map(FactoryRunIds::from_entry).collect();
+        let provenance: Vec<_> = bindings
+            .iter()
+            .map(|entry| FactoryRunIds::provenance(&ids.factories, entry))
+            .collect();
+        let associations = FactoryRunIds::associate(&mut ids.factories, &bindings);
         factories
             .iter()
-            .zip(&bindings)
-            .map(|(entry, binding)| {
+            .zip(associations)
+            .zip(provenance)
+            .map(|((entry, association), inherited)| {
                 let mut unassigned = FactoryRunIds::default();
-                let references = FactoryRunIds::for_entry(&mut ids.factories, binding, &bindings);
+                let references = association.map(|index| &mut ids.factories[index]);
                 let identified = references.is_some();
                 let references = references.unwrap_or(&mut unassigned);
+                references.local.extend(inherited.local);
+                references.hosted.extend(inherited.hosted);
                 for run in factory_references(entry).filter(|run| !run.id.is_empty()) {
                     references.references.insert(run.id.clone());
                     if let Some(source) = run
