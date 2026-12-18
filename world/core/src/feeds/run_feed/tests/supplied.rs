@@ -135,7 +135,7 @@ fn supplied_operation_records_share_canonical_execution_history() {
     supplied_projection_keeps_canonical_history(false);
 }
 
-fn mixed_history_markers(timeline: bool) {
+fn mixed_history_markers(timeline: bool, terminal: &str) {
     for markers in [
         vec![("revision", "historyRevision")],
         vec![("part", "currentPartId")],
@@ -149,8 +149,18 @@ fn mixed_history_markers(timeline: bool) {
                 let factory = PartialFactoryFeed::new("demo", None);
                 let config = WorldConfig::new(dir.path())
                     .factory_feeds(FactoryFeedSet::none().with_feed(factory.clone()));
-                let mut summary = json!({"runId":"same","attachedTo":"demo","runDetails":{"nodes":[],"executions":[{"id":"try1","node":"worker","state":"running","startedAt":10}],"complete":false,"delivery":{"url":"https://example.invalid/pull/7"}}});
-                let mut inline = json!({"id":"same","runDetails":{"nodes":[],"executions":[{"id":"try1","node":"worker","state":"completed","endedAt":20,"outcome":{"status":"verified"}}],"complete":true,"phase":"finished","result":{"status":"failed","reason":"after_delivery"}}});
+                let mut summary = json!({"runId":"same","attachedTo":"demo","status":{"phase":"running"},"runDetails":{"nodes":[],"executions":[{"id":"try1","node":"worker","state":"running","startedAt":10}],"complete":false,"delivery":{"url":"https://example.invalid/pull/7"}}});
+                let mut inline = json!({"id":"same","status":{"phase":"finished","terminalResult":{"status":"failed","reason":"after_delivery"}},"runDetails":{"nodes":[],"executions":[{"id":"try1","node":"worker","state":"completed","endedAt":20,"outcome":{"status":"verified"}}],"complete":true,"phase":"finished","result":{"status":"failed","reason":"after_delivery"}}});
+                if terminal != "details" {
+                    let details = inline["runDetails"].as_object_mut().unwrap();
+                    details.remove("phase");
+                    details.remove("result");
+                }
+                if terminal == "state" {
+                    inline.as_object_mut().unwrap().remove("status");
+                    inline["state"] = json!("failed");
+                    inline["outcome"] = json!("failed");
+                }
                 for (nested, report) in &markers {
                     if summary_report {
                         summary[*report] = json!("original");
@@ -164,8 +174,7 @@ fn mixed_history_markers(timeline: bool) {
                         inline["runDetails"][*nested] = json!(marker);
                     }
                 }
-                let mut payload =
-                    json!({"version":1,"runs":[summary],"factories":[{"name":"demo"}]});
+                let mut payload = json!({"version":1,"runs":[summary],"factories":[{"name":"demo","lanes":[{"lane":"hosted","run":"same","state":"running"}]}]});
                 let path = if timeline {
                     payload["factories"][0]["runTimeline"] = json!([inline]);
                     "/factories/0/runTimeline/0"
@@ -179,7 +188,7 @@ fn mixed_history_markers(timeline: bool) {
                     let run = snapshot.pointer(path).unwrap();
                     let details = &run["runDetails"];
                     let context = format!(
-                        "{markers:?}, summary report={summary_report}, inline report={inline_report}, replaced={replaced}, poll={poll}"
+                        "{terminal}, {markers:?}, summary report={summary_report}, inline report={inline_report}, replaced={replaced}, poll={poll}"
                     );
                     assert_eq!(
                         details["executions"].as_array().unwrap().len(),
@@ -196,6 +205,11 @@ fn mixed_history_markers(timeline: bool) {
                     assert_eq!(details["complete"], !replaced, "{context}");
                     assert_eq!(details["result"]["status"], "failed", "{context}");
                     assert_eq!(run["outcome"], "failed", "{context}");
+                    assert_eq!(run["state"], "failed", "{context}");
+                    assert_eq!(
+                        snapshot["factories"][0]["lanes"][0]["state"], "failed",
+                        "{context}"
+                    );
                     for (nested, _) in &markers {
                         assert_eq!(
                             details[*nested],
@@ -209,12 +223,268 @@ fn mixed_history_markers(timeline: bool) {
     }
 }
 
+fn replacement_history(timeline: bool) {
+    for marker in ["part", "revision", "both"] {
+        for phase in ["status", "state"] {
+            for history in ["omitted", "empty", "started"] {
+                for warm in [false, true] {
+                    let dir = tempfile::tempdir().unwrap();
+                    let factory = PartialFactoryFeed::new("demo", None);
+                    let config = WorldConfig::new(dir.path())
+                        .factory_feeds(FactoryFeedSet::none().with_feed(factory.clone()));
+                    let mut summary = json!({"runId":"same","attachedTo":"demo","state":"failed","outcome":"failed","status":{"phase":"finished","terminalResult":{"status":"failed"}},
+                        "started":"1970-01-01T00:00:00.010Z","startedMs":10,"ended":"1970-01-01T00:00:00.020Z","endedMs":20,"steps":[["old",10,20]],
+                        "step":"old","stepStarted":"1970-01-01T00:00:00.010Z","active":{"old":"1970-01-01T00:00:00.010Z"},"executions":[{"execution":"old","step":"old","started":"1970-01-01T00:00:00.010Z"}],"recent":[{"at":"1970-01-01T00:00:00.010Z","kind":"tool","step":"old","text":"old action"}],"logDiagnostic":"old diagnostic",
+                        "runDetails":{"nodes":[],"executions":[{"id":"old","node":"old","state":"completed","startedAt":10,"endedAt":20}],"complete":true,"startedAt":10,"endedAt":20,"delivery":{"url":"https://example.invalid/pull/7"}}});
+                    let mut inline =
+                        json!({"id":"same","started":"1970-01-01T00:00:00.030Z","startedMs":30});
+                    if phase == "status" {
+                        inline["status"] = json!({"phase":"running"});
+                    } else {
+                        inline["state"] = json!("running");
+                    }
+                    for (field, alias) in
+                        [("part", "currentPartId"), ("revision", "historyRevision")]
+                    {
+                        if marker == field || marker == "both" {
+                            summary[alias] = json!("old");
+                            inline[alias] = json!("fresh");
+                        }
+                    }
+                    if history != "omitted" {
+                        inline["runDetails"] = json!({"nodes":[],"executions":[],"complete":false});
+                        if history == "started" {
+                            inline["runDetails"]["startedAt"] = json!(30);
+                            inline["runDetails"]["executions"] =
+                                json!([{"id":"new","node":"new","state":"running","startedAt":30}]);
+                            inline["step"] = json!("new");
+                            inline["stepStarted"] = json!("1970-01-01T00:00:00.030Z");
+                            inline["executions"] = json!([{"execution":"new","step":"new","started":"1970-01-01T00:00:00.030Z"}]);
+                            inline["active"] = json!({"new":"1970-01-01T00:00:00.030Z"});
+                            inline["recent"] = json!([{"at":"1970-01-01T00:00:00.030Z","kind":"tool","step":"new","text":"new action"}]);
+                        }
+                    }
+                    let path = if timeline {
+                        "/factories/0/runTimeline/0"
+                    } else {
+                        "/factories/0/operations/workflows/0/jobs/0/runs/0"
+                    };
+                    let mut payload = json!({"version":1,"runs":[summary],"factories":[{"name":"demo","lanes":[{"lane":"hosted","run":"same","state":"running"}]}]});
+                    if warm {
+                        *factory.payload.lock() = payload.clone();
+                        let snapshot = snapshot_once(&config, None);
+                        assert_eq!(snapshot["factories"][0]["lanes"][0]["state"], "failed");
+                    }
+                    if timeline {
+                        payload["factories"][0]["runTimeline"] = json!([inline]);
+                    } else {
+                        payload["factories"][0]["operations"] = json!({"workflows":[{"name":"nightly","jobs":[{"id":"job","runs":[inline]}]}]});
+                    }
+                    *factory.payload.lock() = payload;
+                    for poll in 0..2 {
+                        let snapshot = snapshot_once(&config, None);
+                        let run = snapshot.pointer(path).unwrap();
+                        let details = &run["runDetails"];
+                        let context =
+                            format!("{marker}, {phase}, {history}, warm={warm}, poll={poll}");
+                        assert_eq!(run["state"], "running", "{context}");
+                        assert_eq!(
+                            snapshot["factories"][0]["lanes"][0]["state"], "running",
+                            "{context}"
+                        );
+                        assert_eq!(details["phase"], "running", "{context}");
+                        assert_eq!(details["complete"], false, "{context}");
+                        assert!(details["result"].is_null(), "{context}");
+                        assert!(details["delivery"].is_null(), "{context}");
+                        assert!(details["endedAt"].is_null(), "{context}");
+                        assert!(run["outcome"].is_null(), "{context}");
+                        assert!(run["ended"].is_null(), "{context}: {run}");
+                        assert!(run["endedMs"].is_null(), "{context}");
+                        assert_eq!(run["startedMs"], 30, "{context}");
+                        let expected = if history == "started" {
+                            json!([["new", 30, null]])
+                        } else {
+                            json!([])
+                        };
+                        assert_eq!(run["steps"], expected, "{context}");
+                        assert_eq!(
+                            details["executions"].as_array().unwrap().len(),
+                            usize::from(history == "started"),
+                            "{context}"
+                        );
+                        let expedition = snapshot["expeditionTimeline"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .find(|expedition| expedition["run"] == run["id"])
+                            .unwrap();
+                        if history == "started" {
+                            assert_eq!(expedition["step"], "new", "{context}");
+                            assert_eq!(
+                                expedition["stepStarted"], "1970-01-01T00:00:00.030Z",
+                                "{context}"
+                            );
+                            assert_eq!(expedition["executions"][0]["step"], "new", "{context}");
+                            assert_eq!(
+                                expedition["executions"][0]["started"], "1970-01-01T00:00:00.030Z",
+                                "{context}"
+                            );
+                            assert_eq!(expedition["recent"][0]["text"], "new action", "{context}");
+                        } else {
+                            assert!(expedition["step"].is_null(), "{context}");
+                            assert!(expedition["stepStarted"].is_null(), "{context}");
+                            assert!(expedition["executions"].is_null(), "{context}");
+                            assert_eq!(expedition["recent"], json!([]), "{context}");
+                        }
+                        assert_eq!(expedition["steps"], expected, "{context}");
+                    }
+                }
+            }
+        }
+    }
+    // Legacy-only records retain their supplied timing when no history is replaced.
+    let dir = tempfile::tempdir().unwrap();
+    let factory = PartialFactoryFeed::new("demo", None);
+    let config = WorldConfig::new(dir.path())
+        .factory_feeds(FactoryFeedSet::none().with_feed(factory.clone()));
+    let mut payload = json!({"version":1,"runs":[{"runId":"same","attachedTo":"demo","state":"failed","started":"1970-01-01T00:00:00.010Z","startedMs":10,"ended":"1970-01-01T00:00:00.020Z","endedMs":20,"steps":[["legacy",10,20]],"step":"legacy","stepStarted":"1970-01-01T00:00:00.010Z","executions":[{"execution":"legacy","step":"legacy","started":"1970-01-01T00:00:00.010Z"}]}],"factories":[{"name":"demo"}]});
+    let path = if timeline {
+        payload["factories"][0]["runTimeline"] = json!([{"id":"same"}]);
+        "/factories/0/runTimeline/0"
+    } else {
+        payload["factories"][0]["operations"] =
+            json!({"workflows":[{"name":"nightly","jobs":[{"id":"job","runs":[{"id":"same"}]}]}]});
+        "/factories/0/operations/workflows/0/jobs/0/runs/0"
+    };
+    *factory.payload.lock() = payload;
+    for _ in 0..2 {
+        let snapshot = snapshot_once(&config, None);
+        let run = snapshot.pointer(path).unwrap();
+        assert_eq!(run["state"], "failed");
+        assert_eq!(run["startedMs"], 10);
+        assert_eq!(run["endedMs"], 20);
+        assert_eq!(run["steps"], json!([["legacy", 10, 20]]));
+        let expedition = snapshot["expeditionTimeline"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|expedition| expedition["run"] == run["id"])
+            .unwrap();
+        assert_eq!(expedition["step"], "legacy");
+        assert_eq!(expedition["stepStarted"], "1970-01-01T00:00:00.010Z");
+        assert_eq!(expedition["executions"][0]["step"], "legacy");
+    }
+}
+
+fn compatible_activity(timeline: bool) {
+    for activity in ["supplied", "empty", "null"] {
+        let dir = tempfile::tempdir().unwrap();
+        let factory = PartialFactoryFeed::new("demo", None);
+        let config = WorldConfig::new(dir.path())
+            .factory_feeds(FactoryFeedSet::none().with_feed(factory.clone()));
+        let summary = json!({"runId":"same","attachedTo":"demo","historyRevision":"same",
+            "step":"a","stepStarted":"1970-01-01T00:00:00.010Z","active":{"a":"1970-01-01T00:00:00.010Z"},
+            "executions":[{"execution":"a","step":"a","started":"1970-01-01T00:00:00.010Z"}],
+            "recent":[{"at":"1970-01-01T00:00:00.010Z","kind":"tool","step":"a","text":"a action"}],
+            "logDiagnostic":"old diagnostic",
+            "runDetails":{"nodes":[],"executions":[{"id":"a","node":"a","state":"running","startedAt":10}],"phase":"running","complete":false}});
+        let mut inline = json!({"id":"same","historyRevision":"same","logDiagnostic":null,
+            "runDetails":{"nodes":[],"executions":[{"id":"a","node":"a","state":"completed","endedAt":20}],"phase":"running","complete":false}});
+        if activity == "supplied" {
+            inline["runDetails"]["executions"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"id":"b","node":"b","state":"running","startedAt":30}));
+            inline["step"] = json!("b");
+            inline["stepStarted"] = json!("1970-01-01T00:00:00.030Z");
+            inline["active"] = json!({"b":"1970-01-01T00:00:00.030Z"});
+            inline["executions"] =
+                json!([{"execution":"b","step":"b","started":"1970-01-01T00:00:00.030Z"}]);
+            inline["recent"] = json!([{"at":"1970-01-01T00:00:00.030Z","kind":"tool","step":"b","text":"b action"}]);
+        } else {
+            for (field, empty) in [
+                ("step", json!("")),
+                ("stepStarted", Value::Null),
+                ("active", json!({})),
+                ("executions", json!([])),
+                ("recent", json!([])),
+            ] {
+                inline[field] = if activity == "null" {
+                    Value::Null
+                } else {
+                    empty
+                };
+            }
+        }
+        let mut payload = json!({"version":1,"runs":[summary],"factories":[{"name":"demo"}]});
+        let path = if timeline {
+            payload["factories"][0]["runTimeline"] = json!([inline.clone()]);
+            "/factories/0/runTimeline/0"
+        } else {
+            payload["factories"][0]["operations"] = json!({"workflows":[{"name":"nightly","jobs":[{"id":"job","runs":[inline.clone()]}]}]});
+            "/factories/0/operations/workflows/0/jobs/0/runs/0"
+        };
+        *factory.payload.lock() = payload;
+        for poll in 0..2 {
+            let snapshot = snapshot_once(&config, None);
+            let row = snapshot.pointer(path).unwrap();
+            let expedition = snapshot["expeditionTimeline"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|run| run["run"] == row["id"])
+                .unwrap();
+            let context = format!("activity={activity}, poll={poll}");
+            let executions = row["runDetails"]["executions"].as_array().unwrap();
+            assert_eq!(
+                executions.len(),
+                if activity == "supplied" { 2 } else { 1 },
+                "{context}"
+            );
+            assert_eq!(executions[0]["startedAt"], 10, "{context}");
+            assert_eq!(executions[0]["endedAt"], 20, "{context}");
+            assert_eq!(executions[0]["state"], "completed", "{context}");
+            if activity == "supplied" {
+                assert_eq!(executions[1]["startedAt"], 30, "{context}");
+                assert!(executions[1]["endedAt"].is_null(), "{context}");
+            }
+            assert_eq!(expedition["runDetails"], row["runDetails"], "{context}");
+            for field in ["step", "stepStarted", "executions"] {
+                assert_eq!(expedition[field], inline[field], "{context}: {field}");
+            }
+            assert_eq!(
+                expedition["recent"],
+                if activity == "null" {
+                    json!([])
+                } else {
+                    inline["recent"].clone()
+                },
+                "{context}"
+            );
+            assert!(
+                !snapshot["runDiscovery"]
+                    .to_string()
+                    .contains("old diagnostic"),
+                "{context}"
+            );
+        }
+    }
+}
+
 #[test]
 fn supplied_timeline_merges_equivalent_report_and_details_markers() {
-    mixed_history_markers(true);
+    for terminal in ["details", "status", "state"] {
+        mixed_history_markers(true, terminal);
+    }
+    replacement_history(true);
+    compatible_activity(true);
 }
 
 #[test]
 fn supplied_operations_merge_equivalent_report_and_details_markers() {
-    mixed_history_markers(false);
+    for terminal in ["details", "status", "state"] {
+        mixed_history_markers(false, terminal);
+    }
+    replacement_history(false);
+    compatible_activity(false);
 }

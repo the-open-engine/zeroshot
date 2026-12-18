@@ -499,14 +499,18 @@ fn read_run(
 /// Exact intervals require both ends. An absent start or end remains unknown.
 fn project_evidence(run: &mut Value) {
     let details = run["runDetails"].clone();
-    if run.pointer("/status/phase").is_none_or(Value::is_null) && details["phase"].is_string() {
+    // Compatible merged history can finish after the listing or summary was read.
+    let finished = details["phase"] == "finished";
+    if (finished || run.pointer("/status/phase").is_none_or(Value::is_null))
+        && details["phase"].is_string()
+    {
         if !run["status"].is_object() {
             run["status"] = serde_json::json!({});
         }
         run["status"]["phase"] = details["phase"].clone();
     }
     if run["status"].is_object()
-        && run["status"]["terminalResult"].is_null()
+        && (finished || run["status"]["terminalResult"].is_null())
         && details["result"].is_object()
     {
         run["status"]["terminalResult"] = details["result"].clone();
@@ -548,14 +552,51 @@ struct SnapshotRunFeed {
 
 fn supplied_details(report: &Value) -> Value {
     let mut details = report["runDetails"].clone();
+    let state = report["state"].as_str();
+    let phase = if matches!(state, Some("failed" | "succeeded" | "finished")) {
+        Some("finished")
+    } else {
+        crate::host::phase(report)
+            .or_else(|| state.filter(|state| crate::host::ACTIVE_PHASES.contains(state)))
+    };
+    if details.is_null()
+        && (phase == Some("finished")
+            || report["currentPartId"].is_string()
+            || report["historyRevision"].is_string())
+    {
+        details = serde_json::json!({"nodes":[],"executions":[],"complete":false});
+    }
     if details.is_object() {
         for (field, alias) in [("part", "currentPartId"), ("revision", "historyRevision")] {
             if details[field].is_null() && !report[alias].is_null() {
                 details[field] = report[alias].clone();
             }
         }
+        if details["phase"].is_null()
+            && let Some(phase) = phase
+        {
+            details["phase"] = serde_json::json!(phase);
+        }
+        if details["phase"] == "finished" && details["result"].is_null() {
+            if report["status"]["terminalResult"].is_object() {
+                details["result"] = report["status"]["terminalResult"].clone();
+            } else if let Some(outcome) = report["outcome"]
+                .as_str()
+                .or_else(|| state.filter(|state| matches!(*state, "failed" | "succeeded")))
+            {
+                details["result"] = serde_json::json!({"status":outcome});
+            }
+        }
     }
     details
+}
+
+fn compatible_history(current: &Value, prior: &Value) -> bool {
+    ["part", "revision"].iter().all(|field| {
+        current
+            .get(field)
+            .is_none_or(|value| value == &prior[field])
+    })
 }
 
 impl RunFeed for SnapshotRunFeed {
@@ -575,33 +616,71 @@ impl RunFeed for SnapshotRunFeed {
         report["runDetails"] = supplied_details(&report);
         for row in rows {
             // Summaries and inline records can contribute different intervals in one poll.
-            if row["runDetails"].is_object()
+            let current = supplied_details(row);
+            if current.is_object()
                 || row.get("currentPartId").is_some()
                 || row.get("historyRevision").is_some()
             {
+                if !compatible_history(&current, &report["runDetails"]) {
+                    // Reject projections of the old history along with its canonical evidence.
+                    // Nulls also overwrite stale fields from the listing in read_run.
+                    for field in [
+                        "status",
+                        "state",
+                        "outcome",
+                        "started",
+                        "startedMs",
+                        "ended",
+                        "endedMs",
+                        "finished",
+                        "steps",
+                        "stepSpans",
+                        "step",
+                        "stepStarted",
+                        "executions",
+                        "active",
+                        "recent",
+                        "logDiagnostic",
+                        "currentPartId",
+                        "historyRevision",
+                    ] {
+                        report[field] = Value::Null;
+                    }
+                }
                 report["runDetails"] = self.details(row, report.get("runDetails"));
             }
             if let (Some(report), Some(row)) = (report.as_object_mut(), row.as_object()) {
                 for (key, value) in row {
-                    if !value.is_null() && report.get(key).is_none_or(Value::is_null) {
+                    // Activity is a current projection; explicit later values replace it.
+                    if matches!(
+                        key.as_str(),
+                        "step"
+                            | "stepStarted"
+                            | "executions"
+                            | "active"
+                            | "recent"
+                            | "logDiagnostic"
+                    ) || (!value.is_null() && report.get(key).is_none_or(Value::is_null))
+                    {
                         report.insert(key.clone(), value.clone());
                     }
                 }
             }
+        }
+        if report["runDetails"]["phase"].is_string() {
+            if !report["status"].is_object() {
+                report["status"] = serde_json::json!({});
+            }
+            report["status"]["phase"] = report["runDetails"]["phase"].clone();
+            report["status"]["terminalResult"] = report["runDetails"]["result"].clone();
+            report["outcome"] = report["runDetails"]["result"]["status"].clone();
         }
         Ok(report)
     }
     fn details(&self, report: &Value, prior: Option<&Value>) -> Value {
         let mut current = supplied_details(report);
         let identity = [("part", "currentPartId"), ("revision", "historyRevision")];
-        let prior = prior.filter(|prior| {
-            identity.iter().all(|(field, report_field)| {
-                current
-                    .get(field)
-                    .or_else(|| report.get(report_field))
-                    .is_none_or(|value| value == &prior[field])
-            })
-        });
+        let prior = prior.filter(|prior| compatible_history(&current, prior));
         if !current.is_object() {
             current = prior
                 .cloned()
@@ -626,7 +705,9 @@ impl RunFeed for SnapshotRunFeed {
                 "startedAt",
                 "endedAt",
             ] {
-                if current[field].is_null() && !prior[field].is_null() {
+                if (current[field].is_null() || (field == "phase" && prior[field] == "finished"))
+                    && !prior[field].is_null()
+                {
                     current[field] = prior[field].clone();
                 }
             }
@@ -688,7 +769,7 @@ impl RunFeed for SnapshotRunFeed {
 fn merge_admitted_graph(current: &mut Value, prior: &Value) {
     let admitted = prior["graphId"].as_str().is_some_and(|id| !id.is_empty());
     let same_graph = current["graphId"] == prior["graphId"];
-    for field in ["graphId", "nodes", "topologyId"] {
+    for field in ["graphId", "nodes", "topologyId", "factoryId", "source"] {
         let known = match field {
             "nodes" => !super::items(&prior[field]).is_empty(),
             _ => prior[field].as_str().is_some_and(|id| !id.is_empty()),
