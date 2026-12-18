@@ -717,6 +717,63 @@ fn snapshot_details(feeds: &RunFeedSet, details: Value) -> Value {
 }
 
 #[test]
+fn supplied_observations_stay_bounded_across_sliding_snapshot_windows() {
+    let feeds = RunFeedSet::default();
+    let executions: Vec<_> = (0..300)
+        .map(|i| json!({"id":format!("attempt-{i}"),"node":"worker","state":"completed","startedAt":i,"endedAt":i+1}))
+        .collect();
+    let mut latest = Value::Null;
+    for end in [256, 320, 512, 576] {
+        let observations: Vec<_> = (end - 256..end)
+            .rev()
+            .map(|at| json!({"at":at,"phase":"running","active":[{"node":format!("step-{at}")}]}))
+            .collect();
+        let supplied_executions = if latest.is_null() {
+            executions.clone()
+        } else {
+            vec![]
+        };
+        latest = snapshot_details(
+            &feeds,
+            json!({"complete":false,"observations":observations,"executions":supplied_executions}),
+        );
+        let timestamps: Vec<_> = super::super::items(&latest["observations"])
+            .iter()
+            .map(|row| row["at"].as_i64().unwrap())
+            .collect();
+        assert_eq!(timestamps, (end - 256..end).collect::<Vec<_>>());
+        assert_eq!(latest["executions"], json!(executions));
+        assert_eq!(latest["complete"], false);
+    }
+    let stale = snapshot_details(
+        &feeds,
+        json!({"complete":false,"observations":[{"at":0,"phase":"running"}]}),
+    );
+    assert_eq!(stale, latest);
+    assert_eq!(snapshot_details(&feeds, json!({"complete":false})), latest);
+}
+
+#[test]
+fn oversized_supplied_observations_are_deduplicated_sorted_and_bounded() {
+    let feeds = RunFeedSet::default();
+    let mut observations: Vec<_> = (0..300)
+        .rev()
+        .map(|at| json!({"at":at,"phase":"running"}))
+        .collect();
+    observations.push(observations[0].clone());
+    let details = snapshot_details(
+        &feeds,
+        json!({"complete":false,"observations":observations}),
+    );
+    let timestamps: Vec<_> = super::super::items(&details["observations"])
+        .iter()
+        .map(|row| row["at"].as_i64().unwrap())
+        .collect();
+    assert_eq!(timestamps, (44..300).collect::<Vec<_>>());
+    assert_eq!(snapshot_details(&feeds, json!({"complete":false})), details);
+}
+
+#[test]
 fn supplied_history_replacement_does_not_borrow_an_earlier_interval() {
     for changed in ["part", "revision"] {
         for in_report in [false, true] {

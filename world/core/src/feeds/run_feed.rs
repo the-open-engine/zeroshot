@@ -8,6 +8,9 @@ use serde_json::Value;
 use std::sync::Arc;
 use time::OffsetDateTime;
 
+/// Maximum timestamped activity observations retained for one supplied run.
+pub const MAX_OBSERVATIONS_PER_RUN: usize = 256;
+
 pub trait RunFeed: Send + Sync {
     /// Stable source namespace, also used to isolate retained evidence.
     fn source(&self) -> &str;
@@ -907,6 +910,10 @@ impl RunFeed for SnapshotRunFeed {
                         .unwrap_or(i64::MAX)
                 }
             });
+            if field == "observations" {
+                let excess = rows.len().saturating_sub(MAX_OBSERVATIONS_PER_RUN);
+                rows.drain(..excess);
+            }
             if !rows.is_empty() {
                 current[field] = Value::Array(rows);
             }

@@ -15,8 +15,8 @@ use zeroshot_engine::source_code_provider::adapters::core::AZURE_DEVOPS_PROVIDER
 use zeroshot_world_cli::zeroshot_world_core::{
     error::{Result as WorldResult, WorldError},
     feeds::{
-        FACTORY_FEED_VERSION, FactoryFeed, FactoryFeedEntry, FactoryFeedPayload,
-        project_graph_profile,
+        FACTORY_FEED_VERSION, MAX_OBSERVATIONS_PER_RUN, FactoryFeed, FactoryFeedEntry,
+        FactoryFeedPayload, project_graph_profile,
     },
     repo::git_tools::remote_id,
     world::schema,
@@ -28,7 +28,6 @@ use crate::native_v2_target::{
 };
 
 const MANAGED_TOWN_NAME: &str = "Managed workspaces";
-const MAX_OBSERVATIONS_PER_RUN: usize = 256;
 const MAX_ABSENT_FACTORY_POLLS: u64 = 8;
 const MAX_TRACKED_FACTORIES: usize = 256;
 
