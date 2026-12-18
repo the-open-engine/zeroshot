@@ -381,17 +381,19 @@ fn linked_form_collects_only_fields_not_provided_by_the_resource() {
 #[test]
 fn optional_pr_task_is_omitted_only_for_forms() {
     let schema = record(&[("task", PayloadType::String, false)]);
-    let input = snapshot()
-        .project_with(
-            &schema,
-            ResourceOptions {
-                authored: Some(&json!({})),
-                ..Default::default()
-            },
-        )
-        .unwrap()
-        .initial_input;
-    assert_eq!(input, json!({}));
+    for authored in [json!({}), json!({"task":""}), json!({"task":"  "})] {
+        let input = snapshot()
+            .project_with(
+                &schema,
+                ResourceOptions {
+                    authored: Some(&authored),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .initial_input;
+        assert_eq!(input, json!({}));
+    }
     let legacy = snapshot().project(&schema).unwrap();
     assert!(
         legacy.initial_input["task"]

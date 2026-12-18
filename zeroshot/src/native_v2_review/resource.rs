@@ -101,13 +101,6 @@ fn form_input(
     authored: &Value,
 ) -> Result<Map<String, Value>, String> {
     crate::native_v2_files::inputs::validate_input(&remaining_input(input, kind)?, authored)?;
-    if authored
-        .get("task")
-        .and_then(Value::as_str)
-        .is_some_and(|text| text.trim().is_empty())
-    {
-        return Err("pull request task must not be blank".into());
-    }
     authored
         .as_object()
         .cloned()
@@ -248,11 +241,18 @@ impl ResourceSnapshot {
                     return Err("issueNumber requires an issue URL".into());
                 }
                 "task" => {
-                    let instruction = projected.get(name).and_then(Value::as_str);
+                    let instruction = projected
+                        .get(name)
+                        .and_then(Value::as_str)
+                        .filter(|text| !text.trim().is_empty());
                     if self.kind == ResourceKind::PullRequest
                         && options.authored.is_some()
                         && instruction.is_none()
                     {
+                        if field.required {
+                            return Err("pull request task must not be blank".into());
+                        }
+                        projected.remove(name);
                         continue;
                     }
                     Value::String(self.task_text(instruction)?)
