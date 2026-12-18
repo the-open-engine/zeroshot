@@ -1,5 +1,65 @@
 use super::*;
 
+fn inline_repository_identity(timeline: bool, derived: bool, reverse: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let feed = PartialFactoryFeed::new("inline-owners", None);
+    let config =
+        WorldConfig::new(dir.path()).factory_feeds(FactoryFeedSet::none().with_feed(feed.clone()));
+    let mut factories: Vec<_> = ["one", "two"]
+        .into_iter()
+        .map(|id| {
+            let mut entry = json!({"name":"same","webUrl":format!("https://{id}.example/acme/repo")});
+            if !derived {
+                entry["repoId"] = json!(format!("forge:{id}"));
+            }
+            let row = json!({"id":id,"state":"running","runDetails":{"nodes":[],
+                "executions":[{"id":format!("{id}-attempt"),"node":"worker","startedAt":10,"state":"running"}],"complete":false}});
+            if timeline {
+                entry["runTimeline"] = json!([row]);
+            } else {
+                entry["operations"] = json!({"workflows":[{"name":"nightly","jobs":[{"id":"job","runs":[row]}]}]});
+            }
+            entry
+        })
+        .collect();
+    if reverse {
+        factories.reverse();
+    }
+    for stage in 0..3 {
+        if stage == 1 {
+            factories.reverse();
+        }
+        *feed.payload.lock() = json!({"version":1,"factories":factories});
+        let snapshot = snapshot_once(&config, None);
+        let history = snapshot["expeditionTimeline"].as_array().unwrap();
+        assert_eq!(history.len(), 2, "{snapshot}");
+        for entry in snapshot["factories"].as_array().unwrap() {
+            let rows = assigned_rows(entry, if timeline { "prefix" } else { "workflow" });
+            let row = rows[0];
+            let replay = history.iter().find(|run| run["run"] == row["id"]).unwrap();
+            assert_eq!(replay["repoId"], entry["repoId"]);
+            assert_eq!(replay["attachedTo"], "same");
+            assert_eq!(replay["runDetails"], row["runDetails"]);
+            assert_eq!(replay["origin"]["source"], "factory:inline-owners");
+            assert_eq!(replay["runDetails"]["complete"], false);
+        }
+    }
+}
+
+#[test]
+fn inline_timeline_runs_inherit_repository_identity_for_replay() {
+    for (derived, reverse) in [(false, false), (false, true), (true, false), (true, true)] {
+        inline_repository_identity(true, derived, reverse);
+    }
+}
+
+#[test]
+fn inline_operation_runs_inherit_repository_identity_for_replay() {
+    for (derived, reverse) in [(false, false), (false, true), (true, false), (true, true)] {
+        inline_repository_identity(false, derived, reverse);
+    }
+}
+
 fn binding_payload(route: &str, mode: &str) -> Value {
     let shared_name = mode == "name" || mode.starts_with("explicit-id");
     let shared_repo = mode == "repo-and-name" || mode == "explicit-id-shared";

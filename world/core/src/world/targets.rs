@@ -233,6 +233,7 @@ impl Targets {
                         );
                 }
                 for (mut entry, public_ids) in payload.factories.into_iter().zip(public_ids) {
+                    let binding = entry.binding();
                     for run in feeds::factory_references(&entry)
                         .filter(|run| public_ids.contains_key(&run.id))
                     {
@@ -243,6 +244,9 @@ impl Targets {
                         record["runId"] = serde_json::json!(run.id);
                         if record["attachedTo"].is_null() {
                             record["attachedTo"] = serde_json::json!(entry.name);
+                        }
+                        if record["repoId"].is_null() {
+                            record["repoId"] = serde_json::json!(binding.repo_id);
                         }
                         self.feed_runs.push(feeds::RunContribution {
                             source: source.clone(),
@@ -260,7 +264,6 @@ impl Targets {
                         self.entries.push(entries::error_entry(name, error));
                         continue;
                     }
-                    let binding = entry.binding();
                     let (report, alias) = factory_report(&binding, &entry);
                     if let Some(alias) = alias {
                         self.factory_aliases.insert(self.entries.len(), alias);

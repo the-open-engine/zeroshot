@@ -260,6 +260,45 @@ fn injected_runs_retain_retry_evidence_and_recover_without_duplicates() {
     assert!(!public.contains("after_delivery") && !public.contains("parentRunId"));
 }
 
+#[test]
+fn finished_runs_skip_live_logs_and_resume_polling_when_active() {
+    let mut fixture = Fixture::new();
+    Arc::get_mut(&mut fixture).unwrap().data["listing"] = json!([{"runId":fixture.data["runId"]}]);
+    let feeds = RunFeedSet::new(vec![fixture.clone()]);
+    let mut finished = Value::Null;
+    for (stage, logs) in [(0, 1), (1, 1), (1, 1), (0, 2)] {
+        fixture.stage.store(stage, Ordering::SeqCst);
+        let result = feeds.read(vec![], feeds.list(true), &|_| true);
+        let run = &result.contributions[0].record;
+        assert_eq!(
+            fixture
+                .calls
+                .lock()
+                .iter()
+                .filter(|call| *call == "logs")
+                .count(),
+            logs
+        );
+        assert!(
+            !run["runDetails"]["executions"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        if stage == 1 {
+            assert_eq!(run["state"], "failed");
+            assert_eq!(run["runDetails"]["complete"], true);
+            if finished.is_null() {
+                finished = run["runDetails"].clone();
+            } else {
+                assert_eq!(run["runDetails"], finished);
+            }
+        } else {
+            assert_eq!(run["state"], "running");
+        }
+    }
+}
+
 fn claimed_local_runs_keep_canonical_evidence(route: &'static str) {
     struct ClaimedFactory(&'static str, String);
     impl FactoryFeed for ClaimedFactory {

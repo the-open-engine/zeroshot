@@ -606,7 +606,11 @@ fn read_run(
             if let (Some(row), Some(status)) = (run.as_object_mut(), report.as_object()) {
                 row.extend(status.clone());
             }
-            let activity = feed.activity(&report);
+            let activity = if crate::host::phase(&report) == Some("finished") {
+                Value::Null
+            } else {
+                feed.activity(&report)
+            };
             if let Some(diagnostic) = activity["logDiagnostic"].as_str() {
                 diagnostics.push(format!("logs unavailable for run {id}: {diagnostic}"));
             }
