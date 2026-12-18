@@ -105,3 +105,8 @@ When overlapping views contain different additive fields, `extensionObservations
 their original workspace and scope metadata while entity claims still share one scope.
 Refreshes retain canonical identities as same-key alias claims, so later competing mappings
 stay unresolved. Feed failures preserve admission history while the snapshot reports current errors.
+Eligible repositories expose their factories' graph profiles; only each run's explicit repository
+link assigns its activity. Sessions can supply `started`, `ended`, `live`, `state`, activity `spans`
+(epoch milliseconds) and timestamped `observations` for live display and replay. Refreshes retain
+that activity evidence and additive identity metadata without replacing admitted endpoints.
+An explicit session end stops replay even when the source supplies no final activity observation.

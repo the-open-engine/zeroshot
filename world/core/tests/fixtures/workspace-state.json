@@ -197,7 +197,24 @@
       "repository": {
         "source": "native",
         "id": "repo-1"
-      }
+      },
+      "started": "2026-01-01T00:00:00Z",
+      "state": "working",
+      "live": true,
+      "spans": [
+        [
+          1767225600000,
+          1767225660000
+        ]
+      ],
+      "observations": [
+        {
+          "atMs": 1767225600000,
+          "state": "working",
+          "file": "src/lib.rs",
+          "action": "Editing"
+        }
+      ]
     },
     {
       "id": {
@@ -213,7 +230,26 @@
         "source": "native",
         "id": "left"
       },
-      "managed": true
+      "managed": true,
+      "started": "2026-01-01T00:00:00Z",
+      "ended": "2026-01-01T00:01:00Z",
+      "live": false,
+      "spans": [
+        [
+          1767225600000,
+          1767225660000
+        ]
+      ],
+      "observations": [
+        {
+          "atMs": 1767225600000,
+          "state": "working"
+        }
+      ],
+      "repository": {
+        "source": "native",
+        "id": "repo-2"
+      }
     }
   ],
   "artifacts": [

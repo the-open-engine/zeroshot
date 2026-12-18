@@ -7,6 +7,12 @@ use zeroshot_world_core::{
 #[path = "workspace_alias_history_tests.rs"]
 mod alias_history;
 
+#[path = "workspace_delivery_tests.rs"]
+mod delivery;
+
+#[path = "workspace_activity_tests.rs"]
+mod activity;
+
 fn fixture() -> WorkspaceState {
     serde_json::from_str(include_str!("../fixtures/workspace-state.json")).unwrap()
 }

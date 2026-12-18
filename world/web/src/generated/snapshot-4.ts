@@ -86,13 +86,29 @@ export type RunTrailItem = {
 
 export type RunTrailItemAt = (string | number);
 
+export type SessionObservation = {
+  action?: string;
+  atMs: number;
+  file?: string;
+  state?: string;
+};
+
 export type SessionRecord = {
+  action?: string;
+  ended?: string;
   execution?: EntityId;
+  file?: string;
   id: (EntityId);
+  lastActive?: string;
+  live?: boolean;
   managed?: boolean;
+  observations?: Array<SessionObservation>;
   parent?: EntityId;
   repository?: EntityId;
   run?: EntityId;
+  spans?: Array<[number, number]>;
+  started?: string;
+  state?: string;
   title?: string;
 };
 

@@ -149,7 +149,7 @@ function build(town: LayerTown, profile: GraphProfile, index: number, matches: E
   const belts = markBelts(routeBelts(stations, profile.edges, step), units.flatMap(u => u.edges));
   markSingleRun(stations, units);
   const notices = runs.map(r => attention(r.runDetails)).filter(Boolean);
-  const identity = profile.factoryId ? ['factory', profile.factoryId] : profile.name;
+  const identity = profile.factoryId ? ['factory', profile.factoryId, profile.graphId] : profile.name;
   const angle = .35 + index * 2.39996;
   const radius = Math.max(town.folders!.coreR + 3, town.folders!.liveOuterR + 1);
   return {

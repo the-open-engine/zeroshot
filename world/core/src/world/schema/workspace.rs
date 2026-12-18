@@ -83,7 +83,18 @@ record! { SessionRecord {
     optional {
         title: String, run: EntityId, execution: EntityId, parent: EntityId,
         repository: EntityId, managed: bool,
+        started: String, ended: String, state: String, live: bool,
+        file: String, action: String, last_active: String,
+        spans: Vec<(i64, i64)>, observations: Vec<SessionObservation>,
     }
+    nullable {}
+}}
+
+// Observed session activity carries no renderer routing keys. Repository and
+// execution ownership come only from the session's explicit identity links.
+record! { SessionObservation {
+    required { at_ms: i64, }
+    optional { state: String, file: String, action: String, }
     nullable {}
 }}
 

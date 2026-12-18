@@ -54,6 +54,25 @@ fn push(data: &mut Value, field: &str, item: impl serde::Serialize) {
     }
 }
 
+fn profiles(
+    view: &WorkspaceState,
+    links: &[ResolvedLink],
+    factory: &EntityId,
+) -> Vec<GraphProfile> {
+    view.graphs
+        .iter()
+        .filter(|g| target(links, "graphFactory", &g.id) == Some(factory))
+        .map(|g| GraphProfile {
+            name: g.version.clone(),
+            graph_id: token(view, "graph", &g.id),
+            factory_id: Some(token(view, "factory", factory)),
+            nodes: g.nodes.clone(),
+            edges: g.edges.clone(),
+            ..Default::default()
+        })
+        .collect()
+}
+
 pub(super) fn append(data: &mut Value, views: &[WorkspaceState]) {
     use EntityKind as K;
     let mut normalized = Vec::new();
@@ -73,6 +92,15 @@ pub(super) fn append(data: &mut Value, views: &[WorkspaceState]) {
                 checkout_root: repo.checkout_root.clone(),
                 web_url: repo.web_url.clone(),
                 folders: Some(vec![]),
+                // Eligibility exposes available graphs, never a run's ownership.
+                // The renderer builds profile floors in repository towns.
+                graph_profiles: Some(
+                    links
+                        .iter()
+                        .filter(|l| l.kind == "eligible" && l.to == repo.id)
+                        .flat_map(|l| profiles(view, &links, &l.from))
+                        .collect(),
+                ),
                 ..Default::default()
             });
             // Replay uses the explicitly selected checkout, including the bare fallback.
@@ -91,19 +119,6 @@ pub(super) fn append(data: &mut Value, views: &[WorkspaceState]) {
                 .iter()
                 .filter(|l| l.kind == "eligible" && l.from == factory.id)
                 .map(|l| token(view, "repository", &l.to))
-                .collect();
-            let profiles = view
-                .graphs
-                .iter()
-                .filter(|g| target(&links, "graphFactory", &g.id) == Some(&factory.id))
-                .map(|g| GraphProfile {
-                    name: g.version.clone(),
-                    graph_id: token(view, "graph", &g.id),
-                    factory_id: Some(key.clone()),
-                    nodes: g.nodes.clone(),
-                    edges: g.edges.clone(),
-                    ..Default::default()
-                })
                 .collect();
             let runs = view
                 .runs
@@ -138,7 +153,7 @@ pub(super) fn append(data: &mut Value, views: &[WorkspaceState]) {
                     display_name: Some(factory.label.clone()),
                     kind: Some("factory".into()),
                     targets: Some(targets),
-                    graph_profiles: Some(profiles),
+                    graph_profiles: Some(profiles(view, &links, &factory.id)),
                     run_timeline: Some(runs),
                     history: Some(work),
                     ..Default::default()
@@ -167,6 +182,21 @@ pub(super) fn append(data: &mut Value, views: &[WorkspaceState]) {
                     Some(RunDetails {
                         graph_id: Some(token(view, "graph", &g.id)),
                         nodes: g.nodes.clone(),
+                        phase: run.state.clone(),
+                        active: Some(
+                            view.executions
+                                .iter()
+                                .filter(|e| {
+                                    e.state.as_deref() == Some("running")
+                                        && target(&links, "executionRun", &e.id) == Some(&run.id)
+                                })
+                                .map(|e| RunDetailsActiveItem {
+                                    node: e.node.clone(),
+                                    execution_id: Some(token(view, "execution", &e.id)),
+                                    ..Default::default()
+                                })
+                                .collect(),
+                        ),
                         factory_id: target(&links, "runFactory", &run.id)
                             .map(|id| token(view, "factory", id)),
                         ..Default::default()
@@ -188,24 +218,69 @@ pub(super) fn append(data: &mut Value, views: &[WorkspaceState]) {
             };
             let repository = target(&links, "sessionRepository", &session.id);
             let attached = repository.map(|id| token(view, "repository", id));
-            push(
-                data,
-                "externalAgentTimeline",
-                ExternalAgent {
-                    id: key,
-                    session_id: Some(session.id.id.clone()),
-                    title: session
-                        .title
-                        .clone()
-                        .unwrap_or_else(|| session.id.id.clone()),
-                    attached_to: attached.clone(),
-                    repo_id: attached,
-                    managed: session.managed,
-                    parent_id: target(&links, "sessionParent", &session.id)
-                        .map(|id| token(view, "session", id)),
-                    ..Default::default()
-                },
-            );
+            let ended_ms = crate::traces::timestamps::parse_time(session.ended.as_deref())
+                .map(|t| (t.unix_timestamp_nanos() / 1_000_000) as i64);
+            let observations = (session.observations.is_some() || ended_ms.is_some()).then(|| {
+                let mut rows: Vec<_> = session
+                    .observations
+                    .iter()
+                    .flatten()
+                    .filter(|o| ended_ms.is_none_or(|end| o.at_ms < end))
+                    .map(|o| ExternalAgentObservationsItem {
+                        at_ms: o.at_ms,
+                        state: o.state.clone(),
+                        file: o.file.clone(),
+                        action: o.action.clone(),
+                        ..Default::default()
+                    })
+                    .collect();
+                // An explicit end bounds replay even without a final activity sample.
+                if let Some(at_ms) = ended_ms {
+                    rows.push(ExternalAgentObservationsItem {
+                        at_ms,
+                        state: Some("stopped".into()),
+                        ..Default::default()
+                    });
+                }
+                rows.sort_by_key(|o| o.at_ms);
+                rows
+            });
+            let row = ExternalAgent {
+                id: key,
+                session_id: Some(session.id.id.clone()),
+                title: session
+                    .title
+                    .clone()
+                    .unwrap_or_else(|| session.id.id.clone()),
+                attached_to: attached.clone(),
+                repo_id: attached,
+                managed: session.managed,
+                parent_id: target(&links, "sessionParent", &session.id)
+                    .map(|id| token(view, "session", id)),
+                started: session.started.clone(),
+                ended: session.ended.clone(),
+                started_ms: crate::traces::timestamps::parse_time(session.started.as_deref())
+                    .map(|t| Some((t.unix_timestamp_nanos() / 1_000_000) as i64)),
+                ended_ms: ended_ms.map(Some),
+                state: session.state.clone(),
+                live: session.live,
+                file: session.file.clone(),
+                action: session.action.clone(),
+                last_active: session.last_active.clone(),
+                spans: session
+                    .spans
+                    .as_ref()
+                    .map(|spans| spans.iter().map(|&(s, e)| vec![s, e]).collect()),
+                observations,
+                ..Default::default()
+            };
+            push(data, "externalAgentTimeline", &row);
+            if session.live == Some(true)
+                && session.ended.is_none()
+                && session.state.as_deref() != Some("stopped")
+            {
+                push(data, "externalAgents", row);
+            }
         }
         for relation in &view.repository_relations {
             if let Some(from) = view.resolve(K::Repository, &relation.from)

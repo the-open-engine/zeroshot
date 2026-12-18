@@ -4052,11 +4052,43 @@
         }
       ]
     },
+    "SessionObservation": {
+      "additionalProperties": true,
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "atMs": {
+          "default": 0,
+          "format": "int64",
+          "type": "integer"
+        },
+        "file": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "atMs"
+      ],
+      "type": "object"
+    },
     "SessionRecord": {
       "additionalProperties": true,
       "properties": {
+        "action": {
+          "type": "string"
+        },
+        "ended": {
+          "type": "string"
+        },
         "execution": {
           "$ref": "#/definitions/EntityId"
+        },
+        "file": {
+          "type": "string"
         },
         "id": {
           "allOf": [
@@ -4069,8 +4101,20 @@
             "source": ""
           }
         },
+        "lastActive": {
+          "type": "string"
+        },
+        "live": {
+          "type": "boolean"
+        },
         "managed": {
           "type": "boolean"
+        },
+        "observations": {
+          "items": {
+            "$ref": "#/definitions/SessionObservation"
+          },
+          "type": "array"
         },
         "parent": {
           "$ref": "#/definitions/EntityId"
@@ -4080,6 +4124,30 @@
         },
         "run": {
           "$ref": "#/definitions/EntityId"
+        },
+        "spans": {
+          "items": {
+            "items": [
+              {
+                "format": "int64",
+                "type": "integer"
+              },
+              {
+                "format": "int64",
+                "type": "integer"
+              }
+            ],
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "started": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
         },
         "title": {
           "type": "string"
