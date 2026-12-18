@@ -180,12 +180,29 @@ pub struct LaneBinding {
 #[serde(rename_all = "camelCase")]
 pub struct FactoryBinding {
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo_id: Option<String>,
     #[serde(default)]
     pub title_prefix: String,
     #[serde(default)]
     pub base_branch: String,
     #[serde(default)]
     pub lanes: Vec<LaneBinding>,
+}
+
+impl FactoryBinding {
+    /// Preserve the entry/configuration association when display names collide.
+    pub(crate) fn for_entry<'a>(configs: &'a [Self], entry: &Value) -> Option<&'a Self> {
+        let mut matching = configs.iter().filter(|cfg| {
+            entry["factory"] == cfg.name && cfg.repo_id.as_deref() == entry["repoId"].as_str()
+        });
+        if let Some(first) = matching.next() {
+            return matching.next().is_none().then_some(first);
+        }
+        let mut named = configs.iter().filter(|cfg| entry["factory"] == cfg.name);
+        let first = named.next()?;
+        (first.repo_id.is_none() && named.next().is_none()).then_some(first)
+    }
 }
 
 impl FactoryFeedEntry {
@@ -208,6 +225,7 @@ impl FactoryFeedEntry {
             .collect();
         FactoryBinding {
             name: self.name.clone(),
+            repo_id: self.repo_id.clone(),
             title_prefix: self.title_prefix.clone().unwrap_or_default(),
             base_branch: self
                 .base_branch

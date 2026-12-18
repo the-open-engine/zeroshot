@@ -1,5 +1,5 @@
 use super::factory::state;
-use super::records::{array, compatible_owner, copy_run_evidence, cut, extend, first, string};
+use super::records::{array, copy_run_evidence, cut, extend, first, string, title_owner};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
 
@@ -105,9 +105,16 @@ pub(super) fn backfill(
         };
         let title = string(&r["title"]);
         let low = title.to_lowercase();
+        let Some(owner) = title_owner(r, entries, |entry| {
+            array(&entry["operations"]["workflows"])
+                .iter()
+                .any(|group| matches_workflow(&low, string(&group["name"])))
+        }) else {
+            continue;
+        };
         let Some((name, i, j)) = groups
             .iter()
-            .find(|(name, i, _)| matches_workflow(&low, name) && compatible_owner(r, &entries[*i]))
+            .find(|(name, i, _)| *i == owner && matches_workflow(&low, name))
         else {
             continue;
         };

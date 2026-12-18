@@ -1,4 +1,4 @@
-use super::records::{array, compatible_owner, copy_run_evidence, cut, first, string, truth};
+use super::records::{array, copy_run_evidence, cut, first, string, title_owner, truth};
 use crate::world::schema::{self, Run};
 use crate::{feeds::FactoryBinding, traces::timestamps::parse_ms};
 use regex::Regex;
@@ -140,10 +140,22 @@ impl Factory<'_> {
     }
 }
 
+pub(crate) fn prefix_owner(
+    run: &Value,
+    entries: &[Value],
+    configs: &[FactoryBinding],
+) -> Option<usize> {
+    title_owner(run, entries, |entry| {
+        FactoryBinding::for_entry(configs, entry).is_some_and(|cfg| {
+            !cfg.title_prefix.is_empty() && string(&run["title"]).starts_with(&cfg.title_prefix)
+        })
+    })
+}
+
 pub(super) fn runs(
     entry: &Value,
     cfg: &FactoryBinding,
-    all: &[Value],
+    all: &[&Value],
     traces: &Map<String, Value>,
     _now: i64,
 ) -> Vec<Value> {
@@ -161,9 +173,6 @@ pub(super) fn runs(
     };
     let mut out: Vec<_> = all
         .iter()
-        .filter(|r| {
-            string(&r["title"]).starts_with(&cfg.title_prefix) && compatible_owner(r, entry)
-        })
         .filter_map(|r| Some(ctx.item(r, traces.get(string(&r["runId"]))?)))
         .collect();
     out.sort_by_cached_key(|r| parse_ms(&r["started"]).unwrap_or_default());

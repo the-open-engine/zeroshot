@@ -275,8 +275,9 @@ impl Targets {
                         self.entries.push(entries::error_entry(name, error));
                         continue;
                     }
-                    let binding = entry.binding();
+                    let mut binding = entry.binding();
                     let (report, alias) = factory_report(&binding, &entry);
+                    binding.repo_id = report["repoId"].as_str().map(str::to_owned);
                     if let Some(alias) = alias {
                         self.factory_aliases.insert(self.entries.len(), alias);
                     }

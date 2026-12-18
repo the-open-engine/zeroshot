@@ -2,7 +2,6 @@
 use super::entries::{claimed_run_ids, discoverable_root, ensure_repo_entry, text};
 use super::schema::{self, Expedition, Steering};
 use crate::{feeds::FactoryBinding, host, repo};
-use crate::traces::records::compatible_owner;
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, path::Path};
 
@@ -17,13 +16,7 @@ pub(super) fn eligible_expedition(
     !id.is_empty()
         && host::is_active(run)
         && !claimed_runs.contains(id)
-        && !configs.iter().any(|cfg| {
-            !cfg.title_prefix.is_empty()
-                && text(run, "title").starts_with(&cfg.title_prefix)
-                && entries
-                    .iter()
-                    .any(|entry| entry["factory"] == cfg.name && compatible_owner(run, entry))
-        })
+        && crate::traces::prefix_owner(run, entries, configs).is_none()
 }
 
 pub(super) struct ExpeditionRoute<'a> {
@@ -153,20 +146,15 @@ fn attached_to(
     entries: &[Value],
 ) -> Option<String> {
     if let Some(id) = run["repoId"].as_str().filter(|id| !id.is_empty()) {
-        let mut matching = entries.iter().filter(|item| item["repoId"] == id);
+        let name = run["attachedTo"].as_str().filter(|name| !name.is_empty());
+        let mut matching = entries
+            .iter()
+            .filter(|item| item["repoId"] == id && name.is_none_or(|name| item["factory"] == name));
         let first = matching.next()?;
-        return if matching.next().is_none() {
-            Some(text(first, "factory").to_owned())
-        } else {
-            let mut named = entries
-                .iter()
-                .filter(|item| item["repoId"] == id && item["factory"] == run["attachedTo"]);
-            let first = named.next()?;
-            named
-                .next()
-                .is_none()
-                .then(|| text(first, "factory").to_owned())
-        };
+        return matching
+            .next()
+            .is_none()
+            .then(|| text(first, "factory").to_owned());
     }
     if let Some(explicit) = run["attachedTo"].as_str().filter(|s| !s.is_empty()) {
         let mut matching = entries.iter().filter(|item| item["factory"] == explicit);

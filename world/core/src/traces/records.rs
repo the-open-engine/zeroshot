@@ -9,24 +9,38 @@ pub(crate) fn string(value: &Value) -> &str {
     value.as_str().unwrap_or_default()
 }
 
-/// Title-based assignment must respect an explicitly supplied repository owner.
-pub(crate) fn compatible_owner(run: &Value, entry: &Value) -> bool {
-    if let Some(id) = run["repoId"].as_str().filter(|id| !id.is_empty()) {
-        return entry["repoId"] == id;
-    }
-    if let Some(name) = run["attachedTo"].as_str().filter(|name| !name.is_empty()) {
-        return entry["factory"] == name;
-    }
-    if let Some(slug) = run["source"]["repository"]
-        .as_str()
-        .filter(|slug| !slug.is_empty())
-    {
-        return entry["webUrl"]
-            .as_str()
-            .and_then(|url| crate::repo::git_tools::normalize_slug(url, None))
-            .is_some_and(|owner| owner.trim_end_matches('/').eq_ignore_ascii_case(slug));
-    }
-    true
+/// Explicit bindings must identify one owner before titles can assign its history.
+/// Legacy unbound runs may use a title only when it matches one entry.
+pub(crate) fn title_owner(
+    run: &Value,
+    entries: &[Value],
+    matches: impl Fn(&Value) -> bool,
+) -> Option<usize> {
+    let id = string(&run["repoId"]);
+    let name = string(&run["attachedTo"]);
+    let slug = string(&run["source"]["repository"]);
+    let bound = !id.is_empty() || !name.is_empty() || !slug.is_empty();
+    let owners: Vec<_> = entries
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| {
+            (id.is_empty() || entry["repoId"] == id)
+                && (name.is_empty() || entry["factory"] == name)
+                && (!id.is_empty()
+                    || slug.is_empty()
+                    || entry["webUrl"]
+                        .as_str()
+                        .and_then(|url| crate::repo::git_tools::normalize_slug(url, None))
+                        .is_some_and(|owner| {
+                            owner.trim_end_matches('/').eq_ignore_ascii_case(slug)
+                        }))
+                && (bound || matches(entry))
+        })
+        .collect();
+    let [(index, entry)] = owners.as_slice() else {
+        return None;
+    };
+    matches(entry).then_some(*index)
 }
 
 pub(crate) fn truth(value: &Value) -> bool {

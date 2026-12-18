@@ -270,10 +270,15 @@ fn attach_factory_timelines(
     now: i64,
     claimed: &mut BTreeSet<String>,
 ) {
-    for entry in entries {
-        let Some(cfg) = configs.iter().find(|c| entry["factory"] == c.name) else {
+    let owners: Vec<_> = active_runs
+        .iter()
+        .map(|run| factory::prefix_owner(run, entries, configs))
+        .collect();
+    for (index, entry) in entries.iter_mut().enumerate() {
+        let cfg = FactoryBinding::for_entry(configs, entry);
+        if cfg.is_none() && !entry["runTimeline"].is_array() {
             continue;
-        };
+        }
         let mut existing = entry["runTimeline"].as_array().cloned().unwrap_or_default();
         for row in &mut existing {
             if let Some(trace) = traces.get(string(&row["id"])) {
@@ -284,7 +289,14 @@ fn attach_factory_timelines(
                 copy_run_evidence(row, trace);
             }
         }
-        let local_rows = factory::runs(entry, cfg, active_runs, traces, now);
+        let owned: Vec<_> = active_runs
+            .iter()
+            .zip(&owners)
+            .filter_map(|(run, owner)| (*owner == Some(index)).then_some(run))
+            .collect();
+        let local_rows = cfg
+            .map(|cfg| factory::runs(entry, cfg, &owned, traces, now))
+            .unwrap_or_default();
         let merged = merge_run_timeline(existing, local_rows);
         claimed.extend(
             merged
