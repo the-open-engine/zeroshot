@@ -6,7 +6,6 @@ use super::{
     factory, operations,
     run_traces::{Retention, trace_runs_shared},
 };
-use crate::world::schema::{self, Expedition};
 use crate::{
     feeds::FactoryBinding,
     host::{Host, default_host},
@@ -51,21 +50,23 @@ impl Expeditions<'_> {
     fn target(&self, title: &str, cwd: &str, root: Option<&str>) -> Option<&str> {
         let title = title.to_lowercase();
         let cwd = cwd.to_lowercase();
-        self.configs
+        let mut matching = self
+            .configs
             .iter()
-            .find(|c| matches_config(c, &title, &cwd, root, self.ctx))
-            .map(|c| c.name.as_str())
-            .or_else(|| {
-                root.and_then(|r| {
-                    let canonical = crate::repo::checkouts::canonical_root(r);
-                    self.entries
-                        .iter()
-                        .rev()
-                        .find(|e| e["repoRoot"] == r || e["repoRoot"] == canonical)?
-                        .get("factory")?
-                        .as_str()
-                })
-            })
+            .filter(|c| matches_config(c, &title, &cwd, root, self.ctx));
+        if let Some(first) = matching.next()
+            && matching.next().is_none()
+        {
+            return Some(&first.name);
+        }
+        let root = root?;
+        let canonical = crate::repo::checkouts::canonical_root(root);
+        let mut matching = self
+            .entries
+            .iter()
+            .filter(|entry| entry["repoRoot"] == root || entry["repoRoot"] == canonical);
+        let first = matching.next()?;
+        matching.next().is_none().then(|| string(&first["factory"]))
     }
     fn source_root(&self, run: &Value) -> Option<String> {
         crate::repo::checkouts::source_root(run, self.entries)
@@ -95,54 +96,40 @@ impl Expeditions<'_> {
         format!("{target}:{}", root.unwrap_or_default())
     }
     fn item(&self, run: &Value, tr: &Value) -> Option<Value> {
-        let cwd = first(&[&run["workspace"]["localDirectory"], &run["cwd"]]);
-        let safe_cwd = cwd
+        let bound = [
+            &run["repoId"],
+            &run["attachedTo"],
+            &run["source"]["repository"],
+        ]
+        .iter()
+        .any(|value| !string(value).is_empty());
+        let supplied = run["origin"]["source"]
             .as_str()
-            .filter(|p| !crate::host::is_protected_user_path(&crate::host::expand_tilde(p)));
-        let root = safe_cwd
-            .and_then(|p| (self.ctx.repo_root)(Path::new(p)))
-            .or_else(|| self.source_root(run));
-        let target = run["attachedTo"]
-            .as_str()
-            .filter(|name| self.entries.iter().any(|entry| entry["factory"] == *name))
-            .or_else(|| self.target(string(&run["title"]), string(cwd), root.as_deref()));
-        if !tr["ended"].is_null()
-            && target.is_none()
-            && !root.as_ref().is_some_and(|r| Path::new(r).exists())
+            .is_some_and(|source| source != "local");
+        let mut routed = run.clone();
+        // Legacy local recordings may have only a title. Supplied bindings must
+        // pass the same ownership validation as live reads.
+        if !bound && !supplied {
+            let (cwd, root) = self.location(run);
+            if let Some(target) = self.target(string(&run["title"]), cwd, root.as_deref()) {
+                routed["attachedTo"] = Value::from(target);
+            }
+        }
+        let route = crate::world::ExpeditionRoute::resolve(&routed, self.configs, self.entries);
+        let unavailable = !tr["ended"].is_null()
             && run["origin"]["source"] != "local"
-        {
+            && !route
+                .root
+                .as_ref()
+                .is_some_and(|root| Path::new(root).exists());
+        if route.target(self.entries).is_none() && (bound || supplied || unavailable) {
             return None;
         }
-        let mut item = crate::repo::checkouts::with_identity(
-            schema::value(Expedition {
-                run: string(&run["runId"]).into(),
-                title: factory::run_title(run),
-                started: schema::field(&tr["started"]),
-                ended: schema::field(&tr["ended"]),
-                state: schema::field(&factory::state(tr)),
-                outcome: schema::field(&tr["outcome"]),
-                cwd: schema::field(cwd),
-                repo_root: root.clone(),
-                repo_id: root
-                    .as_deref()
-                    .and_then(|root| crate::repo::git_tools::git_info(Path::new(root)))
-                    .map(|info| {
-                        let entry = self
-                            .entries
-                            .iter()
-                            .find(|e| e["factory"].as_str() == target);
-                        crate::repo::checkouts::bound_repository_id(&info, entry)
-                    }),
-                repo_name: root
-                    .as_deref()
-                    .and_then(|p| Path::new(p).file_name()?.to_str())
-                    .map(str::to_owned),
-                attached_to: target.map(str::to_owned),
-                steps: schema::field(&tr["steps"]),
-                ..Default::default()
-            }),
-            safe_cwd,
-        );
+        let mut item = route.snapshot(&routed);
+        for field in ["started", "ended", "outcome", "steps"] {
+            item[field] = tr[field].clone();
+        }
+        item["state"] = factory::state(tr);
         copy_run_evidence(&mut item, run);
         Some(item)
     }

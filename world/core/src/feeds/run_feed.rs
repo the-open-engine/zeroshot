@@ -181,7 +181,7 @@ pub struct RunFeedSet {
 #[derive(Default)]
 struct SourceRunIds {
     supplied: std::collections::BTreeSet<String>,
-    factories: std::collections::BTreeMap<String, FactoryRunIds>,
+    factories: std::collections::BTreeMap<(String, Option<String>), FactoryRunIds>,
 }
 
 #[derive(Default)]
@@ -274,7 +274,10 @@ impl RunFeedSet {
         factories
             .iter()
             .map(|entry| {
-                let references = ids.factories.entry(entry.name.clone()).or_default();
+                let references = ids
+                    .factories
+                    .entry((entry.name.clone(), entry.binding().repo_id))
+                    .or_default();
                 for run in factory_references(entry).filter(|run| !run.id.is_empty()) {
                     references.references.insert(run.id.clone());
                     if let Some(source) = run

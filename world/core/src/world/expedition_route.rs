@@ -19,7 +19,7 @@ pub(super) fn eligible_expedition(
         && crate::traces::prefix_owner(run, entries, configs).is_none()
 }
 
-pub(super) struct ExpeditionRoute<'a> {
+pub(crate) struct ExpeditionRoute<'a> {
     cwd: Option<&'a str>,
     pub root: Option<String>,
     attached: Option<String>,

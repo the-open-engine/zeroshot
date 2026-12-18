@@ -191,6 +191,20 @@ pub struct FactoryBinding {
 }
 
 impl FactoryBinding {
+    pub(crate) fn repository_root(&self, entry: &FactoryFeedEntry) -> Option<String> {
+        self.lanes
+            .first()
+            .filter(|_| self.lanes.iter().any(|lane| !lane.workspace))
+            .and_then(|lane| crate::repo::repo_root(&lane.checkout))
+            .or_else(|| {
+                entry
+                    .repo_root
+                    .as_deref()
+                    .map(expand_tilde)
+                    .and_then(|path| crate::repo::repo_root(&path))
+            })
+    }
+
     /// Preserve the entry/configuration association when display names collide.
     pub(crate) fn for_entry<'a>(configs: &'a [Self], entry: &Value) -> Option<&'a Self> {
         let mut matching = configs.iter().filter(|cfg| {
@@ -223,7 +237,7 @@ impl FactoryFeedEntry {
                 })
             })
             .collect();
-        FactoryBinding {
+        let mut binding = FactoryBinding {
             name: self.name.clone(),
             repo_id: self.repo_id.clone(),
             title_prefix: self.title_prefix.clone().unwrap_or_default(),
@@ -233,7 +247,19 @@ impl FactoryFeedEntry {
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| "main".into()),
             lanes,
-        }
+        };
+        binding.repo_id = binding.repo_id.clone().or_else(|| {
+            binding
+                .repository_root(self)
+                .as_deref()
+                .and_then(crate::repo::git_tools::repository_id)
+                .or_else(|| {
+                    self.web_url
+                        .as_deref()
+                        .and_then(crate::repo::git_tools::remote_id)
+                })
+        });
+        binding
     }
 }
 

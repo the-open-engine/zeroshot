@@ -8,22 +8,11 @@ use super::snapshot::profile;
 use crate::{
     error::WorldError,
     feeds::{self, FactoryBinding, FactoryFeedEntry, FactoryFeedPayload, FactoryFeedSet},
-    host, repo,
+    repo,
 };
 
 fn factory_report(binding: &FactoryBinding, entry: &FactoryFeedEntry) -> (Value, Option<String>) {
-    let root = binding
-        .lanes
-        .first()
-        .filter(|_| binding.lanes.iter().any(|l| !l.workspace))
-        .and_then(|lane| repo::repo_root(&lane.checkout))
-        .or_else(|| {
-            entry
-                .repo_root
-                .as_deref()
-                .map(host::expand_tilde)
-                .and_then(|path| repo::repo_root(&path))
-        });
+    let root = binding.repository_root(entry);
     let alias = entry
         .web_url
         .as_deref()
@@ -32,11 +21,7 @@ fn factory_report(binding: &FactoryBinding, entry: &FactoryFeedEntry) -> (Value,
         factory: entry.name.clone(),
         kind: Some("factory".into()),
         repo_root: root.clone(),
-        repo_id: entry.repo_id.clone().or_else(|| {
-            root.as_deref()
-                .and_then(repo::git_tools::repository_id)
-                .or_else(|| alias.clone())
-        }),
+        repo_id: binding.repo_id.clone(),
         base_branch: Some(binding.base_branch.clone()),
         web_url: entry.web_url.clone(),
         targets: Some(entry.targets.clone()),
@@ -275,9 +260,8 @@ impl Targets {
                         self.entries.push(entries::error_entry(name, error));
                         continue;
                     }
-                    let mut binding = entry.binding();
+                    let binding = entry.binding();
                     let (report, alias) = factory_report(&binding, &entry);
-                    binding.repo_id = report["repoId"].as_str().map(str::to_owned);
                     if let Some(alias) = alias {
                         self.factory_aliases.insert(self.entries.len(), alias);
                     }

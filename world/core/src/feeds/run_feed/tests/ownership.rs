@@ -71,7 +71,7 @@ fn check_title_binding(route: &str, mode: &str, expected: Option<&str>) {
         if stage > 0 {
             payload["factories"].as_array_mut().unwrap().reverse();
         }
-        payload["runs"][0]["title"] = json!(format!("nightly job {stage}"));
+        payload["runs"][0]["title"] = json!(format!("nightly job one two {stage}"));
         *feed.payload.lock() = payload.clone();
         let snapshot = snapshot_once(&config, None);
         let entries = snapshot["factories"].as_array().unwrap();
@@ -99,6 +99,13 @@ fn check_title_binding(route: &str, mode: &str, expected: Option<&str>) {
             assert_eq!(row["id"], id);
             assert_eq!(row["state"], "running");
             assert_eq!(row["runDetails"]["executions"][0]["id"], "try");
+        } else {
+            assert_eq!(snapshot["expeditions"], json!([]));
+            assert_eq!(
+                snapshot["expeditionTimeline"],
+                json!([]),
+                "{route}/{mode}/{stage}: {snapshot}"
+            );
         }
     }
 }
@@ -120,6 +127,27 @@ fn title_backfill_honors_repository_and_factory_together() {
     for route in ["workflow", "prefix"] {
         check_title_binding(route, "repo-and-name", Some("two"));
         check_title_binding(route, "conflict", None);
+    }
+}
+
+#[test]
+fn replay_keeps_explicit_repository_identity() {
+    let dir = tempfile::tempdir().unwrap();
+    let feed = PartialFactoryFeed::new("replay-owner", None);
+    let config =
+        WorldConfig::new(dir.path()).factory_feeds(FactoryFeedSet::none().with_feed(feed.clone()));
+    let mut payload = binding_payload("workflow", "repo");
+    payload["runs"][0]["title"] = json!("Independent work");
+    for _ in 0..3 {
+        payload["factories"].as_array_mut().unwrap().reverse();
+        *feed.payload.lock() = payload.clone();
+        let snapshot = snapshot_once(&config, None);
+        let history = snapshot["expeditionTimeline"].as_array().unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0]["repoId"], "forge:two");
+        assert_eq!(history[0]["attachedTo"], "two");
+        assert_eq!(history[0]["runDetails"]["executions"][0]["id"], "try");
+        assert_eq!(snapshot["expeditions"][0]["run"], history[0]["run"]);
     }
 }
 

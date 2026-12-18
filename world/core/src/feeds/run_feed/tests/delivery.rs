@@ -289,87 +289,120 @@ fn mixed_factory_references_keep_local_and_hosted_namespaces_separate() {
     }
 }
 
-fn mixed_local_ownership_survives_partial_refreshes(timeline: bool) {
-    for origin in [None, Some("local")] {
-        let dir = tempfile::tempdir().unwrap();
-        let checkout = dir.path().canonicalize().unwrap();
-        let factory = partial_reference(timeline, Some(&checkout), origin);
-        {
-            let mut payload = factory.payload.lock();
-            let mut hosted = payload["factories"][0].clone();
-            hosted["name"] = json!("hosted-neighbor");
-            hosted["lanes"][0]
-                .as_object_mut()
-                .unwrap()
-                .remove("checkout");
-            let run = if timeline {
-                &mut hosted["runTimeline"][0]
-            } else {
-                &mut hosted["operations"]["workflows"][0]["jobs"][0]["runs"][0]
-            };
-            run["origin"] = json!({"source":"hosted:test","id":"same"});
-            payload["factories"].as_array_mut().unwrap().push(hosted);
+fn check_mixed_ownership(
+    timeline: bool,
+    origin: Option<&str>,
+    same_name: bool,
+    hosted_first: bool,
+    derived: bool,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let checkout = dir.path().canonicalize().unwrap();
+    let factory = partial_reference(timeline, Some(&checkout), origin);
+    {
+        let mut payload = factory.payload.lock();
+        payload["factories"][0]["webUrl"] = json!("https://one.example/acme/repo");
+        let mut hosted = payload["factories"][0].clone();
+        hosted["name"] = json!(if same_name { "demo" } else { "hosted-neighbor" });
+        hosted["webUrl"] = json!("https://two.example/acme/repo");
+        if !derived {
+            payload["factories"][0]["repoId"] = json!("forge:one");
+            hosted["repoId"] = json!("forge:two");
         }
-        let reader = Reader::new(vec![json!({"runId":"same","attachedTo":"demo"})]);
-        reader.phase.store(1, Ordering::SeqCst);
-        let config = WorldConfig::new(dir.path().join("config"))
-            .factory_feeds(FactoryFeedSet::none().with_feed(factory.clone()))
-            .run_feeds(RunFeedSet::new(vec![reader.clone()]));
-        for stage in 0..5 {
-            reader.calls.lock().unwrap().clear();
-            let snapshot = snapshot_once(&config, None);
-            let entries = snapshot["factories"].as_array().unwrap();
-            let local = entries
+        hosted["lanes"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("checkout");
+        let run = if timeline {
+            &mut hosted["runTimeline"][0]
+        } else {
+            &mut hosted["operations"]["workflows"][0]["jobs"][0]["runs"][0]
+        };
+        run["origin"] = json!({"source":"hosted:test","id":"same"});
+        let entries = payload["factories"].as_array_mut().unwrap();
+        entries.push(hosted);
+        if hosted_first {
+            entries.reverse();
+        }
+    }
+    let reader = Reader::new(vec![json!({"runId":"same","attachedTo":"demo"})]);
+    reader.phase.store(1, Ordering::SeqCst);
+    let config = WorldConfig::new(dir.path().join("config"))
+        .factory_feeds(FactoryFeedSet::none().with_feed(factory.clone()))
+        .run_feeds(RunFeedSet::new(vec![reader.clone()]));
+    let local_url = "https://one.example/acme/repo";
+    for stage in 0..5 {
+        reader.calls.lock().unwrap().clear();
+        let snapshot = snapshot_once(&config, None);
+        let entries = snapshot["factories"].as_array().unwrap();
+        let local = entries
+            .iter()
+            .find(|entry| entry["webUrl"] == local_url)
+            .unwrap();
+        assert_eq!(
+            local["lanes"][0]["run"], "same",
+            "stage {stage}, origin {origin:?}, same={same_name}, first={hosted_first}, derived={derived}"
+        );
+        assert_eq!(local["lanes"][0]["state"], "failed");
+        assert!(local["lanes"][0]["checkpoints"].is_object());
+        assert!(
+            reader
+                .calls
+                .lock()
+                .unwrap()
                 .iter()
-                .find(|entry| entry["factory"] == "demo")
+                .any(|(method, id)| method == "checkpoints" && id == "same")
+        );
+        if stage < 4 {
+            let hosted = entries
+                .iter()
+                .find(|entry| entry["webUrl"] != local_url)
                 .unwrap();
             assert_eq!(
-                local["lanes"][0]["run"], "same",
-                "stage {stage}, origin {origin:?}"
+                hosted["lanes"][0]["run"],
+                public_run_id("factory:demo", "same")
             );
-            assert_eq!(local["lanes"][0]["state"], "failed");
-            assert!(local["lanes"][0]["checkpoints"].is_object());
-            assert!(
-                reader
-                    .calls
-                    .lock()
+            assert_eq!(hosted["lanes"][0]["state"], "running");
+            assert!(hosted["lanes"][0]["checkpoints"].is_null());
+        }
+        let mut payload = factory.payload.lock();
+        let entries = payload["factories"].as_array_mut().unwrap();
+        let local = entries
+            .iter()
+            .position(|entry| entry["webUrl"] == local_url)
+            .unwrap();
+        let reference = if timeline {
+            "runTimeline"
+        } else {
+            "operations"
+        };
+        match stage {
+            0 => {
+                entries[local].as_object_mut().unwrap().remove(reference);
+            }
+            1 => entries.reverse(),
+            2 => {
+                entries[1 - local]
+                    .as_object_mut()
                     .unwrap()
-                    .iter()
-                    .any(|(method, id)| method == "checkpoints" && id == "same")
-            );
-            if stage < 4 {
-                let hosted = entries
-                    .iter()
-                    .find(|entry| entry["factory"] == "hosted-neighbor")
-                    .unwrap();
-                assert_eq!(
-                    hosted["lanes"][0]["run"],
-                    public_run_id("factory:demo", "same")
-                );
-                assert_eq!(hosted["lanes"][0]["state"], "running");
-                assert!(hosted["lanes"][0]["checkpoints"].is_null());
+                    .remove(reference);
             }
-            let mut payload = factory.payload.lock();
-            let entries = payload["factories"].as_array_mut().unwrap();
-            match stage {
-                0 => {
-                    entries[0].as_object_mut().unwrap().remove(if timeline {
-                        "runTimeline"
-                    } else {
-                        "operations"
-                    });
-                }
-                1 => entries.reverse(),
-                2 => {
-                    entries[0].as_object_mut().unwrap().remove(if timeline {
-                        "runTimeline"
-                    } else {
-                        "operations"
-                    });
-                }
-                3 => entries.retain(|entry| entry["name"] == "demo"),
-                _ => {}
-            }
+            3 => entries.retain(|entry| entry["webUrl"] == local_url),
+            _ => {}
+        }
+    }
+}
+
+fn mixed_local_ownership_survives_partial_refreshes(timeline: bool) {
+    for origin in [None, Some("local")] {
+        for (same_name, hosted_first, derived) in [
+            (false, false, false),
+            (true, false, false),
+            (true, true, false),
+            (true, false, true),
+            (true, true, true),
+        ] {
+            check_mixed_ownership(timeline, origin, same_name, hosted_first, derived);
         }
     }
 }
