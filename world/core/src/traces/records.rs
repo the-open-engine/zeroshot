@@ -9,6 +9,26 @@ pub(crate) fn string(value: &Value) -> &str {
     value.as_str().unwrap_or_default()
 }
 
+/// Title-based assignment must respect an explicitly supplied repository owner.
+pub(crate) fn compatible_owner(run: &Value, entry: &Value) -> bool {
+    if let Some(id) = run["repoId"].as_str().filter(|id| !id.is_empty()) {
+        return entry["repoId"] == id;
+    }
+    if let Some(name) = run["attachedTo"].as_str().filter(|name| !name.is_empty()) {
+        return entry["factory"] == name;
+    }
+    if let Some(slug) = run["source"]["repository"]
+        .as_str()
+        .filter(|slug| !slug.is_empty())
+    {
+        return entry["webUrl"]
+            .as_str()
+            .and_then(|url| crate::repo::git_tools::normalize_slug(url, None))
+            .is_some_and(|owner| owner.trim_end_matches('/').eq_ignore_ascii_case(slug));
+    }
+    true
+}
+
 pub(crate) fn truth(value: &Value) -> bool {
     match value {
         Value::Null => false,

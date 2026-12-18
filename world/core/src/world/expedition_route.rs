@@ -2,6 +2,7 @@
 use super::entries::{claimed_run_ids, discoverable_root, ensure_repo_entry, text};
 use super::schema::{self, Expedition, Steering};
 use crate::{feeds::FactoryBinding, host, repo};
+use crate::traces::records::compatible_owner;
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, path::Path};
 
@@ -10,13 +11,18 @@ pub(super) fn eligible_expedition(
     run: &Value,
     configs: &[FactoryBinding],
     claimed_runs: &BTreeSet<String>,
+    entries: &[Value],
 ) -> bool {
     let id = text(run, "runId");
     !id.is_empty()
         && host::is_active(run)
         && !claimed_runs.contains(id)
         && !configs.iter().any(|cfg| {
-            !cfg.title_prefix.is_empty() && text(run, "title").starts_with(&cfg.title_prefix)
+            !cfg.title_prefix.is_empty()
+                && text(run, "title").starts_with(&cfg.title_prefix)
+                && entries
+                    .iter()
+                    .any(|entry| entry["factory"] == cfg.name && compatible_owner(run, entry))
         })
 }
 
@@ -237,7 +243,7 @@ pub(super) fn expeditions(
     let claimed = claimed_run_ids(entries);
     let active: Vec<&Value> = runs
         .iter()
-        .filter(|run| eligible_expedition(run, &metadata.configs, &claimed))
+        .filter(|run| eligible_expedition(run, &metadata.configs, &claimed, entries))
         .collect();
     let snapshot_entries = entries.as_slice();
     let mut found: Vec<Value> = std::thread::scope(|s| {

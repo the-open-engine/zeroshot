@@ -1,4 +1,4 @@
-use super::records::{array, copy_run_evidence, cut, first, string, truth};
+use super::records::{array, compatible_owner, copy_run_evidence, cut, first, string, truth};
 use crate::world::schema::{self, Run};
 use crate::{feeds::FactoryBinding, traces::timestamps::parse_ms};
 use regex::Regex;
@@ -161,7 +161,9 @@ pub(super) fn runs(
     };
     let mut out: Vec<_> = all
         .iter()
-        .filter(|r| string(&r["title"]).starts_with(&cfg.title_prefix))
+        .filter(|r| {
+            string(&r["title"]).starts_with(&cfg.title_prefix) && compatible_owner(r, entry)
+        })
         .filter_map(|r| Some(ctx.item(r, traces.get(string(&r["runId"]))?)))
         .collect();
     out.sort_by_cached_key(|r| parse_ms(&r["started"]).unwrap_or_default());

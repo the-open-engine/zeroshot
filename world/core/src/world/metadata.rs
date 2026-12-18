@@ -44,7 +44,7 @@ impl SnapshotMetadata {
             .collect();
         roots.extend(
             runs.iter()
-                .filter(|run| eligible_expedition(run, &self.configs, &claimed))
+                .filter(|run| eligible_expedition(run, &self.configs, &claimed, entries))
                 .map(|run| ExpeditionRoute::resolve(run, &self.configs, entries))
                 .filter(|route| unlisted || route.target(entries).is_some())
                 .filter_map(|route| route.root),

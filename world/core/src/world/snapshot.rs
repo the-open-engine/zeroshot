@@ -230,26 +230,28 @@ fn read_runs(
     })
 }
 
-fn merge_expedition_timeline(mut local: Vec<Value>, feed: Vec<Value>) -> Vec<Value> {
-    let mut seen: std::collections::BTreeSet<String> = local
+// Supplied projections include their reader's repository binding and current activity.
+// History contributes other runs without replacing those authoritative projections.
+fn merge_expedition_timeline(mut supplied: Vec<Value>, history: Vec<Value>) -> Vec<Value> {
+    let mut seen: std::collections::BTreeSet<String> = supplied
         .iter()
         .filter_map(|r| r["run"].as_str())
         .filter(|id| !id.is_empty())
         .map(str::to_owned)
         .collect();
-    for item in feed {
+    for item in history {
         let id = item["run"].as_str().unwrap_or_default();
         if id.is_empty() || seen.insert(id.to_owned()) {
-            local.push(item);
+            supplied.push(item);
         }
     }
-    local.sort_by_cached_key(|r| {
+    supplied.sort_by_cached_key(|r| {
         r["startedMs"]
             .as_i64()
             .or_else(|| crate::traces::timestamps::parse_ms(&r["started"]))
             .unwrap_or_default()
     });
-    local
+    supplied
 }
 
 pub(super) fn assemble(
@@ -329,11 +331,11 @@ pub(super) fn assemble(
     });
     let (run_history, timeline) = discover_history(&mut targets, &history, &runs.all, &options);
     data["expeditionTimeline"] =
-        Value::Array(merge_expedition_timeline(timeline, feed_timeline.clone()));
+        Value::Array(merge_expedition_timeline(feed_timeline.clone(), timeline));
     publish(&targets.entries, &mut data);
     targets.complete(completed, &mut |entries| publish(entries, &mut data));
     let (exp_tl, ext_tl, relations) = enrich_parallel(&mut targets, history, &run_history);
-    data["expeditionTimeline"] = Value::Array(merge_expedition_timeline(exp_tl, feed_timeline));
+    data["expeditionTimeline"] = Value::Array(merge_expedition_timeline(feed_timeline, exp_tl));
     data["externalAgentTimeline"] = Value::Array(ext_tl);
     data["relations"] = Value::Array(relations);
     entries::apply_lane_states(&mut targets.entries, &runs.all);
