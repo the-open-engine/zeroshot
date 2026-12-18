@@ -230,6 +230,22 @@ pub(super) fn page(root: &RunId, owner: &RunId, after: &Cursor, body: &mut Value
         if let Some(records) = body.get_mut(key).and_then(Value::as_array_mut) {
             for record in records {
                 position(root, owner, &mut record["cursor"]);
+                // Preserve the reducer's enclosing iteration path before making its visit ID
+                // opaque. Older/incomplete records can omit it without inventing a round.
+                let iterations = record["visitId"]
+                    .as_str()
+                    .and_then(|visit| {
+                        serde_json::from_str::<(String, Vec<u64>, Vec<u64>)>(visit).ok()
+                    })
+                    .filter(|(node, indices, iterations)| {
+                        record["node"] == node.as_str()
+                            && record["mapIndices"] == json!(indices)
+                            && iterations.iter().all(|iteration| *iteration > 0)
+                    })
+                    .map(|(_, _, iterations)| iterations);
+                if let Some(iterations) = iterations {
+                    record["loopIterations"] = json!(iterations);
+                }
                 if let Some(visit) = record["visitId"].as_str() {
                     record["visitId"] = json!(format!(
                         "c5-{:x}",
