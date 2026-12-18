@@ -289,6 +289,78 @@ fn mixed_factory_references_keep_local_and_hosted_namespaces_separate() {
     }
 }
 
+fn matched_factory_provenance(timeline: bool, reverse: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let feed = partial_reference(timeline, None, Some("local"));
+    {
+        let mut payload = feed.payload.lock();
+        let local = &mut payload["factories"][0];
+        local.as_object_mut().unwrap().remove("lanes");
+        local["repoId"] = json!("forge:shared");
+        local["webUrl"] = json!("https://example.invalid/acme/repo");
+        let mut hosted = local.clone();
+        hosted["name"] = json!("hosted-neighbor");
+        let row = transition_run(&mut hosted, timeline);
+        row.as_object_mut().unwrap().remove("origin");
+        row["state"] = json!("running");
+        row["runDetails"] = json!({"nodes":[],"complete":false,"executions":[
+            {"id":"hosted-attempt","node":"worker","state":"running","startedAt":10}
+        ]});
+        let entries = payload["factories"].as_array_mut().unwrap();
+        entries.push(hosted);
+        if reverse {
+            entries.reverse();
+        }
+    }
+    let reader = Reader::new(vec![json!({"runId":"same","attachedTo":"demo"})]);
+    reader.phase.store(1, Ordering::SeqCst);
+    let config = WorldConfig::new(dir.path().join("config"))
+        .factory_feeds(FactoryFeedSet::none().with_feed(feed.clone()))
+        .run_feeds(RunFeedSet::new(vec![reader]));
+    let expected = public_run_id("factory:demo", "same");
+    for stage in 0..4 {
+        if stage == 2 {
+            feed.payload.lock()["factories"]
+                .as_array_mut()
+                .unwrap()
+                .reverse();
+        }
+        let snapshot = snapshot_once(&config, None);
+        for entry in snapshot["factories"].as_array().unwrap() {
+            let hosted = entry["factory"] == "hosted-neighbor";
+            let row = if timeline {
+                &entry["runTimeline"][0]
+            } else {
+                &entry["operations"]["workflows"][0]["jobs"][0]["runs"][0]
+            };
+            assert_eq!(row["id"], if hosted { &expected } else { "same" });
+            assert_eq!(row["state"], if hosted { "running" } else { "failed" });
+            assert_eq!(
+                row["origin"]["source"],
+                if hosted { "factory:demo" } else { "local" }
+            );
+            if hosted {
+                assert_eq!(row["runDetails"]["complete"], false);
+                assert_eq!(row["runDetails"]["executions"][0]["id"], "hosted-attempt");
+            }
+        }
+    }
+}
+
+#[test]
+fn matched_timeline_provenance_ignores_sibling_local_collision() {
+    for reverse in [false, true] {
+        matched_factory_provenance(true, reverse);
+    }
+}
+
+#[test]
+fn matched_operation_provenance_ignores_sibling_local_collision() {
+    for reverse in [false, true] {
+        matched_factory_provenance(false, reverse);
+    }
+}
+
 fn hosted_provenance_survives_optional_repository_metadata(timeline: bool) {
     let dir = tempfile::tempdir().unwrap();
     let checkout = dir.path().canonicalize().unwrap();

@@ -416,12 +416,10 @@ impl RunFeedSet {
             .zip(associations)
             .zip(provenance)
             .map(|((entry, association), inherited)| {
-                let mut unassigned = FactoryRunIds::default();
+                let mut unassigned = inherited;
                 let references = association.map(|index| &mut ids.factories[index]);
                 let identified = references.is_some();
                 let references = references.unwrap_or(&mut unassigned);
-                references.local.extend(inherited.local);
-                references.hosted.extend(inherited.hosted);
                 for run in factory_references(entry).filter(|run| !run.id.is_empty()) {
                     references.references.insert(run.id.clone());
                     if let Some(source) = run
