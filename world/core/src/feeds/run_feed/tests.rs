@@ -299,6 +299,53 @@ fn finished_runs_skip_live_logs_and_resume_polling_when_active() {
     }
 }
 
+#[test]
+fn finished_local_lanes_skip_live_logs_despite_stale_factory_state() {
+    let mut fixture = Fixture::new();
+    let id = fixture.data["runId"].clone();
+    Arc::get_mut(&mut fixture).unwrap().data["listing"] = json!([{"runId":id}]);
+    let dir = tempfile::tempdir().unwrap();
+    let checkout = dir.path().canonicalize().unwrap();
+    let factory = PartialFactoryFeed::new("demo", Some(&checkout));
+    *factory.payload.lock() = json!({"version":1,"factories":[{
+        "name":"demo","runTimeline":[{"id":id,"origin":{"source":"local"}}],
+        "lanes":[{"lane":"local","state":"running","run":id,"checkout":checkout}]
+    }]});
+    let config = WorldConfig::new(dir.path().join("config"))
+        .factory_feeds(FactoryFeedSet::none().with_feed(factory))
+        .run_feeds(RunFeedSet::new(vec![fixture.clone()]));
+    let mut finished = Value::Null;
+    for (index, (stage, logs)) in [(1, 0), (1, 0), (1, 0), (0, 2), (1, 2)]
+        .into_iter()
+        .enumerate()
+    {
+        fixture.stage.store(stage, Ordering::SeqCst);
+        let snapshot = snapshot_once(&config, None);
+        let entry = &snapshot["factories"][0];
+        let run = &entry["runTimeline"][0];
+        assert_eq!(run["id"], id);
+        assert!(entry["lanes"][0]["checkpoints"].is_object());
+        let calls = fixture.calls.lock();
+        assert_eq!(calls.iter().filter(|call| *call == "logs").count(), logs);
+        assert_eq!(
+            calls.iter().filter(|call| *call == "checkpoints").count(),
+            index + 1
+        );
+        if stage == 1 {
+            assert_eq!(entry["lanes"][0]["state"], "failed");
+            assert_eq!(run["runDetails"]["complete"], true);
+            assert_eq!(run["runDetails"]["executions"].as_array().unwrap().len(), 7);
+            if finished.is_null() {
+                finished = run["runDetails"].clone();
+            } else {
+                assert_eq!(run["runDetails"], finished);
+            }
+        } else {
+            assert_eq!(entry["lanes"][0]["state"], "running");
+        }
+    }
+}
+
 fn claimed_local_runs_keep_canonical_evidence(route: &'static str) {
     struct ClaimedFactory(&'static str, String);
     impl FactoryFeed for ClaimedFactory {

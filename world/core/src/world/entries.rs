@@ -328,10 +328,13 @@ fn local_lane_telemetry(
     }
     let seen = feed
         .and_then(|feed| {
-            feed.status(&id).ok().map(|mut report| {
-                report["runId"] = json!(id);
-                feeds::zeroshot_logs::activity_from_report(&report, feed)
-            })
+            feed.status(&id)
+                .ok()
+                .filter(|report| host::phase(report) != Some("finished"))
+                .map(|mut report| {
+                    report["runId"] = json!(id);
+                    feeds::zeroshot_logs::activity_from_report(&report, feed)
+                })
         })
         .unwrap_or(Value::Null);
     for key in ["step", "stepStarted"] {
