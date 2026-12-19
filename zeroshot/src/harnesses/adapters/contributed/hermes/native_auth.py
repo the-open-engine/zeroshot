@@ -1,4 +1,4 @@
-"""Owned model authority over Hermes's native v0.22.5 embedding interfaces.
+"""Owned model authority over Hermes's native v1.0.7 embedding interfaces.
 
 Only this worker's native model factories are wrapped. Configuration, plugins,
 MCP, SDK transports and unrelated plugin HTTP requests remain Hermes-owned.
@@ -6,7 +6,7 @@ MCP, SDK transports and unrelated plugin HTTP requests remain Hermes-owned.
 
 from contextlib import contextmanager
 from copy import deepcopy
-from functools import partial
+from functools import partial, wraps
 from inspect import signature
 import json
 import re
@@ -392,6 +392,18 @@ class Authority:
         resolve, pool, refresh = auxiliary.resolve_provider_client, auxiliary.load_pool, auxiliary._refresh_provider_credentials
         openai_client = auxiliary._create_openai_client
 
+        # Refuse a conflicting per-call credential before Hermes can interpret a
+        # transport refusal as a reason to use a different auxiliary route.
+        call = auxiliary._call_llm_impl
+
+        @wraps(call)
+        def checked_call(*args, **kwargs):
+            headers = kwargs.get("extra_headers") or {}
+            if authority._declared_auth and len(authority._headers(headers)) != len(headers):
+                raise AuthError("Hermes auxiliary request overrides declared authentication")
+            return call(*args, **kwargs)
+
+        auxiliary._call_llm_impl = checked_call
         resolve_signature = signature(resolve)
 
         def resolve_client(*args, **kwargs):
@@ -449,9 +461,9 @@ class Authority:
         auxiliary._to_async_client = async_client
 
     def _install_delegation(self):
-        from tools import delegate_tool
+        from agent.subagents import config, routes, spawn
         authority = self
-        credentials, child_pool = delegate_tool._resolve_delegation_credentials, delegate_tool._resolve_child_credential_pool
+        credentials, child_pool = config._resolve_delegation_credentials, config._resolve_child_credential_pool
 
         def delegation_credentials(config, parent):
             authority._check(config.get("provider"), "delegation.provider")
@@ -479,8 +491,9 @@ class Authority:
             authority._check(provider, "delegated provider")
             return None if authority._declared_auth else child_pool(provider, parent, base_url, **kwargs)
 
-        delegate_tool._resolve_delegation_credentials = delegation_credentials
-        delegate_tool._resolve_child_credential_pool = delegation_pool
+        # Routes and spawn import their resolvers by value, including before bridge startup.
+        config._resolve_delegation_credentials = routes._resolve_delegation_credentials = delegation_credentials
+        config._resolve_child_credential_pool = spawn._resolve_child_credential_pool = delegation_pool
 
     def _validate_auxiliary(self, task, settings):
         from hermes_cli.fallback_config import get_fallback_chain

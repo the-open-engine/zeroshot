@@ -13,3 +13,8 @@ knows the provider's typed events.
 Handle provider continuation in the selected adapter. Keep structured-output correction separate
 from graph retries and validate the corrected response locally. Test the affected [adapter](adapters/) and the shared
 [conversation contract](conversation_tests.rs) when changing session or checkpoint behavior.
+
+When updating harnesses, keep the tested releases in the [adapter table](../../../docs/project/harness-adapters.md)
+aligned with the five core image pins and the two locally tested contributions. Keep Copilot session
+settings specific to the negotiated RPC protocol. Verify Hermes against its exact native release,
+including private database restore and child cleanup, before changing its admission range.

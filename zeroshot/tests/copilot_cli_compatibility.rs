@@ -1,6 +1,6 @@
 //! Local `zeroshot run` against an installed GitHub Copilot CLI release.
 //!
-//! Copilot CLI 1.0.70 and 1.0.86 both report headless protocol 3 from `connect`, but only 1.0.86
+//! Copilot CLI 1.0.70 and 1.0.129 report protocols 3 and 4 respectively from `connect`, but only 1.0.129
 //! implements `session.detach`; 1.0.70 answers it with JSON-RPC -32601. A Copilot node's
 //! completed, valid answer must not be discarded because of that difference: either the run keeps
 //! the accepted answer, or the incompatible CLI is refused before it receives any node work.
@@ -37,8 +37,8 @@ const OUTDATED: CopilotRelease = CopilotRelease {
 
 /// The release Zeroshot pins in its target image and install guide.
 const PINNED: CopilotRelease = CopilotRelease {
-    version: "1.0.86",
-    connect: r#"{"ok":true,"protocolVersion":3,"version":"1.0.86","taskKinds":["agent","shell"]}"#,
+    version: "1.0.129",
+    connect: r#"{"ok":true,"protocolVersion":4,"version":"1.0.129","taskKinds":["agent","shell"],"sessionModelSelectionCatalog":true}"#,
     supports_detach: true,
 };
 
@@ -273,7 +273,7 @@ impl Drop for CopilotFixture {
 
 /// A headless stdio peer that answers like the given Copilot CLI release. Frames, events, and
 /// replies follow `zeroshot/src/harnesses/adapters/core/copilot/tests/runtime.py`; the `--version`, `connect`,
-/// and `session.detach` replies are the ones the real 1.0.70 and 1.0.86 CLIs return.
+/// and `session.detach` replies are the ones the real 1.0.70 and 1.0.129 CLIs return.
 fn fake_copilot(release: &CopilotRelease, capture: &Path) -> String {
     let detach = if release.supports_detach {
         r#"reply "$id" '{"success":true}'"#

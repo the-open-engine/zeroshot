@@ -86,12 +86,13 @@ def parent(authority, model):
 
 
 def delegated(authority, agent):
-    from tools import delegate_tool
-    config = delegate_tool._load_config()
-    credentials = delegate_tool._resolve_delegation_credentials(config, agent)
-    child = delegate_tool._build_child_preserving_parent_tools(task_index=0, goal="Offline proof", context="native", toolsets=None,
+    from agent.subagents import routes
+    from agent.subagents import config as delegation, results, spawn
+    config = delegation._load_config()
+    credentials = routes._resolve_delegation_credentials(config, agent)
+    child = results._build_child_preserving_parent_tools(task_index=0, goal="Offline proof", context="native", toolsets=None,
         model=credentials["model"], max_iterations=2, task_count=1, parent_agent=agent,
-        **delegate_tool._credential_overrides(credentials, config))
+        **spawn._credential_overrides(credentials, config))
     assert isinstance(child, authority.agent_class) and child.provider == agent.provider
     return child
 
@@ -101,8 +102,15 @@ def auxiliary_requests(auxiliary):
     assert asyncio.run(auxiliary.async_call_llm(task="compression", messages=MESSAGES, max_tokens=1)).choices[0].message.content == "ok"
 
 
+def install_copilot(home):
+    import shutil
+    plugin = Path(os.environ["HERMES_COPILOT_PLUGIN"])
+    shutil.copytree(plugin, home / "plugins" / "github-copilot")
+
+
 def github(home):
     source = "ghu_synthetic_declared_source"
+    install_copilot(home)
     config = setup(home, "copilot", "gpt-4o")
     config["model"]["api_mode"] = "chat_completions"
     (home / "config.yaml").write_text(json.dumps(config))
@@ -111,7 +119,7 @@ def github(home):
     private = home / "worker"
     private.mkdir()
     load("native_environment").install({}, {}, {"COPILOT_GITHUB_TOKEN": source})
-    from hermes_cli import copilot_auth as native
+    native = load("native_providers").copilot_credentials()
     exchanges, receipts = [], []
     def exchange(request, timeout):
         assert request.get_header("Authorization") == "token " + source
@@ -129,13 +137,13 @@ def github(home):
     client = agent._create_request_openai_client(reason="native-auth-proof")
     client.chat.completions.create(model="gpt-4o", messages=MESSAGES, max_tokens=1)
     native.evict_cached_exchanged_token(source)
-    assert agent._try_refresh_copilot_client_credentials()
+    assert agent._try_refresh_provider_runtime_credentials(reason="unauthorized")
     assert agent.api_key == "synthetic-service-2"
     agent._create_request_openai_client(reason="after-refresh").chat.completions.create(model="gpt-4o", messages=MESSAGES, max_tokens=1)
     # The old issued client may share an HTTP pool with the refreshed one.
     client.chat.completions.create(model="gpt-4o", messages=MESSAGES, max_tokens=1)
     native.evict_cached_exchanged_token(source)
-    assert agent._try_recover_stale_copilot_credential()
+    assert agent._try_refresh_provider_runtime_credentials(reason="stale")
     assert agent.api_key == "synthetic-service-3"
     github_helpers(authority, agent, auth, source, receipts)
     assert (home / ".copilot_jwt.json").read_text() == "{}"
@@ -147,14 +155,14 @@ def github(home):
 
 
 def github_helpers(authority, agent, auth, source, receipts):
-    from hermes_cli import copilot_auth as native
+    native = load("native_providers").copilot_credentials()
     from agent import auxiliary_client as auxiliary
-    from tools import delegate_tool
+    from agent.subagents import routes
     with authority.auxiliary_scope(agent):
         auxiliary_requests(auxiliary)
         native.evict_cached_exchanged_token(source)
-        assert auxiliary._refresh_copilot_credentials()
-        settings = delegate_tool._resolve_delegation_credentials({"provider": "copilot", "model": "gpt-4o"}, agent)
+        assert auxiliary._refresh_provider_credentials("copilot")
+        settings = routes._resolve_delegation_credentials({"provider": "copilot", "model": "gpt-4o"}, agent)
         assert settings["api_key"] in authority._provider_auth.issued
         child = delegated(authority, agent)
         assert child._credential_pool is None
@@ -173,7 +181,7 @@ def github_helpers(authority, agent, auth, source, receipts):
             sdk.with_options(api_key="foreign")
         assert len(receipts) == before
         with unittest.TestCase().assertRaises(auth.AuthError):
-            delegate_tool._resolve_delegation_credentials({"provider": "openrouter"}, agent)
+            routes._resolve_delegation_credentials({"provider": "openrouter"}, agent)
         clone.close()
     assert all(value["authorization"].startswith("Bearer synthetic-service-") for value in receipts)
 
@@ -440,8 +448,9 @@ def aws_nested_profile(home):
 
 
 def github_native_aliases(home):
+    install_copilot(home)
     setup(home, "copilot", "opaque-model")
-    from hermes_cli import copilot_auth as native
+    native = load("native_providers").copilot_credentials()
     from types import SimpleNamespace
     environment = load("native_environment")
     environment.install({}, {}, {"COPILOT_GITHUB_TOKEN": "invalid", "GH_TOKEN": "gho_synthetic_valid"})
@@ -457,8 +466,15 @@ def github_native_aliases(home):
 
 @unittest.skipUnless(os.environ.get("HERMES_SOURCE") or importlib.util.find_spec("run_agent"), "requires a native Hermes installation")
 class NativeProviderTest(unittest.TestCase):
+    @unittest.skipUnless(os.environ.get("HERMES_COPILOT_PLUGIN"), "Set HERMES_COPILOT_PLUGIN to the github-copilot plugin directory.")
+    def test_github_plugin_authentication_and_refresh(self):
+        self.run_scenarios(("github", "github_native_aliases"))
+
     def test_native_authentication_and_refresh(self):
-        for scenario in ("github", "github_native_aliases", "bedrock_bearer", "bedrock_mantle", "bedrock_iam", "bedrock_mantle_iam", "aws_sources", "aws_nested_profile", "aws_settings"):
+        self.run_scenarios(("bedrock_bearer", "bedrock_mantle", "bedrock_iam", "bedrock_mantle_iam", "aws_sources", "aws_nested_profile", "aws_settings"))
+
+    def run_scenarios(self, scenarios):
+        for scenario in scenarios:
             with self.subTest(scenario=scenario):
                 result = subprocess.run([sys.executable, __file__, "--worker", scenario], capture_output=True, text=True, timeout=90)
                 self.assertEqual(result.returncode, 0, result.stdout[-2000:] + result.stderr[-6000:])

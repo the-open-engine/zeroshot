@@ -118,9 +118,11 @@ fn coverage_contract_rpc_stderr_diagnostics_mark_truncated_and_complete_tails() 
 #[test]
 fn protocol_negotiation_diagnostics_distinguish_unsupported_missing_and_malformed_results() {
     validate_protocol_version(&json!({"protocolVersion": 3, "future": true})).assert_value();
+    validate_protocol_version(&json!({"protocolVersion": 4, "sessionModelSelectionCatalog": true}))
+        .assert_value();
     for (value, reason) in [
         (json!({"protocolVersion": 2}), "received protocol 2"),
-        (json!({"protocolVersion": 4}), "received protocol 4"),
+        (json!({"protocolVersion": 5}), "received protocol 5"),
         (json!({"protocolVersion": 0}), "received protocol 0"),
         (
             json!({"protocolVersion": u64::MAX}),
@@ -179,9 +181,9 @@ fn protocol_negotiation_diagnostics_distinguish_unsupported_missing_and_malforme
         ),
     ] {
         let detail = validate_protocol_version(&value).assert_error().to_string();
-        assert!(detail.contains("requires RPC protocol 3"), "{detail}");
+        assert!(detail.contains("requires RPC protocol 3 or 4"), "{detail}");
         assert!(detail.contains(reason), "{detail}");
-        assert!(detail.contains("@github/copilot@1.0.103"), "{detail}");
+        assert!(detail.contains("@github/copilot@1.0.129"), "{detail}");
         assert!(
             detail.contains("copilot --no-auto-update --version"),
             "{detail}"

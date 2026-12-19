@@ -87,6 +87,8 @@ while (message := read()) is not None:
                 flush=True,
             )
         result = {"protocolVersion": 99 if mode == "version" else 3}
+        if mode == "inference":
+            result = {"protocolVersion": 4}
         if mode == "connect_reply_fixture":
             result = json.loads(os.environ["PROTOCOL_RESULT"])
     elif method in ("session.create", "session.resume"):
@@ -95,7 +97,10 @@ while (message := read()) is not None:
         assert "GH_TOKEN" not in os.environ
         resumed = method == "session.resume"
         session = params["sessionId"]
-        assert params["model"] == expected_session_model
+        if mode == "inference":
+            assert params["model"] == "zeroshot/" + expected_session_model
+        else:
+            assert params["model"] == expected_session_model
         assert params["requestPermission"] is True
         assert params["streaming"] is True
         registration = params.get("gitHubTokenProviderRegistrationId")
@@ -106,6 +111,14 @@ while (message := read()) is not None:
             auth = read()
             assert auth["result"]["kind"] == "token"
             assert auth["result"]["expiresIn"] > 3600
+        elif mode == "inference":
+            assert not {"provider", "providers", "models", "gitHubToken"}.intersection(params)
+            assert "OPENROUTER_API_KEY" not in os.environ
+            assert params["inference"]["models"] == [{"provider": "zeroshot", "id": expected_session_model}]
+            assert params["inference"]["providers"] == [{
+                "name": "zeroshot", "baseUrl": "https://openrouter.ai/api/v1", "type": "openai",
+                "wireApi": "completions", "apiKey": "declared-provider-secret",
+            }]
         elif mode in ("explicit_provider", "explicit_provider_grammar_once", "external_quota"):
             assert "gitHubToken" not in params
             assert "gitHubTokenProviderRegistrationId" not in params

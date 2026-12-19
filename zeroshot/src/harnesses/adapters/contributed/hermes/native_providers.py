@@ -19,10 +19,22 @@ def _without_pool(authority):
         if provider == authority.provider else load(provider))
 
 
+def copilot_credentials():
+    # Hermes discovers user plugins in a profile-specific module namespace.
+    # Use only the profile it actually loaded, respecting isolation and disablement.
+    import sys
+    from providers import get_provider_profile
+    profile = get_provider_profile("copilot")
+    native = sys.modules.get(type(profile).__module__ + ".credentials")
+    if native is None:
+        raise _error("requires the in-process github-copilot plugin. Install it with hermes plugins install github-copilot.")
+    return native
+
+
 class Copilot:
     def __init__(self, owner, source, directory):
         from agent.secret_scope import get_secret
-        from hermes_cli import copilot_auth as native
+        native = copilot_credentials()
         self.owner, self.source, self.issued = owner, source, set()
         resolve, exchange, get_token = native.resolve_copilot_token, native.exchange_copilot_token, native.get_copilot_api_token
         if source:

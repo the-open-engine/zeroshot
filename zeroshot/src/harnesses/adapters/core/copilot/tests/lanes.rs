@@ -50,6 +50,25 @@ async fn selected(
 }
 
 #[tokio::test]
+async fn protocol_four_applies_inference_settings_on_create_and_resume() {
+    let mut fixture = selected(
+        CopilotProvider::OpenRouter,
+        &[("OPENROUTER_API_KEY", "declared-provider-secret")],
+        BTreeMap::new(),
+    )
+    .await;
+    fixture
+        .values
+        .insert("TEST_MODE".into(), "inference".into());
+    for turn in 1..=2 {
+        verified(complete(fixture.start(turn).await).await.1);
+    }
+    let capture = fixture.capture();
+    assert_eq!(method_count(&capture, "session.create"), 1);
+    assert_eq!(method_count(&capture, "session.resume"), 1);
+}
+
+#[tokio::test]
 async fn explicit_provider_lanes_use_native_rpc_and_keep_sessions() {
     for (provider, key, kind, url, wire) in [
         (
