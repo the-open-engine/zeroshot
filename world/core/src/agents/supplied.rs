@@ -243,7 +243,8 @@ fn replay_observations(
                 .iter()
                 .any(|&(start, end)| start <= at && at < end)
     });
-    // A live start can resume a session even when that record supplies no spans.
+    // Live starts record their state, including when they replace an equal-time stop.
+    // Keep an explicit non-stopped observation at the same time and all later changes.
     let mut resumptions: BTreeMap<_, _> = intervals
         .iter()
         .map(|&(start, _)| (start, "working"))
@@ -255,10 +256,14 @@ fn replay_observations(
             .map(|(&start, state)| (start, state.as_str())),
     );
     for (start, state) in resumptions {
+        let live_start = live_starts.is_some_and(|starts| starts.contains_key(&start));
         if observations
             .range(..=start)
             .next_back()
-            .is_some_and(|(&at, o)| at < start && o["state"] == "stopped")
+            .map_or(live_start, |(&at, o)| {
+                (at < start && (live_start || o["state"] == "stopped"))
+                    || (at == start && live_start && o["state"] == "stopped")
+            })
         {
             observations.insert(start, json!({"atMs":start,"state":state}));
         }

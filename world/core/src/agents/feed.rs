@@ -18,6 +18,13 @@ fn version_one(schema: &mut schemars::Schema) {
 }
 
 fn required_session(schema: &mut schemars::Schema) {
+    if let Some(span) = schema
+        .pointer_mut("/properties/spans/items")
+        .and_then(Value::as_object_mut)
+    {
+        span.insert("minItems".into(), Value::from(2));
+        span.insert("maxItems".into(), Value::from(2));
+    }
     if let Some(object) = schema.as_object_mut() {
         object.insert("required".into(), serde_json::json!(["id", "title"]));
         if let Some(properties) = object.get_mut("properties").and_then(Value::as_object_mut) {

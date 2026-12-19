@@ -587,3 +587,54 @@ fn agent_live_starts_reopen_history_without_spans_or_observations() {
         }
     }
 }
+
+#[test]
+fn agent_live_starts_record_state_and_preserve_same_time_and_later_observations() {
+    for state in ["working", "idle", "awaiting_input"] {
+        for observations in [
+            json!([]),
+            json!([{"atMs":10,"state":"idle"}]),
+            json!([{"atMs":40,"state":"idle"}]),
+            json!([{"atMs":30,"state":"needs_input"}]),
+        ] {
+            let feed = provider(
+                "one",
+                json!({"version":1,"agents":[{"id":"same","title":"Live",
+                    "startedMs":30,"state":state,"observations":observations}]}),
+            );
+            let mut data = data();
+            AgentContributions::load(&AgentFeedSet::none().with_feed(feed)).append(&mut data, &[]);
+            let actual = items(&data["externalAgentTimeline"][0]["observations"]);
+            let mut expected = observations.as_array().unwrap().clone();
+            if !expected.iter().any(|o| o["atMs"] == 30) {
+                expected.push(json!({"atMs":30,"state":state}));
+                expected.sort_by_key(|o| o["atMs"].as_i64());
+            }
+            assert_eq!(actual, expected, "{state}, {observations}");
+        }
+    }
+}
+
+#[test]
+fn agent_live_starts_replace_equal_time_stops() {
+    for state in ["working", "idle", "awaiting_input"] {
+        let feed = provider(
+            "one",
+            json!({"version":1,
+                "timeline":[{"id":"same","title":"Historical","startedMs":10,
+                    "endedMs":20,"observations":[{"atMs":10,"state":"working"}]}],
+                "agents":[{"id":"same","title":"Resumed","startedMs":20,"state":state}]
+            }),
+        );
+        let mut data = data();
+        AgentContributions::load(&AgentFeedSet::none().with_feed(feed)).append(&mut data, &[]);
+        let session = &data["externalAgentTimeline"][0];
+        assert_eq!(session["startedMs"], 10);
+        assert!(session.get("endedMs").is_none());
+        assert_eq!(
+            session["observations"],
+            json!([{"atMs":10,"state":"working"},{"atMs":20,"state":state}]),
+            "{state}"
+        );
+    }
+}

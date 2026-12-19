@@ -308,7 +308,9 @@
             "items": {
               "type": "integer",
               "format": "int64"
-            }
+            },
+            "maxItems": 2,
+            "minItems": 2
           }
         },
         "started": {

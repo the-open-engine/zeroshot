@@ -40,3 +40,16 @@ fn agent_adapter_is_one_explicit_local_executable_and_payload_cannot_execute_or_
             .starts_with("file:")
     );
 }
+
+#[test]
+fn agent_feed_schema_requires_two_endpoints_per_span() {
+    let schema = schemars::generate::SchemaSettings::draft07()
+        .for_serialize()
+        .into_generator()
+        .into_root_schema_for::<AgentFeedPayload>();
+    let span = schema
+        .pointer("/definitions/AgentFeedSession/properties/spans/items")
+        .unwrap();
+    assert_eq!(span["minItems"], 2);
+    assert_eq!(span["maxItems"], 2);
+}

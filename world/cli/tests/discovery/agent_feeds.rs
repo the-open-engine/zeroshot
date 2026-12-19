@@ -170,6 +170,21 @@ fn generated_agent_schema_accepts_v1_and_rejects_invalid_versions_and_records() 
     .unwrap();
     assert!(!validator.is_valid(&invalid));
     assert!(!validator.is_valid(&json!({"version":1,"agents":[{"id":42,"title":"wrong"}]})));
+    for collection in ["agents", "timeline"] {
+        for spans in [json!([]), json!([[10, 20]]), json!([[10, 20], [30, 40]])] {
+            assert!(validator.is_valid(&json!({"version":1,
+                collection:[{"id":"valid","title":"Valid spans","spans":spans}]
+            })));
+        }
+        for spans in [json!([[]]), json!([[10]]), json!([[10, 20, 30]])] {
+            assert!(
+                !validator.is_valid(&json!({"version":1,
+                    collection:[{"id":"invalid","title":"Invalid spans","spans":spans}]
+                })),
+                "{collection}, {spans}"
+            );
+        }
+    }
 }
 
 #[test]
