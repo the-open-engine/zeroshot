@@ -202,11 +202,15 @@
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/world/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-19</lastmod>
+    </url>
+    <url>
+         <loc>https://zeroshot.sh/docs/current/world/agent-feeds/</loc>
+         <lastmod>2026-12-19</lastmod>
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/world/embedding/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-19</lastmod>
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/world/factory-feeds/</loc>
