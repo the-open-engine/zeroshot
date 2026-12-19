@@ -356,7 +356,7 @@ fn versioned_reads_project_through_fresh_factory_feed_and_snapshot_readers() {
     // Each snapshot() constructs a fresh config and calls snapshot_once. This verifies the
     // one-shot compatibility projection, not live WorldStore refresh/history retention.
     let from_changes = snapshot(&[cache.get().unwrap().state.clone()]);
-    let from_full = snapshot(&[fresh.state.clone()]);
+    let from_full = snapshot(std::slice::from_ref(&fresh.state));
     // Sampling time is transport metadata, not state. Native records and their compatibility
     // projection must both agree through the existing real feed reader.
     for field in [
