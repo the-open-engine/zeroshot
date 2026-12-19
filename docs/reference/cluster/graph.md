@@ -147,15 +147,15 @@ completed tools, such as OpenCode, cannot distinguish a long silent tool from a 
 Use a longer [controller timeout](../../guides/runtime-environments.md#provider-timeouts)
 for those jobs.
 
-| Harness     | Recovery evidence                                                                                                                                                                                                               |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Codex       | Terminal app-server errors identify throttling and temporary transport failures. A local ChatGPT login can wait on a confirmed blocked Codex window and recheck the same account before continuing. Hosted Codex uses API keys. |
-| Claude      | A failed result can confirm an API throttle, overload or a rejected subscription window. Only supported first-party windows with explicit reset seconds qualify. Spend controls and overage do not qualify.                     |
-| Copilot     | Session and correlated RPC errors identify throttles. A subscription wait requires one exhausted, non-overage chat or premium bucket with an exact reset from the same session.                                                 |
-| Pi          | Native retry evidence can permit a single continuation. Its error text alone cannot establish a reset.                                                                                                                          |
-| Antigravity | A retryable native error can identify resource exhaustion or temporary unavailability. An unqualified exhausted quota has no safe reset.                                                                                        |
-| OpenCode    | Structured provider errors can supply a status, a normalized retry delay or a hard account limit.                                                                                                                               |
-| Hermes      | Native failure reasons separate retryable throttles, overload and timeouts from billing, policy and configuration errors.                                                                                                       |
+| Harness     | Recovery evidence                                                                                                                                                                                                    |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Codex       | Terminal app-server errors identify throttling and temporary transport failures. A local or direct-target ChatGPT login can wait on a confirmed blocked Codex window and recheck the same account before continuing. |
+| Claude      | A failed result can confirm an API throttle, overload or a rejected subscription window. Only supported first-party windows with explicit reset seconds qualify. Spend controls and overage do not qualify.          |
+| Copilot     | Session and correlated RPC errors identify throttles. A subscription wait requires one exhausted, non-overage chat or premium bucket with an exact reset from the same session.                                      |
+| Pi          | Native retry evidence can permit a single continuation. Its error text alone cannot establish a reset.                                                                                                               |
+| Antigravity | A retryable native error can identify resource exhaustion or temporary unavailability. An unqualified exhausted quota has no safe reset.                                                                             |
+| OpenCode    | Structured provider errors can supply a status, a normalized retry delay or a hard account limit.                                                                                                                    |
+| Hermes      | Native failure reasons separate retryable throttles, overload and timeouts from billing, policy and configuration errors.                                                                                            |
 
 A confirmed subscription reset can extend the wait beyond the ordinary retry budget on local
 and direct Docker or Helm targets with supported credentials. The default maximum is 24 hours.

@@ -744,6 +744,11 @@ impl ProviderFailureRetry {
         }
     }
 
+    /// Include all credentials seen by earlier attempts in this session's live output filter.
+    pub(crate) fn redactions(&self) -> &[String] {
+        &self.redactions
+    }
+
     pub(crate) fn extend_redactions(&mut self, values: &[String]) {
         self.redactions.extend(values.iter().cloned());
         normalize_redactions(&mut self.redactions);
@@ -782,11 +787,13 @@ impl ProviderFailureRetry {
         control
             .retry_provider(self.provider, hint)
             .await
-            .map_err(|error| match error {
-                NodeRunnerError::ProviderFailure(_, reason) => {
-                    NodeRunnerError::provider_stopped(format!("{diagnostic}. {reason}"))
+            .map_err(|mut error| {
+                if let NodeRunnerError::ProviderFailure(_, reason)
+                | NodeRunnerError::QuotaExhausted(reason) = &mut error
+                {
+                    *reason = format!("{diagnostic}. {reason}");
                 }
-                other => other,
+                error
             })?;
         Ok(if failure.session_id.is_some() {
             CONTINUE_PROMPT.to_owned()

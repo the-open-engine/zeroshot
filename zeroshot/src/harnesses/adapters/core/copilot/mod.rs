@@ -25,7 +25,7 @@ use crate::execution::process::HostedProcessPool;
 use crate::native_v2_capsule::provider_process::{
     ClosedSessionFailure, ProviderExecution, ProviderFilesystemConfig, ProviderProcessRunners,
     ProviderProcess, open_provider_process, require_process_cleanup, provider_failure_diagnostic,
-    redact_provider_error, report_cleanup_failure, report_provider_error, CONTINUE_PROMPT,
+    redact_provider_error, report_cleanup_failure, ProviderFailureRetry, ProviderTurnFailure,
 };
 use crate::native_v2_runner::{
     AgentResponseState, DriverControl, DriverInvocation, NodeRunnerError, ResolvedEnvironment,
@@ -155,6 +155,8 @@ impl CopilotAdapter {
     ) -> Result<WorkerOutcome, NodeRunnerError> {
         let _turn = session.core.turn.lock().await;
         let prompt = invocation.agent_prompt()?;
+        // Each RPC attempt redacts its diagnostics with its own credentials.
+        let feedback = ProviderFailureRetry::new("Copilot", prompt.clone(), Vec::new());
         let mut response = AgentResponseState::new(prompt);
         loop {
             let result = self
@@ -175,15 +177,23 @@ impl CopilotAdapter {
                     .await;
             }
 
-            if let Err(error @ NodeRunnerError::ProviderFailure(hint, _)) = &result.outcome
+            if let Err(NodeRunnerError::ProviderFailure(hint, diagnostic)) = &result.outcome
                 && *hint != RetryHint::Permanent
                 && result.retryable_turn
             {
-                // run_attempt has already redacted the detail with the attempt's credentials.
-                report_provider_error("Copilot", error, &[], control).await?;
-                control.retry_provider("Copilot", *hint).await?;
+                let session_id = session.id.lock().await.clone();
+                let prompt = feedback
+                    .after_turn_failure(
+                        control,
+                        ProviderTurnFailure {
+                            hint: Some(*hint),
+                            session_id,
+                            diagnostic: diagnostic.clone(),
+                        },
+                    )
+                    .await?;
                 if result.prompt_accepted || control.provider_tool_seen() {
-                    response.replace_prompt(CONTINUE_PROMPT.to_owned());
+                    response.replace_prompt(prompt);
                 }
                 continue;
             }

@@ -143,6 +143,8 @@ pub struct ProductionHostingConfig {
     pub storage_root: PathBuf,
     pub copilot_executable: PathBuf,
     pub codex_executable: PathBuf,
+    /// The standalone target image provides one shared Codex login for direct runs.
+    pub direct_chatgpt: Option<Arc<crate::native_v2_codex::DirectChatGpt>>,
     pub claude_executable: String,
     pub claude_prefix_arguments: Vec<String>,
     pub claude_process_environment: ClaudeProcessEnvironment,
@@ -157,6 +159,10 @@ pub struct ProductionHostingConfig {
 }
 
 impl ProductionHostingConfig {
+    pub(crate) fn harnesses(&self) -> crate::harnesses::HarnessRegistry {
+        crate::harnesses::HarnessRegistry::direct(self.direct_chatgpt.is_some())
+    }
+
     fn supports_request_ask(&self) -> bool {
         self.workspace_storage.is_none() || (self.suspension.is_some() && self.request_ask)
     }
@@ -274,6 +280,7 @@ impl ProductionTargetControllerFactory {
         )
         .await
         .map_err(|_| ProductionHostingError::Controller)?
+        .with_harness_registry(self.config.harnesses())
         .with_operator_diagnostics(self.operator_diagnostics.clone())
         .with_hosted_workspace_checkpoint_opt_out(self.supports_workspace_checkpoint_opt_out());
         if let Some(catalog) = &self.config.run_sizes {
@@ -513,6 +520,7 @@ impl ProductionTargetControllerFactory {
         prepare_contained_submission(
             &mut request.submission,
             self.supports_workspace_checkpoint_opt_out(),
+            &self.config.harnesses(),
         )?;
         Ok(())
     }
@@ -746,8 +754,9 @@ impl ProductionTargetControllerFactory {
 fn prepare_contained_submission(
     submission: &mut openengine_cluster_protocol::RunSubmission,
     workspace_checkpoint_opt_out: bool,
+    registry: &crate::harnesses::HarnessRegistry,
 ) -> Result<(), TargetAuthorityError> {
-    validate_contained_runtime(&submission.runtime, workspace_checkpoint_opt_out)?;
+    validate_contained_runtime(&submission.runtime, workspace_checkpoint_opt_out, registry)?;
     crate::native_v2_admission::validate_workspace_mode(
         submission.workspace.as_ref(),
         &submission.graph,
@@ -773,13 +782,18 @@ fn prepare_contained_submission(
     }
     crate::native_v2_admission::materialize_delivery_access(submission)
         .map_err(|error| TargetAuthorityError::invalid(error.to_string()))?;
-    materialize_contained_provider_access(&mut submission.runtime)
-        .map_err(|error| TargetAuthorityError::invalid(error.to_string()))
+    materialize_provider_access_with_registry(
+        &mut submission.runtime,
+        ProviderAccessPlacement::Contained,
+        registry,
+    )
+    .map_err(|error| TargetAuthorityError::invalid(error.to_string()))
 }
 
 fn validate_contained_runtime(
     runtime: &RuntimePlan,
     workspace_checkpoint_opt_out: bool,
+    registry: &crate::harnesses::HarnessRegistry,
 ) -> Result<(), TargetAuthorityError> {
     if !runtime.workspace_checkpoints && !workspace_checkpoint_opt_out {
         return Err(TargetAuthorityError::invalid(
@@ -796,7 +810,7 @@ fn validate_contained_runtime(
             "script bindings currently require local execution",
         ));
     }
-    crate::harnesses::HarnessRegistry::core()
+    registry
         .validate_runtime(runtime)
         .map_err(|error| TargetAuthorityError::invalid(error.to_string()))
 }
@@ -804,14 +818,18 @@ fn validate_contained_runtime(
 pub(crate) fn prepare_contained_resume_runtime(
     runtime: &mut openengine_cluster_protocol::RunResumeRuntime,
     workspace_checkpoint_opt_out: bool,
+    registry: &crate::harnesses::HarnessRegistry,
 ) -> Result<(), TargetAuthorityError> {
     let plan = match runtime {
         openengine_cluster_protocol::RunResumeRuntime::Exact { runtime } => runtime.clone(),
         openengine_cluster_protocol::RunResumeRuntime::Uniform { runtime } => {
-            runtime.clone().into_runtime_plan(Default::default())
+            let binding = crate::native_v2_runtime_config::agent(runtime);
+            let name =
+                openengine_cluster_protocol::NodeName::new("agent").expect("fixed node name");
+            runtime.clone().into_runtime_plan([(name, binding)].into())
         }
     };
-    validate_contained_runtime(&plan, workspace_checkpoint_opt_out)?;
+    validate_contained_runtime(&plan, workspace_checkpoint_opt_out, registry)?;
     crate::native_v2_runtime_config::materialize_access(runtime, ProviderAccessPlacement::Contained)
         .map_err(|error| TargetAuthorityError::invalid(error.to_string()))
 }
@@ -955,6 +973,7 @@ impl Default for ProductionHostingConfig {
             forge_network: std::collections::BTreeMap::new(),
             storage_root: PathBuf::from("/var/lib/zeroshot/native-v2"),
             copilot_executable: PathBuf::from("/usr/local/bin/copilot"),
+            direct_chatgpt: None,
             codex_executable: PathBuf::from("/usr/local/bin/codex"),
             claude_executable: "/usr/local/bin/claude".to_owned(),
             claude_prefix_arguments: Vec::new(),

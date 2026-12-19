@@ -107,6 +107,9 @@ impl CodexOutputDecoder {
             "Codex could not confirm restored included usage on the original account".to_owned(),
         );
     }
+    pub(super) fn authentication_failed(&mut self) {
+        self.output.failure_kind = Some(Failure::Auth);
+    }
     pub(super) fn protocol_failure(&mut self, detail: String) {
         self.output.merge_failure_detail(detail);
     }

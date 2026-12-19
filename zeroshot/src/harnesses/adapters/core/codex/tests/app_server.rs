@@ -88,8 +88,7 @@ async fn retrying_and_unknown_errors_keep_existing_recovery_semantics() {
     }
 }
 
-#[tokio::test]
-async fn native_subscription_wait_rechecks_usage_before_resuming_the_failed_turn() {
+async fn subscription_attempt(scenario: &str) -> (usize, Result<WorkerOutcome, NodeRunnerError>) {
     let directory = TestDirectory::new("codex-native-subscription-retry");
     let mut config = native_adapter(&directory).config.clone();
     let codex_home = directory.child("codex-home");
@@ -101,10 +100,16 @@ async fn native_subscription_wait_rechecks_usage_before_resuming_the_failed_turn
     let adapter = Arc::new(NativeV2CodexAdapter::new_for_test(config));
     let capture_path = directory.child("requests").display().to_string();
     let values = [
-        ("SCENARIO", "subscription".to_owned()),
+        ("SCENARIO", scenario.to_owned()),
         ("CAPTURE_PATH", capture_path),
     ];
-    let worker = binding(SessionScope::Execution, &["CAPTURE_PATH", "SCENARIO"]);
+    let mut worker = binding(SessionScope::Execution, &["CAPTURE_PATH", "SCENARIO"]);
+    if scenario == "lost-verification" {
+        crate::harnesses::native_config::tests::set(
+            &mut worker,
+            json!({"args":["--color","never"]}),
+        );
+    }
     let admitted = admitted(worker, CodexProvider::OpenAi).await;
     let runtime = runner(&admitted, adapter);
     let (logs, result) = tokio::time::timeout(
@@ -113,13 +118,32 @@ async fn native_subscription_wait_rechecks_usage_before_resuming_the_failed_turn
     )
     .await
     .assert_value();
-    assert!(matches!(
-        result.assert_value_with(&logs),
-        WorkerOutcome::Verified { .. }
-    ));
-    assert_eq!(directory.read("requests").lines().count(), 2);
     assert!(logs.contains("subscription exhausted"), "{logs}");
     assert!(!logs.contains("private-account"));
+    (directory.read("requests").lines().count(), result)
+}
+
+#[tokio::test]
+async fn native_subscription_wait_rechecks_usage_before_resuming_the_failed_turn() {
+    let (attempts, result) = subscription_attempt("subscription").await;
+    assert!(matches!(
+        result.assert_value(),
+        WorkerOutcome::Verified { .. }
+    ));
+    assert_eq!(attempts, 2);
+}
+
+#[tokio::test]
+async fn interrupted_account_check_cannot_restart_a_configured_agent() {
+    let (attempts, result) = subscription_attempt("lost-verification").await;
+    assert!(
+        matches!(
+            result,
+            Err(NodeRunnerError::ProviderFailure(RetryHint::Permanent, _))
+        ),
+        "{result:?}"
+    );
+    assert_eq!(attempts, 1);
 }
 
 #[tokio::test]

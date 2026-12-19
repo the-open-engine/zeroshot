@@ -45,6 +45,7 @@ fn factory(root: &Path) -> (ProductionTargetControllerFactory, WorkspaceFiles) {
     let unavailable = root.join("unavailable-executable");
     let factory = ProductionTargetControllerFactory::new(ProductionHostingConfig {
         subscription_wait: false,
+        direct_chatgpt: None,
         file_store: None,
         run_sizes: Some(zeroshot_engine::native_v2_hosting::host_run_sizes()),
         agent_context: None,

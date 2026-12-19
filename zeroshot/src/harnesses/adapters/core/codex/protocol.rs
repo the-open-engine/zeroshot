@@ -17,7 +17,8 @@ pub(super) struct CodexProtocol {
     pending: Option<u8>,
     interrupt_pending: bool,
     resume: Option<String>,
-    api_key: Option<String>,
+    login: Option<Value>,
+    chatgpt: bool,
     thread: Value,
     turn: Value,
 }
@@ -35,10 +36,24 @@ impl CodexProtocol {
             pending: Some(0),
             interrupt_pending: false,
             resume: resume.map(str::to_owned),
-            api_key: api_key.map(str::to_owned),
+            login: api_key.map(|key| json!({"type":"apiKey","apiKey":key})),
+            chatgpt: false,
             thread,
             turn,
         }
+    }
+
+    pub(super) fn use_chatgpt(&mut self, mut params: Value) {
+        params["type"] = json!("chatgptAuthTokens");
+        self.login = Some(params);
+        self.chatgpt = true;
+    }
+
+    pub(super) fn can_refresh(&self) -> bool {
+        self.chatgpt
+            && !matches!(self.pending, Some(0 | 4))
+            && !self.interrupt_pending
+            && (!self.decoder.is_settled() || self.awaiting_limits())
     }
 
     pub(super) fn initialize() -> Value {
@@ -78,6 +93,13 @@ impl CodexProtocol {
             return Err("Codex response contains both result and error".to_owned());
         }
         if id == 5 {
+            if message["error"]["data"]["codexErrorInfo"] == "unauthorized" {
+                self.pending = None;
+                self.decoder.authentication_failed();
+                self.decoder
+                    .protocol_failure("Codex rejected the account limits lookup".into());
+                return Ok(Vec::new());
+            }
             return Ok(self.accept_limits(&message["result"]));
         }
         if let Some(error) = message.get("error") {
@@ -91,19 +113,24 @@ impl CodexProtocol {
             .ok_or("Codex response has no result")?;
         match id {
             0 => {
-                let next = if let Some(api_key) = self.api_key.take() {
-                    if matches!(self.limits, Limits::Verify(_)) {
-                        self.pending = None;
-                        self.decoder.deny_recovery();
-                        return Ok(Vec::new());
+                let next = if let Some(params) = self.login.take() {
+                    if !self.chatgpt {
+                        if matches!(self.limits, Limits::Verify(_)) {
+                            self.pending = None;
+                            self.decoder.deny_recovery();
+                            return Ok(Vec::new());
+                        }
+                        self.limits = Limits::Disabled;
                     }
-                    self.limits = Limits::Disabled;
                     self.pending = Some(4);
-                    json!({"id":4,"method":"account/login/start","params":{"type":"apiKey","apiKey":api_key}})
+                    json!({"id":4,"method":"account/login/start","params":params})
                 } else {
                     self.start_thread()
                 };
                 Ok(vec![json!({"method":"initialized","params":{}}), next])
+            }
+            4 if self.chatgpt && result["type"] != "chatgptAuthTokens" => {
+                Err("Codex did not acknowledge ChatGPT authentication".into())
             }
             4 => Ok(vec![self.start_thread()]),
             1 => self.accept_thread(result),

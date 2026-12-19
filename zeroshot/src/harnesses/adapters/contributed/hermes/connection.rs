@@ -12,7 +12,7 @@ use crate::native_v2_capsule::provider_json_lines::{
     ProviderJsonLine, ProviderJsonLines, parse_provider_json,
 };
 use crate::native_v2_capsule::provider_process::{
-    CONTINUE_PROMPT, ProviderEmission, ProviderFailureRetry, ProviderProcess,
+    ProviderEmission, ProviderFailureRetry, ProviderProcess, ProviderTurnFailure,
     require_process_cleanup, report_cleanup_failure,
 };
 use crate::native_v2_capsule::provider_process::text::ProviderText;
@@ -91,7 +91,7 @@ impl<'a> HermesConnection<'a> {
         invocation: &DriverInvocation,
         init: Value,
     ) -> Result<WorkerOutcome, NodeRunnerError> {
-        self.start(process, init).await.map_err(|error| {
+        let session_id = self.start(process, init).await.map_err(|error| {
             failure(&format!(
                 "Hermes bridge startup failed for node `{}`: {error}",
                 invocation.node.reference.node
@@ -117,7 +117,7 @@ impl<'a> HermesConnection<'a> {
             let message = match self.turn(invocation).await {
                 Err(NodeRunnerError::ProviderFailure(
                     hint @ (RetryHint::Throttled | RetryHint::Transient),
-                    _,
+                    diagnostic,
                 )) => {
                     // Only an explicit failed result can reach this point. Keep the initialized
                     // bridge and its database, just as for a structured-output correction.
@@ -126,8 +126,17 @@ impl<'a> HermesConnection<'a> {
                             .finish_steers(invocation.node.reference.execution.get(), false)
                             .await;
                     }
-                    self.control.retry_provider("Hermes", hint).await?;
-                    response.replace_prompt(CONTINUE_PROMPT.to_owned());
+                    let prompt = feedback
+                        .after_turn_failure(
+                            self.control,
+                            ProviderTurnFailure {
+                                hint: Some(hint),
+                                session_id: Some(session_id.clone()),
+                                diagnostic,
+                            },
+                        )
+                        .await?;
+                    response.replace_prompt(prompt);
                     continue;
                 }
                 result => result?,
@@ -152,7 +161,7 @@ impl<'a> HermesConnection<'a> {
         &mut self,
         process: &ProviderProcess,
         init: Value,
-    ) -> Result<(), NodeRunnerError> {
+    ) -> Result<String, NodeRunnerError> {
         tokio::time::timeout(STARTUP_BUDGET, self.initialize(process, init))
             .await
             .map_err(|_| failure("Hermes native runtime startup timed out"))?
@@ -162,7 +171,7 @@ impl<'a> HermesConnection<'a> {
         &mut self,
         process: &ProviderProcess,
         init: Value,
-    ) -> Result<(), NodeRunnerError> {
+    ) -> Result<String, NodeRunnerError> {
         let ready = self.required().await.map_err(|_| failure(
             "Hermes native embedding bootstrap is unavailable; install a compatible Hermes executable"))?;
         if ready["type"] != "ready" || ready["protocol"] != 1 {
@@ -178,7 +187,7 @@ impl<'a> HermesConnection<'a> {
         if initialized["type"] != "initialized" || initialized["sessionId"] != session_id {
             return Err(failure("Hermes native session initialization failed"));
         }
-        Ok(())
+        Ok(session_id)
     }
 
     async fn turn(&mut self, invocation: &DriverInvocation) -> Result<String, NodeRunnerError> {

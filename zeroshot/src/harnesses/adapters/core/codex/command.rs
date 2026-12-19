@@ -318,8 +318,7 @@ pub(super) fn rpc_options(
     else {
         return Ok(());
     };
-    let args =
-        crate::harnesses::native_config::args(config).map_err(|_| NodeRunnerError::Driver)?;
+    let args = super::native_config::args(config).map_err(|_| NodeRunnerError::Driver)?;
     let mut iter = args.iter();
     let mut directories = Vec::new();
     while let Some(arg) = iter.next() {

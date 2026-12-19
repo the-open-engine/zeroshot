@@ -26,6 +26,10 @@ zeroshot list --target kubernetes
 Use `--target kubernetes` for runs and observation. Open `http://127.0.0.1:8080/ui/` for profiles
 and run history. [Source and credentials](../../docs/concepts/targets.md#source-and-delivery-credentials)
 
+To use one shared ChatGPT account, follow the
+[direct target sign-in and runtime instructions](../../docs/concepts/targets.md#direct-chatgpt).
+Sign in only on a target with trusted users and workloads. Setup scripts run as root and can read the login.
+
 ## Access and storage
 
 Any workload that can reach the ClusterIP Service can submit runs. Restrict access with network

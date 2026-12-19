@@ -33,6 +33,7 @@ pub(super) struct CodexProcess {
     process: ProviderProcess,
     api_key: Option<String>,
     pub(super) limits: Limits,
+    pub(super) login: Option<super::chatgpt::WorkerLogin>,
     cancellation: tokio::task::JoinHandle<()>,
 }
 impl Deref for CodexProcess {
@@ -105,6 +106,7 @@ pub(super) async fn open_process(
         process,
         api_key,
         limits: Limits::Disabled,
+        login: None,
         cancellation,
     })
 }
@@ -134,7 +136,8 @@ struct ProtocolReader<'a> {
     stdout: ProcessStdout,
     sender: mpsc::Sender<Value>,
     context: &'a ProcessTurnContext<'a>,
-    redactions: &'a [String],
+    redactions: &'a mut Vec<String>,
+    login: Option<super::chatgpt::WorkerLogin>,
     input: tokio::sync::oneshot::Receiver<Option<String>>,
     delivery_error: Option<NodeRunnerError>,
 }
@@ -223,6 +226,23 @@ impl ProtocolReader<'_> {
     }
 
     async fn receive(&mut self, message: Value) -> Result<bool, String> {
+        if message["method"] == "account/chatgptAuthTokens/refresh"
+            && self.protocol.can_refresh()
+            && let Some(login) = &mut self.login
+        {
+            let reply = match login.refresh(&message, self.context.control).await {
+                Ok(reply) => reply,
+                Err(detail) => {
+                    self.protocol.decoder.authentication_failed();
+                    return Err(detail);
+                }
+            };
+            self.redactions.push(login.token().to_owned());
+            self.sender
+                .try_send(reply)
+                .map_err(|_| "Codex refresh response queue is full or closed".to_owned())?;
+            return Ok(false);
+        }
         let mut requests = self.protocol.accept(&message)?;
         let emissions = self.protocol.decoder.accept(&message)?;
         if let Some(read) = self.protocol.inspect_quota() {
@@ -273,7 +293,7 @@ pub(super) async fn exchange_turn(
     process: &mut CodexProcess,
     prompt: &str,
     context: &ProcessTurnContext<'_>,
-    redactions: &[String],
+    redactions: &mut Vec<String>,
 ) -> Result<CodexOutput, NodeRunnerError> {
     let (model, effort) = super::command::agent_selection(&context.invocation.node.binding)?;
     let mut thread = json!({"model":model.as_str()});
@@ -285,6 +305,10 @@ pub(super) async fn exchange_turn(
     super::command::rpc_options(&context.invocation.node.binding, &mut thread, &mut turn)?;
     let mut protocol = CodexProtocol::new(context.resume, thread, turn, process.api_key.as_deref());
     protocol.limits = std::mem::take(&mut process.limits);
+    let login = process.login.take();
+    if let Some(login) = &login {
+        protocol.use_chatgpt(login.credentials());
+    }
     let stdout = process.detach_stdout();
     let (sender, messages) = mpsc::channel(8);
     sender
@@ -293,6 +317,7 @@ pub(super) async fn exchange_turn(
     let (input_done, input) = tokio::sync::oneshot::channel();
     let reader = ProtocolReader {
         protocol,
+        login,
         stdout,
         sender,
         context,
@@ -300,7 +325,7 @@ pub(super) async fn exchange_turn(
         input,
         delivery_error: None,
     };
-    let (mut collected, input_error) = {
+    let (collected, input_error) = {
         let writer = async {
             let result = write_protocol(process, messages).await;
             let _ = input_done.send(result.as_ref().err().map(ToString::to_string));
@@ -327,7 +352,6 @@ pub(super) async fn exchange_turn(
         Ok(result) => result,
         Err(_) => process.release().await,
     };
-    collected.output.redact_failure(redactions);
     let usage = collected.usage;
     let output = retain_delivery_evidence(collected.output, collected.delivery_error);
     if let Some(detail) =
@@ -335,12 +359,16 @@ pub(super) async fn exchange_turn(
     {
         report_cleanup_failure(context.control, detail).await;
     }
-    let resolved = match input_error {
+    let mut resolved = match input_error {
         Some(error) => {
             resolve_input_failure(output, error, completion, context.control.is_cancelled())
         }
         None => resolve_process_completion(output, completion, context.control.is_cancelled()),
     };
+    // Completion can append stderr to the protocol error, including credentials rotated mid-turn.
+    if let Ok(output) = &mut resolved {
+        output.redact_failure(redactions);
+    }
     let normalized = context.session.usage_delta(usage, context.resumed).await;
     let recorded = context.control.record_token_usage(normalized).await;
     if matches!(

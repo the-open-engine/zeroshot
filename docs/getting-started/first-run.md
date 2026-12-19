@@ -112,7 +112,8 @@ model ID for that harness; replace it with any model your installed CLI and prov
 
 The local configurations above reuse your agent CLI's native login. Docker, Kubernetes and
 Platform targets use provider credentials such as `OPENAI_API_KEY` from your environment or the
-target's connection store.
+target's connection store. On Docker or Kubernetes you can also
+[sign in with one ChatGPT account](../concepts/targets.md#direct-chatgpt) for Codex/OpenAI.
 [Runtimes and connections](../concepts/runtimes-and-connections.md) explains both.
 [Harness adapters](../project/harness-adapters.md) lists every agent and provider pair.
 

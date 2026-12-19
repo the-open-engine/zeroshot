@@ -335,3 +335,69 @@ fn authored_access_wins_only_when_it_fits_the_node_lane() {
         })
     );
 }
+
+fn with_chatgpt(runtime: RuntimePlan) -> RuntimePlan {
+    let mut plan = serde_json::to_value(runtime).assert_value();
+    plan["nodes"]["worker"]["harnessConfig"] = json!({"options":{"auth":"chatgpt"}});
+    serde_json::from_value(plan).assert_value()
+}
+
+#[test]
+fn chatgpt_skips_only_the_selected_direct_nodes_implicit_key() {
+    let mut plan = with_chatgpt(mixed_runtime(json!({}), json!({}), json!({})));
+    let direct = HarnessRegistry::direct(true);
+    direct.validate_runtime(&plan).assert_value();
+    materialize_provider_access_with_registry(
+        &mut plan,
+        ProviderAccessPlacement::Contained,
+        &direct,
+    )
+    .assert_value();
+    assert_eq!(
+        requirements(&plan),
+        json!({
+            "github":["GH_TOKEN"],"openrouter":["OPENROUTER_API_KEY"],"anthropic":["ANTHROPIC_API_KEY"]
+        })
+    );
+    for registry in [HarnessRegistry::core(), HarnessRegistry::direct(false)] {
+        assert!(registry.validate_runtime(&plan).is_err());
+        assert!(
+            materialize_provider_access_with_registry(
+                &mut plan,
+                ProviderAccessPlacement::Contained,
+                &registry
+            )
+            .is_err()
+        );
+    }
+    assert!(materialize_provider_access(&mut plan, ProviderAccessPlacement::Local).is_err());
+}
+
+#[test]
+fn chatgpt_rejects_other_lanes_credentials_endpoints_and_launcher_overrides() {
+    let registry = HarnessRegistry::direct(true);
+    for (harness, provider) in [("codex", "openrouter"), ("pi", "openai")] {
+        assert!(
+            registry
+                .validate_runtime(&with_chatgpt(runtime(harness, provider, json!({}))))
+                .is_err()
+        );
+    }
+    for field in [
+        "CODEX_API_KEY",
+        "OPENAI_API_KEY",
+        "OPENAI_BASE_URL",
+        "NODE_OPTIONS",
+        "LD_PRELOAD",
+    ] {
+        let plan = with_chatgpt(runtime("codex", "openai", json!({"custom":[field]})));
+        assert!(registry.validate_runtime(&plan).is_err(), "{field}");
+    }
+    let plan = with_chatgpt(runtime("codex", "openai", json!({})));
+    let environment =
+        serde_json::from_value(json!({"variables":{"OPENAI_BASE_URL":"https://example.invalid"}}))
+            .assert_value();
+    assert!(
+        crate::native_v2_admission::validate_run_environment(&plan, Some(&environment)).is_err()
+    );
+}

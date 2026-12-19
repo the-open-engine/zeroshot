@@ -133,9 +133,13 @@ impl NativeV2TargetServer {
             }
             "/set" => {
                 let input: RunProfileSetRequest = decode(&request.body)?;
-                crate::workspace::validate_profile(&input.graph, &input.runtime)
-                    .await
-                    .map_err(|error| TargetAuthorityError::invalid(error.message))?;
+                crate::workspace::validate_profile_with_harnesses(
+                    &input.graph,
+                    &input.runtime,
+                    &self.target.controller().await?.harnesses,
+                )
+                .await
+                .map_err(|error| TargetAuthorityError::invalid(error.message))?;
                 let mut result = blocking(move || store.set(input)).await?;
                 result.profile.scope = RunProfileScope::Org;
                 reply(&result, 4 * 1024 * 1024)

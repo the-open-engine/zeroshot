@@ -27,7 +27,12 @@ for line in sys.stdin:
         emit({'id': request['id'], 'result': {'requirements': None}})
     elif method == 'account/login/start':
         assert 'cli_auth_credentials_store="ephemeral"' in sys.argv
-        emit({'id':request['id'],'result':{'type':'apiKey'}})
+        if scenario == 'chatgpt-refresh':
+            assert request['params']['type'] == 'chatgptAuthTokens'
+            initial = request['params']['accessToken']
+            emit({'id': request['id'], 'result': {'type': 'chatgptAuthTokens'}})
+        else:
+            emit({'id':request['id'],'result':{'type':'apiKey'}})
     elif method in ('thread/start', 'thread/resume'):
         if scenario == 'rateLimitExceeded' and method == 'thread/resume':
             assert request['params']['threadId'] == 'native-thread'
@@ -50,7 +55,9 @@ for line in sys.stdin:
         if scenario == 'large-prompt':
             emit({'method':'diagnostic/burst','params':{'text':'x' * 5242880}})
     elif method == 'account/rateLimits/read':
-        assert scenario == 'subscription'
+        assert scenario in ('subscription', 'lost-verification')
+        if resumed and scenario == 'lost-verification':
+            sys.exit(23)
         assert request['params']['threadId'] == 'native-thread'
         confirmed = resumed
         emit({'id': request['id'], 'result': {
@@ -60,7 +67,7 @@ for line in sys.stdin:
             }},
         }})
     elif method == 'turn/start':
-        if scenario == 'subscription':
+        if scenario in ('subscription', 'lost-verification'):
             if resumed:
                 assert confirmed and request['params']['input'][0]['text'] == 'Continue'
                 scenario = 'success'
@@ -73,6 +80,17 @@ for line in sys.stdin:
             continue
         emit({'id': request['id'], 'result': {'turn': {'id': 'native-turn'}}})
         notice('turn/started', turn={'id': 'native-turn', 'status': 'inProgress'})
+        if scenario == 'chatgpt-refresh':
+            emit({'id': 'rotate', 'method': 'account/chatgptAuthTokens/refresh',
+                  'params': {'reason': 'unauthorized', 'previousAccountId': 'one'}})
+            reply = json.loads(sys.stdin.readline())
+            assert reply['id'] == 'rotate'
+            tokens = initial + ' ' + reply['result']['accessToken']
+            notice('item/completed', item={'type': 'agentMessage', 'id': 'echo', 'text': 'live ' + tokens})
+            print('diagnostic ' + tokens, file=sys.stderr, flush=True)
+            notice('turn/completed', turn={'id': 'native-turn', 'status': 'failed',
+                                          'error': {'message': 'failed ' + tokens, 'codexErrorInfo': 'unauthorized'}})
+            sys.exit(1)
         if scenario == 'malformed':
             print('not-json', flush=True)
             time.sleep(60)
@@ -93,7 +111,7 @@ for line in sys.stdin:
             else:
                 continue
         error = {'message': 'native reset at 3pm credential-value', 'additionalDetails': 'No date or timezone', 'codexErrorInfo': scenario}
-        if scenario == 'subscription':
+        if scenario in ('subscription', 'lost-verification'):
             error['codexErrorInfo'] = 'usageLimitExceeded'
             notice('turn/completed', turn={'id': 'native-turn', 'status': 'failed', 'error': error})
             usage(120)

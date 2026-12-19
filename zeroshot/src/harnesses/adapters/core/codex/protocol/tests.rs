@@ -270,3 +270,95 @@ fn resumption_requires_verified_ordinary_usage_on_same_account_before_sending_pr
     assert!(requests.is_empty());
     assert!(protocol.decoder.quota_exhausted());
 }
+
+#[test]
+fn chatgpt_requires_an_acknowledged_ephemeral_login_before_start_or_resume() {
+    for resume in [None, Some("thread")] {
+        for ack in ["apiKey", "chatgptAuthTokens"] {
+            let mut protocol = protocol(resume);
+            protocol.use_chatgpt(json!({"accessToken":"access","chatgptAccountId":"one"}));
+            let requests = protocol.accept(&json!({"id":0,"result":{}})).assert_value();
+            assert_eq!(
+                requests[1],
+                json!({"id":4,"method":"account/login/start","params":{
+                    "type":"chatgptAuthTokens","accessToken":"access","chatgptAccountId":"one"
+                }})
+            );
+            assert!(!protocol.can_refresh());
+            let next = protocol.accept(&json!({"id":4,"result":{"type":ack}}));
+            if ack == "apiKey" {
+                assert!(next.is_err());
+            } else {
+                assert_eq!(
+                    next.assert_value()[0]["method"],
+                    if resume.is_some() {
+                        "thread/resume"
+                    } else {
+                        "thread/start"
+                    }
+                );
+                assert!(protocol.can_refresh());
+            }
+        }
+    }
+}
+
+#[test]
+fn only_subscription_login_can_recheck_the_blocked_account_before_continuing() {
+    for chatgpt in [false, true] {
+        let mut protocol = CodexProtocol::new(
+            Some("thread"),
+            json!({}),
+            json!({}),
+            (!chatgpt).then_some("api-key"),
+        );
+        if chatgpt {
+            protocol.use_chatgpt(json!({"accessToken":"access","chatgptAccountId":"one"}));
+        }
+        protocol.limits = Limits::Verify("one".to_owned());
+        let init = protocol.accept(&json!({"id":0,"result":{}})).assert_value();
+        if !chatgpt {
+            assert!(init.is_empty());
+            assert!(protocol.decoder.quota_exhausted());
+            continue;
+        }
+        assert_eq!(init[1]["method"], "account/login/start");
+        let start = protocol
+            .accept(&json!({"id":4,"result":{"type":"chatgptAuthTokens"}}))
+            .assert_value();
+        assert_eq!(start[0]["method"], "thread/resume");
+        let inspect = protocol
+            .accept(&json!({"id":1,"result":{"thread":{"id":"thread"},"modelProvider":"openai"}}))
+            .assert_value();
+        assert_eq!(inspect[0]["method"], "account/rateLimits/read");
+        let requests = protocol
+            .accept(&json!({"id":5,"result":{"accountId":"one","ordinaryUsageAllowed":true}}))
+            .assert_value();
+        assert_eq!(requests[0]["method"], "turn/start");
+    }
+}
+
+#[test]
+fn a_settled_subscription_turn_can_refresh_only_while_the_limit_read_is_pending() {
+    let mut protocol = protocol(None);
+    protocol.use_chatgpt(json!({"accessToken":"access","chatgptAccountId":"one"}));
+    protocol.limits = Limits::Inspect;
+    for reply in [
+        json!({"id":0,"result":{}}),
+        json!({"id":4,"result":{"type":"chatgptAuthTokens"}}),
+        json!({"id":1,"result":{"modelProvider":"openai","thread":{"id":"thread"}}}),
+        json!({"id":2,"error":{"code":-1,"message":"limit","data":{"codexErrorInfo":"usageLimitExceeded"}}}),
+    ] {
+        protocol.accept(&reply).assert_value();
+    }
+    assert!(!protocol.can_refresh());
+    protocol.inspect_quota().assert_value();
+    assert!(protocol.can_refresh());
+    let denied = json!({"id":5,"error":{"code":-1,"message":"secret","data":{"codexErrorInfo":"unauthorized"}}});
+    assert!(protocol.accept(&denied).assert_value().is_empty());
+    assert!(!protocol.can_refresh());
+    assert!(matches!(
+        protocol.decoder.finish().rejection(),
+        Some(crate::native_v2_runner::NodeRunnerError::AuthenticationRequired(detail)) if !detail.contains("secret")
+    ));
+}

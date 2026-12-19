@@ -566,6 +566,19 @@ pub(crate) fn validate_run_environment(
         environment
             .validate()
             .map_err(|error| NativeV2AdmissionError::InvalidEnvironment(error.to_string()))?;
+        if environment
+            .variables
+            .keys()
+            .any(|key| crate::native_v2_codex::auth_conflict(key.as_str()))
+            && runtime.nodes().values().any(|node| {
+                node.harness_config()
+                    .is_some_and(crate::native_v2_codex::is_chatgpt)
+            })
+        {
+            return Err(NativeV2AdmissionError::InvalidEnvironment(
+                "ChatGPT authentication conflicts with a runtime credential or endpoint".into(),
+            ));
+        }
         environment
             .validate_context_git_environment(
                 runtime

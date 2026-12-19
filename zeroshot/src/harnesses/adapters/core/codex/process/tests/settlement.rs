@@ -220,7 +220,7 @@ fn start_delayed_turn(
                 resume,
                 invocation: &invocation,
             },
-            &[],
+            &mut Vec::new(),
         )
         .await;
         (output, process.wait().await.assert_value())
@@ -308,7 +308,7 @@ async fn completed_turn_settles_with_usage_and_one_redacted_teardown_log() {
                         Arc::new(CodexSession::new()),
                     ),
                 },
-                &[SECRET.to_owned()],
+                &mut vec![SECRET.to_owned()],
             ),
         )
         .await
@@ -363,6 +363,10 @@ async fn completed_turn_bounds_stalled_input_and_keeps_input_failure_fatal() {
     let mut process = open_fixture(&directory, &control, "blocked-input").await;
     let session = CodexSession::new();
     let prompt = "x".repeat(9 * 1024 * 1024);
+    let invocation = test_support::null_worker_invocation(
+        test_support::request("settlement", "worker", (1, 1)),
+        Arc::new(CodexSession::new()),
+    );
     let output = tokio::time::timeout(
         Duration::from_secs(15),
         exchange_turn(
@@ -373,12 +377,9 @@ async fn completed_turn_bounds_stalled_input_and_keeps_input_failure_fatal() {
                 session: &session,
                 resumed: false,
                 resume: None,
-                invocation: &test_support::null_worker_invocation(
-                    test_support::request("settlement", "worker", (1, 1)),
-                    Arc::new(CodexSession::new()),
-                ),
+                invocation: &invocation,
             },
-            &[],
+            &mut Vec::new(),
         ),
     )
     .await
@@ -417,8 +418,9 @@ async fn cancellation_after_completed_turn_still_confirms_cleanup() {
         ),
     };
     let (result, ()) = tokio::time::timeout(Duration::from_secs(15), async {
+        let mut redactions = Vec::new();
         tokio::join!(
-            exchange_turn(&mut process, "prompt", &context, &[]),
+            exchange_turn(&mut process, "prompt", &context, &mut redactions),
             async {
                 loop {
                     let output = durable.recv_output().await.assert_value();
