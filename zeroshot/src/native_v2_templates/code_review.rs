@@ -22,33 +22,104 @@ macro_rules! prompt {
     };
 }
 
-const UNIT_REVIEW_PROMPT: &str =
-    prompt!("intro", "standards", "unit_review", "reporting", "severity");
+type Reviewer = (&'static str, &'static str);
 
-/// Reviewers of every unit and their instructions. The two broad reviews run independently.
-const UNIT_REVIEWERS: [(&str, &str); 3] = [
-    ("unit_broad_a", UNIT_REVIEW_PROMPT),
-    ("unit_broad_b", UNIT_REVIEW_PROMPT),
-    (
-        "unit_design",
-        prompt!("intro", "unit_design", "reporting", "severity"),
-    ),
-];
-/// Reviewers of the whole change, each hunting one kind of failure.
-const HUNTERS: [(&str, &str); 2] = [
-    (
-        "hunt_contracts",
-        prompt!("intro", "hunt_contracts", "hunt", "reporting", "severity"),
-    ),
-    (
+/// Both templates use the same graph, runtime and delivery. Only the instructions and
+/// the allowed severity labels differ.
+pub(super) struct Review {
+    severities: [&'static str; 3],
+    broad: &'static str,
+    design: &'static str,
+    contracts: &'static str,
+    claims: &'static str,
+    finalize_unit: &'static str,
+    finalize_rest: &'static str,
+    report: &'static str,
+}
+
+impl Review {
+    fn units(&self) -> [Reviewer; 3] {
+        [
+            ("unit_broad_a", self.broad),
+            ("unit_broad_b", self.broad),
+            ("unit_design", self.design),
+        ]
+    }
+
+    fn hunters(&self) -> [Reviewer; 2] {
+        [
+            ("hunt_contracts", self.contracts),
+            ("hunt_claims", self.claims),
+        ]
+    }
+}
+
+pub(super) const STANDARD: Review = Review {
+    severities: ["high", "medium", "low"],
+    broad: prompt!("intro", "standards", "unit_review", "reporting", "severity"),
+    design: prompt!("intro", "unit_design", "reporting", "severity"),
+    contracts: prompt!("intro", "hunt_contracts", "hunt", "reporting", "severity"),
+    claims: prompt!(
+        "intro",
         "hunt_claims",
-        prompt!("intro", "hunt_claims", "hunt", "reporting", "severity"),
+        "claim_criteria",
+        "hunt",
+        "reporting",
+        "severity"
     ),
-];
+    finalize_unit: prompt!("intro", "finalize", "finalize_steps", "severity"),
+    finalize_rest: prompt!("intro", "finalize_rest", "finalize_steps", "severity"),
+    report: prompt!("report"),
+};
 
-fn findings_type() -> Result<PayloadType, BuiltinTemplateError> {
+pub(super) const FOCUSED: Review = Review {
+    severities: ["critical", "high", "medium"],
+    broad: prompt!(
+        "intro",
+        "focused/standards",
+        "focused/unit_review",
+        "reporting",
+        "focused/severity"
+    ),
+    design: prompt!(
+        "intro",
+        "focused/unit_design",
+        "reporting",
+        "focused/severity"
+    ),
+    contracts: prompt!(
+        "intro",
+        "hunt_contracts",
+        "focused/hunt",
+        "reporting",
+        "focused/severity"
+    ),
+    claims: prompt!(
+        "intro",
+        "hunt_claims",
+        "focused/claim_criteria",
+        "focused/hunt",
+        "reporting",
+        "focused/severity"
+    ),
+    finalize_unit: prompt!(
+        "intro",
+        "finalize",
+        "focused/finalize_steps",
+        "focused/severity"
+    ),
+    finalize_rest: prompt!(
+        "intro",
+        "finalize_rest",
+        "focused/finalize_steps",
+        "focused/severity"
+    ),
+    report: prompt!("focused/report"),
+};
+
+fn findings_type(review: &Review) -> Result<PayloadType, BuiltinTemplateError> {
     let severity = PayloadType::Enum {
-        values: enum_labels(&["high", "medium", "low"])?,
+        values: enum_labels(&review.severities)?,
     };
     Ok(array(record_type(vec![
         ("file", PayloadType::String, true),
@@ -82,24 +153,27 @@ fn findings_field(node: &str) -> String {
 }
 
 /// Every reviewer's findings, as the finalizers read them.
-fn reviewer_findings() -> Result<Vec<(String, PayloadType)>, BuiltinTemplateError> {
-    let findings = findings_type()?;
-    let units = UNIT_REVIEWERS
-        .iter()
+fn reviewer_findings(review: &Review) -> Result<Vec<(String, PayloadType)>, BuiltinTemplateError> {
+    let findings = findings_type(review)?;
+    let units = review
+        .units()
+        .into_iter()
         .map(|(node, _)| (findings_field(node), array(findings.clone())));
-    let hunters = HUNTERS
-        .iter()
+    let hunters = review
+        .hunters()
+        .into_iter()
         .map(|(node, _)| (findings_field(node), findings.clone()));
     Ok(units.chain(hunters).collect())
 }
 
 fn state_type(
+    review: &Review,
     input: &PayloadType,
     delivery: TemplateDelivery,
 ) -> Result<(PayloadType, PayloadType), BuiltinTemplateError> {
     let (state, result) = super::review::review_state(input, delivery)?;
     let mut fields = record_fields(state)?;
-    let findings = findings_type()?;
+    let findings = findings_type(review)?;
     let derived = [
         (SUMMARY.to_owned(), PayloadType::String),
         (UNITS.to_owned(), array(unit_type()?)),
@@ -107,7 +181,7 @@ fn state_type(
         (REST_FINAL.to_owned(), findings),
     ];
     // Every derived field is required and starts at its type's empty value.
-    for (name, value_type) in derived.into_iter().chain(reviewer_findings()?) {
+    for (name, value_type) in derived.into_iter().chain(reviewer_findings(review)?) {
         fields.insert(field_name(&name)?, required(value_type));
     }
     Ok((PayloadType::Record { fields }, result))
@@ -176,8 +250,8 @@ fn agent(
 }
 
 fn findings_agent(
-    name: &str,
-    instructions_text: &str,
+    review: &Review,
+    (name, instructions_text): Reviewer,
     extra: Vec<(String, PayloadType, DataSelector)>,
     target: &str,
 ) -> Result<GraphNode, BuiltinTemplateError> {
@@ -185,7 +259,7 @@ fn findings_agent(
         name,
         instructions_text,
         extra,
-        vec![(FINDINGS, findings_type()?, target)],
+        vec![(FINDINGS, findings_type(review)?, target)],
     )
 }
 
@@ -239,8 +313,10 @@ fn unit_inputs(
     Ok(inputs)
 }
 
-fn findings_inputs() -> Result<Vec<(String, PayloadType, DataSelector)>, BuiltinTemplateError> {
-    reviewer_findings()?
+fn findings_inputs(
+    review: &Review,
+) -> Result<Vec<(String, PayloadType, DataSelector)>, BuiltinTemplateError> {
+    reviewer_findings(review)?
         .into_iter()
         .map(|(name, value_type)| {
             let value = from_state(&name)?;
@@ -288,38 +364,48 @@ fn parallel(
     }))
 }
 
-fn discover(state: &PayloadType) -> Result<GraphNode, BuiltinTemplateError> {
+fn discover(review: &Review, state: &PayloadType) -> Result<GraphNode, BuiltinTemplateError> {
     let mut branches = Vec::new();
-    for (node, instructions_text) in UNIT_REVIEWERS {
+    for (node, instructions_text) in review.units() {
         let target = findings_field(node);
-        let reviewer = findings_agent(node, instructions_text, unit_inputs(true)?, &target)?;
+        let reviewer = findings_agent(
+            review,
+            (node, instructions_text),
+            unit_inputs(true)?,
+            &target,
+        )?;
         branches.push(unit_map(&map_name(node), state, reviewer, &target)?);
     }
-    for (node, text) in HUNTERS {
+    for (node, text) in review.hunters() {
         let inputs = vec![summary_input()?, units_input()?];
-        branches.push(findings_agent(node, text, inputs, &findings_field(node))?);
+        branches.push(findings_agent(
+            review,
+            (node, text),
+            inputs,
+            &findings_field(node),
+        )?);
     }
-    let promoted = reviewer_findings()?
+    let promoted = reviewer_findings(review)?
         .into_iter()
         .map(|(name, _)| name)
         .collect::<Vec<_>>();
     parallel("discover", state, branches, &promoted)
 }
 
-fn finalize(state: &PayloadType) -> Result<GraphNode, BuiltinTemplateError> {
+fn finalize(review: &Review, state: &PayloadType) -> Result<GraphNode, BuiltinTemplateError> {
     let mut unit_fields = unit_inputs(false)?;
-    unit_fields.extend(findings_inputs()?);
+    unit_fields.extend(findings_inputs(review)?);
     let finalize_unit = findings_agent(
-        FINALIZE_UNIT,
-        prompt!("intro", "finalize", "finalize_steps", "severity"),
+        review,
+        (FINALIZE_UNIT, review.finalize_unit),
         unit_fields,
         UNIT_FINAL,
     )?;
     let mut rest_inputs = vec![summary_input()?, units_input()?];
-    rest_inputs.extend(findings_inputs()?);
+    rest_inputs.extend(findings_inputs(review)?);
     let finalize_rest = findings_agent(
-        FINALIZE_REST,
-        prompt!("intro", "finalize_rest", "finalize_steps", "severity"),
+        review,
+        (FINALIZE_REST, review.finalize_rest),
         rest_inputs,
         REST_FINAL,
     )?;
@@ -334,11 +420,11 @@ fn finalize(state: &PayloadType) -> Result<GraphNode, BuiltinTemplateError> {
     )
 }
 
-fn report() -> Result<GraphNode, BuiltinTemplateError> {
-    let findings = findings_type()?;
+fn report(review: &Review) -> Result<GraphNode, BuiltinTemplateError> {
+    let findings = findings_type(review)?;
     agent(
         REPORT,
-        prompt!("report"),
+        review.report,
         vec![
             (
                 UNIT_FINAL.to_owned(),
@@ -400,10 +486,11 @@ fn unless_any_failed(
 }
 
 pub(super) fn code_review_graph(
+    review: &Review,
     delivery: TemplateDelivery,
 ) -> Result<GraphSpec, BuiltinTemplateError> {
     let input = super::pr_review::input_type()?;
-    let (state, result) = state_type(&input, delivery)?;
+    let (state, result) = state_type(review, &input, delivery)?;
     let completed = sequence(
         "review_completed",
         state.clone(),
@@ -414,7 +501,7 @@ pub(super) fn code_review_graph(
         "reported",
         state.clone(),
         vec![
-            report()?,
+            report(review)?,
             unless_any_failed(vec![agent_failed(REPORT)?], &state, completed)?,
         ],
         Vec::new(),
@@ -427,23 +514,23 @@ pub(super) fn code_review_graph(
         "finalized",
         state.clone(),
         vec![
-            finalize(&state)?,
+            finalize(review, &state)?,
             unless_any_failed(finalize_checks, &state, reported)?,
         ],
         Vec::new(),
     )?;
     let mut review_checks = Vec::new();
-    for (node, _) in UNIT_REVIEWERS {
+    for (node, _) in review.units() {
         review_checks.push(map_failed(&map_name(node), node)?);
     }
-    for (node, _) in HUNTERS {
+    for (node, _) in review.hunters() {
         review_checks.push(agent_failed(node)?);
     }
     let reviewed = sequence(
         "reviewed",
         state.clone(),
         vec![
-            discover(&state)?,
+            discover(review, &state)?,
             unless_any_failed(review_checks, &state, finalized)?,
         ],
         Vec::new(),

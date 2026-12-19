@@ -64,7 +64,7 @@ fn review_defaults_to_comment_for_run_profile_creation_and_template_export() {
     ] {
         assert_template_delivery("issue-review", &overrides, expected);
         if expected != TemplateDelivery::None {
-            for template in ["pr-review", "code-review"] {
+            for template in ["pr-review", "code-review", "code-review-focused"] {
                 assert_template_delivery(template, &overrides, expected);
             }
         }
@@ -372,7 +372,7 @@ async fn task_from_accepts_a_custom_profile_requiring_complete_pr_scope() {
 
 #[test]
 fn pr_templates_require_comment_delivery_for_exact_comparison_preparation() {
-    for template in ["pr-review", "code-review"] {
+    for template in ["pr-review", "code-review", "code-review-focused"] {
         assert!(
             parse_native_v2_args(args(&["template", "show", template, "--delivery", "none"]))
                 .is_err()

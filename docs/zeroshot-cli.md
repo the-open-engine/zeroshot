@@ -1198,12 +1198,13 @@ Options:
 
       --template <TEMPLATE>
           Possible values:
-          - single-worker:   A single general-purpose worker
-          - software-change: A review, validation, and optional delivery workflow for code changes
-          - auto-research:   Research with ten iterations by default and independent evidence gates
-          - issue-review:    Inspect an issue proposal and post a review report
-          - pr-review:       Review a PR diff, conditionally reproduce behavior, and post a concise report
-          - code-review:     Review a PR with parallel specialist reviewers, verify their findings, and post one report
+          - single-worker:       A single general-purpose worker
+          - software-change:     A review, validation, and optional delivery workflow for code changes
+          - auto-research:       Research with ten iterations by default and independent evidence gates
+          - issue-review:        Inspect an issue proposal and post a review report
+          - pr-review:           Review a PR diff, conditionally reproduce behavior, and post a concise report
+          - code-review:         Review a PR with parallel specialist reviewers, verify their findings, and post one report
+          - code-review-focused: Review a PR for concrete bugs, regressions and severe inefficiencies and post one report
 
       --runtime-config <FILE>
 
@@ -1215,7 +1216,7 @@ Options:
 
 
       --delivery <MODE>
-          Template delivery mode. Defaults to pull_request for software-change, comment for issue-review, pr-review and code-review, otherwise none
+          Template delivery mode. Defaults to pull_request for software-change, comment for review templates, otherwise none
 
       --push
           Commit and push the run's working branch without opening a pull request: the checked-out branch locally, or the managed run branch with --worktree or on a target
@@ -1370,19 +1371,20 @@ Arguments:
           Built-in graph template to render
 
           Possible values:
-          - single-worker:   A single general-purpose worker
-          - software-change: A review, validation, and optional delivery workflow for code changes
-          - auto-research:   Research with ten iterations by default and independent evidence gates
-          - issue-review:    Inspect an issue proposal and post a review report
-          - pr-review:       Review a PR diff, conditionally reproduce behavior, and post a concise report
-          - code-review:     Review a PR with parallel specialist reviewers, verify their findings, and post one report
+          - single-worker:       A single general-purpose worker
+          - software-change:     A review, validation, and optional delivery workflow for code changes
+          - auto-research:       Research with ten iterations by default and independent evidence gates
+          - issue-review:        Inspect an issue proposal and post a review report
+          - pr-review:           Review a PR diff, conditionally reproduce behavior, and post a concise report
+          - code-review:         Review a PR with parallel specialist reviewers, verify their findings, and post one report
+          - code-review-focused: Review a PR for concrete bugs, regressions and severe inefficiencies and post one report
 
 Options:
       --json
           Write the complete graph as JSON even when stdout is a terminal
 
       --delivery <MODE>
-          Template delivery mode. Defaults to pull_request for software-change, comment for issue-review, pr-review and code-review, otherwise none
+          Template delivery mode. Defaults to pull_request for software-change, comment for review templates, otherwise none
 
       --push
           Commit and push the run's working branch without opening a pull request: the checked-out branch locally, or the managed run branch with --worktree or on a target
@@ -1679,12 +1681,13 @@ Options:
           Materialize and run this built-in graph template
 
           Possible values:
-          - single-worker:   A single general-purpose worker
-          - software-change: A review, validation, and optional delivery workflow for code changes
-          - auto-research:   Research with ten iterations by default and independent evidence gates
-          - issue-review:    Inspect an issue proposal and post a review report
-          - pr-review:       Review a PR diff, conditionally reproduce behavior, and post a concise report
-          - code-review:     Review a PR with parallel specialist reviewers, verify their findings, and post one report
+          - single-worker:       A single general-purpose worker
+          - software-change:     A review, validation, and optional delivery workflow for code changes
+          - auto-research:       Research with ten iterations by default and independent evidence gates
+          - issue-review:        Inspect an issue proposal and post a review report
+          - pr-review:           Review a PR diff, conditionally reproduce behavior, and post a concise report
+          - code-review:         Review a PR with parallel specialist reviewers, verify their findings, and post one report
+          - code-review-focused: Review a PR for concrete bugs, regressions and severe inefficiencies and post one report
 
       --input <FILE>
           Load graph input from JSON. With --task-from, supply only additional graph fields
@@ -1779,7 +1782,7 @@ Options:
           Without this flag the target uses its own stored GitHub connection, and a GH_TOKEN in this shell is not sent. Fails when GH_TOKEN is unset.
 
       --delivery <MODE>
-          Template delivery mode. Defaults to pull_request for software-change, comment for issue-review, pr-review and code-review, otherwise none
+          Template delivery mode. Defaults to pull_request for software-change, comment for review templates, otherwise none
 
       --push
           Commit and push the run's working branch without opening a pull request: the checked-out branch locally, or the managed run branch with --worktree or on a target

@@ -565,15 +565,9 @@ fn stack_selector(args: StackSelectorArgs) -> Result<StackSelector, NativeV2CliE
 
 impl TemplateName {
     fn into_template(self) -> Result<BuiltinGraphTemplate, NativeV2CliError> {
-        let name = match self {
-            Self::SingleWorker => "single-worker",
-            Self::SoftwareChange => "software-change",
-            Self::AutoResearch => "auto-research",
-            Self::IssueReview => "issue-review",
-            Self::PrReview => "pr-review",
-            Self::CodeReview => "code-review",
-        };
-        BuiltinGraphTemplate::parse(name)
+        let name = clap::ValueEnum::to_possible_value(&self)
+            .ok_or_else(|| usage("Clap template value has no name"))?;
+        BuiltinGraphTemplate::parse(name.get_name())
             .ok_or_else(|| usage("Clap template value is outside the built-in catalog"))
     }
 }
@@ -1002,20 +996,7 @@ fn validate_template_delivery(
             "--no-pr-feedback requires pull-request or merge delivery",
         ));
     }
-    let supported = match template {
-        BuiltinGraphTemplate::SingleWorker => delivery == TemplateDelivery::None,
-        BuiltinGraphTemplate::SoftwareChange => delivery != TemplateDelivery::Comment,
-        BuiltinGraphTemplate::AutoResearch => {
-            matches!(delivery, TemplateDelivery::None | TemplateDelivery::Push)
-        }
-        BuiltinGraphTemplate::IssueReview => {
-            matches!(delivery, TemplateDelivery::None | TemplateDelivery::Comment)
-        }
-        BuiltinGraphTemplate::PrReview | BuiltinGraphTemplate::CodeReview => {
-            delivery == TemplateDelivery::Comment
-        }
-    };
-    if !supported {
+    if template.validate_delivery(delivery).is_err() {
         return Err(usage(format!(
             "delivery mode {} is not supported by --template {}",
             delivery,
