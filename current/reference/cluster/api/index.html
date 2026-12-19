@@ -2554,6 +2554,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#delivery-status" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Delivery status
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#methods" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4210,6 +4221,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#delivery-status" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Delivery status
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#methods" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5419,6 +5441,8 @@
 </tr>
 </tbody>
 </table>
+<h2 id="delivery-status">Delivery status<a class="headerlink" href="#delivery-status" title="Permanent link">&para;</a></h2>
+<p>Set <code>includeDeliveryStatus</code> to <code>true</code> on the JSON-RPC request envelope, alongside <code>params</code>, for <code>run/status</code>, <code>run/list</code>, <code>run/watch</code>, <code>run/force</code> or <code>run/suspend</code>. The flag applies to that request or watch subscription only. Each run projection can then include <code>deliveryStatus</code>, the last confirmed observation for its published head. Use <code>observedAt</code> to judge freshness. An absent field means no observation was provided. Only <code>mergeQueue: queued</code> confirms queue membership. Pending checks alone say nothing about admission.</p>
 <h2 id="methods">Methods<a class="headerlink" href="#methods" title="Permanent link">&para;</a></h2>
 <h3 id="initialize"><code>initialize</code><a class="headerlink" href="#initialize" title="Permanent link">&para;</a></h3>
 <table>
@@ -7113,7 +7137,7 @@
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-12-12">12 December 2026</time>
+    Last updated <time datetime="2026-12-19">19 December 2026</time>
   </span>
 
     
