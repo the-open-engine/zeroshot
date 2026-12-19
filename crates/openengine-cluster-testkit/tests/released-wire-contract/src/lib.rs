@@ -136,3 +136,24 @@ mod tests {
         assert!(serde_json::from_value::<openengine_cluster_protocol::RunVector>(stored).is_err());
     }
 }
+
+#[cfg(test)]
+mod world_read {
+    #[test]
+    fn released_discovery_readers_ignore_world_extension() {
+        let mut document = openengine_cluster_protocol::TargetDiscoveryDocument::direct(
+            openengine_cluster_protocol::TargetAuthentication::PrivateCapability,
+        );
+        document.extensions.world = Some(openengine_cluster_protocol::TargetWorldDiscovery {
+            kind: openengine_cluster_protocol::WORLD_READ_KIND.into(),
+            view: "/world/v1/view".into(), changes: Some("/world/v1/changes".into()),
+            repository: Some("/world/v1/repository".into()), execution_history: Some("/world/v1/history".into()),
+        });
+        let wire = serde_json::to_value(document).unwrap();
+        // Read the additive boundary directly: old document versions independently refuse v6.
+        let released: released_protocol::TargetDiscoveryExtensions = serde_json::from_value(wire["extensions"].clone()).unwrap();
+        let base: base_protocol::TargetDiscoveryExtensions = serde_json::from_value(wire["extensions"].clone()).unwrap();
+        assert!(released.is_empty());
+        assert!(base.is_empty());
+    }
+}

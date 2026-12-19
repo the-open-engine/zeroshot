@@ -13,6 +13,8 @@ mod problem;
 mod resource;
 pub use resource::{PreparedResource, ResourceKind, ResourceRequest, SourceComparison};
 mod run_sizes;
+mod world;
+pub use world::{TargetWorldDiscovery, WORLD_READ_KIND};
 
 pub use run_sizes::{
     MAX_RUN_SIZE_DESCRIPTION_BYTES, MAX_TARGET_RUN_SIZES, RUN_SIZES_KIND, RunSizeDescriptor,
@@ -763,6 +765,12 @@ pub struct TargetDiscoveryExtensions {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
+        deserialize_with = "world::deserialize_capability"
+    )]
+    pub world: Option<TargetWorldDiscovery>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
         deserialize_with = "crate::memory_export::deserialize_capability"
     )]
     pub memory_export: Option<crate::TargetMemoryExportDiscovery>,
@@ -869,7 +877,8 @@ pub struct TargetDiscoveryDocument {
 impl TargetDiscoveryExtensions {
     #[must_use]
     pub const fn is_empty(&self) -> bool {
-        self.memory_export.is_none()
+        self.world.is_none()
+            && self.memory_export.is_none()
             && self.run_launch_names.is_none()
             && self.files.is_none()
             && self.api_key.is_none()

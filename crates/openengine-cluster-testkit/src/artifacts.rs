@@ -58,6 +58,8 @@ pub enum ArtifactError {
 
 #[derive(JsonSchema)]
 pub struct ImplementedProtocolSchema {
+    /// Optional same-origin World read routes, independent of existing hosted route objects.
+    pub world_read_discovery: openengine_cluster_protocol::TargetWorldDiscovery,
     /// Hosted recovery v2 HTTP payloads, independent of OECP methods and versions.
     pub hosted_resume_v2_request: openengine_cluster_protocol::HostedRunResumeParams,
     pub hosted_checkpoints_v2_response: openengine_cluster_protocol::HostedRunCheckpointsResult,

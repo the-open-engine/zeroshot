@@ -4866,6 +4866,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "zeroshot-world-contract"
+version = "0.3.6"
+dependencies = [
+ "schemars",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "zeroshot-world-core"
 version = "0.3.6"
 dependencies = [
@@ -4892,6 +4902,7 @@ dependencies = [
  "toml",
  "url",
  "uuid",
+ "zeroshot-world-contract",
 ]
 
 [[package]]

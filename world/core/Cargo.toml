@@ -15,6 +15,7 @@ workspace = true
 doctest = false
 
 [dependencies]
+zeroshot-world-contract = { path = "../contract" }
 axum.workspace = true
 futures-util.workspace = true
 glob.workspace = true

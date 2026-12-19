@@ -1,0 +1,120 @@
+{
+  "kind": "world.changes/v1",
+  "data": {
+    "position": {
+      "view": {
+        "id": "opaque-view-a",
+        "scope": {
+          "id": "authorized",
+          "sources": [
+            "demo"
+          ]
+        }
+      },
+      "revision": 11
+    },
+    "baseRevision": 10,
+    "coverage": {
+      "git": "unsupported",
+      "history": "complete",
+      "sessions": "redacted"
+    },
+    "capabilities": {
+      "repositoryDetail": false,
+      "executionHistory": true,
+      "actions": false
+    },
+    "changes": {
+      "repositories": {
+        "upsert": [
+          {
+            "id": {
+              "source": "demo",
+              "id": "repo"
+            },
+            "label": "Renamed demo"
+          }
+        ],
+        "remove": []
+      },
+      "factories": {
+        "upsert": [],
+        "remove": []
+      },
+      "graphs": {
+        "upsert": [
+          {
+            "id": {
+              "source": "demo",
+              "id": "graph-2"
+            },
+            "version": "2",
+            "nodes": [
+              {
+                "name": "test",
+                "kind": "worker",
+                "stage": 0
+              }
+            ],
+            "edges": []
+          }
+        ],
+        "remove": []
+      },
+      "runs": {
+        "upsert": [
+          {
+            "id": {
+              "source": "demo",
+              "id": "run-1"
+            },
+            "state": "completed",
+            "repository": {
+              "source": "demo",
+              "id": "repo"
+            },
+            "graph": {
+              "source": "demo",
+              "id": "graph-1"
+            }
+          },
+          {
+            "id": {
+              "source": "demo",
+              "id": "run-2"
+            },
+            "repository": {
+              "source": "demo",
+              "id": "repo"
+            },
+            "graph": {
+              "source": "demo",
+              "id": "graph-2"
+            },
+            "parent": {
+              "source": "demo",
+              "id": "run-1"
+            }
+          }
+        ],
+        "remove": []
+      },
+      "executions": {
+        "upsert": [],
+        "remove": []
+      },
+      "sessions": {
+        "upsert": [],
+        "remove": []
+      },
+      "artifacts": {
+        "upsert": [],
+        "remove": []
+      },
+      "work": {
+        "upsert": [],
+        "remove": []
+      }
+    }
+  }
+}

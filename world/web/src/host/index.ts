@@ -67,3 +67,5 @@ export function createWorld(container: HTMLElement, options: WorldOptions) {
   return { frame, update, destroy };
 }
 export { createRunSource, RunHistoryError, type RunAdapter, type RunEvidence, type RunHistoryFailure } from './source.js';
+export { WorldViewCache } from './read.js';
+export type { WorldRead, ViewIdentity, ViewPosition, ReadCursor } from '../generated/world-read-v1.js';

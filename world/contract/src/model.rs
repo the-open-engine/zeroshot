@@ -1,5 +1,37 @@
-//! Native identities and relationships. No field here describes map placement.
-use super::*;
+//! Portable native identities and relationships, shared with snapshot-v1.
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+macro_rules! record {
+    ($name:ident { required { $($req:ident: $rt:ty,)* }
+        optional { $($(#[$attr:meta])* $opt:ident: $ot:ty,)* } nullable { $($null:ident: $nt:ty,)* } }) => {
+        #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+        #[serde(rename_all = "camelCase")]
+        pub struct $name {
+            $(#[serde(default)] pub $req: $rt,)*
+            $( $(#[$attr])* #[serde(default, skip_serializing_if = "Option::is_none")]
+              #[schemars(transform = non_null)] pub $opt: Option<$ot>,)*
+            $(#[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+              pub $null: Option<$nt>,)*
+            #[serde(flatten)]
+            pub extra: Map<String, Value>,
+        }
+    };
+}
+macro_rules! string_enum {
+    ($name:ident { $first:ident => $first_value:literal, $($variant:ident => $value:literal,)* }) => {
+        #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+        pub enum $name {
+            #[default] #[serde(rename = $first_value)] $first,
+            $(#[serde(rename = $value)] $variant,)*
+        }
+    };
+}
+fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
 
 record! { EntityId {
     required { source: String, id: String, }
@@ -135,4 +167,91 @@ string_enum! { EntityKind {
     Session => "session",
     Artifact => "artifact",
     Work => "work",
+}}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum FlowNode {
+    Node {
+        name: String,
+        #[serde(flatten)]
+        extra: Map<String, Value>,
+    },
+    Seq {
+        items: Vec<FlowNode>,
+        #[serde(flatten)]
+        extra: Map<String, Value>,
+    },
+    Par {
+        branches: Vec<FlowNode>,
+        #[serde(flatten)]
+        extra: Map<String, Value>,
+    },
+    Loop {
+        body: Box<FlowNode>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[schemars(transform = non_null)]
+        name: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[schemars(transform = non_null)]
+        max: Option<i64>,
+        #[serde(flatten)]
+        extra: Map<String, Value>,
+    },
+    Branch {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[schemars(transform = non_null)]
+        main: Option<Box<FlowNode>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[schemars(transform = non_null)]
+        alts: Option<Vec<FlowNode>>,
+        #[serde(flatten)]
+        extra: Map<String, Value>,
+    },
+}
+// Option::None is omitted by serde on these fields, so null is not an output value.
+pub(crate) fn non_null(schema: &mut schemars::Schema) {
+    let Some(object) = schema.as_object_mut() else {
+        return;
+    };
+    if let Some(Value::Array(types)) = object.get_mut("type") {
+        types.retain(|t| t != "null");
+        if types.len() == 1 {
+            let only = types[0].clone();
+            object.insert("type".into(), only);
+        }
+    }
+    if let Some(Value::Array(variants)) = object.get_mut("anyOf") {
+        variants.retain(|v| v["type"] != "null");
+        if variants.len() == 1 {
+            let variant = variants.remove(0);
+            object.remove("anyOf");
+            object.extend(variant.as_object().cloned().unwrap_or_default());
+        }
+    }
+}
+
+record! { RunDetailsNodesItem {
+   required {
+       name: String,
+       kind: String,
+       stage: i64,
+   }
+   optional {
+       model: String,
+   }
+   nullable {
+
+   }
+}}
+
+record! { GraphEdge {
+    required {
+        from: String,
+        to: String,
+    }
+    optional {
+        r#loop: bool,
+    }
+    nullable {}
 }}
