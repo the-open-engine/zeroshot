@@ -85,11 +85,7 @@ pub(super) async fn persist_output(
     execution: ExecutionId,
     output: LiveOutput,
 ) {
-    let stream = match output.stream {
-        LiveOutputStream::Output => SafeLogStream::Output,
-        LiveOutputStream::Error => SafeLogStream::Error,
-        LiveOutputStream::System => SafeLogStream::System,
-    };
+    let stream = output.stream.into();
     ledger
         .append(
             run_id,

@@ -17,6 +17,7 @@ use crate::execution::process::{
 use crate::native_v2_contract::{NodeInstanceId, NodeRuntimeBinding};
 use crate::native_v2_runner::{
     DriverControl, DriverInvocation, LiveOutput, LiveOutputStream, NodeRole, NodeRunnerError,
+    RetryHint,
 };
 use crate::worker_catalog::ReasoningEffort;
 
@@ -38,8 +39,8 @@ pub(crate) struct ProviderResult {
 }
 
 pub(crate) struct ProviderTurnFailure {
+    pub(crate) hint: Option<RetryHint>,
     pub(crate) session_id: Option<String>,
-    pub(crate) retryable: bool,
     pub(crate) diagnostic: String,
 }
 
@@ -51,8 +52,8 @@ pub(crate) enum ProviderAttempt {
 impl ProviderAttempt {
     pub(crate) fn process_failure(diagnostic: impl Into<String>) -> Self {
         Self::Failed(ProviderTurnFailure {
+            hint: None,
             session_id: None,
-            retryable: false,
             diagnostic: diagnostic.into(),
         })
     }
@@ -75,7 +76,7 @@ pub(crate) use filesystem::{
     copy_workspace_entry_until_stopped, copy_workspace_entry_with_options, WorkspaceCopyOptions,
 };
 
-const CONTINUE_PROMPT: &str = "Continue";
+pub(crate) const CONTINUE_PROMPT: &str = "Continue";
 
 /// Agent roles share execution permissions; verifier edit restrictions live in the prompt.
 pub(crate) fn agent_workspace_access(
@@ -728,13 +729,6 @@ pub(crate) struct ProviderFailureRetry {
     provider: &'static str,
     initial_prompt: String,
     redactions: Vec<String>,
-    used: bool,
-}
-
-pub(crate) struct ProviderFailure<'a> {
-    pub(crate) detail: Option<&'a str>,
-    pub(crate) retryable: bool,
-    pub(crate) has_session: bool,
 }
 
 impl ProviderFailureRetry {
@@ -747,7 +741,6 @@ impl ProviderFailureRetry {
             provider,
             initial_prompt,
             redactions,
-            used: false,
         }
     }
 
@@ -756,27 +749,38 @@ impl ProviderFailureRetry {
         normalize_redactions(&mut self.redactions);
     }
 
-    pub(crate) async fn after_failure(
-        &mut self,
+    pub(crate) async fn after_turn_failure(
+        &self,
         control: &DriverControl,
-        failure: ProviderFailure<'_>,
+        failure: ProviderTurnFailure,
     ) -> Result<String, NodeRunnerError> {
-        let diagnostic =
-            provider_failure_diagnostic(self.provider, failure.detail, None, &self.redactions);
-        if !failure.retryable || self.used || control.is_restored_conversation() {
+        let diagnostic = provider_failure_diagnostic(
+            self.provider,
+            Some(&failure.diagnostic),
+            None,
+            &self.redactions,
+        );
+        let Some(hint) = failure.hint else {
             return Err(NodeRunnerError::DriverDetail(diagnostic));
+        };
+        if hint == RetryHint::Permanent
+            || (failure.session_id.is_none() && control.provider_tool_seen())
+        {
+            return Err(NodeRunnerError::provider_stopped(diagnostic));
         }
         control
-            .emit(LiveOutput::new(LiveOutputStream::Error, diagnostic)?)
+            .emit(LiveOutput::new(LiveOutputStream::Error, &diagnostic)?)
             .await?;
-        self.used = true;
         control
-            .emit(LiveOutput::new(
-                LiveOutputStream::System,
-                format!("{} provider failed; continuing once", self.provider),
-            )?)
-            .await?;
-        Ok(if failure.has_session {
+            .retry_provider(self.provider, hint)
+            .await
+            .map_err(|error| match error {
+                NodeRunnerError::ProviderFailure(_, reason) => {
+                    NodeRunnerError::provider_stopped(format!("{diagnostic}. {reason}"))
+                }
+                other => other,
+            })?;
+        Ok(if failure.session_id.is_some() {
             CONTINUE_PROMPT.to_owned()
         } else {
             self.initial_prompt.clone()
@@ -887,6 +891,7 @@ pub(crate) fn provider_error_output(
         NodeRunnerError::DriverDetail(detail)
         | NodeRunnerError::AuthenticationRequired(detail)
         | NodeRunnerError::ModelUnavailable(detail)
+        | NodeRunnerError::ProviderFailure(_, detail)
         | NodeRunnerError::QuotaExhausted(detail) => Some(detail.as_str()),
         _ => return Ok(None),
     };

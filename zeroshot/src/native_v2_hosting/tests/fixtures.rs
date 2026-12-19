@@ -89,6 +89,7 @@ impl RepositoryFixture {
 
 pub(super) fn hosting_config(storage_root: PathBuf) -> ProductionHostingConfig {
     ProductionHostingConfig {
+        subscription_wait: false,
         workspace_files: None,
         file_store: None,
         suspension: None,

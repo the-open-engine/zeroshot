@@ -166,20 +166,22 @@ def test_status_and_watch_preserve_optional_recording_times(timestamp: int | Non
     execution = {"execution": "opaque:1", "node": "worker", "mapIndices": [2]}
     if timestamp is not None:
         execution["startedAt"] = timestamp
+        execution["providerRetryAt"] = timestamp
         value["recordedAt"] = timestamp
     value["status"] = {"phase": "running", "activeExecutions": [execution]}
     status = _status(value)
     assert status.active_executions[0].started_at == timestamp
+    assert status.active_executions[0].provider_retry_at == timestamp
     assert status.recorded_at == timestamp
     assert status.active_executions[0].map_indices == (2,)
 
 
-@pytest.mark.parametrize("field", ["startedAt", "recordedAt"])
+@pytest.mark.parametrize("field", ["startedAt", "recordedAt", "providerRetryAt"])
 @pytest.mark.parametrize("timestamp", [True, 1.0, "1", 0, -1, 9_007_199_254_740_992])
 def test_observation_rejects_invalid_recording_times(field: str, timestamp: object) -> None:
     value = local_status()
     execution = {"execution": "opaque:1", "node": "worker"}
-    target = execution if field == "startedAt" else value
+    target = value if field == "recordedAt" else execution
     target[field] = timestamp
     value["status"] = {"phase": "running", "activeExecutions": [execution]}
     with pytest.raises(ProtocolError, match=field):

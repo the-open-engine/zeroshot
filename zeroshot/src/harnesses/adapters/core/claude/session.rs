@@ -3,8 +3,8 @@ use openengine_cluster_protocol::{RunId, WorkerOutcome};
 use tokio::sync::Mutex;
 
 use crate::native_v2_capsule::provider_process::{
-    ProviderExecution, ProviderFilesystemConfig, ProviderFailure, ProviderFailureRetry,
-    ProviderSessionCore, impl_provider_node_session, provider_redactions, reuses_session,
+    ProviderExecution, ProviderFilesystemConfig, ProviderFailureRetry, ProviderSessionCore,
+    impl_provider_node_session, provider_redactions, reuses_session,
 };
 use crate::native_v2_contract::NodeInvocation;
 use crate::native_v2_runner::{
@@ -113,19 +113,16 @@ impl ClaudeAdapter {
         match advance {
             Ok(ClaudeTurnAdvance::Response(response)) => {
                 if reuses_session(&turn.invocation.node.binding) && state.resume_id.is_none() {
-                    state
-                        .retry_provider_failure(turn, false, MISSING_REUSABLE_SESSION)
-                        .await?;
+                    return Err(NodeRunnerError::DriverDetail(
+                        MISSING_REUSABLE_SESSION.to_owned(),
+                    ));
                 }
                 state.accept_response(control, response).await
             }
-            Ok(ClaudeTurnAdvance::ProviderFailure {
-                retryable,
-                diagnostic,
-            }) => {
-                state
-                    .retry_provider_failure(turn, retryable, &diagnostic)
-                    .await?;
+            Ok(ClaudeTurnAdvance::ProviderFailure(mut failure)) => {
+                failure.session_id.clone_from(&state.resume_id);
+                let prompt = state.retry.after_turn_failure(control, failure).await?;
+                state.response.replace_prompt(prompt);
                 Ok(None)
             }
             Err(error) => Err(error),
@@ -160,27 +157,6 @@ impl ClaudeRunState {
     ) -> Result<Option<WorkerOutcome>, NodeRunnerError> {
         self.retry.report_response(control, &response).await?;
         self.response.accept("Claude", control, response).await
-    }
-
-    async fn retry_provider_failure(
-        &mut self,
-        turn: &ClaudeTurn<'_>,
-        retryable: bool,
-        detail: &str,
-    ) -> Result<(), NodeRunnerError> {
-        let prompt = self
-            .retry
-            .after_failure(
-                turn.control,
-                ProviderFailure {
-                    detail: Some(detail),
-                    retryable,
-                    has_session: self.resume_id.is_some(),
-                },
-            )
-            .await?;
-        self.response.replace_prompt(prompt);
-        Ok(())
     }
 }
 

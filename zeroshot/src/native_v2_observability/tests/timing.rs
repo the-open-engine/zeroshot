@@ -155,6 +155,38 @@ async fn recorded_execution_timing(ledger: Arc<dyn RunLedger>, now: Arc<AtomicU6
     let mut replayed = serde_json::to_value(&replayed[0]).assert_value();
     replayed["subscriptionId"] = retried["subscriptionId"].clone();
     assert_eq!(replayed, retried);
+    // Only the waiting execution changes, and replay clears it at the same cursor as status.
+    for at in [Some(UnixTimestampMillis::new(90_000).assert_value()), None] {
+        ledger
+            .append(
+                &run_id,
+                vec![RunEvent::SafeLog {
+                    execution: Some(right.execution),
+                    timestamp: UnixTimestampMillis::new(40_001).assert_value(),
+                    stream: SafeLogStream::ProviderRetry(at),
+                    diagnostic: None,
+                    line: SafeLogLine::new("provider activity").assert_value(),
+                }],
+            )
+            .await
+            .assert_value();
+        let observed = service
+            .status(RunStatusParams::new(run_id.clone()))
+            .await
+            .assert_value();
+        let events = resumed.read_available().await.assert_value();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].cursor, observed.at_cursor);
+        assert_eq!(events[0].status, observed.status);
+        let RunStatus::Running {
+            active_executions, ..
+        } = observed.status
+        else {
+            panic!("expected active workers")
+        };
+        assert_eq!(active_executions[0].provider_retry_at, at);
+        assert_eq!(active_executions[1].provider_retry_at, None);
+    }
     now.store(50_000, Ordering::SeqCst);
     ledger.request_force_stop(&run_id).await.assert_value();
     let status = service

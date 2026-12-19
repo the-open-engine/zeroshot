@@ -151,3 +151,122 @@ fn additional_directories_require_native_resolved_roots_and_working_directory() 
         assert!(protocol.accept(&json!({"id":1,"result":result})).is_err());
     }
 }
+
+fn quota_protocol(limits: Limits, provider: &str) -> (CodexProtocol, Vec<Value>) {
+    let mut protocol = protocol(Some("thread"));
+    protocol.limits = limits;
+    protocol.accept(&json!({"id":0,"result":{}})).assert_value();
+    let requests = protocol
+        .accept(&json!({"id":1,"result":{"thread":{"id":"thread"},"modelProvider":provider}}))
+        .assert_value();
+    (protocol, requests)
+}
+
+#[test]
+fn quota_lookup_requires_native_provider_and_correlated_failure() {
+    for provider in ["openai", "custom"] {
+        let (mut protocol, requests) = quota_protocol(Limits::Inspect, provider);
+        assert_eq!(requests[0]["method"], "turn/start");
+        protocol
+            .accept(&json!({"id":2,"result":{"turn":{"id":"turn"}}}))
+            .assert_value();
+        assert!(protocol.inspect_quota().is_none());
+        protocol.decoder.accept(&json!({"method":"turn/completed","params":{"threadId":"thread","turn":{"id":"turn","status":"failed","error":{"codexErrorInfo":"usageLimitExceeded","message":"limit"}}}})).assert_value();
+        if provider == "custom" {
+            assert!(protocol.inspect_quota().is_none());
+            continue;
+        }
+        let read = protocol.inspect_quota().assert_value();
+        assert_eq!(read["method"], "account/rateLimits/read");
+        assert_eq!(read["params"]["threadId"], "thread");
+        assert!(protocol.inspect_quota().is_none());
+        let response = json!({"id":5,"result":{"accountId":"original","ordinaryUsageAllowed":false,
+            "rateLimitsByLimitId":{"codex":{"limitId":"codex","primary":{"usedPercent":100,"resetsAt":1000},
+                "secondary":{"usedPercent":100,"resetsAt":2000}}}}});
+        assert!(protocol.accept(&response).assert_value().is_empty());
+        assert!(protocol.inspect_quota().is_none());
+        let reset = protocol.decoder.finish().reset.assert_value();
+        assert_eq!(reset.account, "original");
+        assert_eq!(reset.at, 2000);
+    }
+}
+
+#[test]
+fn quota_rejection_before_turn_acceptance_retains_the_original_prompt() {
+    let (mut protocol, _) = quota_protocol(Limits::Inspect, "openai");
+    protocol
+        .accept(&json!({"id":2,"error":{"code":-1,"message":"native",
+        "data":{"codexErrorInfo":"usageLimitExceeded"}}}))
+        .assert_value();
+    assert_eq!(
+        protocol.inspect_quota().assert_value()["params"]["threadId"],
+        "thread"
+    );
+    protocol
+        .accept(
+            &json!({"id":5,"result":{"accountId":"original","ordinaryUsageAllowed":false,
+        "rateLimits":{"limitId":"codex","primary":{"usedPercent":100,"resetsAt":1234}}}}),
+        )
+        .assert_value();
+    let output = protocol.decoder.finish();
+    assert!(!output.accepted());
+    assert_eq!(output.reset.assert_value().at, 1234);
+}
+
+#[test]
+fn ambiguous_or_spend_limited_snapshots_never_schedule_recovery() {
+    use super::super::failure::Reset;
+    let result = json!({"accountId":"original","ordinaryUsageAllowed":false,"rateLimits":{
+        "limitId":"codex","primary":{"usedPercent":100,"resetsAt":2000}}});
+    assert!(Reset::blocked(&result).is_some());
+    for (path, value) in [
+        ("/accountId", Value::Null),
+        ("/ordinaryUsageAllowed", Value::Null),
+        ("/ordinaryUsageAllowed", json!(true)),
+        ("/rateLimits/limitId", json!("other")),
+        ("/rateLimits/primary/usedPercent", json!(99)),
+        ("/rateLimits/primary/resetsAt", json!("5 PM")),
+    ] {
+        let mut result = result.clone();
+        *result.pointer_mut(path).assert_value() = value;
+        assert!(Reset::blocked(&result).is_none());
+    }
+    for (field, value) in [
+        ("secondary", json!({"usedPercent":100})),
+        ("spendControlReached", json!(true)),
+        (
+            "rateLimitReachedType",
+            json!("workspace_member_credits_depleted"),
+        ),
+    ] {
+        let mut result = result.clone();
+        result["rateLimits"][field] = value;
+        assert!(Reset::blocked(&result).is_none());
+    }
+}
+
+#[test]
+fn resumption_requires_verified_ordinary_usage_on_same_account_before_sending_prompt() {
+    for (account, allowed, expected) in [
+        ("original", json!(true), true),
+        ("original", json!(false), false),
+        ("original", Value::Null, false),
+        ("other", json!(true), false),
+    ] {
+        let (mut protocol, requests) =
+            quota_protocol(Limits::Verify("original".to_owned()), "openai");
+        assert_eq!(requests[0]["method"], "account/rateLimits/read");
+        let requests = protocol
+            .accept(&json!({"id":5,"result":{"accountId":account,"ordinaryUsageAllowed":allowed}}))
+            .assert_value();
+        if expected {
+            assert_eq!(requests[0]["method"], "turn/start");
+        } else {
+            assert!(requests.is_empty());
+            assert!(protocol.decoder.quota_exhausted());
+        }
+    }
+    let (protocol, requests) = quota_protocol(Limits::Verify("original".to_owned()), "gateway");
+    assert!(requests.is_empty());
+    assert!(protocol.decoder.quota_exhausted());
+}

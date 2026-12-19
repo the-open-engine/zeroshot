@@ -1179,6 +1179,7 @@ impl LocalCliBackend {
                 "jsonrpc":"2.0", "id":1,
                 "method":crate::native_v2_portable_controller::process::LOCAL_FORCE_METHOD,
                 "includeDeliveryStatus":true,
+                "includeProviderRetries":true,
                 "params":{"runId":params.run_id},
             }).to_string()).await.map_err(|error| protocol_error(error.into()))?;
             match serde_json::from_str::<openengine_cluster_protocol::JsonRpcResponse<RunForceResult>>(&reply)

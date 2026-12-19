@@ -187,6 +187,11 @@ pub(super) fn add_provider_args(
             "model_providers.foundry.wire_api=\"responses\"".to_owned(),
             "--config".to_owned(),
             "model_providers.foundry.requires_openai_auth=false".to_owned(),
+            // Codex otherwise nests its own request and stream retries inside each turn.
+            "--config".to_owned(),
+            "model_providers.foundry.request_max_retries=0".to_owned(),
+            "--config".to_owned(),
+            "model_providers.foundry.stream_max_retries=0".to_owned(),
         ]);
     }
     Ok(())

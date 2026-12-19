@@ -34,7 +34,7 @@ use crate::harnesses::adapters::core::stdin_messages::{self, TurnSignal};
 use crate::native_v2_capsule::HarnessProcessEnvironment;
 use crate::native_v2_capsule::provider_process::{
     ClosedSessionFailure, ProviderAttempt, ProviderExecution, ProviderExecutionFiles,
-    ProviderProcessRunners, provider_redactions, write_provider_file_below,
+    ProviderProcessRunners, ProviderTurnFailure, provider_redactions, write_provider_file_below,
     turn::{self as turn_process, ProviderProcessStart},
 };
 use crate::native_v2_runner::{
@@ -79,7 +79,7 @@ struct StdinFeed {
 
 enum AntigravityTurnAdvance {
     Response(AgentResponse),
-    ProviderFailure { retryable: bool, diagnostic: String },
+    ProviderFailure(ProviderTurnFailure),
 }
 
 impl AntigravityAdapter {
@@ -149,12 +149,10 @@ impl AntigravityAdapter {
         let prompt = state.response.prompt().to_owned();
         let result = match self.execute_turn(turn, state, prompt).await? {
             ProviderAttempt::Complete(result) => result,
-            ProviderAttempt::Failed(failure) => {
+            ProviderAttempt::Failed(mut failure) => {
                 state.observe(failure.session_id.as_deref())?;
-                return Ok(AntigravityTurnAdvance::ProviderFailure {
-                    retryable: failure.retryable,
-                    diagnostic: failure.diagnostic,
-                });
+                failure.session_id.clone_from(&state.conversation);
+                return Ok(AntigravityTurnAdvance::ProviderFailure(failure));
             }
         };
         state.observe(result.session_id.as_deref())?;
@@ -236,7 +234,9 @@ impl AntigravityAdapter {
         let (events, reported) = unbounded_channel();
         let (signals, turn_signals) = unbounded_channel();
         let (messages, sent) = unbounded_channel();
-        let transcript = AntigravityTranscript::new(turn.redactions.to_vec()).reporting(events);
+        let transcript = AntigravityTranscript::new(turn.redactions.to_vec())
+            .with_control(turn.control)
+            .reporting(events);
         let prompt = command::user_message(&prompt);
         let input = turn_process::TurnInput {
             prompt: &prompt,

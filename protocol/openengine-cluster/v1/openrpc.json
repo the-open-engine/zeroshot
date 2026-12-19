@@ -1271,5 +1271,8 @@
         "$ref": "schema.json#/$defs/SubscriptionClosedNotification"
       }
     }
+  },
+  "x-provider-retries": {
+    "description": "Set includeProviderRetries to true on a run/status, run/list, run/watch, run/force or run/suspend request envelope to receive providerRetryAt in Unix milliseconds on waiting active executions."
   }
 }

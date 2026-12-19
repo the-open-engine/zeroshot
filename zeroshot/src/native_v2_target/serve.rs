@@ -185,6 +185,7 @@ async fn prepare_target(
         }
     });
     let hosting = ProductionHostingConfig {
+        subscription_wait: config.bootstrap_key_file.is_none(),
         file_store: file_store
             .map(|(store, identity)| (store as Arc<dyn ManagedPublicationStore>, identity)),
         workspace_files,

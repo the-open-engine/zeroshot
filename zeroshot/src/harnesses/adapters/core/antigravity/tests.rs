@@ -269,10 +269,15 @@ async fn a_changed_conversation_fails_the_node_instead_of_splitting_its_session(
     let (outcome, _) = fixture
         .run(invocation(fixture.session().await, 1, &[]))
         .await;
-    let Err(NodeRunnerError::DriverDetail(detail)) = outcome else {
+    let Err(NodeRunnerError::ProviderFailure(
+        crate::native_v2_runner::RetryHint::Permanent,
+        detail,
+    )) = outcome
+    else {
         panic!("expected the conversation check to fail, got {outcome:?}");
     };
-    assert!(detail.contains("changed conversation"), "{detail}");
+    assert!(detail.contains("conversation"), "{detail}");
+    assert_eq!(fixture.launches().len(), 2);
 }
 
 #[tokio::test]
@@ -469,7 +474,7 @@ async fn a_home_of_the_runs_own_takes_the_hook_that_feeds_each_model_call() {
 
 #[tokio::test]
 async fn a_failed_turn_reports_antigravitys_error_and_its_own_classification() {
-    let quota = r#"AGY_ERROR: {"status":"RESOURCE_EXHAUSTED","error_code":429,"retryable":true}"#;
+    let quota = r#"AGY_ERROR: {"status":"RESOURCE_EXHAUSTED","error_code":429,"retryable":false}"#;
     let fixture = Fixture::new(
         json!([{"turns": [[init(), answer("ERROR", Value::Null)]],
                 "stderr": format!("error: provider said no\n{quota}\n"), "exit": 3}]),
@@ -559,4 +564,24 @@ fn root_hook_files_belong_to_the_home_owner_and_never_follow_a_link() {
     std::os::unix::fs::symlink(root.path(), home.join(".gemini/config")).assert_value();
     assert!(super::install_hook(&home, &capability).is_err());
     assert!(!root.path().join("hooks.json").exists());
+}
+
+#[tokio::test]
+async fn retryable_resource_exhaustion_resumes_the_exact_conversation() {
+    let fixture = Fixture::new(
+        json!([
+            {"turns": [[init(), answer("ERROR", Value::Null)]],
+             "stderr": "AGY_ERROR: {\"status\":\"RESOURCE_EXHAUSTED\",\"retryable\":true}\n", "exit": 3},
+            {"turns": [[init(), finish(), answer("SUCCESS", Value::Null)]]}
+        ]),
+        None,
+    );
+    let (outcome, _) = fixture
+        .run(invocation(fixture.session().await, 1, &[]))
+        .await;
+    assert!(outcome.is_ok(), "{outcome:?}");
+    let launches = fixture.launches();
+    assert_eq!(launches.len(), 2);
+    assert_eq!(after(&launches[1], "--conversation"), "c-1");
+    assert_eq!(launches[1]["stdin"][0]["message"]["content"], "Continue");
 }

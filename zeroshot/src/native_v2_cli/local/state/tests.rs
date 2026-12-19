@@ -192,3 +192,27 @@ fn local_ledger_and_bootstrap_inspection_rejects_non_file_entries() {
     remove_private_bootstrap(&bootstrap);
     assert!(!bootstrap.exists());
 }
+
+#[test]
+fn detached_controller_keeps_operator_retry_windows() {
+    let mut command = Command::new("true");
+    let settings = [
+        ("ZEROSHOT_PROVIDER_RETRY_TIMEOUT", "8m"),
+        ("ZEROSHOT_SUBSCRIPTION_WAIT_TIMEOUT", "0"),
+    ];
+    copy_minimal_environment(&mut command, |name| {
+        settings
+            .iter()
+            .find(|(key, _)| name == *key)
+            .map(|(_, value)| OsString::from(value))
+    })
+    .expect("copy retry windows");
+    for (key, value) in settings {
+        assert!(
+            command
+                .as_std()
+                .get_envs()
+                .any(|(k, v)| k == key && v == Some(std::ffi::OsStr::new(value)))
+        );
+    }
+}

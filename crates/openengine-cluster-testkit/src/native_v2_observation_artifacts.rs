@@ -167,6 +167,7 @@ fn delivery_observation_fixture() -> Value {
             params: RunStatusParams::new(run_id()),
         },
         include_delivery_status: true,
+        include_provider_retries: true,
     };
     let response = JsonRpcSuccess {
         jsonrpc: request.request.jsonrpc.clone(),
@@ -197,12 +198,14 @@ fn status() -> RunStatusResult {
             graph_result: None,
             active_executions: vec![
                 ActiveExecution {
+                    provider_retry_at: None,
                     started_at: Some(UnixTimestampMillis::new(1_725_000_000_123).assert_value()),
                     map_indices: Vec::new(),
                     execution: execution("opaque-verifier-a"),
                     node: NodeName::new("verify-a").assert_value(),
                 },
                 ActiveExecution {
+                    provider_retry_at: None,
                     started_at: Some(UnixTimestampMillis::new(1_725_000_000_123).assert_value()),
                     map_indices: Vec::new(),
                     execution: execution("opaque-verifier-b"),

@@ -644,6 +644,10 @@ async fn provider_rejections_do_not_consume_a_second_verifier_attempt() {
                 NodeRunnerError::QuotaExhausted("usage quota exhausted; resume later".into()),
                 WorkerOutcome::declared_failure(WorkerErrorCode::Refusal),
             ),
+            (
+                NodeRunnerError::provider_stopped("provider retry attempts exhausted"),
+                WorkerOutcome::declared_failure(WorkerErrorCode::Refusal),
+            ),
         ] {
             let mut review = verifier("review", 1_000);
             review["attempts"] = json!(2);

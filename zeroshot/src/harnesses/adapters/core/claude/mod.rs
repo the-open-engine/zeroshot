@@ -37,7 +37,7 @@ use crate::native_v2_runner::{
 };
 use command::{LOCAL_ENVIRONMENT, ClaudeTurnArguments, claude_arguments, configure_provider, prompt};
 use session::{ClaudeRunState, ClaudeSession, attempt_session_id, observe_session};
-use transcript::{ClaudeAttempt, ClaudeTranscript};
+use transcript::{ClaudeAttempt, ClaudeFailure, ClaudeTranscript};
 use turn_process::ProviderProcessStart as ClaudeProcessStart;
 
 pub use crate::native_v2_capsule::HarnessProcessEnvironment as ClaudeProcessEnvironment;
@@ -215,6 +215,11 @@ impl ClaudeAdapter {
             },
             deadline: None,
         };
+        // Leave one native retry for server hints. Longer backoff belongs to the runner.
+        command
+            .environment
+            .entry("CLAUDE_CODE_MAX_RETRIES".to_owned())
+            .or_insert_with(|| "1".to_owned());
         let mut hook_executable = None;
         if let Some(memory) = &self.active_memory {
             memory.configure_with(
@@ -304,10 +309,7 @@ impl ClaudeAdapter {
         let attempt = self.execute_turn(turn, state, prompt).await?;
         if let Err(diagnostic) = observe_session(&mut state.resume_id, attempt_session_id(&attempt))
         {
-            return Ok(ClaudeTurnAdvance::ProviderFailure {
-                retryable: false,
-                diagnostic: diagnostic.to_owned(),
-            });
+            return Err(NodeRunnerError::DriverDetail(diagnostic.to_owned()));
         }
         resolve_claude_attempt(turn, state, attempt).await
     }
@@ -366,7 +368,12 @@ impl ClaudeAdapter {
             &turn.invocation.environment,
             &self.local_environment,
         ))
-        .reporting_input(signals);
+        .reporting_input(signals)
+        .with_recovery(
+            turn.control,
+            self.provider == ClaudeProvider::Anthropic
+                && command::allows_subscription(&environment),
+        );
         transcript.set_memory(self.active_memory.clone(), turn.invocation, hook_executable);
         let prompt = command::user_message(&prompt);
         let input = turn_process::TurnInput {
@@ -420,12 +427,7 @@ async fn resolve_claude_attempt(
 ) -> Result<ClaudeTurnAdvance, NodeRunnerError> {
     let result = match attempt {
         ClaudeAttempt::Complete(result) => result,
-        ClaudeAttempt::Failed(failure) => {
-            return Ok(ClaudeTurnAdvance::ProviderFailure {
-                retryable: failure.retryable,
-                diagnostic: failure.diagnostic,
-            });
-        }
+        ClaudeAttempt::Failed(failure) => return Ok(ClaudeTurnAdvance::ProviderFailure(failure)),
     };
     let response = resolve_agent_response_with_delivery(
         &turn.invocation.response,
@@ -443,12 +445,10 @@ async fn resolve_claude_attempt(
         .await?;
     if matches!(response, AgentResponse::Correction { .. }) {
         if state.resume_id.is_none() {
-            return Ok(ClaudeTurnAdvance::ProviderFailure {
-                retryable: false,
-                diagnostic:
-                    "Claude output did not provide a session identifier required for correction"
-                        .to_owned(),
-            });
+            return Err(NodeRunnerError::DriverDetail(
+                "Claude output did not provide a session identifier required for correction"
+                    .to_owned(),
+            ));
         }
         turn.control
             .emit(LiveOutput::new(
@@ -469,7 +469,7 @@ struct ClaudeTurn<'a> {
 
 enum ClaudeTurnAdvance {
     Response(AgentResponse),
-    ProviderFailure { retryable: bool, diagnostic: String },
+    ProviderFailure(ClaudeFailure),
 }
 
 struct ClaudeCommandInput<'a> {

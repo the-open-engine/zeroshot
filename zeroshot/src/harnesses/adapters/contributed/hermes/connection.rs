@@ -7,18 +7,19 @@ use serde_json::{Value, json};
 use crate::execution::process::{
     ProcessFrame, ProcessRunnerError, ProcessStdout, MAX_PROCESS_MESSAGE_BYTES,
 };
+use crate::harnesses::adapters::core::tool_activity::{ToolActivity, ToolIdentity};
 use crate::native_v2_capsule::provider_json_lines::{
     ProviderJsonLine, ProviderJsonLines, parse_provider_json,
 };
 use crate::native_v2_capsule::provider_process::{
-    ProviderEmission, ProviderFailureRetry, ProviderProcess, require_process_cleanup,
-    report_cleanup_failure,
+    CONTINUE_PROMPT, ProviderEmission, ProviderFailureRetry, ProviderProcess,
+    require_process_cleanup, report_cleanup_failure,
 };
 use crate::native_v2_capsule::provider_process::text::ProviderText;
 use crate::native_v2_contract::TokenUsageDelta;
 use crate::native_v2_runner::{
     AgentResponseState, DriverControl, DriverInvocation, LiveOutput, LiveOutputStream,
-    NodeRunnerError, ProviderSchemaDialect, resolve_agent_response_with_schema,
+    NodeRunnerError, ProviderSchemaDialect, RetryHint, resolve_agent_response_with_schema,
 };
 
 const STARTUP_BUDGET: Duration = Duration::from_secs(60);
@@ -32,6 +33,7 @@ pub(super) struct HermesConnection<'a> {
     control: &'a DriverControl,
     hooks: Option<&'a crate::active_memory::hooks::ActiveMemoryHooks>,
     lines: ProviderJsonLines,
+    tools: ToolActivity,
     pending: VecDeque<ProviderJsonLine>,
     output: ProviderText,
     eof: bool,
@@ -58,6 +60,7 @@ impl<'a> HermesConnection<'a> {
             hooks: context.0,
             workspace: context.1,
             lines: ProviderJsonLines::new(),
+            tools: ToolActivity::default(),
             pending: VecDeque::new(),
             output: ProviderText::new(&redactions),
             eof: false,
@@ -111,7 +114,24 @@ impl<'a> HermesConnection<'a> {
                 None => response.prompt().to_owned(),
             };
             send_prompt(process, &prompt).await?;
-            let message = self.turn(invocation).await?;
+            let message = match self.turn(invocation).await {
+                Err(NodeRunnerError::ProviderFailure(
+                    hint @ (RetryHint::Throttled | RetryHint::Transient),
+                    _,
+                )) => {
+                    // Only an explicit failed result can reach this point. Keep the initialized
+                    // bridge and its database, just as for a structured-output correction.
+                    if let Some(hooks) = self.hooks {
+                        hooks
+                            .finish_steers(invocation.node.reference.execution.get(), false)
+                            .await;
+                    }
+                    self.control.retry_provider("Hermes", hint).await?;
+                    response.replace_prompt(CONTINUE_PROMPT.to_owned());
+                    continue;
+                }
+                result => result?,
+            };
             let answer = resolve_agent_response_with_schema(
                 &invocation.response,
                 &message,
@@ -216,7 +236,20 @@ impl<'a> HermesConnection<'a> {
                         .push(&mut emissions, LiveOutputStream::Output, text);
                 }
             }
+            Some("tool_activity") => {
+                if let (Some(id), Some(completed)) =
+                    (event["callId"].as_str(), event["completed"].as_bool())
+                {
+                    let identity = ToolIdentity {
+                        name: "unknown".into(),
+                        id: Some(id.to_owned()),
+                    };
+                    self.tools.observe(identity, completed, Some(self.control));
+                }
+            }
             Some("tool") => {
+                // The memory bridge also reports receipts from native delegates.
+                self.control.provider_tool_receipt();
                 if let Some(name) = event["name"].as_str() {
                     self.output.emit(
                         &mut emissions,

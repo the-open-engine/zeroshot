@@ -2,6 +2,7 @@
   "request": {
     "id": 1,
     "includeDeliveryStatus": true,
+    "includeProviderRetries": true,
     "jsonrpc": "2.0",
     "method": "run/status",
     "params": {

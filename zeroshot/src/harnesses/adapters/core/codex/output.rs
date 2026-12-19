@@ -1,4 +1,5 @@
 use serde_json::Value;
+use super::failure::{Failure, Reset};
 use crate::harnesses::adapters::core::tool_activity::{ToolActivity, ToolIdentity, ToolEntry};
 use crate::native_v2_capsule::provider_process::{ProviderEmission, text::ProviderText};
 use crate::native_v2_contract::{TokenUsageDelta, parse_token_usage_delta};
@@ -34,7 +35,8 @@ pub(super) struct CodexOutput {
     final_message: Option<String>,
     terminal: Option<Terminal>,
     failure: Option<String>,
-    native_error_kind: Option<String>,
+    failure_kind: Option<Failure>,
+    pub(super) reset: Option<Reset>,
     token_usage: Option<TokenUsageDelta>,
     tools: ToolActivity,
 }
@@ -84,8 +86,20 @@ impl CodexOutputDecoder {
             return Err("Codex returned an invalid RPC error".to_owned());
         }
         self.output.merge_failure_detail(message.to_owned());
-        self.output.native_error_kind = error["data"]["codexErrorInfo"].as_str().map(str::to_owned);
+        self.output.failure_kind = Failure::parse(&error["data"]["codexErrorInfo"]);
         Ok(())
+    }
+    pub(super) fn quota_exhausted(&self) -> bool {
+        matches!(self.output.failure_kind, Some(Failure::Quota))
+    }
+    pub(super) fn record_limits(&mut self, result: &Value) {
+        self.output.reset = Reset::blocked(result);
+    }
+    pub(super) fn deny_recovery(&mut self) {
+        self.output.failure_kind = Some(Failure::Quota);
+        self.output.merge_failure_detail(
+            "Codex could not confirm restored included usage on the original account".to_owned(),
+        );
     }
     pub(super) fn protocol_failure(&mut self, detail: String) {
         self.output.merge_failure_detail(detail);
@@ -171,8 +185,7 @@ impl CodexOutputDecoder {
                         self.output.terminal = Some(Terminal::Failed);
                         let error = &params["turn"]["error"];
                         self.output.failure = error_detail(error);
-                        self.output.native_error_kind =
-                            error["codexErrorInfo"].as_str().map(str::to_owned);
+                        self.output.failure_kind = Failure::parse(&error["codexErrorInfo"]);
                     }
                     Some("interrupted") => self
                         .output
@@ -222,7 +235,8 @@ impl CodexOutput {
             final_message: None,
             terminal: None,
             failure: None,
-            native_error_kind: None,
+            failure_kind: None,
+            reset: None,
             token_usage: None,
             tools: ToolActivity::default(),
         }
@@ -270,14 +284,10 @@ impl CodexOutput {
             .failure
             .clone()
             .unwrap_or_else(|| "Codex rejected the turn".to_owned());
-        match self.native_error_kind.as_deref()? {
-            "usageLimitExceeded" => Some(NodeRunnerError::QuotaExhausted(format!(
-                "Codex usage quota exhausted. Resume with `zeroshot resume RUN_ID` after provider usage becomes available. Native result: {detail}"
-            ))),
-            "unauthorized" => Some(NodeRunnerError::AuthenticationRequired(detail)),
-            "modelNotFound" => Some(NodeRunnerError::ModelUnavailable(detail)),
-            _ => None,
-        }
+        Some(self.failure_kind.as_ref()?.rejection(detail))
+    }
+    pub(super) fn accepted(&self) -> bool {
+        self.turn_id.is_some()
     }
     fn accept_item(&mut self, item: &Value, completed: bool) -> Result<Vec<CodexEmission>, String> {
         let kind = item["type"].as_str().ok_or("Codex item has no type")?;

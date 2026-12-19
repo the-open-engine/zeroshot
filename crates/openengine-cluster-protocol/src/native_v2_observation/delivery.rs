@@ -20,6 +20,9 @@ pub struct RunObservationRequest<P> {
     /// Request the latest confirmed delivery status on this result or watch subscription.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub include_delivery_status: bool,
+    /// Include a scheduled retry time on waiting executions for this request or watch.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub include_provider_retries: bool,
 }
 
 /// Observed publication or review state for one exact candidate.

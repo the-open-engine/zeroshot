@@ -47,6 +47,7 @@ fn execution(value: &str) -> ExecutionRef {
 
 fn active(execution_ref: &str, node: &str) -> ActiveExecution {
     ActiveExecution {
+        provider_retry_at: None,
         started_at: None,
         map_indices: Vec::new(),
         execution: execution(execution_ref),

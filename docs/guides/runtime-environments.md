@@ -51,6 +51,21 @@ workspace inputs are materialized; startup runs in the workspace after the input
 empty environment is supported; workspace mode refuses `contextRepositories`. Recovery keeps the current folder or managed workspace by default. Explicit file restoration requires checkpoint support and discard consent. See
 [File workspaces](../concepts/execution.md#file-workspaces) for placement and cleanup behavior.
 
+## Provider timeouts
+
+Set these variables on the controller process when launching or resuming locally, or on the
+direct target service for Docker and Helm. The Helm chart exposes `providerRetryTimeout` and
+`subscriptionWaitTimeout`. A graph's environment variables cannot override them.
+
+- `ZEROSHOT_PROVIDER_RETRY_TIMEOUT` defaults to `5m` for a temporary provider outage, a stalled
+  agent or a connection lookup. An invalid or zero value keeps that default.
+- `ZEROSHOT_SUBSCRIPTION_WAIT_TIMEOUT` defaults to `24h` on eligible targets. Set it to `0` to
+  disable automatic waits for a subscription reset. Invalid nonempty values also disable them.
+
+Use whole seconds or append `s`, `m` or `h`. The maximum is `720h`. See
+[provider recovery](../reference/cluster/graph.md#provider-recovery) for harness coverage
+and the effects of explicit node deadlines.
+
 ## Read-only context repositories
 
 `contextRepositories` lists up to 16 extra repositories that agents can inspect and build against.
