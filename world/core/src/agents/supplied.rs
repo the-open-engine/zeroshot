@@ -228,24 +228,24 @@ fn replay_observations(
         .iter()
         .filter_map(|s| Some((s[0].as_i64()?, s[1].as_i64()?)))
         .collect();
+    let covered_by_span = |at| {
+        intervals
+            .iter()
+            .any(|&(start, end)| start <= at && at < end)
+    };
     let mut observations: BTreeMap<_, _> = items(&row["observations"])
         .iter()
         .filter_map(|o| Some((o["atMs"].as_i64()?, o.clone())))
         .collect();
     for &at in ends.into_iter().flatten() {
-        // A live restart supplies this sample without discarding explicit observations.
-        if live_starts.is_none_or(|starts| !starts.contains_key(&at)) {
+        // Superseded stops must not overwrite explicit observations before reconciliation.
+        if !covered_by_span(at) && live_starts.is_none_or(|starts| !starts.contains_key(&at)) {
             observations.insert(at, json!({"atMs":at,"state":"stopped"}));
         }
     }
     // Reconcile all evidence once: work can supersede an intermediate stop, while
     // a stop at an interval's end still records the gap before a later resumption.
-    observations.retain(|&at, o| {
-        o["state"] != "stopped"
-            || !intervals
-                .iter()
-                .any(|&(start, end)| start <= at && at < end)
-    });
+    observations.retain(|&at, o| o["state"] != "stopped" || !covered_by_span(at));
     // Live starts record their state, including when they replace an equal-time stop.
     // Keep an explicit non-stopped observation at the same time and all later changes.
     let mut resumptions: BTreeMap<_, _> = intervals

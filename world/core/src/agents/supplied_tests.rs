@@ -670,3 +670,51 @@ fn agent_live_starts_preserve_explicit_observations_at_historical_ends() {
         }
     }
 }
+
+#[test]
+fn agent_covering_spans_preserve_observations_without_losing_gaps_or_final_bounds() {
+    for start in [15, 20, 30] {
+        for live in [true, false] {
+            let observed = json!({"atMs":20,"state":"needs_input",
+                "action":"Waiting","folder":"src"});
+            let mut resumed = json!({"id":"same","title":"Resumed","state":"working",
+                "spans":[[start,if live {40} else {50}]],
+                "observations":[observed,{"atMs":45,"state":"idle"}]});
+            let mut payload = json!({"version":1,"timeline":[{"id":"same",
+                "title":"Historical","startedMs":10,"endedMs":20,
+                "observations":[{"atMs":10,"state":"working"}]}]});
+            if live {
+                payload["agents"] = json!([resumed]);
+            } else {
+                resumed["endedMs"] = json!(40);
+                payload["timeline"].as_array_mut().unwrap().push(resumed);
+            }
+            let mut data = data();
+            AgentContributions::load(&AgentFeedSet::none().with_feed(provider("one", payload)))
+                .append(&mut data, &[]);
+            let mut expected = vec![json!({"atMs":10,"state":"working"})];
+            if start <= 20 {
+                expected.push(observed);
+            } else {
+                expected.extend([
+                    json!({"atMs":20,"state":"stopped"}),
+                    json!({"atMs":30,"state":"working"}),
+                ]);
+            }
+            expected.push(if live {
+                json!({"atMs":45,"state":"idle"})
+            } else {
+                json!({"atMs":40,"state":"stopped"})
+            });
+            let session = &data["externalAgentTimeline"][0];
+            assert_eq!(
+                session["observations"],
+                json!(expected),
+                "{start}, live={live}"
+            );
+            if !live {
+                assert_eq!(session["endedMs"], 40);
+            }
+        }
+    }
+}
