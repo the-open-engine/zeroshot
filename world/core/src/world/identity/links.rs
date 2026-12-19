@@ -41,7 +41,7 @@ fn owners(claims: &[ResolvedLink], kind: EntityKind, id: &EntityId) -> BTreeSet<
 }
 
 impl WorkspaceState {
-    pub fn links(&self) -> Vec<ResolvedLink> {
+    pub(super) fn relationship_claims(&self) -> Vec<ResolvedLink> {
         use EntityKind::*;
         let mut claims = Vec::new();
         let mut add = |kind,
@@ -165,6 +165,12 @@ impl WorkspaceState {
             );
         }
 
+        claims
+    }
+
+    pub fn links(&self) -> Vec<ResolvedLink> {
+        use EntityKind::*;
+        let claims = self.relationship_claims();
         let mut links: Vec<_> = claims
             .iter()
             .filter(|link| {

@@ -270,6 +270,14 @@ pub fn artifacts() -> io::Result<BTreeMap<String, String>> {
             serde_json::to_string_pretty(&activity)?,
             serde_json::to_string_pretty(&snapshot)?
         ));
+    let agent_schema = schemars::generate::SchemaSettings::draft07()
+        .for_serialize()
+        .into_generator()
+        .into_root_schema_for::<crate::agents::AgentFeedPayload>();
+    files.insert(
+        "docs/agent-feed-v1.schema.json".into(),
+        format!("{}\n", serde_json::to_string_pretty(&agent_schema)?),
+    );
     let feed_schema = schemars::generate::SchemaSettings::draft07()
         .for_serialize()
         .into_generator()

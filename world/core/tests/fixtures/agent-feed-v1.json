@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "harnesses": [
+    {
+      "id": "custom",
+      "name": "Custom Agent",
+      "label": "CA",
+      "style": { "color": "#3978d4", "cloak": "#18365e", "glow": "#80bbff" }
+    }
+  ],
+  "agents": [
+    {
+      "id": "session-1",
+      "title": "Implement a feature",
+      "harness": "custom",
+      "attachedTo": "demo",
+      "state": "working"
+    }
+  ],
+  "timeline": [
+    {
+      "id": "session-1",
+      "title": "Implement a feature",
+      "harness": "custom",
+      "attachedTo": "demo",
+      "spans": [[1797000000000, 1797000060000]]
+    }
+  ]
+}

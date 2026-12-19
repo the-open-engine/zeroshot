@@ -16,16 +16,18 @@ pub enum BuiltinGraphTemplate {
     IssueReview,
     PrReview,
     CodeReview,
+    CodeReviewFocused,
 }
 
 impl BuiltinGraphTemplate {
-    pub(crate) const ALL: [Self; 6] = [
+    pub(crate) const ALL: [Self; 7] = [
         Self::SingleWorker,
         Self::SoftwareChange,
         Self::AutoResearch,
         Self::IssueReview,
         Self::PrReview,
         Self::CodeReview,
+        Self::CodeReviewFocused,
     ];
 
     #[must_use]
@@ -42,6 +44,7 @@ impl BuiltinGraphTemplate {
             Self::IssueReview => "issue-review",
             Self::PrReview => "pr-review",
             Self::CodeReview => "code-review",
+            Self::CodeReviewFocused => "code-review-focused",
         }
     }
 
@@ -54,6 +57,7 @@ impl BuiltinGraphTemplate {
             "issue-review" => Some(Self::IssueReview),
             "pr-review" => Some(Self::PrReview),
             "code-review" => Some(Self::CodeReview),
+            "code-review-focused" => Some(Self::CodeReviewFocused),
             _ => None,
         }
     }
@@ -61,7 +65,9 @@ impl BuiltinGraphTemplate {
     pub(crate) const fn default_delivery(self) -> TemplateDelivery {
         match self {
             Self::SoftwareChange => TemplateDelivery::PullRequest,
-            Self::IssueReview | Self::PrReview | Self::CodeReview => TemplateDelivery::Comment,
+            Self::IssueReview | Self::PrReview | Self::CodeReview | Self::CodeReviewFocused => {
+                TemplateDelivery::Comment
+            }
             _ => TemplateDelivery::None,
         }
     }
@@ -87,7 +93,12 @@ impl BuiltinGraphTemplate {
             Self::AutoResearch => auto_research_graph(delivery),
             Self::IssueReview => super::review::issue_review_graph(delivery),
             Self::PrReview => super::pr_review::pr_review_graph(delivery),
-            Self::CodeReview => super::code_review::code_review_graph(delivery),
+            Self::CodeReview => {
+                super::code_review::code_review_graph(&super::code_review::STANDARD, delivery)
+            }
+            Self::CodeReviewFocused => {
+                super::code_review::code_review_graph(&super::code_review::FOCUSED, delivery)
+            }
         }
     }
 
@@ -118,7 +129,8 @@ impl BuiltinGraphTemplate {
             | Self::SoftwareChange
             | Self::IssueReview
             | Self::PrReview
-            | Self::CodeReview => DELIVERY_NODE,
+            | Self::CodeReview
+            | Self::CodeReviewFocused => DELIVERY_NODE,
         };
         Ok(Some((
             node_name(name)?,
@@ -133,7 +145,10 @@ impl BuiltinGraphTemplate {
         )))
     }
 
-    fn validate_delivery(self, delivery: TemplateDelivery) -> Result<(), BuiltinTemplateError> {
+    pub(crate) fn validate_delivery(
+        self,
+        delivery: TemplateDelivery,
+    ) -> Result<(), BuiltinTemplateError> {
         let supported = match self {
             Self::SingleWorker => delivery == TemplateDelivery::None,
             Self::SoftwareChange => delivery != TemplateDelivery::Comment,
@@ -143,7 +158,9 @@ impl BuiltinGraphTemplate {
             Self::IssueReview => {
                 matches!(delivery, TemplateDelivery::None | TemplateDelivery::Comment)
             }
-            Self::PrReview | Self::CodeReview => delivery == TemplateDelivery::Comment,
+            Self::PrReview | Self::CodeReview | Self::CodeReviewFocused => {
+                delivery == TemplateDelivery::Comment
+            }
         };
         if supported {
             Ok(())

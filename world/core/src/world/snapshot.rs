@@ -34,6 +34,7 @@ pub(super) struct SnapshotOptions {
     pub repositories: std::sync::Arc<dyn super::RepositoryReader>,
     pub run_feeds: feeds::RunFeedSet,
     pub factory_feeds: feeds::FactoryFeedSet,
+    pub agent_feeds: agents::AgentFeedSet,
     pub previous_workspaces: Vec<super::schema::WorkspaceState>,
 }
 
@@ -66,7 +67,16 @@ fn initial_history(
     let configs = targets.configs.clone();
     std::thread::scope(|scope| {
         let worker = scope.spawn(|| {
-            agents::AgentHistory::load(&entries, &configs, options.unlisted, &options.config_dir)
+            use agents::AgentFeed;
+            agents::LocalAgentFeed {
+                entries,
+                configs,
+                unlisted: options.unlisted,
+                config_dir: options.config_dir.clone(),
+            }
+            .snapshot()
+            .map(|p| agents::AgentHistory::from_raw(p.timeline))
+            .unwrap_or_default()
         });
         targets.complete(0, publish);
         // A panicked scan leaves the map without agent history rather than taking the server down.
@@ -289,6 +299,13 @@ pub(super) fn assemble(
             },
         )
     });
+    let supplied_agents = agents::AgentContributions::load(&options.agent_feeds);
+    for (source, message) in &supplied_agents.diagnostics {
+        targets.entries.push(entries::error_entry(
+            &format!("agent-feed:{source}"),
+            message,
+        ));
+    }
     let previous = std::mem::take(&mut options.previous_workspaces);
     super::identity::merge_views(&mut options.previous_workspaces, previous);
     for view in &mut targets.workspaces {
@@ -342,6 +359,7 @@ pub(super) fn assemble(
     metadata.update_entries(&targets.entries);
     data["factories"] = Value::Array(targets.entries);
     super::compatibility::append(&mut data, &targets.workspaces);
+    supplied_agents.append(&mut data, &targets.workspaces);
     if let Some(data) = data.as_object_mut() {
         data.remove("hydrating");
     }
@@ -358,6 +376,7 @@ pub fn snapshot_once(config: &super::WorldConfig, all_runs: Option<Vec<Value>>) 
             focus: config.focus,
             runs: all_runs,
             factory_feeds: config.factory_feeds.clone(),
+            agent_feeds: config.agent_feeds.clone(),
             repositories: config.repositories.clone(),
             run_feeds: config.run_feeds.clone(),
             previous_workspaces: vec![],
@@ -394,6 +413,7 @@ pub fn snapshot_public_once(config: &super::WorldConfig) -> Value {
             focus: config.focus,
             runs: Some(Vec::new()),
             factory_feeds: feeds::FactoryFeedSet::none(),
+            agent_feeds: agents::AgentFeedSet::none(),
             repositories: config.repositories.clone(),
             run_feeds: feeds::RunFeedSet::default(),
             previous_workspaces: vec![],

@@ -4,7 +4,7 @@ use super::{entries, identity::ResolvedLink, schema::*};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-fn token(view: &WorkspaceState, kind: &str, id: &EntityId) -> String {
+pub(crate) fn token(view: &WorkspaceState, kind: &str, id: &EntityId) -> String {
     let mut sources = view.scope.sources.clone();
     sources.sort();
     sources.dedup();
@@ -73,7 +73,7 @@ fn profiles(
         .collect()
 }
 
-pub(super) fn append(data: &mut Value, views: &[WorkspaceState]) {
+pub(crate) fn append(data: &mut Value, views: &[WorkspaceState]) {
     use EntityKind as K;
     let mut normalized = Vec::new();
     super::identity::merge_views(&mut normalized, views.to_vec());

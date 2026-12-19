@@ -43,6 +43,7 @@ pub struct WorldStore {
     focus: Option<usize>,
     config_dir: PathBuf,
     factory_feeds: crate::feeds::FactoryFeedSet,
+    agent_feeds: crate::agents::AgentFeedSet,
     repositories: Arc<dyn super::RepositoryReader>,
     run_feeds: crate::feeds::RunFeedSet,
     cache: RwLock<Cached>,
@@ -66,6 +67,7 @@ impl WorldStore {
             focus,
             config_dir,
             factory_feeds,
+            agent_feeds,
             run_feeds,
             repositories,
         } = config;
@@ -78,6 +80,7 @@ impl WorldStore {
             focus,
             config_dir,
             factory_feeds,
+            agent_feeds,
             run_feeds,
             repositories,
             cache: RwLock::new(Cached::new(initial.clone()).unwrap_or_else(|_| Cached {
@@ -109,9 +112,10 @@ impl WorldStore {
         // When several checkouts share an identity the first one selects the replay HEAD.
         let feeds = self.factory_feeds.cache_keys();
         let runs = self.run_feeds.cache_keys();
+        let agents = self.agent_feeds.cache_keys();
         format!(
-            "checkout:{paths:?}|{}|{:?}|agents={}|feeds={feeds:?}|runs={runs:?}",
-            self.unlisted, self.focus, self.include_agents
+            "checkout:{paths:?}|{}|{:?}|agents={}|feeds={feeds:?}|runs={runs:?}|agent-feeds={agents:?}|config={:?}",
+            self.unlisted, self.focus, self.include_agents, self.config_dir
         )
     }
 

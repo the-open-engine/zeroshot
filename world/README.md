@@ -83,6 +83,14 @@ cargo run --manifest-path world/Cargo.toml --bin zeroshot-world -- --json --publ
 `embed.html` showcase parameters (`autoplay=1`, `loop=1`, `chrome=minimal`, `scrollZoom=focus`)
 and the `zeroshot-world:visibility` host message.
 
+## Supplying agent sessions
+
+Use `--agent-feed ./sessions.json` (repeatable) or `ZEROSHOT_WORLD_AGENT_FEED` to add live
+sessions and historical spans independently of factories. Explicit flags override the environment.
+External feeds do not enable local transcript scanning; add `--include-agents` separately.
+See [Agent feeds](../docs/world/agent-feeds.md) for a working example, custom harness metadata,
+identity links, executable adapters and the Rust `AgentFeed` interface.
+
 ## Visualizing external factories
 
 World visualizes hosted Platform factories, local daemons, or custom factory loops through the

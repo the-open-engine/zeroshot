@@ -5,7 +5,50 @@ import { FOLDER_PERIOD_MS, folderAt, workAt } from '../src/projection-agents';
 import { indexTemporalData } from '../src/projection-index';
 import { externalById } from '../src/selectors';
 import { buildWorld, createLayoutCache } from '../src/layout/world';
+import { townIdOf } from '../src/repository-bindings';
+import { playbackClock, replayEpoch, timelineExtent, timelineSpan } from '../src/timeline-state';
 import { testState } from './state-fixture';
+
+test('feed-only history establishes an overview range for playback and scrubbing', () => {
+  const state = testState();
+  const from = Date.parse('2026-12-08T10:00:00Z');
+  const to = from + 3600_000;
+  state.externalAgentTimeline = [{ id: 'feed', title: 'Independent history',
+    startedMs: from, endedMs: to, spans: [[from, to]] }];
+  assert.deepEqual(state.factories, []);
+  assert.deepEqual(timelineExtent(state), { minT: from, maxT: to, scoped: [] });
+  assert.equal(timelineSpan(state)?.fullMinT, from);
+  state.tlLive = false;
+  state.tlFrac = 0.25;
+  assert.equal(replayEpoch(state), from + 900_000);
+  const clock = playbackClock(state);
+  assert.ok(clock?.kind === 'rate');
+  assert.equal(clock.atMs, from + 900_000);
+  assert.equal(externalAgentsAt(state, replayEpoch(state))[0]?.state, 'working');
+  state.tlFrac = 0.75;
+  assert.equal(replayEpoch(state), from + 2700_000);
+  state.externalAgentTimeline = [];
+  assert.equal(timelineExtent(state), null, 'an empty overview still has no range');
+});
+
+test('unattached history does not extend a focused or filtered replay range', () => {
+  const state = testState();
+  const from = Date.parse('2026-12-08T10:00:00Z');
+  state.externalAgentTimeline = [{ id: 'feed', title: 'Independent history',
+    startedMs: from, endedMs: from + 3600_000 }];
+  for (const filter of ['onlyActive', 'onlyFactories', 'onlyWorked24h'] as const) {
+    state[filter] = true;
+    assert.equal(timelineExtent(state), null, filter);
+    state[filter] = false;
+  }
+  state.factories = [{ factory: 'repo', kind: 'repo', lanes: [] }];
+  state.focusTownId = townIdOf(state.factories[0]);
+  assert.equal(timelineExtent(state), null, 'a focused empty repository excludes unattached history');
+  state.externalAgentTimeline.push({ id: 'attached', title: 'Repository history', attachedTo: 'repo',
+    startedMs: from + 7200_000, endedMs: from + 10800_000 });
+  assert.equal(timelineExtent(state)?.minT, from + 7200_000);
+  assert.equal(timelineExtent(state)?.maxT, from + 10800_000);
+});
 
 test('short observed work replays at its recorded folder after idle, metadata enrichment and exit', () => {
   const state = testState();
@@ -117,4 +160,38 @@ test('a replayed agent works in the building its transcript put it in that half 
   const fileTrail: [number, string][] = [[from + 1000, 'target/debug/a.d'], [from + 2000, 'target/debug/b.d'], [from + 3000, 'web/src/app.ts']];
   assert.deepEqual(workAt({ fileTrail }, from + 5000, new Set(['web'])), { folder: 'web', workPath: 'web/src' });
   assert.equal(workAt({ fileTrail }, from + 5000).folder, 'target', 'without the town it counts what it saw');
+});
+
+test('state-only start observations retain historical folder routing and explicit folders take precedence', () => {
+  const from = Math.ceil(Date.parse('2026-12-08T10:00:00Z') / FOLDER_PERIOD_MS) * FOLDER_PERIOD_MS;
+  const state = testState();
+  state.factories = [{ factory: 'repo', kind: 'repo', lanes: [],
+    folders: [{ name: 'docs', files: 1, loc: 1 }, { name: 'src', files: 1, loc: 1 }] }];
+  const fileTrail: [number, string][] = [
+    [from + 1000, 'target/debug/a.d'], [from + 2000, 'target/debug/b.d'],
+    [from + 3000, 'docs/guide/readme.md'], [from + FOLDER_PERIOD_MS + 1000, 'src/lib/main.rs'],
+  ];
+  for (const trail of [
+    { fileTrail },
+    { fileTrail, workTrail: [[from + 1000, 'docs/guide'], [from + FOLDER_PERIOD_MS + 1000, 'src/lib']] as [number, string][] },
+    {},
+  ]) {
+    state.externalAgentTimeline = [{ id: 'feed', title: 'Feed session', attachedTo: 'repo',
+      startedMs: from, live: true, state: 'working', folder: 'current', workPath: 'current/path', ...trail,
+      observations: [{ atMs: from, state: 'needs_input' }] }];
+    indexTemporalData(state);
+    for (const [at, folder, path] of [
+      [from + 5000, 'docs', 'docs/guide'],
+      [from + FOLDER_PERIOD_MS + 5000, 'src', 'src/lib'],
+    ] as const) {
+      const agent = externalAgentsAt(state, at)[0];
+      assert.equal(agent.state, 'needs_input', 'the synthesized start state is retained');
+      assert.equal(agent.folder, 'fileTrail' in trail ? folder : 'current');
+      assert.equal(agent.workPath, 'fileTrail' in trail ? path : 'current/path');
+    }
+    state.externalAgentTimeline[0].observations = [{ atMs: from, state: 'needs_input', folder: 'recorded' }];
+    assert.equal(externalAgentsAt(state, from + 5000)[0].folder, 'recorded', 'explicit observations keep their location');
+    state.externalAgentTimeline[0].observations.push({ atMs: from + 6000, state: 'stopped' });
+    assert.deepEqual(externalAgentsAt(state, from + 7000), [], 'location inference cannot reopen a stopped observation');
+  }
 });

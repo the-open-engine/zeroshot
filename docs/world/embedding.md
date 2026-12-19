@@ -59,7 +59,7 @@ cargo run --locked --manifest-path world/Cargo.toml --bin zeroshot-world -- --js
 Add `--include-village` to embed compact SHA-free village atlases for interactive building
 drill-down (requires `--public`).
 
-`--public` requires `--json` and cannot be combined with `--factory-feed`. It preserves
+`--public` requires `--json` and cannot be combined with `--factory-feed` or `--agent-feed`. It preserves
 settlements, folder histories and cross-repository relation edges while stripping:
 
 - Local machine paths (`repoRoot`, `checkoutRoot`, `branch`, `worktree`, `diff`).

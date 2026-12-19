@@ -163,7 +163,7 @@ enum WorldAction {
     ///
     /// Only the selected checkouts contribute to the video. No agent sessions, local runs
     /// or factory feeds are included. Review visible repository and folder names before sharing.
-    Render(WorldRenderArgs),
+    Render(Box<WorldRenderArgs>),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Args)]
@@ -248,6 +248,10 @@ enum InterfaceCommand {
         /// Factory feed source (repeatable): a factory-feed-v1 JSON file or executable command.
         #[arg(long = "factory-feed", value_name = "SOURCE")]
         factory_feeds: Vec<String>,
+
+        /// Agent feed source (repeatable): an agent-feed-v1 JSON file or executable command (env: ZEROSHOT_WORLD_AGENT_FEED).
+        #[arg(long = "agent-feed", value_name = "SOURCE")]
+        agent_feeds: Vec<String>,
 
         /// Visualize hosted Platform factories from this configured target (e.g. platform).
         #[arg(long, value_name = "NAME")]
@@ -675,11 +679,14 @@ enum TemplateName {
 
     /// Review a PR with parallel specialist reviewers, verify their findings, and post one report.
     CodeReview,
+
+    /// Review a PR for concrete bugs, regressions and severe inefficiencies and post one report.
+    CodeReviewFocused,
 }
 
 #[derive(Debug, Args)]
 struct DeliveryArgs {
-    /// Template delivery mode. Defaults to pull_request for software-change, comment for issue-review, pr-review and code-review, otherwise none.
+    /// Template delivery mode. Defaults to pull_request for software-change, comment for review templates, otherwise none.
     #[arg(long, value_name = "MODE", conflicts_with_all = ["push", "pr", "ship"])]
     delivery: Option<String>,
 

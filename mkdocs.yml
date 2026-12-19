@@ -86,6 +86,7 @@ nav:
       - Overview: world/index.md
       - Export a video: world/render.md
       - Factory feeds: world/factory-feeds.md
+      - Agent feeds: world/agent-feeds.md
       - Embed and public snapshots: world/embedding.md
   - Reference:
       - CLI: zeroshot-cli.md

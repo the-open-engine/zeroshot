@@ -27,6 +27,7 @@ _PROTOCOL_FILES = (
     ("worker.schema.json", "worker.schema.json"),
 )
 _WORLD_FILES = (
+    ("agent-feed-v1.schema.json", "agent-feed-v1.schema.json"),
     ("factory-feed-v1.schema.json", "factory-feed-v1.schema.json"),
     ("snapshot-v1.schema.json", "snapshot-v1.schema.json"),
 )

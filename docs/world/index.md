@@ -42,6 +42,7 @@ sources are opt-in:
 
 - `--all` discovers local repositories from the current workspace, configured World targets and
   recorded zeroshot runs.
+- `--agent-feed SOURCE` adds supplied live sessions and history; see [Agent feeds](agent-feeds.md).
 - `--include-agents` reads external coding agents' local session archives on this machine.
 - `--target NAME` and `--factory-feed SOURCE` add live or exported factories without requiring a
   local checkout; see [Factory feeds](factory-feeds.md).
@@ -60,6 +61,7 @@ a free port. World reads history locally; it cannot start or steer agents.
 | `--all`                 | Discover repositories in the workspace, configured targets and local run history            |
 | `--include-agents`      | Also read local session archives from external coding agents                                |
 | `--target NAME`         | Visualize hosted Platform factories from a configured target (for example, `platform`)      |
+| `--agent-feed SOURCE`   | Repeatable `agent-feed-v1` JSON file or executable; does not scan local transcripts         |
 | `--factory-feed SOURCE` | Repeatable `factory-feed-v1` JSON file or executable command                                |
 | `--no-open`             | Print the player URL without opening a browser                                              |
 | `--port PORT`           | Bind this loopback port (`0` picks a free port)                                             |

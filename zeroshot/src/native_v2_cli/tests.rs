@@ -618,7 +618,8 @@ fn template_list_and_show_are_static_and_emit_ordinary_json() {
             "auto-research",
             "issue-review",
             "pr-review",
-            "code-review"
+            "code-review",
+            "code-review-focused"
         ])
     );
 

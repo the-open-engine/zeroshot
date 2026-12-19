@@ -568,3 +568,32 @@ fn world_command_parses_target_flag_and_hosted_only_default_scope() {
         other => panic!("expected World command, got {other:?}"),
     }
 }
+
+#[test]
+fn world_command_accepts_repeated_agent_sources_without_enabling_local_transcripts() {
+    let command = parse_native_v2_args(
+        [
+            "world",
+            "--agent-feed",
+            "one.json",
+            "--agent-feed",
+            "local-adapter",
+        ]
+        .into_iter()
+        .map(OsString::from),
+    )
+    .assert_value();
+    match command {
+        NativeV2CliCommand::World {
+            agent_feeds,
+            include_agents,
+            all,
+            ..
+        } => {
+            assert_eq!(agent_feeds, ["one.json", "local-adapter"]);
+            assert!(!include_agents);
+            assert!(!all);
+        }
+        other => panic!("expected World command, got {other:?}"),
+    }
+}

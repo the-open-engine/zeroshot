@@ -21,7 +21,7 @@ use std::time::UNIX_EPOCH;
 pub(super) const TIMELINE_SESSIONS: usize = 1200;
 
 /// What the parsers keep from a transcript. A cached parse from an older version is read again.
-const PARSED: u32 = 4;
+const PARSED: u32 = 5;
 
 pub(super) struct SessionCache {
     path: PathBuf,
@@ -308,6 +308,12 @@ pub fn external_agent_timeline(
 pub(crate) struct AgentHistory(Vec<Value>);
 
 impl AgentHistory {
+    pub(crate) fn from_raw(rows: Vec<Value>) -> Self {
+        Self(rows)
+    }
+    pub(super) fn into_raw(self) -> Vec<Value> {
+        self.0
+    }
     /// Keep per-target recency independent of the bounded replay timeline.
     pub(crate) fn index_activity(&self, entries: &mut [Value], configs: &[FactoryBinding]) {
         let index = Index::build(entries, configs);

@@ -328,9 +328,27 @@ impl FactoryFeedSource {
 
     /// Fetch and validate a `factory-feed-v1` payload using the supplied `Host`.
     pub fn snapshot_with(&self, host: &dyn Host) -> Result<FactoryFeedPayload> {
+        parse_payload(&self.read_with(host, "factory")?)
+    }
+
+    pub(crate) fn read_with(&self, host: &dyn Host, kind: &str) -> Result<String> {
         match self {
-            Self::File(path) => read_feed_file(path),
-            Self::Command(binary) => invoke_feed_command(binary, host),
+            Self::File(path) => fs::read_to_string(path).map_err(|err| {
+                WorldError::External(format!("cannot read {kind} feed {}: {err}", path.display()))
+            }),
+            Self::Command(binary) => {
+                let command = vec![binary.to_string_lossy().into_owned()];
+                let done = host.run(&command, None, 90, None);
+                if !done.ok() {
+                    return Err(WorldError::External(format!(
+                        "{kind} feed '{}' failed (rc={}): {}",
+                        binary.display(),
+                        done.code,
+                        done.text().chars().take(300).collect::<String>()
+                    )));
+                }
+                Ok(done.out)
+            }
         }
     }
 }
@@ -392,30 +410,6 @@ fn parse_payload(raw: &str) -> Result<FactoryFeedPayload> {
         }
     }
     Ok(payload)
-}
-
-fn read_feed_file(path: &Path) -> Result<FactoryFeedPayload> {
-    let raw = fs::read_to_string(path).map_err(|err| {
-        WorldError::External(format!(
-            "cannot read factory feed {}: {err}",
-            path.display()
-        ))
-    })?;
-    parse_payload(&raw)
-}
-
-fn invoke_feed_command(binary: &Path, host: &dyn Host) -> Result<FactoryFeedPayload> {
-    let command = vec![binary.to_string_lossy().into_owned()];
-    let done = host.run(&command, None, 90, None);
-    if !done.ok() {
-        return Err(WorldError::External(format!(
-            "factory feed '{}' failed (rc={}): {}",
-            binary.display(),
-            done.code,
-            done.text().chars().take(300).collect::<String>()
-        )));
-    }
-    parse_payload(&done.out)
 }
 
 /// Already-resolved set of factory feeds.
