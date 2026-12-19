@@ -427,48 +427,54 @@ fn resolve(row: &AgentFeedSession, data: &Value, views: &[WorkspaceState]) -> Op
         return unique(targets.into_iter());
     }
     if let Some(alias) = &row.agent.attached_to {
-        // Native projections have opaque run keys. Resolve original IDs and verified
-        // aliases in the authorized view before selecting their repository owner.
-        let native = views
-            .iter()
-            .filter(|v| row.scope.as_ref().is_none_or(|s| s == &v.scope.id))
-            .flat_map(|view| {
-                view.links().into_iter().filter_map(move |link| {
-                    let matches = link.kind == "runRepository"
-                        && view
-                            .runs
-                            .iter()
-                            .map(|r| &r.id)
-                            .chain(
-                                view.aliases
-                                    .iter()
-                                    .filter(|a| a.kind == EntityKind::Run)
-                                    .map(|a| &a.alias),
-                            )
-                            .any(|id| {
-                                id.id == *alias
-                                    && view.resolve(EntityKind::Run, id) == Some(&link.from)
-                            });
-                    matches.then(|| token(view, "repository", &link.to))
+        // Keep every authorized claim: an unresolved owner cannot prove an alias unique.
+        let mut native = Vec::new();
+        for view in views.iter().filter(|v| {
+            !v.scope.id.is_empty() && row.scope.as_ref().is_none_or(|s| s == &v.scope.id)
+        }) {
+            let links = view.links();
+            for id in view
+                .runs
+                .iter()
+                .map(|r| &r.id)
+                .chain(
+                    view.aliases
+                        .iter()
+                        .filter(|a| a.kind == EntityKind::Run)
+                        .map(|a| &a.alias),
+                )
+                .filter(|id| {
+                    id.id == *alias
+                        && !id.source.is_empty()
+                        && view.scope.sources.contains(&id.source)
                 })
-            })
-            .flat_map(|name| {
-                entries
+            {
+                let run = view.resolve(EntityKind::Run, id)?;
+                let owner = links
                     .iter()
-                    .filter(move |e| e["factory"] == name)
-                    .cloned()
-            });
+                    .find(|l| l.kind == "runRepository" && l.from == *run)?;
+                let name = token(view, "repository", &owner.to);
+                native.push(unique(
+                    entries.iter().filter(|e| e["factory"] == name).cloned(),
+                )?);
+            }
+        }
         let direct = entries.iter().filter(|e| e["factory"] == *alias).cloned();
         let run = items(&data["expeditionTimeline"])
             .iter()
             .filter(|r| r["run"] == *alias || r["origin"]["id"] == *alias)
-            .flat_map(|r| {
-                entries.iter().filter(move |e| {
-                    e["factory"] == r["attachedTo"]
-                        && (r["repoId"].is_null() || r["repoId"] == e["repoId"])
-                })
+            .map(|r| {
+                unique(
+                    entries
+                        .iter()
+                        .filter(|e| {
+                            e["factory"] == r["attachedTo"]
+                                && (r["repoId"].is_null() || r["repoId"] == e["repoId"])
+                        })
+                        .cloned(),
+                )
             })
-            .cloned();
+            .collect::<Option<Vec<_>>>()?;
         return unique(direct.chain(run).chain(native).filter(|e| {
             row.agent
                 .repo_id

@@ -210,6 +210,114 @@ fn agent_native_run_aliases_reuse_authorized_links_and_require_a_unique_owner() 
 }
 
 #[test]
+fn agent_native_run_aliases_keep_unresolved_claims_when_checking_uniqueness() {
+    for scenario in [
+        "available",
+        "same-owner",
+        "missing-owner",
+        "conflicting-run",
+        "missing-alias",
+        "conflicting-alias",
+        "foreign",
+    ] {
+        let mut value = json!({
+            "scope":{"id":"authorized","sources":["one","two","alias"]},
+            "repositories":[
+                {"id":{"source":"one","id":"repo"},"label":"One"},
+                {"id":{"source":"two","id":"repo"},"label":"Two"}
+            ],
+            "runs":[
+                {"id":{"source":"one","id":"shared"},"repository":{"source":"one","id":"repo"}},
+                {"id":{"source":"two","id":"shared"},"repository":{"source":"two","id":"repo"}}
+            ],
+            "aliases":[]
+        });
+        match scenario {
+            "same-owner" => value["runs"][1]["repository"]["source"] = json!("one"),
+            "missing-owner" => {
+                value["repositories"].as_array_mut().unwrap().pop();
+            }
+            "conflicting-run" => {
+                value["runs"].as_array_mut().unwrap().push(json!({"id":{"source":"two","id":"shared"},"repository":{"source":"one","id":"repo"}}));
+            }
+            "missing-alias" | "conflicting-alias" => {
+                value["runs"][1]["id"]["id"] = json!("other");
+                value["aliases"] = json!([{"kind":"run","alias":{"source":"alias","id":"shared"},"canonical":{"source":"two","id":"missing"}}]);
+                if scenario == "conflicting-alias" {
+                    value["aliases"][0]["canonical"]["id"] = json!("other");
+                    value["aliases"].as_array_mut().unwrap().push(json!({"kind":"run","alias":{"source":"alias","id":"shared"},"canonical":{"source":"one","id":"shared"}}));
+                }
+            }
+            "foreign" => value["runs"][1]["id"]["source"] = json!("foreign"),
+            _ => {}
+        }
+        let mut view: WorkspaceState = serde_json::from_value(value).unwrap();
+        for _ in 0..2 {
+            let mut data = data();
+            crate::world::compatibility::append(&mut data, std::slice::from_ref(&view));
+            let owner = token(&view, "repository", &view.repositories[0].id);
+            for constrained in [false, true] {
+                let mut row: AgentFeedSession =
+                    serde_json::from_value(json!({"attachedTo":"shared"})).unwrap();
+                if constrained {
+                    row.agent.repo_id = Some(owner.clone());
+                }
+                let expected = matches!(scenario, "same-owner" | "foreign")
+                    || scenario == "available" && constrained;
+                assert_eq!(
+                    resolve(&row, &data, std::slice::from_ref(&view)).is_some(),
+                    expected,
+                    "{scenario}, repo constraint: {constrained}"
+                );
+            }
+            let scoped =
+                serde_json::from_value(json!({"run":{"source":"one","id":"shared"}})).unwrap();
+            assert_eq!(
+                resolve(&scoped, &data, std::slice::from_ref(&view)).unwrap()["factory"],
+                owner
+            );
+            view.runs.reverse();
+            view.aliases.reverse();
+        }
+    }
+}
+
+#[test]
+fn agent_projected_run_aliases_keep_unresolved_owner_claims() {
+    for scenario in ["available", "missing-owner", "mismatched-owner"] {
+        let mut data = data();
+        data["expeditionTimeline"] = json!([
+            {"run":"opaque-one","origin":{"source":"one","id":"shared"},"attachedTo":"remote","repoId":"verified-repo"},
+            {"run":"opaque-two","origin":{"source":"two","id":"shared"},"attachedTo":"other","repoId":"other"}
+        ]);
+        if scenario == "missing-owner" {
+            data["factories"].as_array_mut().unwrap().pop();
+        }
+        if scenario == "mismatched-owner" {
+            data["expeditionTimeline"][1]["repoId"] = json!("missing");
+        }
+        for _ in 0..2 {
+            for constrained in [false, true] {
+                let mut row: AgentFeedSession =
+                    serde_json::from_value(json!({"attachedTo":"shared"})).unwrap();
+                if constrained {
+                    row.agent.repo_id = Some("verified-repo".into());
+                }
+                assert_eq!(
+                    resolve(&row, &data, &[]).is_some(),
+                    scenario == "available" && constrained,
+                    "{scenario}, repo constraint: {constrained}"
+                );
+            }
+            let scoped =
+                serde_json::from_value(json!({"run":{"source":"one","id":"shared"}})).unwrap();
+            assert_eq!(resolve(&scoped, &data, &[]).unwrap()["factory"], "remote");
+            data["expeditionTimeline"].as_array_mut().unwrap().reverse();
+        }
+    }
+}
+
+#[test]
 fn agent_public_export_never_invokes_injected_feeds() {
     let dir = tempfile::tempdir().unwrap();
     let feed = provider(

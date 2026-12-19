@@ -386,17 +386,46 @@ async function verify() {
   assert.deepEqual(native.factories.map((r) => r.displayName).sort(), ['Other', 'Remote']);
   const nativeRepo = native.factories.find((r) => r.displayName === 'Remote');
   assert.ok(native.expeditionTimeline.every((r) => r.run !== 'native-run' && !r.origin));
-  for (const field of ['externalAgents', 'externalAgentTimeline']) {
-    assert.equal(native[field].length, 3);
-    for (const row of native[field]) {
-      if (row.sessionId === 'ambiguous') {
-        assert.equal(row.attachedTo, undefined);
-        assert.equal(row.repoId, undefined);
-      } else {
-        assert.equal(row.attachedTo, nativeRepo.factory);
-        assert.equal(row.repoId, nativeRepo.repoId);
+  const verifyNativeSessions = (snapshot) => {
+    for (const field of ['externalAgents', 'externalAgentTimeline']) {
+      assert.equal(snapshot[field].length, 3);
+      for (const row of snapshot[field]) {
+        if (row.sessionId === 'ambiguous') {
+          assert.equal(row.attachedTo, undefined);
+          assert.equal(row.repoId, undefined);
+        } else {
+          assert.equal(row.attachedTo, nativeRepo.factory);
+          assert.equal(row.repoId, nativeRepo.repoId);
+        }
+        assert.equal(row.checkoutRoot, null);
       }
-      assert.equal(row.checkoutRoot, null);
+    }
+  };
+  verifyNativeSessions(native);
+  for (const scenario of ['missing-owner', 'conflicting-run']) {
+    const partial = structuredClone(native.workspaces[0]);
+    if (scenario === 'missing-owner') {
+      partial.repositories = partial.repositories.filter((r) => r.id.source !== 'other');
+    } else {
+      const conflict = structuredClone(partial.runs.find((r) => r.id.source === 'other'));
+      conflict.repository = { source: 'provider', id: 'repo' };
+      partial.runs.push(conflict);
+    }
+    for (let order = 0; order < 2; order++) {
+      writeFileSync(
+        nativeFeed,
+        JSON.stringify({ version: 1, factories: [], workspaces: [partial] })
+      );
+      verifyNativeSessions(
+        await launch(
+          workspace,
+          ['--factory-feed', nativeFeed, '--agent-feed', nativeAgentFeed],
+          null,
+          3
+        )
+      );
+      partial.runs.reverse();
+      partial.repositories.reverse();
     }
   }
   if (process.argv[3] === '--smoke') {
