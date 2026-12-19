@@ -148,6 +148,73 @@ fn agent_original_run_aliases_attach_live_and_historical_sessions_without_a_chec
 }
 
 #[test]
+fn agent_native_run_aliases_attach_without_a_checkout_and_reject_ambiguous_ids() {
+    let f = Fixture::new();
+    let factory = feed(
+        &f,
+        "native-factory",
+        json!({"version":1,"factories":[],"workspaces":[{
+            "scope":{"id":"authorized","sources":["provider","other"]},
+            "factories":[],"eligibility":[],"graphs":[],"executions":[],"sessions":[],
+            "artifacts":[],"work":[],"repositoryRelations":[],"aliases":[],
+            "repositories":[
+                {"id":{"source":"provider","id":"repo"},"label":"Remote"},
+                {"id":{"source":"other","id":"repo"},"label":"Other"}
+            ],
+            "runs":[
+                {"id":{"source":"provider","id":"native-run"},"repository":{"source":"provider","id":"repo"}},
+                {"id":{"source":"provider","id":"shared"},"repository":{"source":"provider","id":"repo"}},
+                {"id":{"source":"other","id":"shared"},"repository":{"source":"other","id":"repo"}}
+            ]
+        }]}),
+    );
+    let sessions = json!([
+        {"id":"unique","title":"Native run alias","attachedTo":"native-run"},
+        {"id":"scoped","title":"Scoped run","run":{"source":"provider","id":"native-run"}},
+        {"id":"ambiguous","title":"Reused ID","attachedTo":"shared"}
+    ]);
+    let agents = feed(
+        &f,
+        "native-agents",
+        json!({"version":1,"agents":sessions,"timeline":sessions}),
+    );
+    let result = command(
+        &f,
+        &[
+            "--json",
+            "--factory-feed",
+            factory.to_str().unwrap(),
+            "--agent-feed",
+            agents.to_str().unwrap(),
+        ],
+    );
+    assert!(result.ok(), "{}", result.text());
+    let data: Value = serde_json::from_str(&result.out).unwrap();
+    schema::validate(&data);
+    let remote = data["factories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["displayName"] == "Remote")
+        .unwrap();
+    assert!(remote["checkoutRoot"].is_null());
+    for field in ["externalAgents", "externalAgentTimeline"] {
+        let rows = data[field].as_array().unwrap();
+        assert_eq!(rows.len(), 3);
+        for row in rows {
+            if row["sessionId"] == "ambiguous" {
+                assert!(row["attachedTo"].is_null());
+                assert!(row["repoId"].is_null());
+            } else {
+                assert_eq!(row["attachedTo"], remote["factory"]);
+                assert_eq!(row["repoId"], remote["repoId"]);
+            }
+            assert!(row["checkoutRoot"].is_null());
+        }
+    }
+}
+
+#[test]
 fn public_export_rejects_explicit_agent_feeds_and_skips_environment_adapters_and_local_transcripts()
 {
     let mut f = Fixture::new();

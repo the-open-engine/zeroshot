@@ -427,6 +427,37 @@ fn resolve(row: &AgentFeedSession, data: &Value, views: &[WorkspaceState]) -> Op
         return unique(targets.into_iter());
     }
     if let Some(alias) = &row.agent.attached_to {
+        // Native projections have opaque run keys. Resolve original IDs and verified
+        // aliases in the authorized view before selecting their repository owner.
+        let native = views
+            .iter()
+            .filter(|v| row.scope.as_ref().is_none_or(|s| s == &v.scope.id))
+            .flat_map(|view| {
+                view.links().into_iter().filter_map(move |link| {
+                    let matches = link.kind == "runRepository"
+                        && view
+                            .runs
+                            .iter()
+                            .map(|r| &r.id)
+                            .chain(
+                                view.aliases
+                                    .iter()
+                                    .filter(|a| a.kind == EntityKind::Run)
+                                    .map(|a| &a.alias),
+                            )
+                            .any(|id| {
+                                id.id == *alias
+                                    && view.resolve(EntityKind::Run, id) == Some(&link.from)
+                            });
+                    matches.then(|| token(view, "repository", &link.to))
+                })
+            })
+            .flat_map(|name| {
+                entries
+                    .iter()
+                    .filter(move |e| e["factory"] == name)
+                    .cloned()
+            });
         let direct = entries.iter().filter(|e| e["factory"] == *alias).cloned();
         let run = items(&data["expeditionTimeline"])
             .iter()
@@ -438,7 +469,7 @@ fn resolve(row: &AgentFeedSession, data: &Value, views: &[WorkspaceState]) -> Op
                 })
             })
             .cloned();
-        return unique(direct.chain(run).filter(|e| {
+        return unique(direct.chain(run).chain(native).filter(|e| {
             row.agent
                 .repo_id
                 .as_ref()

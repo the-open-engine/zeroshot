@@ -135,6 +135,81 @@ fn agent_scoped_repository_and_run_links_reuse_authorized_identity_resolution() 
 }
 
 #[test]
+fn agent_native_run_aliases_reuse_authorized_links_and_require_a_unique_owner() {
+    let mut view: WorkspaceState = serde_json::from_value(json!({
+        "scope":{"id":"authorized","sources":["provider","other","alias"]},
+        "repositories":[
+            {"id":{"source":"provider","id":"repo"},"label":"Remote"},
+            {"id":{"source":"other","id":"repo"},"label":"Other"}
+        ],
+        "runs":[
+            {"id":{"source":"provider","id":"native-run"},"repository":{"source":"provider","id":"repo"}},
+            {"id":{"source":"provider","id":"shared"},"repository":{"source":"provider","id":"repo"}},
+            {"id":{"source":"other","id":"shared"},"repository":{"source":"other","id":"repo"}},
+            {"id":{"source":"provider","id":"same-owner"},"repository":{"source":"provider","id":"repo"}},
+            {"id":{"source":"other","id":"same-owner"},"repository":{"source":"provider","id":"repo"}},
+            {"id":{"source":"provider","id":"conflict"},"repository":{"source":"provider","id":"repo"}},
+            {"id":{"source":"provider","id":"conflict"},"repository":{"source":"other","id":"repo"}},
+            {"id":{"source":"foreign","id":"foreign-run"},"repository":{"source":"provider","id":"repo"}},
+            {"id":{"source":"provider","id":"missing-repo"},"repository":{"source":"provider","id":"missing"}}
+        ],
+        "aliases":[{"kind":"run","alias":{"source":"alias","id":"old-run"},"canonical":{"source":"provider","id":"native-run"}}]
+    })).unwrap();
+    let remote = token(&view, "repository", &view.repositories[0].id);
+    let other = token(&view, "repository", &view.repositories[1].id);
+    for _ in 0..2 {
+        let mut data = data();
+        crate::world::compatibility::append(&mut data, std::slice::from_ref(&view));
+        for (link, expected) in [
+            (json!({"attachedTo":"native-run"}), Some(&remote)),
+            (json!({"attachedTo":"old-run"}), Some(&remote)),
+            (json!({"attachedTo":"same-owner"}), Some(&remote)),
+            (json!({"attachedTo":"shared"}), None),
+            (
+                json!({"attachedTo":"shared","repoId":remote}),
+                Some(&remote),
+            ),
+            (json!({"attachedTo":"shared","repoId":other}), Some(&other)),
+            (json!({"attachedTo":"native-run","repoId":other}), None),
+            (json!({"attachedTo":"native-run","scope":"foreign"}), None),
+            (json!({"attachedTo":"conflict"}), None),
+            (json!({"attachedTo":"foreign-run"}), None),
+            (json!({"attachedTo":"missing-repo"}), None),
+            (
+                json!({"attachedTo":"native-run","run":{"source":"foreign","id":"native-run"}}),
+                None,
+            ),
+        ] {
+            let row = serde_json::from_value(link.clone()).unwrap();
+            assert_eq!(
+                resolve(&row, &data, std::slice::from_ref(&view))
+                    .and_then(|e| e["repoId"].as_str().map(str::to_owned)),
+                expected.cloned(),
+                "{link}"
+            );
+        }
+        view.runs.reverse();
+    }
+    let mut second = view.clone();
+    second.scope.id = "second".into();
+    let second_repo = token(&second, "repository", &second.repositories[0].id);
+    let views = [view, second];
+    let mut data = data();
+    crate::world::compatibility::append(&mut data, &views);
+    for (scope, expected) in [
+        (None, None),
+        (Some("authorized"), Some(remote)),
+        (Some("second"), Some(second_repo)),
+    ] {
+        let row = serde_json::from_value(json!({"attachedTo":"native-run","scope":scope})).unwrap();
+        assert_eq!(
+            resolve(&row, &data, &views).and_then(|e| e["repoId"].as_str().map(str::to_owned)),
+            expected
+        );
+    }
+}
+
+#[test]
 fn agent_public_export_never_invokes_injected_feeds() {
     let dir = tempfile::tempdir().unwrap();
     let feed = provider(

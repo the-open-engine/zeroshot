@@ -108,6 +108,10 @@ function checkout(name) {
 function verifySettlements(factories) {
   for (const entry of factories) {
     if (entry.kind === 'factory' && !entry.settlement) continue;
+    if (entry.kind === 'repo' && !entry.repoRoot && !entry.checkoutRoot) {
+      assert.equal(entry.settlement, undefined);
+      continue;
+    }
     const { settlement } = entry;
     assert.equal(settlement.totalCommits, 3);
     const frames = settlement.timeline;
@@ -146,7 +150,7 @@ async function launch(cwd, args, expected, sessions = 0, extraEnv = {}) {
         const response = await fetch(url + '/status.json', { signal: AbortSignal.timeout(5000) });
         const snapshot = await response.json();
         if (!snapshot.loading && !snapshot.hydrating && !snapshot.startupPreview) {
-          assert.deepEqual(snapshot.factories.map((f) => f.factory).sort(), expected);
+          if (expected) assert.deepEqual(snapshot.factories.map((f) => f.factory).sort(), expected);
           const targets = await (await fetch(url + '/api/targets')).json();
           assert.equal(targets.editable, args.includes('--all'));
           const suggestions = await fetch(url + '/api/targets/suggest');
@@ -325,6 +329,75 @@ async function verify() {
     assert.equal(remote[field][0].attachedTo, 'remote');
     assert.equal(remote[field][0].repoId, 'remote-repo');
     assert.equal(remote[field][0].checkoutRoot, null);
+  }
+  const nativeFeed = join(root, 'native-runs.json');
+  const nativeAgentFeed = join(root, 'native-agents.json');
+  writeFileSync(
+    nativeFeed,
+    JSON.stringify({
+      version: 1,
+      factories: [],
+      workspaces: [
+        {
+          scope: { id: 'authorized', sources: ['provider', 'other'] },
+          factories: [],
+          eligibility: [],
+          graphs: [],
+          executions: [],
+          sessions: [],
+          artifacts: [],
+          work: [],
+          repositoryRelations: [],
+          aliases: [],
+          repositories: [
+            { id: { source: 'provider', id: 'repo' }, label: 'Remote' },
+            { id: { source: 'other', id: 'repo' }, label: 'Other' },
+          ],
+          runs: [
+            {
+              id: { source: 'provider', id: 'native-run' },
+              repository: { source: 'provider', id: 'repo' },
+            },
+            {
+              id: { source: 'provider', id: 'shared' },
+              repository: { source: 'provider', id: 'repo' },
+            },
+            { id: { source: 'other', id: 'shared' }, repository: { source: 'other', id: 'repo' } },
+          ],
+        },
+      ],
+    })
+  );
+  const nativeSessions = [
+    { id: 'unique', title: 'Native run alias', attachedTo: 'native-run' },
+    { id: 'scoped', title: 'Scoped run', run: { source: 'provider', id: 'native-run' } },
+    { id: 'ambiguous', title: 'Reused ID', attachedTo: 'shared' },
+  ];
+  writeFileSync(
+    nativeAgentFeed,
+    JSON.stringify({ version: 1, agents: nativeSessions, timeline: nativeSessions })
+  );
+  const native = await launch(
+    workspace,
+    ['--factory-feed', nativeFeed, '--agent-feed', nativeAgentFeed],
+    null,
+    3
+  );
+  assert.deepEqual(native.factories.map((r) => r.displayName).sort(), ['Other', 'Remote']);
+  const nativeRepo = native.factories.find((r) => r.displayName === 'Remote');
+  assert.ok(native.expeditionTimeline.every((r) => r.run !== 'native-run' && !r.origin));
+  for (const field of ['externalAgents', 'externalAgentTimeline']) {
+    assert.equal(native[field].length, 3);
+    for (const row of native[field]) {
+      if (row.sessionId === 'ambiguous') {
+        assert.equal(row.attachedTo, undefined);
+        assert.equal(row.repoId, undefined);
+      } else {
+        assert.equal(row.attachedTo, nativeRepo.factory);
+        assert.equal(row.repoId, nativeRepo.repoId);
+      }
+      assert.equal(row.checkoutRoot, null);
+    }
   }
   if (process.argv[3] === '--smoke') {
     await launch(join(first, 'src'), [], ['alpha']);
