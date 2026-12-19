@@ -82,7 +82,7 @@ impl CodexProtocol {
         }
         if let Some(error) = message.get("error") {
             self.pending = None;
-            self.decoder.reject_request(error)?;
+            self.decoder.reject_request(error, id == 2)?;
             return Ok(Vec::new());
         }
         let result = message

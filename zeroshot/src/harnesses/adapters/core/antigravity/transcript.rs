@@ -133,7 +133,11 @@ impl AntigravityTranscript {
         match step["step_type"].as_str() {
             Some("agent_response") => {
                 if let Some(text) = step["text_delta"].as_str() {
-                    self.output.push(emissions, LiveOutputStream::Output, text);
+                    self.output.push_delta(
+                        emissions,
+                        (LiveOutputStream::Output, text),
+                        self.control.as_ref(),
+                    );
                 }
                 if settled {
                     self.output.boundary(emissions);

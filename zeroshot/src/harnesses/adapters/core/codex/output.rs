@@ -3,7 +3,7 @@ use super::failure::{Failure, Reset};
 use crate::harnesses::adapters::core::tool_activity::{ToolActivity, ToolIdentity, ToolEntry};
 use crate::native_v2_capsule::provider_process::{ProviderEmission, text::ProviderText};
 use crate::native_v2_contract::{TokenUsageDelta, parse_token_usage_delta};
-use crate::native_v2_runner::{LiveOutputStream, NodeRunnerError};
+use crate::native_v2_runner::{LiveOutputStream, NodeRunnerError, RetryHint};
 
 pub(super) enum CodexEmission {
     /// The model is producing content. Never forward raw reasoning or repeat the final answer.
@@ -81,7 +81,7 @@ impl CodexOutputDecoder {
         self.output.turn_id = Some(id.to_owned());
         Ok(())
     }
-    pub(super) fn reject_request(&mut self, error: &Value) -> Result<(), String> {
+    pub(super) fn reject_request(&mut self, error: &Value, turn_start: bool) -> Result<(), String> {
         let message = error["message"]
             .as_str()
             .ok_or("Codex returned an invalid RPC error")?;
@@ -89,7 +89,9 @@ impl CodexOutputDecoder {
             return Err("Codex returned an invalid RPC error".to_owned());
         }
         self.output.merge_failure_detail(message.to_owned());
-        self.output.failure_kind = Failure::parse(&error["data"]["codexErrorInfo"]);
+        // A correlated turn/start rejection establishes that the prompt was not accepted.
+        self.output.failure_kind = Failure::parse(&error["data"]["codexErrorInfo"])
+            .or_else(|| turn_start.then_some(Failure::Provider(RetryHint::Unclassified)));
         Ok(())
     }
     pub(super) fn quota_exhausted(&self) -> bool {

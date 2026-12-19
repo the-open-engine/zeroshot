@@ -330,7 +330,7 @@ impl NativeV2CodexAdapter {
         };
         match advance {
             CodexTurnAdvance::Response(response) => state.accept_response(turn, response).await,
-            CodexTurnAdvance::Retry {
+            CodexTurnAdvance::Failed {
                 hint,
                 diagnostic,
                 accepted,
@@ -342,7 +342,7 @@ impl NativeV2CodexAdapter {
                     .after_turn_failure(
                         turn.control,
                         ProviderTurnFailure {
-                            hint: Some(hint),
+                            hint,
                             session_id,
                             diagnostic,
                         },
@@ -424,7 +424,7 @@ impl NativeV2CodexAdapter {
         {
             return Ok(CodexTurnAdvance::unclassified(detail.to_owned()));
         }
-        resolve_codex_output(turn, output, state).await
+        resolve_codex_output(turn, output, state, resume.is_some()).await
     }
 
     async fn execute_turn(
@@ -579,8 +579,8 @@ impl CodexRunState {
 }
 
 enum CodexTurnAdvance {
-    Retry {
-        hint: RetryHint,
+    Failed {
+        hint: Option<RetryHint>,
         diagnostic: String,
         accepted: bool,
         account: Option<String>,
@@ -590,8 +590,8 @@ enum CodexTurnAdvance {
 
 impl CodexTurnAdvance {
     fn unclassified(diagnostic: String) -> Self {
-        Self::Retry {
-            hint: RetryHint::Unclassified,
+        Self::Failed {
+            hint: Some(RetryHint::Unclassified),
             diagnostic,
             accepted: true,
             account: None,
@@ -603,11 +603,12 @@ async fn resolve_codex_output(
     turn: &CodexTurn<'_>,
     output: CodexOutput,
     state: &CodexRunState,
+    resumed: bool,
 ) -> Result<CodexTurnAdvance, NodeRunnerError> {
     let accepted = output.accepted();
     if let Some(reset) = &output.reset {
-        return Ok(CodexTurnAdvance::Retry {
-            hint: RetryHint::ResetAt(reset.at),
+        return Ok(CodexTurnAdvance::Failed {
+            hint: Some(RetryHint::ResetAt(reset.at)),
             diagnostic: output
                 .failure_message()
                 .unwrap_or("Codex usage exhausted")
@@ -619,8 +620,8 @@ async fn resolve_codex_output(
     if let Some(error) = output.rejection() {
         return match error {
             NodeRunnerError::ProviderFailure(hint, diagnostic) if hint != RetryHint::Permanent => {
-                Ok(CodexTurnAdvance::Retry {
-                    hint,
+                Ok(CodexTurnAdvance::Failed {
+                    hint: Some(hint),
                     diagnostic,
                     accepted,
                     account: None,
@@ -633,7 +634,19 @@ async fn resolve_codex_output(
         if turn.invocation.node.binding.harness_config().is_some() && !output.task_started {
             return Err(NodeRunnerError::DriverDetail(failure.to_owned()));
         }
-        return Ok(CodexTurnAdvance::unclassified(failure.to_owned()));
+        // A resumed process that exits before turn/started can use the graph's
+        // fresh-session crash attempt. Native provider rejections were handled above.
+        let lost_session = resumed
+            && accepted
+            && !output.task_started
+            && state.verify_account.is_none()
+            && !turn.control.provider_tool_seen();
+        return Ok(CodexTurnAdvance::Failed {
+            hint: (!lost_session).then_some(RetryHint::Unclassified),
+            diagnostic: failure.to_owned(),
+            accepted: true,
+            account: None,
+        });
     }
     let response = resolve_agent_response_with_dialect(
         &turn.invocation.response,

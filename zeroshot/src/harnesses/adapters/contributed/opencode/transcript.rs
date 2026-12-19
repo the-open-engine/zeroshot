@@ -196,7 +196,11 @@ impl OpenCodeTranscript {
             return;
         };
         self.text.push_str(text);
-        self.output.push(emissions, LiveOutputStream::Output, text);
+        self.output.push_delta(
+            emissions,
+            (LiveOutputStream::Output, text),
+            self.control.as_ref(),
+        );
     }
 
     fn observe_session(&mut self, value: &Value) -> bool {

@@ -120,6 +120,8 @@ async fn buffered_thinking_keeps_a_turn_alive_but_retry_notices_do_not() {
     for (event, progress) in [
         (delta("thinking_delta", "thinking", "still working"), true),
         (delta("thinking_delta", "thinking", ""), false),
+        (delta("text_delta", "text", "partial"), true),
+        (delta("input_json_delta", "partial_json", "{"), true),
         (
             json!({"type":"system","subtype":"api_retry","attempt":2,"max_retries":3}),
             false,

@@ -252,9 +252,7 @@ impl PiTranscript {
             }
             "message_update" => {
                 self.record_usage(value.get("usage"));
-                if let Some(text) = self.record_delta(value) {
-                    self.output.push(emissions, LiveOutputStream::Output, &text);
-                }
+                self.record_delta(&value["assistantMessageEvent"], emissions);
             }
             "message_end" => {
                 self.output.boundary(emissions);
@@ -368,18 +366,24 @@ impl PiTranscript {
         }
     }
 
-    fn record_delta(&self, value: &Value) -> Option<String> {
-        let event = value.get("assistantMessageEvent")?;
-        let kind = event.get("type")?.as_str()?;
-        let delta = event.get("delta")?.as_str()?;
-        if matches!(kind, "thinking_delta" | "text_delta")
-            && !delta.is_empty()
-            && let Some(control) = &self.control
-        {
-            control.provider_progress();
+    fn record_delta(&mut self, event: &Value, emissions: &mut Vec<PiEmission>) {
+        let Some(delta) = event["delta"].as_str().filter(|text| !text.is_empty()) else {
+            return;
+        };
+        match event["type"].as_str() {
+            Some("text_delta") => self.output.push_delta(
+                emissions,
+                (LiveOutputStream::Output, delta),
+                self.control.as_ref(),
+            ),
+            // Reasoning and partial tool inputs count as activity but stay private.
+            Some("thinking_delta" | "toolcall_delta") => {
+                if let Some(control) = &self.control {
+                    control.provider_progress();
+                }
+            }
+            _ => {}
         }
-        // Only the final assistant message answers the node. Keep reasoning private.
-        (kind == "text_delta").then(|| delta.to_owned())
     }
 
     fn record_usage(&mut self, usage: Option<&Value>) {

@@ -20,11 +20,13 @@ pub(super) async fn receive(
     let data = &event["data"];
     match kind {
         "assistant.usage" => usage(rpc, data).await,
-        "assistant.message_delta" | "assistant.reasoning_delta" => {
-            if data["deltaContent"]
-                .as_str()
-                .is_some_and(|delta| !delta.is_empty())
-            {
+        "assistant.message_delta" | "assistant.reasoning_delta" | "assistant.tool_call_delta" => {
+            let field = if kind == "assistant.tool_call_delta" {
+                "inputDelta"
+            } else {
+                "deltaContent"
+            };
+            if data[field].as_str().is_some_and(|delta| !delta.is_empty()) {
                 rpc.control.provider_progress();
             }
             Ok(())
@@ -137,6 +139,7 @@ fn known_event(kind: &str) -> bool {
         "assistant.message"
             | "assistant.message_delta"
             | "assistant.reasoning_delta"
+            | "assistant.tool_call_delta"
             | "user.message"
             | "assistant.usage"
             | "model.call_failure"

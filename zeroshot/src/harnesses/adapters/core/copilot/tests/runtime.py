@@ -97,6 +97,7 @@ while (message := read()) is not None:
         session = params["sessionId"]
         assert params["model"] == expected_session_model
         assert params["requestPermission"] is True
+        assert params["streaming"] is True
         registration = params.get("gitHubTokenProviderRegistrationId")
         if params.get("gitHubTokenProviderRegistrationId"):
             send({"id": "auth-1", "method": "gitHubToken.getToken", "params": {

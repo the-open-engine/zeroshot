@@ -546,18 +546,25 @@ impl ClaudeTranscript {
         let (field, stream) = match delta.get("type").and_then(Value::as_str) {
             Some("text_delta") => ("text", LiveOutputStream::Output),
             Some("thinking_delta") => ("thinking", LiveOutputStream::System),
+            Some("input_json_delta") => {
+                if let Some(control) = &self.control
+                    && delta
+                        .get("partial_json")
+                        .and_then(Value::as_str)
+                        .is_some_and(|s| !s.is_empty())
+                {
+                    control.provider_progress();
+                }
+                return;
+            }
             _ => return,
         };
         if let Some(text) = delta.get(field).and_then(Value::as_str) {
-            if !text.is_empty()
-                && let Some(control) = &self.control
-            {
-                control.provider_progress();
-            }
             if field == "text" {
                 self.visible_text_emitted = true;
             }
-            self.pending.push(emissions, stream, text);
+            self.pending
+                .push_delta(emissions, (stream, text), self.control.as_ref());
         }
     }
 
@@ -639,7 +646,11 @@ impl ClaudeTranscript {
             }
             if !visible_text_emitted && block.get("type").and_then(Value::as_str) == Some("text") {
                 if let Some(text) = block.get("text").and_then(Value::as_str) {
-                    self.pending.push(emissions, LiveOutputStream::Output, text);
+                    self.pending.push_delta(
+                        emissions,
+                        (LiveOutputStream::Output, text),
+                        self.control.as_ref(),
+                    );
                     self.pending.boundary(emissions);
                     self.visible_text_emitted = true;
                 }

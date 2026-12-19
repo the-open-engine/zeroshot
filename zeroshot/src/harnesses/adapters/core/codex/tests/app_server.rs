@@ -123,6 +123,20 @@ async fn native_subscription_wait_rechecks_usage_before_resuming_the_failed_turn
 }
 
 #[tokio::test]
+async fn rejected_start_retries_the_unaccepted_prompt_instead_of_sending_continue() {
+    let (directory, logs, result) = run_scenario("reject-start").await;
+    result.assert_value_with(&logs);
+    let requests = directory.read("requests");
+    let inputs: Vec<_> = requests
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).assert_value()["params"]["input"].clone())
+        .collect();
+    assert_eq!(inputs.len(), 2);
+    assert!(inputs[0][0]["text"].is_string());
+    assert_eq!(inputs[0], inputs[1]);
+}
+
+#[tokio::test]
 async fn typed_throttle_continues_the_failed_turn_in_the_original_thread() {
     let (directory, logs, result) = run_scenario("rateLimitExceeded").await;
     assert!(matches!(

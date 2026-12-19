@@ -68,6 +68,9 @@ for line in sys.stdin:
                 assert not pathlib.Path(os.environ['CAPTURE_PATH']).exists()
         with open(os.environ['CAPTURE_PATH'], 'a') as capture:
             capture.write(str(len(request['params']['input'][0]['text'].encode())) if scenario == 'large-prompt' else json.dumps(request) + '\n')
+        if scenario == 'reject-start' and not resumed:
+            emit({'id': request['id'], 'error': {'code': -32603, 'message': 'temporary failure'}})
+            continue
         emit({'id': request['id'], 'result': {'turn': {'id': 'native-turn'}}})
         notice('turn/started', turn={'id': 'native-turn', 'status': 'inProgress'})
         if scenario == 'malformed':

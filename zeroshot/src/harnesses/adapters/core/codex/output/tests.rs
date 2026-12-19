@@ -219,7 +219,7 @@ fn terminal_http_variants_use_typed_status_only() {
         assert!(Failure::parse(&invalid).is_none());
     }
     let mut d = decoder();
-    d.reject_request(&json!({"code":-1,"message":"auth","data":{"codexErrorInfo":{"httpConnectionFailed":{"httpStatusCode":401}}}})).assert_value();
+    d.reject_request(&json!({"code":-1,"message":"auth","data":{"codexErrorInfo":{"httpConnectionFailed":{"httpStatusCode":401}}}}), true).assert_value();
     assert!(matches!(
         d.finish().rejection(),
         Some(NodeRunnerError::AuthenticationRequired(_))

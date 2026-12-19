@@ -232,8 +232,11 @@ impl<'a> HermesConnection<'a> {
         match event["type"].as_str() {
             Some("text") => {
                 if let Some(text) = event["text"].as_str() {
-                    self.output
-                        .push(&mut emissions, LiveOutputStream::Output, text);
+                    self.output.push_delta(
+                        &mut emissions,
+                        (LiveOutputStream::Output, text),
+                        Some(self.control),
+                    );
                 }
             }
             Some("tool_activity") => {

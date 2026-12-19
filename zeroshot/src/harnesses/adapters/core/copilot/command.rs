@@ -386,7 +386,7 @@ pub(super) fn session_parameters(
         "mcpServers":{}, "customAgents":[], "excludedTools":["ask_user"],
         "enableConfigDiscovery":false, "enableFileHooks":false,
         "enableHostGitOperations":false, "enableSkills":false,
-        "enableSessionTelemetry":false, "streaming":false,
+        "enableSessionTelemetry":false, "streaming":true,
         "envValueMode":"direct", "clientName":"zeroshot",
     });
     params
