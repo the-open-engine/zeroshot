@@ -185,6 +185,25 @@ class FailureDiagnosticTests(unittest.TestCase):
                                  {"error": "native stop reason"})
 
 
+class SessionStoreTests(unittest.TestCase):
+    def test_legacy_checkpoint_keeps_the_database_and_its_sidecars_together(self):
+        with tempfile.TemporaryDirectory() as private:
+            root = Path(private)
+            for suffix in ("", "-wal", "-shm"):
+                (root / ("hermes.sqlite" + suffix)).write_bytes(b"proof" + suffix.encode())
+            store = ModuleType("persistence_assembly")
+            store.profile_scope = lambda home: home
+            store.open_persistence = lambda scope, eager: (scope, eager)
+            with patch.dict(sys.modules, {"persistence_assembly": store}):
+                self.assertEqual(runtime.open_store(root / "state.db"), (root, True))
+                for suffix in ("", "-wal", "-shm"):
+                    self.assertEqual((root / ("state.db" + suffix)).read_bytes(), b"proof" + suffix.encode())
+                (root / "hermes.sqlite").write_bytes(b"other")
+                with self.assertRaises(runtime.BridgeError):
+                    runtime.open_store(root / "state.db")
+                self.assertEqual((root / "state.db").read_bytes(), b"proof")
+
+
 class CleanupDiagnosticTests(unittest.TestCase):
     def test_cleanup_reports_safe_stages_and_preserves_confirmed_private_details(self):
         failures = []
@@ -284,8 +303,7 @@ def native_profile_proof():
     from agent import system_prompt
     from agent.memory_provider import spawn_context_thread
     from hermes_constants import get_hermes_home_override
-    from hermes_state import SessionDB
-    from tools.daemon_pool import DaemonThreadPoolExecutor
+    from agent.daemon_pool import DaemonThreadPoolExecutor
     home = Path(os.environ["HERMES_HOME"])
     original_environment = {name: os.environ.get(name) for name in ("HOME", "HERMES_HOME")}
     original_override = get_hermes_home_override()
@@ -296,8 +314,8 @@ def native_profile_proof():
     skill.mkdir(parents=True)
     (skill / "SKILL.md").write_text("---\nname: profile-proof\ndescription: " + skill_marker + "\n---\nNative profile skill.\n")
     with tempfile.TemporaryDirectory(prefix="zeroshot-hermes-private-db-") as private:
-        db = SessionDB(db_path=Path(private) / "hermes.sqlite")
-        agent = SimpleNamespace(_session_db=db, load_soul_identity=True, skip_context_files=False,
+        db = runtime.open_store(Path(private) / "state.db")
+        agent = SimpleNamespace(_session_db=db, persistence=db, load_soul_identity=True, skip_context_files=False,
                                 valid_tool_names={"skills_list", "skill_view"}, platform="cli")
         assert system_prompt._agent_home(agent) == Path(private)
         assert soul_marker not in "\n".join(system_prompt._identity_parts(agent, None)[0])
@@ -336,7 +354,7 @@ def native_profile_proof():
                 assert runtime.main() == 0
             assert get_hermes_home_override() == original_override
             assert {name: os.environ.get(name) for name in original_environment} == original_environment
-            assert db.db_path == Path(private) / "hermes.sqlite"
+            assert (Path(private) / "state.db").is_file()
             os.write(original_stdout, b"native SOUL and skills preserved\n")
         finally:
             os.close(original_stdout)

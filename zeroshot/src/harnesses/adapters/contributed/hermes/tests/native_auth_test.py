@@ -42,6 +42,14 @@ def response(httpx, provider, body):
     return httpx.Response(200, json=message, headers={"set-cookie": "__cf_bm=synthetic-http-context; Path=/; Secure; HttpOnly"})
 
 
+def responses_stream(httpx, body):
+    result = response(httpx, "responses", body).json()
+    events = [{"type": "response.output_item.done", "output_index": 0, "item": result["output"][0]},
+              {"type": "response.completed", "response": result}]
+    stream = "".join(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n" for event in events)
+    return httpx.Response(200, content=stream.encode(), headers={"content-type": "text/event-stream"})
+
+
 def sdk_fixtures(handle):
     import anthropic
     import httpx
@@ -133,6 +141,8 @@ def worker(provider, key_only=False):
             receipts.append(body["model"])
             if body["model"] == "native-failing-model":
                 return httpx.Response(400, json={"error": {"message": "model is not supported for this account"}})
+            if request.url.path.endswith("/responses") and body.get("stream"):
+                return responses_stream(httpx, body)
             return response(httpx, provider, body)
         sdk_fixtures(handle)
         from hermes_cli.config import load_config_readonly
@@ -143,7 +153,7 @@ def worker(provider, key_only=False):
         endpoint = f"https://{address.host.upper()}:443{address.path}"
         authority = auth.install(provider, KEYS[provider], None if key_only else endpoint, load_config_readonly(), model="native-model")
         from agent import auxiliary_client as aux
-        from tools import delegate_tool as delegate
+        from agent.subagents import routes
         messages = [{"role": "user", "content": "offline fixture"}]
         with authority.auxiliary_scope():
             assert aux.call_llm(task="compression", messages=messages, max_tokens=16).choices[0].message.content == "ok"
@@ -163,10 +173,11 @@ def worker(provider, key_only=False):
                 assert probe is not None
             assert len(receipts) == before
             parent = authority.agent_class(model="native-model", enabled_toolsets=[], quiet_mode=True, skip_memory=True, skip_background_review=True, **authority.agent_kwargs)
-            config = delegate._load_config()
-            credentials = delegate._resolve_delegation_credentials(config, parent)
-            child = delegate._build_child_preserving_parent_tools(task_index=0, goal="Offline proof", context="native", toolsets=None,
-                model=credentials["model"], max_iterations=3, task_count=1, parent_agent=parent, **delegate._credential_overrides(credentials, config))
+            from agent.subagents import config as delegation, results, spawn
+            config = delegation._load_config()
+            credentials = routes._resolve_delegation_credentials(config, parent)
+            child = results._build_child_preserving_parent_tools(task_index=0, goal="Offline proof", context="native", toolsets=None,
+                model=credentials["model"], max_iterations=3, task_count=1, parent_agent=parent, **spawn._credential_overrides(credentials, config))
             assert isinstance(child, authority.agent_class) and child._credential_pool is None
             assert child.model == "native-child-model" and child._fallback_chain == []
             child_request(child, provider)
@@ -174,7 +185,7 @@ def worker(provider, key_only=False):
             assert not child._try_refresh_anthropic_client_credentials()
             foreign = "openrouter" if provider != "openrouter" else "anthropic"
             with unittest.TestCase().assertRaises(auth.AuthError):
-                delegate._resolve_delegation_credentials({"provider": foreign, "model": "foreign-opaque-model"}, parent)
+                routes._resolve_delegation_credentials({"provider": foreign, "model": "foreign-opaque-model"}, parent)
             child.close()
             parent.close()
         assert (home / "plugins/auth-proof/registered").read_text() == "once\n"
@@ -268,7 +279,8 @@ def endpoint_worker():
             os.environ.pop(name, None)
         settings(home, "openai")
         config = json.loads((home / "config.yaml").read_text())
-        config["model"]["api_mode"] = "chat_completions"
+        # Hermes drops a profile's wire selection when the endpoint changes.
+        config["model"].update(api_mode="chat_completions", base_url="https://endpoint-only.example/v1")
         (home / "config.yaml").write_text(json.dumps(config))
         old, rotated = "sk-proj-native-synthetic", "sk-proj-rotated-synthetic"
         (home / ".env").write_text("OPENAI_API_KEY=" + old + "\n")
@@ -349,11 +361,7 @@ def gateway_worker(mode):
             receipts.append(request.url.path)
             if mode == "codex_responses":
                 assert request.url.path.endswith("/responses")
-                result = response(httpx, "responses", body).json()
-                events = [{"type": "response.output_item.done", "output_index": 0, "item": result["output"][0]},
-                          {"type": "response.completed", "response": result}]
-                stream = "".join(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n" for event in events)
-                return httpx.Response(200, content=stream.encode(), headers={"content-type": "text/event-stream"})
+                return responses_stream(httpx, body)
             assert request.url.path.endswith("/messages" if mode == "anthropic_messages" else "/chat/completions")
             return response(httpx, "anthropic" if mode == "anthropic_messages" else "openai", body)
 
@@ -363,7 +371,7 @@ def gateway_worker(mode):
         spec.loader.exec_module(auth)
         authority = auth.install("gateway", key, endpoint, config, model="native-model")
         from agent import auxiliary_client as aux
-        from tools import delegate_tool as delegate
+        from agent.subagents import routes
         assert authority.agent_kwargs["api_mode"] == mode
         messages = [{"role": "user", "content": "offline gateway fixture"}]
         with authority.auxiliary_scope():
@@ -377,7 +385,7 @@ def gateway_worker(mode):
             parent = authority.agent_class(model="native-model", enabled_toolsets=[], quiet_mode=True, skip_memory=True,
                                            skip_background_review=True, **authority.agent_kwargs)
             assert parent.api_mode == mode
-            credentials = delegate._resolve_delegation_credentials({"provider": "auto"}, parent)
+            credentials = routes._resolve_delegation_credentials({"provider": "auto"}, parent)
             assert credentials["api_mode"] == mode
             parent.close()
         assert receipts

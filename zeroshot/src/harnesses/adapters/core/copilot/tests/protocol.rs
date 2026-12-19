@@ -4,7 +4,7 @@ use super::*;
 async fn protocol_negotiation_rejects_bad_results_before_starting_a_session() {
     for (result, reason) in [
         (json!({"protocolVersion": 2}), "received protocol 2"),
-        (json!({"protocolVersion": 4}), "received protocol 4"),
+        (json!({"protocolVersion": 5}), "received protocol 5"),
         (json!({}), "protocolVersion is missing"),
         (
             json!({"protocolVersion": null}),
@@ -42,8 +42,8 @@ async fn protocol_negotiation_rejects_bad_results_before_starting_a_session() {
             panic!("expected protocol detail: {outcome:?}");
         };
         assert!(error.contains(reason), "{error}");
-        assert!(error.contains("requires RPC protocol 3"), "{error}");
-        assert!(error.contains("@github/copilot@1.0.103"), "{error}");
+        assert!(error.contains("requires RPC protocol 3 or 4"), "{error}");
+        assert!(error.contains("@github/copilot@1.0.129"), "{error}");
         assert!(error_output(&events).is_empty());
         assert!(!format!("{events:?} {error}").contains("untrusted-response-secret"));
         assert!(!format!("{events:?} {error}").contains("gho_fake-secret"));
@@ -70,7 +70,7 @@ async fn protocol_negotiation_retains_transport_failure_diagnostics() {
             panic!("expected transport detail: {outcome:?}");
         };
         assert!(error.contains(detail), "{error}");
-        assert!(!error.contains("requires RPC protocol 3"), "{error}");
+        assert!(!error.contains("requires RPC protocol 3 or 4"), "{error}");
         assert!(error_output(&events).is_empty());
         assert!(!format!("{events:?} {error}").contains("gho_fake-secret"));
         assert_eq!(method_count(&fixture.capture(), "session.create"), 0);

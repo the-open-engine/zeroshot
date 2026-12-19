@@ -57,7 +57,13 @@ async fn declared_copilot_route(model: &str, path: &str) {
     adapter.config.executable =
         std::env::var("ZEROSHOT_OPENCODE_BINARY").expect("explicit native binary");
     let (listener, endpoint) = super::native_authority::native_listener().await;
-    let config = json!({"provider":{"github-copilot":{"options":{"baseURL":endpoint},"models":{"opaque/model":{"id":model}}}}});
+    // OpenCode 2.6 can assign the Responses package to a configured alias. Request
+    // the chat package explicitly so this fixture continues to exercise all three APIs.
+    let mut mapping = json!({"id":model});
+    if path == "/chat/completions" {
+        mapping["provider"] = json!({"npm":"@ai-sdk/openai-compatible"});
+    }
+    let config = json!({"provider":{"github-copilot":{"options":{"baseURL":endpoint},"models":{"opaque/model":mapping}}}});
     adapter.local_environment =
         super::native_authority::native_wire_environment(&directory, config);
     let invocation = invocation(&[("COPILOT_GITHUB_TOKEN", "declared-copilot-token")]);

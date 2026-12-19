@@ -11,16 +11,16 @@ use crate::native_v2_capsule::provider_process::LocalHarnessEnvironment;
 
 use super::{HermesAdapter, HermesConfig};
 
-// v0.22.5 passed the live memory/session/verifier contract. v0.22.6 renamed
-// tools.browser_tool_lifecycle and cannot acknowledge native agent cleanup.
+// The bridge embeds private agent, delegation and shutdown APIs. Admit only the
+// release verified against those interfaces, including cleanup acknowledgement.
 const CLI_VERSION: crate::harnesses::HarnessCliVersion = crate::harnesses::HarnessCliVersion {
-    minimum: [0, 22, 5],
-    first_unsupported: Some([0, 22, 6]),
+    minimum: [1, 0, 7],
+    first_unsupported: Some([1, 0, 8]),
     arguments: &["--version"],
     parse: |reported| {
         crate::harnesses::cli_version::release(reported.strip_prefix("Hermes Agent v")?)
     },
-    upgrade: "Install Hermes v0.22.5 from https://github.com/NousResearch/hermes-agent/tree/v0.22.5; v0.22.6 and newer have incompatible agent cleanup.",
+    upgrade: "Install Hermes v1.0.7 from https://github.com/NousResearch/hermes-agent/tree/v1.0.7.",
     local_environment: |native| native.selected(super::command::LOCAL_ENVIRONMENT),
 };
 

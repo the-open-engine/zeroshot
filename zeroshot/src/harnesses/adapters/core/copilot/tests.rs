@@ -973,7 +973,7 @@ async fn grammar_compilation_rate_limit_cancellation_during_backoff_does_not_res
 #[tokio::test]
 async fn fails_closed_on_protocol_identity_and_provider_errors() {
     for (mode, detail) in [
-        ("version", "requires RPC protocol 3; received protocol 99"),
+        ("version", "received protocol 99"),
         ("identity", "Copilot returned a different session"),
         ("error", "rejected [REDACTED]"),
         ("http_400", "HTTP 400: Invalid JSON schema"),
@@ -1113,7 +1113,7 @@ async fn terminal_failure_returns_detail_with_no_durable_consumer() {
     drop(handle.take_initial_output().assert_value());
     let error = handle.completion().await.assert_error();
     assert!(matches!(error, NodeRunnerError::DriverDetail(ref detail)
-        if detail.contains("requires RPC protocol 3; received protocol 99")));
+        if detail.contains("requires RPC protocol 3 or 4; received protocol 99")));
     assert!(!error.to_string().contains("gho_fake-secret"));
 }
 
