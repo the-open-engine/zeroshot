@@ -13,6 +13,9 @@ mod diagnostics_tests;
 mod head;
 mod input;
 mod preflight;
+pub(super) mod progress;
+use progress::Progress;
+use openengine_cluster_protocol::{DeliveryQueue, DeliveryReviewState};
 mod recovery;
 mod review;
 mod sync;
@@ -325,7 +328,11 @@ impl NativeV2DeliveryAdapter {
             Err(stop) => stop.result(),
         };
         let outcome = self
-            .finish_merge_handoff((mode, &invocation.response), &mut credentials, outcome)
+            .finish_merge_handoff(
+                (mode, &invocation.response, &control),
+                &mut credentials,
+                outcome,
+            )
             .await;
         let outcome = match outcome {
             Ok(outcome) => {
@@ -771,6 +778,21 @@ impl NativeV2DeliveryAdapter {
         }
         self.publish_review_head(&mut preparation, &review_request, &pending)
             .await?;
+        // Re-publishing the same bound head cannot supersede its review and checks.
+        // A metadata sync receipt alone does not distinguish an open PR from a closed one.
+        let same_review = mode.creates_review()
+            && review_request
+                .known_review
+                .as_ref()
+                .is_some_and(|review| review.head_revision == pending.head_revision);
+        if !same_review {
+            self.report_progress(
+                preparation.control,
+                &pending,
+                Progress::state(DeliveryReviewState::Pushed),
+            )
+            .await?;
+        }
         if !mode.creates_review() {
             self.record_published(pending.clone())?;
             emit(preparation.control, "delivery: exact run branch published").await?;
@@ -1207,11 +1229,15 @@ impl NativeV2DeliveryAdapter {
             ensure_active(drive.control)?;
             match self
                 .authority
-                .inspect_review(&drive.review, drive.credentials.current())
+                .inspect_review_with_queue(&drive.review, drive.credentials.current())
                 .await
             {
-                Ok(observation) => {
-                    return checked_progress(&drive.review, observation);
+                Ok((observation, queued)) => {
+                    let facts = Progress::observed(&observation.state, queued);
+                    let progress = checked_progress(&drive.review, observation)?;
+                    self.report_progress(drive.control, &drive.review, facts)
+                        .await?;
+                    return Ok(progress);
                 }
                 Err(error) if error.authentication_failed() || error.retryable_operation() => {
                     self.retry_operation(
@@ -1256,13 +1282,13 @@ impl NativeV2DeliveryAdapter {
             ensure_active(drive.control)?;
             let result = self
                 .authority
-                .request_merge(
+                .request_merge_with_queue(
                     &drive.review,
                     drive.credentials.current(),
                     &conversations::ConversationCheckpoint(drive.control.clone()),
                 )
                 .await;
-            let Some(outcome) = self
+            let Some((outcome, admitted)) = self
                 .operation_result(
                     result,
                     drive
@@ -1273,6 +1299,10 @@ impl NativeV2DeliveryAdapter {
             else {
                 continue;
             };
+            if admitted {
+                self.report_queue(drive.control, &drive.review, DeliveryQueue::Queued)
+                    .await?;
+            }
             return Ok(outcome);
         }
     }

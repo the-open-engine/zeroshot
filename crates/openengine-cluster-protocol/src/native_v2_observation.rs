@@ -18,6 +18,8 @@ use crate::{
 };
 
 mod debug;
+mod delivery;
+pub use delivery::*;
 #[path = "native_v2_observation/failure.rs"]
 mod failure;
 mod publications;
@@ -295,6 +297,9 @@ macro_rules! define_run_status_projection {
             pub at_cursor: Cursor,
             $(#[$status_attribute])?
             pub status: RunStatus,
+            /// Last confirmed delivery observation as of this cursor.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub delivery_status: Option<Box<DeliveryStatus>>,
             /// Omitted for responding controllers and finished runs. Never durable run state.
             #[serde(default, skip_serializing_if = "Option::is_none")]
             pub controller: Option<ControllerObservation>,
@@ -402,6 +407,9 @@ pub struct RunWatchEventNotification {
     pub size: RunSize,
     pub cursor: Cursor,
     pub status: RunStatus,
+    /// Last confirmed delivery observation as of this cursor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery_status: Option<Box<DeliveryStatus>>,
 }
 
 /// Establishes durable run log replay followed by live delivery.

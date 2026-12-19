@@ -212,11 +212,7 @@ impl DecodedFrame {
                     if let Some(MethodKind::Subscription(kind)) =
                         method_descriptor(&request.method).map(|descriptor| descriptor.kind)
                     {
-                        return RequestKind::Subscription {
-                            kind,
-                            id: request.id,
-                            params: request.params,
-                        };
+                        return RequestKind::Subscription { kind, request };
                     }
                 }
                 RequestKind::Passthrough {

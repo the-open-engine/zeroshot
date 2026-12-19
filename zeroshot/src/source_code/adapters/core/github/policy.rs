@@ -120,6 +120,12 @@ struct BranchCheckWire {
 }
 
 impl PolicySnapshot {
+    pub(super) fn queue_membership(&self) -> Option<bool> {
+        // Unstable pagination returns a synthetic waiting snapshot with no PR node ID.
+        // Its default false cannot establish that GitHub removed a queue entry.
+        (!self.pull_request_id.is_empty()).then_some(self.is_in_merge_queue)
+    }
+
     pub(super) fn apply_branch_rules(&mut self, value: Value) -> Result<(), SourceDeliveryError> {
         let pages: Vec<Vec<BranchRuleWire>> = serde_json::from_value(value).map_err(|_| {
             SourceDeliveryError::api(None, "GitHub branch rules: invalid response schema")

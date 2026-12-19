@@ -12,6 +12,7 @@ description: "Python API reference for run results, summaries, statuses, stack s
         - Checkpoint
         - CheckpointsPage
         - ControllerObservation
+        - DeliveryStatus
         - ExhaustedLoop
         - FailureContext
         - FailureDiagnostic

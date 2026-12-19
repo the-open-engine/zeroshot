@@ -648,8 +648,8 @@ async fn serve_connection(
     let Ok(Ok(mut first)) = first else { return };
     // This private, version-specific first frame can queue before the stopped process wakes.
     // Public OECP still requires initialization. Older controllers reject this unknown method.
-    if serde_json::from_slice::<serde_json::Value>(&first)
-        .is_ok_and(|frame| frame["method"] == LOCAL_FORCE_METHOD)
+    if let Ok(frame) = serde_json::from_slice::<serde_json::Value>(&first)
+        && frame["method"] == LOCAL_FORCE_METHOD
     {
         use tokio::io::AsyncWriteExt;
         if let Ok(request) = serde_json::from_slice::<
@@ -659,7 +659,10 @@ async fn serve_connection(
         >(&first)
         {
             let response = match controller.queued_force(request.params).await {
-                Ok(result) => {
+                Ok(mut result) => {
+                    if frame["includeDeliveryStatus"] != true {
+                        result.delivery_status = None;
+                    }
                     serde_json::json!({"jsonrpc":"2.0", "id":request.id, "result":result})
                 }
                 Err(error) => {

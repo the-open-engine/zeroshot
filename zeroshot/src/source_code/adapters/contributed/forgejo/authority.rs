@@ -186,6 +186,10 @@ impl SourceDeliveryAuthority for ForgejoDeliveryAuthority {
         access::check(self, repository, credential, stopping).await
     }
 
+    fn forge_provider(&self) -> Option<&'static str> {
+        Some(super::FORGEJO_PROVIDER_ID)
+    }
+
     fn forge_credential_field(&self) -> Option<&'static str> {
         Some(FORGEJO_TOKEN_FIELD)
     }

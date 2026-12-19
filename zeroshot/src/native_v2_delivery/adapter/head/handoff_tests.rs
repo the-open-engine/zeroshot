@@ -314,7 +314,7 @@ impl Fixture {
         let result = tokio::time::timeout(
             Duration::from_secs(10),
             self.adapter.finish_merge_handoff(
-                (DeliveryMode::MergeV3, &response),
+                (DeliveryMode::MergeV3, &response, &control),
                 &mut credentials,
                 original,
             ),

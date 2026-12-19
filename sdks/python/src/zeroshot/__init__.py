@@ -99,6 +99,7 @@ from .runtime import (
 from .runtime import (
     UniformRuntime as UniformRuntime,
 )
+from .source import DeliveryStatus as DeliveryStatus
 from .source import (
     ResolvedGitRemote as ResolvedGitRemote,
 )

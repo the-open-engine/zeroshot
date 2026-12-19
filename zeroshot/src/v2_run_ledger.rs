@@ -192,7 +192,7 @@ impl RunSnapshot {
         for state in self
             .execution_seed
             .iter()
-            .filter_map(|execution| execution.delivery_state.as_ref())
+            .filter_map(|execution| execution.delivery_checkpoint())
             .chain(
                 self.executions
                     .values()
@@ -273,6 +273,23 @@ impl RunSnapshot {
         }
     }
 
+    /// Admission excludes overlapping Git deliveries. New dispatches follow all seed IDs, so
+    /// the newest delivery visit wins, even when a producer's wall clock moves backwards.
+    pub(crate) fn delivery_status(
+        &self,
+    ) -> Option<Box<openengine_cluster_protocol::DeliveryStatus>> {
+        self.executions
+            .values()
+            .rev()
+            .find_map(|node| node.delivery_progress.clone())
+            .or_else(|| {
+                self.execution_seed
+                    .iter()
+                    .rev()
+                    .find_map(|prior| prior.delivery_progress().cloned().map(Box::new))
+            })
+    }
+
     pub(crate) fn delivery_receipt(&self) -> Option<Value> {
         let execution = self.primary_graph.as_ref()?.delivery_execution?;
         self.execution_output(execution).cloned()
@@ -327,6 +344,8 @@ pub struct NodeSnapshot {
     pub started_recorded_at: Option<UnixTimestampMillis>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery_state: Option<crate::native_v2_contract::DeliveryCheckpoint>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery_progress: Option<Box<openengine_cluster_protocol::DeliveryStatus>>,
     pub reference: ExecutionRef,
     pub occurrence: StructuralOccurrence,
     pub attempt: PositiveInteger,
@@ -392,6 +411,11 @@ pub enum RunEvent {
     /// Used node instances imported independently of checkpoint prerequisites.
     NodeInstancesReserved {
         through: u64,
+    },
+    /// Public facts from a delivery execution. Never a merge, retry or recovery authority.
+    DeliveryProgress {
+        execution: ExecutionId,
+        status: Box<openengine_cluster_protocol::DeliveryStatus>,
     },
     DeliveryState {
         execution: ExecutionId,

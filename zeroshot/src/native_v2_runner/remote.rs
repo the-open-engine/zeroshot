@@ -75,6 +75,20 @@ impl RemoteNodeHandleBridge {
         Ok(())
     }
 
+    pub(crate) async fn record_delivery_progress(
+        &self,
+        status: Box<openengine_cluster_protocol::DeliveryStatus>,
+    ) -> Result<(), NodeRunnerError> {
+        self.durable_output
+            .as_ref()
+            .ok_or(NodeRunnerError::DurableOutputClosed)?
+            .send_terminal(
+                DurableNodeEvent::DeliveryProgress(status),
+                self.cancellation.clone(),
+            )
+            .await
+    }
+
     pub(crate) async fn record_delivery_state(
         &self,
         state: crate::native_v2_contract::DeliveryCheckpoint,

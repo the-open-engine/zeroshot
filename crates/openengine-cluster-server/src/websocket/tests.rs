@@ -48,8 +48,9 @@ fn fixture_backend() -> FixtureBackend {
     FixtureBackend::new(store)
 }
 
-fn get_request(id: i64) -> DecodedRequest {
-    DecodedRequest {
+fn get_request(id: i64) -> crate::connection::DecodedRequest {
+    crate::connection::DecodedRequest {
+        include_delivery_status: false,
         id: RequestId::Integer(id),
         method: "get".to_owned(),
         params: Value::Object(serde_json::Map::new()),

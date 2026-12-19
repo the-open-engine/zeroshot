@@ -103,6 +103,50 @@ def local_status() -> dict[str, object]:
     }
 
 
+def test_delivery_observation_survives_worker_repair_and_inventory_projection() -> None:
+    value = local_status()
+    assert _status(value).delivery_status is None
+    value["status"] = {
+        "phase": "running",
+        "activeExecutions": [{"execution": "e-1", "node": "repair"}],
+    }
+    value["deliveryStatus"] = {
+        "provider": "source.github",
+        "repository": "org/example",
+        "headBranch": "feature",
+        "headRevision": "a" * 40,
+        "state": "open",
+        "pullRequestId": "42",
+        "url": "https://github.com/org/example/pull/42",
+        "checks": "failed",
+        "mergeQueue": "inactive",
+        "observedAt": 1_735_000_000_000,
+    }
+    status = _status(value)
+    delivery = status.delivery_status
+    assert delivery is not None
+    assert delivery.checks == "failed" and delivery.merge_queue == "inactive"
+    assert delivery.pull_request_id == "42" and delivery.head_revision == "a" * 40
+    assert _summary(status).delivery_status == delivery
+    assert _status(value, watch=True).delivery_status == delivery
+    assert status.result is None
+
+
+@pytest.mark.parametrize("field", ["checks", "mergeQueue", "state", "observedAt"])
+def test_invalid_delivery_observation_is_rejected(field: str) -> None:
+    value = local_status()
+    value["deliveryStatus"] = {
+        "repository": "org/example",
+        "headBranch": "feature",
+        "headRevision": "b" * 40,
+        "state": "pushed",
+        "observedAt": 1_735_000_000_000,
+        field: "invalid",
+    }
+    with pytest.raises(ProtocolError, match="deliveryStatus"):
+        _status(value)
+
+
 def test_queued_status_and_inventory_keep_the_current_part() -> None:
     value = local_status()
     value.update(status={"phase": "queued"})

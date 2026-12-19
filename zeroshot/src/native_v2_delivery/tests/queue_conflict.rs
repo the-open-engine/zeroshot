@@ -171,6 +171,27 @@ async fn queue_predecessor_withdrawal_readmits_and_requires_observed_merge() {
     let output = assert_delivery_signal(&execution.outcome, DELIVERY_MERGED_LABEL);
     assert!(output.to_string().contains(&"c".repeat(40)));
     assert_eq!(enqueues(&repo), 2);
+    use openengine_cluster_protocol::{DeliveryQueue, DeliveryReviewState};
+    let mut queue: Vec<_> = execution
+        .progress
+        .iter()
+        .filter_map(|seen| seen.merge_queue)
+        .collect();
+    queue.dedup();
+    assert_eq!(
+        queue,
+        [
+            DeliveryQueue::Inactive,
+            DeliveryQueue::Queued,
+            DeliveryQueue::Inactive,
+            DeliveryQueue::Queued,
+            DeliveryQueue::Inactive,
+        ]
+    );
+    assert_eq!(
+        execution.progress.last().assert_value().state,
+        DeliveryReviewState::Merged
+    );
     assert_eq!(
         authority.conflict_materializations.load(Ordering::SeqCst),
         0

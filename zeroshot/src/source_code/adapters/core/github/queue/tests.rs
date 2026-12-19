@@ -973,14 +973,15 @@ async fn successful_queue_admission_is_not_resubmitted_by_polling_and_rejected_a
         ],
         &[("enqueuePullRequest", &action)],
     );
+    // A retained successful enqueue receipt must not reassert membership on a later poll.
     for expected in [
-        SourceMergeRequestOutcome::Accepted,
-        SourceMergeRequestOutcome::Pending,
-        SourceMergeRequestOutcome::Pending,
+        (SourceMergeRequestOutcome::Accepted, true),
+        (SourceMergeRequestOutcome::Pending, true),
+        (SourceMergeRequestOutcome::Pending, false),
     ] {
         assert_eq!(
             provider
-                .request_merge(
+                .request_merge_with_queue(
                     &review(),
                     SourceDeliveryCredential::token("test-token"),
                     &TestReviewCheckpoint
@@ -1236,10 +1237,11 @@ async fn removed_queue_candidate_returns_ci_feedback_before_an_explicit_new_admi
             checks: SourceChecks::Pending
         }
     ));
-    let failed = provider
-        .inspect_review(&review(), SourceDeliveryCredential::token("test-token"))
+    let (failed, membership) = provider
+        .inspect_review_with_queue(&review(), SourceDeliveryCredential::token("test-token"))
         .await
         .assert_value();
+    assert_eq!(membership, Some(false));
     let SourceReviewState::Open {
         checks: SourceChecks::Failed { diagnostic },
     } = failed.state

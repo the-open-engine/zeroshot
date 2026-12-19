@@ -186,6 +186,10 @@ impl SourceDeliveryAuthority for GitLabDeliveryAuthority {
         review::normalized_title(title).0
     }
 
+    fn forge_provider(&self) -> Option<&'static str> {
+        Some(super::GITLAB_PROVIDER_ID)
+    }
+
     fn forge_credential_field(&self) -> Option<&'static str> {
         Some(TOKEN_FIELD)
     }

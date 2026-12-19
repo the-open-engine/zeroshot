@@ -96,9 +96,11 @@ mod queued_handoff {
             credentials: &mut DeliveryCredentials<'_>,
             original: Result<WorkerOutcome, NodeRunnerError>,
         ) -> Result<WorkerOutcome, NodeRunnerError> {
+            let (_cancel, control, _output) =
+                crate::native_v2_runner::test_support::control_with_capacity(32);
             self.adapter
                 .finish_merge_handoff(
-                    (DeliveryMode::MergeV3, &self.response),
+                    (DeliveryMode::MergeV3, &self.response, &control),
                     credentials,
                     original,
                 )
