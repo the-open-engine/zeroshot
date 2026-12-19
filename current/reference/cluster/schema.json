@@ -8234,6 +8234,41 @@
       ],
       "type": "object"
     },
+    "TargetWorldDiscovery": {
+      "additionalProperties": false,
+      "properties": {
+        "changes": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "executionHistory": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "const": "world.read/v1",
+          "type": "string"
+        },
+        "repository": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "view": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "view"
+      ],
+      "type": "object"
+    },
     "TerminalResult": {
       "description": "Authoritative terminal value for backends that can durably reconstruct a completed graph.\n\nThis is additive to [`GetResult`]: backends that do not yet expose terminal values leave the\noptional field absent, including when their status is already `finished`.",
       "oneOf": [
@@ -9225,9 +9260,14 @@
     },
     "watch_response": {
       "$ref": "#/$defs/JsonRpcResponse10"
+    },
+    "world_read_discovery": {
+      "$ref": "#/$defs/TargetWorldDiscovery",
+      "description": "Optional same-origin World read routes, independent of existing hosted route objects."
     }
   },
   "required": [
+    "world_read_discovery",
     "hosted_resume_v2_request",
     "hosted_checkpoints_v2_response",
     "run_export_workspace_request",
