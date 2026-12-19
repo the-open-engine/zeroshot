@@ -106,14 +106,15 @@ impl AgentContributions {
             row.agent.id = id.clone();
             row.agent.live = Some(live);
             let mut value = json!(row);
+            if !live && let Some(end) = session_end(&value) {
+                bound_history(&mut value, end);
+                session_ends.entry(id.clone()).or_default().insert(end);
+            }
             if let Some(start) = session_start(&value) {
                 session_starts
                     .entry(id.clone())
                     .and_modify(|at| *at = (*at).min(start))
                     .or_insert(start);
-            }
-            if !live && let Some(end) = session_end(&value) {
-                session_ends.entry(id.clone()).or_default().insert(end);
             }
             if live {
                 let starts = live_starts.entry(id.clone()).or_default();
@@ -126,7 +127,7 @@ impl AgentContributions {
                 if let (Some(kept), Some(next)) = (merged.as_object_mut(), value.as_object()) {
                     kept.extend(next.clone());
                 }
-                // Live and historical evidence describe one session, including all supplied spans.
+                // Merge bounded historical evidence with any live contribution.
                 let spans =
                     super::observations::union(items(&previous["spans"]), items(&value["spans"]));
                 if !spans.is_empty() {
@@ -222,6 +223,21 @@ fn session_end(row: &Value) -> Option<i64> {
                 .filter_map(|s| s[1].as_i64())
                 .max()
         })
+}
+
+fn bound_history(row: &mut Value, end: i64) {
+    if let Some(spans) = row.get_mut("spans").and_then(Value::as_array_mut) {
+        spans.retain_mut(|span| {
+            let Some(stop) = span[1].as_i64() else {
+                return false;
+            };
+            span[1] = json!(stop.min(end));
+            span[0].as_i64().is_some_and(|start| start < end)
+        });
+    }
+    if let Some(observations) = row.get_mut("observations").and_then(Value::as_array_mut) {
+        observations.retain(|o| o["atMs"].as_i64().is_some_and(|at| at < end));
+    }
 }
 
 fn replay_observations(
