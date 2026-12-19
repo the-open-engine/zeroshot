@@ -233,7 +233,10 @@ fn replay_observations(
         .filter_map(|o| Some((o["atMs"].as_i64()?, o.clone())))
         .collect();
     for &at in ends.into_iter().flatten() {
-        observations.insert(at, json!({"atMs":at,"state":"stopped"}));
+        // A live restart supplies this sample without discarding explicit observations.
+        if live_starts.is_none_or(|starts| !starts.contains_key(&at)) {
+            observations.insert(at, json!({"atMs":at,"state":"stopped"}));
+        }
     }
     // Reconcile all evidence once: work can supersede an intermediate stop, while
     // a stop at an interval's end still records the gap before a later resumption.

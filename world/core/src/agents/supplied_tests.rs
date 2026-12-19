@@ -638,3 +638,35 @@ fn agent_live_starts_replace_equal_time_stops() {
         );
     }
 }
+
+#[test]
+fn agent_live_starts_preserve_explicit_observations_at_historical_ends() {
+    for start in [20, 30] {
+        for spans in [json!([]), json!([[start, 40]])] {
+            let observed = json!({"atMs":start,"state":"needs_input",
+                "action":"Waiting for a decision","folder":"src"});
+            let feed = provider(
+                "one",
+                json!({"version":1,
+                    "timeline":[{"id":"same","title":"Historical","startedMs":10,
+                        "endedMs":20,"observations":[{"atMs":10,"state":"working"}]}],
+                    "agents":[{"id":"same","title":"Resumed","startedMs":start,
+                        "state":"working","spans":spans,"observations":[observed,
+                            {"atMs":40,"state":"idle"}]}]
+                }),
+            );
+            let mut data = data();
+            AgentContributions::load(&AgentFeedSet::none().with_feed(feed)).append(&mut data, &[]);
+            let mut expected = vec![json!({"atMs":10,"state":"working"})];
+            if start > 20 {
+                expected.push(json!({"atMs":20,"state":"stopped"}));
+            }
+            expected.extend([observed, json!({"atMs":40,"state":"idle"})]);
+            assert_eq!(
+                data["externalAgentTimeline"][0]["observations"],
+                json!(expected)
+            );
+            assert_eq!(data["externalAgents"][0]["observations"], json!(expected));
+        }
+    }
+}
