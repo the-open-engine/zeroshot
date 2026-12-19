@@ -1178,6 +1178,7 @@ impl LocalCliBackend {
             let reply = transport.request(serde_json::json!({
                 "jsonrpc":"2.0", "id":1,
                 "method":crate::native_v2_portable_controller::process::LOCAL_FORCE_METHOD,
+                "includeDeliveryStatus":true,
                 "params":{"runId":params.run_id},
             }).to_string()).await.map_err(|error| protocol_error(error.into()))?;
             match serde_json::from_str::<openengine_cluster_protocol::JsonRpcResponse<RunForceResult>>(&reply)
@@ -1216,6 +1217,7 @@ fn physical_force_result(status: RunStatusResult) -> RunForceResult {
         at_cursor: status.at_cursor,
         status: status.status,
         controller: None,
+        delivery_status: status.delivery_status,
         workspace_recovery: status.workspace_recovery,
     }
 }

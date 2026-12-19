@@ -147,6 +147,9 @@ impl CapsuleNodeFailure {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, tag = "kind", rename_all = "snake_case")]
 pub enum CapsuleNodeEvent {
+    DeliveryProgress {
+        status: Box<openengine_cluster_protocol::DeliveryStatus>,
+    },
     DeliveryState {
         state: crate::native_v2_contract::DeliveryCheckpoint,
     },

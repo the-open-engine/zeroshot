@@ -5,6 +5,7 @@ pub(super) fn status_result(
 ) -> Result<RunStatusResult, NativeV2ObservationError> {
     Ok(RunStatusResult {
         steering: Default::default(),
+        delivery_status: snapshot.delivery_status(),
         part_id: snapshot.run_id.clone(),
         current_part_id: snapshot.run_id.clone(),
         run_id: snapshot.run_id.clone(),

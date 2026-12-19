@@ -33,6 +33,14 @@ pub(super) fn document() -> Value {
                 "ArtifactRef": { "$ref": "graph.schema.json#/$defs/ArtifactRef" }
             }
         },
+        "x-delivery-status": {
+            "description": "Set `includeDeliveryStatus` to `true` on the JSON-RPC request envelope, \
+            alongside `params`, for `run/status`, `run/list`, `run/watch`, `run/force` or `run/suspend`. \
+            The flag applies to that request or watch subscription only. Each run projection can then \
+            include `deliveryStatus`, the last confirmed observation for its published head. \
+            Use `observedAt` to judge freshness. An absent field means no observation was provided. \
+            Only `mergeQueue: queued` confirms queue membership. Pending checks alone say nothing about admission."
+        },
         "x-generic-subscription-framing": {
                 "description": "`watch`, `logs`, and `agent/attach` each establish a subscription \
                 through one JSON-RPC result. `run/watch`, `run/logs`, and `run/attach` use the same \

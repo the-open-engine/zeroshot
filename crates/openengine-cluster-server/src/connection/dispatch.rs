@@ -15,7 +15,7 @@ use tokio::task::{JoinHandle, JoinSet};
 use super::admission::{acquire_task_slot, reject_duplicate, InFlightIds, MAX_CONNECTION_TASKS};
 use super::{
     agent_attach, logs, native_v2, run_watch_subscription, ConnectionState, DecodedOutcome,
-    RequestKind, SubscriptionMap,
+    DecodedRequest, RequestKind, SubscriptionMap,
 };
 use crate::method_registry::SubscriptionKind;
 use crate::{ClusterBackend, Dispatcher};
@@ -90,8 +90,8 @@ where
 {
     match kind {
         RequestKind::Cancel(subscription_id) => handle_cancel(ctx, &subscription_id),
-        RequestKind::Subscription { kind, id, params } => {
-            dispatch_subscription(kind, id, params, ctx).await;
+        RequestKind::Subscription { kind, request } => {
+            dispatch_subscription(kind, request, ctx).await;
             RequestDispatch::Handled
         }
         RequestKind::Passthrough {
@@ -110,12 +110,17 @@ fn handle_cancel<B>(ctx: &DispatchCtx<'_, B>, subscription_id: &SubscriptionId) 
 
 async fn dispatch_subscription<B>(
     kind: SubscriptionKind,
-    id: RequestId,
-    params: Value,
+    request: DecodedRequest,
     ctx: &mut DispatchCtx<'_, B>,
 ) where
     B: ClusterBackend,
 {
+    let DecodedRequest {
+        id,
+        params,
+        include_delivery_status,
+        ..
+    } = request;
     match kind {
         SubscriptionKind::Watch => {
             spawn_subscription_task(ctx, id, params, run_watch_subscription).await;
@@ -128,7 +133,15 @@ async fn dispatch_subscription<B>(
                 .await;
         }
         SubscriptionKind::RunWatch => {
-            spawn_subscription_task(ctx, id, params, native_v2::run_run_watch_subscription).await;
+            spawn_subscription_task(ctx, id, params, move |dispatcher, id, params, state| {
+                native_v2::run_run_watch_subscription(
+                    dispatcher,
+                    (id, params),
+                    state,
+                    include_delivery_status,
+                )
+            })
+            .await;
         }
         SubscriptionKind::RunLogs => {
             spawn_subscription_task(ctx, id, params, native_v2::run_run_logs_subscription).await;

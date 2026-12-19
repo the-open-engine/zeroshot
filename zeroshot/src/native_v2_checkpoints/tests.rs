@@ -912,15 +912,30 @@ async fn damaged_selected_seed_fails_before_the_workspace_changes() {
     assert_eq!(fixture.source(), "live edits");
 }
 
+fn acknowledged_checkpoint(
+    execution: &mut crate::full_v1_reducer::DurableExecution,
+) -> &mut crate::native_v2_contract::DeliveryCheckpoint {
+    let Some(crate::full_v1_reducer::DeliveryHistory::Acknowledged(checkpoint)) =
+        &mut execution.delivery_state
+    else {
+        panic!("expected checkpoint-only history");
+    };
+    checkpoint
+}
+
 #[tokio::test]
 async fn workspace_checkpoint_restores_owned_delivery_receipts_independently_of_worker_output() {
     let fixture = Fixture::new();
     fixture.input_checkpoint("writer").await;
     let mut delivery = settled("deliver", 1);
-    delivery.delivery_state = Some(crate::native_v2_runner::test_support::delivery_checkpoint(
-        json!({"github":[["thread","verified-version","reply-id"]]}),
-        2,
-    ));
+    let status = crate::native_v2_runner::test_support::delivery_progress();
+    delivery.delivery_state = Some(crate::full_v1_reducer::DeliveryHistory::Observed {
+        status: status.clone(),
+        checkpoint: Some(crate::native_v2_runner::test_support::delivery_checkpoint(
+            json!({"github":[["thread","verified-version","reply-id"]]}),
+            2,
+        )),
+    });
     let mut later_repair = settled("writer", 2);
     if let DurableExecutionState::Settled { outcome, .. } = &mut later_repair.state {
         *outcome = WorkerOutcome::Verified {
@@ -937,7 +952,8 @@ async fn workspace_checkpoint_restores_owned_delivery_receipts_independently_of_
     let point = fixture.points().pop().assert_value();
     let restored = fixture.restore(&point).await;
     assert_eq!(restored, history);
-    assert!(restored[0].delivery_state.is_some());
+    assert!(restored[0].delivery_checkpoint().is_some());
+    assert_eq!(restored[0].delivery_progress(), Some(status.as_ref()));
     fixture.store.finish(&history).await.assert_value();
     assert!(
         fixture.restore_latest().await.is_empty(),
@@ -952,12 +968,11 @@ async fn workspace_checkpoint_restores_owned_delivery_receipts_independently_of_
     });
     assert_eq!(
         recovered.delivery_state().await.assert_value(),
-        restored[0].delivery_state
+        restored[0].delivery_checkpoint().cloned()
     );
     let mut older = history.clone();
-    older[0].delivery_state = Some(crate::native_v2_runner::test_support::delivery_checkpoint(
-        json!({"github":[]}),
-        1,
+    older[0].delivery_state = Some(crate::full_v1_reducer::DeliveryHistory::Acknowledged(
+        crate::native_v2_runner::test_support::delivery_checkpoint(json!({"github":[]}), 1),
     ));
     recovered
         .enter(&boundary("writer"), &older)
@@ -965,7 +980,7 @@ async fn workspace_checkpoint_restores_owned_delivery_receipts_independently_of_
         .assert_value();
     assert_eq!(
         recovered.delivery_state().await.assert_value(),
-        restored[0].delivery_state,
+        restored[0].delivery_checkpoint().cloned(),
         "rewinding graph history cannot roll back external-effect facts"
     );
 }
@@ -989,19 +1004,18 @@ async fn disabled_workspace_snapshots_keep_newest_delivery_generation_and_discar
         .await
         .assert_value();
     let mut older = history.clone();
-    older[0].delivery_state.as_mut().assert_value().generation =
-        PositiveInteger::new(1).assert_value();
+    acknowledged_checkpoint(&mut older[0]).generation = PositiveInteger::new(1).assert_value();
     recovered.finish(&older).await.assert_value();
     assert_eq!(
         recovered.delivery_state().await.assert_value(),
-        history[0].delivery_state
+        history[0].delivery_checkpoint().cloned()
     );
     let mut conflict = history.clone();
-    conflict[0].delivery_state.as_mut().assert_value().state = json!({"receipts":"conflicting"});
+    acknowledged_checkpoint(&mut conflict[0]).state = json!({"receipts":"conflicting"});
     assert!(recovered.finish(&conflict).await.is_err());
     assert_eq!(
         recovered.delivery_state().await.assert_value(),
-        history[0].delivery_state
+        history[0].delivery_checkpoint().cloned()
     );
     assert_eq!(std::fs::read_dir(&repository).assert_value().count(), 1);
     std::fs::write(repository.join("unrelated"), "retained").assert_value();
@@ -1054,7 +1068,7 @@ async fn stopped_snapshot_operations_preserve_acknowledged_delivery_generation()
         let mut history = crate::native_v2_runner::test_support::delivery_history(
             json!({"owned":"verified conversation revision"}),
         );
-        history[0].delivery_state.as_mut().assert_value().generation =
+        acknowledged_checkpoint(&mut history[0]).generation =
             openengine_cluster_protocol::PositiveInteger::new(2).assert_value();
         let result = if final_snapshot {
             store.finish(&history).await
@@ -1064,12 +1078,12 @@ async fn stopped_snapshot_operations_preserve_acknowledged_delivery_generation()
         assert!(result.unwrap_err().was_stopped());
         assert_eq!(
             store.delivery_state().await.assert_value(),
-            history[0].delivery_state
+            history[0].delivery_checkpoint().cloned()
         );
         let recovered = DeliveryCheckpointStore::new(store.repository.clone());
         assert_eq!(
             recovered.delivery_state().await.assert_value(),
-            history[0].delivery_state
+            history[0].delivery_checkpoint().cloned()
         );
         assert!(!fixture.directory.join("latest.json").exists());
         assert!(!fixture.directory.join("index.json").exists());

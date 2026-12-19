@@ -53,6 +53,15 @@ pub(crate) fn validate_event(event: &RunEvent) -> Result<(), RunLedgerError> {
             .validate()
             .map_err(|_| RunLedgerError::InvalidEvent("vector record identity is out of bounds"))?;
     }
+    // Internally constructed events must round-trip through strict durable decoding too.
+    let progress = match event {
+        RunEvent::DeliveryProgress { status, .. } => Some(status.as_ref()),
+        RunEvent::PriorExecution { execution } => execution.delivery_progress(),
+        _ => None,
+    };
+    if progress.is_some_and(|status| !status.is_valid()) {
+        return Err(RunLedgerError::InvalidEvent("invalid delivery observation"));
+    }
     let maximum = match event {
         RunEvent::PriorExecution { execution } if execution.branch.is_some() => {
             super::MAX_REPLAY_BYTES - 1024
@@ -203,6 +212,15 @@ fn apply_event_kind(
             },
             sequence,
         ),
+        RunEvent::DeliveryProgress { execution, status } => {
+            require_active_execution(snapshot, *execution)?;
+            let node = snapshot
+                .executions
+                .get_mut(execution)
+                .ok_or(RunLedgerError::InvalidEvent("missing delivery execution"))?;
+            node.delivery_progress = Some(status.clone());
+            Ok(())
+        }
         RunEvent::DeliveryState { execution, state } => {
             require_active_execution(snapshot, *execution)?;
             let node = snapshot
@@ -469,6 +487,7 @@ fn apply_run_started(snapshot: &mut RunSnapshot, sequence: u64) -> Result<(), Ru
                 started_recorded_at: None,
                 state,
                 delivery_state: None,
+                delivery_progress: prior.delivery_progress().cloned().map(Box::new),
                 failure_diagnostic: false,
             },
         );
@@ -504,6 +523,7 @@ fn apply_node_started(
         NodeSnapshot {
             started_recorded_at: None,
             delivery_state: None,
+            delivery_progress: None,
             reference: reference.clone(),
             occurrence: occurrence.clone(),
             attempt,

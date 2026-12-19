@@ -38,6 +38,7 @@ pub(super) fn final_preflight(
     .map_err(NativeV2SupervisorError::FilePublication)?;
     let status = RunStatusResult {
         steering: Default::default(),
+        delivery_status: snapshot.delivery_status(),
         run_id: snapshot.run_id.clone(),
         part_id: snapshot.run_id.clone(),
         current_part_id: snapshot.run_id.clone(),

@@ -4,12 +4,11 @@ use std::sync::Arc;
 
 use openengine_cluster_protocol::{
     ApplyParams, DeleteParams, DomainErrorData, GetParams, InitializeParams, PlanParams, RequestId,
-    ResubmitParams, RetryParams, RunCheckpointsParams, RunDiscardWorkspaceParams, RunForceParams,
-    RunListParams, RunResumeParams, RunStatusParams, RunSubmitParams, StopParams, UpdateParams,
-    APPLICATION_ERROR, INTERNAL_ERROR_CODE, INVALID_PARAMS, METHOD_NOT_FOUND, PROTOCOL_VERSION,
-    RUN_CHECKPOINTS_METHOD, RUN_DISCARD_WORKSPACE_METHOD, RUN_FORCE_METHOD, RUN_LIST_METHOD,
-    RUN_RESUME_METHOD, RUN_STATUS_METHOD, RUN_SUBMIT_METHOD, SCHEMA_VIOLATION,
-    UNSUPPORTED_PROTOCOL_VERSION,
+    ResubmitParams, RetryParams, RunCheckpointsParams, RunDiscardWorkspaceParams, RunResumeParams,
+    RunSubmitParams, StopParams, UpdateParams, APPLICATION_ERROR, INTERNAL_ERROR_CODE,
+    INVALID_PARAMS, METHOD_NOT_FOUND, PROTOCOL_VERSION, RUN_CHECKPOINTS_METHOD,
+    RUN_DISCARD_WORKSPACE_METHOD, RUN_FORCE_METHOD, RUN_LIST_METHOD, RUN_RESUME_METHOD,
+    RUN_STATUS_METHOD, RUN_SUBMIT_METHOD, SCHEMA_VIOLATION, UNSUPPORTED_PROTOCOL_VERSION,
 };
 use serde_json::{json, Value};
 
@@ -55,29 +54,81 @@ where
             Ok(request) => request,
             Err(response) => return response,
         };
-        let DecodedRequest { id, method, params } = request;
-        self.dispatch_decoded(id, &method, params).await
+        self.dispatch_request(request).await
     }
 
     pub async fn dispatch_decoded(&self, id: RequestId, method: &str, params: Value) -> String {
-        let Some(descriptor) = method_descriptor(method) else {
-            return serialize_error(Some(id), METHOD_NOT_FOUND, "Method not found", None);
+        self.dispatch_request(DecodedRequest {
+            id,
+            method: method.to_owned(),
+            params,
+            include_delivery_status: false,
+        })
+        .await
+    }
+
+    pub(crate) async fn dispatch_request(&self, request: DecodedRequest) -> String {
+        let Some(descriptor) = method_descriptor(&request.method) else {
+            return serialize_error(Some(request.id), METHOD_NOT_FOUND, "Method not found", None);
         };
         match descriptor.kind {
             MethodKind::Unary => {}
             MethodKind::Subscription(_) => {
-                return serialize_error(Some(id), METHOD_NOT_FOUND, "Method not found", None);
+                return serialize_error(
+                    Some(request.id),
+                    METHOD_NOT_FOUND,
+                    "Method not found",
+                    None,
+                );
             }
         }
-        if !params.is_object() {
-            return serialize_error(Some(id), INVALID_PARAMS, "Invalid params", None);
+        if !request.params.is_object() {
+            return serialize_error(Some(request.id), INVALID_PARAMS, "Invalid params", None);
         }
         if descriptor.name != "initialize" {
             if let Err(error) = self.require_initialized() {
-                return serialize_backend_error(id, error);
+                return serialize_backend_error(request.id, error);
             }
         }
-        self.route(descriptor, id, params).await
+        match descriptor.name {
+            RUN_LIST_METHOD => {
+                dispatch_observation(
+                    request,
+                    |params| self.run_list(params),
+                    |list| {
+                        for run in &mut list.runs {
+                            run.delivery_status = None;
+                        }
+                    },
+                )
+                .await
+            }
+            RUN_STATUS_METHOD => {
+                dispatch_observation(
+                    request,
+                    |params| self.run_status(params),
+                    |run| run.delivery_status = None,
+                )
+                .await
+            }
+            RUN_FORCE_METHOD => {
+                dispatch_observation(
+                    request,
+                    |params| self.run_force(params),
+                    |run| run.delivery_status = None,
+                )
+                .await
+            }
+            openengine_cluster_protocol::RUN_SUSPEND_METHOD => {
+                dispatch_observation(
+                    request,
+                    |params| self.run_suspend(params),
+                    |run| run.delivery_status = None,
+                )
+                .await
+            }
+            _ => self.route(descriptor, request.id, request.params).await,
+        }
     }
 
     pub(crate) fn require_initialized(&self) -> Result<(), BackendError> {
@@ -124,14 +175,8 @@ where
     async fn route_native_v2(&self, method: &str, id: RequestId, params: Value) -> String {
         match method {
             RUN_SUBMIT_METHOD => self.dispatch_run_submit(id, params).await,
-            RUN_LIST_METHOD => self.dispatch_run_list(id, params).await,
-            RUN_STATUS_METHOD => self.dispatch_run_status(id, params).await,
-            RUN_FORCE_METHOD => self.dispatch_run_force(id, params).await,
             openengine_cluster_protocol::RUN_STEER_METHOD => {
                 self.dispatch_run_steer(id, params).await
-            }
-            openengine_cluster_protocol::RUN_SUSPEND_METHOD => {
-                self.dispatch_run_suspend(id, params).await
             }
             openengine_cluster_protocol::INBOX_LIST_METHOD => {
                 self.dispatch_inbox_list(id, params).await
@@ -367,39 +412,6 @@ where
         }
     }
 
-    async fn dispatch_run_list(&self, id: RequestId, params: Value) -> String {
-        let params = match serde_json::from_value::<RunListParams>(params) {
-            Ok(params) => params,
-            Err(_) => return native_v2_invalid_params(id),
-        };
-        match self.run_list(params).await {
-            Ok(result) => serialize_success(id, result),
-            Err(error) => serialize_backend_error(id, error),
-        }
-    }
-
-    async fn dispatch_run_status(&self, id: RequestId, params: Value) -> String {
-        let params = match serde_json::from_value::<RunStatusParams>(params) {
-            Ok(params) => params,
-            Err(_) => return native_v2_invalid_params(id),
-        };
-        match self.run_status(params).await {
-            Ok(result) => serialize_success(id, result),
-            Err(error) => serialize_backend_error(id, error),
-        }
-    }
-
-    async fn dispatch_run_force(&self, id: RequestId, params: Value) -> String {
-        let params = match serde_json::from_value::<RunForceParams>(params) {
-            Ok(params) => params,
-            Err(_) => return native_v2_invalid_params(id),
-        };
-        match self.run_force(params).await {
-            Ok(result) => serialize_success(id, result),
-            Err(error) => serialize_backend_error(id, error),
-        }
-    }
-
     async fn dispatch_run_steer(&self, id: RequestId, params: Value) -> String {
         let params =
             match serde_json::from_value::<openengine_cluster_protocol::RunSteerParams>(params) {
@@ -407,18 +419,6 @@ where
                 Err(_) => return native_v2_invalid_params(id),
             };
         match self.run_steer(params).await {
-            Ok(result) => serialize_success(id, result),
-            Err(error) => serialize_backend_error(id, error),
-        }
-    }
-
-    async fn dispatch_run_suspend(&self, id: RequestId, params: Value) -> String {
-        let params =
-            match serde_json::from_value::<openengine_cluster_protocol::RunSuspendParams>(params) {
-                Ok(params) => params,
-                Err(_) => return native_v2_invalid_params(id),
-            };
-        match self.run_suspend(params).await {
             Ok(result) => serialize_success(id, result),
             Err(error) => serialize_backend_error(id, error),
         }
@@ -517,6 +517,32 @@ where
             Ok(result) => serialize_success(id, result),
             Err(error) => serialize_backend_error(id, error),
         }
+    }
+}
+
+// Only these methods return a delivery observation. Apply the opt-in to a typed
+// result so nested user output and the backend's stored state are never altered.
+async fn dispatch_observation<P, T, F>(
+    request: DecodedRequest,
+    call: impl FnOnce(P) -> F,
+    omit_delivery: impl FnOnce(&mut T),
+) -> String
+where
+    P: serde::de::DeserializeOwned,
+    T: serde::Serialize,
+    F: std::future::Future<Output = Result<T, BackendError>>,
+{
+    let Ok(params) = serde_json::from_value(request.params) else {
+        return native_v2_invalid_params(request.id);
+    };
+    match call(params).await {
+        Ok(mut result) => {
+            if !request.include_delivery_status {
+                omit_delivery(&mut result);
+            }
+            serialize_success(request.id, result)
+        }
+        Err(error) => serialize_backend_error(request.id, error),
     }
 }
 

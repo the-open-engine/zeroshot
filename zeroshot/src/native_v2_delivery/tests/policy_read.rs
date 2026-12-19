@@ -233,7 +233,7 @@ async fn drain(mut events: DurableOutput) -> String {
                 diagnostic.push_str(&output.text);
                 diagnostic.push('\n');
             }
-            DurableNodeEvent::TokenUsage(_) => {}
+            DurableNodeEvent::TokenUsage(_) | DurableNodeEvent::DeliveryProgress(_) => {}
         }
     }
     diagnostic

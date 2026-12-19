@@ -833,6 +833,196 @@
       ],
       "type": "object"
     },
+    "DeliveryChecks": {
+      "description": "The delivery adapter's evaluation of checks required for the observed head.",
+      "enum": [
+        "not_required",
+        "pending",
+        "passed",
+        "failed"
+      ],
+      "type": "string"
+    },
+    "DeliveryQueue": {
+      "description": "Explicit queue evidence. Absence means membership is unknown or unsupported.",
+      "enum": [
+        "queued",
+        "inactive"
+      ],
+      "type": "string"
+    },
+    "DeliveryReviewState": {
+      "description": "Observed publication or review state for one exact candidate.",
+      "enum": [
+        "pushed",
+        "open",
+        "conflict",
+        "closed",
+        "merged"
+      ],
+      "type": "string"
+    },
+    "DeliveryStatus": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "else": {
+            "properties": {
+              "provider": {
+                "type": "string"
+              },
+              "pullRequestId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "provider",
+              "pullRequestId"
+            ]
+          },
+          "if": {
+            "properties": {
+              "state": {
+                "const": "pushed"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "checks": {
+                "type": "null"
+              },
+              "mergeQueue": {
+                "type": "null"
+              },
+              "pullRequestId": {
+                "type": "null"
+              },
+              "url": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "mergeQueue": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "mergeQueue"
+            ]
+          },
+          "then": {
+            "properties": {
+              "provider": {
+                "const": "source.github"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "mergeQueue": {
+                "const": "queued"
+              }
+            },
+            "required": [
+              "mergeQueue"
+            ]
+          },
+          "then": {
+            "properties": {
+              "state": {
+                "const": "open"
+              }
+            }
+          }
+        }
+      ],
+      "properties": {
+        "checks": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DeliveryChecks"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "headBranch": {
+          "maxLength": 255,
+          "minLength": 1,
+          "type": "string"
+        },
+        "headRevision": {
+          "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$",
+          "type": "string"
+        },
+        "mergeQueue": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DeliveryQueue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "observedAt": {
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "provider": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pullRequestId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "repository": {
+          "maxLength": 255,
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/DeliveryReviewState"
+        },
+        "url": {
+          "maxLength": 2048,
+          "minLength": 8,
+          "pattern": "^https://[^\\s?#@]+$",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "repository",
+        "headBranch",
+        "headRevision",
+        "state",
+        "observedAt"
+      ],
+      "type": "object"
+    },
     "DiagnosticPathSegment": {
       "oneOf": [
         {
@@ -3025,9 +3215,14 @@
       "type": "object"
     },
     "JsonRpcRequest14": {
+      "description": "Optional JSON-RPC envelope extension for run/list, status, watch, force and suspend.\nStrict v5 clients omit the flag. Older servers ignore it and return the original shape.",
       "properties": {
         "id": {
           "$ref": "#/$defs/RequestId"
+        },
+        "includeDeliveryStatus": {
+          "description": "Request the latest confirmed delivery status on this result or watch subscription.",
+          "type": "boolean"
         },
         "jsonrpc": {
           "type": "string"
@@ -3048,9 +3243,14 @@
       "type": "object"
     },
     "JsonRpcRequest15": {
+      "description": "Optional JSON-RPC envelope extension for run/list, status, watch, force and suspend.\nStrict v5 clients omit the flag. Older servers ignore it and return the original shape.",
       "properties": {
         "id": {
           "$ref": "#/$defs/RequestId"
+        },
+        "includeDeliveryStatus": {
+          "description": "Request the latest confirmed delivery status on this result or watch subscription.",
+          "type": "boolean"
         },
         "jsonrpc": {
           "type": "string"
@@ -3071,9 +3271,14 @@
       "type": "object"
     },
     "JsonRpcRequest16": {
+      "description": "Optional JSON-RPC envelope extension for run/list, status, watch, force and suspend.\nStrict v5 clients omit the flag. Older servers ignore it and return the original shape.",
       "properties": {
         "id": {
           "$ref": "#/$defs/RequestId"
+        },
+        "includeDeliveryStatus": {
+          "description": "Request the latest confirmed delivery status on this result or watch subscription.",
+          "type": "boolean"
         },
         "jsonrpc": {
           "type": "string"
@@ -3140,9 +3345,14 @@
       "type": "object"
     },
     "JsonRpcRequest19": {
+      "description": "Optional JSON-RPC envelope extension for run/list, status, watch, force and suspend.\nStrict v5 clients omit the flag. Older servers ignore it and return the original shape.",
       "properties": {
         "id": {
           "$ref": "#/$defs/RequestId"
+        },
+        "includeDeliveryStatus": {
+          "description": "Request the latest confirmed delivery status on this result or watch subscription.",
+          "type": "boolean"
         },
         "jsonrpc": {
           "type": "string"
@@ -5807,6 +6017,17 @@
           ],
           "description": "Omitted for responding controllers and finished runs. Never durable run state."
         },
+        "deliveryStatus": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DeliveryStatus"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Last confirmed delivery observation as of this cursor."
+        },
         "omittedSteers": {
           "format": "uint64",
           "minimum": 0,
@@ -6619,6 +6840,17 @@
             }
           ],
           "description": "Omitted for responding controllers and finished runs. Never durable run state."
+        },
+        "deliveryStatus": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DeliveryStatus"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Last confirmed delivery observation as of this cursor."
         },
         "omittedSteers": {
           "format": "uint64",
@@ -7551,6 +7783,17 @@
         },
         "cursor": {
           "type": "string"
+        },
+        "deliveryStatus": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DeliveryStatus"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Last confirmed delivery observation as of this cursor."
         },
         "recordedAt": {
           "description": "Ledger recording time of the event producing this projection, in Unix milliseconds.\nCursor alone defines ordering. Imported history carries its import time; old times\nremain unknown rather than estimated.",

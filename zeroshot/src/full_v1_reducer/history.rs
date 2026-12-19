@@ -75,6 +75,34 @@ pub enum DurableExecutionState {
     },
 }
 
+/// Delivery history follows its execution through checkpoint rewinds. Only the private
+/// checkpoint can authorize recovery. The original checkpoint-only wire shape remains valid.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum DeliveryHistory {
+    Acknowledged(identity_contract::DeliveryCheckpoint),
+    Observed {
+        checkpoint: Option<identity_contract::DeliveryCheckpoint>,
+        status: Box<openengine_cluster_protocol::DeliveryStatus>,
+    },
+}
+
+impl DurableExecution {
+    pub(crate) fn delivery_checkpoint(&self) -> Option<&identity_contract::DeliveryCheckpoint> {
+        match self.delivery_state.as_ref()? {
+            DeliveryHistory::Acknowledged(state) => Some(state),
+            DeliveryHistory::Observed { checkpoint, .. } => checkpoint.as_ref(),
+        }
+    }
+
+    pub(crate) fn delivery_progress(&self) -> Option<&openengine_cluster_protocol::DeliveryStatus> {
+        match self.delivery_state.as_ref()? {
+            DeliveryHistory::Acknowledged(_) => None,
+            DeliveryHistory::Observed { status, .. } => Some(status),
+        }
+    }
+}
+
 /// One normalized execution fact supplied by the supervisor.
 ///
 /// Run ownership and storage details are outside this value: a reducer instance evaluates exactly
@@ -87,9 +115,9 @@ pub struct DurableExecution {
     /// Forward continuation of a host wait inside its atomic group.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<Box<BranchCheckpoint>>,
-    /// Opaque, host-owned delivery receipts; never graph state or worker output.
+    /// Host-owned checkpoint and observation, independent of graph state and worker output.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub delivery_state: Option<identity_contract::DeliveryCheckpoint>,
+    pub delivery_state: Option<DeliveryHistory>,
     pub dispatch_position: HistoryPosition,
     pub node_instance: NodeInstanceId,
     pub execution: ExecutionId,

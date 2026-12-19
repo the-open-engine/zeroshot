@@ -16,7 +16,7 @@ use openengine_cluster_server::native_v2::{
 };
 use openengine_cluster_server::watch::fixtures::{await_ndjson_shutdown, spawn_ndjson};
 use openengine_cluster_server::{BackendError, ClusterBackend, ConnectionContext, Dispatcher};
-use openengine_cluster_testkit::native_v2_source_fixture;
+use openengine_cluster_testkit::{delivery_status_fixture, native_v2_source_fixture};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream};
 
@@ -54,6 +54,7 @@ fn title() -> RunTitle {
 
 fn status(phase: RunStatus, at: u64) -> RunStatusResult {
     RunStatusResult {
+        delivery_status: Some(delivery_status_fixture()),
         workspace: None,
 
         steering: Default::default(),
@@ -134,6 +135,14 @@ impl ClusterBackend for FakeBackend {
         ))
     }
 
+    async fn run_suspend(
+        &self,
+        context: &ConnectionContext,
+        params: RunStatusParams,
+    ) -> Result<RunStatusResult, BackendError> {
+        self.run_status(context, params).await
+    }
+
     async fn run_watch(
         &self,
         _context: &ConnectionContext,
@@ -148,6 +157,7 @@ impl ClusterBackend for FakeBackend {
             },
             stream(vec![
                 RunSubscriptionItem::Event(RunWatchEventNotification {
+                    delivery_status: Some(delivery_status_fixture()),
                     workspace: None,
 
                     part_id: run_id(),
@@ -169,6 +179,7 @@ impl ClusterBackend for FakeBackend {
                     reason: SubscriptionCloseReason::Done,
                 },
                 RunSubscriptionItem::Event(RunWatchEventNotification {
+                    delivery_status: None,
                     workspace: None,
 
                     part_id: run_id(),
@@ -262,6 +273,7 @@ impl ClusterBackend for FakeBackend {
             5,
         );
         Ok(RunForceResult {
+            delivery_status: result.delivery_status,
             workspace: None,
 
             steering: Default::default(),
@@ -415,12 +427,33 @@ async fn typed_direct_subscription_surface_reuses_run_observation_values() {
 
 async fn write_request(writer: &mut DuplexStream, method: &str, params: Value) {
     let request = json!({"jsonrpc":"2.0","id":1,"method":method,"params":params});
+    write_frame(writer, request).await;
+}
+
+async fn write_frame(writer: &mut DuplexStream, request: Value) {
     writer
         .write_all(request.to_string().as_bytes())
         .await
         .assert_value();
     writer.write_all(b"\n").await.assert_value();
     writer.flush().await.assert_value();
+}
+
+async fn initialized_server() -> (
+    DuplexStream,
+    BufReader<DuplexStream>,
+    tokio::task::JoinHandle<std::io::Result<()>>,
+) {
+    let (mut writer, reader, server) = spawn_ndjson(FakeBackend);
+    let mut reader = BufReader::new(reader);
+    write_request(
+        &mut writer,
+        "initialize",
+        json!({"protocolVersion": openengine_cluster_protocol::PROTOCOL_VERSION}),
+    )
+    .await;
+    assert!(read_value(&mut reader).await.get("result").is_some());
+    (writer, reader, server)
 }
 
 async fn read_value(reader: &mut BufReader<DuplexStream>) -> Value {
@@ -431,15 +464,7 @@ async fn read_value(reader: &mut BufReader<DuplexStream>) -> Value {
 
 #[tokio::test]
 async fn ndjson_routes_run_watch_and_emits_resume_cursor_on_close() {
-    let (mut writer, reader, server) = spawn_ndjson(FakeBackend);
-    let mut reader = BufReader::new(reader);
-    write_request(
-        &mut writer,
-        "initialize",
-        json!({"protocolVersion":openengine_cluster_protocol::PROTOCOL_VERSION}),
-    )
-    .await;
-    assert!(read_value(&mut reader).await.get("result").is_some());
+    let (mut writer, mut reader, server) = initialized_server().await;
     write_request(&mut writer, "run/watch", json!({ "runId": "run-1" })).await;
 
     let response = read_value(&mut reader).await;
@@ -462,16 +487,61 @@ async fn ndjson_routes_run_watch_and_emits_resume_cursor_on_close() {
 }
 
 #[tokio::test]
+async fn delivery_opt_in_is_scoped_to_one_request_or_watch_on_a_shared_connection() {
+    let (mut writer, mut reader, server) = initialized_server().await;
+    let delivery = json!(delivery_status_fixture());
+    for method in [
+        "run/status",
+        "run/list",
+        "run/force",
+        "run/suspend",
+        "run/watch",
+    ] {
+        let params = if method == "run/list" {
+            json!({})
+        } else {
+            json!({"runId":"run-1"})
+        };
+        for flag in [
+            Some(json!(true)),
+            None,
+            Some(json!(false)),
+            Some(json!("true")),
+        ] {
+            let mut frame = json!({"jsonrpc":"2.0","id":1,"method":method,"params":params});
+            let expected = (flag == Some(json!(true))).then_some(&delivery);
+            if let Some(flag) = flag {
+                frame["includeDeliveryStatus"] = flag;
+            }
+            write_frame(&mut writer, frame).await;
+            let response = read_value(&mut reader).await;
+            let result = response.assert_at("result");
+            if method == "run/watch" {
+                let event = read_value(&mut reader).await;
+                let projection = event.assert_at("params");
+                assert_eq!(projection.get("deliveryStatus"), expected);
+                assert_eq!(projection.assert_at("cursor"), "v2:3");
+                assert_eq!(
+                    read_value(&mut reader).await.assert_at("method"),
+                    "subscription/closed"
+                );
+            } else {
+                let projection = if method == "run/list" {
+                    &result["runs"][0]
+                } else {
+                    result
+                };
+                assert_eq!(projection.get("deliveryStatus"), expected, "{method}");
+            }
+        }
+    }
+    drop(writer);
+    await_ndjson_shutdown(server).await;
+}
+
+#[tokio::test]
 async fn ndjson_run_attach_close_has_no_resume_cursor() {
-    let (mut writer, reader, server) = spawn_ndjson(FakeBackend);
-    let mut reader = BufReader::new(reader);
-    write_request(
-        &mut writer,
-        "initialize",
-        json!({"protocolVersion":openengine_cluster_protocol::PROTOCOL_VERSION}),
-    )
-    .await;
-    assert!(read_value(&mut reader).await.get("result").is_some());
+    let (mut writer, mut reader, server) = initialized_server().await;
     write_request(
         &mut writer,
         "run/attach",

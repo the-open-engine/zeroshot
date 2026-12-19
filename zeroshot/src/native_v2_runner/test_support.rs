@@ -21,7 +21,9 @@ impl DurableOutput {
         loop {
             match self.recv().await? {
                 DurableNodeEvent::Output { output, .. } => return Ok(output),
-                DurableNodeEvent::TokenUsage(_) | DurableNodeEvent::DeliveryState(_) => {}
+                DurableNodeEvent::TokenUsage(_)
+                | DurableNodeEvent::DeliveryState(_)
+                | DurableNodeEvent::DeliveryProgress(_) => {}
             }
         }
     }
@@ -31,7 +33,9 @@ impl DurableOutput {
     ) -> Result<Option<TokenUsageDelta>, AttachReceiveError> {
         loop {
             match self.recv().await? {
-                DurableNodeEvent::Output { .. } | DurableNodeEvent::DeliveryState(_) => {}
+                DurableNodeEvent::Output { .. }
+                | DurableNodeEvent::DeliveryState(_)
+                | DurableNodeEvent::DeliveryProgress(_) => {}
                 DurableNodeEvent::TokenUsage(usage) => return Ok(usage),
             }
         }
@@ -489,6 +493,24 @@ pub(crate) fn control_with_capacity(
     )
 }
 
+pub(crate) fn delivery_progress() -> Box<openengine_cluster_protocol::DeliveryStatus> {
+    use openengine_cluster_protocol::{
+        DeliveryChecks, DeliveryQueue, DeliveryReviewState, DeliveryStatus, UnixTimestampMillis,
+    };
+    Box::new(DeliveryStatus {
+        provider: Some("source.github".to_owned()),
+        repository: "acme/project".to_owned(),
+        head_branch: "zeroshot/work".to_owned(),
+        head_revision: "b".repeat(40),
+        pull_request_id: Some("42".to_owned()),
+        url: Some("https://github.com/acme/project/pull/42".to_owned()),
+        state: DeliveryReviewState::Open,
+        checks: Some(DeliveryChecks::Passed),
+        merge_queue: Some(DeliveryQueue::Queued),
+        observed_at: UnixTimestampMillis::new(1234567).assert_value(),
+    })
+}
+
 pub(crate) fn delivery_checkpoint(
     state: Value,
     generation: u64,
@@ -512,7 +534,12 @@ pub(crate) fn delivery_history(state: Value) -> Vec<crate::full_v1_reducer::Dura
             DurableExecution {
                 origin_run_id: None,
                 branch: None,
-                delivery_state: (index == 0).then(|| delivery_checkpoint(state.clone(), 2)),
+                delivery_state: (index == 0).then(|| {
+                    crate::full_v1_reducer::DeliveryHistory::Acknowledged(delivery_checkpoint(
+                        state.clone(),
+                        2,
+                    ))
+                }),
                 dispatch_position: HistoryPosition::new(sequence * 2).assert_value(),
                 node_instance: NodeInstanceId::new(sequence).assert_value(),
                 execution: ExecutionId::new(sequence).assert_value(),

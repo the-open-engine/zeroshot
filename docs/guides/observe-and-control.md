@@ -96,6 +96,33 @@ A run ID belongs to the controller or target that created it. Pass `--target NAM
 from a named target. Finished status separates graph-authored `terminalResult.output` from optional
 runtime-confirmed `metadata.deliveryReceipt`; graphs without delivery omit the receipt.
 
+After Git delivery confirms a push or observes a review, `deliveryStatus` appears alongside
+`status` in status, list and watch results from supporting targets. It describes the last observed
+head revision. For example, a run can be `running` while a worker repairs a failure on an open PR.
+
+```json
+{
+  "deliveryStatus": {
+    "provider": "source.github",
+    "repository": "example/api",
+    "headBranch": "fix/retry",
+    "headRevision": "0123456789abcdef0123456789abcdef01234567",
+    "pullRequestId": "42",
+    "url": "https://github.com/example/api/pull/42",
+    "state": "open",
+    "checks": "failed",
+    "mergeQueue": "inactive",
+    "observedAt": 1797650400000
+  }
+}
+```
+
+States are `pushed`, `open`, `conflict`, `closed` and `merged`. When available, `checks` reports
+`not_required`, `pending`, `passed` or `failed`. Pending can include a wait for merge policy.
+`mergeQueue` is `queued` or `inactive` only when the adapter can confirm membership. An omitted
+field means unknown or unsupported. `observedAt` is the observation time in Unix milliseconds.
+A finished run does not poll the forge for later changes.
+
 When the graph ends, `status` and `list` expose its recorded outcome as `status.graphResult`,
 using the same shape as `terminalResult`, while `phase` remains `running` during the Active Memory
 postmortem and finalization. For example:

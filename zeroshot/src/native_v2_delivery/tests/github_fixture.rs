@@ -391,6 +391,10 @@ fn failed_checks() -> SourceChecks {
 
 #[async_trait]
 impl SourceDeliveryAuthority for FakeGitHub {
+    fn forge_provider(&self) -> Option<&'static str> {
+        Some(crate::source_code_provider::adapters::core::GITHUB_PROVIDER_ID)
+    }
+
     async fn review_conversation_state(&self) -> Result<Option<Value>, SourceDeliveryError> {
         match &self.feedback_authority {
             Some((authority, _)) => authority.lock().await.review_conversation_state().await,
@@ -760,6 +764,20 @@ impl SourceDeliveryAuthority for FakeGitHub {
         Ok(observation)
     }
 
+    async fn inspect_review_with_queue(
+        &self,
+        review: &SourceReviewReceipt,
+        credential: SourceDeliveryCredential<'_>,
+    ) -> Result<(SourceReviewObservation, Option<bool>), SourceDeliveryError> {
+        if let Some(authority) = &self.policy_authority {
+            return authority
+                .inspect_review_with_queue(review, credential)
+                .await;
+        }
+        let observed = self.inspect_review(review, credential).await?;
+        Ok((observed, Some(self.queue_live.load(Ordering::SeqCst))))
+    }
+
     async fn inspect_review_feedback(
         &self,
         review: &SourceReviewReceipt,
@@ -867,6 +885,25 @@ impl SourceDeliveryAuthority for FakeGitHub {
             self.queue_live.store(true, Ordering::SeqCst);
         }
         Ok(SourceMergeRequestOutcome::Accepted)
+    }
+
+    async fn request_merge_with_queue(
+        &self,
+        review: &SourceReviewReceipt,
+        credential: SourceDeliveryCredential<'_>,
+        checkpoint: &dyn crate::source_code_provider::SourceReviewCheckpoint,
+    ) -> Result<(SourceMergeRequestOutcome, bool), SourceDeliveryError> {
+        match self.policy_authority.as_ref() {
+            Some(github) => {
+                github
+                    .request_merge_with_queue(review, credential, checkpoint)
+                    .await
+            }
+            None => {
+                let outcome = self.request_merge(review, credential, checkpoint).await?;
+                Ok((outcome, self.queue_live.load(Ordering::SeqCst)))
+            }
+        }
     }
 
     async fn withdraw_merge_request(

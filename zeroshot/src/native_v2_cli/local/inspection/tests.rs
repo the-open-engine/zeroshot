@@ -820,6 +820,7 @@ impl ClusterBackend for LiveController {
             at_cursor: stopped.at_cursor,
             status: stopped.status,
             controller: None,
+            delivery_status: stopped.delivery_status,
             workspace_recovery: stopped.workspace_recovery,
         })
     }

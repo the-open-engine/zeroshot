@@ -99,6 +99,49 @@ async fn typed_run_calls_use_the_public_native_v2_method_names() {
 }
 
 #[tokio::test]
+async fn typed_reads_accept_legacy_results_and_opt_in_outside_strict_params() {
+    use openengine_cluster_client::{JsonRpcTransport, TransportError};
+    use openengine_cluster_protocol::{JsonRpcRequest, RunObservationRequest};
+    use openengine_cluster_testkit::delivery_status_fixture;
+
+    struct Peer {
+        upgraded: bool,
+    }
+    #[async_trait::async_trait]
+    impl JsonRpcTransport for Peer {
+        async fn request(&self, frame: String) -> Result<String, TransportError> {
+            let wire: Value = serde_json::from_str(&frame).assert_value();
+            if let Some(reply) = support::initialize_reply(&wire) {
+                assert!(wire.get("includeDeliveryStatus").is_none());
+                return Ok(reply);
+            }
+            // The original request envelope and deny_unknown_fields params still decode.
+            let old: JsonRpcRequest<RunStatusParams> = serde_json::from_str(&frame).assert_value();
+            let new: RunObservationRequest<RunStatusParams> =
+                serde_json::from_str(&frame).assert_value();
+            assert_eq!(old, new.request);
+            assert!(new.include_delivery_status);
+            let mut result = response("run/status");
+            if self.upgraded {
+                result["deliveryStatus"] = json!(delivery_status_fixture());
+            }
+            Ok(json!({"jsonrpc":"2.0","id":old.id,"result":result}).to_string())
+        }
+    }
+
+    for upgraded in [false, true] {
+        let status = ClusterClient::new(Peer { upgraded })
+            .run_status(RunStatusParams::new(RunId::new("run-1")))
+            .await
+            .assert_value();
+        assert_eq!(
+            status.delivery_status,
+            upgraded.then(delivery_status_fixture)
+        );
+    }
+}
+
+#[tokio::test]
 async fn inbox_list_never_downgrades_or_retries_missing_request_ids() {
     use openengine_cluster_client::{ClientError, JsonRpcTransport, TransportError};
     use openengine_cluster_protocol::InboxListParams;

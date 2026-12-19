@@ -47,6 +47,34 @@ use thiserror::Error;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::{mpsc, oneshot, Mutex};
 
+// Older v5 servers ignore extra envelope members. Params and initialize remain strict,
+// and a second reader sharing this transport can keep using the original result shape.
+fn encode_request(
+    id: RequestId,
+    method: &str,
+    params: impl Serialize,
+) -> serde_json::Result<String> {
+    let request = JsonRpcRequest {
+        jsonrpc: JSON_RPC_VERSION.to_owned(),
+        id,
+        method: method.to_owned(),
+        params,
+    };
+    match method {
+        RUN_LIST_METHOD
+        | RUN_STATUS_METHOD
+        | RUN_FORCE_METHOD
+        | openengine_cluster_protocol::RUN_SUSPEND_METHOD
+        | openengine_cluster_protocol::RUN_WATCH_METHOD => {
+            serde_json::to_string(&openengine_cluster_protocol::RunObservationRequest {
+                request,
+                include_delivery_status: true,
+            })
+        }
+        _ => serde_json::to_string(&request),
+    }
+}
+
 #[derive(Debug, Error)]
 pub enum TransportError {
     #[error("transport I/O failed: {0}")]
@@ -509,12 +537,7 @@ where
             .then(|| params.get("id").and_then(Value::as_str).map(str::to_owned))
             .flatten();
         let id = RequestId::Integer(NEXT_REQUEST_ID.fetch_add(1, Ordering::Relaxed));
-        let request = serde_json::to_string(&JsonRpcRequest {
-            jsonrpc: JSON_RPC_VERSION.to_owned(),
-            id: id.clone(),
-            method: method.to_owned(),
-            params,
-        })?;
+        let request = encode_request(id.clone(), method, params)?;
         let response = self.transport.request(request).await?;
         let value: Value = openengine_cluster_protocol::bounded_json_from_str(&response)
             .map_err(|error| ClientError::InvalidResponse(error.to_string()))?;

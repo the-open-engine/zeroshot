@@ -286,6 +286,91 @@ async fn observe_dispatch(
     }
 }
 
+/// Only observations from the admitted delivery binding may enter the public projection.
+/// The capsule is a transport. It cannot select a different repository or review URL.
+fn validate_delivery_status(
+    source: Option<&crate::native_v2_contract::ResolvedSource>,
+    status: &openengine_cluster_protocol::DeliveryStatus,
+) -> bool {
+    use crate::source_code_provider::{SourceDiscussionKind, adapters::core};
+    let Some(source) = source else { return false };
+    if !status.is_valid() {
+        return false;
+    }
+    let Some(provider) = status.provider.as_deref() else {
+        return status.repository
+            == crate::native_v2_delivery::progress_repository(source.repository.as_str());
+    };
+    let Some(forge) = core::source_forge(source) else {
+        return false;
+    };
+    if provider != forge.provider.as_str() || status.repository != forge.repository.as_str() {
+        return false;
+    }
+    status.url.as_deref().is_none_or(|url| {
+        core::comment_destination_for(url, &forge).is_ok_and(|destination| {
+            destination.kind == SourceDiscussionKind::PullRequest
+                && destination.repository == status.repository
+                && Some(destination.discussion_id.as_str()) == status.pull_request_id.as_deref()
+        })
+    })
+}
+
+// A retry can confirm the same push again before it reaches the forge. That says
+// nothing new about an already observed PR, including a failure being repaired.
+fn redundant_progress(
+    previous: &mut openengine_cluster_protocol::DeliveryStatus,
+    next: &openengine_cluster_protocol::DeliveryStatus,
+) -> bool {
+    use openengine_cluster_protocol::DeliveryReviewState;
+    if previous.repository != next.repository
+        || previous.head_branch != next.head_branch
+        || previous.head_revision != next.head_revision
+    {
+        return false;
+    }
+    if previous.pull_request_id.is_some() && next.state == DeliveryReviewState::Pushed {
+        return true;
+    }
+    if previous.state == DeliveryReviewState::Open
+        && next.state == DeliveryReviewState::Open
+        && previous.pull_request_id == next.pull_request_id
+        && next.checks.is_none()
+        && next.merge_queue.is_none()
+        && (previous.checks.is_some() || previous.merge_queue.is_some())
+    {
+        return true;
+    }
+    // The cached value is local to the bridge. Keep the original timestamp in the ledger.
+    previous.observed_at = next.observed_at;
+    previous == next
+}
+
+async fn delivery_owner(
+    ledger: &dyn RunLedger,
+    run_id: &RunId,
+    execution: ExecutionId,
+) -> Result<StoredRun, RunLedgerError> {
+    let stored = ledger
+        .get(run_id)
+        .await?
+        .ok_or(RunLedgerError::InvalidEvent("missing delivery run"))?;
+    let node = stored
+        .snapshot
+        .executions
+        .get(&execution)
+        .ok_or(RunLedgerError::InvalidEvent("missing delivery execution"))?;
+    if !matches!(
+        stored.admitted.runtime.nodes().get(&node.reference.node),
+        Some(crate::native_v2_contract::NodeRuntimeBinding::GitDelivery { .. })
+    ) {
+        return Err(RunLedgerError::InvalidEvent(
+            "delivery state requires a Git delivery node",
+        ));
+    }
+    Ok(stored)
+}
+
 pub(super) async fn bridge_durable_events(
     ledger: Arc<dyn RunLedger>,
     run_id: RunId,
@@ -295,6 +380,7 @@ pub(super) async fn bridge_durable_events(
     const BATCH_SIZE: usize = 64;
 
     let mut queued = Vec::with_capacity(BATCH_SIZE);
+    let mut progress = None;
     loop {
         queued.clear();
         if output.recv_many(&mut queued, BATCH_SIZE).await == 0 {
@@ -311,29 +397,36 @@ pub(super) async fn bridge_durable_events(
                     line: SafeLogLine::new(output.text)?,
                     diagnostic: output.diagnostic,
                 },
+                DurableNodeEvent::DeliveryProgress(status) => {
+                    // Delivery has exclusive writer access. Cache only this invocation's source
+                    // and last published facts, never a full ledger or the private checkpoint.
+                    if progress.is_none() {
+                        let stored = delivery_owner(ledger.as_ref(), &run_id, execution).await?;
+                        progress =
+                            Some((stored.admitted.source, stored.snapshot.delivery_status()));
+                    }
+                    let (source, previous) = progress
+                        .as_mut()
+                        .ok_or(RunLedgerError::InvalidEvent("missing delivery owner"))?;
+                    if !validate_delivery_status(source.as_ref(), &status) {
+                        return Err(RunLedgerError::InvalidEvent("invalid delivery observation"));
+                    }
+                    if previous
+                        .as_mut()
+                        .is_some_and(|last| redundant_progress(last, &status))
+                    {
+                        continue;
+                    }
+                    *previous = Some(status.clone());
+                    RunEvent::DeliveryProgress { execution, status }
+                }
                 DurableNodeEvent::DeliveryState(state) => {
                     delivery_generation = Some(
                         delivery_generation.map_or(state.generation.get(), |previous: u64| {
                             previous.max(state.generation.get())
                         }),
                     );
-                    let stored = ledger
-                        .get(&run_id)
-                        .await?
-                        .ok_or(RunLedgerError::InvalidEvent("missing delivery run"))?;
-                    let node = stored
-                        .snapshot
-                        .executions
-                        .get(&execution)
-                        .ok_or(RunLedgerError::InvalidEvent("missing delivery execution"))?;
-                    if !matches!(
-                        stored.admitted.runtime.nodes().get(&node.reference.node),
-                        Some(crate::native_v2_contract::NodeRuntimeBinding::GitDelivery { .. })
-                    ) {
-                        return Err(RunLedgerError::InvalidEvent(
-                            "delivery state requires a Git delivery node",
-                        ));
-                    }
+                    delivery_owner(ledger.as_ref(), &run_id, execution).await?;
                     RunEvent::DeliveryState { execution, state }
                 }
                 DurableNodeEvent::TokenUsage(usage) => {
@@ -341,7 +434,9 @@ pub(super) async fn bridge_durable_events(
                 }
             });
         }
-        ledger.append(&run_id, events).await?;
+        if !events.is_empty() {
+            ledger.append(&run_id, events).await?;
+        }
         if let Some(generation) = delivery_generation {
             output
                 .acknowledge_delivery_state(generation)
@@ -501,7 +596,16 @@ pub(super) fn durable_execution(
                 .clone(),
         ),
         branch: None,
-        delivery_state: node.delivery_state.clone(),
+        delivery_state: match &node.delivery_progress {
+            Some(status) => Some(crate::full_v1_reducer::DeliveryHistory::Observed {
+                checkpoint: node.delivery_state.clone(),
+                status: status.clone(),
+            }),
+            None => node
+                .delivery_state
+                .clone()
+                .map(crate::full_v1_reducer::DeliveryHistory::Acknowledged),
+        },
         dispatch_position: history_position(&node.started_at)?,
         node_instance: node.reference.node_instance,
         execution: node.reference.execution,

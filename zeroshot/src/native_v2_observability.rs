@@ -489,6 +489,7 @@ impl RunWatchSubscription {
                     context_sources: self.projection.context_sources.clone(),
                     size: self.projection.size.clone(),
                     cursor: stored.cursor.clone(),
+                    delivery_status: self.projection.delivery_status(),
                     status,
                 });
             }

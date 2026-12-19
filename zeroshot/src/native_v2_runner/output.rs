@@ -378,9 +378,9 @@ impl DurableEventSender {
             Err(mpsc::error::TrySendError::Full(event)) => {
                 match event {
                     DurableNodeEvent::TokenUsage(_) => &self.terminal_overflow.usage,
-                    DurableNodeEvent::Output { .. } | DurableNodeEvent::DeliveryState(_) => {
-                        &self.terminal_overflow.diagnostics
-                    }
+                    DurableNodeEvent::Output { .. }
+                    | DurableNodeEvent::DeliveryState(_)
+                    | DurableNodeEvent::DeliveryProgress(_) => &self.terminal_overflow.diagnostics,
                 }
                 .store(true, Ordering::Release);
                 Err(NodeRunnerError::DriverDetail(

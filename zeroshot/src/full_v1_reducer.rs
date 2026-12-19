@@ -15,8 +15,9 @@ pub use trace::{StructuralTrace, StructuralTraceState, TracedReduction};
 use trace::TraceCollector;
 
 pub use history::{
-    BranchCheckpoint, DurableExecution, DurableExecutionState, ExecutionId, ExecutionVoidReason,
-    HistoryPosition, HistoryPositionError, NodeInstanceId, StructuralOccurrence,
+    BranchCheckpoint, DeliveryHistory, DurableExecution, DurableExecutionState, ExecutionId,
+    ExecutionVoidReason, HistoryPosition, HistoryPositionError, NodeInstanceId,
+    StructuralOccurrence,
 };
 
 use openengine_cluster_protocol::{
