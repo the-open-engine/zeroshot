@@ -8,8 +8,10 @@ async fn checkpoint_conversation_moves_between_empty_homes_and_workspaces() {
 
 #[test]
 fn checkpoint_file_layout_is_portable() {
-    crate::native_v2_runner::conversations::layout_tests::roundtrip(
-        |home, _| layout(&home),
-        "hermes.sqlite",
-    );
+    for name in ["state.db", "hermes.sqlite"] {
+        crate::native_v2_runner::conversations::layout_tests::roundtrip(
+            |home, _| layout(&home),
+            name,
+        );
+    }
 }

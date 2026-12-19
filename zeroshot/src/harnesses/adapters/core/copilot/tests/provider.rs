@@ -65,6 +65,21 @@ fn registry_resolution_preserves_capabilities_and_fails_closed_on_bad_references
     assert_eq!(provider.session_model("admitted"), "wire-id");
     assert!(provider.uses_api_key_command());
 
+    let mut v4 = json!({});
+    provider.configure_inference(&mut v4, provider.session_model("admitted"));
+    assert_eq!(
+        v4,
+        json!({
+            "model":"zeroshot/wire-id",
+            "inference":{
+                "providers":[{"name":"zeroshot","baseUrl":"https://gateway.example/v1","apiKeyCommand":"fresh-key"}],
+                "models":[{"provider":"zeroshot","id":"wire-id","modelId":"wire-id","wireModel":"fixture",
+                    "maxPromptTokens":8192,"maxContextWindowTokens":16384,"maxOutputTokens":2048,
+                    "capabilities":{"vision":true}}]
+            }
+        })
+    );
+
     let missing = ProviderRegistry {
         providers: vec![json!({"name":"other"})],
         models: vec![json!({"provider":"missing","id":"fixture"})],
@@ -84,6 +99,9 @@ fn registry_resolution_preserves_capabilities_and_fails_closed_on_bad_references
     provider.configure(&mut params);
     assert_eq!(params["providers"][0]["name"], "gateway");
     assert_eq!(params["models"], json!([]));
+    let mut v4 = json!({"model":"unregistered/model"});
+    provider.configure_inference(&mut v4, "unregistered/model");
+    assert_eq!(v4, json!({"model":"unregistered/model","inference":params}));
     assert!(!provider.bypasses_github_auth());
     assert!(provider.redactions().any(|value| value == "private-value"));
 }

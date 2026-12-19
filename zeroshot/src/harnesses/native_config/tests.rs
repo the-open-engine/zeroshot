@@ -47,6 +47,12 @@ fn native_configuration_admission_reports_node_harness_and_reserved_path() {
             "hooks",
         ),
         (
+            "copilot",
+            "openrouter",
+            json!({"options":{"inference":{"providers":[]}}}),
+            "inference",
+        ),
+        (
             "pi",
             "anthropic",
             json!({"args":["--session-id=foreign"]}),
