@@ -918,6 +918,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#direct-chatgpt" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Use a ChatGPT subscription on a direct target
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#hosted-target" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3243,6 +3254,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#direct-chatgpt" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Use a ChatGPT subscription on a direct target
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#hosted-target" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3473,33 +3495,67 @@ Restrict network access to trusted workloads.</p>
 on install or upgrade. A pod replacement interrupts active runs. The persistent volume preserves
 profiles and run history. See the <a href="https://github.com/the-open-engine/zeroshot/blob/main/charts/zeroshot-target/README.md">chart guide</a>
 for storage and proxy settings, uninstall behavior, and Docker access.</p>
+<h2 id="direct-chatgpt">Use a ChatGPT subscription on a direct target<a class="headerlink" href="#direct-chatgpt" title="Permanent link">&para;</a></h2>
+<p>Docker and Helm targets support one shared ChatGPT login by default. Sign in once per target,
+then select that login on the Codex/OpenAI nodes that should use it. Use a separate target and
+volume for each account.</p>
+<div class="admonition danger">
+<p class="admonition-title">Sign in only on a trusted target</p>
+<p>Anyone who can submit runs can use the account's quota. Setup scripts run as root and can
+read the login. Restrict access to the target, trust the code you run and protect volume backups.</p>
+</div>
+<p>Run the command for your target, then follow the link printed by Codex and enter the device code
+in your browser.</p>
+<ul>
+<li><a href="#direct-target">Docker</a> — <code>docker exec -it zeroshot-target codex login --device-auth</code></li>
+<li><a href="#kubernetes-target">Helm</a> — <code>kubectl -n zeroshot exec -it deployment/zeroshot-target -- codex login --device-auth</code></li>
+</ul>
+<p>Use this runtime with <code>--uniform-runtime-config</code>. Choose a model listed in Codex for the signed-in
+ChatGPT account. An OpenAI API model ID may be unavailable with a subscription.
+For an exact runtime, place the same <code>harnessConfig</code> on each agent that should use the account.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="p">{</span>
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="w">  </span><span class="nt">"harness"</span><span class="p">:</span><span class="w"> </span><span class="s2">"codex"</span><span class="p">,</span>
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="w">  </span><span class="nt">"provider"</span><span class="p">:</span><span class="w"> </span><span class="s2">"openai"</span><span class="p">,</span>
+<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="w">  </span><span class="nt">"model"</span><span class="p">:</span><span class="w"> </span><span class="s2">"gpt-6.2-sol"</span><span class="p">,</span>
+<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="w">  </span><span class="nt">"harnessConfig"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"options"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"auth"</span><span class="p">:</span><span class="w"> </span><span class="s2">"chatgpt"</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="p">}</span>
+<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="p">}</span>
+</code></pre></div>
+<p>Omit API keys, endpoint overrides and <code>harnessConfig.args</code> on these nodes. Other nodes keep
+their usual connection requirements. A missing or expired login that cannot be refreshed fails
+the run. Sign in again and resume it. Local runs use the local Codex login without this option.
+Hosted targets, including Platform, do not support this option.</p>
+<p>Codex stores the refresh credential unencrypted in the owner-only file
+<code>/var/lib/zeroshot/chatgpt/auth.json</code> on the target volume. Workers receive a short-lived access
+token through the Codex app-server connection. To check the login, replace <code>codex login --device-auth</code>
+above with <code>codex login status</code>. To remove the login or switch accounts, stop active runs and use
+<code>codex logout</code>. Replacing the container or pod keeps the login on the volume.</p>
 <h2 id="hosted-target">Use a hosted target<a class="headerlink" href="#hosted-target" title="Permanent link">&para;</a></h2>
 <p>For zeroshot Platform, run <code>zeroshot target login platform</code>, then use <code>--target platform</code>.
 To register another hosting service:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="go">zeroshot target add production --url https://TARGET_ORIGIN</span>
-<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="go">zeroshot target login production</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="go">zeroshot target add production --url https://TARGET_ORIGIN</span>
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="go">zeroshot target login production</span>
 </code></pre></div>
 <p>The service manages login, source access, organization connections, queues and capacity.
 See the <a href="https://app.zeroshot.sh/docs">Platform docs</a> for its setup.</p>
 <h3 id="api-keys">API keys<a class="headerlink" href="#api-keys" title="Permanent link">&para;</a></h3>
 <p>For CI, sign in as a human and create a delegation:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="go">zeroshot target login platform</span>
-<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="go">zeroshot delegation create ci</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="go">zeroshot target login platform</span>
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="go">zeroshot delegation create ci</span>
 </code></pre></div>
 <p>Store the one-time <code>api_key</code> as <code>ZEROSHOT_API_KEY</code> in your CI secret store. It carries your current
 permissions. Keys expire after 90 days by default; <code>--expires-in-days</code> accepts 1–365.
 Set <code>ZEROSHOT_ORGANIZATION</code> to the organization UUID when a user key needs organization selection.</p>
 <p>Organization owners and admins can create an organization delegation instead:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="go">zeroshot delegation create release --owner org --organization ORGANIZATION_UUID</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="go">zeroshot delegation create release --owner org --organization ORGANIZATION_UUID</span>
 </code></pre></div>
 <p>Organization keys stay in their organization. Omitted profile and connection scopes follow the
 owner's scope. Keep provider and source credentials in their usual connections.</p>
 <p>Unset <code>ZEROSHOT_API_KEY</code> and use human login to manage delegations. Create a replacement key before
 revoking the old one:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="go">zeroshot delegation list</span>
-<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="go">zeroshot delegation key create DELEGATION_ID --name rotation</span>
-<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="go">zeroshot delegation key revoke DELEGATION_ID OLD_KEY_ID</span>
-<a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a><span class="go">zeroshot delegation disable DELEGATION_ID</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="go">zeroshot delegation list</span>
+<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="go">zeroshot delegation key create DELEGATION_ID --name rotation</span>
+<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a><span class="go">zeroshot delegation key revoke DELEGATION_ID OLD_KEY_ID</span>
+<a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a><span class="go">zeroshot delegation disable DELEGATION_ID</span>
 </code></pre></div>
 <p>Revocation blocks further calls; already accepted runs continue.</p>
 <h3 id="workspace-export-protocol">Workspace export protocol<a class="headerlink" href="#workspace-export-protocol" title="Permanent link">&para;</a></h3>
@@ -3540,7 +3596,7 @@ credentials: <code>GIT_USERNAME</code> and <code>GIT_PASSWORD</code> for HTTPS, 
 local <code>GH_TOKEN</code> for GitHub.com checkout and delivery, pass <code>--forward-gh-token</code> to <code>run</code>, <code>resume</code>
 or <code>stack submit</code>. The flag fails if the token is unset and does not apply it to another Git host.
 It can also fill a declared <code>GH_TOKEN</code> connection field and support direct-target <code>--task-from</code>
-resolution. Model nodes receive credentials only through their declared connections.</p>
+resolution. Model nodes use their declared connections or the <a href="#direct-chatgpt">direct target ChatGPT login</a>.</p>
 <p>Transport secrets stay out of source records, history and checkpoints. Direct-target resume keeps
 the original source authorization and resolves fresh values. The submission receipt reports the
 selected repository, branch and revision; uncommitted files stay on the client.</p>
@@ -3578,7 +3634,7 @@ or Helm target keeps the handoff records on the same persistent volume as its ru
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-12-14">14 December 2026</time>
+    Last updated <time datetime="2026-12-19">19 December 2026</time>
   </span>
 
     
