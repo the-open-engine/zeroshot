@@ -43,6 +43,35 @@ fn initialize_git(directory: &Path) {
     git(directory, &["commit", "-m", "initial"]);
 }
 
+#[test]
+fn checkpoint_git_reconstructs_administration_missing_from_staging() {
+    let fixture = Fixture::new();
+    fixture.initialize_git();
+    let signature = b"Signature: 8a477f597d28d172789f06886806bc55";
+    let source_git = fixture.workspace.join(".git");
+    fs::create_dir_all(source_git.join("info/cache")).assert_value();
+    fs::write(source_git.join("CACHEDIR.TAG"), signature).assert_value();
+    fs::write(source_git.join("info/cache/CACHEDIR.TAG"), signature).assert_value();
+    fs::write(source_git.join("info/cache/data"), b"retained").assert_value();
+    let tree = fixture._root.path().join("staged-workspace");
+    fs::create_dir(&tree).assert_value();
+    assert!(
+        super::git::capture(
+            &fixture.workspace,
+            &tree,
+            &super::SnapshotOperation::uncancelled(),
+        )
+        .assert_value()
+    );
+    for path in ["CACHEDIR.TAG", "info/cache/CACHEDIR.TAG", "info/cache/data"] {
+        assert_eq!(
+            fs::read(tree.join(".git").join(path)).assert_value(),
+            fs::read(source_git.join(path)).assert_value()
+        );
+    }
+    git(&tree, &["fsck", "--no-dangling"]);
+}
+
 // The existing macOS checkpoint filter selects macos_* tests. Keep relocation and raw-file
 // privacy covered there as well as by Windows' complete workspace suite, without provider CLIs.
 #[test]
