@@ -4,7 +4,7 @@ use crate::{
     repo::git_tools::remote_id,
     world::{
         compatibility::token,
-        schema::{EntityKind, HarnessDescriptor, WorkspaceState},
+        schema::{EntityId, EntityKind, HarnessDescriptor, WorkspaceState},
     },
 };
 use serde_json::{Value, json};
@@ -368,11 +368,34 @@ fn unique(mut matches: impl Iterator<Item = Value>) -> Option<Value> {
 fn resolve(row: &AgentFeedSession, data: &Value, views: &[WorkspaceState]) -> Option<Value> {
     let entries = items(&data["factories"]);
     if row.repository.is_some() || row.run.is_some() {
+        let same = |a: &EntityId, b: &EntityId| a.source == b.source && a.id == b.id;
         let mut targets = Vec::new();
-        for view in views
-            .iter()
-            .filter(|v| row.scope.as_ref().is_none_or(|s| s == &v.scope.id))
-        {
+        for view in views.iter().filter(|v| {
+            !v.scope.id.is_empty() && row.scope.as_ref().is_none_or(|s| s == &v.scope.id)
+        }) {
+            let repository_claim = row.repository.as_ref().is_some_and(|id| {
+                view.scope.sources.contains(&id.source)
+                    && (view.repositories.iter().any(|r| same(&r.id, id))
+                        || view
+                            .runs
+                            .iter()
+                            .any(|r| r.repository.as_ref().is_some_and(|repo| same(repo, id)))
+                        || view
+                            .aliases
+                            .iter()
+                            .any(|a| a.kind == EntityKind::Repository && same(&a.alias, id)))
+            });
+            let run_claim = row.run.as_ref().is_some_and(|id| {
+                view.scope.sources.contains(&id.source)
+                    && (view.runs.iter().any(|r| same(&r.id, id))
+                        || view
+                            .aliases
+                            .iter()
+                            .any(|a| a.kind == EntityKind::Run && same(&a.alias, id)))
+            });
+            if !repository_claim && !run_claim {
+                continue;
+            }
             let repository = row
                 .repository
                 .as_ref()
@@ -384,22 +407,24 @@ fn resolve(row: &AgentFeedSession, data: &Value, views: &[WorkspaceState]) -> Op
                 .and_then(|id| {
                     view.links()
                         .into_iter()
-                        .find(|l| l.kind == "runRepository" && l.from == *id)
+                        .find(|l| l.kind == "runRepository" && same(&l.from, id))
                         .map(|l| l.to)
                 });
             if row.repository.is_some() && repository.is_none()
                 || row.run.is_some() && run_repository.is_none()
             {
-                continue;
+                return None;
             }
             if let (Some(repo), Some(run_repo)) = (repository, run_repository.as_ref())
-                && repo != run_repo
+                && !same(repo, run_repo)
             {
-                continue;
+                return None;
             }
             if let Some(repo) = repository.or(run_repository.as_ref()) {
                 let name = token(view, "repository", repo);
-                targets.extend(entries.iter().filter(|e| e["factory"] == name).cloned());
+                targets.push(unique(
+                    entries.iter().filter(|e| e["factory"] == name).cloned(),
+                )?);
             }
         }
         // Read-only RunFeed projections retain their source identity in origin, including
@@ -408,21 +433,21 @@ fn resolve(row: &AgentFeedSession, data: &Value, views: &[WorkspaceState]) -> Op
             && row.repository.is_none()
             && let Some(id) = &row.run
         {
-            targets.extend(
-                items(&data["expeditionTimeline"])
-                    .iter()
-                    .chain(items(&data["expeditions"]))
-                    .filter(|run| {
-                        run["origin"]["source"] == id.source && run["origin"]["id"] == id.id
-                    })
-                    .flat_map(|run| {
-                        entries.iter().filter(move |e| {
+            for run in items(&data["expeditionTimeline"])
+                .iter()
+                .chain(items(&data["expeditions"]))
+                .filter(|run| run["origin"]["source"] == id.source && run["origin"]["id"] == id.id)
+            {
+                targets.push(unique(
+                    entries
+                        .iter()
+                        .filter(|e| {
                             e["factory"] == run["attachedTo"]
                                 && (run["repoId"].is_null() || run["repoId"] == e["repoId"])
                         })
-                    })
-                    .cloned(),
-            );
+                        .cloned(),
+                )?);
+            }
         }
         return unique(targets.into_iter());
     }

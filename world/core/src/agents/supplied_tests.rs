@@ -135,6 +135,114 @@ fn agent_scoped_repository_and_run_links_reuse_authorized_identity_resolution() 
 }
 
 #[test]
+fn agent_explicit_links_keep_unresolved_claims_across_scopes() {
+    for scenario in [
+        "available",
+        "missing-owner",
+        "conflicting-run",
+        "conflicting-repository",
+        "disagreement",
+        "missing-alias",
+        "unrelated",
+        "foreign",
+    ] {
+        let mut views: Vec<WorkspaceState> = ["one", "two"].into_iter().map(|scope| {
+            serde_json::from_value(json!({
+                "scope":{"id":scope,"sources":["provider","alias"]},
+                "repositories":[{"id":{"source":"provider","id":"repo"},"label":scope}],
+                "runs":[{"id":{"source":"provider","id":"shared"},"repository":{"source":"provider","id":"repo"}}],
+                "aliases":[
+                    {"kind":"run","alias":{"source":"alias","id":"shared"},"canonical":{"source":"provider","id":"shared"}},
+                    {"kind":"repository","alias":{"source":"alias","id":"repo"},"canonical":{"source":"provider","id":"repo"}}
+                ]
+            })).unwrap()
+        }).collect();
+        match scenario {
+            "missing-owner" => views[1].repositories.clear(),
+            "conflicting-run" => {
+                let mut conflict = views[1].runs[0].clone();
+                conflict.repository.as_mut().unwrap().id = "missing".into();
+                views[1].runs.push(conflict);
+            }
+            "conflicting-repository" => {
+                let mut conflict = views[1].repositories[0].clone();
+                conflict.label = "conflicting".into();
+                views[1].repositories.push(conflict);
+            }
+            "disagreement" => {
+                let mut other = views[1].repositories[0].clone();
+                other.id.id = "other".into();
+                views[1].repositories.push(other);
+                views[1].runs[0].repository.as_mut().unwrap().id = "other".into();
+            }
+            "missing-alias" => {
+                views[1].aliases[0].canonical.id = "missing".into();
+                views[1].aliases[1].canonical.id = "missing".into();
+            }
+            "unrelated" => {
+                views[1].runs[0].id.id = "unrelated".into();
+                views[1].repositories[0].id.id = "unrelated".into();
+                views[1].runs[0].repository.as_mut().unwrap().id = "unrelated".into();
+                views[1].aliases.clear();
+            }
+            "foreign" => views[1].scope.sources.clear(),
+            _ => {}
+        }
+        for _ in 0..2 {
+            let mut data = data();
+            crate::world::compatibility::append(&mut data, &views);
+            for (source, mut link) in ["provider", "alias"].into_iter().flat_map(|source| [
+                (source, json!({"run":{"source":source,"id":"shared"}})),
+                (source, json!({"repository":{"source":source,"id":"repo"}})),
+                (source, json!({"run":{"source":source,"id":"shared"},"repository":{"source":source,"id":"repo"}})),
+            ]) {
+                    for field in ["run", "repository"] {
+                        if let Some(id) = link[field].as_object_mut() {
+                            id.insert("evidence".into(), json!({"private":"link metadata"}));
+                        }
+                    }
+                    for scope in [None, Some("one"), Some("two")] {
+                        let mut row: AgentFeedSession =
+                            serde_json::from_value(link.clone()).unwrap();
+                        row.scope = scope.map(str::to_owned);
+                        let expected = match scope {
+                            Some("one") => Some("one"),
+                            Some("two")
+                                if scenario == "available"
+                                    || scenario == "missing-alias" && source == "provider"
+                                    || scenario == "conflicting-run" && link["run"].is_null() =>
+                            {
+                                Some("two")
+                            }
+                            Some("two")
+                                if scenario == "disagreement"
+                                    && (link["run"].is_null() || link["repository"].is_null()) =>
+                            {
+                                Some("two")
+                            }
+                            None if matches!(scenario, "unrelated" | "foreign") => Some("one"),
+                            _ => None,
+                        };
+                        let actual = resolve(&row, &data, &views)
+                            .map(|r| r["factory"].as_str().unwrap().to_owned());
+                        let expected = expected.map(|scope| {
+                            let view = views.iter().find(|v| v.scope.id == scope).unwrap();
+                            let index = usize::from(
+                                scenario == "disagreement"
+                                    && scope == "two"
+                                    && link["repository"].is_null(),
+                            );
+                            token(view, "repository", &view.repositories[index].id)
+                        });
+                        assert_eq!(actual, expected, "{scenario}, {link}, scope: {scope:?}");
+                    }
+            }
+            views.reverse();
+        }
+    }
+}
+
+#[test]
 fn agent_native_run_aliases_reuse_authorized_links_and_require_a_unique_owner() {
     let mut view: WorkspaceState = serde_json::from_value(json!({
         "scope":{"id":"authorized","sources":["provider","other","alias"]},
@@ -312,6 +420,11 @@ fn agent_projected_run_aliases_keep_unresolved_owner_claims() {
             let scoped =
                 serde_json::from_value(json!({"run":{"source":"one","id":"shared"}})).unwrap();
             assert_eq!(resolve(&scoped, &data, &[]).unwrap()["factory"], "remote");
+            let mut collision = data.clone();
+            for run in collision["expeditionTimeline"].as_array_mut().unwrap() {
+                run["origin"]["source"] = json!("one");
+            }
+            assert!(resolve(&scoped, &collision, &[]).is_none());
             data["expeditionTimeline"].as_array_mut().unwrap().reverse();
         }
     }

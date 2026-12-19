@@ -428,6 +428,55 @@ async function verify() {
       partial.repositories.reverse();
     }
   }
+  const scopedSessions = [
+    { id: 'unscoped', title: 'Unscoped run', run: { source: 'provider', id: 'shared' } },
+    { id: 'one', title: 'Selected scope', scope: 'one', run: { source: 'provider', id: 'shared' } },
+    { id: 'two', title: 'Other scope', scope: 'two', run: { source: 'provider', id: 'shared' } },
+  ];
+  writeFileSync(
+    nativeAgentFeed,
+    JSON.stringify({ version: 1, agents: scopedSessions, timeline: scopedSessions })
+  );
+  for (const scenario of ['available', 'missing-owner', 'conflicting-run']) {
+    const views = ['one', 'two'].map((scope) => ({
+      ...structuredClone(native.workspaces[0]),
+      scope: { id: scope, sources: ['provider'] },
+      repositories: [{ id: { source: 'provider', id: 'repo' }, label: scope }],
+      runs: [
+        {
+          id: { source: 'provider', id: 'shared' },
+          repository: { source: 'provider', id: 'repo' },
+        },
+      ],
+    }));
+    if (scenario === 'missing-owner') views[1].repositories = [];
+    if (scenario === 'conflicting-run')
+      views[1].runs.push({
+        id: { source: 'provider', id: 'shared' },
+        repository: { source: 'provider', id: 'missing' },
+      });
+    for (let order = 0; order < 2; order++) {
+      writeFileSync(nativeFeed, JSON.stringify({ version: 1, factories: [], workspaces: views }));
+      const snapshot = await launch(
+        workspace,
+        ['--factory-feed', nativeFeed, '--agent-feed', nativeAgentFeed],
+        null,
+        3
+      );
+      for (const field of ['externalAgents', 'externalAgentTimeline']) {
+        for (const row of snapshot[field]) {
+          const owner =
+            row.sessionId === 'one' || (row.sessionId === 'two' && scenario === 'available')
+              ? snapshot.factories.find((r) => r.displayName === row.sessionId)
+              : undefined;
+          assert.equal(row.attachedTo, owner?.factory);
+          assert.equal(row.repoId, owner?.repoId);
+          assert.equal(row.checkoutRoot, null);
+        }
+      }
+      views.reverse();
+    }
+  }
   if (process.argv[3] === '--smoke') {
     await launch(join(first, 'src'), [], ['alpha']);
     return;

@@ -234,6 +234,77 @@ fn agent_native_run_aliases_attach_without_a_checkout_and_reject_ambiguous_ids()
 }
 
 #[test]
+fn agent_explicit_run_links_retain_unresolved_owners_across_scopes() {
+    let f = Fixture::new();
+    let sessions = json!([
+        {"id":"unscoped","title":"Unscoped","run":{"source":"provider","id":"shared"}},
+        {"id":"one","title":"Selected scope","scope":"one","run":{"source":"provider","id":"shared"}},
+        {"id":"two","title":"Other scope","scope":"two","run":{"source":"provider","id":"shared"}}
+    ]);
+    let agents = feed(
+        &f,
+        "scoped-agents",
+        json!({"version":1,"agents":sessions,"timeline":sessions}),
+    );
+    for scenario in ["available", "missing-owner", "conflicting-run"] {
+        let mut views: Vec<Value> = ["one", "two"].into_iter().map(|scope| json!({
+            "scope":{"id":scope,"sources":["provider"]},
+            "factories":[],"eligibility":[],"graphs":[],"executions":[],"sessions":[],
+            "artifacts":[],"work":[],"repositoryRelations":[],"aliases":[],
+            "repositories":[{"id":{"source":"provider","id":"repo"},"label":scope}],
+            "runs":[{"id":{"source":"provider","id":"shared"},"repository":{"source":"provider","id":"repo"}}]
+        })).collect();
+        if scenario == "missing-owner" {
+            views[1]["repositories"] = json!([]);
+        }
+        if scenario == "conflicting-run" {
+            views[1]["runs"].as_array_mut().unwrap().push(json!({"id":{"source":"provider","id":"shared"},"repository":{"source":"provider","id":"missing"}}));
+        }
+        for _ in 0..2 {
+            let factory = feed(
+                &f,
+                "scoped-factories",
+                json!({"version":1,"factories":[],"workspaces":views}),
+            );
+            let result = command(
+                &f,
+                &[
+                    "--json",
+                    "--factory-feed",
+                    factory.to_str().unwrap(),
+                    "--agent-feed",
+                    agents.to_str().unwrap(),
+                ],
+            );
+            assert!(result.ok(), "{}", result.text());
+            let data: Value = serde_json::from_str(&result.out).unwrap();
+            schema::validate(&data);
+            for field in ["externalAgents", "externalAgentTimeline"] {
+                let rows = data[field].as_array().unwrap();
+                assert_eq!(rows.len(), 3);
+                for row in rows {
+                    let owner = if row["sessionId"] == "one"
+                        || row["sessionId"] == "two" && scenario == "available"
+                    {
+                        data["factories"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .find(|r| r["displayName"] == row["sessionId"])
+                    } else {
+                        None
+                    };
+                    assert_eq!(row.get("attachedTo"), owner.map(|r| &r["factory"]));
+                    assert_eq!(row.get("repoId"), owner.map(|r| &r["repoId"]));
+                    assert!(row["checkoutRoot"].is_null());
+                }
+            }
+            views.reverse();
+        }
+    }
+}
+
+#[test]
 fn public_export_rejects_explicit_agent_feeds_and_skips_environment_adapters_and_local_transcripts()
 {
     let mut f = Fixture::new();
