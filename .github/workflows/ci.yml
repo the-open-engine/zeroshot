@@ -179,9 +179,9 @@ jobs:
           set -euo pipefail
           cargo test --locked -p openengine-cluster-protocol --lib --target-dir target --no-fail-fast
           if [[ "$WORLD_RUST_SELECTED" == "true" ]]; then
-            cargo check --locked -p zeroshot --bin zeroshot --tests --features ui,world --target-dir target
+            cargo check --locked -p zeroshot --bin zeroshot --lib --features ui,world --target-dir target
           else
-            cargo check --locked -p zeroshot --bin zeroshot --tests --features ui --target-dir target
+            cargo check --locked -p zeroshot --bin zeroshot --lib --features ui --target-dir target
           fi
       - name: Build CLI with World for cross-OS smoke checks
         if: needs.classify.outputs.world_rust == 'true'

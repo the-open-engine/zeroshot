@@ -62,9 +62,10 @@ pub fn repo(dir: &Path, name: &str, remote: Option<&str>) -> PathBuf {
 }
 
 pub fn folder(text: Option<&str>, _: Option<&str>, names: &[String]) -> Option<String> {
+    let normalized = text.unwrap_or_default().replace('\\', "/");
     names
         .iter()
-        .find(|s| text.unwrap_or_default().contains(&format!("/{s}/")))
+        .find(|s| normalized.contains(&format!("/{s}/")))
         .cloned()
 }
 
