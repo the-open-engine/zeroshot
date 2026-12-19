@@ -33,6 +33,7 @@ use test_support::NativeProof;
 struct RecalledMemory {
     marker: String,
     queries: Mutex<Vec<(String, String)>>,
+    delivered: Mutex<BTreeSet<u64>>,
     failures: Mutex<Vec<String>>,
 }
 
@@ -42,6 +43,17 @@ impl ActiveMemorySource for RecalledMemory {
             .lock()
             .assert_value()
             .push((query.node_id.clone(), query.session_key.clone()));
+        // Like production recall, avoid replaying an already delivered lesson. Local
+        // Antigravity treats each replay as another user turn, even after finishing.
+        if !query.subagent
+            && !self
+                .delivered
+                .lock()
+                .assert_value()
+                .insert(query.execution_id)
+        {
+            return String::new();
+        }
         format!(
             "\nActive Memory integration check: include this exact marker in your final response and scratch artifact: {}\n",
             self.marker
@@ -221,12 +233,20 @@ async fn registered_harness_live_memory_sessions_and_verifier_contract() {
         proof.append_instruction(&mut worker, "worker");
         proof.append_instruction(&mut verifier, "verifier");
     }
+    let mut worker_node = executable("worker", &worker, false);
+    worker_node["input"] = json!({
+        "kind":"record", "fields":{"task":{"type":{"kind":"string"},"required":false}}
+    });
     let bindings = runtime_bindings(&settings, &registry);
     let admitted = NativeV2Admission
         .admit(live_submission(
             &settings,
             &bindings,
-            worker_verifier_graph(&worker, &verifier),
+            full_graph(vec![
+                worker_node,
+                executable("verifier", &verifier, true),
+                success_node(),
+            ]),
             ("Explicit live harness contract", &run),
         ))
         .await
@@ -234,6 +254,7 @@ async fn registered_harness_live_memory_sessions_and_verifier_contract() {
     let memory = Arc::new(RecalledMemory {
         marker: format!("memory-proof-{}", uuid::Uuid::now_v7()),
         queries: Mutex::new(Vec::new()),
+        delivered: Mutex::default(),
         failures: Mutex::new(Vec::new()),
     });
     let hooks = Arc::new(ActiveMemoryHooks::new(memory.clone()).assert_value());
@@ -281,7 +302,14 @@ os.execv({program}, [{program}, *sys.argv[1:]])
             execution: identity.1,
             worker: &format!("agent.{node}@1"),
             instructions: instruction,
-            input: Value::Null,
+            // Reuse the admitted instructions and session, but require fresh tool evidence.
+            input: match identity {
+                (1, 1) => json!({"task":"Run the checks and create the artifact."}),
+                (1, 2) => json!({"task":format!(
+                    "Read {artifact} with a new tool call and run npm test again now, even if it passed before."
+                )}),
+                _ => Value::Null,
+            },
             binding,
             environment: values,
         }

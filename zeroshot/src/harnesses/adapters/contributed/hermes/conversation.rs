@@ -15,7 +15,15 @@ pub(super) fn layout(home: &Path) -> ConversationLayout {
 fn select(root: &Path, _id: &str) -> io::Result<Vec<PathBuf>> {
     // This database belongs exclusively to this private node session.
     let mut files = Vec::new();
-    for name in ["hermes.sqlite", "hermes.sqlite-wal", "hermes.sqlite-shm"] {
+    // Restored pre-1.0 checkpoints keep their original names until the first native open.
+    for name in [
+        "state.db",
+        "state.db-wal",
+        "state.db-shm",
+        "hermes.sqlite",
+        "hermes.sqlite-wal",
+        "hermes.sqlite-shm",
+    ] {
         if root.join(name).try_exists()? {
             files.push(PathBuf::from(name));
         }

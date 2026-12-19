@@ -311,6 +311,34 @@ def merge_options(config, options):
             config[key] = value
 
 
+def migrate_store(path):
+    from contextlib import closing
+    import sqlite3
+
+    legacy = path.with_name("hermes.sqlite")
+    sidecars = [legacy.with_name(legacy.name + suffix) for suffix in ("-wal", "-shm")]
+    if not legacy.exists():
+        if any(file.exists() for file in sidecars):
+            raise BridgeError("Hermes private session contains orphaned legacy database files.")
+        return
+    if any(path.with_name(path.name + suffix).exists() for suffix in ("", "-wal", "-shm")):
+        raise BridgeError("Hermes private session contains conflicting databases.")
+
+    # Let SQLite recover committed WAL frames under their original name. Until the
+    # single rename succeeds, the complete database can be reopened at the old path.
+    with closing(sqlite3.connect(legacy, timeout=0)) as db:
+        busy, _, _ = db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+    if busy or any(file.exists() for file in sidecars):
+        raise BridgeError("Hermes private session could not checkpoint the legacy database.")
+    legacy.rename(path)
+
+
+def open_store(path):
+    from persistence_assembly import open_persistence, profile_scope
+    migrate_store(path)
+    return open_persistence(profile_scope(home=path.parent), eager=True)
+
+
 class Runtime:
     def __init__(self, emit):
         self.emit = emit
@@ -325,6 +353,10 @@ class Runtime:
         self.remote_kernels = None
 
     def initialize(self, frame):
+        from hermes_cli import process_identity
+        # This bridge exits after cleanup. Release the supervisor as soon as its last
+        # group is gone instead of keeping an idle shell for Hermes' next command.
+        process_identity._SUPERVISOR_IDLE_EXIT_S = 0
         from agent.ssl_verify import install_truststore
         install_truststore()
         sibling("native_environment").install(
@@ -336,7 +368,6 @@ class Runtime:
         from hermes_cli.cli_config_load import _load_prefill_messages, _resolve_prefill_messages_file
         from hermes_cli.personality import resolve_ephemeral_system_prompt
         from hermes_constants import get_hermes_home
-        from hermes_state import SessionDB
         from utils import env_var_enabled
         require_parseable_user_config(ignore_user_config=env_var_enabled("HERMES_IGNORE_USER_CONFIG"))
         authority = frame.get("authority") or {}
@@ -356,15 +387,15 @@ class Runtime:
         from hermes_cli.plugins import get_plugin_manager
         self.usage = Usage(get_plugin_manager(), self.emit)
         sibling("native_memory").install(frame.get("memoryCapability"), self.tool, frame["memoryContextBytes"])
-        self.db = SessionDB(db_path=Path(frame["dbPath"]))
-        session_id = self.db.resolve_resume_session_id(frame["sessionId"])
+        self.db = open_store(Path(frame["dbPath"]))
+        session_id = self.db.lineage.resolve_resume_target(frame["sessionId"])
         from gateway.session_policy import policy_scope
         from agent.managed_worker import discover_profile_mcp
         config = self.policy.config()
         with policy_scope(self.policy), self.authority.auxiliary_scope():
             discover_profile_mcp(self.policy)
             self.agent = self.authority.agent_class(
-                model=frame["model"], session_id=session_id, session_db=self.db,
+                model=frame["model"], session_id=session_id, session_db=self.db, persistence=self.db,
                 cwd=self.policy.cwd, enabled_toolsets=list(self.policy.toolsets),
                 max_iterations=self.policy.max_turns, run_budget_seconds=self.policy.run_budget_seconds,
                 reasoning_config=self.policy.reasoning_config, platform="cli", quiet_mode=True,
@@ -375,10 +406,10 @@ class Runtime:
                 stream_delta_callback=lambda text: self.emit("text", text=text) if text else None,
                 **kwargs, **checkpoint_agent_kwargs(config),
                 **routing_agent_kwargs(config, frame["model"], self.authority.provider, kwargs.get("base_url")))
-        from tools.approval_context import set_current_session_key
+        from approval.context import set_current_session_key
         set_current_session_key(self.agent.session_id)
         if frame["contained"]:
-            from tools.approval_yolo import apply_launch_yolo
+            from approval.yolo import apply_launch_yolo
             apply_launch_yolo(self.agent.session_id)
         self.usage.agent, self.usage.initialized = self.agent, True
         self.emit("initialized", sessionId=frame["sessionId"])
@@ -398,7 +429,7 @@ class Runtime:
         second = self.stop.is_set()
         self.stop.set()
         if second:
-            from tools.environments.base import kill_live_foreground_processes
+            from terminal_backends.environment_foreground import kill_live_foreground_processes
             kill_live_foreground_processes(now=True)
         threading.Thread(target=self.interrupt, daemon=True).start()
 
@@ -431,7 +462,7 @@ class Runtime:
                 return
             self.usage.begin(self.agent)
             with policy_scope(self.policy), self.authority.auxiliary_scope(self.agent):
-                history = self.db.get_messages_as_conversation(self.agent.session_id)
+                history = [row.as_openai_message() for row in self.db.messages.read_conversation(self.agent.session_id)]
                 result = self.agent.run_conversation(text, conversation_history=history)
                 self.wait_for_titles()
             if self.stop.is_set():
@@ -464,7 +495,7 @@ class Runtime:
             title_generator.wait_for_title_upgrades(timeout=0.1)
 
     def settle_delegations(self):
-        from tools import async_delegation
+        from agent.subagents import background as async_delegation
         if self.agent is not None:
             async_delegation.refuse_for_session(
                 self, session_key=self.agent.session_id, parent_session_ids=(self.agent.session_id,))
@@ -490,10 +521,10 @@ class Runtime:
             from agent.background_review import cancel_background_review_for_live_turn
             clean("background-review-cancel", lambda: cancel_background_review_for_live_turn(
                 self.agent, message="execution ended", tool_reason="execution ended"))
-        from tools.environments.base import kill_live_foreground_processes
-        from tools.process_registry import process_registry
-        from tools.terminal_tool_lifecycle import cleanup_all_environments
-        from tools.mcp_tool_lifecycle import shutdown_mcp_servers
+        from terminal_backends.environment_foreground import kill_live_foreground_processes
+        from terminal_backends.process_registry import process_registry
+        from terminal_backends.lifecycle import cleanup_all_environments
+        from tools.mcp.runtime import shutdown_mcp_servers
         clean("delegations", self.settle_delegations)
         clean("foreground-tools", kill_live_foreground_processes)
         clean("background-tools", lambda: process_registry.kill_all(source="zeroshot.shutdown", consume_output=True))
@@ -532,7 +563,7 @@ class Runtime:
     def close_agent(self, clean, failures):
         if self.agent is None:
             return
-        from tools.browser_tool_lifecycle import cleanup_browser
+        from browser.session_lifecycle import cleanup_browser
         for owner in getattr(self.agent, "_process_owner_task_ids", ()):
             clean("browser-session", lambda owner=owner: cleanup_browser(owner))
         clean("agent-close", self.agent.close)
@@ -542,9 +573,11 @@ class Runtime:
 
     def close_store(self, clean, failures):
         if self.db is not None:
-            if not self.db.flush_token_counts():
-                failures.append("usage-writer")
-            clean("database-close", self.db.close)
+            try:
+                if not self.db.usage.flush_usage():
+                    failures.append("usage-writer")
+            finally:
+                clean("database-close", self.db.close)
 
     def sanitize_child(self, name):
         if self.authority is None:
@@ -630,7 +663,7 @@ def shutdown_native_lsp():
 def settle_environment_probe():
     # Hermes eagerly warms its native pip/Python capability probe in a daemon thread.
     # Its children share our process group; let its bounded native probe settle first.
-    probe = sys.modules.get("tools.env_probe")
+    probe = sys.modules.get("agent.environment_probe")
     thread = getattr(probe, "_PROBE_THREAD", None)
     if thread is not None:
         thread.join(timeout=probe._PROBE_WAIT_TIMEOUT)

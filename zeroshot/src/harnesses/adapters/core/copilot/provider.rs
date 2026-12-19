@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use serde_json::{Map, Number, Value};
+use serde_json::{Map, Number, Value, json};
 
 use super::rpc::failure;
 mod selection;
@@ -83,7 +83,7 @@ pub(super) struct LocalProvider {
 }
 
 enum ProviderParameters {
-    Singular(Value),
+    Singular(Map<String, Value>),
     Registry { providers: Value, models: Value },
 }
 
@@ -484,7 +484,7 @@ impl LocalProvider {
             .and_then(Value::as_str)
             .is_some_and(|value| !value.trim().is_empty());
         Ok(Self {
-            parameters: ProviderParameters::Singular(Value::Object(provider)),
+            parameters: ProviderParameters::Singular(provider),
             process_environment: offline_environment(offline, base_url.as_deref())?,
             redactions,
             bypasses_github_auth: true,
@@ -495,10 +495,43 @@ impl LocalProvider {
 
     pub(super) fn configure(&self, params: &mut Value) {
         match &self.parameters {
-            ProviderParameters::Singular(provider) => params["provider"] = provider.clone(),
+            ProviderParameters::Singular(provider) => {
+                params["provider"] = Value::Object(provider.clone())
+            }
             ProviderParameters::Registry { providers, models } => {
                 params["providers"] = providers.clone();
                 params["models"] = models.clone();
+            }
+        }
+    }
+
+    /// Protocol 4 selects a catalog entry by provider/id, even for a single endpoint.
+    /// Keep the authored wire model opaque and put credentials only on the provider.
+    pub(super) fn configure_inference(&self, params: &mut Value, session_model: &str) {
+        match &self.parameters {
+            ProviderParameters::Registry { providers, models } => {
+                params["inference"] = json!({"providers": providers, "models": models});
+            }
+            ProviderParameters::Singular(provider) => {
+                let mut connection = provider.clone();
+                connection.insert("name".to_owned(), json!("zeroshot"));
+                let mut model = json!({"id": session_model, "provider": "zeroshot"});
+                for name in [
+                    "modelId",
+                    "wireModel",
+                    "maxPromptTokens",
+                    "maxContextWindowTokens",
+                    "maxOutputTokens",
+                ] {
+                    if let Some(value) = connection.remove(name) {
+                        model[name] = value;
+                    }
+                }
+                if let Some(value) = connection.remove("modelCapabilities") {
+                    model["capabilities"] = value;
+                }
+                params["model"] = json!(format!("zeroshot/{session_model}"));
+                params["inference"] = json!({"providers": [connection], "models": [model]});
             }
         }
     }

@@ -206,7 +206,7 @@ impl<'a> CopilotRpc<'a> {
         turn: CopilotRpcTurn<'_>,
     ) -> Result<WorkerOutcome, NodeRunnerError> {
         self.workspace = turn.files.workspace.clone();
-        self.connect().await?;
+        let protocol = self.connect().await?;
         let resume = turn.session.id.lock().await.clone();
         self.session_id = resume
             .clone()
@@ -218,6 +218,7 @@ impl<'a> CopilotRpc<'a> {
             command::SessionProvider {
                 authentication: &self.authentication,
                 local: self.provider,
+                protocol,
             },
         )?;
         if self.active_memory.is_some() {
@@ -260,7 +261,7 @@ impl<'a> CopilotRpc<'a> {
         report_provider_error("Copilot", &error, &self.redactions, self.control).await
     }
 
-    async fn connect(&mut self) -> Result<(), NodeRunnerError> {
+    async fn connect(&mut self) -> Result<Protocol, NodeRunnerError> {
         let connected = self
             .request(
                 "connect",
@@ -539,11 +540,18 @@ fn dispatch_action(message: &Value) -> DispatchAction {
     }
 }
 
-fn validate_protocol_version(connected: &Value) -> Result<(), NodeRunnerError> {
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Protocol {
+    V3,
+    V4,
+}
+
+fn validate_protocol_version(connected: &Value) -> Result<Protocol, NodeRunnerError> {
     let detail = match connected.as_object() {
         Some(result) => match result.get("protocolVersion") {
             Some(version) => match version.as_u64() {
-                Some(3) => return Ok(()),
+                Some(3) => return Ok(Protocol::V3),
+                Some(4) => return Ok(Protocol::V4),
                 Some(version) => format!("received protocol {version}"),
                 None => "protocolVersion is malformed (expected an unsigned integer)".to_owned(),
             },
@@ -552,7 +560,7 @@ fn validate_protocol_version(connected: &Value) -> Result<(), NodeRunnerError> {
         None => "connect result is malformed (expected an object)".to_owned(),
     };
     Err(failure(format!(
-        "Copilot requires RPC protocol 3; {detail}. {}",
+        "Copilot requires RPC protocol 3 or 4; {detail}. {}",
         super::registration::CLI_VERSION.upgrade,
     )))
 }

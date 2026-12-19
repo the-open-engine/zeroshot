@@ -151,7 +151,7 @@ async fn a_valid_version_with_a_failed_command_is_refused() {
 
 #[cfg(feature = "contributed-harnesses")]
 #[tokio::test]
-async fn opencode_refuses_1x_and_releases_before_2_2_3() {
+async fn opencode_refuses_1x_and_releases_before_2_4_0() {
     let root = tempfile::tempdir().assert_value();
     for version in ["1.19.3", "2.0.32", "2.2.3", "2.3.9"] {
         install(root.path(), "opencode", &reported("opencode", version), 0);
@@ -166,7 +166,7 @@ async fn opencode_refuses_1x_and_releases_before_2_2_3() {
         .to_string();
         assert!(detail.contains("2.4.0"), "{detail}");
     }
-    for version in ["2.4.0", "2.4.1"] {
+    for version in ["2.4.0", "2.4.1", "2.6.4"] {
         install(root.path(), "opencode", &reported("opencode", version), 0);
         check_lane_versions(
             &plan("opencode", &["openai"]),
@@ -181,9 +181,9 @@ async fn opencode_refuses_1x_and_releases_before_2_2_3() {
 
 #[cfg(feature = "contributed-harnesses")]
 #[tokio::test]
-async fn hermes_refuses_the_known_incompatible_release_and_newer_versions() {
+async fn hermes_refuses_releases_outside_the_verified_bridge_contract() {
     let root = tempfile::tempdir().assert_value();
-    for version in ["0.22.6", "0.22.7", "0.23.0", "0.23.1", "0.24.0", "1.0.0"] {
+    for version in ["0.22.5", "0.22.6", "1.0.6", "1.0.8", "1.1.0"] {
         install(root.path(), "hermes", &reported("hermes", version), 0);
         let detail = check_lane_versions(
             &plan("hermes", &["openai"]),
@@ -194,7 +194,7 @@ async fn hermes_refuses_the_known_incompatible_release_and_newer_versions() {
         .await
         .assert_error()
         .to_string();
-        assert!(detail.contains(">=0.22.5, <0.22.6"), "{detail}");
+        assert!(detail.contains(">=1.0.7, <1.0.8"), "{detail}");
     }
 }
 

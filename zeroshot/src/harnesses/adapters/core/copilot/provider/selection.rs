@@ -333,7 +333,7 @@ fn native_configuration(
         return Ok(Map::new());
     };
     match native.parameters {
-        ProviderParameters::Singular(Value::Object(parameters)) => Ok(parameters),
+        ProviderParameters::Singular(parameters) => Ok(parameters),
         ProviderParameters::Registry {
             providers: Value::Array(providers),
             models: Value::Array(models),
