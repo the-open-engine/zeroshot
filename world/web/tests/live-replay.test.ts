@@ -5,7 +5,50 @@ import { FOLDER_PERIOD_MS, folderAt, workAt } from '../src/projection-agents';
 import { indexTemporalData } from '../src/projection-index';
 import { externalById } from '../src/selectors';
 import { buildWorld, createLayoutCache } from '../src/layout/world';
+import { townIdOf } from '../src/repository-bindings';
+import { playbackClock, replayEpoch, timelineExtent, timelineSpan } from '../src/timeline-state';
 import { testState } from './state-fixture';
+
+test('feed-only history establishes an overview range for playback and scrubbing', () => {
+  const state = testState();
+  const from = Date.parse('2026-12-08T10:00:00Z');
+  const to = from + 3600_000;
+  state.externalAgentTimeline = [{ id: 'feed', title: 'Independent history',
+    startedMs: from, endedMs: to, spans: [[from, to]] }];
+  assert.deepEqual(state.factories, []);
+  assert.deepEqual(timelineExtent(state), { minT: from, maxT: to, scoped: [] });
+  assert.equal(timelineSpan(state)?.fullMinT, from);
+  state.tlLive = false;
+  state.tlFrac = 0.25;
+  assert.equal(replayEpoch(state), from + 900_000);
+  const clock = playbackClock(state);
+  assert.ok(clock?.kind === 'rate');
+  assert.equal(clock.atMs, from + 900_000);
+  assert.equal(externalAgentsAt(state, replayEpoch(state))[0]?.state, 'working');
+  state.tlFrac = 0.75;
+  assert.equal(replayEpoch(state), from + 2700_000);
+  state.externalAgentTimeline = [];
+  assert.equal(timelineExtent(state), null, 'an empty overview still has no range');
+});
+
+test('unattached history does not extend a focused or filtered replay range', () => {
+  const state = testState();
+  const from = Date.parse('2026-12-08T10:00:00Z');
+  state.externalAgentTimeline = [{ id: 'feed', title: 'Independent history',
+    startedMs: from, endedMs: from + 3600_000 }];
+  for (const filter of ['onlyActive', 'onlyFactories', 'onlyWorked24h'] as const) {
+    state[filter] = true;
+    assert.equal(timelineExtent(state), null, filter);
+    state[filter] = false;
+  }
+  state.factories = [{ factory: 'repo', kind: 'repo', lanes: [] }];
+  state.focusTownId = townIdOf(state.factories[0]);
+  assert.equal(timelineExtent(state), null, 'a focused empty repository excludes unattached history');
+  state.externalAgentTimeline.push({ id: 'attached', title: 'Repository history', attachedTo: 'repo',
+    startedMs: from + 7200_000, endedMs: from + 10800_000 });
+  assert.equal(timelineExtent(state)?.minT, from + 7200_000);
+  assert.equal(timelineExtent(state)?.maxT, from + 10800_000);
+});
 
 test('short observed work replays at its recorded folder after idle, metadata enrichment and exit', () => {
   const state = testState();

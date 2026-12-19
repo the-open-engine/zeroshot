@@ -84,6 +84,56 @@ fn agent_feeds_isolate_records_and_sources_and_merge_live_history_once() {
 }
 
 #[test]
+fn agent_location_trails_merge_history_and_live_records_in_time_order() {
+    let first = json!({"id":"same","title":"Earlier","spans":[[10,20]],
+        "fileTrail":[[15,"docs/guide/a.md"],[10,"docs/guide/a.md"]],
+        "workTrail":[[15,"docs/guide"],[10,"docs/guide"]]});
+    let middle = json!({"id":"same","title":"Middle","spans":[[30,40]],
+        "fileTrail":[[30,"lib/core/a.rs"],[15,"docs/guide/a.md"]],
+        "workTrail":[[30,"lib/core"],[15,"docs/guide"]]});
+    let live = json!({"id":"same","title":"Current","spans":[[100,110]],
+        "fileTrail":[[100,"web/src/a.ts"],[30,"lib/core/a.rs"]],
+        "workTrail":[[100,"web/src"],[30,"lib/core"]]});
+    for reverse in [false, true] {
+        let history = if reverse {
+            vec![middle.clone(), first.clone()]
+        } else {
+            vec![first.clone(), middle.clone()]
+        };
+        let payload = json!({"version":1,"timeline":history,"agents":[live,
+            {"id":"same","title":"Latest state","fileTrail":[],"workTrail":[]}]});
+        let mut data = data();
+        AgentContributions::load(&AgentFeedSet::none().with_feed(provider("one", payload)))
+            .append(&mut data, &[]);
+        for field in ["externalAgents", "externalAgentTimeline"] {
+            assert_eq!(items(&data[field]).len(), 1);
+            let session = &data[field][0];
+            assert_eq!(session["spans"], json!([[10, 20], [30, 40], [100, 110]]));
+            assert_eq!(
+                session["fileTrail"],
+                json!([
+                    [10, "docs/guide/a.md"],
+                    [15, "docs/guide/a.md"],
+                    [30, "lib/core/a.rs"],
+                    [100, "web/src/a.ts"]
+                ]),
+                "{field}, reverse={reverse}"
+            );
+            assert_eq!(
+                session["workTrail"],
+                json!([
+                    [10, "docs/guide"],
+                    [15, "docs/guide"],
+                    [30, "lib/core"],
+                    [100, "web/src"]
+                ]),
+                "{field}, reverse={reverse}"
+            );
+        }
+    }
+}
+
+#[test]
 fn agent_aliases_are_unique_and_explicit_links_do_not_fall_back() {
     let mut data = data();
     let resolve_row =

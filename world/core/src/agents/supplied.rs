@@ -133,6 +133,16 @@ impl AgentContributions {
                 if !spans.is_empty() {
                     merged["spans"] = json!(spans);
                 }
+                for field in ["fileTrail", "workTrail"] {
+                    let trail: BTreeSet<_> = items(&previous[field])
+                        .iter()
+                        .chain(items(&value[field]))
+                        .filter_map(|sample| Some((sample[0].as_i64()?, sample[1].as_str()?)))
+                        .collect();
+                    if !trail.is_empty() {
+                        merged[field] = json!(trail);
+                    }
+                }
                 let observations: Vec<_> = items(&previous["observations"])
                     .iter()
                     .chain(items(&value["observations"]))

@@ -161,7 +161,7 @@ async function launch(cwd, args, expected, sessions = 0, extraEnv = {}) {
             assert.equal(targets.canBrowse, false);
           }
           verifySettlements(snapshot.factories);
-          if (process.platform === 'win32' && snapshot.factories[0].checkoutRoot) {
+          if (process.platform === 'win32' && snapshot.factories[0]?.checkoutRoot) {
             const id = encodeURIComponent(snapshot.factories[0].repoId);
             const imports = await (await fetch(url + '/api/imports?repoId=' + id)).json();
             assert.match(imports.unavailable, /folders/i);
@@ -291,6 +291,38 @@ function scopedWorkspaces(template, scenario) {
 }
 
 async function verify() {
+  mkdirSync(workspace, { recursive: true });
+  const historyFeed = join(root, 'history-agents.json');
+  const from = Date.parse('2026-12-08T10:00:00Z');
+  const period = 30 * 60_000;
+  const earlier = {
+    id: 'independent',
+    title: 'Earlier work',
+    spans: [[from, from + period]],
+    fileTrail: [[from + 1000, 'docs/guide.md']],
+    workTrail: [[from + 1000, 'docs']],
+  };
+  writeFileSync(historyFeed, JSON.stringify({ version: 1, timeline: [earlier] }));
+  const history = await launch(workspace, ['--agent-feed', historyFeed], [], 1);
+  assert.equal(history.externalAgents.length, 0);
+  assert.equal(history.externalAgentTimeline[0].startedMs, from);
+  assert.equal(history.externalAgentTimeline[0].endedMs, from + period);
+  const current = {
+    id: 'independent',
+    title: 'Current work',
+    spans: [[from + period, from + 2 * period]],
+    fileTrail: [[from + period + 1000, 'src/main.rs']],
+    workTrail: [[from + period + 1000, 'src']],
+  };
+  writeFileSync(
+    historyFeed,
+    JSON.stringify({ version: 1, timeline: [earlier, earlier], agents: [current] })
+  );
+  const merged = await launch(workspace, ['--agent-feed', historyFeed], [], 1);
+  for (const field of ['externalAgents', 'externalAgentTimeline']) {
+    assert.deepEqual(merged[field][0].fileTrail, [...earlier.fileTrail, ...current.fileTrail]);
+    assert.deepEqual(merged[field][0].workTrail, [...earlier.workTrail, ...current.workTrail]);
+  }
   const first = checkout('alpha');
   const agentFeed = join(root, 'agents.json');
   const secondAgentFeed = join(root, 'other-agents.json');
