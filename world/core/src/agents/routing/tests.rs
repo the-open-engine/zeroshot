@@ -366,6 +366,17 @@ fn parsing_paths_ignores_edit_body_code_and_unanchored_tilde() {
         crate::agents::parsing::paths(&edit),
         vec!["/Users/alice/repos/world/crates/core/tests.rs"]
     );
+    let win = json!({
+        "file_path": r"C:\Users\alice\repos\world\docs\guide.md",
+        "CommandLine": r#"cat "\\?\D:\a\zeroshot\world\src\app.ts""#
+    });
+    assert_eq!(
+        crate::agents::parsing::named_files(&win),
+        vec![
+            r"\\?\D:\a\zeroshot\world\src\app.ts",
+            r"C:\Users\alice\repos\world\docs\guide.md"
+        ]
+    );
 }
 
 #[test]
