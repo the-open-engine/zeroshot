@@ -222,12 +222,7 @@ where
     R: serde::de::DeserializeOwned,
 {
     let id = transport.next_watch_request_id();
-    let request = serde_json::to_string(&openengine_cluster_protocol::JsonRpcRequest {
-        jsonrpc: openengine_cluster_protocol::JSON_RPC_VERSION.to_owned(),
-        id: id.clone(),
-        method: method.to_owned(),
-        params,
-    })?;
+    let request = crate::encode_request(id.clone(), method, params)?;
     let (line, subscription) = transport.open_subscription(request, id.clone()).await?;
     let result = parse_subscription_response(&line, &id)?;
     Ok((result, subscription))

@@ -1,6 +1,36 @@
 """Immutable credential-free source provenance models."""
 
 from dataclasses import dataclass
+from typing import Literal
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class DeliveryStatus:
+    """Last confirmed Git publication or review observation for an exact revision.
+
+    Args:
+        repository: Repository identifier used by the delivery adapter.
+        head_branch: Published branch.
+        head_revision: Exact Git revision observed on that branch.
+        state: Publication or review state at the time of observation.
+        observed_at: Unix epoch milliseconds when delivery observed these facts.
+        provider: Source provider identifier when known.
+        pull_request_id: Forge review identifier, including a GitLab merge request ID.
+        url: Canonical review URL when available.
+        checks: Delivery gate result. Pending can include policy waits.
+        merge_queue: Confirmed queue membership, or None when unknown or unsupported.
+    """
+
+    repository: str
+    head_branch: str
+    head_revision: str
+    state: Literal["pushed", "open", "conflict", "closed", "merged"]
+    observed_at: int
+    provider: str | None = None
+    pull_request_id: str | None = None
+    url: str | None = None
+    checks: Literal["not_required", "pending", "passed", "failed"] | None = None
+    merge_queue: Literal["queued", "inactive"] | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

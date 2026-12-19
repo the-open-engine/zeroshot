@@ -31,6 +31,11 @@ pub(super) fn render(document: &Value) -> String {
     );
     render_downloads(&mut output);
     render_subscription_framing(document, &mut output);
+    if let Some(delivery) = document.get("x-delivery-status") {
+        output.push_str("## Delivery status\n\n");
+        writeln!(output, "{}\n", string_at(delivery, "description"))
+            .assert_value_with("writing generated delivery status description must succeed");
+    }
     output.push_str("## Methods\n\n");
     for method in document
         .assert_key("methods")

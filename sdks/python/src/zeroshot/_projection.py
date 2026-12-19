@@ -25,7 +25,7 @@ from .runs import (
     RunVector,
     RunVectorsPage,
 )
-from .source import ResolvedGitRemote, ResolvedSource, SourceForgeIdentity
+from .source import DeliveryStatus, ResolvedGitRemote, ResolvedSource, SourceForgeIdentity
 from .stacks import StackRunStatus, StackStatus
 from .targets import NamedTarget
 from .values import JsonValue
@@ -116,6 +116,7 @@ def _status(value: object, *, watch: bool = False) -> RunStatus:
         omitted_steers=_steer_count(root, "omittedSteers", default=0),
         result=result,
         graph_result=graph_result,
+        delivery_status=_delivery_status(root.get("deliveryStatus")),
         controller=_controller(root.get("controller")),
         **_suspension(native_status, phase),
     )
@@ -132,6 +133,7 @@ def _summary(status: RunStatus) -> RunSummary:
         phase=status.phase,
         force_stop_requested=status.phase == "stopping" or failure == "force_stopped",
         graph_result=status.graph_result,
+        delivery_status=status.delivery_status,
         controller=status.controller,
         suspend_requested=status.suspend_requested,
         reason=status.reason,
@@ -140,6 +142,32 @@ def _summary(status: RunStatus) -> RunSummary:
         due_at=status.due_at,
         request=status.request,
         workspace=status.workspace,
+    )
+
+
+def _delivery_status(value: object) -> DeliveryStatus | None:
+    if value is None:
+        return None
+    kind = "run status.deliveryStatus"
+    root = _mapping(value, kind)
+    state = _enum_string(root, "state", {"pushed", "open", "conflict", "closed", "merged"}, kind)
+    checks = None
+    if "checks" in root:
+        checks = _enum_string(root, "checks", {"not_required", "pending", "passed", "failed"}, kind)
+    queue = None
+    if "mergeQueue" in root:
+        queue = _enum_string(root, "mergeQueue", {"queued", "inactive"}, kind)
+    return DeliveryStatus(
+        state=cast(Literal["pushed", "open", "conflict", "closed", "merged"], state),
+        repository=_string(root, "repository", kind),
+        head_branch=_string(root, "headBranch", kind),
+        head_revision=_string(root, "headRevision", kind),
+        observed_at=_positive_javascript_safe_integer(root, "observedAt", kind),
+        provider=_string(root, "provider", kind) if "provider" in root else None,
+        pull_request_id=_string(root, "pullRequestId", kind) if "pullRequestId" in root else None,
+        url=_string(root, "url", kind) if "url" in root else None,
+        checks=cast(Literal["not_required", "pending", "passed", "failed"] | None, checks),
+        merge_queue=cast(Literal["queued", "inactive"] | None, queue),
     )
 
 

@@ -85,6 +85,9 @@ pub struct HostedRunStatusResult {
     pub size: RunSize,
     pub at_cursor: Cursor,
     pub status: HostedRunStatus,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delivery_status: Option<Box<crate::DeliveryStatus>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub controller: Option<crate::ControllerObservation>,
     #[serde(default, skip_serializing_if = "crate::WorkspaceRecovery::is_empty")]
@@ -108,6 +111,7 @@ macro_rules! hosted_status_from {
                     size: result.size,
                     at_cursor: result.at_cursor,
                     status: result.status.into(),
+                    delivery_status: result.delivery_status,
                     controller: result.controller,
                     workspace_recovery: result.workspace_recovery,
                     steering: result.steering,
@@ -157,6 +161,8 @@ pub struct HostedRunWatchEventNotification {
     pub workspace: Option<crate::RunWorkspace>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub context_sources: Vec<ResolvedSource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery_status: Option<Box<crate::DeliveryStatus>>,
     pub size: RunSize,
     pub cursor: Cursor,
     pub status: HostedRunStatus,
@@ -176,6 +182,7 @@ impl From<RunWatchEventNotification> for HostedRunWatchEventNotification {
             size: event.size,
             cursor: event.cursor,
             status: event.status.into(),
+            delivery_status: event.delivery_status,
         }
     }
 }

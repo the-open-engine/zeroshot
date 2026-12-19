@@ -66,6 +66,12 @@ impl NativeV2DeliveryAdapter {
             previous,
             updated: Some(drive.review.clone()),
         });
+        self.report_progress(
+            drive.control,
+            &drive.review,
+            Progress::state(DeliveryReviewState::Open),
+        )
+        .await?;
         emit(
             drive.control,
             "delivery: forge authorized updated pull request head",
@@ -218,6 +224,8 @@ impl NativeV2DeliveryAdapter {
             {
                 Ok(snapshot) => {
                     if let Some(review) = &snapshot.review {
+                        self.report_discovery(drive.control, review, Some(&drive.review))
+                            .await?;
                         self.record_publication(preflight::receipt_from_observation(review));
                     }
                     return Ok(snapshot);

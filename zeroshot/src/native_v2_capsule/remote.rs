@@ -284,6 +284,14 @@ async fn handle_remote_event(
             .await;
             handle_remote_bridge(result, context).await
         }
+        Some(CapsuleNodeEvent::DeliveryProgress { status }) => {
+            let result = await_remote_bridge(
+                context.bridge.record_delivery_progress(status),
+                context.connection_loss,
+            )
+            .await;
+            handle_remote_bridge(result, context).await
+        }
         Some(CapsuleNodeEvent::TokenUsage { usage }) => {
             let result = await_remote_bridge(
                 context.bridge.record_token_usage(usage),

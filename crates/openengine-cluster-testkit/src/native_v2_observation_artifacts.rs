@@ -3,11 +3,12 @@
 use crate::fixture::*;
 
 use openengine_cluster_protocol::{
-    ActiveExecution, AgentAttachEvent, BoundedAssistantOutput, BoundedLogMessage, BoundedLogTarget,
-    Cursor, ExecutionRef, JsonRpcNotification, JsonRpcRequest, JsonRpcResponse, LogLevel,
-    LogRecord, NodeName, RunAttachEventNotification, RunAttachParams, RunAttachResult,
-    RunForceParams, RunForceResult, RunId, RunLogEventNotification, RunLogsParams, RunLogsResult,
-    RunMetadata, RunSize, RunStatus, RunStatusParams, RunStatusResult, RunTitle,
+    DeliveryChecks, DeliveryQueue, DeliveryReviewState, DeliveryStatus, JsonRpcSuccess, RequestId,
+    RunObservationRequest, ActiveExecution, AgentAttachEvent, BoundedAssistantOutput,
+    BoundedLogMessage, BoundedLogTarget, Cursor, ExecutionRef, JsonRpcNotification, JsonRpcRequest,
+    JsonRpcResponse, LogLevel, LogRecord, NodeName, RunAttachEventNotification, RunAttachParams,
+    RunAttachResult, RunForceParams, RunForceResult, RunId, RunLogEventNotification, RunLogsParams,
+    RunLogsResult, RunMetadata, RunSize, RunStatus, RunStatusParams, RunStatusResult, RunTitle,
     RunWatchEventNotification, RunWatchParams, RunWatchResult, SourceBranchId, SourceRepositoryId,
     SourceRevisionId, ResolvedSource, SubscriptionId, TerminalResult, TokenCount, TokenUsage,
     UnixTimestampMillis,
@@ -21,9 +22,9 @@ const ROOT: &str = "protocol/openengine-cluster/v1";
 
 #[derive(JsonSchema)]
 pub struct NativeV2ObservationSchema {
-    pub status_request: JsonRpcRequest<RunStatusParams>,
+    pub status_request: RunObservationRequest<RunStatusParams>,
     pub status_response: JsonRpcResponse<RunStatusResult>,
-    pub watch_request: JsonRpcRequest<RunWatchParams>,
+    pub watch_request: RunObservationRequest<RunWatchParams>,
     pub watch_response: JsonRpcResponse<RunWatchResult>,
     pub watch_event_notification: JsonRpcNotification<RunWatchEventNotification>,
     pub logs_request: JsonRpcRequest<RunLogsParams>,
@@ -32,7 +33,7 @@ pub struct NativeV2ObservationSchema {
     pub attach_request: JsonRpcRequest<RunAttachParams>,
     pub attach_response: JsonRpcResponse<RunAttachResult>,
     pub attach_event_notification: JsonRpcNotification<RunAttachEventNotification>,
-    pub suspend_request: JsonRpcRequest<openengine_cluster_protocol::RunSuspendParams>,
+    pub suspend_request: RunObservationRequest<openengine_cluster_protocol::RunSuspendParams>,
     pub suspend_response: JsonRpcResponse<openengine_cluster_protocol::RunSuspendResult>,
     pub inbox_list_request: JsonRpcRequest<openengine_cluster_protocol::InboxListParams>,
     pub inbox_list_response: JsonRpcResponse<openengine_cluster_protocol::InboxListResult>,
@@ -42,7 +43,7 @@ pub struct NativeV2ObservationSchema {
     pub vectors_response: JsonRpcResponse<openengine_cluster_protocol::RunVectorsResult>,
     pub vector_request: JsonRpcRequest<openengine_cluster_protocol::RunVectorParams>,
     pub vector_response: JsonRpcResponse<openengine_cluster_protocol::RunVectorResult>,
-    pub force_request: JsonRpcRequest<RunForceParams>,
+    pub force_request: RunObservationRequest<RunForceParams>,
     pub force_response: JsonRpcResponse<RunForceResult>,
 }
 
@@ -73,6 +74,10 @@ pub(crate) fn artifacts() -> Vec<Artifact> {
             },
         ),
         json_artifact(format!("{ROOT}/native-v2-observation.schema.json"), schema),
+        json_artifact(
+            format!("{ROOT}/fixtures/native_v2_observation/delivery-status.json"),
+            delivery_observation_fixture(),
+        ),
         json_artifact(
             format!("{ROOT}/fixtures/native_v2_observation/status.json"),
             serde_json::to_value(status()).assert_value(),
@@ -138,8 +143,45 @@ pub fn native_v2_source_fixture() -> ResolvedSource {
     }
 }
 
+pub fn delivery_status_fixture() -> Box<DeliveryStatus> {
+    Box::new(DeliveryStatus {
+        provider: Some("source.github".into()),
+        repository: native_v2_source_fixture().repository.to_string(),
+        head_branch: "repair/checkout".into(),
+        head_revision: "123456789abcdef0123456789abcdef012345678".into(),
+        pull_request_id: Some("42".into()),
+        url: Some("https://github.com/open-engine/zeroshot/pull/42".into()),
+        state: DeliveryReviewState::Open,
+        checks: Some(DeliveryChecks::Passed),
+        merge_queue: Some(DeliveryQueue::Queued),
+        observed_at: UnixTimestampMillis::new(1_725_000_000_456).assert_value(),
+    })
+}
+
+fn delivery_observation_fixture() -> Value {
+    let request = RunObservationRequest {
+        request: JsonRpcRequest {
+            jsonrpc: openengine_cluster_protocol::JSON_RPC_VERSION.into(),
+            id: RequestId::Integer(1),
+            method: openengine_cluster_protocol::RUN_STATUS_METHOD.into(),
+            params: RunStatusParams::new(run_id()),
+        },
+        include_delivery_status: true,
+    };
+    let response = JsonRpcSuccess {
+        jsonrpc: request.request.jsonrpc.clone(),
+        id: request.request.id.clone(),
+        result: RunStatusResult {
+            delivery_status: Some(delivery_status_fixture()),
+            ..status()
+        },
+    };
+    json!({ "request": request, "response": response })
+}
+
 fn status() -> RunStatusResult {
     RunStatusResult {
+        delivery_status: None,
         workspace: None,
         context_sources: Vec::new(),
         steering: Default::default(),
@@ -186,9 +228,10 @@ fn watch_fixture() -> Value {
             at_cursor: cursor(7),
         },
         "event": RunWatchEventNotification {
-    workspace: None,
+            delivery_status: None,
+            workspace: None,
             part_id: run_id(),
-        context_sources: Vec::new(),
+            context_sources: Vec::new(),
             recorded_at: Some(UnixTimestampMillis::new(1_725_000_000_999).assert_value()),
             subscription_id: SubscriptionId::new("watch-1"),
             run_id: run_id(),
@@ -304,7 +347,8 @@ fn force_fixture() -> Value {
     json!({
             "params": RunForceParams::new(run_id()),
             "result": RunForceResult {
-    workspace: None,
+            delivery_status: result.delivery_status,
+            workspace: None,
             part_id: result.part_id,
             current_part_id: result.current_part_id,
         context_sources: Vec::new(),

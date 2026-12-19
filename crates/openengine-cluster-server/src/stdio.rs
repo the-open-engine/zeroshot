@@ -12,8 +12,8 @@ use tokio_util::codec::{Framed, LinesCodec, LinesCodecError};
 
 use crate::connection::{
     dispatch_classified_request, new_connection_setup, shutdown_connection, ConnectionSetup,
-    ConnectionState, DecodedFrame, DecodedOutcome, DecodedRequest, DispatchCtx, RequestDispatch,
-    RequestKind, ShutdownArgs,
+    ConnectionState, DecodedFrame, DecodedOutcome, DispatchCtx, RequestDispatch, RequestKind,
+    ShutdownArgs,
 };
 use crate::identity::{
     ConnectionBinding, ConnectionIdentityResolver, ConnectionTimeSource, ResolvedConnection,
@@ -269,9 +269,7 @@ async fn run_passthrough_request<B>(
     B: ClusterBackend,
 {
     let response = match outcome {
-        DecodedOutcome::Request(DecodedRequest { id, method, params }) => {
-            dispatcher.dispatch_decoded(id, &method, params).await
-        }
+        DecodedOutcome::Request(request) => dispatcher.dispatch_request(request).await,
         DecodedOutcome::Response(response) => response,
     };
     if let Some(id) = admission_id {

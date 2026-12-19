@@ -1268,6 +1268,7 @@ impl NativeV2PlatformController {
             at_cursor,
             status,
             controller,
+            delivery_status,
             workspace_recovery,
         } = self
             .observability
@@ -1286,6 +1287,7 @@ impl NativeV2PlatformController {
             at_cursor,
             status,
             controller,
+            delivery_status,
             workspace_recovery,
         })
     }

@@ -375,7 +375,9 @@ async fn bridge(
 
 fn global_event(role: Role, event: DurableNodeEvent) -> Result<RunEvent, PostmortemError> {
     Ok(match event {
-        DurableNodeEvent::DeliveryState(_) => return Err(PostmortemError::Storage),
+        DurableNodeEvent::DeliveryState(_) | DurableNodeEvent::DeliveryProgress(_) => {
+            return Err(PostmortemError::Storage);
+        }
         DurableNodeEvent::TokenUsage(usage) => RunEvent::RunTokenUsageObserved { usage },
         DurableNodeEvent::Output { output, timestamp } => RunEvent::SafeLog {
             execution: None,

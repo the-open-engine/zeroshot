@@ -131,6 +131,10 @@ impl SourceDeliveryAuthority for AzureDevOpsAuthority {
             result = read => result,
         }
     }
+    fn forge_provider(&self) -> Option<&'static str> {
+        Some(super::AZURE_DEVOPS_PROVIDER_ID)
+    }
+
     fn forge_credential_field(&self) -> Option<&'static str> {
         Some("AZURE_DEVOPS_TOKEN")
     }

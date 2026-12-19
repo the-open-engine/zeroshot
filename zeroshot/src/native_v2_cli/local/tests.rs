@@ -127,6 +127,7 @@ pub(super) fn contract_status(
             RunStatus::Admitted {}
         },
         controller: None,
+        delivery_status: None,
         workspace_recovery: Default::default(),
     }
 }

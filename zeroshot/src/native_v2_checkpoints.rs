@@ -241,7 +241,7 @@ impl RunCheckpointStore for DeliveryCheckpointStore {
         self.retain(
             history
                 .iter()
-                .filter_map(|execution| execution.delivery_state.clone()),
+                .filter_map(|execution| execution.delivery_checkpoint().cloned()),
         )
     }
 

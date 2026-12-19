@@ -27,6 +27,10 @@ This page is generated from the checked-in OpenRPC document. Method names, param
 | <code>subscription/cancel</code> | <a href="../schema.json#/$defs/SubscriptionCancelParams"><code>schema.json#/$defs/SubscriptionCancelParams</code></a> |
 | <code>subscription/closed</code> | <a href="../schema.json#/$defs/SubscriptionClosedNotification"><code>schema.json#/$defs/SubscriptionClosedNotification</code></a> |
 
+## Delivery status
+
+Set `includeDeliveryStatus` to `true` on the JSON-RPC request envelope, alongside `params`, for `run/status`, `run/list`, `run/watch`, `run/force` or `run/suspend`. The flag applies to that request or watch subscription only. Each run projection can then include `deliveryStatus`, the last confirmed observation for its published head. Use `observedAt` to judge freshness. An absent field means no observation was provided. Only `mergeQueue: queued` confirms queue membership. Pending checks alone say nothing about admission.
+
 ## Methods
 
 ### <code>initialize</code>

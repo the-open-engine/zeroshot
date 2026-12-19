@@ -864,10 +864,10 @@ fn pagination_must_be_complete_and_policy_stable() {
 }
 
 fn assert_policy_pages_pending(pages: Vec<Value>) {
+    let snapshot = classify_policy(json!(pages), &review()).assert_value();
+    assert_eq!(snapshot.queue_membership(), None);
     assert_eq!(
-        classify_policy(json!(pages), &review())
-            .assert_value()
-            .state,
+        snapshot.state,
         SourceReviewState::Open {
             checks: SourceChecks::Pending
         }

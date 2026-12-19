@@ -276,6 +276,7 @@ impl ControlReplay {
             | RunEvent::RequestPrepared { .. }
             | RunEvent::FinalArtifactsPublished { .. }
             | RunEvent::DeliveryState { .. }
+            | RunEvent::DeliveryProgress { .. }
             | RunEvent::SafeLog { .. }
             | RunEvent::TokenUsageObserved { .. }
             | RunEvent::RunTokenUsageObserved { .. }

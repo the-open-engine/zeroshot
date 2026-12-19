@@ -544,6 +544,10 @@ impl SourceDeliveryAuthority for GhCliDeliveryAuthority {
     ) -> Result<Option<SourceReviewLinks>, SourceDeliveryError> {
         self.canonical_review_links(review).map(Some)
     }
+    fn forge_provider(&self) -> Option<&'static str> {
+        Some(super::GITHUB_PROVIDER_ID)
+    }
+
     fn forge_credential_field(&self) -> Option<&'static str> {
         Some("GH_TOKEN")
     }
@@ -610,13 +614,24 @@ impl SourceDeliveryAuthority for GhCliDeliveryAuthority {
         review: &SourceReviewReceipt,
         credential: SourceDeliveryCredential<'_>,
     ) -> Result<SourceReviewObservation, SourceDeliveryError> {
+        self.inspect_review_with_queue(review, credential)
+            .await
+            .map(|(observation, _)| observation)
+    }
+
+    async fn inspect_review_with_queue(
+        &self,
+        review: &SourceReviewReceipt,
+        credential: SourceDeliveryCredential<'_>,
+    ) -> Result<(SourceReviewObservation, Option<bool>), SourceDeliveryError> {
         let snapshot = self.policy_snapshot_with_logs(review, credential).await?;
-        let head_update_required = snapshot.head_update.is_some();
-        Ok(review.observation_with_readiness(
+        let membership = snapshot.queue_membership();
+        let observation = review.observation_with_readiness(
             snapshot.state,
             snapshot.pull_request_ready,
-            head_update_required,
-        ))
+            snapshot.head_update.is_some(),
+        );
+        Ok((observation, membership))
     }
 
     async fn inspect_review_feedback(
@@ -643,26 +658,39 @@ impl SourceDeliveryAuthority for GhCliDeliveryAuthority {
         credential: SourceDeliveryCredential<'_>,
         checkpoint: &dyn crate::source_code_provider::SourceReviewCheckpoint,
     ) -> Result<SourceMergeRequestOutcome, SourceDeliveryError> {
+        self.request_merge_with_queue(review, credential, checkpoint)
+            .await
+            .map(|(outcome, _)| outcome)
+    }
+
+    async fn request_merge_with_queue(
+        &self,
+        review: &SourceReviewReceipt,
+        credential: SourceDeliveryCredential<'_>,
+        checkpoint: &dyn crate::source_code_provider::SourceReviewCheckpoint,
+    ) -> Result<(SourceMergeRequestOutcome, bool), SourceDeliveryError> {
         if conversations::reconcile_resolutions(self, review, credential, checkpoint).await? {
-            return Ok(SourceMergeRequestOutcome::ReviewBlocked);
+            return Ok((SourceMergeRequestOutcome::ReviewBlocked, false));
         }
         let mut snapshot = self.policy_snapshot(review, credential).await?;
         let _ = queue::observe_removal(self, review, &mut snapshot, credential).await?;
         let pull_request_id = snapshot.pull_request_id.clone();
+        let in_queue =
+            snapshot.is_in_merge_queue && matches!(snapshot.state, SourceReviewState::Open { .. });
         let queued = match merge_action(snapshot)? {
-            MergeAction::Complete(outcome) => return Ok(outcome),
+            MergeAction::Complete(outcome) => return Ok((outcome, in_queue)),
             MergeAction::Submit { queued } => queued,
         };
         let merge_method = self.merge_method(review, credential, queued).await?;
         let submitted =
             queue::merge(self, review, (merge_method, &pull_request_id), credential).await;
         match submitted {
-            Ok(()) => Ok(SourceMergeRequestOutcome::Accepted),
+            Ok(admitted) => Ok((SourceMergeRequestOutcome::Accepted, admitted)),
             Err(failure) => match self
                 .classify_rejected_merge(review, credential, (merge_method, &failure))
                 .await
             {
-                Ok(outcome) => Ok(outcome),
+                Ok(outcome) => Ok((outcome, false)),
                 Err(error) if error.retries_exhausted() => Err(self.policy_exhausted(
                     error.with_context(failure.error),
                     "during merge reconciliation",

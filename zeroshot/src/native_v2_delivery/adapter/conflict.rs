@@ -29,6 +29,12 @@ impl NativeV2DeliveryAdapter {
         };
         let diagnostic = conflict_diagnostic(authority_diagnostic, &materialization)
             .ok_or_else(|| DeliveryStop::Outcome(WorkerOutcome::malformed()))?;
+        self.report_progress(
+            drive.control,
+            &drive.review,
+            Progress::state(DeliveryReviewState::Conflict),
+        )
+        .await?;
         self.record_review_base(Some(materialization.target_revision));
         review_completion(drive, DELIVERY_CONFLICT_LABEL, &diagnostic, None).await
     }

@@ -41,6 +41,8 @@ pub(crate) struct DecodedRequest {
     pub(crate) id: RequestId,
     pub(crate) method: String,
     pub(crate) params: Value,
+    // Request-scoped because independent v5 clients may share one initialized connection.
+    pub(crate) include_delivery_status: bool,
 }
 
 impl DecodedRequest {
@@ -95,6 +97,8 @@ impl DecodedRequest {
             id,
             method,
             params: object.remove("params").unwrap_or(Value::Null),
+            include_delivery_status: object.remove("includeDeliveryStatus")
+                == Some(Value::Bool(true)),
         })
     }
 }
@@ -145,8 +149,7 @@ pub(crate) enum DecodedOutcome {
 pub(crate) enum RequestKind {
     Subscription {
         kind: SubscriptionKind,
-        id: RequestId,
-        params: Value,
+        request: DecodedRequest,
     },
     Cancel(SubscriptionId),
     Passthrough {

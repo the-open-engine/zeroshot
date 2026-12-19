@@ -343,6 +343,11 @@ pub trait SourceDeliveryAuthority: Send + Sync {
         Ok(None)
     }
 
+    /// Registry identity for public delivery observations. Plain Git has no forge.
+    fn forge_provider(&self) -> Option<&'static str> {
+        None
+    }
+
     /// One provider-owned API credential field. Git-only providers require no forge credential.
     fn forge_credential_field(&self) -> Option<&'static str> {
         None
@@ -389,6 +394,18 @@ pub trait SourceDeliveryAuthority: Send + Sync {
         credential: SourceDeliveryCredential<'_>,
     ) -> Result<SourceReviewObservation, SourceDeliveryError>;
 
+    /// Queue membership sampled alongside the review for this exact head, when known.
+    /// A pending check or a project with a merge queue enabled does not establish membership.
+    async fn inspect_review_with_queue(
+        &self,
+        review: &SourceReviewReceipt,
+        credential: SourceDeliveryCredential<'_>,
+    ) -> Result<(SourceReviewObservation, Option<bool>), SourceDeliveryError> {
+        self.inspect_review(review, credential)
+            .await
+            .map(|observation| (observation, None))
+    }
+
     /// Reads every actionable review surface behind one stable review/head identity fence.
     /// Return only feedback authorized by the forge on the bound repository.
     /// Authorization is provider-owned and rechecked per inspection, with stable author identity.
@@ -432,6 +449,19 @@ pub trait SourceDeliveryAuthority: Send + Sync {
         credential: SourceDeliveryCredential<'_>,
         _checkpoint: &dyn crate::source_code_provider::SourceReviewCheckpoint,
     ) -> Result<SourceMergeRequestOutcome, SourceDeliveryError>;
+
+    /// Reports a confirmed queue admission separately from generic merge acceptance.
+    /// A false flag gives no evidence about queue membership.
+    async fn request_merge_with_queue(
+        &self,
+        review: &SourceReviewReceipt,
+        credential: SourceDeliveryCredential<'_>,
+        checkpoint: &dyn crate::source_code_provider::SourceReviewCheckpoint,
+    ) -> Result<(SourceMergeRequestOutcome, bool), SourceDeliveryError> {
+        self.request_merge(review, credential, checkpoint)
+            .await
+            .map(|outcome| (outcome, false))
+    }
 
     /// Confirms that no deferred merge can race a repair/error handoff, or reports an exact merge.
     /// The default is valid only for authorities that never leave autonomous merge effects.

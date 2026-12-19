@@ -130,12 +130,13 @@ mutation($pullRequestId: ID!) {
 }
 "#;
 
+/// Only a new, identity-checked enqueue receipt proves admission in this turn.
 pub(super) async fn merge(
     authority: &GhCliDeliveryAuthority,
     review: &SourceReviewReceipt,
     (method, node_id): (MergeMethod, &str),
     credential: SourceDeliveryCredential<'_>,
-) -> Result<(), api::MutationFailure> {
+) -> Result<bool, api::MutationFailure> {
     if node_id.trim().is_empty() {
         return Err(api::MutationFailure::unknown(invalid_receipt()));
     }
@@ -151,7 +152,8 @@ pub(super) async fn merge(
             recovered_removals: Default::default(),
             recoverable: None,
         });
-    if !effect.retains_submission(method) {
+    let fresh = !effect.retains_submission(method);
+    if fresh {
         if let Some(removal) = effect.recoverable.take() {
             effect.recovered_removals.insert(removal);
         }
@@ -172,7 +174,8 @@ pub(super) async fn merge(
         }));
     }
     // Retain the task when this future is cancelled; withdrawal drains that same request first.
-    effect.settle().await.map(|_| ())
+    let receipt = effect.settle().await?;
+    Ok(fresh && matches!(receipt, MergeReceipt::Queued(_)))
 }
 
 async fn submit(

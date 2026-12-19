@@ -931,7 +931,7 @@ async fn delivery_only_boundaries_and_failed_finish_skip_conversation_bytes_and_
     let mut stored = stored_run(&harness.ledger).await;
     stored.admitted.runtime.workspace_checkpoints = false;
     let history = delivery_history(json!({"owned":"delivery receipt"}));
-    let expected = history[0].delivery_state.clone();
+    let expected = history[0].delivery_checkpoint().cloned();
     harness
         .ledger
         .append(

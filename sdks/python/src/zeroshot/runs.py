@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Literal
 
 from .runtime import GraphSpec, RuntimePlan
-from .source import ResolvedSource
+from .source import DeliveryStatus, ResolvedSource
 from .values import JsonValue
 
 
@@ -187,6 +187,7 @@ class RunStatus:
         active_executions: Every currently active graph execution.
         result: Terminal result only when phase is finished.
         graph_result: Recorded graph result while running or stopping, before finalization ends.
+        delivery_status: Last observed delivery facts, including during a repair.
         controller: Availability observation, omitted for responding controllers and ended runs.
         suspend_requested: Whether a running run has a durable suspension request.
         reason: Why an ended attempt suspended.
@@ -222,6 +223,7 @@ class RunStatus:
     omitted_steers: int = 0
     recorded_at: int | None = None
     workspace: JsonValue = None
+    delivery_status: DeliveryStatus | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -237,6 +239,7 @@ class RunSummary:
         phase: queued, admitted, running, stopping, suspended, or finished.
         force_stop_requested: Whether the current projection reflects a force-stop request.
         graph_result: Recorded graph result while running or stopping, before finalization ends.
+        delivery_status: Last observed delivery facts, including during a repair.
         controller: Availability observation, omitted for responding controllers and ended runs.
         suspend_requested: Whether a running run has a durable suspension request.
         reason: Why an ended attempt suspended.
@@ -263,6 +266,7 @@ class RunSummary:
     due_at: int | None = None
     request: HumanRequest | None = None
     workspace: JsonValue = None
+    delivery_status: DeliveryStatus | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

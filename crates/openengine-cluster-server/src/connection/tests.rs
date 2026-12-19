@@ -195,9 +195,9 @@ async fn native_v2_subscription_refusals_are_typed_and_release_connection_state(
             "run/watch" => {
                 native_v2::run_run_watch_subscription(
                     dispatcher.clone(),
-                    id.clone(),
-                    params,
+                    (id.clone(), params),
                     state.clone(),
+                    false,
                 )
                 .await;
             }

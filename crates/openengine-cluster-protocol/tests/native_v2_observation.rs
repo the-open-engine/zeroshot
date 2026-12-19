@@ -10,6 +10,9 @@ mod wire_contract;
 #[path = "native_v2_observation/checkpoint_opt_out.rs"]
 mod checkpoint_opt_out;
 
+#[path = "native_v2_observation/delivery.rs"]
+mod delivery;
+
 #[path = "native_v2_observation/profile_imports.rs"]
 mod profile_imports;
 
@@ -90,6 +93,7 @@ fn graph_result_round_trips_only_in_unfinished_started_phases() {
 #[test]
 fn status_exposes_every_parallel_execution_without_private_identity() {
     let mut result = RunStatusResult {
+        delivery_status: None,
         workspace: None,
 
         steering: Default::default(),
@@ -233,6 +237,7 @@ fn durable_events_carry_run_and_stable_cursor() {
         "passed": true
     });
     let watch = RunWatchEventNotification {
+        delivery_status: None,
         workspace: None,
 
         recorded_at: None,
@@ -370,6 +375,7 @@ fn force_is_the_only_stop_shape_and_returns_durable_status() {
         source: Some(source()),
         size: RunSize::new("medium").assert_value(),
         at_cursor: Cursor::new("v2:10"),
+        delivery_status: None,
         status: RunStatus::Stopping {
             graph_result: None,
             active_executions: vec![active("opaque-verifier-b", "verify-b")],
@@ -415,6 +421,7 @@ fn controller_availability_is_optional_observation_metadata() {
             at_cursor: Cursor::new("v2:7"),
             status: running_status(),
             workspace_recovery: Default::default(),
+            delivery_status: None,
             controller: Some(ControllerObservation {
                 state,
                 observed_at: UnixTimestampMillis::new(1_794_470_707_000).assert_value(),

@@ -141,8 +141,15 @@ async def observe(runtime: UniformRuntime) -> None:
         run = await client.submit("Update the parser.")
         status = await run.status()
         async for event in run.watch(after=status.cursor):
-            print(event)
+            delivery = event.delivery_status
+            if delivery is not None:
+                print(delivery.state, delivery.url, delivery.checks, delivery.merge_queue)
 ```
+
+Status, watch and list snapshots expose the last confirmed Git observation as `delivery_status`.
+It stays available while a worker repairs a failed check. It is `None` before the first confirmed
+push or when the target does not report delivery. The [delivery fields](observe-and-control.md)
+refer to the observed head, which can differ from the current workspace.
 
 A `RunWaitTimeout` carries the still-active run handle, and cancelling the Python task detaches in
 the same way. The run continues in both cases.

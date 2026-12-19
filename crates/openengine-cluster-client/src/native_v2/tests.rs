@@ -68,6 +68,7 @@ impl JsonRpcTransport for ScriptedSubscriptionTransport {
     async fn request(&self, frame: String) -> Result<String, TransportError> {
         let request: Value = checked_result(serde_json::from_str(&frame));
         assert_eq!(request["method"], "initialize");
+        assert!(request.get("includeDeliveryStatus").is_none());
         Ok(json!({"jsonrpc":"2.0", "id":request["id"], "result":
             openengine_cluster_protocol::InitializeResult::new(
                 openengine_cluster_protocol::ServerCapabilities::default(),
@@ -83,7 +84,12 @@ impl SubscriptionTransport for ScriptedSubscriptionTransport {
         request: String,
         id: RequestId,
     ) -> Result<(String, Option<PumpedSubscription>), TransportError> {
-        let request: JsonRpcRequest<Value> = checked_result(serde_json::from_str(&request));
+        let envelope: Value = checked_result(serde_json::from_str(&request));
+        assert_eq!(
+            envelope.get("includeDeliveryStatus"),
+            (self.expected_method == RUN_WATCH_METHOD).then_some(&Value::Bool(true))
+        );
+        let request: JsonRpcRequest<Value> = checked_result(serde_json::from_value(envelope));
         assert_eq!(request.id, id);
         assert_eq!(request.method, self.expected_method);
         let response = json!({"jsonrpc":"2.0","id":id,"result":self.result}).to_string();

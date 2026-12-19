@@ -45,25 +45,20 @@ async fn complete_with_events(
     mut handle: NodeHandle,
 ) -> (CompletionResult, String, Vec<Option<TokenUsageDelta>>) {
     let mut durable = handle.take_initial_output().assert_value();
-    let (events, completion) = tokio::join!(
-        async {
-            let mut events = Vec::new();
-            while let Ok(event) = durable.recv().await {
-                events.push(event);
+    let collect = async {
+        let (mut logs, mut usages) = (Vec::new(), Vec::new());
+        while let Ok(event) = durable.recv().await {
+            match event {
+                DurableNodeEvent::TokenUsage(usage) => usages.push(usage),
+                DurableNodeEvent::Output { output, .. } => logs.push(output.text),
+                DurableNodeEvent::DeliveryState(_) | DurableNodeEvent::DeliveryProgress(_) => {
+                    panic!("unexpected delivery facts in Codex output")
+                }
             }
-            events
-        },
-        handle.completion()
-    );
-    let mut logs = Vec::new();
-    let mut usages = Vec::new();
-    for event in events {
-        match event {
-            DurableNodeEvent::Output { output, .. } => logs.push(output.text),
-            DurableNodeEvent::DeliveryState(_) => panic!("unexpected delivery receipts"),
-            DurableNodeEvent::TokenUsage(usage) => usages.push(usage),
         }
-    }
+        (logs, usages)
+    };
+    let ((logs, usages), completion) = tokio::join!(collect, handle.completion());
     (completion, logs.join("\n"), usages)
 }
 
