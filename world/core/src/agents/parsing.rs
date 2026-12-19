@@ -15,8 +15,8 @@ pub(super) use edits::copy_edit_fields;
 #[allow(clippy::expect_used)] // Literal pattern: compiling it cannot fail at runtime.
 static PATHS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
-        r#"(?P<abs>(?:~/|/(?:Users|home|private|Volumes|opt|srv|tmp|workspace|workspaces|var))[^\s"'\x60<>|;),}\]\\]+)"#,
-        r#"|(?:^|[\s"'=(\[:,])(?P<rel>(?:\./)?[A-Za-z0-9_@][A-Za-z0-9_.@-]*(?:/[A-Za-z0-9_.@-]+)+\.[A-Za-z0-9]+)"#,
+        r#"(?P<abs>(?:~/|/(?:Users|home|private|Volumes|opt|srv|tmp|workspace|workspaces|var))[^\s"'\x60<>|;),}\]\\]+|(?:\\\\\?\\[A-Za-z]:[/\\]|[A-Za-z]:[/\\])[^\s"'\x60<>|;),}\]]+)"#,
+        r#"|(?:^|[\s"'=(\[:,])(?P<rel>(?:\./)?[A-Za-z0-9_@][A-Za-z0-9_.@-]*(?:[/\\][A-Za-z0-9_.@-]+)+\.[A-Za-z0-9]+)"#,
     ))
     .expect("literal regex")
 });
