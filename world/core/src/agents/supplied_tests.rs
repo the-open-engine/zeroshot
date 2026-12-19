@@ -357,6 +357,43 @@ fn agent_grouped_history_reconciles_stops_and_preserves_the_final_explicit_end()
 }
 
 #[test]
+fn agent_grouped_history_keeps_later_span_only_work_in_either_record_order() {
+    for span_end in [40, 50] {
+        for explicit_end in [false, true] {
+            let mut later = json!({"id":"same","title":"Later","spans":[[30,span_end]]});
+            if explicit_end {
+                later["endedMs"] = json!(40);
+            }
+            let timeline = vec![
+                json!({"id":"same","title":"Earlier","spans":[[10,20]],"endedMs":20,
+                    "observations":[{"atMs":10,"state":"working"}]}),
+                later,
+            ];
+            for rows in [timeline.clone(), timeline.into_iter().rev().collect()] {
+                let feed = provider("one", json!({"version":1,"timeline":rows}));
+                let mut data = data();
+                AgentContributions::load(&AgentFeedSet::none().with_feed(feed))
+                    .append(&mut data, &[]);
+                let rows = items(&data["externalAgentTimeline"]);
+                let end = if explicit_end { 40 } else { span_end };
+                assert_eq!(rows.len(), 1);
+                assert_eq!(rows[0]["startedMs"], 10);
+                assert_eq!(rows[0]["endedMs"], end);
+                assert_eq!(rows[0]["spans"], json!([[10, 20], [30, span_end]]));
+                assert_eq!(
+                    rows[0]["observations"],
+                    json!([
+                        {"atMs":10,"state":"working"},{"atMs":20,"state":"stopped"},
+                        {"atMs":30,"state":"working"},{"atMs":end,"state":"stopped"}
+                    ])
+                );
+                assert!(items(&data["externalAgents"]).is_empty());
+            }
+        }
+    }
+}
+
+#[test]
 fn agent_single_live_record_reconciles_stops_and_resumed_spans() {
     let feed = provider(
         "one",

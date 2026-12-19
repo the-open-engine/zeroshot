@@ -112,7 +112,7 @@ impl AgentContributions {
                     .and_modify(|at| *at = (*at).min(start))
                     .or_insert(start);
             }
-            if !live && let Some(end) = explicit_end(&value) {
+            if !live && let Some(end) = session_end(&value) {
                 session_ends.entry(id.clone()).or_default().insert(end);
             }
             if live {
@@ -210,11 +210,18 @@ fn session_start(row: &Value) -> Option<i64> {
         .min()
 }
 
-fn explicit_end(row: &Value) -> Option<i64> {
+fn session_end(row: &Value) -> Option<i64> {
     use crate::traces::timestamps::parse_ms;
+    // An explicit end bounds this record's spans, before other records are merged.
     parse_ms(&row["endedAt"])
         .or_else(|| parse_ms(&row["ended"]))
         .or_else(|| row["endedMs"].as_i64())
+        .or_else(|| {
+            items(&row["spans"])
+                .iter()
+                .filter_map(|s| s[1].as_i64())
+                .max()
+        })
 }
 
 fn replay_observations(
@@ -293,7 +300,6 @@ fn replay_bounds(
         None
     } else {
         ends.and_then(|ends| ends.last().copied())
-            .or_else(|| spans.last().and_then(|s| s[1].as_i64()))
     };
     replay_observations(row, &spans, ends, final_end, live_starts);
     if !spans.is_empty() {
