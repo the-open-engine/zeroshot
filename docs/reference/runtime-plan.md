@@ -709,6 +709,10 @@ Omitting it preserves existing behavior. Nodes sharing a lane can have different
 | OpenCode    | `args` for native `run`; `options` for native inline configuration                     | `{"options":{"permissions":[{"action":"edit","resource":"*","effect":"deny"}]}}` |
 | Hermes      | `options` over its native loaded configuration before native policy/agent construction | `{"options":{"agent":{"max_turns":12}}}`                                         |
 
+On a Docker or Helm target, a Codex/OpenAI node can use
+`{"options":{"auth":"chatgpt"}}` as its entire `harnessConfig`. See
+[signing in with ChatGPT](../concepts/targets.md#direct-chatgpt).
+
 Argument strings are passed directly, without a shell. Native options retain native semantics:
 unknown JSON keys may be accepted or ignored, and native versions may behave differently.
 zeroshot validates the envelope and reserved controls, not a catalog of native settings or tools.

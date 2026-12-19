@@ -32,6 +32,7 @@ const INTERRUPT_GRACE: Duration = Duration::from_secs(1);
 pub(super) struct CodexProcess {
     process: ProviderProcess,
     api_key: Option<String>,
+    pub(super) login: Option<super::chatgpt::WorkerLogin>,
     cancellation: tokio::task::JoinHandle<()>,
 }
 impl Deref for CodexProcess {
@@ -112,6 +113,7 @@ pub(super) async fn open_process(
     Ok(ProcessOpen::Ready(CodexProcess {
         process,
         api_key,
+        login: None,
         cancellation,
     }))
 }
@@ -141,7 +143,8 @@ struct ProtocolReader<'a> {
     stdout: ProcessStdout,
     sender: mpsc::Sender<Value>,
     context: &'a ProcessTurnContext<'a>,
-    redactions: &'a [String],
+    redactions: &'a mut Vec<String>,
+    login: Option<super::chatgpt::WorkerLogin>,
     input: tokio::sync::oneshot::Receiver<Option<String>>,
     delivery_error: Option<NodeRunnerError>,
 }
@@ -227,6 +230,23 @@ impl ProtocolReader<'_> {
     }
 
     async fn receive(&mut self, message: Value) -> Result<bool, String> {
+        if message["method"] == "account/chatgptAuthTokens/refresh"
+            && self.protocol.can_refresh()
+            && let Some(login) = &mut self.login
+        {
+            let reply = match login.refresh(&message, self.context.control).await {
+                Ok(reply) => reply,
+                Err(detail) => {
+                    self.protocol.decoder.authentication_failed();
+                    return Err(detail);
+                }
+            };
+            self.redactions.push(login.token().to_owned());
+            self.sender
+                .try_send(reply)
+                .map_err(|_| "Codex refresh response queue is full or closed".to_owned())?;
+            return Ok(false);
+        }
         let requests = self.protocol.accept(&message)?;
         // Notifications and replies to server requests do not renew a pending request's budget.
         let sent_request = requests
@@ -260,7 +280,7 @@ pub(super) async fn exchange_turn(
     process: &mut CodexProcess,
     prompt: &str,
     context: &ProcessTurnContext<'_>,
-    redactions: &[String],
+    redactions: &mut Vec<String>,
 ) -> Result<CodexOutput, NodeRunnerError> {
     let (model, effort) = super::command::agent_selection(&context.invocation.node.binding)?;
     let mut thread = json!({"model":model.as_str()});
@@ -270,7 +290,11 @@ pub(super) async fn exchange_turn(
         "outputSchema":context.invocation.response.provider_schema(ProviderSchemaDialect::OpenAiStrict)
     });
     super::command::rpc_options(&context.invocation.node.binding, &mut thread, &mut turn)?;
-    let protocol = CodexProtocol::new(context.resume, thread, turn, process.api_key.as_deref());
+    let mut protocol = CodexProtocol::new(context.resume, thread, turn, process.api_key.as_deref());
+    let login = process.login.take();
+    if let Some(login) = &login {
+        protocol.use_chatgpt(login.credentials());
+    }
     let stdout = process.detach_stdout();
     let (sender, messages) = mpsc::channel(8);
     sender
@@ -279,6 +303,7 @@ pub(super) async fn exchange_turn(
     let (input_done, input) = tokio::sync::oneshot::channel();
     let reader = ProtocolReader {
         protocol,
+        login,
         stdout,
         sender,
         context,

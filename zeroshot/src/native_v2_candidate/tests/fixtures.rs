@@ -284,6 +284,7 @@ pub(super) fn harness_config(
             search_path: "/usr/bin:/bin".to_owned(),
             base_environment: BTreeMap::new(),
             host: crate::harnesses::HarnessHost::Contained {
+                chatgpt: None,
                 process_pool: HostedProcessPool::new(10_002, 10_002, 20_000)
                     .assert_value_with("pool"),
             },

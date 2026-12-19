@@ -1,8 +1,25 @@
 use openengine_cluster_protocol::HarnessConfiguration;
 use crate::harnesses::native_config;
 
+pub(super) fn args(config: &HarnessConfiguration) -> Result<Vec<String>, String> {
+    if is_chatgpt(config) {
+        if config.args().is_some() {
+            return Err("ChatGPT authentication cannot be combined with harnessConfig.args".into());
+        }
+        return Ok(Vec::new());
+    }
+    native_config::args(config)
+}
+
+pub(crate) fn is_chatgpt(config: &HarnessConfiguration) -> bool {
+    config.options().is_some_and(|options| {
+        options.len() == 1
+            && options.get("auth").and_then(|value| value.as_str()) == Some("chatgpt")
+    })
+}
+
 pub(crate) fn validate(config: &HarnessConfiguration) -> Result<(), String> {
-    let args = native_config::args(config)?;
+    let args = args(config)?;
     for (index, arg) in args.iter().enumerate() {
         let option = arg.split('=').next().unwrap_or(arg);
         let behavior = match option {

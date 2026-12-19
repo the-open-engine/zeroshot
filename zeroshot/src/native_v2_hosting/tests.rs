@@ -76,8 +76,12 @@ fn contained_submissions_reject_source_absence_before_materializing_provider_acc
     let mut request = submission(runtime(BTreeSet::new()), &"a".repeat(40), "local-folder");
     request.source = None;
     let original_runtime = request.runtime.clone();
-    let error = prepare_contained_submission(&mut request, false)
-        .assert_error_with("contained runs need reproducible Git provenance");
+    let error = prepare_contained_submission(
+        &mut request,
+        false,
+        &crate::harnesses::HarnessRegistry::core(),
+    )
+    .assert_error_with("contained runs need reproducible Git provenance");
     assert_eq!(error.kind(), TargetAuthorityErrorKind::Invalid);
     assert!(error.message().contains("resolved Git source"));
     assert_eq!(request.runtime, original_runtime);
@@ -951,14 +955,24 @@ fn contained_submissions_accept_teardown() {
     let mut request = submission(runtime(BTreeSet::new()), &"a".repeat(40), "local-folder");
     request.environment =
         Some(serde_json::from_value(json!({"teardown": "echo cleanup"})).assert_value());
-    prepare_contained_submission(&mut request, false).assert_value();
+    prepare_contained_submission(
+        &mut request,
+        false,
+        &crate::harnesses::HarnessRegistry::core(),
+    )
+    .assert_value();
 }
 
 #[test]
 fn unsupported_contained_targets_refuse_workspace_checkpoint_opt_out() {
     let mut request = submission(runtime(BTreeSet::new()), &"a".repeat(40), "local-folder");
     request.runtime.workspace_checkpoints = false;
-    let error = prepare_contained_submission(&mut request, false).assert_error();
+    let error = prepare_contained_submission(
+        &mut request,
+        false,
+        &crate::harnesses::HarnessRegistry::core(),
+    )
+    .assert_error();
     assert_eq!(error.kind(), TargetAuthorityErrorKind::Invalid);
     assert!(
         error
@@ -1172,4 +1186,34 @@ sys.stdin.read()
         .destroy_or_confirm_absent(RunRuntimeExit::Completed)
         .await
         .assert_value();
+}
+
+#[test]
+fn contained_chatgpt_resume_checks_both_runtime_forms_against_the_current_target() {
+    use openengine_cluster_protocol::RunResumeRuntime;
+    use crate::harnesses::HarnessRegistry;
+    let config = json!({"options":{"auth":"chatgpt"}});
+    let mut plan: RuntimePlan = serde_json::from_value(json!({
+        "harness":"codex","provider":"openai","nodes":{
+            "worker":{"kind":"agent","model":"model","harnessConfig":config}
+        }
+    }))
+    .assert_value();
+    assert!(materialize_contained_provider_access(&mut plan).is_err());
+    let uniform = serde_json::from_value(json!({
+        "harness":"codex","provider":"openai","model":"model","harnessConfig":config
+    }))
+    .assert_value();
+    for mut replacement in [
+        RunResumeRuntime::Exact { runtime: plan },
+        RunResumeRuntime::Uniform { runtime: uniform },
+    ] {
+        assert!(
+            prepare_contained_resume_runtime(&mut replacement, false, &HarnessRegistry::core())
+                .is_err()
+        );
+        prepare_contained_resume_runtime(&mut replacement, false, &HarnessRegistry::direct(true))
+            .assert_value();
+        assert!(crate::native_v2_runtime_config::requirements(&replacement).is_empty());
+    }
 }

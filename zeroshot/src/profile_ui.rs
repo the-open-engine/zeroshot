@@ -37,6 +37,7 @@ struct UiState {
     origin: server::BrowserOrigin,
     shutdown: server::Shutdown,
     workspace: UiWorkspace,
+    chatgpt: bool,
     run_sizes: openengine_cluster_protocol::TargetRunSizesDiscovery,
 }
 
@@ -61,6 +62,7 @@ impl UiState {
             origin,
             shutdown: server::Shutdown::default(),
             workspace: UiWorkspace { kind, id },
+            chatgpt: false,
             run_sizes: crate::native_v2_hosting::host_run_sizes(),
         })
     }
@@ -294,7 +296,7 @@ fn workspace_changed() -> ApiError {
 }
 fn harness_registry(state: &UiState) -> crate::harnesses::HarnessRegistry {
     if state.workspace.kind == "target" {
-        crate::harnesses::HarnessRegistry::core()
+        crate::harnesses::HarnessRegistry::direct(state.chatgpt)
     } else {
         crate::harnesses::HarnessRegistry::local()
     }

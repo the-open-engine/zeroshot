@@ -5,10 +5,14 @@
 //! effort, session scope, input, and declared environment remain per-node admitted values.
 //! Provider sessions are harness-owned runtime state and never enter the durable runner contract.
 
+mod chatgpt;
+pub use chatgpt::DirectChatGpt;
+pub(crate) use chatgpt::auth_conflict;
 mod command;
 pub(crate) mod conversation;
 pub(crate) mod memory;
 mod native_config;
+pub(crate) use native_config::is_chatgpt;
 mod output;
 mod permissions;
 mod process;
@@ -71,6 +75,7 @@ pub struct NativeV2CodexUser {
 /// Codex adapter for one provider lane.
 pub struct NativeV2CodexAdapter {
     config: NativeV2CodexConfig,
+    chatgpt: Option<std::sync::Arc<DirectChatGpt>>,
     runners: ProviderProcessRunners,
     local_environment: BTreeMap<String, String>,
     active_memory: Option<std::sync::Arc<crate::active_memory::hooks::ActiveMemoryHooks>>,
@@ -88,6 +93,7 @@ impl NativeV2CodexAdapter {
         let process_pool = config.process_pool;
         Self {
             config,
+            chatgpt: None,
             runners: ProviderProcessRunners::hosted(process_pool),
             #[cfg(test)]
             test_permission_policy: None,
@@ -105,6 +111,7 @@ impl NativeV2CodexAdapter {
         }
         Self {
             config,
+            chatgpt: None,
             runners: ProviderProcessRunners::local(),
             #[cfg(test)]
             test_permission_policy: None,
@@ -139,7 +146,15 @@ impl NativeV2CodexAdapter {
         })?;
         let workspace = files.workspace.clone();
         let mut environment = self
-            .provider_environment(&invocation.environment, files.home())
+            .turn_environment(
+                &invocation.environment,
+                files.home(),
+                invocation
+                    .node
+                    .binding
+                    .harness_config()
+                    .is_some_and(is_chatgpt),
+            )
             .map_err(|error| with_driver_detail(error, "Codex provider environment is invalid"))?;
         let mut argv = vec![
             "app-server".to_owned(),
@@ -204,10 +219,20 @@ impl NativeV2CodexAdapter {
         }
     }
 
+    #[cfg(test)]
     fn provider_environment(
         &self,
         environment: &ResolvedEnvironment,
         runtime_home: &Path,
+    ) -> Result<BTreeMap<String, String>, NodeRunnerError> {
+        self.turn_environment(environment, runtime_home, false)
+    }
+
+    fn turn_environment(
+        &self,
+        environment: &ResolvedEnvironment,
+        runtime_home: &Path,
+        subscription: bool,
     ) -> Result<BTreeMap<String, String>, NodeRunnerError> {
         let (home, codex_home) = match &self.config.local_user {
             Some(local) => (
@@ -242,17 +267,27 @@ impl NativeV2CodexAdapter {
         })?;
         values.extend(self.config.base_environment.clone());
         merge_local_environment(&mut values, environment, &self.local_environment);
-        configure_provider_auth(
-            &mut values,
-            self.config.provider,
-            self.config.local_user.is_some(),
-        )
-        .map_err(|error| {
-            with_driver_detail(
-                error,
-                "Codex provider credentials are missing or conflict with reserved credentials",
+        if subscription {
+            if self.config.provider != CodexProvider::OpenAi
+                || self.chatgpt.is_none()
+                || !self.runners.is_hosted()
+                || values.keys().any(|key| auth_conflict(key))
+            {
+                return Err(NodeRunnerError::DriverDetail("ChatGPT requires a direct Docker or Helm target without conflicting credentials or endpoints".into()));
+            }
+        } else {
+            configure_provider_auth(
+                &mut values,
+                self.config.provider,
+                self.config.local_user.is_some(),
             )
-        })?;
+            .map_err(|error| {
+                with_driver_detail(
+                    error,
+                    "Codex provider credentials are missing or conflict with reserved credentials",
+                )
+            })?;
+        }
         disable_remote_control(&mut values);
         Ok(values)
     }
@@ -423,7 +458,7 @@ impl NativeV2CodexAdapter {
         let mut redactions =
             provider_redactions(&turn.invocation.environment, &self.local_environment);
         redactions.extend(turn_process.native_redactions.iter().cloned());
-        let redactions = redaction_values(redactions.iter().map(String::as_str));
+        let mut redactions = redaction_values(redactions.iter().map(String::as_str));
         let context = ProcessTurnContext {
             control: turn.control,
             session: turn.session,
@@ -431,13 +466,15 @@ impl NativeV2CodexAdapter {
             resume: execution.resume,
             invocation: turn.invocation,
         };
-        exchange_turn(
+        let result = exchange_turn(
             &mut turn_process.process,
             execution.prompt,
             &context,
-            &redactions,
+            &mut redactions,
         )
-        .await
+        .await;
+        execution.retry.extend_redactions(&redactions);
+        result
     }
 
     async fn open_turn_process(
@@ -454,6 +491,31 @@ impl NativeV2CodexAdapter {
             }
         };
         let mut command = self.command(turn, &files)?;
+        let login = if turn
+            .invocation
+            .node
+            .binding
+            .harness_config()
+            .is_some_and(is_chatgpt)
+        {
+            if command.environment.keys().any(|key| auth_conflict(key)) {
+                return Err(NodeRunnerError::DriverDetail(
+                    "ChatGPT conflicts with a provider credential or endpoint".into(),
+                ));
+            }
+            command.argv.extend([
+                "--config".into(),
+                "cli_auth_credentials_store=\"ephemeral\"".into(),
+            ]);
+            Some(
+                self.chatgpt
+                    .as_ref()
+                    .ok_or(NodeRunnerError::Driver)?
+                    .login()?,
+            )
+        } else {
+            None
+        };
         let network_capability = command
             .environment
             .get("ZEROSHOT_STEERING_CAPABILITY")
@@ -484,13 +546,17 @@ impl NativeV2CodexAdapter {
             );
         }
         native_redactions.extend(command.environment.get("CODEX_API_KEY").cloned());
+        if let Some(login) = &login {
+            native_redactions.push(login.token().to_owned());
+        }
         retry.extend_redactions(&native_redactions);
-        let process = match open_process(files, command, turn.control).await? {
+        let mut process = match open_process(files, command, turn.control).await? {
             ProcessOpen::Ready(process) => process,
             ProcessOpen::ProviderFailure(detail) => {
                 return Ok(CodexTurnProcessOpen::ProviderFailure(detail));
             }
         };
+        process.login = login;
         Ok(CodexTurnProcessOpen::Ready(CodexTurnProcess {
             process,
             native_redactions,

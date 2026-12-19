@@ -89,6 +89,7 @@ impl RepositoryFixture {
 
 pub(super) fn hosting_config(storage_root: PathBuf) -> ProductionHostingConfig {
     ProductionHostingConfig {
+        direct_chatgpt: None,
         workspace_files: None,
         file_store: None,
         suspension: None,

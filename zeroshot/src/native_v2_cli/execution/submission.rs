@@ -236,6 +236,16 @@ where
     } else {
         ProviderAccessPlacement::Local
     };
+    if run.target.as_deref() == Some("platform")
+        && resolved.runtime.nodes().values().any(|node| {
+            node.harness_config()
+                .is_some_and(crate::native_v2_codex::is_chatgpt)
+        })
+    {
+        return Err(NativeV2CliError::Usage(
+            "ChatGPT authentication requires a direct Docker or Helm target".into(),
+        ));
+    }
     materialize_provider_access(&mut resolved.runtime, placement)
         .map_err(|error| NativeV2CliError::Usage(error.to_string()))?;
     let initial_input = match (input.initial_input, &run.input) {

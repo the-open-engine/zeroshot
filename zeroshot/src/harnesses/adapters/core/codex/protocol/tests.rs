@@ -151,3 +151,35 @@ fn additional_directories_require_native_resolved_roots_and_working_directory() 
         assert!(protocol.accept(&json!({"id":1,"result":result})).is_err());
     }
 }
+
+#[test]
+fn chatgpt_requires_an_acknowledged_ephemeral_login_before_start_or_resume() {
+    for resume in [None, Some("thread")] {
+        for ack in ["apiKey", "chatgptAuthTokens"] {
+            let mut protocol = protocol(resume);
+            protocol.use_chatgpt(json!({"accessToken":"access","chatgptAccountId":"one"}));
+            let requests = protocol.accept(&json!({"id":0,"result":{}})).assert_value();
+            assert_eq!(
+                requests[1],
+                json!({"id":4,"method":"account/login/start","params":{
+                    "type":"chatgptAuthTokens","accessToken":"access","chatgptAccountId":"one"
+                }})
+            );
+            assert!(!protocol.can_refresh());
+            let next = protocol.accept(&json!({"id":4,"result":{"type":ack}}));
+            if ack == "apiKey" {
+                assert!(next.is_err());
+            } else {
+                assert_eq!(
+                    next.assert_value()[0]["method"],
+                    if resume.is_some() {
+                        "thread/resume"
+                    } else {
+                        "thread/start"
+                    }
+                );
+                assert!(protocol.can_refresh());
+            }
+        }
+    }
+}

@@ -40,13 +40,21 @@ fn materialize_binding(
     placement: ProviderAccessPlacement,
     registry: &HarnessRegistry,
 ) -> Result<(), crate::harnesses::HarnessError> {
-    let NodeRuntimeBinding::Agent {
-        lane, connections, ..
-    } = binding
-    else {
+    let NodeRuntimeBinding::Agent { lane, .. } = binding else {
         return Ok(());
     };
     let effective_lane = lane.clone().unwrap_or(default_lane);
+    if registry.validate_chatgpt(binding, &effective_lane)? {
+        if placement == ProviderAccessPlacement::Local {
+            return Err(crate::harnesses::HarnessError::Configuration(
+                "For local runs, omit ChatGPT authentication options and use codex login".into(),
+            ));
+        }
+        return Ok(());
+    }
+    let NodeRuntimeBinding::Agent { connections, .. } = binding else {
+        unreachable!()
+    };
     let contract = registry
         .access(&effective_lane)
         .map_err(|error| crate::harnesses::HarnessError::Configuration(error.to_string()))?;

@@ -17,6 +17,7 @@ pub enum HarnessHost {
     },
     Contained {
         process_pool: HostedProcessPool,
+        chatgpt: Option<Arc<crate::native_v2_codex::DirectChatGpt>>,
     },
 }
 
